@@ -26,7 +26,7 @@ if (import.meta.main) {
   probe(process.argv[2]).catch(() => { process.exitCode = 1; });
 }
 
-export async function prepareBrowser(env, binary = '/opt/google/chrome/chrome', deadline = 30000) {
+export async function prepareBrowser(env, binary = '/opt/google/chrome/chrome', deadline = 30000, second = false) {
   if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_OS !== 'Linux') return;
   let stage = 'selection';
   let reason = 'missing or unusable executable';
@@ -67,8 +67,10 @@ export async function prepareBrowser(env, binary = '/opt/google/chrome/chrome', 
     stage = 'export';
     reason = 'cannot append to GITHUB_ENV';
     fs.appendFileSync(env.GITHUB_ENV, `HB_TEST_UI_BROWSER=${binary}\n`);
-    console.log('ci-prepare: Browser.getVersion answered and Chrome shut down cleanly');
+    console.log('ci-prepare: Browser.getVersion answered and Chrome shut down cleanly' + (second ? ' at the second try' : ''));
   } catch {
+    // A browser that answered can still end badly by chance on a busy machine, so it gets one more full try.
+    if (!second && stage === 'shutdown' && reason === 'abnormal browser exit') return prepareBrowser(env, binary, deadline, true);
     throw new Error(`browser ${stage} failed (${reason})`);
   }
 }

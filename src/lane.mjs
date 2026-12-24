@@ -31,7 +31,7 @@ import { acquireHeavyCheckSync, ADMITTED_ENV } from '../components/backlog/lib/h
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
+import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
 import { lockName, sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
@@ -200,6 +200,13 @@ function addStep(project, lane, { task, base, reviewedHead, branchHead, how, fil
     throw new Error(`${task}: the lane head ${short(merge)} is not a merge of the lane at ${short(base)} and the task branch head ${short(branchHead)}; remove the lane with hb lane drop and build it again`);
   }
   const range = fresh(project, ['integration-check', task, '--base', base, '--head', merge, '--json']);
+  // The reviewed code of another open task would land unnoticed inside this one, so the merge is taken back (DH-2836).
+  if (range.carried?.length) {
+    outIn(runGitEnv(project, readActive(project).release), lane.worktree, 'reset', '-q', '--hard', base);
+    save(project, lane);
+    lines.push(`${task}: left out: ${range.carried.map((c) => c.reason).join('; ')}`);
+    return { task, carries: range.carried };
+  }
   const step = { task, base, merge, reviewedHead, branchHead, samePatch: range.samePatch === true, how, files };
   lane.steps.push(step);
   lane.result = null;
@@ -233,7 +240,7 @@ function handOff(project, lane, { task, base, reviewedHead: rh, files, empty = f
       : `Who acts: the claimant of ${task}, under its own --as, once ${on(lane)} holds the lane commits listed under each file (hb lane status shows no lane once it has landed); hb pump starts this run itself once the lane has landed.`;
   fs.writeFileSync(file, `${[
     `# ${task}: integration conflict in ${files.join(', ')}`, '',
-    `The lane for ${lane.integration} could not merge the reviewed head ${rh} of ${task} onto the lane at ${base} (merge base ${mb}): these files conflict and are not prose the lane merges word by word. The lane left ${task} out and went on with the other tasks; nothing of ${task} was pushed or recorded.`, '',
+    `The lane for ${lane.integration} could not merge the reviewed head ${rh} of ${task} onto the lane at ${base} (merge base ${mb}): these files conflict, and the lane could not settle every conflict by merging words or imports. The lane left ${task} out and went on with the other tasks; nothing of ${task} was pushed or recorded.`, '',
     `${who} The run merges ${r}/${lane.integration} into ${branch} in a worktree of its own, an agent resolves only the conflicted files, and hb run publishes the merge:`, '',
     `hb run hornbook-conflict --task ${task} --as <actor>`, '',
     `A run that fails commits nothing; its conflict-handoff.json says why, and the conflict goes back to the coordinator.`, '',
@@ -375,8 +382,7 @@ function addTask(project, lane, task, lines, earlier = []) {
     const left = [];
     const lock = lockName(project);
     for (const f of files) {
-      const r = f === lock ? mergeLock(wt, f)
-        : PROSE.test(f) ? wordMergeFile(wt, f) : { merged: 0, left: 1, note: 'not a prose file, so it is not merged word by word' };
+      const r = f === lock ? mergeLock(wt, f) : wordMergeFile(wt, f);
       lines.push(`${task}: ${f}: ${r.note ?? `${r.merged} block(s) merged word by word, ${r.left} left`}`);
       if (r.left) left.push(f);
     }
@@ -396,14 +402,14 @@ function addTask(project, lane, task, lines, earlier = []) {
     }
     out(wt, 'add', '--', ...files);
     out(wt, 'commit', '-q', '-F', message);
-    const prose = files.filter((f) => f !== lock);
+    const byWord = files.filter((f) => f !== lock);
     how = [
       files.includes(lock) && `merged ${lock} by entry`,
-      prose.length && `conflict merged word by word: ${prose.join(' ')}`,
+      byWord.length && `conflict merged word by word: ${byWord.join(' ')}`,
     ].filter(Boolean).join('; ');
   }
   lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
-  addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how, files }, lines);
+  return addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how, files }, lines);
 }
 
 // A task whose reviewed head the lane's start commit already holds (DH-2199): its range is the oldest first-parent commit
@@ -484,6 +490,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
   const added = tasks.map((task) => addTask(project, lane, task, lines, earlier));
   const left = added.filter((c) => c?.record);
   const waiting = added.flatMap((c) => c?.waiting ?? []);
+  const carrying = added.filter((c) => c?.carries).map((c) => ({ task: c.task, from: c.carries }));
   // DH-1619: with no task on the lane nothing lands, so the conflicts this prep recorded take the empty-lane route.
   if (!holdsTask(lane)) for (const c of left) {
     handOff(project, lane, { ...c, empty: true });
@@ -495,7 +502,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
   const merged = lane.steps.map((s) => s.task).join(' ');
   if (holdsTask(lane)) lines.push(forecast(project, lane, read.tip));
   lines.push(`lane head ${short(head(lane))}: ${merged || (contained.length ? 'no merge' : 'no task')}${contained.length ? `; contained ${contained.map((c) => c.task).join(' ')}` : ''}${holdsTask(lane) ? '; next: hb lane check' : ''}`);
-  return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, lines };
+  return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, lines };
 }
 
 // The line saying which checks hb lane check will run on the lane head and why (DH-2615), decided at the integration tip prep

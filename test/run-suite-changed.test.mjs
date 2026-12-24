@@ -1,6 +1,7 @@
 // DH-1501: tests that start the UI exercise every view through src/ui.mjs or the startUi helper and import no view
 // module, so the changed tier selects them when a src/ui-*.mjs view module changes, and not for their UI start alone.
-// DH-1703: a change to a document the copied-documents rule reads selects test/backlog-documents.test.mjs.
+// DH-1703, DH-2840: a changed page, README or skill starts none of the nine files that test a program and once read one of
+// them; the light files of test/scan/ hold those cases, and a change to the program still starts the file that tests it.
 // DH-1777, DH-2664: a change to a shipped workflow file selects the workflow description tests, the guide size test included.
 // DH-1854: a change to a guide page or the guide index selects the opening-summary rule's test.
 // DH-1661: a change to a view module alone selects test/ui-drawn.test.mjs, the drawn-page check.
@@ -44,7 +45,6 @@ write(counter, 'module.exports = 1;\n');
 write(counterTest, `import writes from '../${counter}';\n`);
 // Documents the copied-documents rule reads, one it does not, and the rule's test.
 for (const doc of ['README.md', 'docs/guide.md', 'docs/guide/local-remote.md', 'docs/costs.md']) write(doc, '# doc\n');
-write('test/backlog-documents.test.mjs', '\n');
 write('test/guide-index.test.mjs', '\n');
 // The website, its check, its publishing workflow, the app's colours and photo that the page repeats, and their test.
 const SITE = ['site/index.html', 'docs/site/check.py', '.github/workflows/pages.yml', 'src/ui-shell.mjs', 'src/ui-assets/trails-dark.webp'];
@@ -67,6 +67,20 @@ const TEXTS = ['docs/guide/local-remote.md', 'docs/guide.md', 'docs/readme-refer
     .map((name) => `components/delivery/skills/${name}.md`)];
 const workflowFile = (name) => `components/workflows/${name}/${name}.yaml`;
 for (const file of [...SLOW, ...TEXTS, workflowFile('hornbook-groom'), workflowFile('hornbook-task')]) write(file, '\n');
+// DH-2840: the nine files that test a program, the light files that hold their cases about pages, and the programs.
+const PROGRAM_TESTS = ['backlog-documents', 'backlog-landed', 'backlog-settings-owner', 'backlog-skeleton', 'dh-509-workflow-skill-component',
+  'dh-787-required-fields', 'no-harness-guidance', 'platform-support', 'suggestions'].map((name) => `test/${name}.test.mjs`);
+const LIGHT = ['test/scan/backlog-texts.test.mjs', 'test/scan/setup-texts.test.mjs'];
+const PROGRAMS = {
+  'components/backlog/commands/delivery.mjs': 'backlog-landed',
+  'components/backlog/commands/editing.mjs': 'backlog-skeleton',
+  'components/backlog/commands/grooming.mjs': 'dh-787-required-fields',
+  'components/backlog/commands/setup.mjs': 'backlog-documents backlog-settings-owner',
+  'src/brief.mjs': 'no-harness-guidance',
+  'bin/hb-main.mjs': 'no-harness-guidance',
+  'src/edit.mjs': 'dh-509-workflow-skill-component',
+};
+for (const file of [...PROGRAM_TESTS, ...LIGHT, ...Object.keys(PROGRAMS), 'components/delivery/skills/hb-batch/SKILL.md', 'components/delivery/skills/hb-delivery/backlog.md']) write(file, '\n');
 // DH-2654: two model sets, one of them read by name, and the tests that read the shipped sets.
 const SETS = ['model-sets/mix.yaml', 'model-sets/new-set.yaml'];
 const SET_READERS = ['deepseek', 'dh-785-init-model-set', 'metrics-cohorts', 'model-set-sonnet', 'model-sets', 'models', 'skill-text']
@@ -97,10 +111,23 @@ test('a change outside the UI modules does not select a test for its UI start al
   assert.deepEqual(changedSelection(base, dir).files, ['test/other.test.mjs']);
 });
 
-test('a change to a document the copied-documents rule reads selects its test', () => {
-  for (const doc of ['docs/guide/local-remote.md', 'README.md', 'docs/guide.md']) {
-    change(doc, '# changed\n', `change ${doc}`);
-    assert.ok(changedSelection(base, dir).files.includes('test/backlog-documents.test.mjs'), doc);
+test('a changed page, README or skill starts none of the nine files that test a program, only the light files with their cases', () => {
+  const started = {};
+  for (const text of ['README.md', ...TEXTS, 'components/delivery/skills/hb-batch/SKILL.md', 'components/delivery/skills/hb-delivery/backlog.md']) {
+    change(text, '# changed\n', `change ${text}`);
+    const { union } = changedSelection(base, dir);
+    for (const file of LIGHT) assert.ok(union.includes(file), `${text}: ${file}`);
+    const found = union.filter((file) => PROGRAM_TESTS.includes(file));
+    if (found.length) started[text] = found;
+  }
+  assert.deepEqual(started, {});
+});
+
+test('a changed program starts the file of the nine that tests it', () => {
+  for (const [program, names] of Object.entries(PROGRAMS)) {
+    change(program, '// changed\n', `change ${program}`);
+    const { files } = changedSelection(base, dir);
+    for (const name of names.split(' ')) assert.ok(files.includes(`test/${name}.test.mjs`), `${program}: ${name}`);
   }
 });
 

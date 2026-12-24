@@ -86,6 +86,56 @@ test('a ledger created in a linked worktree after init --local-remote records ma
   assert.equal(integrationOf(git(worktree, 'remote', 'get-url', 'origin')), 'main');
 });
 
+// DH-2723: hb init lets the setup actor land where the ledger created a moment later records, in every kind of checkout.
+test('hb init lets the setup actor land on the branch the new ledger records', () => {
+  const onTrunk = (project, ...push) => { git(project, 'checkout', '-q', '-b', 'trunk'); git(project, 'push', '-q', ...push, 'origin', 'trunk'); };
+  // A new linked worktree on a branch of its own that follows nothing.
+  const worktree = (root, project) => { git(project, 'worktree', 'add', '-q', '-b', 'claude/x', path.join(root, 'wt')); return path.join(root, 'wt'); };
+  const checkouts = {
+    'on trunk, pushed but following nothing': ['trunk', ({ project }) => { onTrunk(project); return project; }],
+    'on main': ['main', ({ project }) => project],
+    'on a branch that follows trunk of origin': ['trunk', ({ project }) => { onTrunk(project, '-u'); git(project, 'checkout', '-q', '-b', 'side', '--track', 'origin/trunk'); return project; }],
+    'a worktree, origin/HEAD names master': ['master', ({ root, project }) => {
+      git(project, 'push', '-q', 'origin', 'main:refs/heads/master');
+      git(project, 'remote', 'set-head', 'origin', 'master');
+      return worktree(root, project);
+    }],
+    'a worktree, origin/HEAD names nothing and the main checkout is on develop': ['develop', ({ root, project }) => {
+      git(project, 'checkout', '-q', '-b', 'develop');
+      git(project, 'remote', 'set-head', 'origin', '-d');
+      return worktree(root, project);
+    }],
+  };
+  for (const [name, [expected, prepare]] of Object.entries(checkouts)) {
+    const made = makeProject();
+    const dir = prepare(made);
+    initProject(dir, { probe: () => ({}), as: 'claude:setup' });
+    const { allow } = JSON.parse(fs.readFileSync(path.join(dir, 'hornbook.json'), 'utf8')).integration;
+    assert.deepEqual(allow, [{ target: expected, actors: ['claude:setup'] }], name);
+    task(dir, ['init', '--prefix', 'DH'], as);
+    assert.equal(integrationOf(made.remote), expected, name);
+  }
+});
+
+test('hb init without an origin keeps main for a later --local-remote', () => {
+  const root = tmp();
+  const repo = path.join(root, 'repo');
+  git(root, 'init', '-q', '-b', 'trunk', repo);
+  git(repo, 'config', 'user.name', 'tester');
+  git(repo, 'config', 'user.email', 'tester@example.com');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'app');
+  const saved = process.env.HB_HOME;
+  process.env.HB_HOME = path.join(root, 'hb-home');
+  try {
+    initProject(repo, { probe: () => ({}), as: 'claude:setup' });
+    initProject(repo, { localRemote: true, probe: () => ({}), as: 'claude:setup' });
+  } finally {
+    if (saved === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = saved;
+  }
+  assert.equal(git(repo, 'branch', '--show-current'), 'main');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(repo, 'hornbook.json'), 'utf8')).integration.allow[0].target, 'main');
+});
+
 test('an upstream on another remote is not origin, so the checked-out branch is recorded', () => {
   const { root, project, remote } = makeProject();
   const other = path.join(root, 'other.git');

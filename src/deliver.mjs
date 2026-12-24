@@ -5,7 +5,7 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
-import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
+import { failedStep, nothingToContinue, stoppedContinuation, unjudgedBuild } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
@@ -606,36 +606,19 @@ export async function deliver(project, id, actor, {
       const next = auto(state) ? `hb deliver ${id} --as ${actor}` : weighNext();
       return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${next}${auto(state) ? ' (admission auto applies its capacity check)' : ''}`, state, { source: res, nextAction: next });
     };
-    // The step whose failure ended a run, with its red check or its error; the later ones failed only because of it.
-    const failedStep = (res) => {
-      const step = Object.keys(res.nodes ?? {}).find((n) => res.nodes[n] === 'failed');
-      const check = ['verify', 'final-gate'].includes(step) && res.failedChecks?.find((c) => c.startsWith('check '));
-      const error = check || res.nodeErrors?.[step]?.replace(/^(?:\w+ )?node '[^']*' failed(?: \[exit -?\d+\])?: /i, '').replace(/[\s.]+$/, '');
-      return step ? `${step} failed${error ? `: ${error}` : ''}` : '';
-    };
     const failure = (res) => { const failed = failedStep(res); return failed && `: ${failed}`; };
     // What closes a fast lane: its gate's check stop, running out of tries (an answered pause leaves one), the step that saves
     // a review, and a check red in the last gate. The step tells them apart, because the record keeps only a part of a long error.
     const laneEnded = (res) => isFastLaneStop(res, res.verdict)
       || /^(?:implement failed: .* exceeded max iterations|implement-continue-check failed|save-review-r\d+ failed|final-gate failed: check )/.test(failedStep(res));
-    // The log of a check setup that failed after an approving review: a fix's in its round's folder, the last gate's at the top.
-    // The gate's own file says so, because a long setup output pushes its FAIL line out of the recorded error.
-    const failedSetup = (res) => {
-      const [, round] = /^(?:save-review-r(\d+)|final-gate) failed/.exec(failedStep(res)) ?? [null, null];
-      if (round === null || !res.artifacts) return null;
-      const dir = round ? path.join(res.artifacts, 'post-fix', String(round - 1)) : res.artifacts;
-      try { return readJson(path.join(dir, 'check-setup.json')).exitCode === 0 ? null : path.join(dir, 'check-setup.log'); } catch { return null; }
-    };
     // Work that only the same run can take further ends the call with the command that does so; a new run builds again.
     const sameRun = (res) => {
       // A run held for another account after a usage limit refuses hb run --resume; its hold names the handoff.
       if (res.recorded?.custody) return stop(res.recorded.held, state, { source: res, nextAction: `hb run --handoff ${res.run} --as ${actor}` });
-      // Nothing judged a finished build when its review step failed, or the setup of the checks after an approving review.
-      // A review the provider refused has ways on of its own, which the next call names.
-      const failed = failedStep(res), setup = failedSetup(res);
-      if (!(setup || /^review-r\d+ failed/.test(failed)) || res.status !== 'failed' || res.stopped || res.providerRefusal) return null;
+      const unjudged = unjudgedBuild(res);
+      if (!unjudged) return null;
       const nextAction = `hb run --resume ${res.run} --as ${actor}`;
-      return stop(`source run ${res.run} finished its build, but ${setup ? `the setup of its checks failed (log: ${setup}): ` : ''}${failed}. Fix that, then run ${nextAction}: it goes on with this run and does not build again`, state, { source: res, nextAction });
+      return stop(`source run ${res.run} finished its build, but ${unjudged}. Fix that, then run ${nextAction}: it goes on with this run and does not build again`, state, { source: res, nextAction });
     };
     const notReady = (st) => st.status.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
     const onlyApproval = (st) => notReady(st).length === 1 && notReady(st)[0] === 'no PO approval for the current version';
@@ -820,6 +803,7 @@ export async function deliver(project, id, actor, {
     if (state.status.stage === 'DONE') return { outcome: 'complete', task: id, reason: `task ${id} is already complete`, status: state.status };
     if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
       const continued = continuation(project, { id, version: state.show.version, claim: state.status.claim, decisions: state.show.interpretations ?? [], skip: unstarted,
+        stage: state.status.stage, taskHead: state.status.inputs?.taskBranch,
         inspectProofless: (row) => {
           try {
             const { stopped, stale } = sourceEvidence();
@@ -959,7 +943,10 @@ export async function deliver(project, id, actor, {
             : `source run did not produce a reviewed task ready for integration${cause}`;
         const recovery = over
           ? `; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for repair, independent re-review and fresh checks` : '';
-        return stop(why + recovery, state, { source });
+        // Only the gate's check stop, which it names in a problem line, can pass on the same commit (DH-2739).
+        const repeat = over && isFastLaneStop({ problems: source.problems }, source.verdict)
+          ? `; when the cause lies outside the change, fix it and run hb run --resume ${source.run} --as ${actor} first: it runs the checks again and does not build again` : '';
+        return stop(why + recovery + repeat, state, { source });
       }
     }
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });

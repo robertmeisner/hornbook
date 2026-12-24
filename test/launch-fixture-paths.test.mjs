@@ -102,3 +102,11 @@ test('a launcher that ended without the marker fails at once with its own output
   await assert.rejects(start(99).reached('stop'), /DH-99/);
   t.mock.timers.reset();
 });
+
+test('a launch whose test was cut off ends by itself', async t => {
+  const { start, wait } = fixture(t, 0, { engineMs: 3000 });
+  const run = start(1);
+  await run.reached();
+  await wait('done-DH-1'); // The supervisor's end; nothing publishes the run or marks it finished.
+  assert.equal((await run.done).code, 1);
+});

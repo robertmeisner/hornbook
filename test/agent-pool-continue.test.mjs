@@ -276,7 +276,10 @@ function exchange(changes = {}, params = startParams('/new'), elsewhere = false)
     const line = JSON.stringify(msg) + '\n';
     stream.write(line.slice(0, 7));
     stream.write(line.slice(7));
-    return JSON.parse(stream.read().toString());
+    // One read() returns everything buffered on Node 24 and one part on newer versions.
+    let text = '';
+    for (let part; (part = stream.read()) !== null;) text += part;
+    return JSON.parse(text);
   }
   const start = send({ id: 1, method: 'thread/start', params });
   return { start, send, reply: (msg) => send(msg, output) };

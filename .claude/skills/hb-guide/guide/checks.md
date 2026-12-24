@@ -165,7 +165,7 @@ A test that creates nested repositories should still prefer a folder under `os.t
 
 ## Checks judged outside the harness
 
-Some projects are graded by a benchmark runner or an outside evaluator rather than by tests the harness can run. Such a project declares that no internal check runs with the exact string:
+Some projects are graded by a benchmark runner or an outside evaluator rather than by tests the harness can run. A project that is not code, such as one of texts or designs, is often better served by a check: `checks` may name any command that fails when the work is wrong, such as a link or spelling check. A project without one declares that no internal check runs with the exact string:
 
 ```json
 "checks": "none"

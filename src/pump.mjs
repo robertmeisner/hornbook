@@ -1672,6 +1672,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       return !!integrationHead && integrationHead !== base;
     };
     const fastState = (s) => JSON.stringify([s?.fastLane?.eligible ?? null, s?.fastLane?.reason ?? null]);
+    // A task left out for another task's reviewed code also goes once that task's stage has changed (DH-2836); a failed
+    // read keeps the hold.
+    const stageChanged = (c) => { const stage = readStatus(c.task)?.stage; return !!stage && stage !== c.stage; };
     const set = [];
     // Highest priority first; sort is stable, so the ledger's order holds within one priority.
     for (const { id, condition } of [...verifying].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))) {
@@ -1679,7 +1682,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
         const held = holds.get(id), s = readStatus(id);
-        if (!(held.base && movedFrom(held.base)) && s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast)) {
+        if (!(held.base && movedFrom(held.base)) && s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast) && !held.carries?.some(stageChanged)) {
           const ready = held.tools?.every(({ tool, entry }) => {
             const release = tool === 'archon' ? readJson(path.join(releasePath(io.project, readActive(io.project).release), 'release.json')) : null;
             return toolReady(io.project, release, tool, entry);
@@ -1705,7 +1708,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       holds.set(id, { head: s?.reviewedHead ?? null, fast: fastState(s), tools });
       need(`land:tool:${id}:${holds.get(id).head}${holds.get(id).fast}:${tools.map((w) => `${w.tool}@${w.version}`).join(' ')}`, `${id} waits for a tool download and joins a lane once it is installed or its reviewed head or fast-lane state changes: ${tools.map(toolWaitLine).join('; ')}`);
     }
-    const left = set.filter((id) => !heads.has(id) && !waiting.has(id));
+    const carrying = new Map((prep.carrying ?? []).map((c) => [c.task, c.from]));
+    for (const [id, from] of carrying) {
+      const s = readStatus(id);
+      holds.set(id, { head: s?.reviewedHead ?? null, fast: fastState(s), carries: from });
+      need(`land:carries:${id}:${holds.get(id).head}${holds.get(id).fast}:${from.map((c) => `${c.task}@${c.stage}`).join(' ')}`, `${id} joins a lane once the stage of ${from.map((c) => c.task).join(' or ')}, its own reviewed head or its fast-lane state changes: ${(prep.lines ?? []).filter((l) => l.startsWith(`${id}: `)).join('; ')}`);
+    }
+    const left = set.filter((id) => !heads.has(id) && !waiting.has(id) && !carrying.has(id));
     if (left.length) {
       for (const id of left) { const s = readStatus(id); holds.set(id, { head: s?.reviewedHead ?? null, fast: fastState(s) }); }
       need(`land:left:${left.join(' ')}:${left.map((id) => `${holds.get(id).head}${holds.get(id).fast}`).join(' ')}`, `${left.join(' ')} could not join the lane and wait until their reviewed head or fast-lane state changes: ${(prep.lines ?? []).filter((l) => left.some((id) => l.startsWith(`${id}: `))).join('; ') || 'hb lane prep gave no reason'}`);

@@ -399,7 +399,7 @@ const missedReaders = [
     'active source and documentation use the current workflow names', /docs\/guide\/maintainers\.md/],
   ['bin/hb.mjs', 'next-step', ['Only the coordinator or PO of every task may land', 'Any actor may land'],
     'hb help <command> prints the usage and one example', /Only the coordinator or PO of every task may land/],
-  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-skeleton', ['**baseline:**', '**baseline**'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'scan/backlog-texts', ['**baseline:**', '**baseline**'],
     'the docs define the fields|the guide and the hb-delivery backlog section define each field', /hb-delivery defines baseline with an example/],
 ];
 
@@ -444,7 +444,7 @@ for (const [input, reader, edit, pattern, diagnostic] of missedReaders) {
 }
 
 test('--changed selects the exact union for adds, deletes and both sides of a rename (DH-1070)', () => {
-  const readers = ['guide-text', 'guide-links', 'backlog-skeleton', 'backlog-run', 'next-step', 'platform-support',
+  const readers = ['guide-text', 'guide-links', 'backlog-ready-rechecks', 'backlog-run', 'next-step', 'dh-965-personal-instructions',
     'dh-1029-security-md', 'hornbook-workflow-names'];
   const dir = fixture({ [QUICK_ONLY]: true, ...Object.fromEntries(readers.map((name) => [`test/${name}.test.mjs`, true])),
     // Four unrelated passing files keep the selected union (the quick tier plus the readers) under two thirds of the suite.

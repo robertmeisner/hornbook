@@ -329,6 +329,28 @@ export const originRoute = {
 
 export const workflowRef = (model, branch) => (model.route ?? originRoute).ref(branch);
 
+// The branch a new project lands tasks on, asked by hb init for integration.allow and by hb task init for the ledger, so
+// the two agree (DH-2723). On a private route it is the primary checkout's branch. On the default route: the branch of
+// origin the checked-out one follows (hb init --local-remote publishes a worktree branch as main), else the checked-out
+// one when origin has it, else the one origin/HEAD names, else the main checkout's, so a new worktree's own branch is
+// never taken for the project's. Reads only what is fetched here.
+export function projectBranch(project, route, git) {
+  // Only the line end goes: a branch name may end in a space character that trim() would take.
+  const read = (cwd, ...args) => { const res = git(cwd, args, { allowFail: true, raw: true }); return res.ok ? res.out.replace(/\r?\n$/, '') : ''; };
+  if (route.key) return read(route.primary, 'branch', '--show-current') || 'main';
+  const current = read(project, 'branch', '--show-current');
+  if (current) {
+    const [remote, ref = ''] = read(project, 'for-each-ref', '--format=%(upstream:remotename) %(upstream:remoteref)', `refs/heads/${current}`).split(' ');
+    if (remote === 'origin' && ref.startsWith('refs/heads/')) return ref.slice('refs/heads/'.length);
+    if (read(project, 'rev-parse', '--verify', '--quiet', route.ref(current))) return current;
+  }
+  const head = read(project, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD');
+  if (head.startsWith('refs/remotes/origin/')) return head.slice('refs/remotes/origin/'.length);
+  // The shared Git folder's own HEAD is the main checkout's, or a bare repository's default branch.
+  const shared = read(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  return (shared && read(project, '--git-dir', shared, 'branch', '--show-current')) || 'main';
+}
+
 export function workflowPushRoute(project, git, { route, env = process.env } = {}) {
   guardWorkflowGitContext(env);
   const config = workflowConfig(project, git);

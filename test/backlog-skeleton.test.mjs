@@ -1,12 +1,11 @@
-// DH-162: hb task new writes the full form, every section with one hint line and its marker lines, and the docs define
-// each field. Fixtures are built once per name and copied per test.
+// DH-162: hb task new writes the full form, every section with one hint line and its marker lines, and the docs
+// define each field (test/scan/backlog-texts.test.mjs). Fixtures are built once per name and copied per test.
 import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseTask, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
-import { guideText } from './guide-text.mjs';
 
 const CO = 'claude:coord';
 const KEYS = ['id', 'title', 'status', 'created_date', 'labels', 'dependencies', 'ordinal', 'po', 'owner', 'coordinator', 'implementer',
@@ -356,56 +355,6 @@ test('save names a missing Scope BEGIN even when Description contains that marke
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stderr, `note: section Scope lacks ${scope} under its heading, so its text may not be read\n`);
   assert.equal(file(p, id).replace(/^status: .*$/m, 'status: IDEA'), edited);
-});
-
-describe('the docs define the fields and say where text goes', () => {
-  const root = path.join(import.meta.dirname, '..');
-  const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  const guide = guideText();
-  const readme = read('docs/readme-reference.md');
-  const skill = read('components/delivery/skills/hb-delivery/SKILL.md');
-  const FIELDS = ['title', 'labels', 'dependencies', 'po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'paths', 'permissions'];
-  // One bullet per field, with its definition and one example in code.
-  const defined = (text, field) => new RegExp(`^\\s*- \\*\\*${field}:\\*\\* .*Example: \`${field}: `, 'm').test(text);
-
-  test('the guide has "The fields of a task" under Everyday use, before "A task from idea to done"', () => {
-    const everyday = guide.search(/^## Everyday use$/m);
-    const fields = guide.search(/^### The fields of a task$/m);
-    const idea = guide.search(/^### A task from idea to done$/m);
-    assert.ok(everyday >= 0 && everyday < fields && fields < idea, 'order');
-    assert.equal(guide.slice(everyday + 1, idea).match(/^## /m), null, 'no other ## heading between them');
-  });
-
-  test('the guide and the hb-delivery backlog section define each field with one example, and say which fields READY requires', () => {
-    const fieldsPart = guide.slice(guide.search(/^### The fields of a task$/m), guide.search(/^### A task from idea to done$/m));
-    assert.ok(skill.includes('(coordinator-playbook.md#backlog-records)'), 'entry directly routes task fields before editing');
-    const reference = read('components/delivery/skills/hb-delivery/coordinator-playbook.md');
-    const backlog = reference.split('## Backlog records\n')[1]?.split('\n## ')[0];
-    assert.ok(backlog, 'routed backlog section is present');
-    for (const f of FIELDS) {
-      assert.ok(defined(fieldsPart, f), `guide defines ${f} with an example`);
-      assert.ok(defined(backlog, f), `hb-delivery defines ${f} with an example`);
-      const fieldLine = (text) => text.split('\n').find((line) => line.trimStart().startsWith(`- **${f}:**`)).trim();
-      assert.equal(fieldLine(fieldsPart), fieldLine(backlog), `${f} has the same definition and example`);
-    }
-    assert.match(fieldsPart, /READY requires the nine fields/);
-    assert.match(backlog, /READY requires the nine fields/);
-  });
-
-  test('the guide says where text goes, that hint lines are not read, and what save and --description do', () => {
-    assert.match(guide, /Type each section's text between its marker lines, below its hint/);
-    assert.match(guide, /The hint lines are not read, so you may delete them/);
-    assert.match(guide, /prints one `note:` line on stderr that names the section and the line it lacks/);
-    assert.match(guide, /READY needs the fields and sections listed under/);
-  });
-
-  test('the README Backlog section says the full form is written, where text goes, hint lines are not read, and save names a section', () => {
-    const backlog = readme.slice(readme.search(/^## Backlog$/m), readme.search(/^## Run workflows$/m));
-    for (const s of ['writes the full form', 'type the text between', 'The hint lines are not read', 'names each section whose heading lacks a marker line',
-      'prints no such note for a complete file']) {
-      assert.ok(backlog.includes(s), s);
-    }
-  });
 });
 
 const note = (title, lacks) => `note: section ${title} lacks ${lacks.join(' and ')} under its heading, so its text may not be read\n`;

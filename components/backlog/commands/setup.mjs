@@ -13,8 +13,8 @@ import { CLOSED, ROLE_DEFAULTS, STAGE, projectOwner, quotesProblem, starHandover
 import { DEFAULT } from '../lib/next-step.mjs';
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { RedactRefusal, readStrings, rewriteHistory, valueMapper } from '../lib/redact.mjs';
-import { guardWorkflowWrite, pushWorkflowRefs } from '../lib/remotes.mjs';
-import { CHANNEL_SUMMARY, SUMMARY_FORM, activeRelease, agentOwner, agentOwnerHow, assertRemoteBranch, call, callerGroups, chatWords, defaultBranch, guardWrite, harness, LEDGER_COMMIT, listedHeads, load, loadLocal, newReceipt, out, ownerWrite, print, quotesKept, rawGit, remoteGit, routeName, routeRef, write } from '../task.mjs';
+import { guardWorkflowWrite, projectBranch, pushWorkflowRefs } from '../lib/remotes.mjs';
+import { CHANNEL_SUMMARY, SUMMARY_FORM, activeRelease, agentOwner, agentOwnerHow, assertRemoteBranch, call, callerGroups, chatWords, defaultBranch, guardWrite, harness, LEDGER_COMMIT, listedHeads, load, loadLocal, newReceipt, out, ownerWrite, print, quotesKept, remoteGit, routeName, routeRef, write } from '../task.mjs';
 
 // --out writes the bytes itself, because shells re-encode redirects (PowerShell 5.1 writes UTF-16).
 // What the rewritten head reads differently from the old one, once the listed strings and changed fingerprints are mapped:
@@ -67,22 +67,6 @@ function settingNote(opts, actor, key, admitted) {
   if (admitted.person) return channel ? ` (${channel})` : '';
   if (!channel) throw refuse(`${actor.id} may change ${key} ${admitted.via}, but an agent gives its reason: add --channel "<why and where it was decided>"; nothing was written`);
   return ` (${admitted.via}; channel: ${channel})`;
-}
-
-// The branch a new ledger lands tasks on: on the default route the checked-out branch's upstream on origin
-// (hb init --local-remote publishes a worktree branch as main), else the primary checkout's branch, else the default.
-function projectBranch() {
-  const current = rawGit(call.route.primary ?? call.project, ['branch', '--show-current'], { allowFail: true });
-  if (current.ok && current.out) {
-    const branch = current.out.replace(/\r?\n$/, '');
-    if (call.route.key) return branch;
-    const upstream = rawGit(call.project, ['for-each-ref', '--format=%(upstream:remotename) %(upstream:remoteref)', `refs/heads/${branch}`], { allowFail: true });
-    const [remote, ref = ''] = upstream.ok ? upstream.out.replace(/\r?\n$/, '').split(' ') : [];
-    return remote === 'origin' && ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : branch;
-  }
-  if (call.route.key) return 'main';
-  const head = rawGit(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true });
-  return head.ok && head.out.startsWith('origin/') ? head.out.slice('origin/'.length).replace(/\r?\n$/, '') : 'main';
 }
 
 function migrateManifest(opts) {
@@ -286,7 +270,7 @@ export default {
           const config = files.get('config.yml') ?? '';
           return { message: `Set the task prefix to ${opts.prefix}`, changes: [['config.yml', /^task_prefix:.*$/m.test(config) ? config.replace(/^task_prefix:.*$/m, () => line) : `${line}\n${config}`]] };
         }
-        const integration = projectBranch();
+        const integration = projectBranch(call.project, call.route, git);
         if (call.route.key) assertRemoteBranch(integration);
         return {
           message: 'Create the backlog',

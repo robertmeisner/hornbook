@@ -24,7 +24,7 @@ test('npm test runs the project test script, so a fixture that exits 1 without a
   copyRunnerImports(project);
 
   // Nested runs: the child must not inherit the parent runner's context or options (docs/testing.md, Nested test runs).
-  // The probe counts only its own runs: it takes a test root of its own, so the build's real registry is not touched.
+  // The probe takes a test root of its own.
   const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: path.join(TEST_TMP, 'probe-root'), HB_TEST_RESULTS: path.join(TEST_TMP, 'probe-results.json') };
   // The gate sets HB_TEST_RESULTS; this probe has no reporter file beside its runner and must still pass (DH-824).
   delete env.NODE_TEST_CONTEXT;
@@ -32,7 +32,7 @@ test('npm test runs the project test script, so a fixture that exits 1 without a
   const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });
   const out = `${run.stdout}${run.stderr}`;
   assert.equal(run.status, 0, out);
-  assert.match(out, /^# hb-test-concurrency \{"value":null,"runningSuites":1,/m);
+  assert.match(out, /^# hb-test-concurrency \{"value":null,"cores":\d+\}\s*$/m);
   assert.match(out, /^(?:ℹ|#) tests 1\s*$/m);
   assert.match(out, /^(?:ℹ|#) pass 1\s*$/m);
   assert.match(out, /^(?:ℹ|#) fail 0\s*$/m);

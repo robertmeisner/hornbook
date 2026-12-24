@@ -86,7 +86,7 @@ test('a module that no test imports selects the test of its name and the tests o
   });
 });
 
-// DH-2796: 31 is the four scans and the 27 names left in the list. Lower it with every name taken out; never raise it.
+// DH-2796: 31 is the number of names left in the list. Lower it with every name taken out; never raise it.
 const QUICK_LIMIT = 31;
 
 // The test/ files a test file loads, itself included: a program can also be started by a shared helper.

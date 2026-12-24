@@ -88,9 +88,9 @@ test('DH-1726: the start of a run on the RAM root removes day-old scratch and st
   make('run-old', old);
   make('isolation-old', old);
   make('run-fresh', fresh);
-  for (const kept of ['running-suites', 'stall-dumps', 'test-durations', 'stand-ins']) make(kept, old);
+  for (const kept of ['stall-dumps', 'test-durations', 'stand-ins']) make(kept, old);
   clearOldScratch(root, now, 'current-key');
-  assert.deepEqual(fs.readdirSync(root).sort(), ['run-fresh', 'running-suites', 'stall-dumps', 'stand-ins', 'test-durations']);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['run-fresh', 'stall-dumps', 'stand-ins', 'test-durations']);
   assert.deepEqual(fs.readdirSync(path.join(root, 'stand-ins')).sort(), ['current-key', 'fresh-key']);
 });
 

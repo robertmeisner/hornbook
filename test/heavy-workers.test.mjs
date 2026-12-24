@@ -71,7 +71,7 @@ test('the suite takes the budget as its number of test files at once; any other 
   assert.equal(testConcurrency({ cores: 20, limit: 2, workers: '1' }), 1);
   for (const workers of ['0', '-2', '2.5', '']) assert.equal(testConcurrency({ cores: 20, limit: 2, workers }), 10, workers);
   // With no other cap the budget is the cap.
-  assert.equal(testConcurrency({ cores: 20, active: 1, workers: '4' }), 4);
+  assert.equal(testConcurrency({ cores: 20, workers: '4' }), 4);
   assert.equal(testConcurrency({ cores: 20, limit: 0, workers: '4' }), 4);
   assert.deepEqual(suiteArgs({ cores: 20, limit: 2, workers: '12' }), ['--test', '--test-timeout=1800000', '--test-concurrency=12', 'test/**/*.test.mjs']);
 });

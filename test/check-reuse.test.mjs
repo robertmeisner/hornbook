@@ -19,7 +19,7 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   const key = checksKey(tree, r.config, 'r1');
   let [e] = r.entries();
   assert.match(e.executionId, /^[0-9a-f-]{36}$/, 'each actual execution has an id of its own (DH-1167)');
-  assert.deepEqual({ ...e, log: undefined, durationMs: undefined, loadAverage: undefined, executionId: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, execution: EXECUTION, durationMs: undefined, loadAverage: undefined, executionId: undefined, slowCheck: false, slowFiles: [], testConcurrency: null });
+  assert.deepEqual({ ...e, log: undefined, durationMs: undefined, loadAverage: undefined, executionId: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, execution: EXECUTION, durationMs: undefined, loadAverage: undefined, executionId: undefined, slowCheck: false, slowFiles: [] });
   assert.ok(Number.isInteger(e.durationMs));
   assert.ok(Number.isFinite(e.loadAverage) || e.loadAverage === null);
   assert.ok(fs.existsSync(e.log));

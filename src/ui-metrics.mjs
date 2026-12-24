@@ -911,7 +911,7 @@ const STYLE = `
 .dash-cohort>details.more{margin:0}.dash-cohort>details.more[open]{flex-basis:100%}
 .cohort-share{margin:0 6px;font-weight:600;font-variant-numeric:tabular-nums}
 .missed-line{margin:0 0 12px;font-size:var(--text-sm);color:var(--muted)}
-#metrics-misses>details.more{margin:0 0 14px}
+#metrics-misses>details.more{margin:0 0 14px}#metrics-misses summary{width:auto;max-width:max-content}#metrics-misses .meta{margin:12px 0 0;font-size:var(--text-sm)}
 #metrics-misses h3{margin:12px 0 4px;font-size:var(--text-sm)}
 .missed-builds{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 0;font-size:var(--text-sm);overflow-wrap:anywhere}
 .release-key{display:inline-flex;align-items:center;white-space:nowrap}.dash-how .release-key{margin-left:12px}

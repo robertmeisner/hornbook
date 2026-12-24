@@ -26,6 +26,7 @@ import { exists, git, markTempOwner, readJson, replaceFile, run, sha256, writeJs
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
+import { checkSays, landingSteps } from './check-fault.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -976,12 +977,17 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); writeJsonAtomic(at.file, j); };
     const tipNow = () => targetTip(project, j.integration, route);
     const remote = route.alias;
+    const movedFrom = (tip) => fail('target-moved', `${remote}'s ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
     progress('prepared', { candidate, evidence });
     // The ledger's range check comes before the checks (DH-697), so a candidate that needs a recheck is refused, by
     // name, before the suite is spent on it. Only a task still at VERIFY with the pinned reviewed head and baseline is
     // refused here; a changed task keeps the refusal the pins below give it. The same check runs again below, on the
     // ledger the update fences.
     if (!PUSHED.includes(from)) {
+      // DH-2875: a target that moved, as a repair of a red main moves it, ends this attempt before a check runs on the old
+      // state. A target that equals the candidate, or cannot be read, keeps its handling below.
+      const tip = tipNow();
+      if (tip && tip !== j.target && tip !== candidate) movedFrom(tip);
       const early = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
       if (!early.ok && early.stage === 'VERIFY' && early.reviewedHead === j.reviewedHead && early.batchBaseline === j.batchBaseline) fail('range-differs', early.problems.join('; '));
     }
@@ -995,7 +1001,16 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     const onTarget = (c) => (c.targetFailure ? `; ${c.targetFailure.id} also fails alone on ${j.integration} at ${c.targetFailure.target.slice(0, 12)}, so the target needs the fix` : '');
-    if (failed.length) fail('check-failed', checkFailedMessage(failed, onTarget));
+    if (failed.length) {
+      const said = checkFailedMessage(failed, onTarget);
+      mark('check-failed', said, at);
+      // DH-2875: what the check said and the next step are printed, not recorded: the journal keeps the refusal alone. The
+      // claimant decides only the form of the steps, so a ledger that cannot be read now gives them by hand.
+      let claimant = null;
+      try { claimant = taskScript(project, ['show', j.task, '--json']).derived.claim?.actor?.id ?? null; } catch { /* by hand */ }
+      const steps = landingSteps({ ...j, run: runId, claimant, onTarget: failed.every((c) => c.targetFailure) });
+      throw new Refusal('check-failed', `${said}${checkSays(failed.map((c) => ({ name: c.name, log: c.output })), project)}; next: ${steps}`, at.file);
+    }
     // The pins, inside the lock, immediately before the update.
     if (readActive(project).release !== j.release) fail('release-changed', `the active release changed to ${readActive(project).release} during the checks`);
     const pushedBefore = PUSHED.includes(from);
@@ -1005,7 +1020,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       if (!pushedHere(j, runId, candidate)) fail('ambiguous-update', `${j.integration} is recorded at ${from} without this run's intent and push proof; check ${remote}'s ${j.integration} before any further step`);
       if (!tip || !(tip === candidate || isAncestor(project, candidate, tip))) fail('not-contained', `${remote}'s ${j.integration} at ${tip ?? 'none'} does not contain the pushed candidate ${candidate}`);
     } else if (tip !== j.target) {
-      if (tip !== candidate) fail('target-moved', `${remote}'s ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
+      if (tip !== candidate) movedFrom(tip);
       if (from !== 'intent') fail('ambiguous-update', `${remote}'s ${j.integration} already equals the candidate, but this run recorded no intent; nothing in this run updated it`);
       if (!reconcile) fail('ambiguous-update', `${remote}'s ${j.integration} already equals the candidate but this run has no proof it pushed it; check, then run hb run --check ${runId} --as ${j.actor} --reconcile`);
       window = true;

@@ -1295,7 +1295,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   problems.push(...start);
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
-  problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt) : null));
+  const checked = passedBefore(artifacts, wt) && Array.isArray(checks) ? checks.find((c) => c?.reused === true)?.head : null;
+  problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt, checked) : null));
   // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules;
   // a profiled run is checked against the variant it ran.
   problems.push(...sessionProblems(detail.nodes ?? [], runProfile?.sessions?.[workflow] ?? release?.sessions?.[workflow] ?? {}));
@@ -5847,13 +5848,17 @@ const readDir = (dir) => (exists(dir) ? fs.readdirSync(dir).sort((a, b) => Numbe
 export const checksKey = (tree, config, release) => sha256(JSON.stringify([tree, config, release])).slice(0, 32);
 
 // The final commit's key, from the release copy of checks.json (a run step can edit the worktree copy); null when not keyable.
-export function checksExpected(project, releaseId, wt) {
-  if (!wt || !exists(wt)) return null;
-  const t = git(wt, 'rev-parse', 'HEAD^{tree}');
+// A run that passed before hb gave its worktree back (DH-2875) names the commit its result was for, `checked`: its files in
+// Git give the key, and checksProblems still wants a completed gate to have printed that key.
+export function checksExpected(project, releaseId, wt, checked = null) {
+  if (!wt) return null;
+  const there = exists(wt);
+  if (!there && !/^[0-9a-f]{40,64}$/.test(checked ?? '')) return null;
+  const t = there ? git(wt, 'rev-parse', 'HEAD^{tree}') : git(project, 'rev-parse', '--verify', '--quiet', `${checked}^{tree}`);
   const tree = t.ok ? t.stdout.trim() : '';
-  const st = git(wt, 'status', '--porcelain');
+  const clean = !there || (({ ok, stdout }) => ok && !stdout.trim())(git(wt, 'status', '--porcelain'));
   const config = sharedWorkflowFile(releasePath(project, releaseId), 'checks.json');
-  if (!tree || !st.ok || st.stdout.trim() || !exists(config)) return null;
+  if (!tree || !clean || !exists(config)) return null;
   const tiers = sharedWorkflowFile(releasePath(project, releaseId), 'check-tiers.json');
   return checksKey(tree, exists(tiers) ? { tier: 'full', contract: readJson(tiers) } : readJson(config), releaseId);
 }

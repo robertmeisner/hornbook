@@ -170,15 +170,6 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
   assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
 });
 
-test('run help describes the stored verdict and possible task note', () => {
-  const help = spawnSync(process.execPath, [HB, 'run', '--help'], { encoding: 'utf8', windowsHide: true });
-  assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /not reverified or re-recorded/);
-  assert.match(help.stdout, /may note a pending or changed build record on the task/);
-  assert.match(help.stdout, /--reverify verifies it again/);
-  assert.doesNotMatch(help.stdout, /nothing is written/);
-});
-
 test('a run that was not recorded as passed still gets the gone-worktree problem; --reverify needs --check', () => {
   const { s, record } = retired({ gate: 'failed' });
   assert.equal(JSON.parse(read(record)).verdict, 'blocked');

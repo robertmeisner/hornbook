@@ -197,7 +197,9 @@ const TEXT_READERS = [
   ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator'],
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session|identity|cli-origin|session|dashboard-status|brief))\.mjs$/, 'hb-help-light'],
   ['test/fixtures/hb-help-light.json', 'hb-help-light'],
-  [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session))\.mjs$/, 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
+  // DH-2841: the cases that read the help sit in command-help, so a changed help text starts no file with slow setup for them.
+  [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session))\.mjs$/, 'command-help dh-455-cli-identity dh-787-cli-first-run hornbook-store probe readme-quickstart trust uninstall-records'],
+  ['components/backlog/task.mjs', 'command-help'], // hb help task <command> prints the task script's own help
   // DH-2347: backlog-result-cache and backlog-invariants run or patch the task script through test/backlog-helpers.mjs and
   // import no command module; each caused a landing send-back (DH-2291, DH-2298). Solo 7.5 s and 41 s at load 27 to 30 on 2026-12-18.
   [/^components\/backlog\/(?:task|commands\/[^/]+)\.mjs$/, 'backlog-invariants backlog-landed backlog-result-cache backlog-run ' +
@@ -582,7 +584,10 @@ const launcherVariable = (k) => ((k.startsWith('HB_') && !k.startsWith('HB_TEST_
 
 // The environment of a test process: its own home, XDG and hb folders and a global Git config with only maintenance, gc and https off, all under dir, without
 // the launching shell's hb, Claude and provider settings. HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an
-// overridden HOME, the account's home does not.
+// overridden HOME, the account's home does not. Its PATH starts with a link to this checkout's own hb, so no test starts the
+// hb the person has installed (DH-2841). It stays as given on Windows, where a link needs a right that not every person has,
+// and for a copy of this runner without bin/hb.mjs beside it.
+const OWN_HB = path.join(import.meta.dirname, '..', 'bin', 'hb.mjs');
 export const TEST_GIT_CONFIG = '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[protocol "https"]\n\tallow = never\n';
 export function isolatedEnv(env, dir) {
   const home = path.join(dir, 'iso-home');
@@ -599,9 +604,16 @@ export function isolatedEnv(env, dir) {
   // makes Git create neither folder, and tests append to .git/info/exclude and write hooks.
   const gitTemplate = path.join(dir, 'git-template');
   for (const d of ['hooks', 'info']) fs.mkdirSync(path.join(gitTemplate, d), { recursive: true });
+  const bin = path.join(dir, 'iso-bin');
+  const ownHb = process.platform !== 'win32' && env.PATH && fs.existsSync(OWN_HB);
+  if (ownHb && !fs.existsSync(path.join(bin, 'hb'))) {
+    fs.mkdirSync(bin, { recursive: true });
+    fs.symlinkSync(OWN_HB, path.join(bin, 'hb'));
+  }
   const out = {
     ...Object.fromEntries(Object.entries(env).filter(([k]) => !launcherVariable(k))),
     HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, TMPDIR: tmp, TMP: tmp, TEMP: tmp, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_TEMPLATE_DIR: gitTemplate,
+    ...(ownHb && { PATH: `${bin}${path.delimiter}${env.PATH}` }),
     // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
     ...IDENTITY,
     // No test may start the background release check; a test of it clears this in its own process (DH-177).

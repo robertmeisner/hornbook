@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { CLI_TIMEOUT_MS, cliIdentity } from '../src/cli-origin.mjs';
 import { storeDir } from '../src/util.mjs';
 import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -17,6 +18,9 @@ const { test: testScript } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'pac
 
 // A machine with no RAM-backed temporary folder, so these cases keep checking the disk root.
 const NO_RAM = { platform: 'darwin' };
+
+// The PATH isolatedEnv makes of `given`: this checkout's own hb comes first, except on Windows (DH-2841).
+const ownFirst = (dir, given) => (process.platform === 'win32' ? given : `${path.join(dir, 'iso-bin')}${path.delimiter}${given}`);
 
 test('testRoot uses HB_TEST_TMP when it is set, otherwise the test-tmp folder of the home', () => {
   assert.equal(testRoot({ HB_TEST_TMP: 'relative-root' }, '/home/x', NO_RAM), path.resolve('relative-root'));
@@ -113,7 +117,7 @@ test('DH-2318: clearing day-old scratch keeps the reusable backlog fixture cache
 test('isolatedEnv puts the home, XDG and hb folders and a global Git config with maintenance, gc and https off under the folder it is given', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-'));
   const env = isolatedEnv({ PATH: 'kept', HB_TEST_REAL_HOME: 'C:/account', GIT_AUTHOR_NAME: 'person' }, dir);
-  assert.equal(env.PATH, 'kept');
+  assert.equal(env.PATH, ownFirst(dir, 'kept'));
   assert.equal(env.GIT_AUTHOR_NAME, 'hb tests', 'commits take the test identity, not the person\'s');
   assert.equal(env.HOME, path.join(dir, 'iso-home'));
   assert.equal(env.USERPROFILE, env.HOME);
@@ -136,6 +140,18 @@ test('isolatedEnv points TMPDIR, TMP and TEMP at a folder under the folder it is
   const tmp = path.join(dir, 'iso-tmp');
   assert.deepEqual([env.TMPDIR, env.TMP, env.TEMP], [tmp, tmp, tmp]);
   assert.ok(fs.statSync(tmp).isDirectory());
+});
+
+// Windows keeps the person's PATH: a link there needs a right that not every person has.
+test("a test never starts the hb the person has installed: this checkout's own comes first", { skip: process.platform === 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-path-'));
+  const mark = path.join(dir, 'started');
+  const installed = path.join(dir, 'installed');
+  fs.mkdirSync(installed);
+  fs.writeFileSync(path.join(installed, 'hb'), `#!/bin/sh\necho started > '${mark}'\n`, { mode: 0o755 });
+  const env = isolatedEnv({ ...process.env, PATH: `${installed}${path.delimiter}${process.env.PATH}` }, dir);
+  assert.equal(cliIdentity(env, CLI_TIMEOUT_MS).state, 'same', "the hb a test finds on its PATH is the person's, not this checkout's");
+  assert.equal(fs.existsSync(mark), false, "the person's hb was started");
 });
 
 test('isolatedEnv gives a new repository the hooks and info folders and none of the sample hooks', () => {
@@ -171,7 +187,7 @@ test('isolatedEnv removes the launching shell\'s hb, Claude and provider variabl
     assert.equal(env[k], undefined, k);
   }
   assert.equal(env.HB_HOME, path.join(dir, 'iso-hb-home'), 'the launcher HB_HOME is replaced by the isolated one');
-  assert.equal(env.PATH, 'kept');
+  assert.equal(env.PATH, ownFirst(dir, 'kept'));
   assert.equal(env.HB_TEST_RESULTS, 'results.json');
   assert.equal(env.HB_TEST_REAL_HOME, 'C:/account');
   assert.equal(env.HB_DH1131_REAL_ARCHON_TEST, '1', 'a documented test opt-in flag passes through (DH-1152)');

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { git, task } from './backlog-helpers.mjs';
 import { deliverProject, GATES, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
 import { buildBatch, checkRun } from '../src/archon.mjs';
+import { sharedCopy } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -16,12 +17,14 @@ let warmUsed = false;
 const freshProject = () => (warmUsed ? deliverProject() : ((warmUsed = true), warm));
 
 // DH-1238: deliverProject() throws when the snapshot copy already holds the stand-in, and links it afterwards, so a
-// delivered copy's Archon is the Node executable's own inode wherever the filesystem links (stats only, no 126 MB read).
-test('the stand-in Archon in a delivered copy is the Node executable itself where the filesystem links', { skip: process.versions.bun && 'under Bun the stand-in is a launcher file of its own, not a link to the runtime (DH-1911)' }, () => {
+// delivered copy's Archon is the Node executable's own inode wherever that can be linked (stats only, no 126 MB read), and
+// else the shared copy's: another filesystem, or a Windows user who may not link a program below C:\Program Files (DH-2891).
+test('the stand-in Archon in a delivered copy is the Node executable itself where it can be linked, else the shared copy', { skip: process.versions.bun && 'under Bun the stand-in is a launcher file of its own, not a link to the runtime (DH-1911)' }, () => {
   const placed = fs.statSync(path.join(warm.home, '.dev-harness/tools/archon/test', path.basename(process.execPath)));
-  const node = fs.statSync(process.execPath);
-  if (placed.dev !== node.dev) return; // another filesystem: placeStandIn copied, and its own test covers that fallback
-  assert.equal(placed.ino, node.ino);
+  let source = process.execPath;
+  try { fs.linkSync(source, path.join(warm.root, 'link-probe')); } catch { source = sharedCopy(source, process.env.HB_TEST_TMP); }
+  const expected = fs.statSync(source);
+  assert.deepEqual([placed.dev, placed.ino], [expected.dev, expected.ino]);
 });
 
 // A project with DH-1 and DH-2 claimed by codex:w1, and a fake Archon that prints one detail fixture.

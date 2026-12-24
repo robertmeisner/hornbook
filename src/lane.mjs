@@ -890,7 +890,8 @@ export function laneCheck(project, request = null) {
             if (reason) withheld = `quick tier ${name}: ${reason}`;
           }
           if (list) lists[tier]?.set(name, list);
-          return list && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
+          // A failed afterFix record keeps the mark too, for the verdict's line; reuse and landing take no failed record (DH-2891).
+          return (list || (tier === 'afterFix' && r.exitCode !== 0)) && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
         };
         // A passed quick or afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone,
         // except that a passed record marked wholeSuite stands in its full check's place, which does not run (DH-1455); a
@@ -1021,7 +1022,7 @@ export function laneCheck(project, request = null) {
       const noSetup = ownFailed && !checkSetup ? `the lane ran ${ownFailed} with no check setup, so the failure can be a missing setup rather than the code (${SETUP_DOC})` : null;
       if (ownFailed) lines.push(`the own test file ${ownFailed} failed, so the quick tier, the changed tier and the whole suite did not run`, ...(noSetup ? [noSetup] : []));
       if (quickFailed) lines.push('the quick tier failed, so the changed tier and the whole suite did not run');
-      if (changedFailed) lines.push('the changed tier (afterFix) failed, so the whole suite did not run');
+      if (changedFailed) lines.push(records.at(-1).timing?.wholeSuite ? 'the whole suite ran in the changed tier (afterFix) and failed' : 'the changed tier (afterFix) failed, so the whole suite did not run');
       // The suspects: the first merge that fails the file run alone (none when it fails at the base or is unsteady),
       // else the tasks whose own merged patch touches a file the failing output names; a check that ran out of time names none.
       // shortcut: matches the repository-relative path as written in the output; a reporter that prints only base names

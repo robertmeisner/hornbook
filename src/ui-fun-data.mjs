@@ -19,7 +19,7 @@ const STEPS = {
   close: 'it was closed', 'scope-change': 'its scope changed', answer: 'a question was answered', checkpoint: 'its work was saved', reopen: 'it was opened again',
 };
 
-const within = (promise, ms) => { let timer; return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer)); };
+export const within = (promise, ms) => { let timer; return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer)); };
 
 // `state` is the page server's (src/ui.mjs). The reader answers the state of now for the projects given.
 export function nowReader(state) {

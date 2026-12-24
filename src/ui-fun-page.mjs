@@ -6,21 +6,22 @@ import path from 'node:path';
 import { draw } from './ui-assets/fun/draw.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { nowReader } from './ui-fun-data.mjs';
+import { doneReader } from './ui-fun-done.mjs';
 import { builderRoot } from './identity.mjs';
 import { barePage, releaseBanner } from './ui-shell.mjs';
 
 const BASE = '/hb-ui/fun/', TYPES = { '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs'].flatMap((name) => {
+const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs'].flatMap((name) => {
   try { return [[name, fs.readFileSync(path.join(builderRoot, 'src', 'ui-assets', 'fun', name), 'utf8')]]; } catch { return []; }
 }));
-const ANSWERS = { 'now.json': nowReader };
+const ANSWERS = { 'now.json': nowReader, 'done.json': doneReader };
 
 function page(projects, chosen, state, { boot, notice }) {
   const link = (href, name, on) => `<a href="${escapeHtml(href)}"${on ? ' aria-current="page"' : ''}>${escapeHtml(name)}</a>`;
   const filter = projects.length < 2 ? '' : `<nav class="fun-filter" aria-label="Project">${link('/fun', 'All projects', !chosen)}${projects.map((p) => link(`/fun?project=${encodeURIComponent(p.key)}`, p.name, p === chosen)).join('')}</nav>`;
   return barePage({
     title: `Fun mode · ${chosen?.name ?? (projects.length > 1 ? 'All projects' : projects[0].name)}`, scene: 'figure', boot,
-    head: `<link rel="stylesheet" href="${BASE}fun.css">`,
+    head: [...FILES.keys()].filter((name) => name.endsWith('.css')).map((name) => `<link rel="stylesheet" href="${BASE}${name}">`).join(''),
     body: `<div class="fun-page"><header class="fun-top"><a class="fun-back" href="/">Back to the panel</a>${filter}</header>
 ${notice ? releaseBanner(notice) : ''}<p class="fun-lost" id="fun-lost" role="status" hidden></p>
 <main class="main" id="fun-stage">${draw(state)}</main></div>
@@ -40,7 +41,7 @@ export function funAnswers(state, notice) {
     const key = searchParams.get('project'), chosen = key === null ? null : state.byKey.get(key);
     if (key !== null && !chosen) return null;
     const projects = chosen ? [chosen] : state.projects;
-    if (name) return { body: JSON.stringify(await answers[name](projects)), type: 'application/json; charset=utf-8' };
+    if (name) return { body: JSON.stringify(await answers[name](projects, searchParams)), type: 'application/json; charset=utf-8' };
     return { body: page(state.projects, chosen, await answers['now.json'](projects), { boot: state.boot, notice: notice() }), type: 'text/html; charset=utf-8' };
   };
 }

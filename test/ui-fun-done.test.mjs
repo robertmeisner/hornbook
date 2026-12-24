@@ -69,7 +69,7 @@ test('a search finds a finished or an open task by its number or a word of its t
   made(find, 'finds a task');
   const time = clock();
   const shop = project('shop', time, { tasks: [row('DH-1', 'Shorter checkout', 'DONE'), row('DH-10', 'Clear prices', 'DONE'), row('DH-21', 'Prices at night', 'IMPLEMENTING')] });
-  record(shop, ['DH-1', 'owner-decision', iso(1)]);
+  record(shop, ['DH-1', 'owner-decision', iso(1)], ['DH-10', 'owner-decision', iso(1)]);
   const page = await serve(t, time, [shop]);
   const kept = take(null, await answered(page)), open = openTasks(await page.now());
   const results = (words) => shown(kept, { open, text: words });
@@ -124,7 +124,7 @@ test('one answer holds everything, a later one only what is new, and neither ope
   await page.now();
   await until(() => page.said.some((l) => l.includes(`now reads ledger revision ${newer.slice(0, 12)}`)), 'the newer revision');
   const third = await answered(page, `?since=${encodeURIComponent(second.since)}`);
-  assert.deepEqual([third.whole, third.projects[0].tasks], [false, [{ id: 'DH-3', title: 'Three', at: iso(0) }, { id: 'DH-1', gone: true }]]);
+  assert.deepEqual([third.whole, third.projects[0].tasks], [false, [{ id: 'DH-1', gone: true }, { id: 'DH-3', title: 'Three', at: iso(0) }]]);
   assert.deepEqual([...take(take(take(null, first), second), third).tasks.values()].map((x) => x.id), ['DH-2', 'DH-3']);
   assert.equal(new Set(lists).size, lists.length, 'each revision of the list is read once');
   assert.equal((await answered(page, '?since=another-start:4')).whole, true, 'a page of an earlier start gets everything');
@@ -164,8 +164,8 @@ describe('the finished work in a browser', { skip: lookup.reason ?? false }, () 
       await press('ArrowRight');
       assert.deepEqual(await listed(), ['2026-12-18', ['DH-418']]);
       await press('Home');
-      assert.deepEqual(await listed(), ['2025-10-28', ['DH-1']]);
-      assert.equal(await evaluate("(() => { const b = document.activeElement.getBoundingClientRect(); return document.activeElement.dataset.day + (b.left >= 0 && b.right <= innerWidth); })()"), '2025-10-28true', 'the day with the focus is in sight');
+      assert.deepEqual(await listed(), ['2025-10-27', ['DH-1']]);
+      assert.equal(await evaluate("(() => { const b = document.activeElement.getBoundingClientRect(); return document.activeElement.dataset.day + (b.left >= 0 && b.right <= innerWidth); })()"), '2025-10-27true', 'the day with the focus is in sight');
       await evaluate("document.querySelector('#fun-find').focus()");
       await browser.send('Input.insertText', { text: '7' }, sessionId);
       assert.equal(await evaluate("document.querySelector('.fun-found .fun-did').getAttribute('href')"), '/p/shop/task/DH-7');

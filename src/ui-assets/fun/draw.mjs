@@ -17,11 +17,11 @@ export function minutes(n) {
 }
 const page = (key, rest) => `/p/${encodeURIComponent(key)}/${rest}`;
 const runPage = (key, id) => page(key, `workflows/run/${encodeURIComponent(id)}`);
-const taskPage = (key, id) => page(key, `task/${encodeURIComponent(id)}`);
+export const taskPage = (key, id) => page(key, `task/${encodeURIComponent(id)}`);
 const landingPage = (key, id) => page(key, `workflows/landing/${encodeURIComponent(id)}`);
 // The space between its parts keeps its spoken name in words.
 const thing = (cls, key, href, about, inner, more = '') => `<a class="${cls}" data-key="${escape(key)}" href="${escape(href)}" aria-description="${escape(about)}"${more}>${inner.replace(/(<\/(?:b|span)>)(?=<span)/g, '$1 ')}</a>`;
-const folded = (key, items, shown, wrap) => wrap(items.slice(0, shown))
+export const folded = (key, items, shown, wrap) => wrap(items.slice(0, shown))
   + (items.length > shown ? `<details class="fun-more" data-key="more:${key}"><summary>${items.length - shown} more</summary>${wrap(items.slice(shown))}</details>` : '');
 const part = (name, title, inner) => `<section class="fun-part part-${name}" data-key="part:${name}" aria-labelledby="part-${name}"><h2 id="part-${name}" tabindex="-1">${title}</h2>${inner}</section>`;
 
@@ -128,7 +128,11 @@ function machine(state) {
   return `<footer class="fun-foot" data-key="part:foot">${versions.join('')}${facts.length ? `<span>${facts.join(' · ')}</span>` : ''}</footer>`;
 }
 
-const PARTS = [attention, agents, way, landings, lately, machine];
+// The finished work (DH-2890) is drawn by done.mjs, in the browser alone: it has its own answer and what a person has
+// chosen or typed in it. `data-own` keeps the page's own drawing out of it.
+const finished = () => part('done', 'Finished, day by day', '<div id="fun-done" data-own><p class="fun-rest">Reading what was finished…</p></div>');
+
+const PARTS = [attention, agents, way, finished, landings, lately, machine];
 export function draw(state) {
   const busy = state.projects.reduce((n, p) => n + working(p).length + (p.landing ? 1 : 0), 0);
   return `<h1 class="fun-now" id="fun-now-said" tabindex="-1">${escape(sentence(state))}</h1><span class="fun-pulse${busy ? '' : ' still'}" style="--beat:${(6 / Math.sqrt(busy || 1)).toFixed(1)}s" aria-hidden="true"></span>`

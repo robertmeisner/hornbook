@@ -10,7 +10,7 @@ import { importCommits, setup, task } from './backlog-helpers.mjs';
 process.env.HB_FETCH_WINDOW = '0';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ON = 'fast lane: enabled; source maxFiles 3, maxLines 300; support (tests and docs) maxSupportFiles 6, maxSupportLines 600';
+const ON = 'fast lane: enabled; task size small, up to 3 criteria; source maxFiles 3, maxLines 300; support (tests and docs) maxSupportFiles 6, maxSupportLines 600';
 const lane = (text) => text.split('\n').filter((l) => l.includes('fast lane:'));
 
 test('hb brief shows the fast lane off, then enabled with its default and its set caps', () => {
@@ -19,7 +19,7 @@ test('hb brief shows the fast lane off, then enabled with its default and its se
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   assert.deepEqual(lane(task(project, ['brief'])), [`  ${ON}`]);
   task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":1,"maxSupportLines":100}'], { as: 'human:robert' });
-  assert.deepEqual(lane(task(project, ['brief'])), ['  fast lane: enabled; source maxFiles 1, maxLines 300; support (tests and docs) maxSupportFiles 6, maxSupportLines 100']);
+  assert.deepEqual(lane(task(project, ['brief'])), ['  fast lane: enabled; task size small, up to 3 criteria; source maxFiles 1, maxLines 300; support (tests and docs) maxSupportFiles 6, maxSupportLines 100']);
 
   // hb start shows it to the coordinator and the PO, and not to a builder.
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });

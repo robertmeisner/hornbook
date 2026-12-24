@@ -11,6 +11,17 @@ export const STATUSES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 
 // The thinking efforts a task card may name, the same levels model mappings and the build accept (DH-1032).
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
+// The two words of `taskSize` (DH-2820) and every number they set: the criteria and checks a draft aims at, the criteria
+// or plan steps above which it is split, and what the fast lane lets through.
+export const TASK_SIZES = {
+  small: { criteria: 5, checks: 10, splitAbove: 6, lane: { maxCriteria: 3, maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 } },
+  large: { criteria: 8, checks: 20, splitAbove: 8, lane: { maxCriteria: 8, maxFiles: 10, maxLines: 900, maxSupportFiles: 18, maxSupportLines: 1800 } },
+};
+// The word a card names, or empty text.
+export const cardSize = (meta) => String(meta?.taskSize ?? '').trim();
+// The word that counts for a task: its card's (or a fast-lane selection's), else the project's. A word nobody knows is small.
+export const sizeWord = (hb, meta) => ((cardSize(meta) || hb?.taskSize) === 'large' ? 'large' : 'small');
+
 // Section key -> heading and Backlog.md sentinel id. Checklists use AC/DOD markers. `hint` is the line under the heading
 // of a new task's form; the parser never reads it.
 export const SECTIONS = {
@@ -428,6 +439,14 @@ export function taskSize(task, hb = {}) {
   return { chars, budget, over: chars > budget, largest, criteria, steps, paths, class: SIZE_CLASSES.find(fits)?.name ?? 'XL' };
 }
 
+// What a draft of the task aims at. A project's own maxTaskCriteria or maxTaskChecks only lowers an aim: a higher number
+// moves just the advice of taskCheckFinding, and null turns that advice off.
+export function taskAims(hb, meta) {
+  const word = sizeWord(hb, meta), { criteria, checks, splitAbove } = TASK_SIZES[word];
+  const own = (value, aim) => (Number.isInteger(value) && value > 0 ? Math.min(value, aim) : aim);
+  return { taskSize: word, criteria: own(hb.maxTaskCriteria, criteria), checks: own(hb.maxTaskChecks, checks), splitAbove };
+}
+
 // Quoted interface text and code spans count as one piece of a check, whatever punctuation they hold. A span opens
 // after a space or bracket and closes before one, stays on its line and holds at most 120 characters; anything else is
 // counted as unquoted text, so an inch mark (5" wide. It is 6" tall.) never pairs with one in a later sentence.
@@ -443,7 +462,8 @@ export function taskCheckFinding(task, hb = {}) {
     if (value !== null && (!Number.isInteger(value) || value <= 0)) throw new Error(`hb.json ${key} must be a positive integer or null`);
     return value;
   };
-  const criteriaLimit = limit('maxTaskCriteria', 5), checksLimit = limit('maxTaskChecks', 10);
+  const size = TASK_SIZES[sizeWord(hb, task.meta)];
+  const criteriaLimit = limit('maxTaskCriteria', size.criteria), checksLimit = limit('maxTaskChecks', size.checks);
   const enforcement = hb.taskSizeEnforcement === undefined ? 'warn' : hb.taskSizeEnforcement;
   if (!['warn', 'refuse'].includes(enforcement)) throw new Error('hb.json taskSizeEnforcement must be warn or refuse');
   const criteria = task.sections.acceptance.length;

@@ -52,7 +52,7 @@ Acceptance is the last [stage](#stage) before DONE: the owner, or the product ow
 
 ## Fast lane
 
-The fast lane is a shorter route for a small fix that has not been [groomed](#groom) yet. The coordinator writes its task card with one to three observable criteria, and the product owner approves it as [READY](#ready) without the full groom; review and [acceptance](#acceptance) stay required.
+The fast lane is a shorter route for a small fix that has not been [groomed](#groom) yet. The coordinator writes its task card with one to three observable criteria (up to eight in a project or on a task whose size is set to `large`), and the product owner approves it as [READY](#ready) without the full groom; review and [acceptance](#acceptance) stay required.
 
 ## Cohort
 

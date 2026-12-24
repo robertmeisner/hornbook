@@ -228,6 +228,7 @@ const CAUSES = {
     says: () => 'it holds a Git repository of its own in "inner"',
   },
   'a locked folder': { change: (s, l) => git(s.project, 'worktree', 'lock', '--reason', 'kept by a person', l.wt), says: () => 'fatal: cannot remove a locked working tree, lock reason: kept by a person', failed: true },
+  'a cancelled run': { change: (s, l) => { s.runs.find((r) => r.id === l.run).status = 'cancelled'; write(s); }, says: (l) => `the landing of run ${l.run} was cancelled` },
   'no landing record, with the commit on origin': {
     change(s, l) {
       fs.rmSync(statePath(s.project, 'integration', `${l.run}.json`));

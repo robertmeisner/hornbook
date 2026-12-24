@@ -2,6 +2,8 @@
 // stub console. No model call, no real Archon, no browser and not the person's homes.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { once } from 'node:events';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import http from 'node:http';
 import test from 'node:test';
 import path from 'node:path';
@@ -322,7 +324,8 @@ const styleRules = (html) => [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].m
 test('phone width: a why line holding a long unbreakable token keeps the outcome block within a 390 px window', async () => {
   const body = await runPage(7);
   assert.ok(KEY_LINE.split(' ').at(-1).length * 7 > 354, 'the token is wider than a phone at any 13 px font');
-  assert.ok(outcome(body).includes(`<details class="more"><summary>${KEY_LINE}</summary>`), 'the token is the folded first line of a why item');
+  const line = KEY_LINE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(outcome(body), new RegExp(`<details class="more"><summary>Full message</summary>[\\s\\S]*<li>${line}\n`), 'the token stands in the folded message, whole');
   const rules = [...styleRules(body)].map(([, sel, decl]) => [sel.split(',').map((x) => x.trim()), decl.split(';')]);
   const tracks = rules.filter(([sels]) => sels.includes('.outcome-facts div')).flatMap(([, d]) => d.filter((x) => x.startsWith('grid-template-columns:')))
     .map((x) => x.slice('grid-template-columns:'.length));
@@ -334,8 +337,7 @@ test('phone width: a why line holding a long unbreakable token keeps the outcome
   }
   const has = (match, decl) => rules.some(([sels, d]) => sels.some(match) && d.includes(decl));
   assert.ok(has((x) => x === '.outcome-facts dd', 'overflow-wrap:anywhere'), 'a fact breaks a long token');
-  assert.ok(has((x) => x === 'details.more>summary', 'width:max-content'), 'a fold summary is as wide as its text by default');
-  assert.ok(has((x) => /\.why-list\b.*summary$/.test(x), 'max-width:100%'), 'a why fold summary is capped at its box');
+  assert.ok(has((x) => x === '.why-list li', 'overflow-wrap:anywhere'), 'a line of the folded message breaks it too');
 });
 
 // DH-1794: a step link stays on the page: it names its step's card, which the page holds in the pinned panel.
@@ -486,13 +488,19 @@ test('one line says the changed files cannot be shown when Git lacks the commits
   build(31, { from: 'a'.repeat(40), to: 'b'.repeat(40) });
   assert.deepEqual(said(await runPage(31)), ['The changed files cannot be shown: Git does not hold the commits of this run.']);
   // A stand-in Git that never answers; the page kills it at the injected limit.
-  const slow = path.join(f.b.root, 'slow-git.mjs'), started = path.join(f.b.root, 'slow-git.pid');
-  fs.writeFileSync(slow, `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(started)}, String(process.pid));\nsetTimeout(() => {}, 60000);\n`);
+  const slow = path.join(f.b.root, 'slow-git.mjs');
+  fs.writeFileSync(slow, 'setTimeout(() => {}, 60000);\n');
   const head = git(f.dir, 'rev-parse', 'HEAD');
   build(32, { from: head, to: head });
   const ctx = { now: T0, ownRuns: async () => ({ runs: [] }), changedFiles: { command: [process.execPath, slow], limitMs: 300 } };
+  const children = [], seen = ({ process: child }) => children.push({ child, ended: once(child, 'exit') });
+  subscribe('child_process', seen);
   const before = performance.now();
   const body = await WORKFLOWS_VIEW.route({ project: { key: 'shop', name: 'shop', dir: f.dir }, parts: ['p', 'shop', 'workflows', 'run', ID(32)], query: new URLSearchParams(), ctx });
+  unsubscribe('child_process', seen);
   assert.deepEqual(said(body), ['The changed files cannot be shown: Git did not answer in time.']);
   assert.ok(performance.now() - before < 30000, 'the page did not wait for Git');
+  const git32 = children.find(({ child }) => child.spawnargs.includes(slow));
+  await git32.ended;
+  assert.equal(git32.child.signalCode, 'SIGKILL', 'and it left no Git behind');
 });

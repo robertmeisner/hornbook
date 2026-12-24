@@ -111,7 +111,7 @@ function stepError(error) {
   if (!bare || bare === 'no diagnostic output') return null;
   const passed = passedOnly(bare);
   let text = bare.replace(/^\[std(?:err|out)\]\s*/, '');
-  if (raw.length >= KEPT) {
+  if (error.length >= KEPT) {
     text = `${text.replace(/\s*\S*$/, '')}…`;
     if (/ running '[^']*': /.test(raw)) text = `… ${text.replace(/^\S*\s+/, '')}`;
   }
@@ -145,11 +145,12 @@ function reviewSentence(review, failed) {
   return say(`The review of round ${review.round} ${what}${id ? `, ${blockers.length > 1 ? 'first ' : ''}${id}` : ''}`, text);
 }
 
-// Why an unsuccessful run stopped: `sentence`, one plain sentence, and `full`, every message it was made from, as text.
+// Why an unsuccessful run stopped: `sentence`, one plain sentence; `messages`, every message the run recorded of it, and
+// `full`, the same as one text with the findings of a review that stopped it.
 // `row`: its verdict row in the run journal; `record`: its run record, or null; `dir`: its artifacts folder, or null;
 // `node`: the failed or stopped step a live step graph shows, for a run whose record names none.
 export function runReason({ row, record, dir = null, node = null }) {
-  if (row?.refusal) return { sentence: row.refusal.reason, full: row.refusal.reason };
+  if (row?.refusal) return { sentence: row.refusal.reason, messages: [], full: row.refusal.reason };
   const has = object(record), diagnostic = dir && readObject(path.join(dir, 'implement-diagnostic.json'));
   const problems = texts(has.problems), own = problems.filter((p) => !GATE_SUMMARY.test(p) && !GONE.test(p) && !NOTE.test(p));
   const step = stoppedStep(has) ?? node?.id ?? null, state = has.nodes?.[step] ?? node?.state;
@@ -204,15 +205,16 @@ export function runReason({ row, record, dir = null, node = null }) {
   };
   const kind = record ? stopCause(record, row?.verdict) : stopped ? 'limit' : row?.verdict === 'interrupted' ? 'interrupted' : null;
   const sentence = cancel ? (state === 'failed' ? failure('had failed').replace(/^The step/, `Cancelled${cancel.by ? ` by ${cancel.by}` : ''} after the step`)
-    : cancel.by ? `Cancelled by ${cancel.by}.` : 'Cancelled; who did it was not recorded.')
+    : cancel.by ? say(`Cancelled by ${cancel.by}`, cause && firstLine(cause)) : 'Cancelled; who did it was not recorded.')
     // A review that asked for changes explains the step that says so, whatever kind the record's few fields give.
     : (kinds[kind]?.() ?? (kind !== 'findings' && /review \d+: changes\b|stopped by review/i.test(`${message} ${error?.raw}`) ? kinds.findings() : null)
       ?? (told(row?.reason) && !record ? say('', firstLine(row.reason)) : null) ?? failedCheck() ?? failure());
 
   const findings = kinds.findings() === sentence ? review.findings.map((f) => `${told(f.id) ? `${f.id}: ` : ''}${f.text.trim()}`) : [];
-  const parts = [stopped, outside, told(row?.reason), ...own, ...checks, ...items, error?.raw, ...findings].filter(Boolean);
-  const all = parts.length ? parts : problems;
-  return { sentence, full: all.filter((p, i) => all.findIndex((q) => q.includes(p)) === i).join('\n') };
+  const unique = (xs) => xs.filter((p, i) => xs.findIndex((q) => q.includes(p)) === i);
+  const recorded = [stopped, outside, told(row?.reason), ...own, ...checks, ...items, error?.raw, diagnostic?.ok === true ? null : told(diagnostic?.message)].filter(Boolean);
+  const messages = unique(recorded.length || findings.length ? recorded : problems);
+  return { sentence, messages, full: [...messages, ...findings].join('\n') };
 }
 // Whether the whole message says more than its sentence.
 export const saysMore = (full, sentence) => !plain(sentence).toLowerCase().includes(plain(full).replace(/[\s.]+$/, '').toLowerCase());

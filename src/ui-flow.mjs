@@ -129,13 +129,19 @@ const span = (list) => {
   return { fx, fw, tx, tw };
 };
 
+// DH-2878: a round ran once a step of it other than its bookkeeping (`<cycle>-check-r<N>`, `<cycle>-head-r<N>`) did.
+const COUNTS = /^.*-(?:check|head)-r\d+$/;
+const worked = (n) => n.round !== null && !COUNTS.test(n.id) && !['skipped', 'pending'].includes(n.state);
+// The last round that ran, 0 before the first.
+export const lastRound = (nodes) => Math.max(0, ...nodes.filter(worked).map((n) => n.round));
+
 // Rounds by number: whether each ran or was not needed (every step skipped but for a completed `<cycle>-check-r<N>`).
 function roundsOf(nodes) {
   const rounds = new Map();
   for (const n of nodes) if (n.round !== null) rounds.set(n.round, [...(rounds.get(n.round) ?? []), n]);
   return [...rounds.entries()].sort((a, b) => a[0] - b[0]).map(([round, steps]) => {
     const skipped = steps.some((n) => n.state === 'skipped') && steps.every((n) => n.state === 'skipped' || (n.state === 'completed' && CHECK.test(n.id)));
-    return { round, steps, skipped, ran: !skipped && steps.some((n) => n.state !== 'pending') };
+    return { round, steps, skipped, ran: !skipped && steps.some(worked) };
   });
 }
 
@@ -336,9 +342,12 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       const ran = rounds.filter((r) => numbers.has(r.round) && r.ran);
       const drawn = ran.flatMap((r) => r.steps.filter((n) => pos.has(n.id)).map((n) => pos.get(n.id)));
       if (!drawn.length) return '';
-      const last = ran.at(-1);
-      const status = last.steps.some((n) => n.state === 'running')
-        ? `round ${last.round} running` : `settled in round ${last.round}`;
+      const last = ran.at(-1), inCycle = rounds.filter((r) => numbers.has(r.round));
+      const running = inCycle.findLast((r) => r.steps.some((n) => n.state === 'running'));
+      // DH-2878: a cycle whose own step completed settled; one cut off in its last round, or at the count after it, did not.
+      const own = all.find((n) => n.id === name), cut = (n) => ['failed', 'stopped'].includes(n.state);
+      const stopped = own?.state !== 'completed' && ((own && cut(own)) || inCycle.some((r) => r.round >= last.round && r.steps.some(cut)));
+      const status = running ? `round ${running.round} running` : `${stopped ? 'stopped' : 'settled'} in round ${last.round}`;
       return `<div class="cycle pos w" ${data}cycle="${esc(name)}" style="${posStyle(span(drawn), modes)}">${esc(name)} · limit ${Math.max(...numbers)} · ${status}</div>`;
     }).join('');
     const box = kind === 'time' ? 'time' : 'flow';
@@ -384,6 +393,7 @@ ${phone}${skipped}${ahead}<script id="flow-lit">${FLOW_SCRIPT}</script></div>`;
 // DH-2386: pointing at a line or a step (or focusing a step) lights it: the chart gets `flow-lit`, each lit line `lit`,
 // each step at a lit line's end `lit-end`; a tap or click pins it until the same thing or anything else is tapped. A
 // pin survives the live update that swaps the chart. Listeners sit on the document, so one run of this script serves.
+// DH-2878: a chart wider than its box fades out at the right edge (`goes-on`) until it is scrolled to its end.
 export const FLOW_SCRIPT = `(function(){if(window.hbFlowLit)return;window.hbFlowLit=1;var d=document,pin=null,S='.flow-chart g.edge,.time-chart g.edge,.flow-bar,.time-bar';
 function of(t){return t&&t.closest?t.closest(S):null}
 function light(el){
@@ -399,6 +409,9 @@ d.addEventListener('pointerout',function(e){if(!e.relatedTarget)light(pin)});
 d.addEventListener('focusin',function(e){light(of(e.target)||pin)});
 d.addEventListener('click',function(e){var el=of(e.target);pin=el&&el!==pin?el:null;light(pin)});
 new MutationObserver(function(){if(pin&&!pin.isConnected){pin=[].find.call(d.querySelectorAll(S),function(x){return same(pin,x)})||null;light(pin)}}).observe(d.body||d.documentElement,{childList:true,subtree:true});
+function more(){for(var s of d.querySelectorAll('.flow-scroll,.time-scroll'))s.classList.toggle('goes-on',s.scrollLeft+s.clientWidth<s.scrollWidth-1)}
+new MutationObserver(more).observe(d.body||d.documentElement,{childList:true,subtree:true});
+d.addEventListener('scroll',more,true);d.addEventListener('change',more);window.addEventListener('resize',more);more();
 })();`;
 
 // DH-1688: a plan (a definition page) as one column of step cards in the order the steps run, an arrow to the next and
@@ -527,23 +540,52 @@ export function renderStepPanel(graph, { current = null, ...links } = {}) {
 <style>${rules}{outline:2px solid var(--accent);outline-offset:1px}</style></div><!--step-panel-->`;
 }
 
+// DH-2878: the part of a run's wall time in which no step it recorded ran, steps side by side counted once; 0 when a step
+// with a duration names no start, or when what is left is only the moments between steps.
+function idleTime(nodes, wallMs) {
+  if (!(wallMs > 0)) return 0;
+  const spans = [];
+  for (const n of nodes) {
+    if (n.spans) spans.push(...n.spans);
+    else if (n.durationMs > 0) {
+      if (n.startedAt === null || n.startedAt === undefined) return 0;
+      spans.push([n.startedAt, n.startedAt + n.durationMs]);
+    }
+  }
+  let ran = 0, reach = -Infinity;
+  for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) {
+    if (to > reach) ran += to - Math.max(from, reach);
+    reach = Math.max(reach, to);
+  }
+  const idle = wallMs - ran;
+  return idle >= wallMs / 100 ? idle : 0;
+}
+
 // DH-1425: the time per lane (its steps' durations added up) and the lane with the largest share of all step time; DH-1838:
 // only lanes whose steps ran more than 0 s, then the time its AI steps took and the time its parallel steps saved against
-// the run's wall time (`wallMs`, its recorded elapsed time, else the chart's).
-export function renderTimeBlock(graph, { wallMs = null } = {}) {
+// the run's wall time (`wallMs`, its recorded elapsed time, else the chart's). DH-2878: a `stopped` run also shows the time
+// in which no recorded step ran, counted in every share, and the step that was at work when it stopped.
+export function renderTimeBlock(graph, { wallMs = null, stopped = false } = {}) {
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
-  const lanes = [...laneOrder(all)].map(([name, i]) => ({ name, i, ms: total(all.filter((n) => laneOf(n) === name).map((n) => n.durationMs)) })).filter((l) => l.ms > 0);
+  const idle = stopped ? idleTime(all, wallMs) : 0;
+  const spent = (n) => (idle && n.spans ? total(n.spans.map(([from, to]) => to - from)) : n.durationMs);
+  const lanes = [...laneOrder(all)].map(([name, i]) => ({ name, i, ms: total(all.filter((n) => laneOf(n) === name).map(spent)) })).filter((l) => l.ms > 0);
   const sum = total(lanes.map((l) => l.ms));
   const head = '<div class="time-block"><h3>Where the time went</h3>';
   if (!sum) return `${head}<p class="muted">No step reported a duration.</p></div>`;
   const { nodes } = drawnOf(all);
   const wall = Number.isFinite(wallMs) ? wallMs : schedule(nodes, levels(nodes), (n) => n.durationMs ?? 0).wall;
-  const share = (ms) => percent((100 * ms) / sum);
+  const whole = sum + idle;
+  const share = (ms) => percent((100 * ms) / whole);
   const top = lanes.reduce((a, b) => (b.ms > a.ms ? b : a));
-  const figures = facts([['Model time', esc(duration(total(all.filter(isAi).map((n) => n.durationMs))))],
+  const figures = facts([['Model time', esc(duration(total(all.filter(isAi).map(spent))))],
     sum > wall && ['Time saved', `<span title="the step durations added up, less the wall time: what parallel steps saved">${esc(duration(sum - wall))}</span>`]], 'run-figures');
-  return `${head}<p class="time-lead">${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.</p>${figures}<ul class="lane-times">${lanes.map((l) => `<li data-lane="${esc(l.name)}" style="${hue(l.i)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / sum, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
+  const busy = all.filter((n) => n.state === 'stopped').map((n) => n.id);
+  const lead = idle ? `No step recorded ${duration(idle)} of the run's ${duration(wallMs)}${busy.length ? `; ${esc(busy.join(' and '))} ${busy.length === 1 ? 'was' : 'were'} at work when it stopped` : ''}.`
+    : `${esc(top.name)} took ${share(top.ms)} of the ${duration(sum)} the steps ran.`;
+  const rows = [...lanes, ...(idle ? [{ name: 'No step recorded', ms: idle }] : [])];
+  return `${head}<p class="time-lead">${lead}</p>${figures}<ul class="lane-times">${rows.map((l) => `<li data-lane="${esc(l.name)}" style="${l.i === undefined ? '--lane:var(--muted)' : hue(l.i)}"><span class="lt-name">${esc(l.name)}</span>${fillBar((100 * l.ms) / whole, 'lt-fill')}<span class="lt-time">${duration(l.ms)}</span><span class="lt-share">${share(l.ms)}</span></li>`).join('')}</ul></div>`;
 }
 
 // Theme tokens only (`var(--...)`), so the light, dark, system and green themes all apply. DH-1857: Chromatic Motion.
@@ -563,6 +605,7 @@ export const FLOW_STYLE = `
 .flow-note{margin:6px 0 8px}.time-off{margin:0 0 8px}
 .flow-scroll{overflow-x:auto;max-width:100%}
 .time-scroll{display:none;overflow-x:auto;max-width:100%}
+.goes-on{mask-image:linear-gradient(90deg,var(--text) calc(100% - 56px),transparent)}
 .fm-time:checked~.time-scroll{display:block}.fm-time:checked~.flow-scroll{display:none}
 .flow-chart,.time-chart{position:relative;min-width:calc(var(--label) + var(--track));padding-top:calc(var(--head) * var(--row))}
 .flow-cycles{position:absolute;top:0;left:var(--label);right:0;height:var(--row)}

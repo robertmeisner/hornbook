@@ -36,10 +36,10 @@ function usualBar(spent, usualMs) {
 }
 
 // A recorded (settled) run as a row: a recordedRow of src/ui-workflows.mjs or a run the History names (src/ui-history.mjs);
-// `status` is Archon's own status where Archon lists it.
+// `status` is Archon's own status where Archon lists it. DH-2878: `step` is the step a stopped run failed at.
 export const settledRow = (r, status) => ({
   run: r.run, attempt: r.attempt ?? null, task: r.task ?? null, workflow: r.workflow ?? null, verdict: r.verdict ?? null, status, active: false, at: r.at ?? null,
-  step: 'not read', unread: 'not read: Archon is read for active runs only', tokens: r.tokens ?? null, usd: r.usd ?? null,
+  step: r.step ?? 'not read', unread: r.verdict === 'passed' ? 'a finished run is at no step' : r.recordStatus && r.recordStatus !== 'readable' ? `no run record (${r.recordStatus})` : 'the run record names no failed step', tokens: r.tokens ?? null, usd: r.usd ?? null,
   elapsed: duration(r.durationMs ?? NaN), elapsedWhy: r.recordStatus === 'readable' ? 'the run record holds no start or end time'
     : r.recordStatus ? `no run record (${r.recordStatus})` : 'the run journal does not record this run',
 });

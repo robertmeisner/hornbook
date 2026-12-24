@@ -1,5 +1,6 @@
 // Embedded in the live script. A choice replaces the address in place (DH-2366): no page load and no new history entry,
 // so a reload or a copied link names the chosen run; a refresh that loses the chosen row drops it from the address again.
+// DH-2878: Inspect scrolls to the run's panel and has a history entry of its own, so Back returns to the run chosen before.
 export function workflowSelection(update) {
   let inspect = false;
   const panel = document.querySelector('[data-live="run-panel"]');
@@ -43,12 +44,7 @@ export function workflowSelection(update) {
     panel.replaceChildren(note);
     graph.replaceChildren(space);
   }
-  runs.addEventListener('click', event => {
-    const row = event.target.closest('tr[data-run]');
-    if (!row || event.target.closest('a') || event.defaultPrevented) return;
-    key = row.dataset.key;
-    inspect = !!event.target.closest('.run-pick');
-    name();
+  function choose(row) {
     for (const item of runs.querySelectorAll('tr[data-run]')) {
       const picked = item === row;
       item.classList.toggle('selected', picked);
@@ -61,6 +57,25 @@ export function workflowSelection(update) {
     }
     message('Loading details');
     update(true, true);
+  }
+  runs.addEventListener('click', event => {
+    const row = event.target.closest('tr[data-run]');
+    if (!row || event.target.closest('a') || event.defaultPrevented) return;
+    const before = key;
+    key = row.dataset.key;
+    inspect = !!event.target.closest('.run-pick');
+    if (inspect && key !== before) history.pushState(null, '', address());
+    else name();
+    choose(row);
+  });
+  window.addEventListener('popstate', () => {
+    const chosen = new URLSearchParams(location.search).get('inspect');
+    if (chosen === key) return;
+    key = chosen;
+    inspect = false;
+    const row = [...runs.querySelectorAll('tr[data-run]')].find(item => item.dataset.key === key);
+    if (row) choose(row);
+    else update(true, true);
   });
   return {
     address,
@@ -71,7 +86,7 @@ export function workflowSelection(update) {
         key = null;
         name();
       }
-      const section = reveal && key && graph.querySelector('.graph-section');
+      const section = reveal && key && panel.querySelector('.run-panel');
       if (section) {
         window.removeEventListener('scroll', holdPosition);
         document.body.style.minHeight = '';

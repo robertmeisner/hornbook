@@ -68,7 +68,7 @@ const stops = (t) => project(t, [...STOPS].reverse());
 test('the Cancelled filter holds the cancelled runs, and Blocked, Failed and Interrupted hold only their own', async (t) => {
   const p = stops(t);
   const all = await p.list({});
-  assert.match(all, /<a class="fchip" href="[^"]*verdict=cancelled">Cancelled<\/a>/, 'the list offers the filter');
+  assert.match(all, /<a class="fchip" href="[^"]*verdict=cancelled"[^>]*>Cancelled<\/a>/, 'the list offers the filter');
   for (const n of [2, 3]) assert.match(rowOf(all, n), /sign-stopped">.*?<\/span>Cancelled<\/span>/, `run ${n} wears the grey sign`);
   const found = {};
   for (const verdict of ['cancelled', 'blocked', 'failed', 'interrupted', 'passed']) found[verdict] = listed(await p.list({ verdict }));

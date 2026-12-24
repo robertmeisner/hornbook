@@ -990,7 +990,7 @@ test('recorded failure', async (t) => {
   assert.match(hover(bar), /GATE FAILED: the branch holds a commit outside the task paths/, 'the failed step gives its reason from nodeErrors on hover');
   assert.equal(roundChip(body, 1), '1 blocker', 'the review round band shows its chip');
   assert.match(summaryLine(body).text, /failed at final-gate$/);
-  assert.match(whyStopped(body), /failed at final-gate: GATE FAILED: the branch holds a commit outside the task paths/, 'the outcome block gives the reason (DH-1739)');
+  assert.match(whyStopped(body), /^The step final-gate failed: the branch holds a commit outside the task paths\.$/, 'the outcome block gives the reason (DH-1739)');
 });
 
 test('console adds live state', async (t) => {
@@ -1209,7 +1209,7 @@ test('filter form and bad input: a GET task box carrying the other filters; inva
   const workflows = chips('Workflow');
   assert.deepEqual(workflows.map((c) => c.text), ['All', 'groom', 'task'], 'All, then the journal\'s workflows without hornbook- (DH-1837)');
   const verdicts = chips('Status');
-  assert.deepEqual(verdicts.map((c) => c.text), ['All', 'Passed', 'Blocked', 'Failed', 'Paused', 'Interrupted', 'Retired', 'Running', 'Queued', 'Pending']);
+  assert.deepEqual(verdicts.map((c) => c.text), ['All', 'Passed', 'Blocked', 'Failed', 'Paused', 'Interrupted', 'Cancelled', 'Retired', 'Running', 'Queued', 'Pending']);
   for (const [key, group] of [['workflow', workflows], ['verdict', verdicts]]) {
     for (const c of group) {
       const other = key === 'workflow' ? 'verdict' : 'workflow';

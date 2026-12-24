@@ -96,7 +96,7 @@ test('each project is one compact row: zeros are quiet, and the stage where work
   assert.match(shop.strip, /<span class="strip-note" title="3 waiting, none moved on in 3 days">piles up here<\/span>/);
   assert.ok(!lab.strip.includes('strip-pile'), 'a project where nothing piles up has no mark');
   assert.match(STAGE_STRIP_STYLE, /^\.strip-zero [^{]*\{[^}]*color:var\(--muted\)/m, 'a quiet zero is muted');
-  assert.match(OVERVIEW_VIEW.style, /^@media \(min-width:761px\)\{\.ov-stage-row\{display:grid/m, 'on a wide window the name and its stages share a row');
+  assert.match(OVERVIEW_VIEW.style, /^@media \(min-width:1350px\)\{\.ov-stage-row\{display:grid/m, 'on a wide window the name and its stages share a row');
 });
 
 test('the page never waits for the history: it is drawn without the mark, which a later page shows', async () => {

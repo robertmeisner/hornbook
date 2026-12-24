@@ -583,7 +583,7 @@ for (const verdict of ['interrupted', 'blocked']) test(`a supervisor cancellatio
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 },
     projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
   const panel = section(body, 'ov-done');
-  assert.match(panel, /<h2>Done, last 24 hours <span class="badge">0<\/span> <span class="badge">1 stopped on purpose<\/span><\/h2>/, 'no failed count, nothing red');
+  assert.match(panel, /<h2>Done, last 24 hours <span class="badge">0<\/span> <span class="badge ov-stopped-badge">1 stopped on purpose<\/span><\/h2>/, 'no failed count, nothing red');
   assert.match(panel, /<h3>Stopped on purpose<\/h3>/, 'no list of failed attempts is announced');
   assert.match(panel, /data-settled[^]*<span class="sign sign-stopped">[^]*?Stopped on purpose<\/span><\/span> · human:pat/);
 });

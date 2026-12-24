@@ -345,7 +345,7 @@ function countsLine(p, run, others, legacy, idle) {
 // apart from them, quiet, the runs somebody stopped on purpose. The open ones are part of the failed ones.
 function endedBadges(failed, open, stopped) {
   const title = failed === 1 ? `The failed attempt is ${open ? 'still open' : 'settled'}` : `${open} of the ${failed} failed attempts are still open`;
-  return [failed && `<span class="badge ov-failed-badge" title="${title}">${open} open · ${failed} failed</span>`, stopped && badge(`${stopped} stopped on purpose`)].filter(Boolean).join('<span class="sr-only"> ·</span> ');
+  return [failed && `<span class="badge ov-failed-badge" title="${title}">${open} open · ${failed} failed</span>`, stopped && `<span class="badge ov-stopped-badge">${stopped} stopped on purpose</span>`].filter(Boolean).join('<span class="sr-only"> ·</span> ');
 }
 
 // DH-1470: an empty panel is its heading and one line beside it.
@@ -478,9 +478,11 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-stage-row{padding:var(--space-2) 0}
 .ov-stage-row+.ov-stage-row{border-top:1px solid var(--glass-line)}
 .ov-stage-row h3{margin:0 0 var(--space-1)}
-@media (min-width:761px){.ov-stage-row{display:grid;grid-template-columns:minmax(6rem,10rem) 1fr;align-items:center;gap:var(--space-3)}.ov-stage-row h3{margin:0}}
+.ov-stage-row .stage-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:var(--space-1)}
+.ov-stage-row .stage-strip>li{min-width:0}
+@media (min-width:1350px){.ov-stage-row{display:grid;grid-template-columns:10rem 1fr;align-items:center;gap:var(--space-3)}.ov-stage-row h3{margin:0}.ov-stage-row .stage-strip{grid-template-columns:repeat(3,minmax(max-content,6fr)) minmax(max-content,8fr) repeat(2,minmax(max-content,6fr)) minmax(max-content,8fr)}}
 .ov-label{display:none}
-@media (max-width:760px){.ov-label{display:inline}table.ov-table td.ov-finished{display:block;font-size:var(--text-sm);color:var(--muted)}table.ov-table td.ov-finished:has(>.dash){display:none}table.ov-table td.ov-finished+td.run-lead{margin-left:0}}
+@media (max-width:760px){.ov-label{display:inline}table.ov-table td.ov-finished{display:block;font-size:var(--text-sm);color:var(--muted)}table.ov-table td.ov-finished:has(>.dash){display:none}table.ov-table td.run-lead.ov-finished+td.run-lead{margin-left:0}}
 .ov-stages-project{color:inherit;text-decoration:none;overflow-wrap:anywhere}
 .ov-stages-project:hover{color:var(--accent)}
 .ov-flow p{margin:0;overflow-wrap:anywhere}
@@ -490,6 +492,7 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
 .ov-line>h2{margin:0;font-size:var(--text-lg)}
 .ov-none{color:var(--muted)}
+.ov-running>p.ov-none{margin:0 0 var(--space-2)}
 .ov-attempts{display:inline-block;padding:var(--space-2) 0;margin-bottom:var(--space-2);font-weight:var(--weight-strong);text-decoration:underline}
 .ov-pump{margin:0 0 12px;color:var(--muted);overflow-wrap:anywhere}
 .ov-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
@@ -519,6 +522,7 @@ table.ov-table tbody tr:last-child>td{border-bottom:0}
 table.ov-table td.ov-title{min-width:9em}
 @media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th,table.ov-summary td.ov-num:nth-child(3) a{font-size:var(--text-xs)}table.ov-summary td:nth-child(3){white-space:normal;overflow-wrap:anywhere}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
 .badge.ov-failed-badge{background:var(--trouble-bg);color:var(--trouble-text)}
+.badge.ov-stopped-badge{background:var(--glass-2);color:var(--muted)}
 table.ov-table tr.ov-failed>td:first-child{box-shadow:inset 3px 0 0 var(--trouble)}
 @media (max-width:760px){table.ov-table tr.ov-failed{box-shadow:inset 3px 0 0 var(--trouble)}table.ov-table tr.ov-failed>td:first-child{box-shadow:none}}
 table.ov-table tr.ov-failed[data-settled],table.ov-table tr.ov-failed[data-settled]>td:first-child{box-shadow:none;color:var(--muted)}

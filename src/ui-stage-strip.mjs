@@ -41,7 +41,9 @@ export const STAGE_STRIP_STYLE = `
 .strip-pile .strip-bar>span{background:linear-gradient(90deg,transparent,var(--warn) 60%);box-shadow:0 0 10px color-mix(in srgb,var(--warn) 70%,transparent)}
 .strip-note{font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--warn)}
 .strip-why{contain:inline-size;font-size:var(--text-xs);color:var(--muted)}
-.strip-compact .strip-tile{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:6px 10px}
+.strip-compact .strip-tile{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:2px 4px;padding:6px 8px}
+.strip-compact .strip-name{letter-spacing:0}
+.strip-compact .strip-note{flex:1 0 100%;contain:inline-size}
 .strip-compact .strip-count{font-size:var(--text-md)}
 .strip-zero .strip-count{color:var(--muted);font-weight:var(--weight-text)}
 .strip-none{margin:0;color:var(--muted)}

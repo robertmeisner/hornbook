@@ -16,4 +16,4 @@ The cards and lines come from one read of the backlog ledger at the page's revis
 
 ### How to use it
 
-Click or tap a card to light its parents, children, dependencies and the tasks that wait for it, then click its underlined id to open its page. With the keyboard, Enter on a card opens its page. Drag to pan, zoom with the buttons and use Fit to see everything again. When you come back, the diagram shows the part you moved to, unless it has another size by then or the chosen card is not in that part. Follow a dependency line backwards to find what blocks a task.
+Click or tap a card to light its parents, children, dependencies and the tasks that wait for it, then click it again, anywhere on the card, to open its page. A click on the empty ground puts the light out. With the keyboard, Enter on a card opens its page. Drag to pan, zoom with the buttons and use Fit to see everything again. When you come back, the diagram shows the part you moved to, unless it has another size by then or the chosen card is not in that part. Follow a dependency line backwards to find what blocks a task.

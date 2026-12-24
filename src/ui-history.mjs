@@ -52,7 +52,7 @@ function markOf(r) {
   switch (r.type) {
     case 'po-decision': return { text: `PO decision: ${outcome}${outcome === 'decline' && !r.reason ? ', no reason recorded' : ''}`, why: outcome === 'decline' };
     case 'owner-decision': return { text: `Owner decision: ${outcome}${outcome === 'reject' && r.returnTo ? `, back to ${r.returnTo}` : ''}`, why: outcome === 'reject' };
-    case 'checkpoint': return { text: 'Paused: pause', why: true };
+    case 'checkpoint': return { text: 'Paused', why: true };
     case 'scope-change': return { text: 'Returned: scope change', why: true };
     // A release that ended finished work is no return, and an older release does not say which it was.
     case 'release': return r.finished === false ? { text: 'Returned: claim released', why: true } : null;
@@ -63,12 +63,46 @@ function markOf(r) {
   }
 }
 
-function plainOf(r) {
-  if (r.type === 'landing') return '<span class="type">Later arrival on another branch</span>';
-  if (r.type === 'release' && r.finished) return '<span class="type">claim ended</span>';
-  const verdict = verdictOf(r);
-  if (verdict) return `<span class="type">${r.type === 'review' ? 'Review' : 'Recheck'}: ${esc(verdict)}</span>`;
-  return `<span class="type">${esc(r.type)}</span>${r.outcome ? ` <span class="outcome">${esc(r.outcome)}</span>` : ''}`;
+// DH-2898: what each other kind of record means, in words; a kind this page does not know keeps its own name.
+const SAYS = {
+  draft: 'Draft written', grill: 'Draft reviewed', adjudication: 'Findings weighed', recheck: 'Rechecked',
+  claim: 'Claimed for building', heartbeat: 'Still at work', resume: 'Resumed', release: 'Claim ended',
+  delegation: 'Role lent to an agent', appointment: 'Coordinator appointed', 'role-change': 'Roles changed',
+  handover: 'Handed over to another agent', 'handover-summary': 'Handed over to another agent',
+  'dependency-override': 'Allowed to start before a task it depends on', migrated: 'Taken over from an older backlog',
+  'fast-lane': 'Fast lane chosen or declined', 'fast-lane-diff': 'Change confirmed small enough for the fast lane',
+  'path-change': 'Planned files changed', interpretation: 'Meaning of the task settled', close: 'Closed', reopen: 'Reopened',
+  fixes: 'Repairs a defect of another task', answer: "A reviewer's question answered", landing: 'Later arrival on another branch',
+  'groom-hold': 'Hold on refinement set or lifted', 'start-hold': 'Hold on the start set or lifted', evidence: 'Evidence kept',
+  redaction: 'Private details removed from the records',
+};
+// The same record type holds the choice of the lane and its reversal; an older task script does not say which it was.
+const LANE = { observable: 'Put on the fast lane', full: 'Full route chosen' };
+const GOAL = { yes: 'Serves the goal', partly: 'Serves the goal in part', no: 'Does not serve the goal' };
+// The run a build's record names, by its session.
+const sessionOf = (r) => (r.type === 'run' && /^[0-9a-f-]{32,36}$/i.test(r.actor?.session ?? '') ? r.actor.session : null);
+
+function plainOf(r, project) {
+  const verdict = verdictOf(r), type = (text) => `<span class="type">${text}</span>`;
+  if (r.type === 'release' && r.finished) return type('Claim ended with the work done');
+  if (verdict) return type(`${r.type === 'review' ? 'Review' : 'Recheck'}: ${esc(verdict)}`);
+  if (r.type === 'run') {
+    const said = `Build ${esc(r.outcome ?? 'ended')}`, id = sessionOf(r);
+    return type(id && project ? `<a href="${esc(runHref({ key: project }, id))}">${said}</a>` : said);
+  }
+  const says = r.type === 'goal-fit' ? GOAL[r.outcome] : r.type === 'fast-lane' && LANE[r.attestation] ? LANE[r.attestation] : Object.hasOwn(SAYS, r.type) ? SAYS[r.type] : null;
+  return says ? type(says) : `${type(esc(r.type))}${r.outcome ? ` <span class="outcome">${esc(r.outcome)}</span>` : ''}`;
+}
+
+// DH-2898: how a finished task came to its end, from its history: what the review said last, when the change landed and
+// when the result was accepted; what no record says is left out, and '' when none does.
+export function settledLine(rows, now) {
+  const last = (test) => rows?.findLast(test);
+  const review = last((r) => (r.type === 'review' || r.type === 'recheck') && r.outcome);
+  const landed = last((r) => r.type === 'direct' || (r.type === 'verify' && (!r.outcome || r.outcome === 'passed')));
+  const accepted = last((r) => r.type === 'owner-decision' && r.outcome === 'accept');
+  const line = [review && `review ${esc(verdictWords(review.outcome))}`, landed && `landed ${ago(landed.at, now)}`, accepted && `accepted ${ago(accepted.at, now)}`].filter(Boolean).join(' · ');
+  return line && line[0].toUpperCase() + line.slice(1);
 }
 
 function entry(rows, now, project) {
@@ -79,11 +113,11 @@ function entry(rows, now, project) {
   const mark = markOf(r);
   const times = rows.length > 1 ? ` <span class="tl-times">× ${rows.length}</span>` : '';
   const why = mark?.why && r.reason ? ` <div class="tl-reason">${itemText(r.reason)}</div>` : '';
-  return `<li class="tl-entry${mark ? ' mark' : ''}">${mark ? `<strong>${esc(mark.text)}</strong>` : plainOf(r)}${times} <span class="who">${esc(r.actor?.id ?? '')}</span> ${when}${why}</li>`;
+  return `<li class="tl-entry${mark ? ' mark' : ''}">${mark ? `<strong>${esc(mark.text)}</strong>` : plainOf(r, project)}${times} <span class="who">${esc(r.actor?.id ?? '')}</span> ${when}${why}</li>`;
 }
 
 // Whether two rows of people or agents say the same; the one entry they share then counts them.
-const same = (a, b) => ['type', 'outcome', 'reason', 'returnTo', 'finished'].every((k) => (a[k] ?? null) === (b[k] ?? null)) && a.actor?.id === b.actor?.id;
+const same = (a, b) => ['type', 'outcome', 'reason', 'returnTo', 'finished', 'attestation'].every((k) => (a[k] ?? null) === (b[k] ?? null)) && a.actor?.id === b.actor?.id && sessionOf(a) === sessionOf(b);
 
 // rows: the history rows in the order they were written; now: the current time in ms; project: its key, for the links
 // to its runs. Returns the card's inner HTML.

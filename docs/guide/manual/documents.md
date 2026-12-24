@@ -34,9 +34,10 @@ Start with the Start here group, then open a row to read it. To see an edit you 
 
 The documents that hold the words you typed, in this order:
 
-1. The words are in the document's title.
-2. The words are in one of its headings.
-3. The words are only in its text or its path.
+1. The words are the document's whole title.
+2. The words are in its title.
+3. The words are in one of its headings.
+4. The words are only in its text or its path.
 
 Each result shows the title and path, the heading of the section where the words were found and a short extract of the text under that heading, with the match marked where the extract holds it. The first 50 matches show.
 

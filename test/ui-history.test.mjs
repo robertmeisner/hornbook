@@ -2,6 +2,7 @@
 // raw receipts behind a closed "All receipts" disclosure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TYPES } from '../components/backlog/lib/state.mjs';
 import { historyCard } from '../src/ui-history.mjs';
 
 const NOW = Date.parse('2026-12-02T12:00:00.000Z');
@@ -41,7 +42,7 @@ test('criterion 1: stage groups follow the receipts in order, a rejection leadin
 
 test('criterion 2: decisions and a pause are marked entries naming their outcome', () => {
   const marked = entries.filter((e) => e.startsWith('<li class="tl-entry mark">'));
-  for (const word of ['approve', 'accept', 'reject', 'pause']) {
+  for (const word of ['approve', 'accept', 'reject', 'Paused']) {
     assert.ok(marked.some((e) => new RegExp(`\\b${word}\\b`).test(e)), `a marked entry names ${word}`);
   }
   assert.equal(marked.length, 5, 'the po-decision, both owner-decisions, the checkpoint and the landing (DH-2879), nothing else');
@@ -108,7 +109,7 @@ test('DH-2879 reasons: a rejection, a return and a pause say why; one without a 
   assert.match(rejection.text, /^Owner decision: reject, back to REVIEW human:robert .* ago The labels are &lt;b&gt;too&lt;\/b&gt; small$/);
   assert.match(one({ ...row('scope-change', 'human:robert'), reason: 'Two sizes instead of one' }).text, /^Returned: scope change .*Two sizes instead of one$/);
   assert.match(one({ ...row('release', 'codex:w1'), reason: 'Another session goes on', finished: false }).text, /^Returned: claim released .*Another session goes on$/);
-  assert.match(one({ ...row('checkpoint', 'human:robert'), reason: 'The shop is closed' }).text, /^Paused: pause .*The shop is closed$/);
+  assert.match(one({ ...row('checkpoint', 'human:robert'), reason: 'The shop is closed' }).text, /^Paused human:robert .*The shop is closed$/);
   const long = `Long-Start ${'and so it goes on '.repeat(20)}Long-End`;
   const folded = one({ ...row('checkpoint', 'human:robert'), reason: long }).html;
   assert.ok(folded.indexOf('Long-End') > folded.indexOf('<summary>'), 'a long reason folds');
@@ -117,9 +118,9 @@ test('DH-2879 reasons: a rejection, a return and a pause say why; one without a 
 });
 
 test('DH-2879 releases: one that ends finished work is no return, and one an older release gives stays neutral', () => {
-  assert.match(one({ ...row('release', 'claude:coord'), reason: 'landed', finished: true }).text, /^claim ended /);
+  assert.match(one({ ...row('release', 'claude:coord'), reason: 'landed', finished: true }).text, /^Claim ended with the work done /);
   const old = one({ ...row('release', 'claude:coord'), reason: 'landed' });
-  assert.match(old.text, /^release /);
+  assert.match(old.text, /^Claim ended claude:coord /);
   assert.doesNotMatch(old.text, /Returned/);
 });
 
@@ -139,9 +140,44 @@ test('DH-2879 repeats: equal rows that follow each other are one entry with thei
   const beats = [row('claim', 'codex:w1'), row('heartbeat', 'codex:w1'), row('heartbeat', 'codex:w1'), row('heartbeat', 'codex:w1'), row('heartbeat', 'codex:w2')];
   const { entries } = lines(beats);
   assert.equal(entries.length, 3);
-  assert.match(entries[1].text, /^heartbeat × 3 codex:w1 /);
+  assert.match(entries[1].text, /^Still at work × 3 codex:w1 /);
   assert.ok(entries[1].html.includes(`title="${beats[3].at}"`));
   assert.doesNotMatch(entries[2].text, /×/, 'another actor is another entry');
   const pauses = [{ ...row('checkpoint', 'human:robert'), reason: 'One' }, { ...row('checkpoint', 'human:robert'), reason: 'Two' }];
   assert.equal(lines(pauses).entries.length, 2, 'another reason is another entry');
+});
+
+// DH-2898: every kind of record hb writes reads in words, never by its bare name.
+test('DH-2898: each kind of record hb writes has words of its own, and a build links its run', () => {
+  const words = {
+    draft: 'Draft written', grill: 'Draft reviewed', adjudication: 'Findings weighed', recheck: 'Rechecked', claim: 'Claimed for building',
+    heartbeat: 'Still at work', resume: 'Resumed', release: 'Claim ended', delegation: 'Role lent to an agent', appointment: 'Coordinator appointed',
+    handover: 'Handed over to another agent', 'handover-summary': 'Handed over to another agent',
+    'dependency-override': 'Allowed to start before a task it depends on', migrated: 'Taken over from an older backlog',
+    'fast-lane': 'Fast lane chosen or declined', 'fast-lane-diff': 'Change confirmed small enough for the fast lane',
+    'path-change': 'Planned files changed', 'role-change': 'Roles changed', interpretation: 'Meaning of the task settled',
+    close: 'Closed', reopen: 'Reopened', fixes: 'Repairs a defect of another task', answer: "A reviewer's question answered",
+    landing: 'Later arrival on another branch', 'groom-hold': 'Hold on refinement set or lifted', 'start-hold': 'Hold on the start set or lifted',
+    evidence: 'Evidence kept', redaction: 'Private details removed from the records',
+    review: 'Review: recorded no verdict', verify: 'Landed', direct: 'Landed', checkpoint: 'Paused', 'scope-change': 'Returned: scope change',
+  };
+  const cases = [...Object.entries(words).map(([type, said]) => [type, null, said]),
+    ['goal-fit', 'yes', 'Serves the goal'], ['goal-fit', 'partly', 'Serves the goal in part'], ['goal-fit', 'no', 'Does not serve the goal'],
+    ['run', 'passed', 'Build passed'], ['run', 'blocked', 'Build blocked'],
+    ['po-decision', 'approve', 'PO decision: approve'], ['owner-decision', 'accept', 'Owner decision: accept']];
+  assert.deepEqual([...TYPES].filter((type) => !cases.some(([known]) => known === type)), [], 'no kind is missing here');
+  for (const [type, outcome, said] of cases) assert.ok(one(row(type, 'claude:coord', outcome)).text.startsWith(`${said} claude:coord `), `${type}: ${one(row(type, 'claude:coord', outcome)).text}`);
+  assert.match(one(row('later-kind', 'claude:coord')).text, /^later-kind claude:coord /, 'a kind this release does not know keeps its name');
+
+  const build = (outcome, session) => { const r = row('run', 'claude:builder', outcome); return { ...r, actor: { ...r.actor, session } }; };
+  for (const outcome of ['passed', 'blocked']) assert.ok(one(build(outcome, RUN1)).html.includes(`<a href="/p/shop/workflows/run/${RUN1}">Build ${outcome}</a>`), one(build(outcome, RUN1)).html);
+  assert.doesNotMatch(one(build('passed', 'unknown')).html, /<a /, 'a record that names no run links none');
+  assert.equal(lines([build('blocked', RUN1), build('blocked', RUN2)]).entries.length, 2, 'two builds are two entries, each with its link');
+});
+
+// One record type holds both the choice of the fast lane and its reversal; an older task script does not say which it was.
+test('DH-2898: the choice of the fast lane and the way back to the full route read apart and never as one entry', () => {
+  const lane = (attestation) => ({ ...row('fast-lane', 'claude:coord'), attestation });
+  const { entries } = lines([lane('observable'), lane('full'), lane('full'), row('fast-lane', 'claude:coord')]);
+  assert.deepEqual(entries.map((e) => e.text.split(' claude:coord')[0]), ['Put on the fast lane', 'Full route chosen × 2', 'Fast lane chosen or declined']);
 });

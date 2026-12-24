@@ -29,7 +29,7 @@ function render(projects, read = reader(), history) {
 }
 
 const panel = (body) => {
-  const all = body.match(/<section class="panel ov-stages">[\s\S]*?<\/section>/g) ?? [];
+  const all = body.match(/<section class="panel ov-stages"[^>]*>[\s\S]*?<\/section>/g) ?? [];
   assert.equal(all.length, 1, 'one Tasks per stage panel');
   return all[0];
 };
@@ -41,11 +41,11 @@ const counts = (key) => STAGES.map((s) => LISTS[key].filter((t) => t.stage === s
 
 test('All projects draws one strip per project, headed by its name, after the summary table and Running now', async () => {
   const body = await render([project('shop'), project('lab')]);
-  const at = ['ov-summary', '<section class="panel ov-running"', '<section class="panel ov-stages">', '<section class="panel ov-done"'].map((s) => body.indexOf(s));
+  const at = ['ov-summary', '<section class="panel ov-running"', '<section class="panel ov-stages"', '<section class="panel ov-done"'].map((s) => body.indexOf(s));
   assert.ok(at.every((i) => i >= 0), `every section is drawn: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, 'summary, then what runs, then the stage panel, then Done');
   const html = panel(body);
-  assert.match(html, /^<section class="panel ov-stages"><h2>Tasks per stage<\/h2>/);
+  assert.match(html, /^<section class="panel ov-stages" id="tasks-per-stage"><h2>Tasks per stage<\/h2>/);
   const found = strips(html);
   assert.deepEqual(found.map((s) => [s.name, s.href]), [['shop', '/p/shop/overview'], ['lab', '/p/lab/overview']], 'each name links its own Overview');
   for (const s of found) {

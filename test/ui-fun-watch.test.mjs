@@ -135,3 +135,16 @@ test('twenty looks within fifteen seconds read no more than one look at the Over
   for (const what of ['runList', 'runRead', 'taskRead']) assert.ok(page.counts[what] - mine[what] <= cost[what], `${what}: ${page.counts[what] - mine[what]} for twenty looks, ${cost[what]} for one Overview`);
   assert.deepEqual(git.filter((line) => /receipts\/\S+\.json|cat-file/.test(line)), [], 'no receipt file is opened');
 });
+
+// DH-2898: a pause is written without a time of its own at times; the last time the journal gave for the run stands.
+test('a pause without a time tells no stopped agent of a run the list does not hold, and a fresh one the list holds says why', async (t) => {
+  const time = clock(), shop = project('shop', time, { tasks: TASKS });
+  shop.work(1, 'DH-1', { minutes: 600, listed: false });
+  shop.journal({ run: ID(1), workflow: 'hornbook-task', verdict: 'paused', at: null });
+  shop.work(2, 'DH-3');
+  const page = await serve(t, time, [shop]);
+  assert.deepEqual((await page.project('shop')).runs?.map((r) => [r.id, r.stopped]), [[ID(2), null]], 'the old pause is neither at work nor stopped');
+  time.forward(2);
+  shop.journal({ run: ID(2), workflow: 'hornbook-task', quotaStop: { node: 'implement' }, at: time.iso() });
+  assert.deepEqual((await page.project('shop')).runs.map((r) => [r.id, r.stopped]), [[ID(2), 'It waits for the provider limit to reset.']]);
+});

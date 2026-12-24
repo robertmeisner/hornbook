@@ -59,7 +59,7 @@ export function journalReader(dir) {
         if (invalid || typeof row?.run !== 'string') continue;
         const run = runs.get(row.run) ?? { state: 'work', at: row.at, reason: null, verdict: null, launch: null, profile: null, artifacts: null };
         runs.set(row.run, run);
-        const set = (state, more) => Object.assign(run, { state, at: row.at, reason: null, verdict: null }, more);
+        const set = (state, more) => Object.assign(run, { state, at: row.at ?? run.at, reason: null, verdict: null }, more);
         if (row.profile?.id) run.profile ??= row.profile;
         if (typeof row.artifacts === 'string') run.artifacts = row.artifacts;
         if (row.launch) { run.launch ??= row; set('work'); }

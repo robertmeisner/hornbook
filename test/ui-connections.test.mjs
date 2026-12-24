@@ -255,9 +255,10 @@ test('every node links its task on the Links layout, the detail links the diagra
   const detail = await at('/p/shop/task/DH-2');
   const back = /<a class="connections-link" href="([^"]+)">/.exec(detail);
   assert.ok(back, 'the task detail links the diagram');
-  assert.equal(back[1], '/p/shop/tasks?task=DH-2');
+  assert.equal(back[1], '/p/shop/tasks?task=DH-2#links-diagram');
   const chosen = await at('/p/shop/tasks?task=DH-2&links=1');
   assert.deepEqual(nodes(chosen).map((n) => n.id).sort(), ['DH-1', 'DH-2', 'DH-3'], 'the link returns the whole diagram');
+  assert.ok(chosen.indexOf('id="links-diagram"') > chosen.indexOf('</h1>') && chosen.indexOf('id="links-diagram"') < chosen.indexOf('class="conn-graph"'), 'and ends at it');
   assert.match(chosen, /<svg class="conn-graph"[^>]* data-selected="DH-2"/, 'with DH-2 chosen');
   assert.match(chosen, /<article class="task-pane"><header class="pane-head"><h2 class="pane-title" title="DH-2 /, 'beside its pane');
   const help = await at('/p/shop/help');
@@ -541,7 +542,7 @@ test('one column narrower than the box keeps its natural size, at the first view
 const fadedOf = (svg) => [...svg.querySelectorAll('.node'), ...svg.querySelectorAll('.edge')].filter((x) => x.classList.contains('faded'))
   .map((x) => x.getAttribute('data-id') ?? `${x.getAttribute('data-from')}>${x.getAttribute('data-to')}`).sort();
 
-test('clicking a task highlights its whole path up and down and its own related links, fades the rest; again or the background clears it', () => {
+test('clicking a task highlights its whole path up and down and its own related links, fades the rest; the background clears it', () => {
   const { svg, scroll, node, edge, said } = live();
   const faded = () => fadedOf(svg);
   assert.equal(fire(node('DH-3'), 'click'), true);
@@ -552,8 +553,8 @@ test('clicking a task highlights its whole path up and down and its own related 
   assert.equal(said.textContent, 'DH-3: Focus', 'the live region names the chosen task');
   const opacity = /\.conn-graph\.has-selection \.faded\{opacity:([\d.]+)\}/.exec(STYLE);
   assert.ok(opacity && Number(opacity[1]) <= 0.15, 'a faded part is almost transparent');
-  fire(node('DH-3'), 'click');
-  assert.deepEqual(faded(), [], 'clicking it again clears every fade');
+  fire(svg, 'click');
+  assert.deepEqual(faded(), [], 'a click on the empty ground clears every fade');
   assert.ok(!svg.classList.contains('has-selection') && said.textContent === '', 'and the live region is emptied');
   fire(node('DH-6'), 'click');
   // Up from DH-6: DH-5, DH-4 (DH-5 depends on it), DH-3 (its parent), DH-1; the related DH-5>DH-3 is not followed.
@@ -736,8 +737,8 @@ test('DH-2879: between neighbouring columns the two words of a link stand on two
   assert.ok(Math.abs(from - to) >= 13, `heights ${from} and ${to} leave a line of small text between them`);
 });
 
-// DH-2369: the chosen card's own id is the link that opens the task; a click anywhere else on a card chooses it.
-test('a plain click on a card\'s title, box or id chooses it; then a plain click on its id follows its address; a modified or middle click is left alone', () => {
+// DH-2369, DH-2898: the first plain click on a card chooses it; the next one, anywhere on it, opens the task.
+test('a plain click on a card\'s title, box or id chooses it; then a plain click anywhere on it follows its address; a modified or middle click is left alone', () => {
   const { svg, node, said } = live();
   const part = (id, cls) => node(id).querySelector(cls);
   for (const mod of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { button: 1 }]) {
@@ -751,7 +752,7 @@ test('a plain click on a card\'s title, box or id chooses it; then a plain click
   assert.ok(node('DH-3').classList.contains('selected') && svg.classList.contains('has-selection'), 'DH-3 is chosen, its path lit');
   assert.equal(said.textContent, 'DH-3: Focus', 'the live region names the chosen task\'s id and title');
   const id = part('DH-3', '.node-id');
-  assert.equal(fire(id, 'click'), false, 'a click on the chosen card\'s id is not prevented');
+  for (const cls of ['.node-id', '.node-title', '.node-box']) assert.equal(fire(part('DH-3', cls), 'click'), false, `a click on the chosen card's ${cls} is not prevented`);
   assert.equal(id.closest('.node').getAttribute('href'), '/p/shop/tasks?task=DH-3&amp;done=all', 'so it follows the card\'s address, on the Links layout with the Done choice');
   assert.ok(node('DH-3').classList.contains('selected'), 'and leaves the choice as it is');
   assert.equal(fire(part('DH-4', '.node-id'), 'click'), true, 'another card\'s id chooses that card');
@@ -760,6 +761,17 @@ test('a plain click on a card\'s title, box or id chooses it; then a plain click
   assert.equal(fire(part('DH-3', '.node-box'), 'click'), true, 'a click on a card\'s box chooses it');
   assert.ok(node('DH-3').classList.contains('selected'));
   for (const mod of [{ ctrlKey: true }, { button: 1 }]) assert.equal(fire(id, 'click', mod), false, `${JSON.stringify(mod)} on the id is left alone`);
+});
+
+test('DH-2898: the first click on a card lights its path, the second anywhere on it opens the task, one on the empty ground puts the light out', () => {
+  const { svg, node } = live();
+  const title = node('DH-3').querySelector('.node-title');
+  assert.equal(fire(title, 'click', { detail: 1 }), true, 'the first click stays on the diagram');
+  assert.ok(svg.classList.contains('has-selection'), 'and lights the path');
+  assert.equal(fire(title, 'click', { detail: 1 }), false, 'the second follows the address of the card');
+  assert.ok(svg.classList.contains('has-selection') && node('DH-3').classList.contains('selected'), 'the light stays while the task opens');
+  fire(svg, 'click', { detail: 1 });
+  assert.ok(!svg.classList.contains('has-selection'), 'the empty ground takes the choice away');
 });
 
 // DH-2879 criterion 4: a browser sends the click of a pressed Enter with detail 0, a mouse's or a finger's with 1 or more.
@@ -950,7 +962,7 @@ const zoomAndPan = ({ scroll, button }) => {
   fire(scroll, 'click'); // the click a browser sends at the end of a drag
 };
 
-test('DH-1680: after a zoom and pan, clicking a task highlights its path and clicking it again clears it, the view staying put', () => {
+test('DH-1680: after a zoom and pan, clicking a task highlights its path and clicking the empty ground clears it, the view staying put', () => {
   const page = live(), { svg, node, first } = page;
   zoomAndPan(page);
   const view = svg.getAttribute('viewBox');
@@ -959,8 +971,8 @@ test('DH-1680: after a zoom and pan, clicking a task highlights its path and cli
   assert.ok(node('DH-3').classList.contains('selected') && svg.classList.contains('has-selection'), 'the click highlights DH-3');
   assert.deepEqual(fadedOf(svg), ['DH-7'], 'and its path');
   assert.equal(svg.getAttribute('viewBox'), view, 'the click leaves the view');
-  fire(node('DH-3'), 'click');
-  assert.ok(!svg.classList.contains('has-selection'), 'clicking it again clears the highlight');
+  fire(svg, 'click');
+  assert.ok(!svg.classList.contains('has-selection'), 'the empty ground clears the highlight');
   assert.equal(svg.getAttribute('viewBox'), view, 'and leaves the view');
 });
 
@@ -1013,7 +1025,7 @@ test('DH-1481: the diagram box fills the window\'s remaining height, and the pag
   assert.match(TASKS_VIEW.style, /\.board-col\{min-width:0\}/, 'and the column beside a pane lets it shrink');
 });
 
-test('DH-1394: selecting a task shows the finished cards and links on its path and leaves the others hidden; again clears it', () => {
+test('DH-1394: selecting a task shows the finished cards and links on its path and leaves the others hidden; the empty ground clears it', () => {
   const { svg, node, edge } = live(HISTORY_8, {});
   for (const id of ['DH-1', 'DH-2', 'DH-8']) assert.ok(node(id), `${id} is in the page`);
   assert.deepEqual(fadedOf(svg), [], 'no selection: nothing faded');
@@ -1023,7 +1035,7 @@ test('DH-1394: selecting a task shows the finished cards and links on its path a
   for (const pair of ['DH-3>DH-1', 'DH-1>DH-2']) assert.ok(edge(pair).classList.contains('ended') && !edge(pair).classList.contains('faded'), `${pair} is lit`);
   assert.ok(node('DH-8').classList.contains('ended') && node('DH-8').classList.contains('faded'), 'DH-8 is off the path');
   assert.ok(edge('DH-8>DH-1').classList.contains('faded'));
-  fire(node('DH-3'), 'click');
+  fire(svg, 'click');
   assert.ok(!svg.classList.contains('has-selection'));
   assert.deepEqual(fadedOf(svg), [], 'cleared');
   assert.match(STYLE, /\.conn-graph \.ended\{display:none\}/, 'a finished card or link is hidden');

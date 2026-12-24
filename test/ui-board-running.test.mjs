@@ -5,13 +5,18 @@ import { launch } from './ui-model-fixture.mjs';
 // and a fixed clock, and one route read of a lane state file in the test folder.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { BOARD_STYLE, boardView } from '../src/ui-board.mjs';
 import { escapeHtml } from '../src/ui-components.mjs';
+import { withPage } from '../src/ui-inspect.mjs';
 import { statePath } from '../src/names.mjs';
+import { shell } from '../src/ui-shell.mjs';
 import { TASKS_VIEW, tasksView } from '../src/ui-tasks.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
+import { closeServer } from './ui-server-cleanup.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const STARTED = new Date(NOW - 185000).toISOString();
@@ -128,4 +133,27 @@ test('the board and list follow the launched step without a console', async t =>
       assert.ok(html.includes('building · ' + step + ' · planned gpt-6.3-astra, assigned ' + effort + ' <time'));
     }
   }
+});
+
+test('DH-2898 drawn: the running dot stands on the first line of its words, on the board and in the list', async (t) => {
+  const { binary, reason } = findBrowser();
+  if (!binary) return void t.skip(reason);
+  const live = new Map([['DH-1', run('build-run-1', 'hornbook-task', 'review-the-change-and-its-tests-round-1')]]);
+  const pages = { '/board': board({}, { live }), '/list': list({}, { live }) };
+  const server = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(pages[req.url] ? shell([project()], project(), 'tasks', pages[req.url], { views: [TASKS_VIEW], pagePort: 4000, running: 0 }) : ''));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const browser = await openBrowser(binary);
+  try {
+    for (const address of Object.keys(pages)) for (const width of [1440, 390]) {
+      await withPage(browser, `http://127.0.0.1:${server.address().port}${address}`, { width, features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, async ({ evaluate }) => {
+        const seen = await evaluate(`(() => {
+          const link = [...document.querySelectorAll('.card-live')].find((a) => a.getClientRects().length), text = link.childNodes[1], range = document.createRange();
+          range.setStart(text, 0); range.setEnd(text, 1);
+          const dot = link.querySelector('.live-dot').getBoundingClientRect(), word = range.getBoundingClientRect(), middle = (dot.top + dot.bottom) / 2;
+          return { onLine: middle > word.top && middle < word.bottom, before: dot.right <= word.left && word.left - dot.right < 12 };
+        })()`);
+        assert.deepEqual(seen, { onLine: true, before: true }, `${address} ${width}`);
+      });
+    }
+  } finally { await browser.close(); await closeServer(server); }
 });

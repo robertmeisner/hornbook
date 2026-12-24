@@ -50,7 +50,11 @@ export const LIVE_SCRIPT = `(() => {
   const status = document.getElementById('live-status');
   const foldsByPart = Object.create(null);
   let last = Date.now(), reason = '', busy = false, again = false, timer = null;
-  const show = () => { if (status) status.textContent = document.hidden ? 'Paused' : reason ? 'Not updated: ' + reason : 'Updated ' + duration(Date.now() - last) + ' ago'; };
+  const show = () => {
+    if (!status) return;
+    status.textContent = document.hidden ? 'Paused' : reason ? 'Not updated: ' + reason : 'Updated ' + duration(Date.now() - last) + ' ago';
+    status.classList.toggle('live-fine', !document.hidden && !reason);
+  };
   // A person selecting text or typing in a field of a live part is not interrupted: the update waits for the next turn.
   // A focused link or summary (a click focuses it) does not hold the update; the swap puts its focus back.
   const waits = () => {
@@ -201,6 +205,7 @@ export const LIVE_STATUS = '<span class="live-status" id="live-status"></span>';
 // pulse of the Needs you cards that did not change. DH-1844: below 760 px the status line hangs on a small pill under the
 // header row's right edge, over the page's top margin, so the row stays one line; DH-1900: on the opaque panel colour, so scrolled text never reads through it;
 // DH-1951, DH-2877: the line with the project's name keeps clear of the pill, so the pill never covers what follows it.
+// DH-2898: there it shows only while the page is paused or could not be updated.
 export const LIVE_STYLE = `
 [data-live]{display:contents}
 .live-status{color:var(--muted);font-size:var(--text-xs);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -209,4 +214,5 @@ export const LIVE_STYLE = `
 .live-updated .attention:not(.live-changed),.live-updated .stage-card:not(.live-changed){animation:none}
 @media (prefers-reduced-motion: reduce){.live-changed{animation:none;outline-color:var(--accent)}}
 @media (max-width:760px){.live-status{position:absolute;top:100%;right:14px;margin-top:2px;padding:0 8px;line-height:16px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--panel)}}
+@media (max-width:760px){.live-status.live-fine{display:none}}
 `;

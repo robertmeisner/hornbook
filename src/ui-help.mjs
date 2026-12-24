@@ -121,8 +121,7 @@ export const HELP_VIEW = {
   id: 'help', label: 'Help', manual: 'help', icon: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>', keepOnSwitch: true,
   help: '<strong>Help</strong> is this view.',
   // DH-1478: the cards fill the window's width; below the 760 px breakpoint they stack in one column. DH-1857: they are
-  // glass on the Help pane's glass, so the text sits on a near-opaque ground; a chroma bar marks each section heading
-  // and the cards come into focus as they scroll in.
+  // glass on the Help pane's glass, so the text sits on a near-opaque ground; a chroma bar marks each section heading.
   style: '.help-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px}'
     + '.help-card,.help-box{--tint:var(--chroma-2);min-width:0;margin:0;background:radial-gradient(90% 70% at 100% 0%,color-mix(in srgb,var(--tint) 12%,transparent),transparent 70%),var(--glass-2)}'
     + '.help-card{padding:14px 16px;border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glass-hi)}'
@@ -133,8 +132,6 @@ export const HELP_VIEW = {
     + '.help-inner>h2::after,.help-box>h2::after{content:"";display:block;width:32px;height:2px;margin-top:6px;border-radius:var(--radius-sm);background:var(--chroma)}'
     + '.help-points{margin:0;padding-left:18px;font-size:var(--text-md)}.help-points li{margin:4px 0}.help-grid code{overflow-wrap:anywhere}'
     + '.photo-credits{margin:18px 0 0}.photo-credits ul{margin:6px 0 0;padding-left:18px;columns:2 300px;column-gap:28px;font-size:var(--text-sm)}.photo-credits li{margin:0 0 4px;break-inside:avoid}'
-    + '@keyframes hb-focus{from{opacity:0;transform:scale(.97);filter:blur(8px) saturate(1.6)}}'
-    + '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){:where(:root:not([data-theme=green])) .help-card,:where(:root:not([data-theme=green])) .help-box{animation:hb-focus linear both;animation-timeline:view();animation-range:entry 0% entry min(160px,100%)}}}'
     + '@media (max-width:760px){.help-grid{grid-template-columns:1fr}}',
   route: ({ project, parts, named, views }) => (parts[2] === 'help' && parts.length === 3 ? helpPane({ project, named, views }) : null),
 };

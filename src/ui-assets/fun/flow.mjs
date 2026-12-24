@@ -65,13 +65,15 @@ export function flow(state, view) {
     const stop = thing('fun-stop', key, href, about, `<b>${count ?? '–'}</b> <span class="fun-name">${name}</span>${more > 1 ? `<span class="fun-more-here">+${more}<span> in the last hour</span></span>` : ''}`, ` style="--fill:${Math.min(100, Math.round(16 * Math.sqrt(count ?? 0)))}%"`);
     return `<li class="fun-station${count ? '' : ' empty'}" data-key="${key}" data-stage="${stages[0] ?? 'VERIFY'}" style="--i:${i}">${stop}${list.filter((w) => w.from === name).map((w) => wayLink(w, w.key === view.way)).join('')}<div class="fun-here">${folded(name, tasks, SHOWN, ul)}</div></li>`;
   };
+  // A station's number leads to exactly its tasks: the board at that stage, or the tasks per stage of all projects.
+  const board = ({ stages }) => (one ? page(one.key, `tasks?layout=board#stage-${stages[0] ?? 'VERIFY'}`) : '/overview#tasks-per-stage');
   const rows = STATIONS.map((s, i) => {
     const tasks = known.flatMap(({ project, at, busy }) => at[i].tasks.map((task) => ({ ...task, project, busy: busy.has(task.id) }))).sort((a, b) => b.busy - a.busy);
     const landing = s.name === 'Landing' && state.projects.find((p) => p.landing);
-    return station(s.name, i, s, tasks, known.length ? tasks.length : null, landing ? landingPage(landing.key, landing.landing.id) : one ? page(one.key, 'tasks') : '/overview');
+    return station(s.name, i, s, tasks, known.length ? tasks.length : null, landing ? landingPage(landing.key, landing.landing.id) : board(s));
   });
   const done = view.history ? list.filter((w) => w.to === 'Done').reduce((n, w) => n + w.day.length, 0) : null;
-  rows.push(station('Done', STATIONS.length, { what: 'its result was accepted in the last day', next: '', stages: ['DONE'] }, [], done, one ? page(one.key, 'tasks') : '/overview'));
+  rows.push(station('Done', STATIONS.length, { what: 'its result was accepted in the last day', next: '', stages: ['DONE'] }, [], done, board({ stages: ['DONE'] })));
   const chosen = list.find((w) => w.key === view.way);
   return part('way', 'The way of a task', `<p class="fun-quiet fun-key">${view.history ? 'On each way: tasks in the <b>last hour</b> · in the last day' : 'What moved between the stations is still being read.'}</p>
 <ol class="fun-stations" style="--above:${above};--below:${below};--rows:${'30px '.repeat(above)}92px ${'30px '.repeat(below)}auto">${rows.join('')}</ol>${chosen ? went(state, chosen) : ''}`);

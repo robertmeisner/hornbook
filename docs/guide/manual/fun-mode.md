@@ -24,7 +24,7 @@ One card for each run at work, with a small face. The ring around the face fills
 
 ### The rule
 
-The runs come from Archon's run list, and from hb's run journal for a run that has just started, stopped or ended. The step comes from the run's own log about two seconds after it is written. A model that no record names is left out.
+The runs come from Archon's run list, and from hb's run journal for a run that has just started, stopped or ended. The step comes from the run's own log about two seconds after it is written. A model that no record names is left out. A run counts as standing still for a pause only when the run list says so or the pause is newer than the list.
 
 ### How to use it
 
@@ -46,7 +46,7 @@ A move is counted when a record says where the task went. Where the name of a st
 
 ### How to use it
 
-Many tasks at one station show where work piles up. Point at a task to read its title and what comes next. Point at an arrow to read what the way means, and click it to list the tasks that went it in the last day; click it again to close the list. On a touch screen, touch the arrow and then **Show the tasks**.
+Many tasks at one station show where work piles up. Point at a task to read its title and what comes next. Click the number of a station to open the board at that stage, or, with all projects shown, Tasks per stage on the Overview. Point at an arrow to read what the way means, and click it to list the tasks that went it in the last day; click it again to close the list. On a touch screen, touch the arrow and then **Show the tasks**.
 
 ## The last day
 
@@ -94,7 +94,7 @@ Click it to open the landing's page with every step and check.
 
 ### What it shows
 
-What has just ended or moved: a run, a landing, a new version or a step of a task. While the page is open, the same events also appear for a few seconds at the place where they happen.
+What has just ended or moved: a run, a landing, a new version or a step of a task. The steps of one task are one line, the newest; a record that says nothing to a person is left out. While the page is open, the same events also appear for a few seconds at the place where they happen.
 
 ### The rule
 

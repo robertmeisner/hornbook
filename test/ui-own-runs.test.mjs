@@ -246,13 +246,13 @@ for (const seconds of [20, 180]) {
     if (seconds === 20) {
       const first = await soon(pending, 10000);
       assert.ok(first.includes(runHref(p, ID(1))), 'the page answers with the previous row and waits for nothing');
-      assert.doesNotMatch(first, /Run list read/, 'the line comes only once the new list is late');
+      assert.doesNotMatch(first, /Run list read/, 'the age of the list is never a line of its own');
     }
     t.mock.timers.tick(3000);
     const page = seconds === 20 ? await load() : await pending;
     if (seconds === 20) {
       assert.ok(page.includes(runHref(p, ID(1))), 'Running now keeps the previous row');
-      assert.match(page, /Run list read 23 s ago/);
+      assert.doesNotMatch(page, /Run list read/, 'the age of the list is never a line of its own');
       assert.match(page, />1 run<\/span>/);
     } else {
       assert.ok(!page.includes(runHref(p, ID(1))));

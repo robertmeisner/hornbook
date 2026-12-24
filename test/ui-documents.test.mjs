@@ -677,6 +677,20 @@ test('DH-1831: front matter is not shown', async (t) => {
 });
 
 // DH-2880: each file's name puts it in the reverse of the wanted order, so the order by path never passes by chance.
+test('DH-2898: a document whose title is the search comes first, however it is written', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': '# Readme\n',
+    'docs/a.md': '# After a landing\n\nWords.\n',
+    'docs/b.md': '# Gaps in a landing\n\nWords.\n',
+    'docs/z.md': '# Landing\n\nWords.\n',
+  });
+  const page = await start(t, [dir], box());
+  for (const q of ['landing', 'LANDING']) {
+    assert.deepEqual(docLinks((await page.get(`/p/shop/docs?q=${q}`)).body), ['docs/z.md', 'docs/a.md', 'docs/b.md'], q);
+  }
+});
+
 test('DH-2880: a search lists title matches first, then headings, then mentions, each in the present order, and a heading match opens there', async (t) => {
   const dir = install(shopFixture(), 'shop');
   commit(dir, {

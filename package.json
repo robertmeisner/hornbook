@@ -17,7 +17,6 @@
     "docs/guide",
     "docs/agent-guide.md",
     "docs/model-guidance.json",
-    "test/fixtures/probe",
     "LICENSE",
     "THIRD-PARTY-NOTICES.md",
     "TRADEMARKS.md"

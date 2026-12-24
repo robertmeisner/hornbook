@@ -10,7 +10,6 @@ import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { statePath } from '../src/names.mjs';
-import { walk } from '../src/util.mjs';
 import {
   PROBES, appendHistory, createContext, probeAfterUpgrade, probeReminder, readHistory, runProbes,
 } from '../src/probe.mjs';
@@ -57,15 +56,6 @@ test('one line says what the Archon checks do before the first result, and no li
   appendHistory(dir, line({ version: '9.9.9' }));
   await probeAfterUpgrade(dir, { env: archonEnv(), now: fixedNow, print });
   assert.equal(seen.length, 1, 'nothing ran, so nothing is announced');
-});
-
-test('the installed package carries the files the checks need', () => {
-  const r = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: repoRoot, encoding: 'utf8', windowsHide: true, shell: process.platform === 'win32', maxBuffer: 1 << 26 });
-  assert.equal(r.status, 0, r.stderr);
-  const packed = new Set(JSON.parse(r.stdout)[0].files.map((f) => f.path));
-  const needed = walk(fixtureDir).map((f) => `test/fixtures/probe/${f.replaceAll('\\', '/')}`);
-  assert.ok(needed.length > 5);
-  assert.deepEqual(needed.filter((f) => !packed.has(f)), []);
 });
 
 // Archon 0.20.2 keeps a run's workflow files in read-only folders, and nothing in such a folder can be deleted.

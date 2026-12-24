@@ -14,6 +14,26 @@ const ROUNDS = ['prepare', 'review-r1', 'fix-r1', 'review-r2'];
 const FLOW = ['prepare', 'implement', 'checks', 'review', 'finish'];
 const writeJson = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(v)); };
 
+// DH-2878: builds that stopped: at a review, at a failed check, at a limit, and at a step whose recorded error hb cut to 300
+// characters, so it starts and ends inside a word.
+const cutError = `Bash node 'implement' failed [exit 1] running 'bash': [stderr] ckages could not be built because the lock file names ${'a dependency nobody installed and '.repeat(9)}`.slice(0, 300);
+const STOPS = [
+  { n: 22, record: { nodes: { prepare: 'completed', 'review-r1': 'completed', 'fix-r1': 'completed', 'review-r2': 'completed', 'review-cycle': 'failed' },
+    nodeErrors: { 'review-cycle': "Bash node 'review-cycle' failed [exit 1] running 'bash': review-cycle reached its limit of 2 rounds without settling" } },
+  files: { 'reviews/01.json': { n: 1, verdict: 'changes', findings: [{ id: 'F1', severity: 'blocker', text: 'An older finding.' }] },
+    'reviews/02.json': { n: 2, verdict: 'changes', findings: [{ id: 'F2', severity: 'advice', text: 'A small thing.' }, { id: 'F3', severity: 'blocker', text: 'src/cart.mjs drops the last item of an order. It happens with two items.\n\nSeen in a run.' }] } } },
+  { n: 23, record: { nodes: { prepare: 'completed', implement: 'completed', checks: 'failed' }, failedChecks: ['check test failed (log: /tmp/check-test.log): failing test: keeps the last item of an order'], nodeErrors: { checks: "Bash node 'checks' failed [exit 1]: 1 check failed" } } },
+  { n: 24, record: { status: 'cancelled', stopped: 'token limit reached: 5000000 of 4000000 tokens; step review is not allowed to start while over the limit', nodes: { prepare: 'completed', implement: 'completed', review: 'running' } } },
+  { n: 25, record: { nodes: { prepare: 'completed', implement: 'failed' }, nodeErrors: { implement: cutError } } },
+];
+function stoppedRun({ n, record, files = {} }) {
+  const art = path.join(f.ws, 'artifacts', 'runs', ID(n));
+  const workflow = files['reviews/02.json'] ? 'round-build' : 'fixture-build';
+  writeJson(path.join(art, 'run-record.json'), { run: ID(n), workflow, status: 'failed', verdict: 'blocked', startedAt: iso(0), completedAt: iso(400000), ...record });
+  for (const [rel, v] of Object.entries(files)) writeJson(path.join(art, rel), v);
+  return [{ launch: `l${n}`, run: ID(n), workflow, task: 'DH-1' }, { run: ID(n), workflow, verdict: 'blocked', artifacts: art, at: iso(400000), ...(record.stopped ? { stopped: record.stopped } : {}) }];
+}
+
 let f;
 test.before(async () => {
   // A finishing run (21): Archon lists it as running, its every step has completed, and no verdict is recorded.
@@ -29,7 +49,7 @@ test.before(async () => {
     nodes: Object.fromEntries(ROUNDS.map((s) => [s, 'completed'])), stepUsage: Object.fromEntries(ROUNDS.map((s, i) => [s, { durationMs: (i + 1) * 10000 }])) });
   const rows = [{ launch: 'l20', run: ID(20), workflow: 'round-build', task: 'DH-1' },
     { run: ID(20), workflow: 'round-build', task: 'DH-1', verdict: 'passed', artifacts: art, at: iso(400000), usd: 1.25 },
-    { launch: 'l21', run: ID(21), workflow: 'fixture-build', task: 'DH-1' }];
+    { launch: 'l21', run: ID(21), workflow: 'fixture-build', task: 'DH-1' }, ...STOPS.flatMap(stoppedRun)];
   fs.appendFileSync(statePath(f.dir, 'runs.jsonl'), `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
 });
 test.after(() => f?.close());
@@ -80,4 +100,36 @@ test('finishing', async () => {
   assert.match(now, /<dt>Step<\/dt><dd>every step has run<\/dd>/, "Now and next's Step");
   const above = visible(body.slice(0, body.indexOf('<div class="graph-body">')));
   for (const s of ['none running', 'settled', 'no step has started yet']) assert.ok(!above.includes(s), `no "${s}" above the step graph`);
+});
+
+// The one sentence outside the fold.
+const sentence = (html) => visible(html.replace(/<details\b[\s\S]*?<\/details>/g, '')).trim();
+const why = (body) => body.match(/<dt>Why it stopped<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '';
+
+test('a stopped run says in one sentence why it stopped, and the Overview says the same', async () => {
+  const overview = await page(f.url, '/p/shop/overview');
+  const reason = (n) => {
+    const row = overview.slice(overview.lastIndexOf('<tr', overview.indexOf(`/workflows/run/${ID(n)}"`))).split('</tr>')[0];
+    const cell = row.slice(row.indexOf('<td class="ov-reason">'));
+    return visible(cell.match(/<summary>([\s\S]*?)<\/summary>/)?.[1] ?? cell).trim();
+  };
+  const said = {
+    22: 'The review of round 2 found a blocker, F3: src/cart.mjs drops the last item of an order.',
+    23: 'The check test failed; first failing test: keeps the last item of an order.',
+    24: 'hb stopped the run at a limit: token limit reached: 5000000 of 4000000 tokens.',
+  };
+  for (const [n, want] of Object.entries(said)) {
+    const html = why(await runPage(n));
+    assert.equal(sentence(html), want, `the page of run ${n}`);
+    assert.equal(reason(n), want, `the Overview on run ${n}`);
+  }
+  const folded = why(await runPage(22));
+  assert.ok(folded.indexOf('<details') > folded.indexOf('last item of an order.'), 'the whole message is folded below the sentence');
+});
+
+test('a sentence made of a cut message starts and ends between words', async () => {
+  const said = sentence(why(await runPage(25)));
+  assert.match(said, /^The step implement failed: … could not be built because the lock file names a dependency /);
+  assert.match(said, /\b(?:a|dependency|nobody|installed|and) ?…$/, 'the end is a whole word');
+  assert.ok(!said.includes('ckages'), 'no part of a word opens it');
 });

@@ -612,3 +612,34 @@ for (const mode of ['flow', 'time']) {
     assert.equal(new Set(join.map(m => m[4].match(/--chroma-\d/)[0])).size, join.length);
   });
 }
+
+// DH-2878: a run stopped inside its review, whose two reviewers worked side by side.
+const cutOff = () => ({ nodes: [
+  step('implement', [], { lane: 'Builder', durationMs: 30 * MIN, startedAt: 0 }),
+  step('review-r1', ['implement'], { lane: 'Reviewer', durationMs: 20 * MIN, startedAt: 30 * MIN }),
+  step('second-review-r1', ['implement'], { lane: 'Reviewer', durationMs: 10 * MIN, startedAt: 30 * MIN }),
+  step('review-r2', ['review-r1', 'second-review-r1'], { lane: 'Reviewer', state: 'stopped', durationMs: null, startedAt: null }),
+] });
+
+test('the time of a run stopped inside its review counts the time no step recorded and names the step at work', () => {
+  const html = renderTimeBlock(cutOff(), { wallMs: 100 * MIN, stopped: true });
+  assert.match(html, /<p class="time-lead">No step recorded 50 min 00 s of the run's 1 h 40 min; review-r2 was at work when it stopped\.<\/p>/, html);
+  const shares = [...html.matchAll(/<li data-lane="([^"]+)"[\s\S]*?<span class="lt-time">([^<]*)<\/span><span class="lt-share">([^<]*)<\/span>/g)].map((m) => m.slice(1));
+  assert.deepEqual(shares, [['Builder', '30 min 00 s', '27%'], ['Reviewer', '30 min 00 s', '27%'], ['No step recorded', '50 min 00 s', '45%']], 'the shares count that time; the steps side by side count once in it');
+});
+
+test('a run record gives the time block its step starts, so a builder no longer took the whole of a run cut off in its review', () => {
+  const at = (min) => new Date(Date.parse('2026-12-01T10:00:00Z') + min * MIN).toISOString();
+  const graph = buildGraph({ definition: { nodes: ['implement', 'review-r1'].map((id) => ({ id })) }, events: [], run: { status: 'cancelled' },
+    record: { nodes: { implement: 'completed', 'review-r1': 'running' }, stepTimings: [{ node: 'implement', attempt: 1, state: 'completed', durationMs: 20 * MIN, startedAt: at(0) }, { node: 'implement', attempt: 2, state: 'completed', durationMs: 10 * MIN, startedAt: at(20) }] } });
+  const html = renderTimeBlock(graph, { wallMs: 60 * MIN, stopped: true });
+  assert.match(html, /No step recorded 30 min 00 s of the run's 1 h 00 min; review-r1 was at work when it stopped\./, html);
+  assert.ok(!html.includes('100%'), html);
+});
+
+test('a review still running when the run was stopped is drawn as stopped, not settled', () => {
+  const nodes = cutOff().nodes;
+  const html = renderFlow({ nodes }, 'run');
+  assert.match(html, /rounds · limit 2 · stopped in round 2/);
+  assert.ok(!html.includes('settled in round'), html);
+});

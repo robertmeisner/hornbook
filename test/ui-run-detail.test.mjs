@@ -6,8 +6,10 @@ import http from 'node:http';
 import test from 'node:test';
 import path from 'node:path';
 import vm from 'node:vm';
-import { setup, snapshot } from './backlog-helpers.mjs';
+import { git, setup, snapshot } from './backlog-helpers.mjs';
+import { statePath } from '../src/names.mjs';
 import { namedArtifacts } from '../src/ui-run-detail.mjs';
+import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { ID, KEY_LINE, LONG_CALL, detailFixture } from './ui-run-detail-helpers.mjs';
 import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, MIN, T0, box, get, install, iso, optionsFor, output, page, pageUrl, runObject, writeJournal } from './ui-workflow-helpers.mjs';
@@ -441,4 +443,56 @@ test('only cards with a detail section link to it and following the link opens t
   fold.open = false;
   handlers.click({ target: { closest: selector => selector === 'a' ? { hash: location.hash } : null } });
   assert.equal(fold.open, true, 'following the same fragment again reopens the step');
+});
+
+// DH-2878: a passed build (`n`) that delivered the commits `from` to `to`, its second review approving with one advice.
+function build(n, { from, to }) {
+  const art = path.join(f.ws, 'artifacts', 'runs', ID(n));
+  const files = { 'run-record.json': { run: ID(n), workflow: 'hornbook-task', status: 'completed', verdict: 'passed', baseline: from, startedAt: iso(0), completedAt: iso(MIN),
+    nodes: { implement: 'completed', 'review-r1': 'completed', 'fix-r1': 'completed', 'review-r2': 'completed' }, answer: { recorded: { delivery: { branch: 'hb/x', from, to, outcome: 'pushed' } } } },
+  'reviews/01.json': { n: 1, head: to, verdict: 'changes', findings: [{ id: 'F1', severity: 'blocker', text: 'Old-Finding-Marker' }] },
+  'reviews/02.json': { n: 2, head: to, verdict: 'approve', findings: [{ id: 'F2', severity: 'advice', text: 'Last-Finding-Marker is worth a look.' }] },
+  'checks.json': {}, 'check-test.log': 'ok', 'claude-transcript.jsonl': '', 'summary.md': '# done', 'a.txt': 'a', '.archon/engine.json': {} };
+  for (const [rel, v] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(art, rel)), { recursive: true });
+    fs.writeFileSync(path.join(art, rel), typeof v === 'string' ? v : JSON.stringify(v));
+  }
+  fs.appendFileSync(statePath(f.dir, 'runs.jsonl'), [{ launch: `b${n}`, run: ID(n), workflow: 'hornbook-task', task: 'DH-1' }, { run: ID(n), workflow: 'hornbook-task', verdict: 'passed', artifacts: art, at: iso(MIN) }].map((r) => `${JSON.stringify(r)}\n`).join(''));
+}
+function sevenFiles() {
+  const from = git(f.dir, 'rev-parse', 'HEAD');
+  for (let i = 1; i <= 7; i++) fs.writeFileSync(path.join(f.dir, `changed ${i}.txt`), `${i}\n`);
+  git(f.dir, 'add', '--', ...Array.from({ length: 7 }, (_, i) => `changed ${i + 1}.txt`));
+  git(f.dir, 'commit', '-qm', 'seven files');
+  return { from, to: git(f.dir, 'rev-parse', 'HEAD') };
+}
+
+test("a passed build's page names the review's verdict and its changed files, and its artifacts begin with reviews and checks", async () => {
+  build(30, sevenFiles());
+  const body = await runPage(30);
+  const open = visible(outsideDetails(outcome(body))).replace(/\s+/g, ' ');
+  assert.match(open, /Review approved/, 'the verdict of the newest review');
+  assert.match(open, /Changed files 7 files: changed 1\.txt, changed 2\.txt, changed 3\.txt, changed 4\.txt, changed 5\.txt(?! ?, changed 6)/, 'the number and the first five names');
+  const box = outcome(body);
+  assert.match(box, /<details[^>]*><summary>2 more<\/summary>[\s\S]*changed 6\.txt[\s\S]*changed 7\.txt/, 'the rest is folded');
+  assert.match(box, /<details[^>]*><summary>1 finding<\/summary>[\s\S]*Last-Finding-Marker is worth a look\./, 'its findings are folded');
+  assert.ok(!box.includes('Old-Finding-Marker'), 'an older review is not the verdict');
+  const files = [...section(body, 'artifacts').matchAll(/<tr data-file="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(files, ['reviews/01.json', 'reviews/02.json', 'check-test.log', 'checks.json', 'claude-transcript.jsonl', 'summary.md', 'a.txt', 'run-record.json', '.archon/engine.json']);
+});
+
+test('one line says the changed files cannot be shown when Git lacks the commits or answers too late', async () => {
+  const said = (body) => (visible(outcome(body)).replace(/\s+/g, ' ').match(/The changed files cannot be shown: [^.]*\./g) ?? []);
+  build(31, { from: 'a'.repeat(40), to: 'b'.repeat(40) });
+  assert.deepEqual(said(await runPage(31)), ['The changed files cannot be shown: Git does not hold the commits of this run.']);
+  // A stand-in Git that never answers; the page kills it at the injected limit.
+  const slow = path.join(f.b.root, 'slow-git.mjs'), started = path.join(f.b.root, 'slow-git.pid');
+  fs.writeFileSync(slow, `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(started)}, String(process.pid));\nsetTimeout(() => {}, 60000);\n`);
+  const head = git(f.dir, 'rev-parse', 'HEAD');
+  build(32, { from: head, to: head });
+  const ctx = { now: T0, ownRuns: async () => ({ runs: [] }), changedFiles: { command: [process.execPath, slow], limitMs: 300 } };
+  const before = performance.now();
+  const body = await WORKFLOWS_VIEW.route({ project: { key: 'shop', name: 'shop', dir: f.dir }, parts: ['p', 'shop', 'workflows', 'run', ID(32)], query: new URLSearchParams(), ctx });
+  assert.deepEqual(said(body), ['The changed files cannot be shown: Git did not answer in time.']);
+  assert.ok(performance.now() - before < 30000, 'the page did not wait for Git');
 });

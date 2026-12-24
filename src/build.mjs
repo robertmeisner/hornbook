@@ -503,6 +503,13 @@ function leanNodes(manifest, models, workflow) {
   return lean;
 }
 
+// Of the steps rendered lean, those whose source has a lean block: only they got a short text (DH-2827).
+function shortened(text, lean) {
+  const { lines, owner } = parseNodes(text);
+  const marked = new Set(lines.flatMap((l, i) => (l.trim() === '{{lean-only}}' ? [owner[i]?.id] : [])));
+  return [...lean].filter((id) => marked.has(id)).sort();
+}
+
 // DH-1351: one appended policy line names the project's design reference folders, so every step that takes the policy or its
 // node core finds the mockups. The video command is named only when the release ships it (read-guard built for Claude).
 const FRAMES_BUILT = 'claude/hb-read-guard/skills/hb-frames/frames.mjs';
@@ -737,6 +744,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
   const sessionFallbacks = {};
   const descriptions = {};
   const steps = {};
+  const shortSteps = {};
   const dir = path.join(releaseDir, WORKFLOW_LAYOUT.release);
   const outDir = dest ?? dir;
   const files = sourceText ? Object.keys(sourceText).map((workflow) => `${workflow}.yaml`) : walk(dir).filter((x) => x.endsWith('.yaml'));
@@ -757,8 +765,9 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
     }
     // A marker sits where its line's own indentation belongs: keep the jev variant or the nojev one,
     // then strip the marker so no rendered workflow contains one.
-    const lean = renderLeanBlocks(sources[f], f, leanNodes(manifest, models, name(f)));
-    let source = inlinePolicyCore(inlineSkillRules(lean, f, { allowed: workflowSkills, releaseDir }), f, nodeCore).split('\n')
+    const lean = leanNodes(manifest, models, name(f));
+    shortSteps[name(f)] = shortened(sources[f], lean);
+    let source = inlinePolicyCore(inlineSkillRules(renderLeanBlocks(sources[f], f, lean), f, { allowed: workflowSkills, releaseDir }), f, nodeCore).split('\n')
       .filter((l) => !(jev ? /^[ \t]*#hb-nojev\b/.test(l) : /^[ \t]*#hb-jev\b/.test(l)))
       .map((l) => l.replace(/^([ \t]*)#hb-(?:jev|nojev)\b[ \t]+/, '$1'))
       .join('\n');
@@ -788,7 +797,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
     descriptions[name(f)] = workflowDescription(text, f);
     if (write) writeFile(path.join(outDir, f), text);
   }
-  return { gates, models, sessions, sessionFallbacks, descriptions, steps };
+  return { gates, models, sessions, sessionFallbacks, descriptions, steps, shortSteps };
 }
 
 // The pristine workflow sources of a release folder, before any render writes over them: { name: source text }.
@@ -819,6 +828,7 @@ function buildModelRecord(manifest, models, profileBundle) {
 function renderProfiles(manifest, runs, releaseDir, pristine, tokens, agents, stepUsd, nodeCore, recordedCaps) {
   const compiled = compileProfiles(manifest, pristine, agents);
   if (!compiled) return null;
+  const shortSteps = {};
   const profiles = compiled.profiles.map((profile) => {
     const dest = path.join(releaseDir, 'provider-profiles', profile.id);
     let stepCaps = recordedCaps?.[profile.id];
@@ -827,6 +837,7 @@ function renderProfiles(manifest, runs, releaseDir, pristine, tokens, agents, st
       stepCaps = Object.fromEntries(Object.entries(steps).map(([workflow, stepsOf]) => [workflow, capsForSteps(stepsOf, measuredSamples(runs, workflow), stepUsd)]));
     }
     const facts = renderWorkflows(manifest, releaseDir, tokens, profile.mapping, agents, stepUsd, nodeCore, { caps: renderedCaps(stepCaps), sourceText: pristine, dest });
+    shortSteps[profile.id] = facts.shortSteps;
     const variants = Object.fromEntries(Object.keys(pristine).map((workflow) => [workflow, hashFile(path.join(dest, `${workflow}.yaml`))]));
     return {
       id: profile.id, modelClass: profile.modelClass, accounts: profile.accounts, providers: profile.providers, efforts: profile.efforts,
@@ -834,7 +845,8 @@ function renderProfiles(manifest, runs, releaseDir, pristine, tokens, agents, st
     };
   });
   // runtime marks the release as supporting run-time selection (DH-1170); a bundle built without it is roster-only.
-  return { runtime: PROVIDER_SELECTION, failover: compiled.failover, profiles };
+  // shortSteps stays out of the bundle: its file is release content, and a new field there would keep an older release from rebuilding to its hash.
+  return { bundle: { runtime: PROVIDER_SELECTION, failover: compiled.failover, profiles }, shortSteps };
 }
 
 // A plugin's Codex hooks file (DH-1618): `{"hooks": {"<event>": [{"matcher"?: string, "hooks": [{"type": "command",
@@ -1063,6 +1075,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   let modelSetIgnored;
   let descriptions = {};
   let profileBundle = null;
+  let shortSteps = null;
   if (workflows) {
     // A project's own workflow-models.yaml wins over the manifest's modelSet.
     const file = readModels(dir, providerTable(manifest));
@@ -1126,10 +1139,14 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
       stepCaps = Object.fromEntries(Object.entries(configured).map(([workflow, steps]) => [workflow, capsForSteps(steps, measuredSamples(runs, workflow), limits.stepUsd)]));
     }
     writeJson(path.join(tmp, LIMITS_FILE), stepCaps ? { ...limits, stepCaps } : limits);
-    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node, { caps: renderedCaps(stepCaps) }));
+    const rendered = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node, { caps: renderedCaps(stepCaps) });
+    ({ gates, models, sessions, sessionFallbacks, descriptions } = rendered);
+    shortSteps = { default: rendered.shortSteps };
     // The profile variants live outside the installed workflow tree, so ordinary discovery keeps seeing the conventional render only.
     if (manifest.providerProfiles) {
-      profileBundle = renderProfiles(manifest, runs, tmp, pristine, renderTokens(), agents, limits.stepUsd, node, profileCaps);
+      const profiled = renderProfiles(manifest, runs, tmp, pristine, renderTokens(), agents, limits.stepUsd, node, profileCaps);
+      profileBundle = profiled?.bundle ?? null;
+      if (profiled) shortSteps.profiles = profiled.shortSteps;
       writeJson(path.join(tmp, PROFILES_FILE), profileBundle);
     }
   } else {
@@ -1180,6 +1197,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     // The mirror of the hashed bundle in provider-profiles.json; host verification refuses a disagreement (DH-1169).
     ...(profileBundle && { providerProfiles: profileBundle }),
     buildModels,
+    // The steps with the short text, by default and for each profile (DH-2827). For display only: no gate, check or verdict reads it.
+    ...(shortSteps && { shortSteps }),
     // The release commands as the manifest sets them, so hb release can name a change to them (DH-1041); release.include
     // is a staging path, not a command.
     release: { checks: manifest.release?.checks ?? {}, after: manifest.release?.after ?? [] },

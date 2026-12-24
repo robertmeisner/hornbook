@@ -48,6 +48,15 @@ test('binding: each step shows its provider, model and effort once, a dash with 
   assert.ok(stepRow(gaps, 'verify').includes(`<td>codex</td><td>gpt-6.1</td>${none}`), 'an unbound step shows what its record holds');
 });
 
+test('instruction: the step table says which text each step got, and a dash with its reason for a run without the record', async () => {
+  const cell = (value) => `<td data-label="Instruction">${value}</td>`;
+  assert.ok(section(f.detail, 'steps').includes('<th>Instruction</th>'), 'the column has its name');
+  assert.ok(stepRow(f.detail, 'implement').includes(cell('short')));
+  assert.ok(stepRow(f.detail, 'review').includes(cell('full')));
+  const old = await page(f.url, `/p/shop/workflows/run/${ID(2)}`);
+  for (const step of ['implement', 'review', 'verify']) assert.ok(stepRow(old, step).includes(cell('<span class="dash" title="the run record does not say which text this step got">—</span>')), step);
+});
+
 // A number cell names its column (DH-2743). `dashed` is one with no value, which says why on hover.
 const num = (name, value) => `<td class="num" data-label="${name}">${value}</td>`;
 const dashed = (name, reason) => num(name, `<span class="dash" title="${reason}">—</span>`);

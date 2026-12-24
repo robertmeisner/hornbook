@@ -344,6 +344,14 @@ function databaseMarks(home, platform) {
   } catch (e) { return e.code === 'ENOENT' ? [] : null; }
 }
 const hasDatabase = (marks) => marks.some(([name]) => name === DATABASE);
+// DH-2896: the databases' marks of every home a run list can come from (`named` are the homes the project's run journal
+// names), as one text to compare, or null where they prove nothing: a home without a database holds no run, but when none
+// holds one the runs are kept somewhere hb does not look.
+export function runListMarks(named = [], platform = process.platform) {
+  const homes = new Set([...engineHomes().map((h) => h.home), ...named].map((home) => path.resolve(home)));
+  const marks = [...homes].map((home) => [home, databaseMarks(home, platform)]);
+  return marks.every(([, m]) => m) && marks.some(([, m]) => hasDatabase(m)) ? JSON.stringify(marks) : null;
+}
 const sameMarks = (saved, marks) => marks !== null && JSON.stringify(saved) === JSON.stringify(marks);
 export function runMarks(home, platform = process.platform) {
   const marks = databaseMarks(home, platform);
@@ -955,6 +963,11 @@ export function runArtifactsOf(detail, runId) {
   return typeof detail?.transcript_path === 'string' && path.isAbsolute(detail.transcript_path) ? runArtifacts(detail, runId) : null;
 }
 
+// The same folder for a row of Archon's run list, which names no transcript_path but its workspace, `output_root`.
+export function listedArtifactsOf(run) {
+  return runArtifactsOf(run, run.id) ?? (typeof run.output_root === 'string' && path.isAbsolute(run.output_root) ? path.join(run.output_root, 'artifacts', 'runs', run.id) : null);
+}
+
 // The wait node a hornbook-task run pauses at for a coordinator decision, and the exact items its stop check left. Both
 // hb's answer route and its surfaces read the same two facts, so they cannot disagree about which pause this is.
 export const DECISION_WAIT_NODE = 'implement-decision-wait';
@@ -1320,11 +1333,14 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // a profiled run is checked against the selected variant's binding, which is what it was expected to run.
   let bindings;
   if (release?.archon?.models) {
+    // The steps that got the short text; a release built before hb recorded them gives no value (DH-2827).
+    const short = (runProfile ? release.shortSteps?.profiles?.[runProfile.id] : release.shortSteps?.default)?.[workflow];
     bindings = Object.fromEntries((detail.nodes ?? []).filter((n) => n.execution?.binding?.provider).map((n) => {
       const b = n.execution.binding;
       return [n.nodeId, {
         provider: b.provider, requestedModel: b.model?.requested ?? null, resolvedModel: b.model?.resolved?.value ?? null,
         effort: b.effort ?? null, tokens: n.execution.spend?.tokens?.value ?? null, sessions: n.sessionIds ?? [],
+        ...(short && { instruction: short.includes(n.nodeId.replace(/-r\d+$/, '').replace(/-fresh$/, '')) ? 'short' : 'full' }),
       }];
     }));
     const mapped = runProfile?.models?.[workflow] ?? release.archon.models[workflow] ?? {};

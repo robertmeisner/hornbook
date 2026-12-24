@@ -103,6 +103,6 @@ test('a number over a station opens the board of its project at that stage, or T
 test('the records of one task are one line, the newest, and another task and a run keep their own', () => {
   const step = (task, says, minute) => ({ kind: 'step', task, step: 'claim', says, at: `2026-12-20T09:5${minute}:00.000Z` });
   const lately = [step('DH-5', 'it was reviewed', 9), step('DH-5', 'an agent took it', 7), step('DH-6', 'an agent took it', 6), step('DH-5', 'a draft was written', 5), { kind: 'run', id: 'a', task: 'DH-5', name: 'Build', verdict: 'passed', says: 'passed', at: '2026-12-20T09:54:00.000Z' }];
-  const lines = [...draw(now(project({ lately }))).matchAll(/<a class="fun-event[^>]*>([^<]*)/g)].map((m) => m[1].trim());
+  const lines = [...draw(now(project({ lately }))).matchAll(/<a class="fun-event[^>]*>(.*?) <span class="fun-quiet">/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
   assert.deepEqual(lines, ['DH-5: it was reviewed', 'DH-6: an agent took it', 'Build of DH-5 passed']);
 });

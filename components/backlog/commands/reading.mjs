@@ -648,11 +648,15 @@ export default {
     print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null, legacyRetiredHead: model.hb.legacyRetiredHead ?? null }, mismatches, tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
-  // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds. With
-  // --counts <file> the delivered counts of each range are kept in that file, so a later call diffs only new ranges
-  // (DH-1791): the diff of two fixed commits never changes. The printed result is the same either way.
+  // The estimate of each finished task and what its last verified range delivered, with its rounds, from the last fetched
+  // ledger, without a fetch. The stage, range and rounds of a finished task come from the store lib/brief-ended.mjs keeps
+  // while nothing they depend on changed (DH-2886); the card's size and finding are worked out on each call. With --counts
+  // <file> the delivered counts of each range are kept in that file, so a later call diffs only new ranges (DH-1791): the
+  // diff of two fixed commits never changes; that call also refreshes hb's cache folder, the store included. Without
+  // --counts the cache is read and nothing is written. The printed result is the same either way.
   sizes(opts) {
-    const model = loadLocal(opts);
+    const store = endedStore(cache({ readOnly: !opts.counts }));
+    const model = store.view(load({ ...opts, noFetch: true }));
     runBudget(model.hb);
     const counts = opts.counts ? readCounts(opts.counts) : null;
     let learned = false;
@@ -668,15 +672,13 @@ export default {
     const tasks = [...model.tasks.keys()].filter((id) => model.derived(id).stage === 'DONE').sort(idOrder).map((id) => {
       const { chars, criteria, steps, paths, class: cls } = sizeOf(model.tasks.get(id), model.hb);
       const finding = taskCheckFinding(model.tasks.get(id), model.hb);
-      const { valid } = countedReceipts(model, id);
-      const verify = valid.filter((r) => r.type === 'verify').at(-1);
-      const diff = verify ? deliveredOf(verify.range.base, verify.range.head) : null;
-      const runs = [...new Map(valid.filter((r) => r.type === 'run').map((r) => [r.run, r])).values()].filter((r) => r.tokens);
-      const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
+      const { range, groomRounds, reviewRounds } = model.derived(id).delivery;
+      const diff = range ? deliveredOf(range.base, range.head) : null;
       return { id, chars, class: cls, criteria, checks: finding.checks, finding: finding.message, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
-        groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };
+        groomRounds, reviewRounds };
     });
     if (learned) writeCounts(opts.counts, counts);
+    store.save();
     print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');
   },
 

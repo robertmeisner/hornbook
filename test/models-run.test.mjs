@@ -6,7 +6,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { buildBatch, installTools, verifyRun } from '../src/archon.mjs';
 import { engineHome, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { toolPath } from '../src/tools.mjs';
-import { writeFile, writeJson } from '../src/util.mjs';
+import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const RUN = 'run-models';
@@ -98,24 +98,30 @@ const bound = (provider, requested, resolved = null) => ({
   spend: { tokens: { source: 'x', value: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 } } },
 });
 
+// Verifies one finished run of a release with this mapping whose Archon record holds `nodes`. `extra` adds fields to its
+// release.json; `profile` is the provider profile the run used, from the release's own roster.
+const run = (archon, nodes, extra = {}, profile = null) => {
+  const { root, p } = setup(archon);
+  const rel = path.join(p, '.harness/releases/test');
+  writeJson(path.join(rel, 'release.json'), { ...readJson(path.join(rel, 'release.json')), ...extra });
+  if (extra.providerProfiles) writeJson(path.join(rel, 'provider-profiles.json'), extra.providerProfiles);
+  const wt = path.join(root, 'wt');
+  fs.mkdirSync(wt, { recursive: true });
+  const art = path.join(root, 'artifacts/runs', RUN);
+  writeJson(path.join(art, 'reviews/01.json'), { n: 1, verdict: 'approve' });
+  writeJson(path.join(art, 'provenance.json'), { baseline: START, ...(profile && { profile }) });
+  // A fake Archon: the linked node binary prints the run detail and exits before running anything.
+  const detail = path.join(root, 'detail.json');
+  const shim = path.join(root, 'archon-fixture.cjs');
+  writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  writeJson(detail, { events: [{ workflow_run_id: RUN, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: RUN, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
+  return verifyRun(p, RUN, 'hornbook-task');
+};
+
 test('verifyRun records bindings and blocks a mapped node that ran elsewhere or has no binding', () => {
   const previous = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   try {
-    const run = (archon, nodes) => {
-      const { root, p } = setup(archon);
-      const wt = path.join(root, 'wt');
-      fs.mkdirSync(wt, { recursive: true });
-      const art = path.join(root, 'artifacts/runs', RUN);
-      writeJson(path.join(art, 'reviews/01.json'), { n: 1, verdict: 'approve' });
-      writeJson(path.join(art, 'provenance.json'), { baseline: START });
-      // A fake Archon: the linked node binary prints the run detail and exits before running anything.
-      const detail = path.join(root, 'detail.json');
-      const shim = path.join(root, 'archon-fixture.cjs');
-      writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
-      process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-      writeJson(detail, { events: [{ workflow_run_id: RUN, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: RUN, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
-      return verifyRun(p, RUN, 'hornbook-task');
-    };
     const nodes = [
       { nodeId: 'provenance', state: 'completed', execution: { binding: {} } },
       { nodeId: 'plan', state: 'completed' },
@@ -151,6 +157,28 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
     assert.equal(fromSet.modelSource, 'set:mix');
     assert.equal(JSON.parse(fs.readFileSync(path.join(fromSet.artifacts, 'run-record.json'), 'utf8')).modelSource, 'set:mix');
     assert.match(runsLine(fromSet), /"modelSource":"set:mix"/);
+  } finally {
+    for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+
+test('verifyRun records which text each step got, a later review round by its step, from the profile the run used or the default', () => {
+  const previous = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  try {
+    const nodes = [
+      { nodeId: 'plan', state: 'completed', execution: bound('claude', 'opus') },
+      ...['review-r1', 'review-r2'].map((nodeId) => ({ nodeId, state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}', sessionIds: [], execution: { ...bound('codex', 'gpt-6.1-sol'), attempt: { id: 'attempt-1' } } })),
+      { nodeId: 'final-gate', state: 'completed', execution: { binding: {} } },
+    ];
+    const archon = { provider: 'claude', models: MODELS };
+    const roster = { failover: false, profiles: [{ id: 'sub', models: MODELS, gates: { 'hornbook-task': ['final-gate'] }, sessions: {}, variants: {} }] };
+    const release = { providerProfiles: roster, shortSteps: { default: { 'hornbook-task': ['plan'] }, profiles: { sub: { 'hornbook-task': ['review'] } } } };
+    const texts = (record) => {
+      const saved = readJson(path.join(record.artifacts, 'run-record.json')).bindings;
+      return Object.fromEntries(Object.entries(saved).map(([node, b]) => [node, b.instruction]));
+    };
+    assert.deepEqual(texts(run(archon, nodes, release)), { plan: 'short', 'review-r1': 'full', 'review-r2': 'full' });
+    assert.deepEqual(texts(run(archon, nodes, release, { id: 'sub' })), { plan: 'full', 'review-r1': 'short', 'review-r2': 'short' });
   } finally {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }

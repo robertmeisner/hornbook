@@ -3853,6 +3853,15 @@ async function resumedStop(outDir, file, stop) {
   return still;
 }
 
+// Resume after a failed check, or one that could not start, ended the build (DH-2739). The cause may lie outside the
+// change and be gone, so the last try's report is judged again as it was, and the checks run on the unchanged commit.
+function repeatedChecks(outDir, file, previous) {
+  fs.copyFileSync(previous, file);
+  const again = spawnHidden(process.execPath, [process.argv[1], 'implement-complete', outDir], { encoding: 'utf8' });
+  console.log(`resumed after a check ended the build: the checks ran again\n${`${again.stdout ?? ''}${again.stderr ?? ''}`.trim()}`);
+  return diagnostic(outDir);
+}
+
 const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 
 // true when the verify run wrote a fresh classification in which at least one failure is a `regression` and every other is
@@ -3891,13 +3900,18 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     // judged again once per attempt: a node that Archon retries, or a later node of the same attempt, reads that verdict.
     const attempt = process.env.HB_RESUME_ATTEMPT;
     const judged = path.join(outDir, 'implement-resume-judged.json');
-    if (stop && resumed) {
-      let last = null;
-      try { last = readJson(judged).attempt; } catch { /* no resumed attempt has judged this stop yet */ }
-      if (last !== attempt) {
+    let last = {};
+    try { last = readJson(judged); } catch { /* no resumed attempt has judged this run yet */ }
+    if (resumed && last.attempt !== attempt) {
+      if (stop) {
         result = await resumedStop(outDir, file, stop);
         writeJson(judged, { attempt });
         if (result.ok) fs.rmSync(stopFile, { force: true });
+      } else if (!result.ok && (result.cannotStart || (result.blocked && result.fullRoute) || last.checks) && fs.existsSync(previous)) {
+        // The full route has no lane to stop, so a repeat that fails another way is known only by this mark.
+        result = repeatedChecks(outDir, file, previous);
+        last = { attempt, checks: true };
+        writeJson(judged, last);
       }
     }
     // An evaluation cut short leaves an interim verdict; the pending stop is what the run waits on.
@@ -3909,7 +3923,9 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     // out: Archon names no failed implement node or reports its iteration limit. Any other node failure is named alone.
     if (!result.ok) {
       const node = failedNode(runNodes(), ['implement']);
-      const incomplete = `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`;
+      const message = result.message ?? 'status was not evaluated';
+      const incomplete = last.checks ? `the checks this resume ran again did not pass: ${message}; fix a cause outside the change and resume again, or start a new run`
+        : `implement incomplete after ${maxTries} tries: ${message}`;
       if (result.fullRoute && (!node || /exceeded max iterations/i.test(node))) die([result.fullRoute, incomplete, node].filter(Boolean).join('; '));
       die(node ?? incomplete);
     }
@@ -3937,6 +3953,8 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   // Checks that could not start end the tries (DH-689): at once when the project's own check says so, and otherwise
   // when the same cause comes back, because the first time the implementer's own change may have caused it.
   let cannot = null;
+  // A resume that repeats the checks has no next try, so whatever fails there ends the build (DH-2739).
+  const repeating = resumed && !pendingStop(outDir);
   // A failed check that goes to the next try on the fast lane too: the quick check (DH-1984), or a verify check that only
   // this change's own regressions explain (DH-1805).
   let ownFailure = false;
@@ -3975,20 +3993,23 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
         } else checksState = 'passed';
       } else checksState = 'passed';
       const now = blockedChecks(outDir);
-      if (now && (now.declared || before?.cause === now.cause)) cannot = now;
+      if (now && (now.declared || repeating || before?.cause === now.cause)) cannot = now;
       else if (now) items.push(`run: ${blockedText(now)}. If your change caused this, for example by renaming or removing a script the check calls, repair it. Then report complete again: the same result a second time stops the run and names this cause, which is the right end when your change did not cause it`);
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
   const lane = checksState === 'failed' ? fastLaneContext(outDir) : null;
+  let build = process.env.WORKFLOW_ID;
+  if (!build) try { build = readJson(path.join(outDir, 'provenance.json')).run; } catch { /* the placeholder names it */ }
+  const resume = `run hb run --resume ${build || '<run-id>'} --as <claimant>, which runs the checks again and does not build again`;
   // A fast-lane check failure stops at once unless the next try may repair it; the last try's failure still names this route.
   const fullRoute = lane ? `fast lane check failed; use hb task fast-lane ${lane.id} --full --as <coordinator-or-po>, then hb deliver ${lane.id} for full route repair, independent review and fresh checks` : '';
-  const rule = decisions.length ? 'coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree)'  : ownFailure ? '' : fullRoute;
+  const rule = decisions.length ? 'coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree)'  : fullRoute && (!ownFailure || repeating) ? `${fullRoute}, or, when the cause lies outside the change, fix it and ${resume}` : '';
   // Not a coordinator stop: nothing in the task has to change before the next run, so `blocked` stays false.
-  const stop = cannot && !rule ? `${blockedText(cannot)}; this is not a result about the change, so no further try, review or check is spent on it. Fix the cause, then start the run again` : '';
+  const stop = cannot && !rule ? `${blockedText(cannot)}; this is not a result about the change, so no further try, review or check is spent on it. Fix the cause, then ${resume}, or start a new run` : '';
   const message = [rule || stop, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  const result = { ok, blocked: !!rule, ...(decisions.length && { pendingDecision: true }), ...(stop && { cannotStart: cannot.cause }), message, count: items.length, checks: checksState, ...(fullRoute && { fullRoute }), ...(decisions.length ? { coordinatorItems: decisions } : {}) };
+  const result = { ok, blocked: !!rule, ...(decisions.length && { pendingDecision: true }), ...(stop && { cannotStart: cannot.cause }), message, count: items.length, checks: checksState, ...(fullRoute && { fullRoute: rule || fullRoute }), ...(decisions.length ? { coordinatorItems: decisions } : {}) };
   writeJson(saved, result);
   const run = process.env.WORKFLOW_ID;
   let evaluation;

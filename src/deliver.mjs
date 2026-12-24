@@ -943,7 +943,10 @@ export async function deliver(project, id, actor, {
             : `source run did not produce a reviewed task ready for integration${cause}`;
         const recovery = over
           ? `; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for repair, independent re-review and fresh checks` : '';
-        return stop(why + recovery, state, { source });
+        // Only the gate's check stop, which it names in a problem line, can pass on the same commit (DH-2739).
+        const repeat = over && isFastLaneStop({ problems: source.problems }, source.verdict)
+          ? `; when the cause lies outside the change, fix it and run hb run --resume ${source.run} --as ${actor} first: it runs the checks again and does not build again` : '';
+        return stop(why + recovery + repeat, state, { source });
       }
     }
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });

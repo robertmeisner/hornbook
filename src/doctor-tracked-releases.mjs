@@ -29,7 +29,7 @@ export function trackedReleasesWarning(project, active) {
   }
   if (!files) return null;
   const named = [...folders].sort().map((folder) => literal(`${dir}/${Buffer.from(folder, 'latin1').toString('utf8')}`));
-  return `Git tracks ${files} file${files === 1 ? '' : 's'} in ${folders.size} inactive release folder${folders.size === 1 ? '' : 's'}. Stop tracking them with: git rm -r --cached -- ${named.join(' ')} and commit; their files stay on disk for a rollback.`;
+  return `Git tracks ${files} file${files === 1 ? '' : 's'} in ${folders.size} inactive release folder${folders.size === 1 ? '' : 's'}. Stop tracking them with \`git rm -r --cached -- ${named.join(' ')}\`, then commit; their files stay on disk for a rollback.`;
 }
 
 // Git's active.json names the active release while Git lacks its folder, as after hb rollback and `git commit -a` (DH-2853).
@@ -41,5 +41,5 @@ export function untrackedActiveWarning(project, active) {
   const folder = stateRel(project, `releases/${active}`);
   const listed = git(project, 'ls-files', '--', `:(literal)${folder}/release.json`);
   if (!listed.ok || listed.stdout) return null;
-  return `Git holds active.json but not the active release folder ${folder} it names, so another copy of the project cannot be set up. Save it with: git add -f -- ${literal(folder)} then git commit, and push the commit.`;
+  return `Git holds active.json but not the active release folder ${folder} it names, so another copy of the project cannot be set up. Save it with \`git add -f -- ${literal(folder)}\` and \`git commit\`, then push.`;
 }

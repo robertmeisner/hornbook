@@ -41,8 +41,8 @@ export function restoreActiveRelease(project, active) {
 export function recoveryFailure(project, active, rebuild, { reasons, alias }) {
   const shallow = git(project, 'rev-parse', '--is-shallow-repository');
   const fetch = !shallow.ok || !alias ? null
-    : shallow.stdout.trim() === 'true' ? `this clone holds only part of the history: run git fetch --unshallow ${alias}, then this command again`
-      : `if this copy lacks newer commits, run git fetch ${alias}, then this command again`;
-  const apply = `${fetch ? 'or ' : ''}run hb apply --as <host>:<name> --ignore-unreadable-runs to take the release ${manifestName(project)} describes; after a rollback this gives up the rollback. Without the folder hb cannot list the runs in progress, so first make sure that none is going in this copy`;
+    : shallow.stdout.trim() === 'true' ? `this clone holds only part of the history: run \`git fetch --unshallow ${alias}\`, then this command again`
+      : `if this copy lacks newer commits, run \`git fetch ${alias}\`, then this command again`;
+  const apply = `${fetch ? 'or ' : ''}run \`hb apply --as <host>:<name> --ignore-unreadable-runs\` to take the release ${manifestName(project)} describes; after a rollback this gives up the rollback. Without the folder hb cannot list the runs in progress, so first make sure that none is going in this copy`;
   return `active release ${active.release} is missing and could not be put back. From the manifest and the lock: ${rebuild}. From the history: ${reasons.join('; ')}. What helps: ${[fetch, apply].filter(Boolean).join('; ')}`;
 }

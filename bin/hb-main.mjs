@@ -226,7 +226,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     try {
       const changes = releaseChanges(project);
       // Nothing to compare with, so every rule and skill would be listed (DH-2853).
-      if (changes.previousMissing) write(`release ${changes.release}: the project's history holds no earlier release to compare with. hb start --as <host>:<name> gives an agent its reading list; hb changes prints every rule and skill`);
+      if (changes.previousMissing) write(`release ${changes.release}: the project's history holds no earlier release to compare with. \`hb start --as <host>:<name>\` gives an agent its reading list; \`hb changes\` prints every rule and skill`);
       else for (const line of changesText(changes).split('\n')) write(line);
     }
     catch (e) { write(`hb: what this release changed cannot be listed (${e.message.split('\n')[0]}); run hb changes`); }

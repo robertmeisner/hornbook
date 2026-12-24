@@ -36,7 +36,7 @@ test('new project: printed next steps are in nextSteps', () => {
 
 test('no checks found: the first step says what hb apply needs', () => {
   assert.deepEqual(created.json.checks, {});
-  assert.equal(created.next[0], 'hb init found no checks: before hb apply, add a command that checks this project to hornbook.json, for example "checks": { "test": "<command>" }, or write "checks": "none" when there is none: hb then runs no check and does not land the work itself');
+  assert.equal(created.next[0], 'hb init found no checks, and finished work cannot land without a check: before hb apply, add a check to "checks" in hornbook.json (for texts a link check is enough; guide: A link check for texts), for example "checks": { "test": "<command>" }. Only a project that is judged elsewhere writes "checks": "none"');
   // A project with a found check keeps the step that asks to check it.
   const found = fs.mkdtempSync(path.join(TEST_TMP, 'hb-init-found-'));
   spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: found, windowsHide: true });

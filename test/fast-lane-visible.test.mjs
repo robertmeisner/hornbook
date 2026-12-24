@@ -35,6 +35,28 @@ test('hb brief shows the fast lane off, then enabled with its default and its se
   assert.deepEqual([lane, size].map((of) => of(task(project, ['start'], { as: 'codex:w1' }))), [[], []]);
 });
 
+test('without checks the short route is not offered', () => {
+  const { project } = setup(1);
+  const write = (rel, value) => { const file = path.join(project, '.harness', rel); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
+  write('active.json', { release: 'graded-1.0.0' });
+  write('releases/graded-1.0.0/release.json', { id: 'graded-1.0.0', checks: 'none' });
+  write('releases/graded-1.0.0/archon/hornbook/.shared/checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+  const closed = () => {
+    for (const lines of [lane(task(project, ['brief'])), lane(task(project, ['start'], { as: 'claude:coord' })), lane(task(project, ['start'], { as: 'human:robert' }))]) {
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /^ {0,2}fast lane: closed while the project has no check: add a check .*for texts a link check is enough/);
+    }
+  };
+  closed();
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  closed();
+  const refusal = task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true });
+  assert.match(refusal, /checks: none.*add a check .*for texts a link check is enough/s);
+  // The first check opens it again.
+  write('releases/graded-1.0.0/release.json', { id: 'graded-1.0.0' });
+  assert.deepEqual(lane(task(project, ['brief'])), [`  ${ON}`]);
+});
+
 test('the size line marks the project\'s own numbers and says the size came from the setting', () => {
   const { project } = setup(1);
   task(project, ['set', 'taskSize', 'large'], { as: 'human:robert' });

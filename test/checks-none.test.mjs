@@ -9,19 +9,27 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { applyProject } from '../src/apply.mjs';
-import { checksNotApplicable } from '../src/archon.mjs';
-import { buildRelease } from '../src/build.mjs';
+import { checksNotApplicable, preflightReport, prepareRun } from '../src/archon.mjs';
+import { builderIdentity, buildRelease } from '../src/build.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
+import { importHost } from '../src/host.mjs';
+import { laneCheck, lanePrep } from '../src/lane.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { calculateReport, formatReport } from '../src/runs.mjs';
 import { runSync } from '../components/backlog/task.mjs';
 import { statePath } from '../src/names.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
+import { standInSource } from './archon-stand-in.mjs';
 import { makeReady, setup, task, writeJsonFile } from './backlog-helpers.mjs';
+import { fixture as laneFixture, message } from './lane-fixture.mjs';
+import { installWorkflows, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
 const SHARED = '.archon/workflows/hornbook/.shared';
+// DH-2874: the one next step every place gives a project without a check.
+const NEXT_STEP = /finished work cannot land without a check: add a check .*for texts a link check is enough/;
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const gitQuiet = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
 const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, `${name}-`));
@@ -143,6 +151,7 @@ test('a declared release builds, records the declaration, says so in the guide a
   assert.match(named[0], /hornbook\.json/);
   assert.match(named[0], /checks: none/);
   assert.match(named[0], /no internal check runs/);
+  assert.match(named[0], NEXT_STEP);
 
   // A project with real checks keeps its release shape: no declaration file and no checks key.
   const real = tmp('hb-none-real');
@@ -306,8 +315,9 @@ test('a task cannot record or claim check evidence, and the fast lane is not off
   const refused = (text) => {
     assert.match(text, /checks: none/);
     assert.match(text, /hornbook\.json/);
+    return text;
   };
-  refused(task(p.project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }));
+  assert.match(refused(task(p.project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true })), NEXT_STEP);
   refused(task(p.project, ['record', 'DH-1', 'verify', '--file', batch], { as: 'human:robert', fail: true }));
   refused(task(p.project, ['record-batch', '--file', batch], { as: 'human:robert', fail: true }));
   const direct = runSync(['direct', 'DH-1', '--range', `${'a'.repeat(40)}..${'b'.repeat(40)}`, '--implementer', 'claude:builder', '--checks', checks, '--channel', 'chat: "deliver it"', '--as', 'human:robert'],
@@ -319,4 +329,63 @@ test('a task cannot record or claim check evidence, and the fast lane is not off
   assert.match(task(p.project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' }), /Full route selected/);
   makeReady(p.project, 'DH-1');
   assert.equal(task(p.project, ['status', 'DH-1', '--json']).fastLane, null);
+});
+
+// A project whose active release is a stand-in for the three workflows, with `checks: none` or without the declaration.
+function launchProject(root, none) {
+  const { project } = setup(1);
+  const rel = path.join(project, '.harness/releases/test');
+  fs.mkdirSync(rel, { recursive: true });
+  const facts = writeWorkflows(rel, { 'hornbook-groom': ['x'], 'hornbook-task': ['x'], 'hornbook-integrate': ['x'] });
+  if (none) writeIn(rel, 'archon/hornbook/.shared/checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+  const tools = { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } };
+  const lockFingerprint = writeLock(rel, tools), content = releaseContent(rel), builder = builderIdentity();
+  writeJson(path.join(rel, 'release.json'), { id: 'test', skills: {}, content, lockFingerprint, ...facts, tools, archon: { provider: 'claude' }, ...(none && { checks: 'none' }) });
+  writeJson(path.join(project, '.harness/active.json'), { release: 'test', content, lockFingerprint, builder });
+  writeJson(path.join(project, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {}, reused: {} });
+  installWorkflows(project, rel);
+  importHost(ROOT, builder, { HB_HOME: path.join(root, 'home') });
+  return project;
+}
+
+test('a paid run in a project without checks warns first', () => {
+  const root = tmp('hb-none-launch');
+  const state = path.join(root, 'state'), shim = path.join(root, 'shim.cjs');
+  const bin = path.join(root, 'home/.dev-harness/tools/archon/test', path.basename(process.execPath));
+  fs.mkdirSync(state);
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  placeStandIn(bin);
+  fs.writeFileSync(shim, standInSource({ STATE: state, PIPE: path.join(root, 'ipc'), UUID: 'abcdef01-2345-4789-abcd-ef0123456789', HELLO_GRANDCHILD: '' }));
+  writeJson(path.join(state, 'state.json'), { runs: [] });
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, error: console.error };
+  const errs = [];
+  const warned = (lines) => lines.filter((l) => l.includes('cannot land'));
+  const launch = (project, workflow) => { errs.length = 0; prepareRun(project, workflow, 'x', { noWorktree: true }); return warned(errs); };
+  const preflight = (project, workflow) => warned(preflightReport(project, workflow, { message: 'x', noWorktree: true }).lines);
+  Object.assign(process.env, { HB_HOME: path.join(root, 'home'), NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
+  console.error = (...a) => errs.push(a.join(' '));
+  try {
+    const none = launchProject(root, true), checked = launchProject(root, false);
+    for (const workflow of ['hornbook-groom', 'hornbook-task']) {
+      for (const lines of [preflight(none, workflow), launch(none, workflow)]) {
+        assert.equal(lines.length, 1, `${workflow}: ${JSON.stringify(lines)}`);
+        assert.match(lines[0], NEXT_STEP);
+      }
+      assert.deepEqual([preflight(checked, workflow), launch(checked, workflow)], [[], []], workflow);
+    }
+    // A landing is no paid work: its own refusal says it.
+    assert.deepEqual(preflight(none, 'hornbook-integrate'), []);
+  } finally {
+    console.error = saved.error;
+    for (const k of ['HB_HOME', 'NODE_OPTIONS']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+  }
+});
+
+test('a lane without checks names the next step', () => {
+  const { project } = laneFixture();
+  assert.equal(lanePrep(project, ['DH-1', 'DH-2']).ok, true);
+  writeIn(project, '.harness/releases/test/archon/hornbook/.shared/checks.json', {});
+  const refusal = message(() => laneCheck(project));
+  assert.match(refusal, NEXT_STEP);
+  assert.match(refusal, /the finished build is kept/);
 });

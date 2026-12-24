@@ -6,6 +6,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { applyNext, applyProject, printApply, setupLines } from '../src/apply.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { printedArg } from '../src/project.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -232,6 +233,43 @@ test('apply refuses missing repository, origin and checks before installation', 
   git(dir, 'remote', 'add', 'origin', remote);
   await assert.rejects(applyProject(dir), /no checks were found at the project root.*"checks": \{ "test": "<command>" \}/s);
   assert.equal(fs.existsSync(statePath(dir)), false);
+});
+
+test('apply names a new check to try and an unsaved check script', async () => {
+  const dir = path.join(TEST_TMP, 'texts'); fs.mkdirSync(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'user.name', 'Test');
+  git(dir, 'config', 'user.email', 'test@example.com');
+  git(dir, 'remote', 'add', 'origin', remote);
+  for (const f of ['scripts/check links.mjs', 'scripts/held.mjs', 'scripts/spell.py', 'settings.json', '.env']) writeFile(path.join(dir, f), '');
+  writeFile(path.join(dir, '.gitignore'), '.env\n');
+  const manifest = (version, checks) => writeJson(path.join(dir, 'harness.json'), { name: 'texts', version, agents: ['claude'], checks,
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['x'] },
+    components: { workflows: { kind: 'workflows', source: { type: 'local', path: path.join(root, 'test/fixtures/models/workflows') } }, policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } } } });
+  const checks = { links: 'node "scripts/check links.mjs" --env .env --config settings.json', held: 'node ./scripts/held.mjs', spell: 'python3 scripts\\spell.py docs' };
+  manifest('1.0.0', checks);
+  git(dir, 'add', '--', 'harness.json', '.gitignore', 'scripts/held.mjs'); git(dir, 'commit', '-qm', 'texts');
+  const next = async () => applyNext(await applyProject(dir, { installTools: async () => ({}), doctor: fakeDoctor, actor: 'human:test' }));
+  const about = (lines) => lines.filter((l) => /check/.test(l));
+  const first = about(await next());
+  const quoted = printedArg('scripts/check links.mjs');
+  assert.equal(first.length, 3, first.join('\n'));
+  assert.match(first[0], /run .* once now/);
+  for (const [name, command] of Object.entries(checks)) assert.ok(first[0].includes(`${name}: ${command}`), first[0]);
+  for (const [i, file] of [quoted, 'scripts/spell.py'].entries()) {
+    assert.ok(first[i + 1].includes(`git add -- ${file}`), first[i + 1]);
+    assert.ok(first[i + 1].includes(`git commit -m "Add the check script" -- ${file}`), first[i + 1]);
+  }
+  assert.doesNotMatch(first.slice(1).join('\n'), /held\.mjs|\.env|settings\.json|git add -f/);
+  // Saved, with the same checks in a new release: nothing is left to say. A changed check is named alone.
+  git(dir, 'add', '--', 'scripts'); git(dir, 'commit', '-qm', 'scripts');
+  manifest('1.0.1', checks);
+  assert.deepEqual(about(await next()), []);
+  manifest('1.0.2', { ...checks, held: 'node scripts/held.mjs --all' });
+  const changed = about(await next());
+  assert.equal(changed.length, 1, changed.join('\n'));
+  assert.match(changed[0], /held: node scripts\/held\.mjs --all/);
+  assert.doesNotMatch(changed[0], /links|spell/);
 });
 
 test('apply refuses a bare repository even when it has an origin and checks', async () => {

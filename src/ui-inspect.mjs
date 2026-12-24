@@ -239,8 +239,12 @@ export async function inspect(browser, url, { out, tap, waitMs = 120000, waiting
 // The five rules, run inside the drawn page; each finding is { rule, element, detail }, one per rule and element. Exported
 // for test/ui-drawn.test.mjs, which runs them on every view (DH-1977).
 // Only visible elements count: a box larger than 2 x 2 px, not hidden, transparent or inside a closed details element.
+// DH-2783: they judge the whole page, so the animations that follow the scroll, which keep a panel below the window
+// transparent, are ended once the running ones are counted. Take the picture first.
 export function rules() {
   const doc = document.documentElement;
+  const animations = document.getAnimations().filter((a) => a.playState === 'running').length;
+  for (const a of document.getAnimations()) if (a.timeline !== document.timeline) a.cancel();
   const width = doc.clientWidth;
   const height = doc.clientHeight;
   const found = new Map();
@@ -300,21 +304,26 @@ export function rules() {
       .filter((r) => r.right > r.left && r.bottom > r.top);
     if (!rects.length) continue;
     texts.push({ el, rects, sheet: sheetOf(el) });
-    // broken-word: a word of up to 20 letters or a task id whose drawn rectangles lie on more than one line. Only a text
-    // node drawn on several lines can hold one; a path or other long run with no spaces may break where it must.
+    // broken-word: a word of up to 20 letters, alone or in a hyphenated name (DH-2783), or a task id whose drawn rectangles
+    // lie on more than one line. Only a text node drawn on several lines can hold one; a path or other long run with no
+    // spaces may break where it must, and a name after its hyphens.
     for (const n of nodes) {
       const r = document.createRange();
       r.selectNodeContents(n);
       if (lines([...r.getClientRects()]) < 2) continue;
       for (const m of n.textContent.matchAll(/\S+/g)) {
-        const word = m[0].replace(/^[("'\u2018\u201c[]+|[)"'\u2019\u201d\].,:;!?]+$/g, '');
-        if (!/^\p{L}{2,20}$/u.test(word) && !/^[A-Z][A-Z0-9]*-\d+$/.test(word)) continue;
-        const at = m.index + m[0].indexOf(word);
-        r.setStart(n, at);
-        r.setEnd(n, at + word.length);
-        const drawn = [...r.getClientRects()].filter((b) => b.width > 0 && b.left < clip.right && b.right > clip.left && b.top < clip.bottom && b.bottom > clip.top);
-        const count = lines(drawn);
-        if (count > 1) { add('broken-word', el, `"${word}" is drawn on ${count} lines`); break; }
+        const run = m[0].replace(/^[("'\u2018\u201c[]+|[)"'\u2019\u201d\].,:;!?]+$/g, '');
+        const words = /^[A-Z][A-Z0-9]*-\d+$/.test(run) ? [run]
+          : /^(\p{L}+|\d+)(-(\p{L}+|\d+))*$/u.test(run) ? run.split('-').filter((w) => /^\p{L}{2,20}$/u.test(w)) : [];
+        let at = m.index + m[0].indexOf(run);
+        for (const word of words) {
+          at = n.textContent.indexOf(word, at);
+          r.setStart(n, at);
+          r.setEnd(n, at += word.length);
+          const drawn = [...r.getClientRects()].filter((b) => b.width > 0 && b.left < clip.right && b.right > clip.left && b.top < clip.bottom && b.bottom > clip.top);
+          const count = lines(drawn);
+          if (count > 1) add('broken-word', el, `"${word}" is drawn on ${count} lines`);
+        }
       }
     }
     const left = Math.min(...rects.map((r) => r.left));
@@ -338,6 +347,20 @@ export function rules() {
     }
     if (across || down) add('cut-off', el, `${quote(el)} needs ${el.scrollWidth} x ${el.scrollHeight} px in a box of ${el.clientWidth} x ${el.clientHeight} that hides the rest`);
   }
+  // DH-2783: a table wider than the nearest box around it that does not show its overflow has columns out of view. On a
+  // phone a person swipes a box that scrolls, and a written document's table is as wide as its author made it.
+  for (const table of document.querySelectorAll('table')) {
+    if (table.closest('.doc-table') || !visible(table)) continue;
+    let box = table.parentElement;
+    while (box && box !== document.body && getComputedStyle(box).overflowX === 'visible') box = box.parentElement;
+    if (!box || box === document.body || !visible(box)) continue;
+    if (width <= 480 && ['auto', 'scroll'].includes(getComputedStyle(box).overflowX)) continue;
+    const t = table.getBoundingClientRect();
+    // The room from the table's start to the box's far padding edge.
+    const start = box.getBoundingClientRect().left + box.clientLeft;
+    const room = start + box.clientWidth - Math.max(t.left, start);
+    if (t.width > room + 1) add('cut-off', table, `the table needs ${Math.round(t.width)} px in a box of ${Math.round(room)} px`);
+  }
   // overlap: text rectangles bucketed by 40 px bands of the page, so a long page stays quick. Text of the page under a
   // floating sheet is hidden by it, so a pair of which exactly one lies on a sheet is not drawn text over text.
   const bands = new Map();
@@ -356,12 +379,15 @@ export function rules() {
       if (x > 2 && y > 2) add('overlap', a.t.el, `${quote(a.t.el)} crosses ${quote(b.t.el)} (${name(b.t.el)}) by ${Math.round(x)} x ${Math.round(y)} px`);
     }
   }
-  // covered: a floating element with text where, at its centre or an inset corner inside the window, an element neither
-  // inside it nor one of its ancestors comes first in elementsFromPoint. A click-through (pointer-events: none) element is
+  // covered: a floating element with text where, at its centre or an inset corner, an element neither inside it nor one of
+  // its ancestors comes first in elementsFromPoint. That answers only inside the window, so (DH-2783) the page is scrolled
+  // to bring a point above or below it to the middle, and back. A click-through (pointer-events: none) element is
   // left out of hit testing, so it and its subtree take pointer events for the probe and lose them after.
   const probe = document.createElement('style');
   probe.textContent = '[data-hb-inspect-probe],[data-hb-inspect-probe] *{pointer-events:auto!important}';
   document.head.append(probe);
+  const [fromX, fromY] = [scrollX, scrollY];
+  const scrollDown = (by) => scrollTo({ left: fromX, top: fromY + by, behavior: 'instant' });
   try {
     for (const el of document.body.querySelectorAll('*')) {
       const style = getComputedStyle(el);
@@ -372,9 +398,11 @@ export function rules() {
         const b = el.getBoundingClientRect();
         const inset = Math.min(4, b.width / 4, b.height / 4);
         const points = [[b.left + b.width / 2, b.top + b.height / 2], [b.left + inset, b.top + inset], [b.right - inset, b.top + inset], [b.left + inset, b.bottom - inset], [b.right - inset, b.bottom - inset]]
-          .filter(([x, y]) => x >= 0 && y >= 0 && x < width && y < height);
+          .filter(([x]) => x >= 0 && x < width);
         for (const [x, y] of points) {
-          const stack = document.elementsFromPoint(x, y);
+          if (y < 0 || y >= height) scrollDown(y - height / 2);
+          const stack = document.elementsFromPoint(x, y - (scrollY - fromY));
+          if (scrollY !== fromY) scrollDown(0);
           const own = stack.findIndex((e) => el.contains(e));
           const over = stack.slice(0, own < 0 ? 0 : own).find((e) => !e.contains(el));
           if (over) { add('covered', el, `${quote(el)} lies under ${name(over)} at ${Math.round(x)}, ${Math.round(y)}`); break; }
@@ -382,7 +410,6 @@ export function rules() {
       } finally { el.removeAttribute('data-hb-inspect-probe'); }
     }
   } finally { probe.remove(); }
-  const animations = document.getAnimations().filter((a) => a.playState === 'running').length;
   return { dataTheme: doc.getAttribute('data-theme'), animations, findings: [...found.values()] };
 }
 

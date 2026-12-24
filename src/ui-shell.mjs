@@ -552,6 +552,19 @@ function agedCounter(backlog) {
   return `<span class="counter aged" title="The backlog has changed since. hb reads the changes in the background, then this page shows them">Backlog ${age} old</span>`;
 }
 
+// DH-2783: a view asks to be loaded again with this tag in its content. For an address with a `#` Chrome takes the refresh
+// as a jump within the page and requests nothing, so a script reloads after the tag's seconds and the tag is left to
+// browsers without scripts. Leaving the page stops the timer, or the reload would cancel a link whose page answers late;
+// a page the browser brings back from its cache waits again.
+const REFRESH_TAG = /<meta http-equiv="refresh" content="(\d+)">/g;
+const reloadAfter = (seconds) => `<script id="waiting-reload">(() => {
+  let timer;
+  const wait = () => { timer = setTimeout(() => location.reload(), ${seconds * 1000}); };
+  addEventListener('beforeunload', () => clearTimeout(timer));
+  addEventListener('pageshow', (e) => { if (e.persisted) wait(); });
+  wait();
+})();</script>\n`;
+
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
 // sidebar lays out as before. DH-1844: on a phone the button and the top bar share one header row and the brand, the
 // project switcher and the views open over the page; the button reads Close while the menu is open.
@@ -565,6 +578,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // DH-1687: a page holding a live part updates itself; its clocks tick, including those an update brings.
   // DH-2798: the old-backlog mark makes a page without live parts one, named by the shown revision, so it loads itself again.
   const ownParts = isLive(content);
+  const [refresh] = content.matchAll(REFRESH_TAG);
   const live = ownParts || Boolean(backlog);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   // DH-1335: the open route starts the console on the first click or redirects to the one that runs. DH-1737: its
@@ -627,8 +641,8 @@ ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><scrip
 </aside>
 <div class="content">
 <header class="topbar"><div class="bar-leading">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}</div>${counters}</header>
-${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content}</main>
+${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content.replace(REFRESH_TAG, '<noscript>$&</noscript>')}</main>
 </div>
 </div>
-${TICKING.test(content) || live || load ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
+${refresh ? reloadAfter(refresh[1]) : ''}${TICKING.test(content) || live || load ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
 }

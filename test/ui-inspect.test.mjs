@@ -28,10 +28,11 @@ const NOTICE = '<h1>Reading your project</h1><p class="muted start-loading">hb u
 const PAGES = {
   // A clean page: a deliberate ellipsis, a wide row inside a box that scrolls sideways and (DH-1977) a tile whose
   // decoration a box clips while its text fits, as the Workflows view's today strip draws one, and (DH-2345) words a
-  // floating panel hides, are not findings.
+  // floating panel hides, are not findings. Nor (DH-2783) is a written document's wide table in its scrolling box.
   '/clean': page(`<h1>A clean page</h1><p>Short words that fit.</p>
 <div style="width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">A long title shortened with an ellipsis on purpose</div>
 <div style="overflow-x:auto;width:200px"><div style="width:600px">A wide row in a box that scrolls sideways</div></div>
+<div class="doc-table" style="overflow:auto;width:200px"><table style="width:600px"><tr><td>A wide table</td><td>of a document</td></tr></table></div>
 <style>#tile{position:relative;overflow:hidden;width:169px;padding:14px}#tile::after{content:"";position:absolute;top:-48px;right:-40px;width:130px;height:130px}</style>
 <div id="tile"><b style="display:block">3 runs</b> today</div>
 <div style="position:relative"><p>Words a floating panel hides</p><div style="position:absolute;top:0;left:0;width:300px;background:#fff;color:#000">A floating panel over them</div></div>`),
@@ -39,9 +40,22 @@ const PAGES = {
   '/defects': page(`<div style="width:1000px;height:10px"></div>
 <div id="cut" style="width:100px;overflow:hidden;white-space:nowrap">Words that run on past the edge of their box</div>
 <p id="first">First line of text</p><p id="second" style="margin-top:-1.6em">Second line drawn over it</p>`),
+  // DH-2783: below the window a panel that fades in with the scroll holds a line its box cuts, a table in a box that
+  // scrolls and one in a box that hides the rest, and a floating note lies under the panel after it.
+  '/below': page(`<style>@keyframes reveal{from{opacity:0}}#panel{animation:reveal linear both;animation-timeline:view();animation-range:entry 0% entry 100%}
+#panel>div{width:200px;white-space:nowrap}td{padding:0}table{width:600px;border-spacing:0}</style>
+<h1>All is well up here</h1><div style="height:2000px"></div>
+<section id="panel"><div id="line" style="width:100px;overflow:hidden">Words that run on past the edge of their box</div>
+<div style="overflow-x:auto"><table id="scrolls"><tr><td>First</td><td>Last</td></tr></table></div>
+<div style="overflow:hidden"><table id="hidden"><tr><td>First</td><td>Last</td></tr></table></div></section>
+<div style="position:relative;height:80px"><div id="note" style="position:absolute;top:0;left:0;width:200px;height:60px">A note</div>
+<div id="over" style="position:absolute;top:0;left:0;width:300px;height:80px;background:#eef"></div></div><div style="height:2000px"></div>`),
   // DH-1977: a word and a task id broken over two lines in narrow boxes, and a long path that has to break, which is fine.
+  // DH-2783: a step's hyphenated name broken inside a word, and one that breaks only after its hyphens, which is fine.
   '/words': page(`<div id="narrow" style="width:90px;overflow-wrap:anywhere">IMPLEMENTING</div>
 <div id="id" style="width:30px;overflow-wrap:anywhere">DH-1737</div>
+<div id="step" style="width:60px;overflow-wrap:anywhere">implement-iteration-1</div>
+<div id="hyphens" style="width:90px;overflow-wrap:anywhere">implement-iteration-1</div>
 <div id="path" style="width:120px;overflow-wrap:anywhere">src/a/very/long/path/to/some-file-name.mjs</div>`),
   // A bubble opens on a tap and lies under the next panel, which is drawn later at the same stacking level.
   '/tap': page(`<section style="position:relative;z-index:1"><button id="open" onclick="document.getElementById('bubble').hidden=false">Show the step</button>
@@ -220,12 +234,26 @@ test('moved on: a page that reloads before, during or after its picture is drawn
   assert.equal(said.length, 1, `says once that it waits:\n${said.join('\n')}`);
 });
 
-test('broken word: IMPLEMENTING and a task id drawn on two lines are found, and a long path that has to break is not', { skip }, async () => {
+test('below the window: a cut line and a list wider than its box are found in a panel not scrolled to yet', { skip }, async () => {
+  const r = await inspect(`${base}/below`, { env: browserEnv(), args: ['--json'] });
+  for (const s of json(r).shots) {
+    const at = (rule) => s.findings.filter((f) => f.rule === rule).map((f) => `${f.element}: ${f.detail}`);
+    const tables = s.width === 390 ? ['hidden'] : ['scrolls', 'hidden'];
+    assert.deepEqual(at('cut-off').map((f) => f.replace(/: "Words that.*/, '')), ['body > section#panel > div#line',
+      ...tables.map((id) => `section#panel > div > table#${id}: the table needs 600 px in a box of 200 px`)], `${s.shot}: cut-off`);
+    assert.match(at('covered').join('\n'), /^body > div > div#note: "A note" lies under body > div > div#over at \d+, \d+$/, `${s.shot}: covered`);
+    assert.equal(s.findings.length, tables.length + 2, `${s.shot}: only the planted defects`);
+    assert.equal(s.animations, 1, `${s.shot}: the panel's animation of the picture is counted`);
+  }
+});
+
+test('broken word: IMPLEMENTING, a task id and a word of a hyphenated name drawn on two lines are found, and a long path that has to break is not', { skip }, async () => {
   const r = await inspect(`${base}/words`, { env: browserEnv(), args: ['--json'] });
   assert.equal(r.code, 1, r.stderr);
   for (const s of json(r).shots) {
-    assert.deepEqual(s.findings.map((f) => `${f.rule} ${f.element}`), ['broken-word body > div#narrow', 'broken-word body > div#id'], `${s.shot}: only the broken word and id`);
+    assert.deepEqual(s.findings.map((f) => `${f.rule} ${f.element}`), ['broken-word body > div#narrow', 'broken-word body > div#id', 'broken-word body > div#step'], `${s.shot}: only the broken words and id`);
     assert.match(s.findings[0].detail, /"IMPLEMENTING" is drawn on [2-9] lines/);
+    assert.match(s.findings[2].detail, /"(implement|iteration)" is drawn on [2-9] lines/);
   }
 });
 

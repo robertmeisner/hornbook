@@ -39,7 +39,7 @@ import { readActive, releasePath } from './project.mjs';
 import { readProjectManifest } from './manifest.mjs';
 import { integrationBranch } from './session.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
-import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneConflicts } from './lane.mjs';
+import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneConflicts, unsteadyLine } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { pluginListTimedOut, refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
@@ -1764,7 +1764,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const suspects = (check.suspects ?? []).filter((id) => heads.has(id));
       const held = suspects.length ? suspects : ids;
       if (!(await drop(`the checks of the lane ${ids.join(' ')} failed`))) return false;
-      // DH-2350: a bisect that found the failure at the lane's base names the integration branch, not a task.
+      // DH-2350: a bisect that found the failure at the lane's base, or an unsteady file (DH-2802), names no task.
       const base = !suspects.length && check.bisect?.base && !check.bisect.task ? check.bisect.base : null;
       // DH-2351: a failure that names no task holds the lane against its start, its first step's base; a contained
       // entry's base is the parent of an older merge, so a lane of contained tasks only keeps the plain hold.
@@ -1774,7 +1774,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       hold(held, base ?? start);
       const done = `the checks of the lane ${ids.join(' ')} failed and the lane was dropped; nothing was pushed.`;
       if (base) {
-        need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}:base:${base}`, `${done} ${check.bisect.file} already fails alone at the lane's base ${base.slice(0, 12)}, so the integration branch itself fails its checks and needs a repair task; no task of the lane is named. ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until the integration branch moves from ${base.slice(0, 12)} or ${held.length === 1 ? 'its' : 'a'} reviewed head changes`);
+        // DH-2802: an unsteady file is no sign of a broken branch; the tasks are held all the same, and a person may retry at once.
+        const why = check.bisect.unsteady ? `${unsteadyLine(check.bisect)}; nothing shows that the integration branch or a task needs a repair. To try the same tasks again at once, best when the computer is less busy, run hb lane prep ${held.join(' ')}, hb lane check and hb lane land --as ${actor}; if the test stays unsteady, give it a task of its own. Otherwise`
+          : `${check.bisect.file} already fails alone at the lane's base ${base.slice(0, 12)}, so the integration branch itself fails its checks and needs a repair task; no task of the lane is named.`;
+        need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}:base:${base}`, `${done} ${why} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until the integration branch moves from ${base.slice(0, 12)} or ${held.length === 1 ? 'its' : 'a'} reviewed head changes`);
         return false;
       }
       // A possibly flaky task gets the lane's `possibly flaky:` line in place of a reject route.

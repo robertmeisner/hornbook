@@ -174,7 +174,7 @@ test('direct records each task with its range, ledger review and checks in one w
   assert.match(read(p, ['list']), /^DH-1 +ACCEPTANCE .*Task 1 \(direct\)$/m);
   const brief = read(p, ['brief', '--json']);
   assert.deepEqual(brief.direct, ['DH-1', 'DH-2']);
-  assert.match(brief.text, /^direct 2, delivered outside the workflows: DH-1, DH-2$/m);
+  assert.match(brief.text, /^direct 2, delivered outside the workflows; still open: DH-1, DH-2$/m);
   const receipt = read(p, ['history', 'DH-1', '--json']).history.find((x) => x.type === 'direct').receipt;
   const stored = JSON.parse(git(p.project, 'show', `origin/hb/backlog:${receipt}`));
   assert.deepEqual([stored.actor.id, stored.role, stored.integration, stored.implementers, stored.review.reviewer, stored.checksCommit, stored.checks],
@@ -184,6 +184,11 @@ test('direct records each task with its range, ledger review and checks in one w
   assert.match(task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: PO, fail: true }), /claude:po recorded DH-1 as delivered directly and may not also accept it; the owner \(human:robert\)/);
   task(p.project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: OWNER });
   assert.equal(stageOf(p.project, 'DH-1'), 'DONE');
+  // The brief counts both and names only the one still open; its JSON holds both (DH-2870).
+  const half = read(p, ['brief', '--json']);
+  assert.deepEqual(half.direct, ['DH-1', 'DH-2']);
+  assert.match(half.text, /^direct 2, delivered outside the workflows; still open: DH-2$/m);
+  assert.match(half.short, /^direct: 2 — DH-2$/m);
   assert.match(fs.readFileSync(taskPath(p.project, 'DH-1'), 'utf8'), new RegExp(`^direct: receipt: .*range: ${p.commits[0]}\\.\\.${p.commits[1]}; integration: main; by: claude:po;`, 'm'));
   // With the owner's delegation for every task it may, and the acceptance says the record and it are by one delegate.
   task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', PO, '--channel', 'chat: "accept for me"'], { as: OWNER });
@@ -191,6 +196,9 @@ test('direct records each task with its range, ledger review and checks in one w
   assert.equal(accepted.status, 0, accepted.stderr);
   assert.match(accepted.stderr, /note: the direct record receipts\/DH-2\/\S+ and this acceptance are by the same ledger-wide delegate of the owner, claude:po/);
   assert.equal(stageOf(p.project, 'DH-2'), 'DONE');
+  const none = read(p, ['brief', '--json']);
+  assert.match(none.text, /^direct 2, delivered outside the workflows; still open: none$/m);
+  assert.match(none.short, /^direct: 2$/m);
 
   // history <id> shows that task only; two ids or an unknown id are refused (DH-440).
   assert.ok(read(p, ['history', 'DH-1', '--json']).history.every((x) => x.task === 'DH-1'));

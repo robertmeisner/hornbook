@@ -171,3 +171,15 @@ test('refuses an alternate executable whose bytes do not match the pinned tool a
     else process.env.HB_HOME = prev;
   }
 });
+
+test('a missing engine names hb tools, a changed lock names the release folder', () => {
+  const asset = { name: 'archon', sha256: 'c'.repeat(64) };
+  const f = fixture({ tools: { archon: { version: '0.0.0-missing', bin: { [PLATFORM]: 'archon' }, assets: { [PLATFORM]: asset } } } });
+  assert.throws(() => releaseTools(f.record, f.dir), (e) => {
+    assert.match(e.message, /archon executable .* is missing.*nothing was started and no receipt was written; run hb tools\b.*try again$/);
+    assert.doesNotMatch(e.message, /restore/);
+    return true;
+  });
+  assert.throws(() => releaseTools({ ...f.record, lockFingerprint: '0'.repeat(64) }, f.dir),
+    (e) => e.message.endsWith(`; restore ${f.dir} from the recorded local release and retry`));
+});

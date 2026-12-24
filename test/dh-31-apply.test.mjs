@@ -62,7 +62,7 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
   await assert.rejects(applyProject(project, { ...options, installTools: async (_p, { onProvider }) => {
     onProvider('codex'); throw new Error('later provider failed');
-  } }), /later provider failed/);
+  } }), /^Error: later provider failed; once that cause is gone, running hb apply --as human:test again is enough/);
   assert.deepEqual(readJson(statePath(project, 'providers.json')).registered, ['codex']);
   const first = await applyProject(project, options);
   // The activation records the hb that made it, so a rollback by this hb is not refused as behind (src/session.mjs).

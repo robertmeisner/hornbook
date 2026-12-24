@@ -65,6 +65,7 @@ flowchart TD
     backlog["backlog<br/>task.mjs"]
     delivery["delivery<br/>skills"]
     authoring["authoring<br/>optional skills"]
+    funworlds["fun-worlds<br/>3D stage, library, handbook"]
     subgraph wf ["workflows"]
       groom["hornbook-groom"]
       adjudicate["hornbook-adjudicate"]
@@ -101,6 +102,7 @@ flowchart TD
   claude -->|"calls hb task through"| backlog
   codex -->|"calls hb task through"| backlog
   backlog -->|"reads and writes tasks and receipts on"| ledger
+  ledger -->|"holds the work that is to be drawn by"| funworlds
   claude -->|"starts hb run on"| archon
   codex -->|"starts hb run on"| archon
   archon -->|"runs the steps of"| wf
@@ -120,6 +122,7 @@ flowchart TD
 - **backlog:** exists so tasks and their receipts are read and written by one script, `hb task`, that enforces the gates.
 - **delivery:** exists so agents have the skills that say how to take, build, review and accept a task.
 - **authoring:** exists so the `hb-archon` skill reaches only people who create or change harness workflows; it is off by default, and `hb component enable authoring` followed by `hb upgrade` adds it.
+- **fun-worlds:** exists so the work of a project can be drawn as a small 3D world: one stage draws every world, and [its handbook](../../components/fun-worlds/WORLD.md) lets anybody write one. Nothing shows the worlds yet: no page opens them, and no project gets them.
 - **workflows:** exist so the repeatable stages of a task are fixed sequences that cannot skip a step.
 - **hornbook-groom:** exists to refine a task until its criteria can be built and checked.
 - **hornbook-adjudicate:** exists to weigh review findings so only real defects stop a task.

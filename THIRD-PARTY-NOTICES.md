@@ -37,3 +37,9 @@ Copied into every release with `src/ui-assets/`: free photos under the Unsplash 
 - **dancer-dark.webp**: photo by Ahmad Odeh (https://unsplash.com/@aoddeh), source https://unsplash.com/photos/woman-dancing-time-lapse-photography-lVNjROfGm8Q
 - **dancer-light.webp**: photo by Tristan Davison (https://unsplash.com/@tristandavison), source https://unsplash.com/photos/woman-in-flowing-dress-walking-3DpaBpxenGE
 - **horizon-dark.webp, horizon-light.webp**: photo by Chelsea Audibert (https://unsplash.com/@chelseaaudibert), source https://unsplash.com/photos/a-blurry-photo-of-a-sunset-over-the-ocean-PBKWzc7JWVI
+
+## 3D library of the worlds of Fun mode
+
+Copied unchanged into the package with `components/fun-worlds/three/`, its licence text beside it.
+
+- **three.js** 0.187.0, licence MIT, source https://github.com/mrdoob/three.js

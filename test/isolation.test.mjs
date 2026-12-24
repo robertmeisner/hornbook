@@ -19,6 +19,9 @@ const { test: testScript } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'pac
 // A machine with no RAM-backed temporary folder, so these cases keep checking the disk root.
 const NO_RAM = { platform: 'darwin' };
 
+// The PATH isolatedEnv makes of `given`: this checkout's own hb comes first, except on Windows (DH-2841).
+const ownFirst = (dir, given) => (process.platform === 'win32' ? given : `${path.join(dir, 'iso-bin')}${path.delimiter}${given}`);
+
 test('testRoot uses HB_TEST_TMP when it is set, otherwise the test-tmp folder of the home', () => {
   assert.equal(testRoot({ HB_TEST_TMP: 'relative-root' }, '/home/x', NO_RAM), path.resolve('relative-root'));
   assert.equal(testRoot({}, '/home/x', NO_RAM), path.join('/home/x', '.dev-harness', 'test-tmp'));
@@ -114,7 +117,7 @@ test('DH-2318: clearing day-old scratch keeps the reusable backlog fixture cache
 test('isolatedEnv puts the home, XDG and hb folders and a global Git config with maintenance, gc and https off under the folder it is given', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-'));
   const env = isolatedEnv({ PATH: 'kept', HB_TEST_REAL_HOME: 'C:/account', GIT_AUTHOR_NAME: 'person' }, dir);
-  assert.equal(env.PATH, 'kept');
+  assert.equal(env.PATH, ownFirst(dir, 'kept'));
   assert.equal(env.GIT_AUTHOR_NAME, 'hb tests', 'commits take the test identity, not the person\'s');
   assert.equal(env.HOME, path.join(dir, 'iso-home'));
   assert.equal(env.USERPROFILE, env.HOME);
@@ -184,7 +187,7 @@ test('isolatedEnv removes the launching shell\'s hb, Claude and provider variabl
     assert.equal(env[k], undefined, k);
   }
   assert.equal(env.HB_HOME, path.join(dir, 'iso-hb-home'), 'the launcher HB_HOME is replaced by the isolated one');
-  assert.equal(env.PATH, 'kept');
+  assert.equal(env.PATH, ownFirst(dir, 'kept'));
   assert.equal(env.HB_TEST_RESULTS, 'results.json');
   assert.equal(env.HB_TEST_REAL_HOME, 'C:/account');
   assert.equal(env.HB_DH1131_REAL_ARCHON_TEST, '1', 'a documented test opt-in flag passes through (DH-1152)');

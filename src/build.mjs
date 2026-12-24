@@ -894,7 +894,7 @@ export async function buildRelease(dir, options = {}) {
 // built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
 // replaceUnactivated (hb upgrade): a build or installed folder at this id with other content, of a release no recorded state
 // ever named (neverActivated), is removed and built again, and the result names it as `replaced`; without it the id is refused.
-async function buildReleasePrepared(dir, { outDir, recovery = false, originalPluginSkills = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, replaceUnactivated = false, dryRun = false } = {}, own = false) {
+async function buildReleasePrepared(dir, { outDir, recovery = false, originalPluginSkills = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, layers, replaceUnactivated = false, dryRun = false } = {}, own = false) {
   const resolved = own ? loadManifest(dir) : undefined;
   if (own) {
     const id = releaseId(resolved);
@@ -905,6 +905,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   const { manifest, lock, diff } = resolved
     ? await lockManifest(dir, resolved, { write: !recovery && !dryRun })
     : await lockProject(dir, { write: !recovery && !dryRun });
+  // A trial's scratch rebuild hands in the layers of the original project (null: none); its own copy holds every layer in a folder.
+  if (layers !== undefined) manifest.layers = layers;
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
   const out = path.resolve(outDir ?? statePath(dir, 'build'), id);

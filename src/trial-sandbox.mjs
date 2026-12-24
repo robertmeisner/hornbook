@@ -77,9 +77,10 @@ async function verifyRemotePins(manifest, lock, env) {
   }
 }
 
-// Whether the scratch rebuild in `dir` is the candidate again: the same files, guide, lock and release record. The guide's
-// project checks may be listed in another order. Exported so a test can compare many differences without a build for each.
-export async function sameRelease(dir, { candidate, release, lock }) {
+// What differs between the scratch rebuild in `dir` and the candidate, by name: its files (content), guide, lock or a field of
+// release.json; an empty list is the same release. The guide's project checks may be listed in another order. Exported so a
+// test can compare many differences without a build for each.
+export async function releaseDifferences(dir, { candidate, release, lock }) {
   const rebuilt = JSON.parse(await fs.readFile(path.join(dir, 'release.json'), 'utf8'));
   const rebuiltLock = JSON.parse(await fs.readFile(path.join(dir, RELEASE_LOCK), 'utf8'));
   const builtInGuide = rebuilt.skills?.['hb-guide'] && !rebuilt.skills['hb-guide'].component;
@@ -94,7 +95,13 @@ export async function sameRelease(dir, { candidate, release, lock }) {
       treeHash(rebuiltGuide, rebuiltFiles.filter(f => f !== 'SKILL.md')) === treeHash(candidateGuide, candidateFiles.filter(f => f !== 'SKILL.md')) &&
       normalizeGuide(await fs.readFile(path.join(dir, guide), 'utf8')) === normalizeGuide(await fs.readFile(path.join(candidate, guide), 'utf8'));
   }
-  return guideMatches && treeHash(dir, files) === rebuilt.content && isDeepStrictEqual(rebuiltLock, lock) && isDeepStrictEqual(rebuilt, release);
+  const fields = [...new Set([...Object.keys(rebuilt), ...Object.keys(release)])].filter((key) => !isDeepStrictEqual(rebuilt[key], release[key]));
+  return [
+    ...(treeHash(dir, files) === rebuilt.content ? [] : ['content']),
+    ...(guideMatches ? [] : ['guide']),
+    ...(isDeepStrictEqual(rebuiltLock, lock) ? [] : ['lock']),
+    ...fields.map((key) => `release.json ${key}`),
+  ];
 }
 
 async function rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env }) {
@@ -161,14 +168,14 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   const output = path.join(root, 'scratch-build');
   // The candidate's own step caps (DH-1051): the scratch project mirrors no runs, so deriving there would record none and
   // the rebuilt release would differ from the candidate. A candidate built before derived caps has none and adds no key.
-  const script = `import { buildRelease } from ${JSON.stringify(moduleUrl)}; const result = await buildRelease(process.argv[1], { outDir: process.argv[2], recovery: true, stepCaps: ${JSON.stringify(release.stepCaps ?? null)} }); process.stdout.write(JSON.stringify(result))`;
+  // The layers are the original project's (DH-2866): in the mirror the shipped harness is a folder like any other.
+  const script = `import { buildRelease } from ${JSON.stringify(moduleUrl)}; const result = await buildRelease(process.argv[1], { outDir: process.argv[2], recovery: true, stepCaps: ${JSON.stringify(release.stepCaps ?? null)}, layers: ${JSON.stringify(manifest.layers ?? null)} }); process.stdout.write(JSON.stringify(result))`;
   let result;
   try {
     result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project, output], { env, ...startEnv(env) })).stdout);
   } catch (error) { throw new Error(`sandbox: candidate scratch rebuild failed: ${error.message}`, { cause: error }); }
-  if (!await sameRelease(result.dir, { candidate, release, lock })) {
-    throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
-  }
+  const differences = await releaseDifferences(result.dir, { candidate, release, lock });
+  if (differences.length) throw new Error(`sandbox: candidate scratch rebuild metadata or lock mismatch: ${differences.join(', ')}`);
   return project;
 }
 

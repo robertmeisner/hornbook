@@ -114,7 +114,7 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 |---|---|
 | Computer | `README.md:89`, `docs/capabilities.md:7-13` |
 | The first test run on a Mac failed 54 of 8,174 tests | `docs/investigations/dh-2432-macos-failures.md:3-9`, `docs/capabilities.md:13`. Two more were cancelled |
-| Programs: Node.js 22, Git 2.36 | `README.md:95`, `docs/readme-reference.md:492`, `docs/guide/updating.md:147` (hb needs Git 2.36 to tell whether a merge resolved a conflict; with an older Git each such merge is reviewed again). Third round |
+| Programs: Node.js 22, Git 2.38 | `README.md:95`, `docs/readme-reference.md:77`, `docs/guide/getting-started.md:11` (`hb integrate` asks Git for the result of a merge with `git merge-tree --write-tree`, `src/integrate.mjs:444`. That option came with Git 2.38, so without it hb cannot land a task). DH-2722 |
 | Archon runs the workflows, RTK shortens what commands print for the agents | `docs/guide/overview.md:152`, `docs/guide/getting-started.md:175`. 0.12.719 |
 | Archon and RTK are downloaded into the home folder | `docs/guide/getting-started.md:147`, `docs/readme-reference.md:672`, `docs/guide/overview.md:7` (the home folder, unless `HB_HOME` names another one) |
 | Agent: Claude Code, Codex or the coding agent Pi | `README.md:90`, `profiles/default/hornbook.json:49` (what Pi is) |

@@ -8,7 +8,7 @@ The simplest start is the one prompt in the [README Quickstart](../../README.md#
 
 You need:
 
-- Node 22 or later, Git 2.36 or later, and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.
+- Node 22 or later, Git 2.38 or later, and Git Bash on Windows. `hb doctor` warns when your Git is older, because `hb integrate` cannot land a finished task with it. The programs Hornbook starts run without a command window on Windows.
 - Behind a company proxy, `HTTPS_PROXY` (or `https_proxy`) set to its address: hb's own downloads then go through it, except for the hosts `NO_PROXY` names. Where Node.js is too old for hb to switch the proxy on by itself, a failed download says so; use Node.js 22.21 or newer and also set `NODE_USE_ENV_PROXY=1`.
 - A git repository with at least one commit. Set hb up in its top folder, not in a subfolder.
 
@@ -144,7 +144,7 @@ This is the path for a repository that already has code, tests and its own AI se
 
 You need:
 
-- Node 22 or later, and Git 2.36 or later. On Windows, Git Bash.
+- Node 22 or later, and Git 2.38 or later. On Windows, Git Bash.
 - A repository with at least one commit and a remote. Set hb up in its top folder, not in a subfolder. With no remote, `hb init --local-remote --as <host>:<name>` creates a local bare one whose default branch is `main` and publishes the current commit there as `main`; in a project that uses Git LFS, read [Projects that use Git LFS](#projects-that-use-git-lfs) first.
 - Claude Code or Codex, installed and signed in (or, for steps on Pi, an API key such as `OPENAI_API_KEY` set in your environment; see [Choosing the model for each step](models.md#choosing-the-model-for-each-step)). Codex is the default workflow provider: the workflows run their AI steps on Codex. `hb init` picks the model set from the tools signed in and prints a `models:` line saying what it chose: only Claude Code gives `"modelSet": "sonnet-only"` in `hornbook.json`; Codex signed in (alone or with Claude Code), or neither tool, keeps the default Codex profile. On that default the line also names the model and effort that will build and that will review, before any AI step runs, and says that hb classes this model as light. If the list of models that Codex saves in its own folder names `gpt-6.3-astra` with low and medium effort, the line recommends `"modelSet": "codex-astra"`, which builds at low effort and reviews at medium. Otherwise it says that hb cannot tell whether the account offers a newer model, and recommends nothing. hb asks no provider and switches nothing by itself. To change it later, edit `modelSet` in the project manifest, then run `hb build --bump patch` and `hb apply`; a build from the `sonnet-only` file reports `"modelSource": "set:sonnet-only"`. See [Choosing the model for each step](models.md#choosing-the-model-for-each-step).
 - hb itself, installed once per machine. It is not published to npm, so clone https://github.com/robertmeisner/hornbook, then run `npm install -g <path-to>/hornbook`. To keep hb for this project only, use [a clone of hb for one project](#a-clone-of-hb-for-one-project) instead.

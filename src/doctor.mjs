@@ -532,6 +532,13 @@ export function gitConfigWarnings(counts, platform = process.platform) {
   return counts.filter((c) => c.count > 0).map(({ origin, count, stale }) => `${count} stale Archon worktree entr${count === 1 ? 'y' : 'ies'} in ${origin} (${staleProjects(stale)}); hb never edits this file; to back it up and remove just those, run: ${cleanupCommand(origin, stale, platform)}`);
 }
 
+// hb asks for a merge's result with `git merge-tree --write-tree`, new in Git 2.38 (DH-2722). An unreadable version says nothing.
+export function gitTooOldWarnings(version) {
+  const [major, minor] = (version ?? '').split('.').map(Number);
+  if (!version || major > 2 || (major === 2 && minor >= 38)) return [];
+  return [`Git ${version} is too old for hb: with a Git older than Git 2.38, hb integrate cannot land a finished task, and its message speaks of a conflict that does not exist; install Git 2.38 or newer`];
+}
+
 // Only the releases below were observed repairing a copied backlog fixture worktree; this is evidence, not a minimum.
 // Those fixtures are Hornbook's own tests, so only a checkout of its source hears of them (DH-2722).
 export function gitSnapshotWarnings(version, project) {
@@ -1002,7 +1009,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // hb never writes the project's instruction files; a missing pointer is an optional info line (DH-2270).
   const pointer = missingPointer(project);
   if (pointer) report.pointerMissing = pointer;
-  report.warnings.push(...gitSnapshotWarnings(gitVersion(), project));
+  const gitFound = gitVersion();
+  report.warnings.push(...gitTooOldWarnings(gitFound), ...gitSnapshotWarnings(gitFound, project));
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp'), path.join(storeDir(), 'test-tmp'), path.join(storeDir({}), 'test-tmp')];

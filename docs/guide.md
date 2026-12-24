@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.757.
+Applies to builder 0.12.758.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -68,12 +68,13 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Re-adopting a moved local remote](guide/local-remote.md#re-adopting-a-moved-local-remote)
   - [A bare outside the store](guide/local-remote.md#a-bare-outside-the-store)
   - [Git LFS data: checkouts, worktrees, clones and bares](guide/local-remote.md#git-lfs-data-checkouts-worktrees-clones-and-bares)
-- [`guide/checks.md`](guide/checks.md): This page covers check tiers, check setup, Git LFS content in run worktrees, projects graded outside the harness and the searches the read guard refuses.
+- [`guide/checks.md`](guide/checks.md): This page covers check tiers, check setup, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
   - [Check tiers](guide/checks.md#check-tiers)
   - [Check setup](guide/checks.md#check-setup)
   - [Git LFS content in run worktrees](guide/checks.md#git-lfs-content-in-run-worktrees)
     - [Restoring only the LFS files checks need](guide/checks.md#restoring-only-the-lfs-files-checks-need)
   - [Windows long paths in run worktrees](guide/checks.md#windows-long-paths-in-run-worktrees)
+  - [A link check for texts](guide/checks.md#a-link-check-for-texts)
   - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
   - [Searches the read guard refuses](guide/checks.md#searches-the-read-guard-refuses)
 - [`guide/tasks.md`](guide/tasks.md): This page covers the fields of a task, its stages from idea to done, and closing and splitting tasks.
@@ -468,10 +469,12 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/ui-run-snapshot.md`](guide/ui-run-snapshot.md): Export recent runs from one Windows or WSL project as JSON without starting the dashboard. Refresh the file locally while keeping logs, paths and credentials on the owning system.
   - [Refresh safely](guide/ui-run-snapshot.md#refresh-safely)
   - [JSON version 1](guide/ui-run-snapshot.md#json-version-1)
-- [`guide/ui-run-sources.md`](guide/ui-run-sources.md): Open **All projects → Combined runs** to compare Windows and WSL activity without opening the source projects. Use **All projects** to return to your local Tasks and Workflows on the same dashboard.
+- [`guide/ui-run-sources.md`](guide/ui-run-sources.md): Choose **All projects**, then **Workflows** in the menu, to open **Runs on all systems**: what runs now in every project on Windows and WSL, then what ran earlier. The page exists once you connect the reports of those projects.
   - [Set up the reports](guide/ui-run-sources.md#set-up-the-reports)
   - [See them on the overview](guide/ui-run-sources.md#see-them-on-the-overview)
-  - [Compare runs](guide/ui-run-sources.md#compare-runs)
+  - [Read the page](guide/ui-run-sources.md#read-the-page)
+  - [Find a run](guide/ui-run-sources.md#find-a-run)
+  - [When a report is old or missing](guide/ui-run-sources.md#when-a-report-is-old-or-missing)
 - [`guide/coordinator-note.md`](guide/coordinator-note.md): A coordinator can leave one short note on this computer, so a new chat, another coordinator or another model sees what the work was aiming at and what came next.
   - [Save, replace and clear](guide/coordinator-note.md#save-replace-and-clear)
   - [Where it shows](guide/coordinator-note.md#where-it-shows)
@@ -524,6 +527,12 @@ The guide is this index and the topic pages under `guide/`. This list is generat
     - [Installed dependencies](guide/groom-trial.md#installed-dependencies)
   - [Where the results are kept](guide/groom-trial.md#where-the-results-are-kept)
   - [What a trial does not decide](guide/groom-trial.md#what-a-trial-does-not-decide)
+- [`guide/numbered-files.md`](guide/numbered-files.md): In many projects files run or are read in the order of the number in their name: database migrations, decision records, chapters. Name such a folder once, and tasks that each add a file there can be worked on at the same time and land in any order. hb keeps the numbers right.
+  - [Name the folder once](guide/numbered-files.md#name-the-folder-once)
+  - [Write the folder into the card, not a number](guide/numbered-files.md#write-the-folder-into-the-card-not-a-number)
+  - [What happens when the tasks land](guide/numbered-files.md#what-happens-when-the-tasks-land)
+  - [What it costs](guide/numbered-files.md#what-it-costs)
+  - [What hb leaves to people](guide/numbered-files.md#what-hb-leaves-to-people)
 
 ## Subscription quota
 

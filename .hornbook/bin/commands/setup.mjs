@@ -13,6 +13,7 @@ import { CLOSED, ROLE_DEFAULTS, STAGE, projectOwner, quotesProblem, starHandover
 import { DEFAULT } from '../lib/next-step.mjs';
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { RedactRefusal, readStrings, rewriteHistory, valueMapper } from '../lib/redact.mjs';
+import { sequencesText } from '../lib/sequences.mjs';
 import { guardWorkflowWrite, projectBranch, pushWorkflowRefs } from '../lib/remotes.mjs';
 import { CHANNEL_SUMMARY, SUMMARY_FORM, activeRelease, agentOwner, agentOwnerHow, assertRemoteBranch, call, callerGroups, chatWords, defaultBranch, guardWrite, harness, LEDGER_COMMIT, listedHeads, load, loadLocal, newReceipt, out, ownerWrite, print, quotesKept, remoteGit, routeName, routeRef, write } from '../task.mjs';
 
@@ -34,10 +35,10 @@ function redactionProblems(before, after, mapValue) {
 }
 
 // Who may change a harness setting (DH-714): a person; the owner when it is an agent (config.yml role_defaults); a
-// ledger-wide owner delegate (a person's delegation, scope "*"). The two shared-file lists also admit the coordinator and
+// ledger-wide owner delegate (a person's delegation, scope "*"). The three shared-file lists also admit the coordinator and
 // product owner defaults and a ledger-wide PO delegate; fastLane, taskSize and taskLimits stay open to a ledger-wide delegate of any
 // role and pumpConfirm to a ledger-wide PO delegate. Returns { person } or { via }, the words the commit carries, or null.
-const SHARED_LISTS = ['parallel.additive', 'parallel.exclusive'];
+const SHARED_LISTS = ['parallel.additive', 'parallel.exclusive', 'parallel.sequences'];
 // The settings of the fast lane and the task size, which any ledger-wide delegate may change too.
 const LANE_SETTINGS = ['fastLane', 'taskSize', 'taskLimits'];
 
@@ -153,7 +154,7 @@ function migrateManifest(opts) {
   print(opts, { ledger: res.commit, tasks: [...ids.keys()] }, `migrated ${ids.size} task(s)`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'taskSize', 'taskLimits', 'goalFit', 'maxRunChars', 'pumpConfirm', 'keepQuotes', 'admission', 'legacyRetiredHead'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'parallel.sequences', 'integration', 'legacyIntegration', 'fastLane', 'taskSize', 'taskLimits', 'goalFit', 'maxRunChars', 'pumpConfirm', 'keepQuotes', 'admission', 'legacyRetiredHead'];
 
 // Script hashes from the activation histories on origin/<base> and in this checkout.
 function knownScripts(integration) {
@@ -531,7 +532,7 @@ export default {
     // The exclusive list replaces the defaults, so the confirmation says so and names each default the new list drops.
     const dropped = key === 'parallel.exclusive' ? PARALLEL_DEFAULTS.exclusive.filter((f) => !value.includes(f)) : [];
     const exclusiveText = key !== 'parallel.exclusive' ? '' : `\nparallel.exclusive replaces the default list; the resulting list is ${JSON.stringify(value)}${dropped.length ? `; it drops the default${dropped.length > 1 ? 's' : ''} ${dropped.join(', ')}` : '; it keeps every default'}`;
-    print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged, ...(key === 'parallel.exclusive' && { replacesDefaults: true, dropped }) }, (res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`) + exclusiveText);
+    print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged, ...(key === 'parallel.exclusive' && { replacesDefaults: true, dropped }) }, (res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`) + exclusiveText + (key === 'parallel.sequences' && value.length ? `\n${sequencesText(value)}` : ''));
   },
   // A groom hold (DH-1627): the pump, hb deliver and the brief's refine plan leave a held REFINING task alone until --clear.
   // hb task redact (DH-2191): each string of --strings replaced by <private-n> in every commit of the ledger, with every

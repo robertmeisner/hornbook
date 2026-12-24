@@ -707,21 +707,56 @@ export async function installTools(project, { validationOnly = false, exec = run
 }
 
 // A first registration downloads every provider and takes minutes, so it is announced, and each provider once
-// registered, so a break-off shows how far it got.
-export function registerProviders(project, release, version, bin, exec = run, onProvider = () => {}, announce = (line) => console.error(line)) {
+// registered, so a break-off shows how far it got. Archon lets one command at a time change a home's plugins: while
+// another hb registers there, this one waits, then reads anew what is missing. Tests pass a clock.
+const REGISTRATION_WAIT_MS = 15 * 60 * 1000;
+export function registerProviders(project, release, version, bin, exec = run, onProvider = () => {}, announce = (line) => console.error(line), clock = { now: () => performance.now(), sleep: pauseMs }) {
   const home = engineHome(version);
-  const plan = providerPlan(project, release, version);
-  if (plan.refuse) throw new Error(`provider registration refused: ${plan.refuse}`);
-  if (plan.add.length) announce(`hb: registering providers ${plan.add.join(', ')} with Archon ${version} in ${home}; each is a download about as large as Archon itself, and the next line can take several minutes`);
+  const lock = path.join(home, 'plugins', '.mutation-lock');
+  const done = new Set();
+  const missing = () => {
+    const plan = providerPlan(project, release, version);
+    if (plan.refuse) throw new Error(`provider registration refused: ${plan.refuse}`);
+    return plan.add.filter((id) => !done.has(id));
+  };
+  missing(); // a refusal comes before anything is written
   fs.mkdirSync(home, { recursive: true });
   keepRunRecords(home, version);
-  const add = providers => exec(bin, ['provider', 'add', ...providers], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project });
-  const batch = operatorCli(version);
-  if (batch && plan.add.length) add(plan.add);
-  for (const [i, provider] of plan.add.entries()) {
-    if (!batch) add([provider]);
-    onProvider(provider);
-    announce(`hb: registered provider ${provider} (${i + 1} of ${plan.add.length})`);
+  const added = (providers) => {
+    try { exec(bin, ['provider', 'add', ...providers], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project }); }
+    catch (e) { if (e.message.includes('Plugin mutation locked')) return false; throw e; }
+    return true;
+  };
+  let announced = false;
+  let until = null;
+  for (;;) {
+    // Looked at before the receipts are read, so a registration that ends in between is not done a second time.
+    const free = !exists(lock);
+    const add = missing();
+    if (!add.length) return;
+    if (free && !announced) {
+      announced = true;
+      announce(`hb: registering providers ${add.join(', ')} with Archon ${version} in ${home}; each is a download about as large as Archon itself, and the next line can take several minutes`);
+    }
+    const now = operatorCli(version) ? add : add.slice(0, 1);
+    if (free && added(now)) {
+      const total = done.size + add.length;
+      for (const provider of now) {
+        done.add(provider);
+        onProvider(provider);
+        announce(`hb: registered provider ${provider} (${done.size} of ${total})`);
+      }
+      until = null;
+      continue;
+    }
+    if (until === null) {
+      until = clock.now() + REGISTRATION_WAIT_MS;
+      announce(`hb: waiting for another command that registers providers in ${home}; a first registration takes a few minutes`);
+    }
+    do {
+      if (clock.now() >= until) throw new Error(`waited ${REGISTRATION_WAIT_MS / 60000} minutes for another command that registers providers in ${home}; Archon's lock folder is ${lock}. If no hb or archon command is registering providers any more, remove that folder, then run the same command again`);
+      clock.sleep(1000);
+    } while (exists(lock));
   }
 }
 

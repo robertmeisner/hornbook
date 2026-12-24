@@ -83,6 +83,14 @@ test('a search finds a finished or an open task by its number or a word of its t
   assert.deepEqual(find(two, 'dh-1').map((x) => x.project), ['a', 'b'], 'the same number in two projects');
 });
 
+test('a search names the station at which the page shows an open task, Landing for one in the open landing', async (t) => {
+  const time = clock(), shop = project('shop', time, { tasks: [row('DH-5', 'Lamp in the hall', 'VERIFY'), row('DH-6', 'Lamp in the yard', 'VERIFY'), row('DH-7', 'Lamp in the attic', 'UNHEARD')] });
+  shop.landing('lane-1', ['DH-5']);
+  const page = await serve(t, time, [shop]);
+  const kept = take(null, await answered(page)), said = text(shown(kept, { open: openTasks(await page.now()), text: 'lamp' }));
+  assert.match(said, /DH-5 Lamp in the hall open, at Landing DH-6 Lamp in the yard open, at Waiting to land DH-7 Lamp in the attic open(?!,)/);
+});
+
 test('tasks without a recorded time stand under a line of their own and on no day', async (t) => {
   made(drawDone, 'draws the days');
   const time = clock(), shop = project('shop', time, { tasks: ['DH-1', 'DH-2', 'DH-3', 'DH-4'].map((id) => row(id, `Task ${id}`, 'DONE')) });

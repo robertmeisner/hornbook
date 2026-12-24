@@ -1016,6 +1016,12 @@ export function laneCheck(project, request = null) {
           : 'No single task is named by the failing output; next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)'}, or hb lane split <task>... to exclude named tasks into a later lane. With no names, hb lane split keeps the first half, rounded up; the rest wait for a later lane`);
       // DH-2222: what the check printed, through its verdict, stays with its result; hb lane status shows it, also once closed.
       lane.result.lines = [...lines];
+      // DH-2690: the failed test file and the one task it points to, for the landing page. Only a bisect that named the
+      // task makes the link certain; a match of file names in the failing output, or a flaky blame, does not.
+      if (!ok) {
+        const file = ownFailed ?? records.find((r) => r.failedAlone)?.failedAlone ?? bisect?.file ?? null, task = suspects.length === 1 ? suspects[0] : null;
+        lane.result.failedTest = { file, task, uncertain: !!task && !(bisect && !bisect.possiblyFlaky) };
+      }
       save(project, lane);
       return { ok, head: candidate, checks: records, suspects, ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }), lines };
     });
@@ -1377,6 +1383,10 @@ export function laneState(project, clock) {
   const lane = readJson(stateFile(project), null);
   return lane ? stateOf(lane, clock) : { lane: null };
 }
+
+// DH-2690: what an open or closed lane that stands at failed checks keeps of the failure, { file, task, uncertain }; null
+// for any other lane and for an older record. The landing page alone shows it, so laneStatus stays as it was.
+export const failedTestOf = (lane) => (lane?.result?.failedTest && stateOf(lane).checks === 'failed' ? lane.result.failedTest : null);
 
 // The lines a lane's last check stored (DH-2222), under one heading naming its head and time; none for an older record.
 const checkLinesOf = (r) => r?.lines ?? [];

@@ -181,19 +181,19 @@ test('a landing whose checks failed names the test and the task it points to', a
   const named = await steps(open({ file, task: 'DH-2', uncertain: false }));
   assert.ok(named.includes(`<code>${file}</code>`), named);
   assert.ok(named.includes('href="/p/shop/task/DH-2"'), 'the task is a link');
-  assert.match(text(named), /Failed test test\/ui-inspect\.test\.mjs points to DH-2/);
-  assert.doesNotMatch(text(named), /uncertain|no single change/);
-  assert.match(text(await steps(open({ file, task: 'DH-2', uncertain: true }))), /test\/ui-inspect\.test\.mjs may point to DH-2, but the link is uncertain/);
-  assert.match(text(await steps(open({ file, task: null, uncertain: false }))), /test\/ui-inspect\.test\.mjs no single change can be named/);
-  assert.match(text(await steps(open({ file: null, task: null, uncertain: false }))), /Failed test not named by the checks no single change can be named/);
+  assert.match(text(named), /Failed test test\/ui-inspect\.test\.mjs Points to DH-2/);
+  assert.doesNotMatch(text(named), /uncertain|no single change/i);
+  assert.match(text(await steps(open({ file, task: 'DH-2', uncertain: true }))), /test\/ui-inspect\.test\.mjs May point to DH-2 , but the link is uncertain/);
+  assert.match(text(await steps(open({ file, task: null, uncertain: false }))), /test\/ui-inspect\.test\.mjs No single change can be named/);
+  assert.match(text(await steps(open({ file: null, task: null, uncertain: false }))), /Failed test Not named by the checks No single change can be named/);
   // It stays on the page of a lane closed that way.
   const dropped = closedLane('lane-1', 'dropped', 1, ['DH-1', 'DH-2'], { result: failed({ file, task: 'DH-2', uncertain: false }) });
-  assert.match(text(await steps(null, [dropped])), /Failed test test\/ui-inspect\.test\.mjs points to DH-2 .*Closed/);
+  assert.match(text(await steps(null, [dropped])), /Failed test test\/ui-inspect\.test\.mjs Points to DH-2 .*Closed/);
   // A landing that passed, one that checks again, one closed while it did and one from before keep their page.
   const live = checking().checking;
   for (const [lane, closed] of [[null, [closedLane('lane-1', 'landed', 1, ['DH-1'])]], [open(null)],
     [checking({ result: failed({ file, task: 'DH-2', uncertain: false }), checking: { ...live, at: ago(0.5) } })],
     [null, [{ ...dropped, checking: { ...live, at: ago(0.5) } }]]]) {
-    assert.doesNotMatch(text(await steps(lane, closed)), /Failed test|no single change|points? to/);
+    assert.doesNotMatch(text(await steps(lane, closed)), /Failed test|no single change|points? to/i);
   }
 });

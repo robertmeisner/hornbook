@@ -171,9 +171,28 @@ test('documented private setup, delivery, activation and landing keep every Horn
   // Commands that cannot tell the two remotes apart refuse with the route's reason before they act.
   const tip = git(s.privateRepo, 'for-each-ref', '--format=%(refname) %(objectname)');
   const check = () => { assert.equal(publicRefs(s), published); assert.equal(git(s.privateRepo, 'for-each-ref', '--format=%(refname) %(objectname)'), tip); };
-  await Promise.all([[['clean', '--yes'], /hb clean is unavailable on the private workflow route hb-private: it deletes/], [['uninstall', '--all', '--yes'], /hb uninstall --all is unavailable on the private workflow route/],
+  await Promise.all([[['clean', '--archive', '--yes'], /hb clean( --archive)? is unavailable on the private workflow route hb-private: /], [['uninstall', '--all', '--yes'], /hb uninstall --all is unavailable on the private workflow route/],
     [['promote', ID, '--to', 'release'], /hb promote is unavailable on the private workflow route/], [['release'], /hb release is unavailable on the private workflow route hb-private: [\s\S]*hb upgrade --locked --bump patch --as [\s\S]*git push hb-private /]]
     .map(async ([args, why]) => refused(await hbStarted(s, args), why)));
+  check();
+
+  // DH-2562: hb clean --yes works on this route and takes landing folders only. The folder of another finished run, a
+  // merged local run branch and the older saved release, which it removes in a project without a private remote, stay.
+  const db = path.join(archon.state, 'db.json');
+  const engine = JSON.parse(fs.readFileSync(db, 'utf8'));
+  const other = { id: 'a'.repeat(32), workflow_name: 'hornbook-task', status: 'completed', working_path: path.join(s.root, 'finished-run') };
+  fs.writeFileSync(db, JSON.stringify({ ...engine, runs: [...engine.runs, other], details: { ...engine.details, [other.id]: other } }));
+  fs.appendFileSync(statePath(s.project, 'runs.jsonl'), `${JSON.stringify({ run: other.id, workflow: 'hornbook-task', verdict: 'passed', at: '2026-12-01T10:00:00Z' })}\n`);
+  git(s.project, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-901', other.working_path, 'origin/main');
+  git(s.project, 'branch', 'hb/hornbook-task-902', 'origin/main');
+  const releases = fs.readdirSync(statePath(s.project, 'releases')).sort();
+  assert.ok(releases.length > 1, releases.join(', '));
+  const cleaned = ok(hb(s, ['clean', '--yes']));
+  assert.match(cleaned.stdout, /^private workflow route hb-private: .*nothing else is cleaned/m);
+  assert.doesNotMatch(cleaned.stdout, /^removed /m);
+  assert.ok(fs.existsSync(other.working_path), 'the folder of another finished run stays');
+  assert.deepEqual(['hb/hornbook-task-901', 'hb/hornbook-task-902'].filter((b) => !git(s.project, 'branch', '--list', b)), []);
+  assert.deepEqual(fs.readdirSync(statePath(s.project, 'releases')).sort(), releases);
   check();
 
   // An older candidate or installed task script, and an older retained host, are refused before they run.

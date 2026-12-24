@@ -1,6 +1,6 @@
 // DH-1747: the Metrics first screen. The view's route is called in-process with fixture reports (no hb metrics child, no
 // server, no network): a Spend tile, a better or worse word on each comparison, a build-time chart whose count, legend and
-// axis agree, ladder links that carry the choice they name, and the tiles before the Period and Cohort pickers.
+// axis agree, ladder links that carry the choice they name, and the tiles before the Period picker, after the line of their cohort (DH-2884).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { METRICS_VIEW } from '../src/ui-metrics.mjs';
@@ -138,12 +138,12 @@ test('Every choice works: each Step, Model and Class link carries the value its 
   assert.ok(seen.Step >= 12 && seen.Model >= 4 && seen.Class >= 2, `each kind of link was checked: ${JSON.stringify(seen)}`);
 });
 
-test('Tiles first: the first tile comes before the Period and the Cohort pickers', async () => {
+test('Tiles first: the first tile comes before the Period picker and after the line that names its cohort', async () => {
   const html = await render(readerOf(reportOf({ usd: 1, pass: 0.5, lead: HOUR, cost: 1 }, {})));
   const first = html.indexOf('class="tile"');
   const periodAt = html.indexOf('<span class="label">Period</span>');
   const cohortAt = html.indexOf('<span class="label">Cohort</span>');
   assert.ok(first >= 0 && periodAt >= 0 && cohortAt >= 0, 'the page has tiles and both pickers');
   assert.ok(first < periodAt, 'the tiles come before the Period picker');
-  assert.ok(first < cohortAt, 'the tiles come before the Cohort picker');
+  assert.ok(cohortAt < first, 'the line that says whose numbers they are comes before the tiles');
 });

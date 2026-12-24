@@ -196,7 +196,7 @@ test('DH-1915 criterion 1: the Metrics how line keeps each label with its "?" in
   const line = metrics.match(/<p class="dash-how">([\s\S]*?)<\/p>/);
   assert.ok(line, 'Metrics draws its how line');
   const groups = [...line[1].matchAll(/<span class="how-pair">([^<]+)(<a class="how-link"[^>]*>\?<\/a>)<\/span>/g)].map((m) => m[1]);
-  assert.deepEqual(groups, ['Headline tiles', 'Six-week trend and release ticks'], 'each label and its mark share one group');
+  assert.deepEqual(groups, ['Headline tiles', 'Six-week trend'], 'each label and its mark share one group');
   assert.equal(anchors(line[1]).length, 2, 'no mark sits outside a group');
   assert.match(rule(PAGE, '.dash-how .how-pair'), /white-space:nowrap/, 'a group never breaks inside');
 });

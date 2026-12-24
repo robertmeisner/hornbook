@@ -85,8 +85,8 @@ test('a tile shows only its label, its figure, the change line on the four compa
     'Median lead time': 'Median lead time 2 h 00 min was 2 h 00 min · same',
     'First-pass build rate': 'First-pass build rate 80% was 50% · better',
     'Median review rounds': 'Median review rounds 1.5',
-    'Cost per task': 'Cost per task $9.00 was $6.00 · worse',
-    Spend: 'Spend $12.50 was $8.00 · worse',
+    'Cost per task of this cohort': 'Cost per task of this cohort $9.00 was $6.00 · worse',
+    'Spend of this cohort': 'Spend of this cohort $12.50 was $8.00 · worse',
     'Suite time': 'Suite time 7 min 30 s',
   });
   for (const [label, t] of Object.entries(tiles)) {
@@ -100,8 +100,8 @@ test('the change line: no previous figure reads no earlier data, muted; a missin
   const tiles = tilesOf(await render(readerOf(reportOf({ ...NOW_FIGURES, cost: undefined }, { ...BEFORE, pass: undefined }))));
   assert.equal(tiles['First-pass build rate'].visible, 'First-pass build rate 80% no earlier data');
   assert.match(tiles['First-pass build rate'].html, /<span class="meta">no earlier data<\/span>/, 'muted');
-  assert.equal(tiles['Cost per task'].visible, 'Cost per task missing was $6.00');
-  assert.match(tiles['Cost per task'].html, /<span class="gap">missing<\/span>/, 'the figure reads missing as before');
+  assert.equal(tiles['Cost per task of this cohort'].visible, 'Cost per task of this cohort missing was $6.00');
+  assert.match(tiles['Cost per task of this cohort'].html, /<span class="gap">missing<\/span>/, 'the figure reads missing as before');
 });
 
 test('the hover title holds the question, sample, finding and six-week caption as plain text; the non-comparing tiles have no finding', async () => {
@@ -123,7 +123,7 @@ test('the hover title holds the question, sample, finding and six-week caption a
 
 test('the six-week line fills its width with round points, its release ticks are short marks under the line, each with its hover title', async () => {
   const tiles = tilesOf(await render(readerOf(reportOf(NOW_FIGURES, BEFORE))));
-  const { html } = tiles['Cost per task'];
+  const { html } = tiles['Cost per task of this cohort'];
   assert.match(html, /<svg class="trend-line" width="100%" height="(\d+)"/, 'the line is as wide as its box, at a fixed height');
   const height = Number(html.match(/<svg class="trend-line" width="100%" height="(\d+)"/)[1]);
   assert.match(html, /<svg viewBox="0 0 100 \d+" preserveAspectRatio="none"[^>]*><path class="trend-series" d="[^"]+" vector-effect="non-scaling-stroke"\/><\/svg>/, 'only the series stretches with the width');
@@ -144,4 +144,23 @@ test('a figure keeps each number on the line of its unit: no ordinary space foll
     assert.equal(value, figure, `${label}: each number joined to its unit by a no-break space, the parts by an ordinary one`);
     assert.doesNotMatch(value, /\d [^\d\s]/, `${label}: no ordinary space between a number and its unit`);
   }
+});
+
+// DH-2884: the numbers cover one group's runs, so the line above them says which and how many of all.
+test('one line above the tiles names the group and its share of all runs; a group that ran only in the period before is neither offered nor counted', async () => {
+  const report = reportOf(NOW_FIGURES, BEFORE);
+  const p = report.projects[0];
+  const GONE = 'hornbook-groom.draft=claude/claude-sonnet-5-5 medium';
+  p.cohorts.push({ key: GONE, workflow: 'hornbook-groom', steps: [{ step: 'draft', provider: 'claude', model: 'claude-sonnet-5-5', class: 'mid', effort: 'medium' }] }, { key: 'none', steps: [] });
+  p.current.rows.find((r) => r.measureId === 'runs.count').value = 312;
+  p.current.rows.push(row('runs.count', 333, 'none'), row('task.usd', 4, GONE), row('task.usd', 6, 'mixed'));
+  p.previous.rows.push(row('runs.count', 9, GONE));
+  const html = await render(readerOf(report));
+  assert.equal(html.split('312 of 645 runs').length - 1, 1, 'the share stands once');
+  const line = html.slice(html.indexOf('<span class="label">Cohort</span>'), html.indexOf('class="tile"'));
+  assert.ok(line.includes('312 of 645 runs'), 'before the first tile');
+  assert.match(line, />Builds · claude-opus-5-5 high<\/a>/, 'beside the name of the group');
+  assert.match(line, /<summary>Other cohorts \(1\)<\/summary>/, 'one other group ran');
+  assert.match(line, /cohort=none"/, 'the runs without model work are offered');
+  assert.ok(!html.includes('>Grooms · '), 'the group that did not run in this period is offered nowhere');
 });

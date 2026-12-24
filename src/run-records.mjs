@@ -1,12 +1,13 @@
 // The disk the project's run records use (DH-1650), for hb doctor: Archon's run artifacts and logs in every workspace
-// folder of the project, the folders beside the run folders (DH-2910), the state folder's runs.jsonl and launch logs, and each engine home's archon.db, which
-// every project of that home shares. Reads file sizes and runs.jsonl only: it never opens archon.db and never writes.
+// folder of the project, the folders beside the run folders (DH-2910), the state folder's runs.jsonl and launch logs, and
+// each engine home's archon.db, which every project of that home shares. Reads file sizes and runs.jsonl only: it never opens archon.db and never writes.
 // A part that cannot be read is 'unknown'.
 import fs from 'node:fs';
 import path from 'node:path';
 import { engineHomes } from './archon-home.mjs';
 import { primaryOf } from './changes.mjs';
 import { statePath } from './names.mjs';
+import { git } from './util.mjs';
 
 export const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 export const real = (p) => { try { return key(fs.realpathSync(p)); } catch { return key(p); } };
@@ -20,11 +21,21 @@ export function workspaceFolders(project, homes = engineHomes()) {
 const subdirs = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name)).sort(); } catch { return []; } };
 const allWorkspaces = (homes) => homes.flatMap(({ home }) => subdirs(path.join(home, 'workspaces')).flatMap(subdirs));
 
-// For the report only, which removes nothing: the linked folders, and those whose source link leads nowhere but that hold
-// a run this project's journal names (DH-2910). Throws when only such folders exist and the journal cannot say whose they are.
-function reportFolders(project, homes, journal) {
-  const linked = workspaceFolders(project, homes);
-  const unlinked = allWorkspaces(homes).filter((dir) => !fs.existsSync(path.join(dir, 'source')));
+// The project's folder in the main checkout and in every linked worktree; the main one alone when Git does not answer.
+function checkouts(main) {
+  const listed = [...git(main, 'worktree', 'list', '--porcelain').stdout.matchAll(/^worktree (.+?)\r?$/gm)].map((m) => real(m[1]));
+  const below = listed.length ? path.relative(listed[0], real(main)) : '';
+  return new Set([real(main), ...listed.map((dir) => real(path.join(dir, below)))]);
+}
+
+// For the report only, which removes nothing: the folders whose source link leads to a checkout of this project, and those
+// whose link leads nowhere but that hold a run its journal names (DH-2910). Throws when only such folders exist and the
+// journal cannot say whose they are.
+function reportFolders(main, homes, journal) {
+  const all = allWorkspaces(homes);
+  const own = checkouts(main);
+  const linked = all.filter((dir) => own.has(real(path.join(dir, 'source'))));
+  const unlinked = all.filter((dir) => !fs.existsSync(path.join(dir, 'source')));
   if (journal === 'unknown') {
     if (unlinked.length && !linked.length) throw new Error('the run journal cannot be read');
     return linked;

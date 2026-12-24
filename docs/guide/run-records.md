@@ -18,7 +18,7 @@ run records: archon runs 911 folders 600.3 MB; archon logs 920 files 85.1 MB; ru
 
 A part that cannot be read, such as a missing `runs.jsonl` or an artifacts folder hb may not read, shows `unknown`; it never stops `hb doctor`. When the whole measurement fails the line reads `run records unavailable: <reason>`.
 
-The line is the same from a linked worktree as from the main checkout. A workspace folder belongs to the project when its `source` link leads there; one without that link belongs to it when it holds a run that `runs.jsonl` names. When only folders without the link are found and `runs.jsonl` cannot be read, the figures are `unknown`. This wider search is only for the report: every command that removes something still needs the link.
+The line is the same from a linked worktree as from the main checkout. A workspace folder belongs to the project when its `source` link leads to the main checkout or to one of its linked worktrees; one without that link belongs to it when it holds a run that `runs.jsonl` names. When only folders without the link are found and `runs.jsonl` cannot be read, the figures are `unknown`. This wider search is only for the report: every command that removes something still needs the link.
 
 ## Folders beside the runs
 

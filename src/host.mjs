@@ -10,7 +10,8 @@ export { providerProfileFacts };
 import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolBinPath, toolPath } from './tools.mjs';
-import { copyFile, git, hashFile, sha256, storeDir, treeHash, walk } from './util.mjs';
+import { hashFile as hashBinary } from './store.mjs';
+import { copyFile, git, hashFile, storeDir, treeHash, walk } from './util.mjs';
 import { RELEASE_LOCK, stateRel, workflowLayout } from './names.mjs';
 import { committedState } from './committed-state.mjs';
 
@@ -23,6 +24,16 @@ const same = (a, b) => JSON.stringify(stable(a ?? {})) === JSON.stringify(stable
 const fullHash = (builder) => /^[a-f0-9]{64}$/.test(builder?.hostFingerprint ?? '');
 const revision = (builder) => /^[a-f0-9]{40}$/.test(builder?.revision ?? '') && /^[a-f0-9]{64}$/.test(builder?.fingerprint ?? '');
 const normal = (bytes) => bytes.toString('latin1').replace(/\r\n/g, '\n');
+
+// The engine is about 110 MB, so this process reads it again only when one of its marks differs (DH-2816). The marks are
+// taken before the bytes: a change during the reading then differs at the next question.
+const engineHashes = new Map();
+function engineHash(file) {
+  const { dev, ino, size, mtimeNs, ctimeNs } = fs.statSync(file, { bigint: true });
+  const marks = [dev, ino, size, mtimeNs, ctimeNs].join(' ');
+  if (engineHashes.get(file)?.marks !== marks) engineHashes.set(file, { marks, hash: hashBinary(file) });
+  return engineHashes.get(file).hash;
+}
 
 // Windows limits both the child cwd and Git's loose object paths, even with --git-dir .
 function withRepository(repo, run) {
@@ -162,7 +173,7 @@ export function releaseTools(release, dir) {
       const file = tool.bin[platform];
       if (!file || !/^[a-f0-9]{64}$/.test(expected ?? '')) refuse(`${name} executable for ${platform} has no pinned asset digest`);
       let actual;
-      try { actual = sha256(fs.readFileSync(toolPath(name, tool))); } catch (e) {
+      try { actual = engineHash(toolPath(name, tool)); } catch (e) {
         // The file lives in this computer's own store, not in the release, so a missing one is a download (DH-2703).
         refuse(`${name} executable for ${platform} is missing or unreadable`, e.code === 'ENOENT' ? 'run hb tools, which downloads the tools of the active release only, and try again' : undefined);
       }
@@ -310,7 +321,7 @@ export function recoveryBinding(project, query, active, historical = query) {
   const source = identity(historical);
   const bin = fs.realpathSync(toolPath('archon', source.tool));
   const home = engineHome(source.tool.version);
-  const binaryHash = hashFile(bin);
+  const binaryHash = engineHash(bin);
   const releases = [query, active, historical].map((bound) => ({ ...bound, lockHash: hashFile(path.join(bound.dir, RELEASE_LOCK)) }));
   const verify = () => {
     try {
@@ -319,7 +330,7 @@ export function recoveryBinding(project, query, active, historical = query) {
         const now = readRelease(project, bound.release.id);
         if (now.missing || now.mismatch || !same(now.release, bound.release) || hashFile(path.join(bound.dir, RELEASE_LOCK)) !== bound.lockHash) throw new Error('verified release or lock changed');
       }
-      if (fs.realpathSync(toolPath('archon', source.tool)) !== bin || hashFile(bin) !== binaryHash) throw new Error('run engine changed');
+      if (fs.realpathSync(toolPath('archon', source.tool)) !== bin || engineHash(bin) !== binaryHash) throw new Error('run engine changed');
     } catch (e) {
       throw Object.assign(new Error(`recovery binding invalidated (${e.message}); stop recording and inspect any completed writes`), { recoveryBinding: true });
     }

@@ -386,9 +386,11 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
 
 test('recovery binding detects a changed activation or engine identity', () => {
   const project = path.join(root, 'binding project');
-  const home = path.join(root, 'binding home');
+  // The real path: on macOS the temporary folder is a link, and the engine is asked for by both of its paths.
+  const home = path.join(fs.realpathSync(root), 'binding home');
   const previous = process.env.HB_HOME;
   process.env.HB_HOME = home;
+  const { readFileSync, openSync } = fs;
   try {
     const tool = { version: '0.14.0', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } };
     const bin = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
@@ -412,6 +414,17 @@ test('recovery binding detects a changed activation or engine identity', () => {
     const candidate = path.join(home, '.dev-harness/tools/archon/0.20.2', path.basename(bin));
     fs.mkdirSync(path.dirname(candidate), { recursive: true });
     placeStandIn(candidate);
+    // Counts the readings of the engine file; a whole-file read and the opening inside it are one.
+    let readings = 0, whole = false;
+    fs.readFileSync = (file, ...rest) => {
+      if (file === bin) readings++;
+      whole = true;
+      try { return readFileSync(file, ...rest); } finally { whole = false; }
+    };
+    fs.openSync = (file, ...rest) => {
+      if (file === bin && !whole) readings++;
+      return openSync(file, ...rest);
+    };
     const reader = recoveryBinding(project, query, active, historical);
     const record = { id: '12345678-1234-4123-8123-123456789abc', workflow_name: 'probe', status: 'completed' };
     const args = ['workflow', 'get', record.id, '--verbose', '--json'];
@@ -426,12 +439,15 @@ test('recovery binding detects a changed activation or engine identity', () => {
     const binding = recoveryBinding(project, query, active);
     assert.equal(binding.bin, fs.realpathSync(bin));
     binding.verify();
+    binding.verify();
+    assert.equal(readings, 1, 'an unchanged engine is read once for two bindings and two checks');
     fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ ...activation, release: 'old' }));
     assert.throws(() => binding.verify(), /binding invalidated.*active release changed/);
     fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify(activation));
     fs.appendFileSync(bin, 'changed');
-    assert.throws(() => binding.verify(), /binding invalidated/);
+    assert.throws(() => binding.verify(), /binding invalidated.*run engine changed/);
   } finally {
+    Object.assign(fs, { readFileSync, openSync });
     if (previous === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = previous;
   }
 });

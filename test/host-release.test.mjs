@@ -183,3 +183,41 @@ test('a missing engine names hb tools, a changed lock names the release folder',
   assert.throws(() => releaseTools({ ...f.record, lockFingerprint: '0'.repeat(64) }, f.dir),
     (e) => e.message.endsWith(`; restore ${f.dir} from the recorded local release and retry`));
 });
+
+// DH-2816: one process remembers the engine's digest, so each change below keeps every mark but the inode or status time.
+test('refuses an engine changed, replaced or removed after it was accepted', async () => {
+  const home = path.join(root, 'changing home');
+  const file = path.join(home, '.dev-harness/tools/archon/0.14.0/archon');
+  const time = new Date('2026-01-01T00:00:00Z');
+  const write = (to, text) => { fs.writeFileSync(to, text); fs.utimesSync(to, time, time); };
+  // A file system stamps the status time in ticks of a few milliseconds.
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 60));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  write(file, 'right');
+  const f = fixture({ tools: { archon: { version: '0.14.0', bin: { [PLATFORM]: 'archon' },
+    assets: { [PLATFORM]: { name: 'archon', sha256: sha256('right') } } } } });
+  const previous = process.env.HB_HOME;
+  process.env.HB_HOME = home;
+  try {
+    const accepted = () => assert.equal(releaseTools(f.record, f.dir).archon.version, '0.14.0');
+    const refused = (why) => assert.throws(() => releaseTools(f.record, f.dir), why);
+    accepted();
+    await tick();
+    write(file, 'wrong');
+    refused(/does not match the pinned asset bytes/);
+    await tick();
+    write(file, 'right');
+    accepted();
+    await tick();
+    write(`${file}.new`, 'wrong');
+    fs.renameSync(`${file}.new`, file);
+    refused(/does not match the pinned asset bytes/);
+    await tick();
+    write(file, 'right');
+    accepted();
+    fs.rmSync(file);
+    refused(/missing or unreadable/);
+  } finally {
+    if (previous === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = previous;
+  }
+});

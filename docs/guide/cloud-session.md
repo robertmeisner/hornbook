@@ -30,11 +30,11 @@ In a container that a service makes for one session, most of hb works without an
    node .hornbook/bin/task.mjs show <task>
    ```
 
-3. Give Git a name and an address for the merge commit. If `hornbook.json` lists `integration.commitEmails`, use an address from that list ([Landing privacy](landing-privacy.md)).
+3. Give Git a name and an address for the merge commit. Use the address the person or the project gives you for commits. If `hornbook.json` lists `integration.commitEmails`, it must be one from that list ([Landing privacy](landing-privacy.md)).
 
    ```bash
    git config user.name "Cloud session"
-   git config user.email "cloud@example.invalid"
+   git config user.email "<address>"
    ```
 
 4. Install the project's own dependencies, as its instructions say. The checks run your project's tests, and hb installs nothing for them. In a Node.js project:

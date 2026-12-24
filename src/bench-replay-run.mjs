@@ -123,7 +123,8 @@ const checkoutAt = (project, baseline, dir) => () => {
 
 // A folder an interrupted call left behind is kept aside, and the arm starts again from the baseline.
 const aside = (file) => { if (exists(file)) fs.renameSync(file, `${file}.interrupted-${randomUUID()}`); };
-const seconds = (started) => Math.round((Date.now() - started) / 100) / 10;
+// performance.now(), because a computer clock that is set during an attempt moves Date.now() (DH-2861).
+const seconds = (started) => Math.round((performance.now() - started) / 100) / 10;
 
 function attemptHarness({ project, dir, arm, instance, text, env, choice, effort }) {
   const { name, overlay } = arm;
@@ -133,7 +134,7 @@ function attemptHarness({ project, dir, arm, instance, text, env, choice, effort
   const headDir = path.join(dir, `${name}-head`);
   aside(armDir);
   aside(headDir);
-  const started = Date.now();
+  const started = performance.now();
   const { arm: result, runIds, head } = deliverThrowaway({
     dir: armDir, checkout: checkoutAt(project, instance.baseline, armDir), label: instance.id, title: `${instance.id}: ${instance.title ?? ''}`.slice(0, 140),
     description: text, hb: 'hb', env, choice, harnessEffort: effort, keepChecks: true, overlay, armSetup: setup,
@@ -159,7 +160,7 @@ function attemptDirect({ project, dir, arm: { name, overlay }, harnessArm, insta
     run('git', ['add', '-A'], { cwd: armDir });
     run('git', ['commit', '--quiet', '--allow-empty', '-m', `bench overlay: ${name}`], { cwd: armDir });
   };
-  const started = Date.now();
+  const started = performance.now();
   const arm = directSession({
     dir: armDir, checkout, base: instance.baseline, prompt: text, streamFile: path.join(dir, `${name}-stream.jsonl`), harnessDir,
     env, choice, effort, harnessEffort: effort, cap: harnessDir ? manifestCap(harnessDir) : BENCH_LIMITS.runUsd,

@@ -219,7 +219,8 @@ exactly these fields:
   for an arm on a models file, or `null` for an arm on the run's model. A card written without it reads as `null`;
 - `solved` and `regressed`, from the grader; an arm that stopped before it produced a result is `solved: false` with
   `regressed: null`, and one the grader could not grade has both `null`, with the reason printed;
-- `wallSeconds`, the time the attempt took, without grading;
+- `wallSeconds`, the time the attempt took, without grading; a change of the computer's clock during the attempt does not
+  alter it;
 - `costUsd`: for a direct-kind arm the session's `total_cost_usd`, for a harness-kind arm the sum of `costUsd` in the run
   records of its runs;
 - `reviewRounds`: for a harness-kind arm the number of review steps in those run records, for a direct-kind arm 0;

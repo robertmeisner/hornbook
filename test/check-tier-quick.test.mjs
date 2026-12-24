@@ -15,7 +15,7 @@ import path from 'node:path';
 import nodeTest from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadManifest, validate } from '../src/manifest.mjs';
-import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, quickFiles, ranWholeSuite, resultsReporters } from './run-suite.mjs';
+import { QUICK, REFUSAL, argumentProblem, changedTests, quickFiles, ranWholeSuite, resultsReporters } from './run-suite.mjs';
 import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -30,11 +30,10 @@ const repo = path.dirname(here);
 const WRAPPER = path.join(here, 'run-suite.mjs');
 const FILE_TIMES = pathToFileURL(path.join(repo, 'components/workflows/.shared/file-times.mjs')).href;
 const read = (f) => JSON.parse(fs.readFileSync(path.join(repo, f), 'utf8'));
-// A quick file that is not a scan, so the whole suite runs it once.
-const QUICK_ONLY = QUICK[SCANS.length];
+// Any file of the quick list.
+const QUICK_ONLY = QUICK.at(-1);
 
-test('QUICK holds the scans and only existing, distinct test files', () => {
-  for (const scan of SCANS) assert.ok(QUICK.includes(scan), scan);
+test('QUICK holds only existing, distinct test files', () => {
   assert.equal(new Set(QUICK).size, QUICK.length);
   for (const f of QUICK) assert.ok(/^test\/[^/]+\.test\.mjs$/.test(f) && fs.statSync(path.join(repo, f), { throwIfNoEntry: false })?.isFile(), `${f} is not an existing test file`);
 });
@@ -199,12 +198,12 @@ test('--changed runs every test file in test/scan/ with the quick tier', () => {
   git(dir, 'init', '-q');
   git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'base');
   const base = git(dir, 'rev-parse', 'HEAD');
-  fs.appendFileSync(path.join(dir, 'test/unrelated.test.mjs'), '// changed\n');
+  for (const file of ['test/unrelated.test.mjs', 'test/scan/extra.test.mjs']) fs.appendFileSync(path.join(dir, file), '// changed\n');
   git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'change');
   const r = run(dir, { HB_FULL_PASS_HEAD: base }, '--changed');
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(r.ran, ['extra.test.mjs', 'unrelated.test.mjs', path.basename(QUICK_ONLY)].sort());
-  // A proven quick pass on this tree drops the scan files with the rest of the quick tier.
+  // A proven quick pass on this tree drops the scan files with the rest of the quick tier, a changed one too.
   fs.rmSync(path.join(dir, 'ran.txt'));
   const skipped = run(dir, { HB_FULL_PASS_HEAD: base, HB_QUICK_PASS_TREE: git(dir, 'rev-parse', 'HEAD^{tree}') }, '--changed');
   assert.equal(skipped.status, 0, skipped.out);
@@ -394,6 +393,25 @@ test('--changed omits quick files that already passed on this tree', () => {
   assert.deepEqual(ranWith({ ...unchanged, HB_TEST_RESULTS: results }).ran, []);
   assert.ok(fs.existsSync(results), 'the idle changed tier must write its results file');
   assert.deepEqual(JSON.parse(fs.readFileSync(results, 'utf8')), []);
+
+  // DH-2838: whatever selects a quick file that passed on this tree, here its own change and a changed text, it does not run again.
+  const text = 'docs/designs/DH-2-backlog.md';
+  const commit = () => { git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'change'); return git(dir, 'rev-parse', 'HEAD'); };
+  const edit = (...files) => { for (const file of files) fs.appendFileSync(path.join(dir, file), '// changed\n'); return commit(); };
+  fs.writeFileSync(path.join(dir, 'test/guide-links.test.mjs'), body(true));
+  fs.mkdirSync(path.dirname(path.join(dir, text)), { recursive: true });
+  fs.writeFileSync(path.join(dir, text), 'An input\n');
+  const before = commit();
+  edit(QUICK_ONLY, text);
+  assert.deepEqual(changedTests(before, dir), ['test/guide-links.test.mjs', QUICK_ONLY].sort());
+  const passed = ranWith({ HB_CHANGED_BASE: before, HB_QUICK_PASS_TREE: git(dir, 'rev-parse', 'HEAD^{tree}') });
+  assert.deepEqual(passed.ran, []);
+  assert.match(passed.out, new RegExp(`--changed: the selected tests since ${before} already passed with the quick tier on this tree, so no test runs`));
+  assert.doesNotMatch(passed.out, /nothing changed/);
+  // Nor does it count towards the two-thirds limit: 3 of the 7 test files are left to run, 5 with the two quick ones.
+  edit('test/a.test.mjs', 'test/sub/c.test.mjs', 'test/unrelated.test.mjs');
+  assert.deepEqual(ranWith({ HB_CHANGED_BASE: before, HB_QUICK_PASS_TREE: git(dir, 'rev-parse', 'HEAD^{tree}') }).ran,
+    ['a.test.mjs', 'c.test.mjs', 'unrelated.test.mjs']);
 });
 
 const missedReaders = [
@@ -510,7 +528,7 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['src/runs.mjs', 'runs-report'],
     ['src/build.mjs', 'dh-31-apply'],
     ['src/util.mjs', 'isolation npm-test-script'],
-    ['test/run-suite.mjs', 'changed-tier-send-backs running-suites'],
+    ['test/run-suite.mjs', 'changed-tier-send-backs'],
     ['test/test-seconds.json', 'changed-tier-budget'],
   ];
   const readers = new Set(cases.flatMap(([, names]) => names.split(' ')));
@@ -630,14 +648,4 @@ test('a copy of the runner without the durations reporter file runs and writes i
   assert.equal(without.status, 0, without.stdout + without.stderr);
   assert.match(without.stdout, /# pass 2|ℹ pass 2/);
   assert.equal(fs.existsSync(path.join(dir, 'root', 'test-durations')), false);
-});
-
-test('a whole-suite failing quick scan stops before other tests and leaves results unavailable', () => {
-  const dir = fixture({ [SCANS[0]]: false, 'test/not-scan.test.mjs': true });
-  const results = path.join(dir, 'results.json');
-  const r = run(dir, { HB_TEST_RESULTS: results });
-  assert.equal(r.status, 1, r.out);
-  assert.match(r.out, /npm test stopped: a quick scan of the source failed/);
-  assert.deepEqual(r.ran, [path.basename(SCANS[0])], 'the remaining suite did not run');
-  assert.equal(fs.existsSync(results), false, 'an early scan has no per-file baseline evidence');
 });

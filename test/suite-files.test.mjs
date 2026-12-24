@@ -1,12 +1,12 @@
-// DH-364: npm test -- <files> runs only the files it names. DH-409: the whole suite runs its quick scans first and stops
-// when one fails. Each case runs the wrapper in a folder of its own, never on this repository's tests.
+// DH-364: npm test -- <files> runs only the files it names, and the whole suite and its parts run every file once.
+// Each case runs the wrapper in a folder of its own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { argumentProblem, SCANS, suiteArgs } from './run-suite.mjs';
+import { argumentProblem, suiteArgs } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // This file tests Node's own test runner (node --test), whose output Bun's test runner does not give: under Bun the file
@@ -53,18 +53,19 @@ function run(dir, ...args) {
 }
 
 test('suiteArgs: named files take the place of the pattern', () => {
-  assert.deepEqual(suiteArgs({ cores: 20, active: 4, files: ['test/a.test.mjs', 'test/b.test.mjs'] }), ['--test', '--test-timeout=1800000', '--test-concurrency=5', 'test/a.test.mjs', 'test/b.test.mjs']);
+  assert.deepEqual(suiteArgs({ cores: 20, limit: 4, files: ['test/a.test.mjs', 'test/b.test.mjs'] }), ['--test', '--test-timeout=1800000', '--test-concurrency=5', 'test/a.test.mjs', 'test/b.test.mjs']);
 });
 
-test('a run that names a file runs only that file; with no name it runs them all', () => {
-  const dir = fixture({ 'test/a.test.mjs': true, 'test/b.test.mjs': false });
+test('a run that names a file runs only that file; with no name it runs each file once', () => {
+  // windows-hidden once ran before the other files and stopped the suite when it failed (DH-2838).
+  const dir = fixture({ 'test/a.test.mjs': true, 'test/b.test.mjs': true, 'test/windows-hidden.test.mjs': false });
   const one = run(dir, 'test/a.test.mjs');
   assert.equal(one.status, 0, one.out);
   assert.deepEqual(one.ran, ['a.test.mjs']);
   fs.rmSync(path.join(dir, 'ran.txt'));
   const all = run(dir);
   assert.equal(all.status, 1, all.out);
-  assert.deepEqual(all.ran, ['a.test.mjs', 'b.test.mjs']);
+  assert.deepEqual(all.ran, ['a.test.mjs', 'b.test.mjs', 'windows-hidden.test.mjs']);
 });
 
 test('a named run is existing test files only: a pattern, a folder, another file, a missing file and an option are each refused', () => {
@@ -95,28 +96,6 @@ test('a refused argument stops the run with exit 2 and the reason, and no test r
   }
 });
 
-test('a failing quick scan stops the whole suite before the other tests; a named run does not run the scans', () => {
-  const dir = fixture({ [SCANS[0]]: false, 'test/other.test.mjs': true });
-  const whole = run(dir);
-  assert.equal(whole.status, 1, whole.out);
-  assert.match(whole.out, /npm test stopped: a quick scan of the source failed/);
-  assert.deepEqual(whole.ran, [path.basename(SCANS[0])]);
-  fs.rmSync(path.join(dir, 'ran.txt'));
-  const named = run(dir, 'test/other.test.mjs');
-  assert.equal(named.status, 0, named.out);
-  assert.deepEqual(named.ran, ['other.test.mjs']);
-});
-
-test('passing quick scans print nothing of their own, and the whole suite follows with one report', () => {
-  const dir = fixture({ [SCANS[0]]: true, 'test/other.test.mjs': true });
-  const r = run(dir);
-  assert.equal(r.status, 0, r.out);
-  assert.equal(r.out.match(/^(?:ℹ|#) tests /gm).length, 1, r.out);
-  assert.match(r.out, /^(?:ℹ|#) tests 2\s*$/m);
-  // The scan ran before the suite and again inside it.
-  assert.deepEqual(r.ran, [path.basename(SCANS[0]), path.basename(SCANS[0]), 'other.test.mjs']);
-});
-
 test('--quick runs the quick tier alone: with a file or another option it is refused and no test runs (DH-824)', () => {
   const dir = fixture({ 'test/a.test.mjs': true });
   for (const args of [['--quick', 'test/a.test.mjs'], ['test/a.test.mjs', '--quick'], ['--quick', '--watch']]) {
@@ -129,7 +108,7 @@ test('--quick runs the quick tier alone: with a file or another option it is ref
 });
 
 test('the parts of a suite run every test file once between them, and a part that does not exist is refused', () => {
-  const names = ['a', 'b', 'c', 'd', 'e'].map((n) => `${n}.test.mjs`);
+  const names = ['a', 'b', 'c', 'd', 'e', 'workflows-doc'].map((n) => `${n}.test.mjs`);
   const dir = fixture(Object.fromEntries(names.map((n) => [`test/${n}`, true])));
   const ran = [];
   for (const part of ['1/3', '2/3', '3/3']) {
@@ -147,15 +126,4 @@ test('the parts of a suite run every test file once between them, and a part tha
     assert.deepEqual(r.ran, []);
   }
   for (const args of [['--part'], ['--part', '1/3'], ['--part=01/3'], ['--part=1/3', '--part=2/3'], ['--quick', '--part=1/3']]) assert.ok(argumentProblem(args), args.join(' '));
-});
-
-test('every part runs the quick scans first and stops when one fails', () => {
-  const dir = fixture({ [SCANS[0]]: false, 'test/other.test.mjs': true });
-  for (const part of ['1/2', '2/2']) {
-    const r = run(dir, `--part=${part}`);
-    assert.equal(r.status, 1, r.out);
-    assert.match(r.out, /npm test stopped: a quick scan of the source failed/);
-    assert.deepEqual(r.ran, [path.basename(SCANS[0])]);
-    fs.rmSync(path.join(dir, 'ran.txt'));
-  }
 });

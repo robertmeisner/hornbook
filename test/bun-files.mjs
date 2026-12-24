@@ -135,7 +135,7 @@ async function main() {
     const custody = slot?.custody ?? process.env[admission.CUSTODY_ENV];
     if (custody) admittedEnv[admission.CUSTODY_ENV] = custody;
   }
-  const concurrency = testConcurrency({ cores: os.availableParallelism(), active: 1, limit, workers: process.env[admission.WORKERS_ENV] }) ?? os.availableParallelism();
+  const concurrency = testConcurrency({ cores: os.availableParallelism(), limit, workers: process.env[admission.WORKERS_ENV] }) ?? os.availableParallelism();
   process.env.HB_TEST_FIXTURES ||= fixturesFolder(process.env, os.homedir());
   const root = prepareTestRoot(process.env, os.homedir());
   const baseEnv = { ...process.env };

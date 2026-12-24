@@ -192,20 +192,6 @@ function slow(r) {
   if (r.writesUnmeasured) console.log(`test writes unmeasured (${r.writesUnmeasured})`);
 }
 
-// The test cap a check's own record line names (DH-155: test/run-suite.mjs prints it before the tests start). The last such
-// line decides; with no line, or one that is malformed or has a wrong key or type, the record is null.
-const RECORD = '# hb-test-concurrency ';
-function testConcurrencyOf(text) {
-  const line = text.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.startsWith(RECORD)).pop();
-  if (line === undefined) return null;
-  let r;
-  try { r = JSON.parse(line.slice(RECORD.length)); } catch { return null; }
-  const count = (n) => Number.isInteger(n) && n >= 1;
-  const ok = r !== null && typeof r === 'object' && !Array.isArray(r) && Object.keys(r).sort().join() === 'cores,runningSuites,value'
-    && count(r.runningSuites) && count(r.cores) && (r.value === null || (Number.isInteger(r.value) && r.value >= 2));
-  return ok ? { value: r.value, runningSuites: r.runningSuites, cores: r.cores } : null;
-}
-
 // The child that runs now (a check, or the Jev launcher), and the signal that stopped the gate. Both run in this process's
 // supervision. Checks lead their own POSIX group so ending their shell also ends its children. Output above OUTPUT_CAP on
 // one stream is ended and fails.
@@ -1639,7 +1625,7 @@ async function checks(outDir, step = null, flag) {
       if (res.status === 0 && !passed.has(command)) { passed.add(command); writeJson(path.join(root, PASSED_FILE), [...passed]); }
     } catch { /* reporting must not affect the check */ }
     const executionId = randomUUID();
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, executionId, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, ...(setupProof && { setup: setupProof }), durationMs, loadAverage: load, ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, executionId, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, ...(setupProof && { setup: setupProof }), durationMs, loadAverage: load, ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, ...writeFields };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     const slowWrites = writeFields.slowWriteFiles?.length > 0;
     if (slowCheck || slowFiles.length || slowWrites) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null, ...(slowWrites && { fileWriteMB: writeBudget }) };

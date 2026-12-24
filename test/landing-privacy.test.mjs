@@ -14,9 +14,11 @@ const HOME = '/' + 'home/' + NAME;
 const ADDRESS = NAME + '@' + 'mailbox-private.org';
 const HOST = 'buildbox' + 'qz7';
 const LISTED = 'dev@example.invalid';
+const SOLO = 'solo' + '@' + 'mailbox-listed.org';
 const SINCE = '2026-12-18T18:00:00Z';
 const BEFORE = '2026-12-18T17:00:00Z', AFTER = '2026-12-18T19:00:00Z';
 const values = [NAME, ADDRESS, HOST];
+const AGENT = 'noreply' + '@' + 'agent-vendor.org';
 
 let n = 0;
 function repo(manifest) {
@@ -71,6 +73,44 @@ test('a commit under an unlisted address after the cutoff is named by its short 
   assert.equal(r.ok, false);
   assert.deepEqual(r.lines.slice(0, -1), [`commit ${short(dir, bad)}: its committer address is not in integration.commitEmails`]);
   assert.match(r.lines.at(-1), /^next: the coordinator decides how each named commit is made again .*--reset-author.*reviewed again.*integration\.commitEmails through a task$/);
+  noValue(r.lines);
+});
+
+test('a commit message with a private value stops the landing, named by commit and rule', () => {
+  const { dir, base } = repo({ commitEmails: [LISTED], commitEmailsSince: SINCE });
+  put(dir, 'a.txt', 'one\n');
+  commit(dir, `before the cutoff, from ${HOME}/a.log`, { at: BEFORE });
+  put(dir, 'b.txt', 'two\n');
+  const subject = commit(dir, `Copy ${HOME}/run.log here`);
+  put(dir, 'c.txt', 'three\n');
+  const body = commit(dir, `A clean subject\n\nAsked by ${ADDRESS}.\nBuilt on ${HOST.toUpperCase()} today,\nand again on ${HOST}`);
+  put(dir, 'd.txt', 'four\n');
+  const head = commit(dir, 'A clean subject\n\nCloned from git@' + 'forge.example-host.org:team/repo.git');
+  const r = landingPrivacy(dir, head, base, head, { host: HOST });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.lines.slice(0, -1), [
+    `commit ${short(dir, body)}: its message holds private material: email, host-name`,
+    `commit ${short(dir, subject)}: its message holds private material: home-path`,
+  ]);
+  assert.match(r.lines.at(-1), /^next: the coordinator decides how the message of each named commit is written again on its task branch.*reviewed again$/);
+  noValue(r.lines);
+});
+
+test('a co-author line with a no-reply address lands; one with a private address does not', () => {
+  const { dir, base } = repo({ commitEmails: [LISTED, SOLO] });
+  put(dir, 'a.txt', 'one\n');
+  commit(dir, `By an agent\n\nCo-Authored-By: Agent <${AGENT}>\nCo-Authored-By: Solo <${SOLO}>\nTask:`);
+  put(dir, 'b.txt', 'two\n');
+  const clean = commit(dir, `By an agent\n\nCo-Authored-By: Agent <${AGENT.replace('nor', 'No-R')}>\nTask:`);
+  assert.equal(landingPrivacy(dir, clean, base, clean, { host: HOST }).ok, true);
+  put(dir, 'c.txt', 'three\n');
+  const bad = commit(dir, `By two\n\nCo-Authored-By: Agent <${AGENT}>\nCo-Authored-By: Pat <${ADDRESS}>\nTask:`);
+  // The rule for added lines stays as it is: a no-reply address passes in a message only.
+  put(dir, 'd.txt', `${AGENT}\n`);
+  const head = commit(dir, 'a line with the address');
+  const r = landingPrivacy(dir, head, base, head, { host: HOST });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.lines.filter((l) => !l.startsWith('next: ')), [`commit ${short(dir, bad)}: its message holds private material: email`, 'd.txt:1: email']);
   noValue(r.lines);
 });
 

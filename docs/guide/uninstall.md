@@ -25,7 +25,7 @@ It kept `harness.json`, `harness.lock.json`, `AGENTS.md`, `CLAUDE.md`, your own 
 
 ### Removing it
 
-On [a private workflow remote](getting-started.md#a-private-workflow-remote), `hb uninstall --all` and `hb clean` refuse with `is unavailable on the private workflow route`, because they delete Hornbook branches on `origin` and cannot tell it from the private remote. Plain `hb uninstall` and `hb uninstall --remove-records` still run there; remove the ledger, task branches and run branches on the private remote by hand, with the repository owner's agreement, after reviewing what they hold.
+On [a private workflow remote](getting-started.md#a-private-workflow-remote), `hb uninstall --all` and `hb clean` refuse with `is unavailable on the private workflow route`, because they delete Hornbook branches on `origin` and cannot tell it from the private remote. Plain `hb uninstall` and `hb uninstall --remove-records` still run there and, in the main checkout, take away the push address hb gave `origin`, so a push to `origin` by name publishes again ([Pushing to origin on a private route](origin-push.md)); remove the ledger, task branches and run branches on the private remote by hand, with the repository owner's agreement, after reviewing what they hold.
 
 `hb uninstall` removes exactly the files the harness added and the state it needs to run, and keeps what you changed and every run record. It tells you which files of yours it kept (`kept` in the result).
 

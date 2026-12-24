@@ -604,8 +604,8 @@ function timer(progress) {
 const goneKey = (gone) => (gone.length ? { gone } : {});
 /** Plan: { remove, keep, gone }, arrays of { kind, name, reason, sha, ... } (gone: worktrees whose folder is gone,
  * listed and never removed); throws when the plan cannot be made. With archive, a finished task's worktree kept only
- * for its own commits, changes or an unfinished journal is listed for removal after an archive (DH-1540); now is the
- * clock for that. */
+ * for its own commits, changes, an unfinished journal or the several failed runs that share it is listed for removal
+ * after an archive (DH-1540, DH-2681); now is the clock for that. */
 export function cleanPlan(project, opts) {
   const { remove, keep, gone, engines, estimates } = completePlan(project, opts);
   return { remove, keep, ...goneKey(gone), engines, estimates };
@@ -782,12 +782,13 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       const why = CANDIDATE.test(wt.branch) ? mainRule(wt.branch) ?? branchRule(wt.branch, wt.sha) : 'not a run or task branch';
       return why && `branch ${wt.branch}: ${why}`;
     };
+    const noChoice = `runs ${ids(retirable)} are failed and blocked; refusing to choose which one retires the worktree`;
     let mode = null;
     let reason = inside(project, wt.path) || inside(cwd, wt.path) ? 'contains the project folder or the current directory' : unsafe;
     if (!reason && refused.length && used.length > 1) reason = `runs ${ids(used)} share the worktree of refused integration run ${ids(refused)}; not retiring an ambiguous worktree`;
     else if (!reason && refused.length) mode = 'refused';
     else if (!reason && retirable.length && integrated.length) reason = `runs ${ids([...retirable, ...integrated])} mix a failed run and a finished integration; not retiring an ambiguous worktree`;
-    else if (!reason && retirable.length > 1) reason = `runs ${ids(retirable)} are failed and blocked; refusing to choose which one retires the worktree`;
+    else if (!reason && retirable.length > 1) reason = noChoice;
     else if (!reason && integrated.length > 1) reason = `runs ${ids(integrated)} each claim a finished integration; not retiring an ambiguous worktree`;
     else if (!reason && integrated.length) mode = 'integration';
     else if (!reason && retirable.length) {
@@ -801,15 +802,17 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     const item = { kind: 'worktree', name: wt.path, reason, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null };
     if (reason === GONE) { gone.push(item); continue; }
     if (reason && archive) {
-      // Only the three reasons a saved archive answers: the worktree's own commits, its changes, an unfinished journal,
-      // and only for runs that ended, were checked and have no live owner, of a task that is DONE or CLOSED.
+      // Only the four reasons a saved archive answers: the worktree's own commits, its changes, an unfinished journal and
+      // several failed runs on it (no run is abandoned here, so none has to be chosen), and only for runs that ended, were checked
+      // and have no live owner, of a task that is DONE or CLOSED.
       const ended = used.every((r) => ['completed', 'failed', 'cancelled'].includes(r.status) && !problem(r, true) && !ownerProblem(r));
-      const own = [`branch ${wt.branch}: ${unmerged}`, `detached HEAD: ${unmerged}`, 'has uncommitted changes'].includes(reason) || reason === unsafe;
+      const own = [`branch ${wt.branch}: ${unmerged}`, `detached HEAD: ${unmerged}`, 'has uncommitted changes', noChoice].includes(reason) || reason === unsafe;
       const ids = used.map((r) => taskIdInRun(r.user_message));
       // A run of another repository is never archived here: that repository owns its worktree.
       const bar = foreign || !ended || !own || inside(project, wt.path) || inside(cwd, wt.path) || ids.includes(null) ? true
         : archiveBranchBar(wt.branch) ?? stageBar(ids) ?? statusBar(wt.path);
-      if (!bar) { toArchive(item, `${reason}; task ${[...new Set(ids)].map((t) => `${t} is ${tasks.stages.get(t)}`).join(', ')}`, ids); continue; }
+      const why = reason === noChoice ? `failed runs ${retirable.map((r) => r.id).join(', ')} share the worktree` : reason;
+      if (!bar) { toArchive(item, `${why}; task ${[...new Set(ids)].map((t) => `${t} is ${tasks.stages.get(t)}`).join(', ')}`, ids); continue; }
     }
     if (reason) { keep.push(item); continue; }
     item.bytes = size(wt.path);

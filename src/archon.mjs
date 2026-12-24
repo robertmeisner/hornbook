@@ -4596,7 +4596,7 @@ async function verifyAndRecord(project, runId, workflow, opts = {}) {
 // retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
 // retrospective's filing call, which may take minutes. A caller's timing object gets the milliseconds of the verification,
 // the receipts and the filing (DH-1791).
-async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false, detail, timing } = {}) {
+async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false, detail, timing, keepAnswer = false } = {}) {
   const kind = currentWorkflow(workflow);
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, async () => {
@@ -4647,11 +4647,37 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     recovery?.verify();
     const stepsError = lap(timing, 'filing', () => stepRows(project, record));
     recovery?.verify();
-    return { appended, result: { ...record, recorded }, record, retro: true, stepsError,
-        suggestions: finalRun(record) ? lap(timing, 'filing', () => fileSuggestions(project, record, { runTask: filer(project, filingExec) })) : null,
-        taskRecord: finalRun(record) ? lap(timing, 'filing', () => noteTaskRecord(record, { runTask: filer(project, filingExec) })) : null,
-        deliverables: finalRun(record) ? preserveDeliverables(record, { project }) : null };
+    const filed = {
+      suggestions: finalRun(record) ? lap(timing, 'filing', () => fileSuggestions(project, record, { runTask: filer(project, filingExec) })) : null,
+      taskRecord: finalRun(record) ? lap(timing, 'filing', () => noteTaskRecord(record, { runTask: filer(project, filingExec) })) : null,
+      deliverables: finalRun(record) ? preserveDeliverables(record, { project }) : null };
+    // Last, so an answer in the record means that everything above was done.
+    if (keepAnswer && appended && !stepsError && leftToSupervisor(project, record, { recorded, ...filed })) {
+      try { writeJsonAtomic(path.join(record.artifacts, 'run-record.json'), { ...record, answer: { recorded, ...filed } }); }
+      catch { /* a wait then checks the run in full */ }
+    }
+    return { appended, result: { ...record, recorded }, record, retro: true, stepsError, ...filed };
   }, lock);
+}
+
+// Whether a recording settled everything and the supervisor that made it goes on to clean up after the run: the
+// conditions recordDetached (src/detach.mjs) sets for that. Only then may a wait show the answer and clean up nothing.
+function leftToSupervisor(project, record, { recorded, suggestions, taskRecord, deliverables }) {
+  return record.status === 'completed' && record.verdict === 'passed' && record.outcome !== 'refusal-repaired' && !!record.workingPath
+    && !recorded?.held && !recorded?.refused && (!recorded?.delivery || ['unchanged', 'pushed'].includes(recorded.delivery.outcome))
+    && (currentWorkflow(record.workflow) !== 'hornbook-groom' || !!recorded?.proposalApplied)
+    && !suggestions?.error && !suggestions?.failed && !taskRecord?.error && deliverables?.status !== 'incomplete'
+    && record.continuation?.mode !== 'adopt' && !launchLine(project, row => row.run === record.run && row.recovery === 'adopt');
+}
+
+// The answer the run's supervisor kept for this very end of the run (DH-2795), or null: another end, a newer attempt, an
+// unfinished record or a missing verdict line leaves the wait to check the run in full. Every full check drops the answer.
+function supervisorAnswer(project, runId, detail) {
+  const { answer, ...record } = readJson(path.join(runArtifacts(detail, runId), 'run-record.json'), null) ?? {};
+  const attempt = lastAttemptOf(project, runId);
+  const sameEnd = (row, at) => row?.run === runId && row.verdict === 'passed' && (Number(row.attempt) || 0) === attempt && at === detail.completed_at;
+  return answer && !record.unfinished && detail.status === 'completed' && detail.completed_at && sameEnd(record, record.completedAt)
+    && journalLines(project).some((row) => sameEnd(row, row?.at)) ? { ...record, ...answer, retrospective: null, leftToSupervisor: true } : null;
 }
 
 // The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
@@ -4774,7 +4800,7 @@ export function storedRunVerdict(detail, runId, { reverify, digest, reconcile, c
     ? { ...stored, recorded: null, readOnly: true } : null;
 }
 
-async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery, timing, onVerdict } = {}) {
+async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery, timing, onVerdict, waited } = {}) {
   const protectedRun = protectedLaunchOf(project, runId);
   if (protectedRun) {
     if (recovery || reconcile || close) throw new Error('protected rechecks cannot use recovery, reconciliation or closing');
@@ -4783,6 +4809,9 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {
+    // The detail a wait polled is still this run's end: a continuation journals its attempt under this lock first.
+    const kept = waited && supervisorAnswer(project, runId, waited);
+    if (kept) return { result: kept };
     let detail;
     try { detail = query(project, ['workflow', 'get', runId], STATUS_READ_MS); }
     catch (e) {
@@ -4838,7 +4867,9 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = currentWorkflow(detail.workflow_name) === CONFLICT ? leadingTaskId(detail.user_message)
       : String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail, timing }) };
+    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail, timing,
+      // Only a run's supervisor asks for the verdict line it wrote, and only it cleans up after the recording.
+      keepAnswer: !!onVerdict }) };
   }, lock);
   if (settled.pieces?.appended) onVerdict?.(settled.pieces.appended);
   return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery, timing) : settled.result;
@@ -5314,9 +5345,10 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     } catch { return false; } // An unreadable or incomplete log leaves the regular poll in charge.
   }
   const ask = statusAsker({ clock });
+  let detail;
   for (;;) {
     const started = performance.now();
-    const detail = ask(runId, () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain));
+    detail = ask(runId, () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain));
     const took = performance.now() - started;
     const status = detail?.status ?? null;
     if (stop) return interrupted(status);
@@ -5349,7 +5381,7 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     if (stop) return interrupted(status);
   }
   off();
-  return checkRun(project, runId, actor, { lock: ownSupervisorLock(project, runId, lock) });
+  return checkRun(project, runId, actor, { lock: ownSupervisorLock(project, runId, lock), waited: detail });
 }
 
 // The one place hb's answer route starts Archon. Archon's answer command may run the rest of the workflow itself (a live

@@ -9,7 +9,7 @@ import { git, run } from './util.mjs';
 const HEX = /^[0-9a-f]{64}$/;
 
 // Read in chunks, so media larger than one buffer can be hashed.
-function hashFile(file) {
+export function hashFile(file) {
   const h = crypto.createHash('sha256');
   const buf = Buffer.alloc(1 << 20);
   const fd = fs.openSync(file, 'r');

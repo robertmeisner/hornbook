@@ -1,5 +1,5 @@
 // The build's checks gate attributes a failed leak-guard entry to the test files its hooks name (DH-1810), as hb lane check does
-// (DH-1000): the owners run at the claim baseline and alone, and a guard failure nobody can be blamed for stays an unknown item.
+// (DH-1000): the owners run alone, and at the claim baseline when that leaves them open, and a guard failure nobody can be blamed for stays an unknown item.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -54,14 +54,14 @@ const summary = (...owners) => `nested suite output\n✖ failing tests:\n\n${own
 const guardFailed = (...more) => [{ id: GUARD, status: 'failed' }, { id: A, status: 'passed' }, { id: 'test/b.test.mjs', status: 'passed' }, ...more];
 const guardRuns = (reruns) => reruns.filter((x) => x.endsWith(` ${GUARD}`));
 
-test('a build whose only failure is the guard naming a test that passes at the baseline and alone goes on', (t) => {
+test('a build whose only failure is the guard naming a test that passes alone goes on, without a baseline run', (t) => {
   const s = scratch(t);
   const { result, reruns, check, evidence } = s.gate({ results: guardFailed(), log: summary(A) });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(check.exitCode, 0); assert.equal(check.suiteExitCode, 1);
   assert.deepEqual(check.loadSensitive.map((x) => x.id), [A]);
   assert.deepEqual(evidence.map((x) => [x.id, x.classification]), [[A, 'suite-only']]);
-  assert.deepEqual(reruns, [`b ${A}`, `h ${A}`]);
+  assert.deepEqual(reruns, [`h ${A}`]);
 });
 
 test('a real leak still stops the build: an owner that fails alone at the head is a regression or flaky, never suite-only', (t) => {

@@ -6,6 +6,7 @@ import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { git, makeProject, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -46,9 +47,9 @@ function worktree(branch, dir = path.join(TEST_TMP, 'wt', branch.replaceAll('/',
   const real = fs.realpathSync(dir);
   return registeredPaths(project).find((l) => fs.realpathSync(l) === real);
 }
-// Archon's run list and hb's verdicts: [{ n, dir, status, verdict, message }].
+// Archon's run list and hb's verdicts: [{ n, dir, status, verdict, message, metadata }].
 function setRuns(runs) {
-  fs.writeFileSync(RUNS, JSON.stringify({ runs: runs.map((r) => ({ id: id(r.n), workflow_name: 'hornbook-task', status: r.status, working_path: r.dir, user_message: r.message })), total: runs.length, scopeFallback: false }));
+  fs.writeFileSync(RUNS, JSON.stringify({ runs: runs.map((r) => ({ id: id(r.n), workflow_name: 'hornbook-task', status: r.status, working_path: r.dir, user_message: r.message, metadata: r.metadata })), total: runs.length, scopeFallback: false }));
   fs.writeFileSync(statePath(project, 'runs.jsonl'), runs.filter((r) => r.verdict).map((r) => `${JSON.stringify({ run: id(r.n), verdict: r.verdict })}\n`).join(''));
 }
 // A file-route run's message: the task line, then the pointer to the full text.
@@ -194,4 +195,45 @@ test('a CLOSED task\'s dirty worktree is archived and removed like a DONE task\'
   assert.ok(archived(NOW, dir, '.diff').startsWith(statePath(project, 'archive')), 'the change is saved under the archive');
   assert.match(fs.readFileSync(archived(NOW, dir, '.diff'), 'utf8'), /\+untracked/);
   assert.equal(git(project, 'rev-parse', '--verify', 'refs/heads/hb/task/DH-3'), main, 'the task branch stays');
+});
+
+// DH-2681: a second attempt took over the first one's worktree and stopped too.
+test('a worktree shared by two blocked runs of a DONE task is archived and removed', () => {
+  const dir = worktree('hb/hornbook-task-3010');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'unfinished work');
+  const commit = git(dir, 'rev-parse', 'HEAD');
+  dirtyUp(dir);
+  setRuns([10, 11].map((n) => ({ n, dir, status: 'failed', verdict: 'blocked', message: message('DH-1') })));
+
+  const listed = formatClean(cleanPlan(project, { archive: true })).split('\n');
+  const r = cleanRemove(project, { archive: true, now: NOW });
+  assert.ok(!fs.existsSync(dir), `the folder is still there: ${JSON.stringify(find([...r.keep, ...r.failed], dir)?.reason)}`);
+  assert.match(git(project, 'bundle', 'list-heads', archived(NOW, dir, '.bundle')), new RegExp(`^${commit} `, 'm'));
+  assert.match(fs.readFileSync(archived(NOW, dir, '.diff'), 'utf8'), /^\+v2$/m);
+  assert.equal(git(project, 'rev-parse', 'refs/heads/hb/hornbook-task-3010'), commit, 'the branch stays');
+  const line = listed.find((l) => l.startsWith(`remove worktree ${dir}`)) ?? '';
+  assert.doesNotMatch(line, /refusing to choose/);
+  for (const n of [10, 11]) assert.ok(line.includes(id(n)), line);
+});
+
+test('a shared worktree stays while its task is open or one of its runs is running, unchecked or owned', () => {
+  const blocked = { status: 'failed', verdict: 'blocked', message: message('DH-1') };
+  const cases = [
+    ['open', { ...blocked, message: message('DH-2') }, /refusing to choose/],
+    ['running', { ...blocked, status: 'running', verdict: undefined }, /is running/],
+    ['unchecked', { ...blocked, verdict: undefined }, /has not recorded a blocked verdict/],
+    ['owned', { ...blocked, metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } }, /active owner process/],
+  ].map(([name, second, why], i) => ({ dir: worktree(`hb/hornbook-task-302${i}`), name, second, why, n: 20 + 2 * i }));
+  const done = worktree('hb/hornbook-task-3030');
+  setRuns([...cases.flatMap(({ dir, second, n }) => [{ ...blocked, n, dir }, { ...second, n: n + 1, dir }]),
+    { ...blocked, n: 30, dir: done }, { ...blocked, n: 31, dir: done }]);
+
+  assert.match(find(cleanRemove(project).keep, done)?.reason ?? '', /refusing to choose/);
+  assert.ok(fs.existsSync(done), 'plain --yes keeps the one of the DONE task');
+
+  const r = cleanRemove(project, { archive: true, now: NOW });
+  for (const { dir, name, why } of cases) {
+    assert.match(find(r.keep, dir)?.reason ?? '', why, name);
+    assert.ok(fs.existsSync(dir), name);
+  }
 });

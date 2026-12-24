@@ -526,32 +526,40 @@ export const hostCheckRecord = (fields) => ({
 });
 
 // A reviewed run's completed final-gate full-tier result for the candidate tree, for any task (DH-1026); null runs the
-// host checks. The review, task and release pins below hold a fast-lane task to the same evidence.
+// host checks. The review, task and release pins below hold a fast-lane task to the same evidence. A reviewed build that
+// is not reused is named with one fixed reason (DH-2737), by console.error because a finish may run outside withProgress.
 function sourceChecks(project, j, candidate) {
+  let why = null;
   try {
     const release = releasePath(project, j.release);
     const shared = sharedWorkflowFile(release, '');
     const tiersFile = path.join(shared, 'check-tiers.json');
     const tiers = exists(tiersFile) ? readJson(tiersFile) : null;
-    if (exists(tiersFile) && (!tiers || !tiers.full)) return null;
     const tree = git(project, 'rev-parse', `${candidate}^{tree}`).stdout.trim();
-    if (!tree || tree !== git(project, 'rev-parse', `${j.reviewedHead}^{tree}`).stdout.trim()) return null;
+    const sameFiles = tree && tree === git(project, 'rev-parse', `${j.reviewedHead}^{tree}`).stdout.trim();
     const history = taskScript(project, ['history', '--task', j.task, '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
     for (const row of [...history.history].reverse().filter((r) => r.type === 'review')) {
       const value = git(project, 'show', `${history.ledger}:${row.receipt}`);
       if (!value.ok) continue;
       const review = JSON.parse(value.stdout);
       if (review.head !== j.reviewedHead || review.base !== j.batchBaseline || !review.run) continue;
+      if (!sameFiles) { why = 'the files differ from the reviewed ones'; break; }
+      why ??= 'the build holds no matching full pass';
+      if (exists(tiersFile) && !tiers?.full) break;
       const record = verifyRun(project, review.run, 'hornbook-task');
       if (!String(record.provenance?.task ?? '').startsWith(`Backlog task ${j.task} `)) continue;
-      const wtHead = record.workingPath && git(record.workingPath, 'rev-parse', 'HEAD');
-      if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
+      if (!record.workingPath) continue;
+      // A passed build gives its worktree back, so a missing one leaves the decision to the check records.
+      const wtHead = exists(record.workingPath) ? git(record.workingPath, 'rev-parse', 'HEAD') : null;
+      if (wtHead && (!wtHead.ok || wtHead.stdout.trim() !== j.reviewedHead)) { why = "the build's worktree is not at the reviewed commit"; continue; }
       const execution = checkExecution(project, j.release);
-      if (!execution) return null;
       // Under checkSetup only records carrying the run's intact successful setup proof are reused (DH-1576).
-      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution, checkSetup: j.checkSetup ?? null });
+      const reused = execution && integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution, checkSetup: j.checkSetup ?? null });
+      if (reused) return reused;
+      break;
     }
   } catch { /* No trusted matching evidence: run the candidate checks. */ }
+  if (why) console.error(`hb: the reviewed build's checks run again: ${why}`);
   return null;
 }
 

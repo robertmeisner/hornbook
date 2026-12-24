@@ -1753,11 +1753,11 @@ test('every check the gate runs takes a slot and runs admitted: the implement qu
     assert.equal(res.status, 0, res.stdout + res.stderr);
   } finally { stop(gate.child); }
   assert.deepEqual(probed(p.log), [{ label: 'quick', admitted: '1', custody: linux, workers: budget(1), short: [true] }]);
-  // The failing full check, its baseline run and its isolated rerun each take a slot of their own; the full check is long.
+  // The failing full check, its isolated rerun and its baseline run each take a slot of their own; the full check is long.
   fs.rmSync(p.log);
   const verify = runGate(p.repo, p.out, env, 'verify');
   assert.equal(verify.status, 1, verify.stdout + verify.stderr);
-  assert.deepEqual(probed(p.log).map((r) => [r.label, r.admitted, r.custody, r.workers, r.short]), [['full', '1', linux, budget(1), [false]], ['baseline', '1', linux, budget(1), [true]], ['isolated', '1', linux, budget(1), [true]]]);
+  assert.deepEqual(probed(p.log).map((r) => [r.label, r.admitted, r.custody, r.workers, r.short]), [['full', '1', linux, budget(1), [false]], ['isolated', '1', linux, budget(1), [true]], ['baseline', '1', linux, budget(1), [true]]]);
   assert.deepEqual(fs.readdirSync(lockDir(home)), [], verify.stderr);
   // With the limit off there is no slot, and a marker or budget in the gate's own environment never reaches a check.
   fs.rmSync(p.log);

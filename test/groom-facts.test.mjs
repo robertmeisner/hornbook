@@ -131,5 +131,8 @@ test('the built groom runs groom-facts after load-task, and the draft and both g
 test('AGENTS.md states the standing facts', () => {
   const agents = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8').replace(/\s+/g, ' ');
   assert.match(agents, /Release activations reach `main` by fast-forward/);
-  assert.match(agents, /On this machine several whole-suite runs execute at once at load 30 to 60/);
+  assert.match(agents, /On this machine at most three checks run at once \(`heavyChecks` 3\)/);
+  assert.match(agents, /a landing check took about 19 minutes alone and 27 beside others/);
+  assert.match(agents, /a load above 40 is a sign that something unusual runs/);
+  assert.doesNotMatch(agents, /load 30 to 60/);
 });

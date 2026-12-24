@@ -65,7 +65,7 @@ test('tiers isolate and cache baseline and classify full failures; a failure tha
   assert.equal(fs.existsSync(path.join(out, 'baseline')), false);
   result = gate('verify', '--reuse'); assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'f');
-  assert.equal(fs.readFileSync(path.join(temp, 'singles'), 'utf8'), 'bh');
+  assert.equal(fs.readFileSync(path.join(temp, 'singles'), 'utf8'), 'hb');
   assert.equal(fs.readFileSync(path.join(temp, 'arg'), 'utf8'), 'a; $x');
   const classified = JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json')));
   assert.equal(classified.evidence[0].classification, 'regression');
@@ -77,12 +77,12 @@ test('tiers isolate and cache baseline and classify full failures; a failure tha
   assert.deepEqual(saved.identities.map((x) => [x.check, x.id, x.status, x.exitCode]), [['full', 'a; $x', 'passed', 0]]);
   assert.equal(typeof saved.identities[0].durationMs, 'number'); assert.equal(typeof saved.durationMs, 'number');
   assert.equal(gate('verify').status, 1);
-  assert.equal(fs.readFileSync(path.join(temp, 'singles'), 'utf8'), 'bhh');
+  assert.equal(fs.readFileSync(path.join(temp, 'singles'), 'utf8'), 'hbh');
   assert.equal(fs.readFileSync(path.join(temp, 'setup'), 'utf8'), 's');
   fs.unlinkSync(saved.identities[0].log);
   assert.equal(gate('verify').status, 1);
   assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'fff');
-  assert.equal(fs.readFileSync(path.join(temp, 'singles'), 'utf8'), 'bhhbh');
+  assert.equal(fs.readFileSync(path.join(temp, 'singles'), 'utf8'), 'hbhhb');
   assert.equal(fs.readFileSync(path.join(temp, 'setup'), 'utf8'), 'ss');
   tiers.baselineSetup = ['node', '-e', 'process.exit(1)'];
   write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
@@ -177,16 +177,16 @@ test('a failed full check runs only its failing tests at the baseline, once per 
   assert.deepEqual(c.baseline, { reason: null, identities: [] });
   assert.equal(c.evidence[0].reason, 'no identifiable failed tests');
   assert.equal(fs.existsSync(path.join(out, 'baseline')), false); assert.equal(fs.existsSync(log('setup')), false); assert.equal(fs.existsSync(log('singles')), false);
-  // One named test: its own run at the baseline, never the full command, then the head rerun.
+  // One named test: its own run at the head, then at the baseline, never the full command.
   c = gate('t1');
-  assert.deepEqual(seen('singles'), ['b t1', 'h t1']); assert.deepEqual(seen('setup'), ['s']);
+  assert.deepEqual(seen('singles'), ['h t1', 'b t1']); assert.deepEqual(seen('setup'), ['s']);
   assert.deepEqual(c.evidence.map((x) => [x.id, x.baseline, x.classification]), [['t1', 'passed', 'regression']]);
   // The same test in a later failing check of the run: no baseline command and no setup.
   gate('t1');
-  assert.deepEqual(seen('singles'), ['b t1', 'h t1', 'h t1']); assert.deepEqual(seen('setup'), ['s']);
+  assert.deepEqual(seen('singles'), ['h t1', 'b t1', 'h t1']); assert.deepEqual(seen('setup'), ['s']);
   // A test not yet run at the baseline, a file the change adds, makes a fresh baseline run; its refused run is unknown, never baseline.
   c = gate('new,t1');
-  assert.deepEqual(seen('singles').slice(3), ['b new', 'b t1', 'h new', 'h t1']); assert.deepEqual(seen('setup'), ['s', 's']);
+  assert.deepEqual(seen('singles').slice(3), ['h new', 'h t1', 'b new', 'b t1']); assert.deepEqual(seen('setup'), ['s', 's']);
   assert.deepEqual(c.evidence.map((x) => [x.id, x.baseline, x.classification]), [['new', null, 'unknown'], ['t1', 'passed', 'regression']]);
   assert.deepEqual(c.baseline.identities.map((x) => [x.id, x.status, x.exitCode]), [['new', null, 1], ['t1', 'passed', 0]]);
   assert.equal(seen('suites').length, 4);
@@ -403,6 +403,49 @@ test('a killed check and a planned test without a result keep the check failed, 
   assert.match(missing.reasons, /1 planned test has no result: t2/);
   const last = round({});
   assert.deepEqual([last.status, last.record.exitCode, last.record.suiteExitCode], [0, 0, 1], last.out);
+});
+
+// DH-2785: every test fails on the old code (no head file) and passes alone on the new one unless FAIL_ALONE lists it. The old
+// code also writes a failed entry for a file it does not have, and no entry for the test NO_RESULT names. SINGLES logs each single run.
+test('a test that passes alone on the new code goes on without a run on the old code, unless the old code lacks its file', (t) => {
+  const kept = 'test/kept.test.mjs', broken = 'test/broken.test.mjs', added = 'test/added.test.mjs';
+  const files = { ...suiteFiles, [kept]: '// kept\n', [broken]: '// broken\n', 'one.cjs': `const fs=require('fs'),id=process.argv[2],head=fs.existsSync('head'); fs.appendFileSync(process.env.SINGLES,(head?'new ':'old ')+id+'\\n'); const failing=!head||(process.env.FAIL_ALONE||'').split(',').includes(id); if(head||process.env.NO_RESULT!==id)fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id,status:failing?'failed':'passed'}])); process.exit(failing?1:0)` };
+  const s = scratch(t, 'hb-alone-first-', { full: { full: 'node suite.cjs A' } }, files);
+  const singles = path.join(path.dirname(s.repo), 'singles');
+  const round = (env) => {
+    fs.rmSync(singles, { force: true });
+    const { status, stdout, stderr } = s.gate('verify', { ...env, SINGLES: singles }), { evidence } = s.read('classification/results.json');
+    return { status, out: stdout + stderr, record: s.read('checks.json')[0], evidence, labels: evidence.map((x) => [x.id, x.classification]), runs: fs.readFileSync(singles, 'utf8').trim().split('\n') };
+  };
+  // A file the old code has: one run, on the new code, and the check goes on for the reason it prints.
+  let r = round({ A: kept });
+  assert.deepEqual([r.status, r.labels], [0, [[kept, 'suite-only']]], r.out);
+  assert.deepEqual(r.record.loadSensitive.map((x) => x.id), [kept]);
+  assert.deepEqual(r.runs, [`new ${kept}`]);
+  assert.equal(fs.existsSync(path.join(s.out, 'baseline/results.json')), false);
+  for (const text of [r.evidence[0].guidance, r.out.match(/^recovered full: .*$/m)?.[0]]) {
+    assert.match(text, /passes (?:when run )?alone/i);
+    assert.doesNotMatch(text, /passed (?:at|before)/i);
+  }
+  // One of two also fails alone: only that one is run on the old code, and it still stops the build.
+  r = round({ A: `${kept},${broken}`, FAIL_ALONE: broken });
+  assert.deepEqual([r.status, r.labels], [1, [[broken, 'baseline'], [kept, 'suite-only']]], r.out);
+  assert.deepEqual(r.runs, [`new ${broken}`, `new ${kept}`, `old ${broken}`]);
+  // A plain name goes on when the old code gives a result, passed or failed, and stays unknown when it gives none.
+  r = round({ A: 'a plain name' });
+  assert.deepEqual([r.status, r.labels, r.runs], [0, [['a plain name', 'suite-only']], ['new a plain name', 'old a plain name']], r.out);
+  r = round({ A: 'no result', NO_RESULT: 'no result' });
+  assert.deepEqual([r.status, r.labels], [1, [['no result', 'unknown']]], r.out);
+  // A file the claim baseline does not have still stops the build, although its run there reports it as failed.
+  s.commit({ [added]: '// added\n' }, 'add a test');
+  r = round({ A: added });
+  assert.deepEqual([r.status, r.labels, r.runs], [1, [[added, 'unknown']], [`new ${added}`, `old ${added}`]], r.out);
+  assert.match(r.evidence[0].reason, /claim baseline has no such test file/);
+  // Without a claim baseline nothing says who added a file, so the reason names what is missing.
+  fs.writeFileSync(path.join(s.out, 'provenance.json'), '{}');
+  r = round({ A: kept });
+  assert.deepEqual([r.status, r.labels, r.runs], [1, [[kept, 'unknown']], [`new ${kept}`]], r.out);
+  assert.match(r.evidence[0].reason, /no usable claim baseline/);
 });
 
 test('an isolated run that exits 0 without a passed entry of its own is unknown and keeps the check failing', (t) => {
@@ -657,24 +700,24 @@ test('a recorded fingerprint is not reused for a touched test, an expired entry 
   s.seed([s.entry(report(), { firstSeen: old, lastSeen: old })]);
   let result = s.go(report(), alone);
   assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.equal(s.reruns(), 'bh');
+  assert.equal(s.reruns(), 'hb');
   assert.equal(s.read('classification/results.json').evidence[0].classification, 'flaky');
   // A baseline entry of another claim baseline is not reused; one of this claim baseline is. The baseline run is kept from the first rerun.
   s.seed([s.entry(report(), { classification: 'baseline', baseline: 'f'.repeat(40) })]);
   result = s.go(report(), alone);
   assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.equal(s.reruns(), 'bhh');
+  assert.equal(s.reruns(), 'hbh');
   s.seed([s.entry(report(), { classification: 'baseline', baseline: claim })]);
   result = s.go(report(), alone);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(s.reruns(), 'bhh');
+  assert.equal(s.reruns(), 'hbh');
   assert.equal(s.read('classification/results.json').evidence[0].stored, 'baseline');
   // A change that touches the test is never masked.
   s.seed([s.entry(report())]);
   s.commit({ [ID]: "console.log('changed');\n" }, 'touch the test');
   result = s.go(report(), alone);
   assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.equal(s.reruns(), 'bhhh');
+  assert.equal(s.reruns(), 'hbhh');
   assert.equal(s.read('classification/results.json').evidence[0].classification, 'regression');
 });
 

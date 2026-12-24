@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { parseArgs } from 'node:util';
 import { appendRunsLine, prepareRun, removeMessageFile } from '../src/archon.mjs';
+import { recoverRunJournal } from '../src/run-journal-recovery.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { advance, git, task, writeJsonFile } from './backlog-helpers.mjs';
 import { deliverProject, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
@@ -41,14 +43,25 @@ function fixture(t) {
     } else assert.equal(r.status, 0, output);
     return r.stdout;
   };
-  const recover = () => JSON.parse(cli(apply(JSON.parse(cli(preview)).token)));
-  return { p, root, file, prefix, cli, recover, launches, detail };
+  // The same review called in this process, with the arguments and the printed JSON of cli: the variants differ only in the rule.
+  const review = (args, refusal) => {
+    const { values } = parseArgs({ args: args.slice(2), options: { as: { type: 'string' }, 'expect-journal': { type: 'string' },
+      'confirm-reconciled': { type: 'boolean' }, 'confirm-inactive-everywhere': { type: 'boolean' } } });
+    let output, error;
+    try { output = JSON.stringify(recoverRunJournal(p, values)); } catch (err) { error = err; }
+    assert.doesNotMatch(output ?? String(error), /PRIVATE|\x00|\\u0000/);
+    if (refusal) assert.match(String(error), refusal, output);
+    else assert.ifError(error);
+    return output;
+  };
+  const recover = (run = review) => JSON.parse(run(apply(JSON.parse(run(preview)).token)));
+  return { p, root, file, prefix, cli, review, recover, launches, detail };
 }
 
 test('fresh claim reaches one build and keeps both records around the gap', async t => {
   const { p, file, prefix, cli, recover, launches } = fixture(t);
   assert.match(task(p, ['next-step', id], { as: actor }), /hb recover run-journal/);
-  recover();
+  recover(cli);
   assert.deepEqual(fs.readFileSync(file), prefix);
   appendRunsLine(p, { note: 'later' });
   try { cli(build); } finally { if (fs.existsSync(launches)) await supervisorEnded(p); }
@@ -132,10 +145,10 @@ test('prior launch without ID still blocks advice and direct build', t => {
 });
 
 test('local record writer, unbound intent and unknown stop cannot be confirmed away', t => {
-  const { p, file, prefix, cli } = fixture(t);
-  const { token } = JSON.parse(cli(preview));
+  const { p, file, prefix, review } = fixture(t);
+  const { token } = JSON.parse(review(preview));
   git(p, 'update-ref', 'refs/hb/record/' + uuid, 'HEAD');
-  cli(apply(token), /active run recorder/);
+  review(apply(token), /active run recorder/);
   git(p, 'update-ref', '-d', 'refs/hb/record/' + uuid);
   for (const row of [
     { workflow, deliveryLaunch: { task: id, branch: 'pending' } },
@@ -145,75 +158,75 @@ test('local record writer, unbound intent and unknown stop cannot be confirmed a
     fs.writeFileSync(file, prefix);
     appendRunsLine(p, row);
     const before = fs.readFileSync(file);
-    cli(preview, /Unresolved/);
+    review(preview, /Unresolved/);
     assert.deepEqual(fs.readFileSync(file), before);
   }
 });
 
 test('Archon operator stops require resolution of the same occurrence', t => {
-  const { p, root, cli } = fixture(t);
-  const { token } = JSON.parse(cli(preview));
+  const { p, root, review } = fixture(t);
+  const { token } = JSON.parse(review(preview));
   const run = { id: uuid, workflow_name: 'hornbook-groom', status: 'failed',
     completed_at: '2026-01-02T00:00:00Z', metadata: { stop_reason: { reason: 'outcome_unknown' } } };
   writeJsonFile(root, 'listing', { total: 1, runs: [run] });
-  cli(apply(token), /operator stop/i);
+  review(apply(token), /operator stop/i);
   const occurrence = JSON.stringify([run.completed_at, null]);
   appendRunsLine(p, { run: uuid, workflow: run.workflow_name, operatorStop: { reason: 'outcome_unknown', occurrence } });
   appendRunsLine(p, { run: uuid, occurrence, operatorStopResolution: 'abandoned' });
-  cli(preview, /operator stop/i);
+  review(preview, /operator stop/i);
   writeJsonFile(root, 'listing', { total: 1, runs: [{ ...run, status: 'completed', metadata: {} }] });
-  cli(preview, /operator stop/i);
+  review(preview, /operator stop/i);
   const cancelled = { ...run, status: 'cancelled', metadata: {} };
   writeJsonFile(root, 'listing', { total: 1, runs: [cancelled] });
-  const reviewed = JSON.parse(cli(preview)).token;
+  const reviewed = JSON.parse(review(preview)).token;
   writeJsonFile(root, 'listing', { total: 1, runs: [run] });
-  cli(apply(reviewed), /operator stop/i);
+  review(apply(reviewed), /operator stop/i);
   writeJsonFile(root, 'listing', { total: 1, runs: [cancelled] });
-  cli(apply(reviewed));
+  review(apply(reviewed));
   run.completed_at = '2026-01-03T00:00:00Z';
   writeJsonFile(root, 'listing', { total: 1, runs: [run] });
-  cli(preview, /operator stop/i);
+  review(preview, /operator stop/i);
 });
 
 test('invalid UTF-8 cannot resolve an intact stop', t => {
-  const { p, file, cli } = fixture(t);
+  const { p, file, review } = fixture(t);
   appendRunsLine(p, { run: uuid, operatorStop: { reason: 'outcome_unknown', occurrence: 'one' } });
   fs.appendFileSync(file, Buffer.concat([Buffer.from(`{"run":"${uuid}","occurrence":"one","operatorStopResolution":"resumed","note":"`),
     Buffer.from([255]), Buffer.from('"}\n')]));
-  cli(preview, /operator stop/i);
+  review(preview, /operator stop/i);
 });
 
 test('quota handoff waits for a matching successor or proof of no start', t => {
-  const { p, cli } = fixture(t);
+  const { p, review } = fixture(t);
   const handoff = { intent: 'attempt', occurrence: 'failed:1', state: 'intent' };
   appendRunsLine(p, { run: uuid, quotaHandoff: handoff });
-  cli(preview, /handoff/i);
+  review(preview, /handoff/i);
   appendRunsLine(p, { run: uuid, quotaHandoff: { ...handoff, state: 'held', noStart: true } });
-  cli(preview);
+  review(preview);
   handoff.intent = 'retry';
   appendRunsLine(p, { run: uuid, quotaHandoff: handoff });
   appendRunsLine(p, { run: 'next', quotaSource: { run: uuid, intent: 'retry', occurrence: handoff.occurrence } });
-  cli(preview, /handoff/i);
+  review(preview, /handoff/i);
   appendRunsLine(p, { run: 'next', verdict: 'passed', at: '2026-01-02' });
-  cli(preview);
+  review(preview);
 });
 
 test('delivery reservations and unbound integration journals exclude recovery', t => {
-  const { p, cli } = fixture(t);
-  const { token } = JSON.parse(cli(preview));
+  const { p, review } = fixture(t);
+  const { token } = JSON.parse(review(preview));
   for (const name of ['delivery-DH-1.lock', 'delivery-landing.lock']) {
     const lock = path.join(p, '.git/hb', name);
     fs.writeFileSync(lock, 'held');
-    cli(apply(token), /reservation/i);
+    review(apply(token), /reservation/i);
     fs.unlinkSync(lock);
   }
   fs.mkdirSync(path.join(p, '.harness/integration'), { recursive: true });
   writeJsonFile(p, '.harness/integration/pending.json', { v: 1, phase: 'launching', launch: 'pending', run: null });
-  cli(apply(token), /integration/i);
+  review(apply(token), /integration/i);
 });
 
 test('foreground integration log agrees with the completed journal and inventory', t => {
-  const { p, root, cli, recover } = fixture(t);
+  const { p, root, review, recover } = fixture(t);
   const workflow = 'hornbook-integrate', message = 'DH-1 integration';
   fs.mkdirSync(path.join(p, '.harness/integration'), { recursive: true });
   writeJsonFile(p, '.harness/integration/' + uuid + '.json', { v: 1, phase: 'done', launch: 'bound', run: uuid, workflow, message });
@@ -223,7 +236,7 @@ test('foreground integration log agrees with the completed journal and inventory
   fs.writeFileSync(log, 'logs/' + uuid + '.jsonl\n');
   recover();
   fs.writeFileSync(log, 'logs/' + uuid.replace('a', 'b') + '.jsonl\n');
-  cli(preview, /launch log/i);
+  review(preview, /launch log/i);
 });
 
 // DH-2138: a detached hornbook-groom launch as src/detach.mjs writes it, its ended launch log, and a complete retirement.
@@ -236,11 +249,11 @@ function retiredGroom(p, { launch = {}, retire = {} } = {}) {
     retire: { run: uuid, workflow: groom, retired: true, reason: 'superseded by a new groom', by: coordinator, retiredAt: '2026-01-02T00:00:00.000Z', ...retire },
   };
 }
-function refuses(p, file, prefix, cli, lines, cause) {
+function refuses(p, file, prefix, review, lines, cause) {
   fs.writeFileSync(file, prefix);
   for (const line of lines) appendRunsLine(p, line);
   const before = fs.readFileSync(file);
-  cli(preview, cause);
+  review(preview, cause);
   assert.deepEqual(fs.readFileSync(file), before);
 }
 
@@ -256,7 +269,7 @@ test('a verified retired refinement no longer blocks review and confirmation', t
 });
 
 test('incomplete, stale or conflicting retirement evidence still blocks', t => {
-  const { p, file, prefix, cli } = fixture(t);
+  const { p, file, prefix, review } = fixture(t);
   const { launch, retire } = retiredGroom(p);
   for (const lines of [
     [launch, { ...retire, retired: 'true' }],
@@ -269,28 +282,28 @@ test('incomplete, stale or conflicting retirement evidence still blocks', t => {
     [{ ...launch, task: undefined }, retire],
     [launch, { ...launch, task: 'DH-2' }, retire],
     [launch, { ...retire, run: uuid.replace('a', 'b') }],
-  ]) refuses(p, file, prefix, cli, lines, /Unresolved journal launch/);
+  ]) refuses(p, file, prefix, review, lines, /Unresolved journal launch/);
 });
 
 test('every other reason to wait still blocks after a verified retirement', t => {
-  const { p, root, file, prefix, cli } = fixture(t);
+  const { p, root, file, prefix, review } = fixture(t);
   const { launch, retire } = retiredGroom(p);
   for (const [line, cause] of [
     [{ ...launch, at: '2026-01-03T00:00:00.000Z' }, /Unresolved journal launch/],
     [{ run: uuid, workflow: groom, verdict: 'paused', at: '2026-01-03T00:00:00.000Z' }, /Unresolved journal launch/],
     [{ run: uuid, workflow: groom, operatorStop: { reason: 'outcome_unknown', occurrence: 'one' } }, /Unresolved operator stop/],
     [{ run: uuid, recovery: 'resume', state: 'starting', at: '2026-01-03T00:00:00.000Z' }, /Unresolved journal launch/],
-  ]) refuses(p, file, prefix, cli, [launch, retire, line], cause);
-  refuses(p, file, prefix, cli, [launch, { run: uuid, workflow: groom, verdict: 'paused', at: '2026-01-01T12:00:00.000Z' }, retire],
+  ]) refuses(p, file, prefix, review, [launch, retire, line], cause);
+  refuses(p, file, prefix, review, [launch, { run: uuid, workflow: groom, verdict: 'paused', at: '2026-01-01T12:00:00.000Z' }, retire],
     /Unresolved (journal launch|run or stop)/);
   writeJsonFile(root, 'listing', { total: 1, runs: [{ id: uuid, workflow_name: groom, status: 'running' }] });
-  refuses(p, file, prefix, cli, [launch, retire], /Unresolved journal launch|Active or uncertain Archon run/);
+  refuses(p, file, prefix, review, [launch, retire], /Unresolved journal launch|Active or uncertain Archon run/);
 });
 
 test('a retired task build run is not cleared', t => {
-  const { p, file, prefix, cli } = fixture(t);
+  const { p, file, prefix, review } = fixture(t);
   const { launch, retire } = retiredGroom(p, { launch: { workflow }, retire: { workflow } });
-  refuses(p, file, prefix, cli, [launch, retire], /Unresolved journal launch/);
+  refuses(p, file, prefix, review, [launch, retire], /Unresolved journal launch/);
 });
 
 // DH-2163: old finished runs retired with the final status Archon reports (archonStatus) settle for the review, whatever
@@ -338,34 +351,34 @@ test('old finished runs retired with a matching Archon status no longer block re
 });
 
 test('a retired run Archon lists otherwise, or not at all, or that started again, still blocks', t => {
-  const { p, root, file, prefix, cli } = fixture(t);
+  const { p, root, file, prefix, review } = fixture(t);
   const launch = supervisorLaunch(p, ids.build, workflow, 3, { task: id });
   const retire = { run: ids.build, workflow, ...historical, archonStatus: 'failed' };
   const named = new RegExp(`retired run ${ids.build}`);
   listed(root, [{ id: ids.build, workflow_name: workflow, status: 'cancelled', user_message: 'Backlog task DH-1 (version old)' }]);
-  refuses(p, file, prefix, cli, [launch, retire], named);
+  refuses(p, file, prefix, review, [launch, retire], named);
   listed(root, []);
-  refuses(p, file, prefix, cli, [launch, retire], named);
+  refuses(p, file, prefix, review, [launch, retire], named);
   listed(root, [{ id: ids.build, workflow_name: workflow, status: 'failed', user_message: 'Backlog task DH-1 (version old)' }]);
-  refuses(p, file, prefix, cli, [launch, retire, { ...launch, at: '2026-11-22T00:00:00.000Z' }], /Unresolved journal launch/);
+  refuses(p, file, prefix, review, [launch, retire, { ...launch, at: '2026-11-22T00:00:00.000Z' }], /Unresolved journal launch/);
   // A refinement retired with a status is held to Archon's listing too.
   const { launch: groomLaunch, retire: groomRetire } = retiredGroom(p);
   listed(root, []);
-  refuses(p, file, prefix, cli, [groomLaunch, { ...groomRetire, archonStatus: 'completed' }], new RegExp(`retired run ${uuid}`));
+  refuses(p, file, prefix, review, [groomLaunch, { ...groomRetire, archonStatus: 'completed' }], new RegExp(`retired run ${uuid}`));
 });
 
 // DH-2167: hb clean's abandon of a retired failed run restates the retirement as cancelled, with the status it came from.
 // The review accepts that line while Archon lists the run cancelled; any other listing still refuses, naming the run.
 test('a retired run hb clean moved to cancelled settles for the review; another status still blocks', t => {
-  const { p, root, file, prefix, cli, recover } = fixture(t);
+  const { p, root, file, prefix, review, recover } = fixture(t);
   const launch = supervisorLaunch(p, ids.build, workflow, 3, { task: id });
   const retire = { run: ids.build, workflow, ...historical, archonStatus: 'failed' };
   const moved = { ...retire, archonStatus: 'cancelled', archonStatusFrom: 'failed', abandonedBy: 'hb clean', abandonedAt: '2026-11-22T00:00:00.000Z' };
   const archon = (status) => listed(root, [{ id: ids.build, workflow_name: workflow, status, user_message: 'Backlog task DH-1 (version old)' }]);
   archon('completed');
-  refuses(p, file, prefix, cli, [launch, retire, moved], new RegExp(`retired run ${ids.build}`));
+  refuses(p, file, prefix, review, [launch, retire, moved], new RegExp(`retired run ${ids.build}`));
   archon('cancelled');
-  refuses(p, file, prefix, cli, [launch, retire], new RegExp(`retired run ${ids.build}`));
+  refuses(p, file, prefix, review, [launch, retire], new RegExp(`retired run ${ids.build}`));
   fs.writeFileSync(file, prefix);
   for (const line of [launch, retire, moved]) appendRunsLine(p, line);
   const before = fs.readFileSync(file);
@@ -397,16 +410,16 @@ const settles = (p, file, prefix, recover, lines) => {
 const conflicting = /Conflicting local task result or stop/;
 
 test('unfinished task results of a task not finished, or not in the ledger, still block', t => {
-  const { p, root, file, prefix, cli } = fixture(t);
-  refuses(p, file, prefix, cli, unfinishedResults(p, root), conflicting);
-  refuses(p, file, prefix, cli, unfinishedResults(p, root, { task: 'DH-99' }), conflicting);
+  const { p, root, file, prefix, review } = fixture(t);
+  refuses(p, file, prefix, review, unfinishedResults(p, root), conflicting);
+  refuses(p, file, prefix, review, unfinishedResults(p, root, { task: 'DH-99' }), conflicting);
 });
 
 test('unfinished task results of a DONE task settle; another reason or a differing verdict still blocks', t => {
-  const { p, root, file, prefix, cli, recover } = fixture(t);
+  const { p, root, file, prefix, review, recover } = fixture(t);
   advance(p, id, 'DONE');
-  refuses(p, file, prefix, cli, unfinishedResults(p, root, { reasons: ['receipts not recorded', 'something else'] }), conflicting);
-  refuses(p, file, prefix, cli, unfinishedResults(p, root, { recorded: { verdict: 'failed' } }), conflicting);
+  refuses(p, file, prefix, review, unfinishedResults(p, root, { reasons: ['receipts not recorded', 'something else'] }), conflicting);
+  refuses(p, file, prefix, review, unfinishedResults(p, root, { recorded: { verdict: 'failed' } }), conflicting);
   settles(p, file, prefix, recover, unfinishedResults(p, root));
 });
 
@@ -435,9 +448,9 @@ test("another project's finished build naming a task this ledger does not hold n
 });
 
 test('an unattributed finished build naming a task this ledger holds, or no task, still blocks', t => {
-  const { p, root, file, prefix, cli } = fixture(t);
-  refuses(p, file, prefix, cli, sharedHome(p, root, 'Backlog task DH-1 (version other)'), unmatched);
-  refuses(p, file, prefix, cli, sharedHome(p, root, 'Run the nightly build'), unmatched);
+  const { p, root, file, prefix, review } = fixture(t);
+  refuses(p, file, prefix, review, sharedHome(p, root, 'Backlog task DH-1 (version other)'), unmatched);
+  refuses(p, file, prefix, review, sharedHome(p, root, 'Run the nightly build'), unmatched);
 });
 
 // DH-2178: host launch logs older releases left. A finished run's log passes without the exit line older releases did not
@@ -477,7 +490,7 @@ test('a journal log under the former .harness folder is the same log in the rena
 });
 
 test('a host launch log that started no run is left out; one that cannot be shown finished still blocks', t => {
-  const { p, file, prefix, cli, recover } = fixture(t);
+  const { p, file, prefix, review, recover } = fixture(t);
   const old = (log) => { const then = new Date(Date.now() - 2 * 3600e3); fs.utimesSync(log, then, then); };
   hostLog(p, 4, dead);
   old(hostLog(p, 5, ''));
@@ -490,7 +503,7 @@ test('a host launch log that started no run is left out; one that cannot be show
     ['', []],
   ]) {
     const log = hostLog(p, 3, text);
-    refuses(p, file, prefix, cli, lines, unresolved);
+    refuses(p, file, prefix, review, lines, unresolved);
     fs.rmSync(log);
   }
 });

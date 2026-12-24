@@ -124,11 +124,12 @@ test('DH-2879 releases: one that ends finished work is no return, and one an old
 });
 
 test('DH-2879 landing: the landing is a marked entry; a later arrival on another branch reads as that and leaves the stage', () => {
-  const { shown, entries } = lines([row('review', 'claude:reviewer', 'approve'), row('verify', 'claude:coord', 'passed'), row('owner-decision', 'human:robert', 'accept'), row('landing', 'claude:coord')]);
+  const { shown, entries } = lines([row('review', 'claude:reviewer', 'approve'), row('verify', 'claude:coord'), row('owner-decision', 'human:robert', 'accept'), row('landing', 'claude:coord')]);
   assert.match(entries[1].html, /^<li class="tl-entry mark"><strong>Landed<\/strong>/);
   assert.match(entries[3].text, /^Later arrival on another branch /);
   assert.deepEqual([...shown.matchAll(/data-stage="([A-Z]+)"/g)].map((m) => m[1]), ['REVIEW', 'VERIFY', 'DONE'], 'the later arrival opens no stage');
   assert.match(one(row('direct', 'claude:coord')).html, /<strong>Landed<\/strong>/, 'work landed directly');
+  assert.match(one(row('verify', 'claude:coord', 'passed')).html, /<strong>Landed<\/strong>/, 'an outcome that says the same');
   const failed = one(row('verify', 'claude:coord', 'failed')).text;
   assert.match(failed, /^Landing check: failed /);
   assert.doesNotMatch(failed, /Landed/);

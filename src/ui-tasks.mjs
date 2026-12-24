@@ -118,7 +118,9 @@ ${LONG_TEXT_STYLE}
 .tasks-view.on-board>.task-pane{position:absolute;z-index:1;top:0;top:anchor(--board-box top);right:0;width:min(360px,100%);max-height:max(360px,calc(100vh - 220px));overflow:auto;overscroll-behavior:contain;padding:var(--space-3);box-shadow:var(--elev-3),var(--glass-hi);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}
 .tasks-view.on-board>.task-pane .detail{gap:var(--space-2)}
 .tasks-view.on-board>.task-pane .detail section{padding-top:var(--space-3)}
-.tasks-view.on-board>.task-pane .pane-head{margin-bottom:var(--space-3)}}
+.tasks-view.on-board>.task-pane .pane-head{margin-bottom:var(--space-3)}
+.tasks-view.on-board>.task-pane table.task-runs :is(th,td){padding-inline:6px;white-space:normal}
+.tasks-view.on-board>.task-pane table.task-runs :is(th,td):first-child{display:none}}
 @media (max-width:1100px){.tasks-view,.tasks-view.on-board{grid-template-columns:1fr}.task-list,.tasks-view.on-board>.task-pane{position:static;max-height:none}.tasks-view.on-board>.task-pane{overflow:visible}.tasks-view>.task-pane{order:-1}.tasks-view>.task-pane.auto-pane{order:0}}
 `;
 

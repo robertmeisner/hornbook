@@ -56,7 +56,8 @@ function markOf(r) {
     case 'scope-change': return { text: 'Returned: scope change', why: true };
     // A release that ended finished work is no return, and an older release does not say which it was.
     case 'release': return r.finished === false ? { text: 'Returned: claim released', why: true } : null;
-    case 'verify': return { text: outcome === 'passed' ? 'Landed' : `Landing check: ${outcome || 'no result recorded'}` };
+    // The receipt is written once the change is on the integration branch and holds no outcome of its own.
+    case 'verify': return { text: !outcome || outcome === 'passed' ? 'Landed' : `Landing check: ${outcome}` };
     case 'direct': return { text: 'Landed' };
     default: return null;
   }

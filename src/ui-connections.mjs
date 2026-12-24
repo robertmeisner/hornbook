@@ -144,8 +144,10 @@ function edge(e, at, slot, cls = '') {
   const bend = same ? 60 : (x2 - x1) / 2;
   const d = `M${x1} ${y1} C${x1 + (right ? Math.abs(bend) : -Math.abs(bend))} ${y1} ${x2 + (same ? 60 : -bend)} ${y2} ${x2} ${y2}`;
   const title = e.kind === 'parent' ? `${e.to} is the parent of ${e.from}` : e.kind === 'dependency' ? `${e.from} depends on ${e.to}; ${e.to} blocks ${e.from}` : `${e.from} references ${e.to}`;
-  const label = (x, y, out, text) => `<text class="edge-end" x="${x + (out ? 4 : -4)}" y="${y - 5}" text-anchor="${out ? 'start' : 'end'}">${text}</text>`;
-  const ends = e.kind === 'dependency' ? label(x1, y1, right, 'depends on') + label(x2, y2, same || !right, 'blocks') : '';
+  const label = (x, y, out, text) => `<text class="edge-end" x="${x + (out ? 4 : -4)}" y="${y}" text-anchor="${out ? 'start' : 'end'}">${text}</text>`;
+  // DH-2879: between two neighbouring columns the two words meet; at about one height the first then goes under the line.
+  const meet = !same && Math.abs(x2 - x1) <= GAP_X && Math.abs(y2 - y1) < 18;
+  const ends = e.kind === 'dependency' ? label(x1, meet ? Math.max(y1, y2) + 14 : y1 - 5, right, 'depends on') + label(x2, y2 - 5, same || !right, 'blocks') : '';
   return `<g class="edge edge-${e.kind}${cls}" data-from="${esc(e.from)}" data-to="${esc(e.to)}"><title>${esc(title)}</title><path d="${d}" marker-end="url(#arrow-${e.kind})"/>${ends}</g>`;
 }
 

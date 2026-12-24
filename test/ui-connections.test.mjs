@@ -729,6 +729,13 @@ test('the link ends on one side of a card take distinct heights at least 11 unit
   assert.equal(new Set(ends.map((e) => e.labels[0])).size, 6, 'so no two blocks labels share a height');
 });
 
+// DH-2879: "depends on" and "blocks" were drawn over each other on the short straight line between two neighbouring columns.
+test('DH-2879: between neighbouring columns the two words of a link stand on two heights', () => {
+  const { body } = render([{ id: 'DH-1', title: 'First', stage: 'REFINING' }, { id: 'DH-2', title: 'Second', stage: 'READY', dependencies: ['DH-1'] }]);
+  const [from, to] = [...body.matchAll(/<text class="edge-end"[^>]*y="([-\d.]+)"/g)].map((m) => Number(m[1]));
+  assert.ok(Math.abs(from - to) >= 13, `heights ${from} and ${to} leave a line of small text between them`);
+});
+
 // DH-2369: the chosen card's own id is the link that opens the task; a click anywhere else on a card chooses it.
 test('a plain click on a card\'s title, box or id chooses it; then a plain click on its id follows its address; a modified or middle click is left alone', () => {
   const { svg, node, said } = live();

@@ -453,6 +453,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // DH-688: a run whose verdict was just recorded gives back its worktree, branch and baseline checkouts, unless something
   // unpushed or uncommitted is in them; one stderr line per item, and the exit code stays the check's.
   function retire(r) {
+    if (r?.leftToSupervisor) return;
     if (!['passed', 'blocked'].includes(r?.verdict) || typeof r.run !== 'string') return;
     // The check leaves these to hb clean: a blocked task run (for hb run --resume or --adopt), a blocked groom, a groom
     // Archon failed only for refused proposals a later round repaired (passed, but still failed in Archon), and a run

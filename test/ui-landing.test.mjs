@@ -172,3 +172,28 @@ test('a dropped landing that no task joined is left out of the list', async (t) 
   }
   await assert.rejects(page(project, 'lane-e'), /^Error: No such landing\.$/, 'and its page is not found');
 });
+
+test('a landing whose checks failed names the test and the task it points to', async (t) => {
+  const failed = (failedTest) => ({ head: sha('2'), at: ago(1), checks: { unit: 'npm test' }, records: [{ id: 'unit', exitCode: 1 }], ...(failedTest && { failedTest }) });
+  const open = (failedTest) => checking({ checking: undefined, result: failed(failedTest) });
+  const steps = async (lane, closed = []) => /<h2>Steps<\/h2>[\s\S]*?<\/section>/.exec(await page(fixture(t, { lane, closed }), 'lane-1'))[0];
+  const file = 'test/ui-inspect.test.mjs';
+  const named = await steps(open({ file, task: 'DH-2', uncertain: false }));
+  assert.ok(named.includes(`<code>${file}</code>`), named);
+  assert.ok(named.includes('href="/p/shop/task/DH-2"'), 'the task is a link');
+  assert.match(text(named), /Failed test test\/ui-inspect\.test\.mjs Points to DH-2/);
+  assert.doesNotMatch(text(named), /uncertain|no single change/i);
+  assert.match(text(await steps(open({ file, task: 'DH-2', uncertain: true }))), /test\/ui-inspect\.test\.mjs May point to DH-2 , but the link is uncertain/);
+  assert.match(text(await steps(open({ file, task: null, uncertain: false }))), /test\/ui-inspect\.test\.mjs No single change can be named/);
+  assert.match(text(await steps(open({ file: null, task: null, uncertain: false }))), /Failed test Not named by the checks No single change can be named/);
+  // It stays on the page of a lane closed that way.
+  const dropped = closedLane('lane-1', 'dropped', 1, ['DH-1', 'DH-2'], { result: failed({ file, task: 'DH-2', uncertain: false }) });
+  assert.match(text(await steps(null, [dropped])), /Failed test test\/ui-inspect\.test\.mjs Points to DH-2 .*Closed/);
+  // A landing that passed, one that checks again, one closed while it did and one from before keep their page.
+  const live = checking().checking;
+  for (const [lane, closed] of [[null, [closedLane('lane-1', 'landed', 1, ['DH-1'])]], [open(null)],
+    [checking({ result: failed({ file, task: 'DH-2', uncertain: false }), checking: { ...live, at: ago(0.5) } })],
+    [null, [{ ...dropped, checking: { ...live, at: ago(0.5) } }]]]) {
+    assert.doesNotMatch(text(await steps(lane, closed)), /Failed test|no single change|points? to/i);
+  }
+});

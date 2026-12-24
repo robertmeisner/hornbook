@@ -8,7 +8,7 @@ import { dateText, dash, escapeHtml as esc, howLink, panel, signIcon, taskLink }
 import { phaseTimes } from './lane-progress.mjs';
 import { duration } from './ui-numbers.mjs';
 import { runCells, workflowLink } from './ui-run-row.mjs';
-import { closedLanes, laneState } from './lane.mjs';
+import { closedLanes, failedTestOf, laneState } from './lane.mjs';
 import { pumpReleaseOn } from './pump.mjs';
 import { readActive } from './project.mjs';
 import { statePath } from './names.mjs';
@@ -76,7 +76,8 @@ function passAction(pump) {
   return [`${reason} The coordinator checks approval before landing.`];
 }
 
-export function landingFacts(state, now, pump) {
+// `failed` is the failed test's row, which leads the facts of a lane whose checks failed.
+export function landingFacts(state, now, pump, failed = '') {
   const { stage, since } = shownStage(state), { next, conflicts } = state;
   const split = next.startsWith('hb lane split');
   // Keep the primary command without the CLI's process details or alternative recovery paths.
@@ -103,7 +104,7 @@ export function landingFacts(state, now, pump) {
   const timeline = times.map(([name, ms], i) =>
     `<dt>${name}</dt><dd>${p.since && i === times.length - 1 ? clock(p.since) : duration(ms)}</dd>`).join('');
   const age = stage === 'checking' ? (timeline ? '' : 'Attempt age') : stage === 'check interrupted' ? 'Since attempt started' : 'In this step';
-  return `<dl class="ld-facts">${timeline}${age ? `<dt>${age}</dt><dd>${clock(since)}</dd>` : ''}<dt>What to do</dt><dd>${action}${command ? `<br><code>${esc(command)}</code>` : ''}</dd></dl>`;
+  return `<dl class="ld-facts">${failed}${timeline}${age ? `<dt>${age}</dt><dd>${clock(since)}</dd>` : ''}<dt>What to do</dt><dd>${action}${command ? `<br><code>${esc(command)}</code>` : ''}</dd></dl>`;
 }
 
 // The open lane's state with its start time `at`, or { lane: null, problem } when it cannot be read.
@@ -113,6 +114,7 @@ export function openLane(project, now) {
     if (!state.lane) return state;
     const lane = readJson(statePath(project.dir, 'integration/lane/current.json'), null), own = lane?.id === state.lane ? lane : null;
     state.at = own?.at ?? null;
+    state.failedTest = failedTestOf(own);
     // For partial landings laneState dates the receipts, not the failed rerun.
     if (state.stage === 'landed in part' && state.checks === 'failed') state.since = own?.result?.at ?? null;
     return state;
@@ -214,16 +216,24 @@ export function findLanding(project, id, now) {
   return open?.landing === id ? open : closedLandings(project).find((r) => r.landing === id) ?? null;
 }
 
+// DH-2690: the test file that failed a landing's checks and the task it points to; nothing where the lane keeps neither.
+function failedRow(project, failed) {
+  if (!failed) return '';
+  const { file, task, uncertain } = failed;
+  const link = !task ? 'No single change can be named' : uncertain ? `May point to ${taskLink(project.key, task)}, but the link is uncertain` : `Points to ${taskLink(project.key, task)}`;
+  return `<dt>Failed test</dt><dd>${file ? `<code>${esc(file)}</code>` : 'Not named by the checks'}<br>${link}</dd>`;
+}
+
 // What /p/<project>/workflows/landing/<id> shows.
 export function landingView(project, record, { read, now, pump }) {
-  const { lane, open } = record;
+  const { lane, open } = record, failed = failedRow(project, open ? lane.failedTest : failedTestOf(lane));
   const steps = stepsOf(record).map((s) => `<li class="ld-step${s.current ? ' ld-current' : ''}"${s.current ? ' aria-current="step"' : ''}>${signIcon(s.sign, s.text)}<span class="ld-name">${esc(s.name)}</span><span class="ld-state">${esc(s.text)}</span></li>`);
   // The outcome and the release stand on their steps; the facts add only when the lane closed.
-  const closedFacts = () => `<dl class="ld-facts"><dt>Closed</dt><dd>${when(lane.closed)}</dd></dl>`;
+  const closedFacts = () => `<dl class="ld-facts">${failed}<dt>Closed</dt><dd>${when(lane.closed)}</dd></dl>`;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / Landing ${esc(record.landing)}</p>
 <h1>Landing</h1>${howLink(project.key, 'workflows', 'the-landing-page')}
 <p class="ld-sub">Lands on ${lane.integration ? `<code>${esc(lane.integration)}</code>` : 'an integration branch not recorded'}</p>
-${panel('Steps', `<ol class="ld-steps" aria-label="Steps of the landing">${steps.join('')}</ol>${open ? landingFacts(lane, now, pump) : closedFacts()}`, 'ld-panel')}
+${panel('Steps', `<ol class="ld-steps" aria-label="Steps of the landing">${steps.join('')}</ol>${open ? landingFacts(lane, now, pump, failed) : closedFacts()}`, 'ld-panel')}
 ${tasksPanel(project, lane, read)}`;
 }
 

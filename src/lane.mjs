@@ -23,7 +23,7 @@ import { reusedSelection, selectChecks, selectionLine, selectionLines, selection
 import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
-import { checkProgress, phaseTimes } from './lane-progress.mjs';
+import { checkCommands, checkProgress, checkTitle, phaseTimes } from './lane-progress.mjs';
 import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
@@ -588,7 +588,7 @@ function ownTestFiles(project, steps, wt) {
 // one ends with the one-minute load it ran under (DH-1452). One ended at the check limit names that instead (DH-2693).
 export const checkLine = (name, r, tier) => {
   const exit = r.suiteExitCode ?? r.exitCode, load = exit !== 0 && atLoad(r.loadAverage);
-  return `${{ afterFix: 'changed tier ', quick: 'quick tier ' }[tier] ?? ''}${name}: ${r.timedOut ? `timed out after ${r.execution.limitSeconds} s` : `exit ${exit} in ${Math.round(r.durationMs / 1000)} s`}; output ${r.output}${load ? `;${load}` : ''}`;
+  return `${checkTitle(name, tier)}: ${r.timedOut ? `timed out after ${r.execution.limitSeconds} s` : `exit ${exit} in ${Math.round(r.durationMs / 1000)} s`}; output ${r.output}${load ? `;${load}` : ''}`;
 };
 
 const reportLine = ({ lane, commit, release }, records) =>
@@ -711,6 +711,18 @@ export function laneCheck(project, request = null) {
       if (request) delete lane.result;
       save(project, lane);
       request?.started();
+      // DH-2690: each command joins the attempt as it starts and gets its line as it ends, for hb lane status; a caller
+      // that waits reads the line on standard error at once. The attempt, and these with it, goes once the result stands.
+      const begin = (name, tier) => {
+        const c = { name, tier, at: now() };
+        (lane.checking.commands ??= []).push(c);
+        save(project, lane);
+        return (line, facts) => {
+          Object.assign(c, facts, { line });
+          save(project, lane);
+          console.error(`lane check: ${line}`);
+        };
+      };
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
@@ -802,6 +814,7 @@ export function laneCheck(project, request = null) {
           const whole = tier === 'afterFix' || tier === 'quick' ? path.join(hostFolder, `whole-suite-${key}`) : null;
           const cmdEnv = { ...env, ...extra, ...(whole && { HB_CHANGED_WHOLE_SUITE: whole }) };
           let log = '';
+          const ended = begin(name, tier);
           const r = keptHostCheck(project, lane.id, {
             name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, ...coverage, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
             bindResults: !!tiers?.reportOnly && !!whole,
@@ -831,7 +844,9 @@ export function laneCheck(project, request = null) {
           waitKept = true;
           if (r.exitCode === 0) coveragePublish(project, coverage);
           coverageGiveBack(project, coverage);
-          lines.push(checkLine(name, r, tier), ...notes);
+          const line = checkLine(name, r, tier);
+          lines.push(line, ...notes);
+          ended(line, { exitCode: r.suiteExitCode ?? r.exitCode, durationMs: r.durationMs, ...(r.timedOut && { timedOut: true }) });
           if (r.exitCode !== 0) {
             failure = log;
             lines.push(...failure.split('\n').filter((l) => /^\s*(✖|not ok|FAIL|Error)/.test(l)).slice(0, 15).map((l) => `  ${l.trim()}`));
@@ -865,6 +880,7 @@ export function laneCheck(project, request = null) {
           fs.mkdirSync(hostFolder, { recursive: true });
           const admitted = admittedEnv(slot), files = own.map((x) => x.file);
           const settings = { results: path.join(hostFolder, 'own.json'), singleTest, cwd: wt, execution, env: { ...env, ...admitted } };
+          const ended = begin('own test files', 'own');
           const ran = own.length > 1 ? ownTestsTogether(project, lane.id, files, { ...settings, dir, held: !!admitted[ADMITTED_ENV] })
             : { first: [soloRun(project, lane.id, files[0], { ...settings, keepOutput })] };
           const say = ({ file, task }, r, again = '') => {
@@ -879,6 +895,11 @@ export function laneCheck(project, request = null) {
             lines.push(`own test files: ${own.length} in ${Math.round(ran.durationMs / 1000)} s, up to ${ran.together} at once`);
           }
           const alone = ran.again ?? ran.first, broken = alone.findIndex((r) => ownVerdict(r) === 'failed');
+          // One entry for them all: the failed file's exit, else the first that is not 0, a file with no result included.
+          const exits = own.map((_, i) => (ran.again?.[i] ?? ran.first[i])?.exitCode ?? null), bad = exits.findIndex((e) => e !== 0);
+          const exitCode = broken >= 0 ? alone[broken].exitCode || 1 : bad >= 0 ? exits[bad] : 0;
+          const durationMs = ran.durationMs ?? ran.first[0].durationMs;
+          ended(`own test files: exit ${exitCode ?? 'none'} in ${Math.round(durationMs / 1000)} s`, { exitCode, durationMs });
           if (broken >= 0) {
             const r = alone[broken], file = files[broken];
             records.push(hostCheckRecord({
@@ -1002,6 +1023,12 @@ export function laneCheck(project, request = null) {
           : 'No single task is named by the failing output; next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)'}, or hb lane split <task>... to exclude named tasks into a later lane. With no names, hb lane split keeps the first half, rounded up; the rest wait for a later lane`);
       // DH-2222: what the check printed, through its verdict, stays with its result; hb lane status shows it, also once closed.
       lane.result.lines = [...lines];
+      // DH-2690: the failed test file and the one task it points to, for the landing page. Only a bisect that named the
+      // task makes the link certain; a match of file names in the failing output, or a flaky blame, does not.
+      if (!ok) {
+        const file = ownFailed ?? records.find((r) => r.failedAlone)?.failedAlone ?? bisect?.file ?? null, task = suspects.length === 1 ? suspects[0] : null;
+        lane.result.failedTest = { file, task, uncertain: !!task && !(bisect && !bisect.possiblyFlaky) };
+      }
       save(project, lane);
       return { ok, head: candidate, checks: records, suspects, ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }), lines };
     });
@@ -1045,6 +1072,11 @@ function attempted(project, lane, request, fn) {
   }
 }
 
+// DH-2690: a landing's phase, said as it begins on standard error; what it returns, and prints at the end, stays apart.
+// It does not begin with `hb: `, which the pump reads as the reason of a refusal.
+const phase = (text) => console.error(`lane land: ${text}`);
+const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
 // Files the lane's state with what it left and removes the lane worktree; the folder is kept as the record.
 function close(project, lane, outcome) {
   // Test hook, like HB_TEST_INTEGRATE_CRASH: the cleanup fails at its start.
@@ -1075,6 +1107,7 @@ function landed(project, lane, lines, actor) {
   // A task whose receipt was given up (hb lane drop --give-up) holds none from this lane: the lane steps would all refuse it.
   const given = new Set((lane.givenUp ?? []).map((g) => g.task)), gaveUp = ids.filter((id) => given.has(id)), recorded = ids.filter((id) => !given.has(id));
   let cleaned = true;
+  phase('cleaning up');
   try { close(project, lane, 'landed'); } catch (e) {
     cleaned = false;
     lines.push(`the lane is landed and recorded, but its worktree and state could not be removed (${e.message}); remove them with hb lane drop`);
@@ -1130,6 +1163,7 @@ export function laneLand(project, { actor }) {
         return show;
       };
       if (!pushed && !lane.recorded) requireLaneHead(project, lane);
+      phase(`reading ${counted(steps.length, 'task')}; if this call is cut off, run the same command again and it goes on where it stopped`);
       const shows = steps.map(readShow);
       if (lane.recorded) return landed(project, lane, [`lane ${lane.id} was landed and recorded before; only its cleanup was left`], actor);
       // Only the steps being landed are read: a later merge origin does not hold may have been pruned.
@@ -1193,7 +1227,7 @@ export function laneLand(project, { actor }) {
       // (DH-1699): only a task whose own records moved is read again, in at most 5 rounds with a growing wait. A fence
       // push lost to unrelated writes is built again on the new tip without new reads, up to the limit for those.
       const ranges = steps.map(() => null);
-      let owed, left = [], again = steps.map((_, i) => i), round = 0, lost = 0;
+      let owed, left = [], again = steps.map((_, i) => i), round = 0, lost = 0, pushing = false;
       for (;;) {
         owed = steps.map((s, i) => ({ s, i, show: shows[i] })).filter(({ i }) => !held[i]);
         const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
@@ -1236,12 +1270,16 @@ export function laneLand(project, { actor }) {
         if (result.reportBase && (readActive(project).release !== release || !reportProof(project, lane, H, release, closedLanes, true))) {
           throw new Error('the report evidence changed before push; run hb lane check again');
         }
+        // Said once: a push lost to other ledger writes is tried again.
+        if (!pushing) phase(`pushing ${short(H)} to ${lane.integration}`);
+        pushing = true;
         const sent = push(project, { integration: lane.integration, target: lane.base }, H, lane.id, nonce, fence, ledger, route);
         if (sent.proof) {
           // Test hook, like HB_TEST_INTEGRATE_CRASH: the process dies between the push and the save of its record.
           if (process.env.HB_TEST_LANE_FAIL === 'after-push') throw new Error('stopped by HB_TEST_LANE_FAIL');
           Object.assign(lane, { pushed: H, pushProof: sent.proof });
           save(project, lane);
+          phase(`pushed ${H} to ${lane.integration}`);
           lines.push(`pushed ${short(H)} to ${lane.integration}`);
           break;
         }
@@ -1257,6 +1295,7 @@ export function laneLand(project, { actor }) {
       const after = targetTip(project, lane.integration, route);
       if (!after || !isAncestor(project, T, after)) throw new Error(`${on(lane)} at ${short(after)} does not contain the lane commit ${T}; nothing is recorded`);
       if (owed.length) {
+        phase(`recording ${counted(owed.length, 'receipt')}`);
         const receipts = owed.map(({ s }) => ({
           task: s.task, type: 'verify', node: 'host', run: lane.id, actor: actorOf(actor, lane.id), role: 'coordinator',
           integration: lane.integration, integrated: T, reviewedHead: s.reviewedHead, range: { base: s.base, head: s.merge }, checks: result.records, batch: ids,
@@ -1352,6 +1391,10 @@ export function laneState(project, clock) {
   return lane ? stateOf(lane, clock) : { lane: null };
 }
 
+// DH-2690: what an open or closed lane that stands at failed checks keeps of the failure, { file, task, uncertain }; null
+// for any other lane and for an older record. The landing page alone shows it, so laneStatus stays as it was.
+export const failedTestOf = (lane) => (lane?.result?.failedTest && stateOf(lane).checks === 'failed' ? lane.result.failedTest : null);
+
 // The lines a lane's last check stored (DH-2222), under one heading naming its head and time; none for an older record.
 const checkLinesOf = (r) => r?.lines ?? [];
 const checkBlock = (r) => (checkLinesOf(r).length ? [`last check on ${short(r.head)} at ${r.at}:`, ...r.lines.map((l) => `  ${l}`)] : []);
@@ -1369,8 +1412,11 @@ export function laneStatus(project) {
   const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
   const prefix = !!r && lane.steps.some((s) => s.merge === r.head) && r.head !== H;
   const contained = containedOf(lane);
+  // Only a running check has them; a record of an older release has none.
+  const commands = checks === 'checking' && lane.checking.commands ? checkCommands(lane.checking.commands, () => closedLanes(project), Date.now()) : [];
   return {
     ...state,
+    ...(commands.length && { commands }),
     checkLines: checkLinesOf(r),
     lines: [
       `lane ${lane.id} for ${lane.integration}: from ${short(lane.base)} to ${short(H)}; worktree ${lane.worktree}`,
@@ -1386,6 +1432,7 @@ export function laneStatus(project) {
       ...selectionLines(lane, checks === 'checking'),
       `checks: ${checks}${c ? ` by pid ${c.pid} on ${short(c.head)} since ${c.at}${checks === 'checking' ? '' : '; its process is gone and recorded no result'}` : prefix ? ` on ${short(r.head)}, the last lane commit ${on(lane)} held when they ran` : ''}`,
       ...(state.progress ? [[`check phase: ${state.progress.phase}`, ...phaseTimes(state.progress).map(([name, ms]) => `${name} ${ms} ms`)].join(', ')] : []),
+      ...commands.map((x) => `  ${x.line}`),
       ...checkBlock(r),
       ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []),
       ...(lane.privacy?.ok === false && lane.privacy.head === H ? [`privacy check refused the lane on ${short(H)}:`, ...lane.privacy.lines.map((l) => `  ${l}`)] : []),

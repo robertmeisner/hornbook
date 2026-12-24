@@ -108,9 +108,9 @@ nodes:
         - Wait on an event instead of polling, and fail at the deadline naming it. Wait for reused locks and name the holder. Count uncleared items as pending. If another process triggers a clock advance, advance after the code reads the event or read the event again after the last time check.
         - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's. Every temporary file goes under that test folder and is removed at the end.
         - Keep each test file within the project's time budget and measure its disk writes. Size parallel workers by `HB_HEAVY_WORKERS` where it is set.
-        - Call the rule's code in process for every variant and start the real command once per behaviour that only a start shows. Build costly fixtures once per file and share large read-only files, outside any folder a helper copies. Reserve real repositories, remotes and servers for end-to-end needs, without Git maintenance (`maintenance.auto = false`, `gc.auto = 0`).
+        - Call the rule's code in process for every variant and start the real command once per behaviour that only a start shows. Build costly fixtures once per file and share large read-only files, outside any folder a helper copies. Reserve real repositories, remotes and servers for end-to-end needs, without Git maintenance (`maintenance.auto = false`, `gc.auto = 0`), and fetch only the depth a test reads.
         - Use short or pathless local socket addresses. Fail at once with the reason if listen fails, and show status, stdout and stderr when child output does not parse.
-        - Put `hb slot --short --` in front of a run of a few named test files and `hb slot --` in front of a longer one, unless the project's own command waits for its turn.
+        - Put `hb slot --short --` before a run of a few named test files and `hb slot --` before a longer one, unless the project's own command waits for its turn.
         - A whole-tree guard has its own fast file, registered as a reader of its kind. A count guard allows the larger of a recorded allowance and the count at the merge base; a test of a shared list checks a lower bound.
         - Name test files as the test command expects, and helpers so that it skips them.
         {{end-lean-only}}

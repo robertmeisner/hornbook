@@ -1,0 +1,103 @@
+// The 3D stage of Fun mode in a real browser that draws 3D on the processor: the example world is there and answers, a changed world leaves nothing
+// behind, and a world that breaks never takes the page with it. The page is that of `node test/fun-stage-page.mjs`, at a small size, because software
+// 3D is slow; what is judged is what is there and never how quickly it came. Without a browser the file is skipped with the reason.
+import assert from 'node:assert/strict';
+import test, { after, before, describe } from 'node:test';
+import { servePage } from './fun-stage-page.mjs';
+import { findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
+
+let lookup;
+try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+const skip = lookup.reason ?? false;
+let browser = null, page = null;
+/** Opens the page and runs `fn(arg, tools)` in it. tools.drawn(n) waits until n more pictures came, tools.until(what) until something is true. */
+const SEEN = { width: 1440, scheme: 'dark', motion: 'no-preference' };
+const inWorld = (address, fn, arg = null) => inPage(browser, `${page.url}?calm=1&look=dark&${address}`, SEEN, `async (arg) => {
+  const until = async (what) => { while (!what()) await new Promise((r) => requestAnimationFrame(r)); };
+  await until(() => window.fun.ready || window.fun.errors.length);
+  const { stage } = window.fun, drawn = async (n) => { const from = stage.info().pictures; await until(() => stage.info().pictures >= from + n); };
+  return (${fn})(arg, { stage, until, drawn });
+}`, arg);
+
+describe('the 3D stage, drawn', { skip }, () => {
+  before(async () => {
+    if (lookup.error) throw lookup.error;
+    page = await servePage(); browser = await openBrowser(lookup.binary, { software3d: true, commandMs: 120000 });
+  });
+  after(async () => { await browser?.close(); await page?.close(); });
+
+  for (const moment of ['busy', 'failed']) {
+    test(`the example world draws the ${moment} moment, and every agent answers when it is pointed at and chosen`, async () => {
+      const seen = await inWorld(`world=start-here&moment=${moment}&size=900x560`, async (moment, { stage, drawn }) => {
+        await drawn(4); const canvas = document.querySelector('canvas'), { state } = fun.moments[moment], small = document.createElement('canvas');
+        small.width = 90; small.height = 56;
+        // the picture is only there until the browser has shown it, so it is read in the same turn in which it was drawn
+        const pen = small.getContext('2d', { willReadFrequently: true }), colours = await new Promise((done) => {
+          const read = () => {
+            pen.drawImage(canvas, 0, 0, 90, 56); const d = pen.getImageData(0, 0, 90, 56).data, set = new Set();
+            for (let i = 0; i < d.length; i += 4) if (d[i + 3]) set.add([d[i], d[i + 1], d[i + 2]].map((x) => x >> 4).join());
+            if (set.size > 1) done(set.size); else requestAnimationFrame(read);
+          };
+          requestAnimationFrame(read);
+        });
+        canvas.setPointerCapture = () => {}; let time = 1000;
+        const send = (type, { x, y }) => {
+          const e = new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', clientX: x, clientY: y, bubbles: true });
+          Object.defineProperty(e, 'timeStamp', { value: time }); canvas.dispatchEvent(e);
+        };
+        const tap = (id) => { const at = stage.where(id); send('pointerdown', at); send('pointerup', at); return fun.chosen.at(-1); };
+        const wrong = [], flown = []; for (const a of state.agents) {
+          const at = stage.where(a.id); send('pointermove', at); const pointed = canvas.style.cursor === 'pointer'; time += 5000; const chosen = tap(a.id);
+          if (!at.seen || !pointed || chosen !== a.id) wrong.push([a.id, at, pointed, chosen]);
+        }
+        time += 5000; const [one, two] = state.agents; tap(one.id); time += 60; const second = tap(two.id); flown.push(stage.info().mode);
+        time += 60; tap(two.id); flown.push(stage.info().mode);
+        return { colours, wrong, second, two: two.id, flown, errors: fun.errors, failed: fun.failed };
+      }, moment);
+      assert.ok(seen.colours > 12, `the picture is not empty: ${seen.colours} colours`); assert.deepEqual(seen.wrong, []);
+      assert.equal(seen.second, seen.two, 'two agents tapped quickly one after the other: the second is chosen'); assert.deepEqual(seen.flown, ['home', 'follow']);
+      assert.deepEqual([seen.errors, seen.failed], [[], []]);
+    });
+  }
+
+  test('after ten changes between two worlds each holds as many shapes, pictures and programs as the first time', async () => {
+    const { rows, errors } = await inWorld('world=start-here&moment=failed&size=320x200&still=1', async (arg, { stage, drawn }) => {
+      const rows = {}, count = async () => {
+        await drawn(3); const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
+      };
+      await count(); for (let i = 0; i < 11; i++) { await stage.world(i % 2 ? 'start-here' : 'second'); await count(); }
+      return { rows, errors: fun.errors };
+    });
+    assert.deepEqual(errors, []); assert.deepEqual(Object.keys(rows).sort(), ['second', 'start-here']);
+    for (const [world, counts] of Object.entries(rows)) { assert.equal(counts.length, 6); assert.deepEqual([...new Set(counts)], [counts[0]], world); }
+  });
+
+  test('a world that breaks is told once with its name and its reason, and the world shown before comes back', async () => {
+    const seen = await inWorld('world=start-here&moment=usual&size=320x200&still=1', async (arg, { stage, until, drawn }) => {
+      const out = {}; for (const when of ['made', 'drawn', 'told']) {
+        fun.failed.length = 0; await drawn(2); await stage.world(`breaks-${when}`);
+        if (when === 'told') { await drawn(1); fun.show(fun.moments.usual, [fun.day[1].moments[0]]); }
+        await until(() => fun.failed.length); await drawn(3);
+        out[when] = { told: [...fun.failed], world: stage.current?.id, things: stage.info().things, opacity: document.querySelector('canvas').style.opacity };
+      }
+      return out;
+    });
+    for (const when of ['made', 'drawn', 'told']) {
+      assert.deepEqual(seen[when].told, [{ id: `breaks-${when}`, name: `Test: breaks when ${when}`, reason: `broke while it was ${when}` }]);
+      assert.deepEqual([seen[when].world, seen[when].opacity], ['start-here', '1'], when); assert.ok(seen[when].things > 20, when);
+    }
+  });
+
+  test('without a world to go back to, or when that one breaks too, the picture stays empty and the page is told', async () => {
+    const seen = await inWorld('world=breaks-made&moment=usual&size=320x200&still=1', async (arg, { stage, until, drawn }) => {
+      const canvas = document.querySelector('canvas');
+      const state = () => ({ told: fun.failed.map((f) => f.id), world: stage.current, opacity: canvas.style.opacity, labels: stage.info().labels.length });
+      const out = { alone: state() }; fun.failed.length = 0; await stage.world('breaks-again'); await drawn(2);
+      await stage.world('breaks-drawn'); await until(() => fun.failed.length === 2); out.both = state();
+      fun.failed.length = 0; await stage.world('start-here'); await drawn(2); out.after = { ...state(), world: stage.current.id }; return out;
+    });
+    assert.deepEqual(seen.alone, { told: ['breaks-made'], world: null, opacity: '0', labels: 0 });
+    assert.deepEqual(seen.both, { told: ['breaks-drawn', 'breaks-again'], world: null, opacity: '0', labels: 0 });
+    assert.deepEqual([seen.after.told, seen.after.world, seen.after.opacity], [[], 'start-here', '1']);
+  });
+});

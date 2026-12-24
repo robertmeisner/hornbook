@@ -14,12 +14,12 @@ class StartHere {
     Object.assign(this, { kit, tall, finished, lit: new Set(), state: null });
     // The places. A wide window gets one bow from left to right, a phone two columns from the bottom to the top.
     const spot = (i) => (tall ? new THREE.Vector3((Math.floor((i + 1) / 2) % 2 ? 1 : -1) * 4.2, 0, 16 - Math.floor(i / 2) * 7.5)
-      : new THREE.Vector3((i - 4.5) * 5.4, 0, ((i - 4.5) / 4.5) ** 2 * 5 + (i % 2 ? 1.2 : -1.2)));
+      : new THREE.Vector3((i - 4.5) * 5.4, 0, ((i - 4.5) / 4.5) ** 2 * 8 + (i % 2 ? 1.2 : -1.2)));
     this.spots = Object.fromEntries(KEYS.map((key, i) => [key, spot(i)]));
     this.fronts = Object.fromEntries(KEYS.map((key) => [key, this.spots[key].clone().add(new THREE.Vector3(0, 0, 2.6))]));   // here a station has its label
-    this.field = tall ? new THREE.Vector3(0, 0, -23) : new THREE.Vector3(12, 0, -11);          // the finished work
+    this.field = tall ? new THREE.Vector3(0, 0, -23) : new THREE.Vector3(9, 0, -12);          // the finished work
     this.needs = tall ? new THREE.Vector3(5, 0.5, 23) : new THREE.Vector3(0, 0.5, 9);          // what waits for the person
-    this.other = (i) => (tall ? { x: -6 + i * 4, y: 0.6, z: 23 } : { x: -22 + i * 5, y: 0.6, z: -11 });
+    this.other = (i) => (tall ? { x: -6 + i * 4, y: 0.6, z: 23 } : { x: 9 + i * 4, y: 0.6, z: 11 });
     // The light and the ground. What is in the scene is cleaned up by the stage.
     this.sun = new THREE.DirectionalLight('#fff', 1.6); this.sun.position.set(-8, 20, 12);
     scene.add(this.sun, new THREE.HemisphereLight('#fff', '#8877bb', 1.5));
@@ -83,10 +83,10 @@ class StartHere {
       this.stones.add({ x: s.x + Math.sin(turn) * 2.9, y: 0.3, z: s.z - Math.cos(turn) * 2.9 }, 1, [0, -turn, 0],
         landing.failed.length ? ink.red : passed ? ink.mint : ink.violet);
     }
-    if (landing?.failed.length) this.alarm(this.spots.landing, ink.red);
+    if (landing?.failed.length) this.alarm({ ...this.spots.landing, y: 3 }, ink.red);
     if (state.project.needsYou) lights.glow(this.needs, 2.4, ink.amber, 1, 'call');
-    state.others.slice(0, 40).forEach((p, i) => { this.domes.add(this.other(i), kit.marked(`project:${p.key}`) ? 1.2 : 1, null, ink.violet);
-      if (p.failed + p.stopped || p.needsYou) lights.glow({ ...this.other(i), y: 2.2 }, 0.6, p.failed + p.stopped ? ink.red : ink.amber, 1, 'spot'); });
+    state.others.slice(0, 40).forEach((p, i) => { this.domes.add(this.other(i), kit.marked(`project:${p.key}`) ? 1 : 0.8, null, ink.violet);
+      if (p.failed + p.stopped || p.needsYou) lights.glow({ ...this.other(i), y: 1.9 }, 0.4, p.failed + p.stopped ? ink.red : ink.amber, 1, 'spot'); });
     for (const crowd of crowds) crowd.end();
   }
   alarm(at, colour) {                                                          // seen first: a pillar of light and rings that call
@@ -101,7 +101,7 @@ class StartHere {
     for (const a of this.agents) if (!a.leaving) out.push({ id: a.id, at: a.at, size: 0.55, side: 'above' });
     if (state.landing) out.push({ id: 'landing', at: spots.landing, size: 3.1, side: 'above' });
     if (state.project.needsYou) out.push({ id: 'needs', at: this.needs, size: 1.2 });
-    state.others.forEach((p, i) => out.push({ id: `project:${p.key}`, at: this.other(i), size: 1 }));
+    state.others.forEach((p, i) => out.push({ id: `project:${p.key}`, at: this.other(i), size: 0.8 }));
     return out.concat(this.streams.things());
   }
   finishedAt() { return { places: this.places, count: Math.min(this.state.done.listed, MOST_DONE), size: 0.2 }; }

@@ -348,12 +348,13 @@ test('a reading that never answers does not hold the page: at most two at once, 
   await settled;
 });
 
-// DH-2896: the log of run `id` in a workspace of its own, as Archon keeps it: the field of the run list's row that leads to
-// it, and `add` for one more line of `type` about `step`.
+// DH-2896: the log of run `id` in a workspace of its own, as Archon keeps it: `row` holds the field of the run list's row
+// that leads to it (Archon 0.20.2 names the workspace, `output_root`, and no transcript_path), `named` the field a run's
+// own detail has instead, and `add` writes one more line of `type` about `step`.
 function runLogFile(id) {
-  const file = path.join(box('tracks-log').root, 'logs', `${id}.jsonl`);
+  const { root } = box('tracks-log'), file = path.join(root, 'logs', `${id}.jsonl`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  return { row: { transcript_path: file }, add: (type, step) => fs.appendFileSync(file, `${JSON.stringify({ type, step, ts: new Date(T0).toISOString() })}\n`) };
+  return { row: { output_root: root }, named: { transcript_path: file }, add: (type, step) => fs.appendFileSync(file, `${JSON.stringify({ type, step, ts: new Date(T0).toISOString() })}\n`) };
 }
 
 test("a running run's steps are read again when its log gains a step, else after two minutes, and every 15 seconds without a log", async () => {
@@ -392,6 +393,14 @@ test('the Step of a running run follows its log while the run list is older; a p
   log.add('node_start', 'audit');
   assert.equal(await step(), 'review, audit', 'two steps at once');
   assert.equal(await step('paused'), 'implement');
+});
+
+test("a run's log is found by its transcript_path too, and a workspace that is no absolute path leads to none", () => {
+  const log = runLogFile(ID(1)), read = (fields) => runState.runLogs()({ id: ID(1), ...fields })?.step ?? null;
+  log.add('node_start', 'implement');
+  assert.equal(read(log.named), 'implement');
+  assert.equal(read({ output_root: path.relative(process.cwd(), log.row.output_root) }), null);
+  assert.equal(read({}), null);
 });
 
 test('an answer that names another run says nothing about this one', async () => {

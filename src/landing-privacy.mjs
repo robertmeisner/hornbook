@@ -1,7 +1,7 @@
 // DH-2383: before a landing publishes, each new commit must be made under an address the project lists in
-// integration.commitEmails, and the lines the landing adds must hold no private e-mail address, home-folder path or
-// host name. A refusal names the commit, or the file, line and rule, never the value. A project that lists no
-// address is not checked.
+// integration.commitEmails, and its message (DH-2659) and the lines the landing adds must hold no private e-mail
+// address, home-folder path or host name. A refusal names the commit and rule, or the file, line and rule, never the
+// value. A project that lists no address is not checked.
 import os from 'node:os';
 import { MANIFEST_NAMES } from './names.mjs';
 import { hostMatcher, scanText } from './private-material.mjs';
@@ -11,6 +11,8 @@ import { git } from './util.mjs';
 export const HB_IDENTITIES = ['hb-integrate@localhost', 'hb-conflict@localhost', 'hb@localhost'];
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z$/;
 const COSTS = 'docs/costs.md';
+// The address on an AI agent's co-author line reaches nobody; it passes in a commit message, not in an added line.
+const NO_REPLY = /^no-?reply@/i;
 const OFF = { ok: true, emails: null, since: null };
 
 // The two settings in the manifest at `commit`: { ok, emails (lower case; null when the check is off), since (seconds
@@ -49,19 +51,26 @@ export function landingPrivacy(project, settingsAt, base, head, { host = os.host
   if (!settings.emails) return { ok: true, lines: [] };
   const allowed = [...settings.emails, ...HB_IDENTITIES];
   const range = `${base}..${head}`;
-  const log = git(project, 'log', '--format=%h%x00%ae%x00%ce%x00%ct', range);
+  // -z ends each record with a NUL, which no commit message can hold, so every commit is exactly five fields.
+  const log = git(project, 'log', '-z', '--format=%h%x00%ae%x00%ce%x00%ct%x00%B', range);
   const diff = git(project, '-c', 'core.quotePath=false', 'diff', '-U0', '-M', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', base, head);
   if (!log.ok || !diff.ok) return { ok: false, lines: [`cannot read the commits and changes of ${base.slice(0, 12)}..${head.slice(0, 12)} for the privacy check`] };
-  const commits = log.stdout.split('\n').filter(Boolean).map((l) => l.split('\0'));
-  const unlisted = [];
-  for (const [hash, author, committer, time] of commits) {
+  const fields = log.stdout.split('\0');
+  const commits = [];
+  for (let i = 0; i + 5 <= fields.length; i += 5) commits.push(fields.slice(i, i + 5));
+  const isHost = hostMatcher(host);
+  const unlisted = [], messages = [];
+  for (const [hash, author, committer, time, message] of commits) {
     if (settings.since !== null && Number(time) < settings.since) continue;
     const who = [['author', author], ['committer', committer]].filter(([, a]) => !emailAllowed(allowed, a)).map(([role]) => role);
     if (who.length) unlisted.push(`commit ${hash}: its ${who.join(' and ')} address is not in integration.commitEmails`);
+    const rules = new Set(scanText(message, undefined, isHost, (a) => NO_REPLY.test(a) || emailAllowed(allowed, a)).map((f) => f.category));
+    if (rules.size) messages.push(`commit ${hash}: its message holds private material: ${[...rules].join(', ')}`);
   }
-  const { files, found } = addedFindings(diff.stdout, hostMatcher(host), (a) => emailAllowed(allowed, a));
-  const lines = [...unlisted, ...found];
+  const { files, found } = addedFindings(diff.stdout, isHost, (a) => emailAllowed(allowed, a));
+  const lines = [...unlisted, ...messages, ...found];
   if (unlisted.length) lines.push('next: the coordinator decides how each named commit is made again under an address integration.commitEmails lists, on its task branch (for example a rebase with --reset-author, after which the changed head is reviewed again), or adds the address to integration.commitEmails through a task');
+  if (messages.length) lines.push('next: the coordinator decides how the message of each named commit is written again on its task branch (for example a rebase that rewords it), after which the changed head is reviewed again');
   if (found.length) lines.push('next: remove each named value from its line on the task branch');
   if (lines.length) return { ok: false, lines };
   return { ok: true, lines: [`privacy check: ${commits.length} commit(s) and ${files} changed file(s) checked; no unlisted address or private material`] };

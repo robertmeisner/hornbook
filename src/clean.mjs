@@ -14,6 +14,8 @@ import { fetchLedger, git as routeGit } from '../components/backlog/lib/ledger.m
 import { NET_RETRY_MS, pause } from '../components/backlog/lib/ref-lock.mjs';
 import { pushWorkflowRefs, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { activeRelease, allRunsJson, archonBin, archonEnv, archonTry, engineListings, appendRunsLine, engineOf, fetchBranch, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
+import { committedMedia } from './committed-media.mjs';
+import { ignoredMedia } from './ignored-media.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { withLongPaths } from './git-longpaths.mjs';
@@ -439,11 +441,11 @@ const notOnPrivate = (project, route, branch, candidate, ref) => (git(project, '
 // Why the folder of a landing that is on the private target stays, or null when it may go. Its line names the two Git
 // commands only when nothing but the receipt is missing or files are left over: git worktree remove refuses leftover
 // files, so the line then names them and the forced form (DH-2226, DH-2234).
-function landedFolder(wt, { branch, landed, problem }) {
+function landedFolder(project, wt, { branch, landed, problem }) {
   const st = worktreeGit(wt.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
   if (!st.ok) return statusFailed(wt.path, st);
   const missing = problem ? `${problem}; ` : '';
-  const inner = innerRepository(wt.path);
+  const inner = innerRepository(wt.path) ?? ignoredMedia(project, wt.path).reason;
   if (inner) return `${missing}${inner}`;
   const files = st.stdout.split('\n').filter(Boolean).map((l) => l.slice(3));
   if (files.length) return `${missing}${landed}, and the worktree holds ${files.length} uncommitted or untracked files that are not part of the landing (${files.slice(0, 3).join(', ')}): remove it and them with ${worktreeRemoveCommand(wt.path, { force: true })} and git branch -D ${branch}`;
@@ -869,24 +871,26 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       reason += landedCheck(project, wt.path);
     }
     const landed = used.length === 1 && evidence.get(used[0].id);
-    if (landed?.landed && (!reason || reason === landed.problem)) reason = landedFolder(wt, landed);
+    let media = null;
+    if (landed?.landed && (!reason || reason === landed.problem)) reason = landedFolder(project, wt, landed);
     else if (!reason) {
       const st = worktreeGit(wt.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
       reason = !st.ok ? statusFailed(wt.path, st) : st.stdout.trim() ? 'has uncommitted changes' : innerRepository(wt.path);
+      if (!reason) ({ files: media, reason } = ignoredMedia(project, wt.path));
     }
     const item = { kind: 'worktree', name: wt.path, reason, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null };
     if (reason === GONE) { gone.push(item); continue; }
     if (reason && archive) {
-      // Only the four reasons a saved archive answers: the worktree's own commits, its changes, an unfinished journal and
-      // several failed runs on it (no run is abandoned here, so none has to be chosen), and only for runs that ended, were checked
-      // and have no live owner, of a task that is DONE or CLOSED.
+      // Only the five reasons a saved archive answers: the worktree's own commits, its changes, its ignored media, an
+      // unfinished journal and several failed runs on it (no run is abandoned here, so none has to be chosen), and only for
+      // runs that ended, were checked and have no live owner, of a task that is DONE or CLOSED.
       const ended = used.every((r) => ['completed', 'failed', 'cancelled'].includes(r.status) && !problem(r, true) && !ownerProblem(r));
-      const own = [`branch ${wt.branch}: ${unmerged}`, `detached HEAD: ${unmerged}`, 'has uncommitted changes', noChoice].includes(reason) || reason === unsafe;
+      const own = [`branch ${wt.branch}: ${unmerged}`, `detached HEAD: ${unmerged}`, 'has uncommitted changes', noChoice].includes(reason) || reason === unsafe || media?.length > 0;
       const ids = used.map((r) => taskIdInRun(r.user_message));
       // A run of another repository is never archived here: that repository owns its worktree.
       const bar = foreign || !ended || !own || inside(project, wt.path) || inside(cwd, wt.path) || ids.includes(null) ? true
         : archiveBranchBar(wt.branch) ?? stageBar(ids) ?? statusBar(wt.path);
-      const why = reason === noChoice ? `failed runs ${retirable.map((r) => r.id).join(', ')} share the worktree` : reason;
+      const why = reason === noChoice ? `failed runs ${retirable.map((r) => r.id).join(', ')} share the worktree` : media ? `it holds ${media.length} media file${media.length === 1 ? '' : 's'} that Git ignores` : reason;
       if (!bar) { toArchive(item, `${why}; task ${[...new Set(ids)].map((t) => `${t} is ${tasks.stages.get(t)}`).join(', ')}`, ids); continue; }
     }
     if (reason) { keep.push(item); continue; }
@@ -1082,7 +1086,7 @@ function changed(project, item) {
     if (retire?.mode === 'archive') return null;
     const st = worktreeGit(item.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
     if (!st.ok || st.stdout.trim()) return 'has uncommitted changes';
-    const inner = innerRepository(item.path);
+    const inner = innerRepository(item.path) ?? ignoredMedia(project, item.path).reason;
     if (inner) return inner;
     if (retire?.mode === 'abandon') {
       const got = journal(project, retire.run);
@@ -1269,7 +1273,8 @@ function archiveFolder(project) {
 // DH-1540: saves what only this worktree holds into <state>/archive/<date>/, then removes it by force; the branch stays.
 // The bundle holds the commits on no kept tip, verified with git bundle verify; the diff holds every uncommitted change,
 // untracked and binary files included, made through a temporary index so the worktree's own index is not touched. The
-// .media folder holds whole the changed files the diff cannot: a Git LFS file is a pointer there (DH-2680). A worktree
+// .media folder holds whole the changed files the diff cannot: a Git LFS file is a pointer there (DH-2680); also the media
+// Git ignores and, without a branch, every version of a Git LFS file the bundled commits bring in (DH-2910). A worktree
 // that holds a changed Git repository of its own, or one innerRepository names, stays, as the archive cannot save one.
 // An existing archive file is never overwritten. Returns git's result, with files when the worktree went; nothing is
 // removed unless every write and the bundle check passed.
@@ -1282,6 +1287,12 @@ function archiveWorktree(project, item, tips, now) {
   if (nested) return { ok: false, stderr: `it holds a Git repository of its own in "${nested[1] ?? nested[2] ?? nested[3]}", which the archive cannot save: move that folder out of the worktree (for a submodule, save its changes elsewhere and undo them here), then run hb clean --archive --yes again` };
   const inner = innerRepository(item.path);
   if (inner) return { ok: false, stderr: inner };
+  const revs = `${item.branch ? `refs/heads/${item.branch}` : 'HEAD'}\n${tips.map((t) => `^${t}\n`).join('')}`;
+  const ignored = ignoredMedia(project, item.path);
+  if (!ignored.files) return { ok: false, stderr: ignored.reason };
+  // A branch stays, and with it the content its commits name; without one the bundle would hold pointers to nothing.
+  const committed = item.branch ? { ok: true, versions: [] } : committedMedia(item.path, revs);
+  if (!committed.ok) return committed;
   let dir;
   try {
     dir = path.join(archiveFolder(project), now.toISOString().slice(0, 10));
@@ -1291,7 +1302,16 @@ function archiveWorktree(project, item, tips, now) {
   let base = stem;
   for (let n = 2; ['.bundle', '.diff', '.media'].some((ext) => exists(path.join(dir, base + ext))); n++) base = `${stem}-${n}`;
   const files = [];
-  const revs = `${item.branch ? `refs/heads/${item.branch}` : 'HEAD'}\n${tips.map((t) => `^${t}\n`).join('')}`;
+  const media = path.join(dir, `${base}.media`);
+  const save = (from, name) => {
+    const to = path.join(media, name);
+    try {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      // A link takes no space, and the other name of the file goes right after or with git lfs prune.
+      try { fs.linkSync(from, to); } catch { fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); }
+      return null;
+    } catch (e) { return { ok: false, stderr: `cannot save ${name} in ${media}: ${e.message}` }; }
+  };
   const count = run('git', ['rev-list', '--count', '--stdin'], { cwd: item.path, input: revs, allowFail: true });
   if (!count.ok) return count;
   if (Number(count.stdout.trim()) > 0) {
@@ -1318,20 +1338,20 @@ function archiveWorktree(project, item, tips, now) {
       files.push(diff);
       const whole = wholeFiles(item.path, env);
       if (!whole.ok) return whole;
-      const media = path.join(dir, `${base}.media`);
       for (const file of whole.files) {
-        const [from, to] = [path.join(item.path, file), path.join(media, file)];
-        try {
-          fs.mkdirSync(path.dirname(to), { recursive: true });
-          // A link takes no space, and the worktree's own name for the file goes right after.
-          try { fs.linkSync(from, to); } catch { fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); }
-        } catch (e) { return { ok: false, stderr: `cannot save ${file} in ${media}: ${e.message}` }; }
+        const failed = save(path.join(item.path, file), file);
+        if (failed) return failed;
       }
-      if (whole.files.length) files.push(media);
     } finally { fs.rmSync(index, { force: true }); }
   }
-  // The one forced removal. Every commit and every changed or untracked file is in the files above; what goes with the
-  // folder is what Git ignores, a version that was only staged, and a repository without work of its own.
+  // Several versions of one clip share its path, so each committed one lies in a folder named after its content.
+  for (const [from, name] of [...ignored.files.map((f) => [path.join(item.path, f), f]), ...committed.versions.map((v) => [v.file, `committed/${v.oid.slice(0, 12)}/${v.path}`])]) {
+    const failed = save(from, name);
+    if (failed) return failed;
+  }
+  if (exists(media)) files.push(media);
+  // The one forced removal. Every commit, every changed or untracked file and all ignored media are in the files above; what
+  // goes with the folder is what else Git ignores, a version that was only staged, and a repository without work of its own.
   const r = worktreeGit(project, ['worktree', 'remove', '--force', item.path]);
   return r.ok ? { ...r, files } : r;
 }

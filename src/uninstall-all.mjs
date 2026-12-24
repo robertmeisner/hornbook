@@ -15,6 +15,7 @@ import { archonBase, ENGINE_DIR, engineHome } from './archon-home.mjs';
 import { forgetProject, listedProjects, projectsFile } from './changes.mjs';
 import { dirty, innerRepository, removeWorktree, worktrees } from './clean.mjs';
 import { deliverablesHeld } from './deliverables.mjs';
+import { ignoredMedia } from './ignored-media.mjs';
 import { quotePs } from './doctor.mjs';
 import { localRemotePath } from './edit.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
@@ -144,7 +145,7 @@ function localPlan(project) {
     const present = exists(w.path);
     const changes = present ? dirty(w.path) : null;
     return { path: w.path, branch: w.branch, size: present ? sizeOf(w.path) : 'its folder is gone', changes: Boolean(changes), unique: unique(project, w.sha, w.branch),
-      keep: real(w.path) === here ? 'it is the project folder' : changes ?? (present ? innerRepository(w.path) : null) };
+      keep: real(w.path) === here ? 'it is the project folder' : changes ?? (present ? innerRepository(w.path) ?? ignoredMedia(project, w.path).reason : null) };
   });
   const removed = new Set(items.filter((w) => !w.keep).map((w) => w.path));
   const held = new Map(all.filter((w) => w.branch && !removed.has(w.path)).map((w) => [w.branch, w.path]));
@@ -336,6 +337,9 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         // git refuses a worktree with changes, a locked one and one it cannot delete; each is kept with git's reason.
         return wts.map((w) => {
           if (w.keep) return `kept worktree ${w.path}: ${w.keep}`;
+          // Asked again: git's own refusal does not see an ignored file made since the listing.
+          const media = exists(w.path) ? ignoredMedia(project, w.path).reason : null;
+          if (media) return `kept worktree ${w.path}: ${media}`;
           const r = removeWorktree(project, w.path);
           return r.ok ? `removed worktree ${w.path}` : `kept worktree ${w.path}: ${refusal(r)}`;
         });

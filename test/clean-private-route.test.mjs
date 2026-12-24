@@ -227,6 +227,16 @@ const CAUSES = {
     },
     says: () => 'it holds a Git repository of its own in "inner"',
   },
+  'an ignored render that nothing else holds, and no receipt': {
+    receipt: null,
+    change(s, l) {
+      fs.appendFileSync(path.join(s.project, '.git/info/exclude'), 'renders/\n');
+      fs.writeFileSync(path.join(s.project, '.git/info/attributes'), '*.mp4 filter=lfs\n');
+      fs.mkdirSync(path.join(l.wt, 'renders'));
+      fs.writeFileSync(path.join(l.wt, 'renders/film.mp4'), 'film');
+    },
+    says: () => '"renders/film.mp4"',
+  },
   'a locked folder': { change: (s, l) => git(s.project, 'worktree', 'lock', '--reason', 'kept by a person', l.wt), says: () => 'fatal: cannot remove a locked working tree, lock reason: kept by a person', failed: true },
   'a cancelled run': { change: (s, l) => { s.runs.find((r) => r.id === l.run).status = 'cancelled'; write(s); }, says: (l) => `the landing of run ${l.run} was cancelled` },
   'no landing record, with the commit on origin': {

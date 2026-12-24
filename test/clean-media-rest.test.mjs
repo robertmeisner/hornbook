@@ -201,7 +201,7 @@ test('the removal after a check, a finished landing and hb uninstall --all keep 
   const p = plan(project);
   write(late, 'renders/late.mp4', clip('late')); // made between the listing and the removal
   const lines = [];
-  apply(project, p, { print: (l) => lines.push(l), list: () => [] });
+  apply(project, p, { print: (l) => lines.push(l), list: () => ({ runs: [], total: 0, scopeFallback: false }) });
   for (const [dir, file] of [[checked, 'renders/checked.mp4'], [late, 'renders/late.mp4']]) {
     stays(dir, file, lines.join('\n').split('\n').find((l) => l.startsWith(`kept worktree ${dir}: `)) ?? lines.join('\n'));
   }

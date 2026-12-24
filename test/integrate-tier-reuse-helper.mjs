@@ -55,9 +55,9 @@ task(p.project, ['set', 'admission', 'declared'], { as: 'human:robert' });
 const deliver = () => {
   const result = hb(p, ['deliver', 'DH-1', '--as', COORD, '--admission', 'isolated test capacity']);
   assert.equal(result.status, 0, result.stderr + result.stdout);
-  return JSON.parse(result.stdout);
+  return { result: JSON.parse(result.stdout), stderr: result.stderr };
 };
-assert.equal(deliver().outcome, 'admission-required');
+assert.equal(deliver().result.outcome, 'admission-required');
 const history = task(p.project, ['history', '--task', 'DH-1', '--json']);
 const review = history.history.filter((r) => r.type === 'review').map((r) => JSON.parse(git(p.project, 'show', `${history.ledger}:${r.receipt}`))).at(-1);
 const art = path.join(archon.state, 'arch/artifacts/runs', review.run);
@@ -79,6 +79,6 @@ const db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
 db.details[review.run].nodes.find((n) => n.nodeId === 'final-gate').outputPreview = preview;
 fs.writeFileSync(dbFile, JSON.stringify(db));
 const before = archon.checksRun();
-const result = deliver();
-return { p, archon, review, tiers, tree, key, before, result, setup };
+const { result, stderr } = deliver();
+return { p, archon, review, tiers, tree, key, before, result, stderr, setup };
 }

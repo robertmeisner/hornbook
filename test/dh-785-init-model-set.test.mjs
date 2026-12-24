@@ -6,6 +6,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import * as edit from '../src/edit.mjs';
+import { parseModels } from '../src/models.mjs';
 import { manifestPath } from '../src/names.mjs';
 import { readJson } from '../src/util.mjs';
 
@@ -99,6 +100,16 @@ for (const [name, saved] of [
     assert.doesNotMatch(line, /recommend|astra/);
   });
 }
+
+test('the recommendation names the model and efforts the recommended set holds', () => {
+  const recommended = parseModels('default: codex/gpt-9-nova high\nhornbook-task.implement: codex/gpt-9-nova medium\n', 'a made-up set');
+  const line = (...efforts) => edit.modelsLine({ set: null, reason: 'Codex is signed in' }, 'hornbook.json',
+    { CODEX_HOME: codexHome({ models: [ASTRA, { slug: 'gpt-9-nova', supported_reasoning_levels: levels(...efforts) }] }) }, recommended);
+  const offered = line('medium', 'high');
+  assert.ok(offered.endsWith(`offers gpt-9-nova: hb recommends "modelSet": "codex-astra" (builds at medium effort, reviews at high)${CHANGE}`), offered);
+  // Without the set's review effort in the saved list there is no recommendation, whatever it says of another model.
+  assert.match(line('low', 'medium'), /hb cannot tell whether the account offers a newer model/);
+});
 
 test('DH-2560: the Claude-only line is unchanged and never mentions Codex models', () => {
   assert.equal(lineFor({ claude: true, codex: false }, { models: [ASTRA] }), `models: modelSet "sonnet-only" (only Claude Code is signed in)${CHANGE}`);

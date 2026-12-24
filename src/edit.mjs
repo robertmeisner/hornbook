@@ -6,6 +6,7 @@ import { codexAccount } from './agent-pool-continue.mjs';
 import { agentAuth } from './doctor.mjs';
 import { builderRoot } from './identity.mjs';
 import { modelClassOf } from './model-classes.mjs';
+import { readModelSet } from './models.mjs';
 import { assertStoreSeparate, baseManifestPath, manifestName, manifestPath, statePath } from './names.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
@@ -192,25 +193,32 @@ function chooseModels({ claude, codex }) {
   return { set: null, reason: 'no coding tool is signed in' };
 }
 
-// Whether Codex's own saved model list names gpt-6.3-astra at both efforts of the codex-astra set. Read offline; a missing
-// file or any other shape is no.
-function astraOffered(env) {
+// The set hb init recommends to Codex accounts; its model and efforts are read from its file (DH-2654).
+const RECOMMENDED_SET = 'codex-astra';
+
+// Whether Codex's own saved model list names this model at all these efforts. Read offline; a missing file or any other
+// shape is no.
+function codexOffers(env, model, efforts) {
   try {
     const { models } = readJson(path.join(codexAccount(env), 'models_cache.json'));
-    const efforts = models.find((m) => m.slug === 'gpt-6.3-astra').supported_reasoning_levels.map((l) => l.effort);
-    return efforts.includes('low') && efforts.includes('medium');
+    const offered = models.find((m) => m.slug === model).supported_reasoning_levels.map((l) => l.effort);
+    return efforts.every((e) => offered.includes(e));
   } catch { return false; }
 }
 
 // hb init's models line for what chooseModels picked: on the Codex default it says who builds and who reviews, and
-// recommends codex-astra only when the saved list offers it (DH-2560).
-export function modelsLine({ set, reason }, manifestFile, env = process.env) {
+// recommends RECOMMENDED_SET only when the saved list offers it (DH-2560).
+export function modelsLine({ set, reason }, manifestFile, env = process.env, recommended = readModelSet(RECOMMENDED_SET)) {
   const change = `; to change it, edit "modelSet" in ${manifestFile}, then run hb build --bump patch and hb apply`;
   if (set) return `models: modelSet "${set}" (${reason})${change}`;
   const { model, effort } = readJson(baseManifestPath(path.join(builderRoot, 'profiles/default'))).archon;
   const picked = `models: the default Codex ${model} builds at ${effort} effort and reviews at ${effort} effort; hb classes this model as ${modelClassOf(model)}`;
-  return astraOffered(env)
-    ? `${picked} (${reason}). Codex's saved model list offers gpt-6.3-astra: hb recommends "modelSet": "codex-astra" (builds at low effort, reviews at medium)${change}`
+  // shortcut: names one model, the review step's; name both when a recommended set builds and reviews on different models.
+  const step = (key) => recommended.entries.find((e) => e.key === key) ?? recommended.entries.find((e) => e.key === 'default');
+  const [build, review] = [step('hornbook-task.implement'), step('hornbook-task.review')];
+  const [builds, reviews] = [build.effort ?? effort, review.effort ?? effort];
+  return codexOffers(env, review.model, [builds, reviews])
+    ? `${picked} (${reason}). Codex's saved model list offers ${review.model}: hb recommends "modelSet": "${RECOMMENDED_SET}" (builds at ${builds} effort, reviews at ${reviews})${change}`
     : `${picked} (${reason}; hb cannot tell whether the account offers a newer model)${change}`;
 }
 

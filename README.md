@@ -5,7 +5,7 @@
 [![ci](https://github.com/robertmeisner/hornbook/actions/workflows/ci.yml/badge.svg)](https://github.com/robertmeisner/hornbook/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-npm%20test-brightgreen)](docs/testing.md)
-<!-- TODO: a release badge once this repository is public. -->
+[![release](https://img.shields.io/github/v/release/robertmeisner/hornbook)](https://github.com/robertmeisner/hornbook/releases/latest)
 
 Hornbook lets a team hand work to AI coding agents and require independent review and project checks before changes land. The example below shows a human owner accepting the result.
 

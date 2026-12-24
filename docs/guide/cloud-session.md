@@ -62,7 +62,7 @@ In a container that a service makes for one session, most of hb works without an
 
    The last command prints `landed <task> at <commit> on main`. The task then waits for its owner to accept it. [Landing several tasks](parallel.md#integrating-several-tasks-in-one-batch) explains the three steps in full.
 
-A project that keeps its backlog on a private remote needs that remote in the new clone first: see [A private workflow remote](getting-started.md#a-private-workflow-remote).
+A project that keeps its backlog on a private remote needs that remote in the new clone first: see [A private workflow remote](getting-started.md#a-private-workflow-remote). A session that cannot have that remote reads no backlog and lands nothing, but it can still do a task and hand the commits back: see [Working as a guest](getting-started.md#working-as-a-guest-without-the-private-remote).
 
 ## What hb refuses, and the way out
 

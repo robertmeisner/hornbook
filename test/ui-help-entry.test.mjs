@@ -205,7 +205,7 @@ test('DH-1915 criterion 1: the Metrics how line keeps each label with its "?" in
 test('DH-2880: every Help card opens with one sentence on what its view is for, the longer texts whole under More', () => {
   const help = HELP_VIEW.route({ project: { key: 'shop' }, parts: ['p', 'shop', 'help'], named: [], views: REGISTERED });
   const cards = Object.fromEntries([...help.matchAll(/<article class="help-card"><h3><a href="\/p\/shop\/([^"]+)">([\s\S]*?)<\/article>/g)].map((m) => [m[1], m[2]]));
-  assert.deepEqual(Object.keys(cards), [...SIDEBAR, 'manual']);
+  assert.deepEqual(Object.keys(cards), [...SIDEBAR, 'fun', 'manual']);
   const words = (html) => html.replace(/<[^>]*>/g, '').trim();
   const openings = Object.entries(cards).map(([id, card]) => {
     const first = words(/<\/h3>\s*<p>([\s\S]*?)<\/p>/.exec(card)[1]);

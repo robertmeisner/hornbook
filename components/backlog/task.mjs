@@ -174,7 +174,7 @@ function built(commit, keep = keepsModel()) {
 // DH-2799: the ui worker's report and lists ('reads') share the derived tasks too, and the ref listing they were derived
 // from, for as long as the worker keeps that commit's model: they show one moment even when a branch moves between them.
 // Its other reads (true) share the model alone, so a task's page is derived when it is asked for.
-const KEPT_READS = new Set(['list', 'report', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show', 'who', 'verify', 'brief', 'start', 'goals show']);
+const KEPT_READS = new Set(['list', 'report', 'show', 'status', 'findings', 'history', 'integration-check', 'optimise list', 'decision list', 'decision show', 'who', 'verify', 'brief', 'start', 'goals show']);
 let kept = null;
 // Lets the kept model go, for a process that lives on after its reads.
 export function dropModel() { kept = null; batchCommit = null; }

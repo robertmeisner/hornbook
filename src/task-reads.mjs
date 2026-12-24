@@ -12,6 +12,8 @@ import { run } from './util.mjs';
 
 const IN_PROCESS = new Set(['brief', 'findings', 'history', 'integration-check', 'list', 'next-step', 'reads', 'recheck-target', 'report', 'show', 'start', 'status']);
 const KEEP_MS = 5000;
+// A full collection stops hb for a moment, so it is forced only when there is much to give back.
+const LARGE_HEAP = 64 * 2 ** 20;
 
 // Whether this runtime loads a module at once and without a warning: Node from 22.13 and from 23.5 on, never Bun.
 export function loadsAtOnce(versions = process.versions, features = process.features) {
@@ -43,36 +45,38 @@ function scriptModule(script) {
   return known.mark === mark ? known.module : null;
 }
 
-let letGo;
-// Lets every kept backlog go and gives its memory back now: nothing is collected while hb is blocked, and an ordinary
-// collection leaves about half of it resident.
-function dropBacklog() {
+let letGo = null;
+// Lets every kept backlog go and gives the memory of a large one back now: nothing is collected while hb is blocked, and an
+// ordinary collection leaves about half of it resident. Call it before anything that blocks hb for minutes, since no timer
+// can fire then; without a read since the last call it does nothing.
+export function dropBacklog() {
+  if (!letGo) return;
   clearTimeout(letGo);
+  letGo = null;
   for (const { module } of loaded.values()) module?.dropModel();
+  if (process.memoryUsage().heapUsed <= LARGE_HEAP) return;
   v8.setFlagsFromString('--expose-gc');
   vm.runInNewContext('globalThis.gc')?.({ type: 'major', execution: 'sync', flavor: 'last-resort' });
 }
 
 // The { ok, status, stdout, stderr } of a read-only command answered in this process, or null when the script has to be
 // started as a program: a write, any option beyond these, an older or replaced script, or a runtime that cannot load it.
-// A fresh read (HB_FETCH_WINDOW=0) is the last one before a lane or integration check, which blocks hb for its whole run,
-// so it lets the backlog go before it returns; the timer below cannot run during that check.
-// shortcut: the few test files hb deliver runs for its acceptance packet follow an ordinary read, so the backlog stays for
-// those minutes; call dropBacklog in runHostCheck and keptHostSetup (src/integrate.mjs) if that costs too much.
+// The backlog stays for the reads that follow, fresh ones (HB_FETCH_WINDOW=0) included: each read asks for the ledger commit
+// and the branches again. It goes five seconds after the last read, or when a long check starts (dropBacklog).
 export function readInProcess(script, args, { cwd, env = process.env, allowFail, ...others } = {}) {
   if (!LOADS || !IN_PROCESS.has(args[0]) || Object.keys(others).length) return null;
   try {
     const module = scriptModule(script);
     if (!module) return null;
     // keepModel true, not 'reads': the backlog is kept, never the branches a write in between may have moved.
-    const res = module.runSync(args, { project: env.HB_PROJECT ?? path.resolve(module.HERE, '../..'), env, cwd, keepModel: true });
-    if (env.HB_FETCH_WINDOW === '0') dropBacklog();
-    else {
+    try {
+      const res = module.runSync(args, { project: env.HB_PROJECT ?? path.resolve(module.HERE, '../..'), env, cwd, keepModel: true });
+      return { ok: res.status === 0, ...res };
+    } finally {
       clearTimeout(letGo);
       letGo = setTimeout(dropBacklog, KEEP_MS);
       letGo.unref();
     }
-    return { ok: res.status === 0, ...res };
   } catch { return null; } // The program then gives its own answer, or its own error.
 }
 

@@ -310,6 +310,13 @@ function mergeLock(wt, file) {
   return { left: 0, note: 'merged by entry and recalculated the fingerprint' };
 }
 
+// What a failed git command printed, on one line, since hb pump shows only a refusal's first (DH-2693). A long text keeps
+// its end, where git gives the reason.
+function gitSaid({ stdout, stderr }) {
+  const text = (stderr.trim() || stdout.trim()).replace(/\s+/g, ' ');
+  return text.length > 600 ? `... ${text.slice(-600)}` : text;
+}
+
 // Merges one task onto the lane; a task whose merge conflicts is left out with a hand-off for its builder. `earlier` holds
 // the steps of the lane this one replaces: a step with the same base and reviewed head is fast-forwarded to, not merged
 // again, so the commit id and every recheck recorded for it stay (a new merge of the same parents would get a new id).
@@ -362,7 +369,7 @@ function addTask(project, lane, task, lines, earlier = []) {
     if (!files.length) {
       gitLfs('merge', '--abort');
       // A fast-forward that stopped on a file leaves others behind, so the merge after it names only those (DH-2682).
-      const why = [forwarded, merged].map((r) => r?.stderr.trim()).filter(Boolean).join('\n') || `exit ${merged.status}`;
+      const why = [forwarded, merged].map((r) => r && gitSaid(r)).filter(Boolean).join('; ') || `exit ${merged.status}`;
       throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}: ${why}`);
     }
     const left = [];

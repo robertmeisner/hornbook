@@ -7,7 +7,10 @@ import path from 'node:path';
 import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { CLAUDE_STRIPPED } from './claude-config.mjs';
 import { admittedEnv, checkExecution, keptHostSetup, runGitEnv, setupOf } from './integrate.mjs';
-import { git, markTempOwner, run } from './util.mjs';
+import { ownSetup } from './lfs-setup.mjs';
+import { MANIFEST_NAMES, sharedWorkflowFile } from './names.mjs';
+import { releasePath } from './project.mjs';
+import { git, markTempOwner, readJson, run } from './util.mjs';
 
 export const LIMIT = 5;
 const MAX_SECONDS = 600;
@@ -78,6 +81,21 @@ const keptRunner = (project) => ({ argv, cwd, candidate, run: id, execution, env
   return { exitCode: r.exitCode, timedOut: r.timedOut, output };
 };
 
+// Why the release's check setup, which the packet run does not run, keeps the commands from running; null when it does not.
+// DH-2912: a setup that only fills the listed Git LFS files matters only while the commit's list, else the release's, names one.
+function setupReason(project, release, integrated) {
+  try {
+    const setup = release ? setupOf(project, release) : null;
+    if (setup === null) return null;
+    if (!ownSetup(setup)) {
+      const committed = MANIFEST_NAMES.map((name) => git(project, 'show', `${integrated}:${name}`)).find((r) => r.ok);
+      const needs = (committed && JSON.parse(committed.stdout).lfs?.needs) ?? readJson(sharedWorkflowFile(releasePath(project, release), 'lfs.json')).needs;
+      return needs.length ? 'lfs.needs names Git LFS files for the checks, which the packet run does not fill' : null;
+    }
+  } catch { /* an unreadable setup or list: not run, as with a setup */ }
+  return 'the release configures a check setup, which the packet run does not run';
+}
+
 // One entry per criterion. Allowed commands run one at a time, at most LIMIT, in a detached throwaway worktree at
 // `integrated` that is removed afterwards, also after an error.
 export function packetResults(project, { criteria, release, integrated, singleTest, runner }) {
@@ -96,9 +114,8 @@ export function packetResults(project, { criteria, release, integrated, singleTe
   const base = { ...process.env };
   for (const k of ['NODE_TEST_CONTEXT', ...CLAUDE_STRIPPED, 'OPENAI_API_KEY', 'GEMINI_API_KEY']) delete base[k];
   const env = release ? runGitEnv(project, release, base) : base;
-  let setup = null;
-  try { setup = release ? setupOf(project, release) : null; } catch { setup = false; }
-  if (!due.length) { /* nothing to run */ } else if (setup !== null) skip('the release configures a check setup, which the packet run does not run');
+  const setup = due.length ? setupReason(project, release, integrated) : null;
+  if (!due.length) { /* nothing to run */ } else if (setup) skip(setup);
   else if (!/^[0-9a-f]{40,64}$/.test(integrated ?? '') || !git(project, 'cat-file', '-e', `${integrated}^{commit}`).ok) skip(`the integrated commit ${integrated ?? '(none)'} is not in the local repository`);
   else {
     let folder = null;

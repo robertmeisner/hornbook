@@ -10,7 +10,7 @@ import { changedNames, usesNames } from './changed-names.mjs';
 import { collectLeaks } from './process-leaks.mjs';
 import { overBudget, readSeconds } from './test-seconds.mjs';
 import { diskRoot, fixturesFolder, prepareTestRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
-import { storeDir } from '../src/util.mjs';
+import { isMain, storeDir } from '../src/util.mjs';
 
 export { testRoot };
 // Every test may run for TEST_TIMEOUT_MS (DH-169): one that does not settle fails, and its file's other tests still run.
@@ -247,10 +247,13 @@ const TEXT_READERS = [
     'gate-machine-snapshot groom-split-state review-contract split-drafts-reach-steps test-proof'],
   // DH-2803: the refusal cases start the check supervisor by path; the queue file they import selects them itself.
   ['components/backlog/lib/heavy-check-run.mjs', 'heavy-check-refusals'],
+  // DH-2909: the silent-time cases start both check runners by path, and the runners load the picture.
+  [/^components\/(?:workflows\/\.shared\/(?:gate|quiet-picture)|backlog\/lib\/(?:heavy-check-run|quiet-picture))\.mjs$/, 'quiet-check-limit'],
   [/^components\/(?:workflows\/\.shared|backlog\/lib)\/leak-owners\.mjs$/, 'gate-leak-owner'],
   [/^components\/(?:workflows\/\.shared|backlog\/lib)\/wordmerge\.mjs$/, 'wordmerge'],
   ['components/workflows/.shared/context-pack.mjs', 'groom-context-pack'],
   ['components/workflows/.shared/sparse.mjs', 'sparse-inputs'],
+  ['components/workflows/.shared/lfs-needs.mjs', 'lfs-needs lfs-setup-cost'],
   [/^components\/core\/hooks\/(?:suite-warning\.mjs|hooks\.json)$/, 'suite-warning'],
   [/^bin\/hb[^/]*\.mjs$/, 'dh-849-cli-usage diff doctor-tool-state metrics-costs outdated plugin-prefix pump run-builder runs-report ' +
     'sessions store store-prune suggestions-split tools-announce'],
@@ -623,7 +626,7 @@ function realHome() {
   try { return os.userInfo().homedir; } catch { return os.homedir(); }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
   const given = process.argv.slice(2);
   // --part=<i>/<n> is a whole-suite run in everything but the files its main start takes (DH-2754).

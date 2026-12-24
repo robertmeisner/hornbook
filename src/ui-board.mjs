@@ -64,7 +64,9 @@ export const BOARD_STYLE = `
 .stage-card .card-land{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere}
 .card-land.ready{color:var(--ok)}.card-land .card-held{color:var(--warn);font-weight:600}
 .card-land time{font-variant-numeric:tabular-nums}.card-land code{overflow-wrap:anywhere}.card-land details{flex-basis:100%;margin:0}.card-land details code{margin-right:6px}
-.task-row .card-live,.stage-card .card-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:var(--text-xs);text-decoration:none;overflow-wrap:anywhere}
+/* The dot is part of the words' first line, so a long line never leaves it alone above them. */
+.card-live .live-dot{margin-inline-end:6px;vertical-align:middle}
+.task-row .card-live,.stage-card .card-live{display:block;width:fit-content;align-self:flex-start;color:var(--accent);font-size:var(--text-xs);text-decoration:none;overflow-wrap:anywhere}
 .task-row .card-live time,.stage-card .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
 .stage-all{display:block;padding:4px 2px;font-size:var(--text-sm)}

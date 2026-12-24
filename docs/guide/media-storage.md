@@ -12,9 +12,9 @@ hb works with either. In a project whose files carry the `filter=lfs` attribute,
 
 ## Restoring only the media a check needs
 
-Every workflow run works in a worktree of its own, and by default each one checks out the content of every LFS file. With gigabytes of media that is slow, and it can take longer than a worktree is allowed to take to create. Instead, the release can give runs the pointer files, and the check setup can restore only the files the checks read, from a short list the project keeps in Git. Agents in a run are then told that LFS files are pointers and to restore just the ones they need to look at.
+Every workflow run works in a worktree of its own, and by default each one checks out the content of every LFS file. With gigabytes of media that is slow, and it can take longer than a worktree is allowed to take to create. Instead, name the files the checks read in `hornbook.json`, for example `"lfs": { "needs": ["clips/checks/*.mp4"] }`: runs then get pointer files, and hb fills only the named ones before the checks. Agents in a run are told that LFS files are pointers, and which command gives the place of one they need to look at, without a copy.
 
-How to turn this on, the list and setup script to use, and the `hb doctor` line that shows what the setup cost are in [Git LFS content in run worktrees](checks.md#git-lfs-content-in-run-worktrees). hb fetches nothing itself: the media must already be in the LFS store of the person's own checkout (`git lfs pull` there), and the runs restore it from that store offline.
+How to write the list, what happens when a name or its content is missing, and the `hb doctor` line that shows what the setup cost are in [Restoring only the LFS files checks need](checks.md#restoring-only-the-lfs-files-checks-need). hb fetches nothing itself: the media must already be in the LFS store of the person's own checkout (`git lfs pull` there), and the runs restore it from that store offline.
 
 ## Keeping evidence citable
 
@@ -42,7 +42,7 @@ Each argument is a gitignore-style pattern, and Archon's own variables may fill 
 
 The script refuses and changes nothing in two cases. In the project's main worktree, such as a `--no-worktree` run, it refuses, because it narrows only a linked run worktree, never the person's own checkout. And when the repository lacks `extensions.worktreeConfig = true` it refuses, because without that setting Git would write the sparse checkout into the whole repository's config; hb never sets it, so the person runs `git config extensions.worktreeConfig true` once in the project checkout.
 
-Pair it with `"lfs": { "runs": "pointers" }` in `hornbook.json` (see [Git LFS content in run worktrees](checks.md#git-lfs-content-in-run-worktrees)): the run worktree then starts with pointers, and only the media the workflow declares gets its content.
+Pair it with `lfs.needs`, or `"lfs": { "runs": "pointers" }`, in `hornbook.json` (see [Git LFS content in run worktrees](checks.md#git-lfs-content-in-run-worktrees)): the run worktree then starts with pointers, and only the media the workflow declares gets its content.
 
 ## Artifact store
 

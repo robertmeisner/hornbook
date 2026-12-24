@@ -319,14 +319,12 @@ h3{font-size:var(--text-md)}
 .task-link{font-size:var(--text-sm);font-weight:var(--weight-strong)}
 .lead{color:var(--muted);margin:0 0 22px}
 /* DH-1463, DH-1846: a section's manual link (howLink) is one quiet round "?" that follows its heading as a sibling, so the
-   heading shrinks to its text and the mark sits beside it; the task pane's title keeps its line clamp and the mark takes
-   the next row of its header. */
+   heading shrinks to its text and the mark sits beside it; the task pane places the mark at its title itself. */
 .how-link{display:inline-flex;flex:none;align-items:center;justify-content:center;width:1.6em;height:1.6em;margin-left:var(--space-2);border:1px solid var(--glass-line);border-radius:var(--radius-pill);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-strong);line-height:1;letter-spacing:0;white-space:nowrap;text-decoration:none;vertical-align:middle}
 .how-link:hover{border-color:var(--accent);color:var(--accent)}
 /* DH-1915: such a heading leaves room on its line for the mark (19.2px), the margin before it (8px) and the widest flex
    gap it sits in (Overview's 12px), so a heading that takes two lines on a phone keeps its mark beside it. */
 :is(h1,h2,h3):not(.pane-title):has(+.how-link){display:inline-block;max-width:calc(100% - 40px)}
-.pane-head>.how-link{margin-left:0;align-self:flex-start}
 .panel:has(>h2:first-child+.how-link){flex-flow:row wrap;align-items:baseline}
 .panel:has(>h2:first-child+.how-link)>:not(h2:first-child,.how-link){flex-basis:100%;min-width:0}
 .crumb{font-size:var(--text-sm);color:var(--muted);margin:0 0 14px}
@@ -586,11 +584,13 @@ function agedCounter(backlog) {
 // DH-2783: a view asks to be loaded again with this tag in its content. For an address with a `#` Chrome takes the refresh
 // as a jump within the page and requests nothing, so a script reloads after the tag's seconds and the tag is left to
 // browsers without scripts. Leaving the page stops the timer, or the reload would cancel a link whose page answers late;
-// a page the browser brings back from its cache waits again.
+// a page the browser brings back from its cache waits again. DH-2898: waitingReload(false) holds the reload while a task
+// is fetched, waitingReload(true) starts the wait anew.
 const REFRESH_TAG = /<meta http-equiv="refresh" content="(\d+)">/g;
 const reloadAfter = (seconds) => `<script id="waiting-reload">(() => {
   let timer;
   const wait = () => { timer = setTimeout(() => location.reload(), ${seconds * 1000}); };
+  globalThis.waitingReload = (on) => { clearTimeout(timer); if (on) wait(); };
   addEventListener('beforeunload', () => clearTimeout(timer));
   addEventListener('pageshow', (e) => { if (e.persisted) wait(); });
   wait();

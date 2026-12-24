@@ -215,11 +215,18 @@ test('a browser that does not answer the close is ended by force, and one that c
 
 // DH-2753: only the browser's own report tells; a page without WebGL can still have waited for the drivers.
 test('no graphics driver: the browser draws a page without a 3D renderer, so its first picture does not wait for one', { skip }, async (t) => {
-  const browser = await openBrowser(browserEnv().HB_UI_BROWSER);
-  t.after(() => browser.close());
-  assert.equal(await withPage(browser, `${base}/clean`, { width: 1440 }, ({ evaluate }) => evaluate("document.querySelector('h1').textContent")), 'A clean page');
-  const { gpu } = await browser.send('SystemInfo.getInfo');
-  assert.equal(gpu.auxAttributes.glRenderer, '', 'the browser started a 3D renderer');
+  const renderer = async (options) => {
+    const browser = await openBrowser(browserEnv().HB_UI_BROWSER, options);
+    t.after(() => browser.close());
+    assert.equal(await withPage(browser, `${base}/clean`, { width: 1440 }, ({ evaluate }) => evaluate("document.querySelector('h1').textContent")), 'A clean page');
+    return (await browser.send('SystemInfo.getInfo')).gpu.auxAttributes.glRenderer;
+  };
+  // Without a renderer Chrome 153 and its headless shell answer '', the Google Chrome on GitHub's Linux machine 'Disabled'.
+  const none = (answer) => ['', 'Disabled'].includes(answer);
+  const plain = await renderer();
+  assert.ok(none(plain), `the browser started a 3D renderer: ${plain}`);
+  const software = await renderer({ software3d: true, commandMs: 120000 });
+  assert.ok(software && !none(software), `a started 3D renderer must not pass for none: ${software}`);
 });
 
 test('failed drawing leaves no inspection profile', { skip }, async () => {

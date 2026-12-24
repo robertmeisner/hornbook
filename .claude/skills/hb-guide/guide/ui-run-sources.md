@@ -61,7 +61,7 @@ When a project is open on this dashboard and also reports from its other system,
 
 **Earlier runs** holds all the others, newest first, 25 on a page with **Previous** and **Next**.
 
-Each row gives the task, project, workflow, state, time and system. A column that would say the same in every row is left out, and the machine's nickname appears only when several machines report. `No result` means the run started but no result was recorded. `Not started` means its start failed.
+Each row gives the task, project, workflow, state, time and system. A column that would say the same in every row is left out, and the machine's nickname appears only when several machines report. `No result` means the run started but no result was recorded. `Not started` means its start failed. `Cancelled` means that somebody stopped the run, by the same rule as on Workflows; a system on an older release still reports such a run by its verdict. The title of the task stands with its number when the project is open on this dashboard and its task list has been read; the page never waits for it.
 
 - Select the workflow to open the run. This works when the run was made in a project this dashboard shows, whatever key its report uses.
 - Select the task to open it. This also works for a project shown here under the same name as in the report.
@@ -69,7 +69,7 @@ Each row gives the task, project, workflow, state, time and system. A column tha
 
 ## Find a run
 
-Open **Find a task or filter the runs**. Type a task number, such as `DH-12` or just `12`, and press **Filter**. Or choose a state, project, system or machine. Only choices that occur in the reports are offered. **Failed** covers blocked and failed runs and failed starts. **Clear filters** shows everything again.
+Open **Find a task or filter the runs**. Type a task number, such as `DH-12` or just `12`, and press **Filter**. Or choose a state, project, system or machine. Only choices that occur in the reports are offered. **Failed** covers blocked and failed runs and failed starts, and a cancelled run is under **Other**. **Clear filters** shows everything again.
 
 ## When a report is old or missing
 

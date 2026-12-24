@@ -9,14 +9,23 @@ It shows every project together. Choose a project at the top to see it alone; it
 1. The sentence: how many agents work, what is landing, what has failed and what waits for a person.
 2. What needs a look first: failures, agents that stand still, and what waits for a person.
 3. Each agent at its step, with its task, its time, and its model and effort.
-4. The stations of a task, from idea to acceptance, with the tasks at each.
+4. The stations of a task, from idea to done, with the tasks at each, and between them how many tasks went each way in the last hour and the last day. A click on a station's number opens its tasks.
 5. Every finished task, day by day since the first, and a search.
 6. The landing, with its progress and about how long it still takes.
-7. What ended or moved in the last ten minutes.
+7. What ended or moved in the last ten minutes, one line for each task's steps.
+8. At the foot, a strip of the last 24 hours with its landings, new versions and failures.
 
 The [manual page](manual/fun-mode.md) explains each part.
 
-Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens. A day and a finished task say all they have, so the first touch opens them.
+Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.
+
+## The flow and the last day
+
+The stations fill as tasks gather there, and `+4` on one says that four more stand there than an hour ago. An arrow between two stations is wider the more tasks went that way in the last day, and its dots run closer together and faster the more went in the last hour. Arrows that point back show work that was sent back.
+
+**Play the last day** replays the last 24 hours in about 75 seconds and ends at now. You can also move the handle on the strip with the mouse, with a finger or with the arrow keys. The whole page then shows that earlier time and names it at the top; **Back to now** leads back in one press. The finished tasks by day stay as they are now.
+
+With reduced motion switched on in your system, the replay goes in steps of an hour and nothing drifts.
 
 ## Find a finished task
 
@@ -28,17 +37,19 @@ A task's time is the time of its last recorded acceptance decision, on the day i
 
 ## How soon a change shows
 
-An open page asks about once a second, and not at all while its tab is hidden. A run that starts, stops, ends or goes a step on, a finished test file of a landing and a recorded step of a task show about two seconds after hb has them on record. The number of tasks at each station follows the panel's reading of the backlog, about once a minute; a finished task joins its day within 15 seconds after that reading.
+An open page asks about once a second, and not at all while its tab is hidden. A run that starts, stops, ends or goes a step on, a finished test file of a landing and a recorded step of a task show about two seconds after hb has them on record. The number of tasks at each station follows the panel's reading of the backlog, about once a minute; a finished task joins its day within 15 seconds after that reading. What moved between the stations and the strip of the last day follow within about ten seconds.
 
 ## What it does not do
 
 - It changes nothing and has no buttons that start or stop work.
 - It loads nothing from the internet.
 - It adds no second reading of the run list or the backlog: it uses those the other pages keep, and otherwise looks only at what was added to a few files.
-- It guesses nothing. What cannot be read is named on the page, and a number that no record gives is left out.
+- It guesses nothing. A move that the records do not settle is left out. What cannot be read is named on the page, and a number that no record gives is left out.
 
 ## The answer behind the page
 
 `/hb-ui/fun/now.json` gives the same state as data, for all projects or with `?project=<project>` for one. A value that is not known is `null`, and `unknown` names in words what could not be read. It holds no log text, no paths and no costs.
+
+`/hb-ui/fun/history.json` gives the events of the last three days for each project, with the titles of the tasks they name. With `?since=<time>` it gives only what came after that time. The page asks for all of it once and afterwards only for what is new. A project whose records cannot be read says so in its own `unknown`, and the others are complete.
 
 `/hb-ui/fun/done.json` gives every finished task with its title and, where recorded, its time (`at`). Each answer carries a mark, `since`; ask again with `?since=<mark>` to get only what is new, where a task that was opened again comes as `gone`. After a restart of `hb ui` an old mark gives everything once more.

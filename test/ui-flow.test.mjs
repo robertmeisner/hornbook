@@ -366,6 +366,20 @@ test('time block', () => {
   assert.match(lead[0], /^Check took 81% /);
 });
 
+// DH-2897: a finished step's box holds its name, time and result; what model a step still to run gets is news.
+test('the box of a finished step leaves out its model, which stands under Steps; a planned or running step names it', () => {
+  const model = 'gpt-6.3-astra, high';
+  const states = ['completed', 'failed', 'stopped', 'running', 'pending', 'waiting'];
+  const html = renderFlow({ nodes: states.map((state, i) => step(state, i ? [states[i - 1]] : [], { state, label: model, durationMs: i < 3 ? MIN : null })) }, 'run');
+  const item = (id) => html.slice(html.indexOf(`data-phone="${id}"`)).split(/<\/(?:a|div)>/)[0];
+  for (const state of states) {
+    const done = ['completed', 'failed', 'stopped'].includes(state);
+    assert.equal(item(state).includes('class="model"'), !done, `phone item, ${state}`);
+    if (state !== 'running') assert.equal(barOf(html, state).includes('class="model"'), !done, `box, ${state}`);
+    if (done) assert.match(barOf(html, state), new RegExp(`class="name">${state}<[\\s\\S]*class="dur">1 min 00 s<`), 'its name and time stay');
+  }
+});
+
 test('phone', () => {
   const html = renderFlow(groom(), 'run');
   const list = html.match(/<ol class="flow-list">([\s\S]*?)<\/ol>/)?.[1];

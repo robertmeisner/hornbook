@@ -255,7 +255,7 @@ test('a run no console draws shows its finished steps finished and its skipped s
   assert.deepEqual(steps(track).map((s) => [s.name, s.sign]), [['prepare', 'done'], ['plan', 'done'], ['implement', 'done'], ['check', 'done'], ['audit', 'skipped'], ['review', 'running'], ['finish', 'not-yet']]);
   assert.deepEqual(bubbles(track).map((b) => b.lines[2]).slice(3), ['State: done', 'State: skipped', 'State: running now', `${UNREAD[0].toUpperCase()}${UNREAD.slice(1)}`], 'a state this page does not know stays faded, never guessed');
   assert.deepEqual(asked, [['shop', ID(1)]], 'the run is asked for once');
-  assert.equal(shortOf(track), 'Step 4 of 5', 'the scripts that prepare and check are not counted');
+  assert.equal(shortOf(track), '4 of 7 steps done', 'a skipped step is not done');
   assert.match(OVERVIEW_VIEW.style, /^\.ov-steps-short\{display:none\}$/m, 'a wide window shows the signs alone');
   assert.match(OVERVIEW_VIEW.style, /^@media \(max-width:760px\)\{\.ov-steps\{display:none\}\.ov-steps-short\{display:inline\}/m, 'a phone the line alone');
 });
@@ -268,23 +268,26 @@ test('the run list says what runs now: a reading that lags never shows an older 
   assert.deepEqual(await at(lagging, 'implement', 'paused'), ['done', 'done', 'paused', 'not-yet', 'not-yet', 'not-yet', 'not-yet'], 'a paused run\'s step waits');
 });
 
-test('the short line counts the steps a person knows: rounds once they start, several at once, and no line for an unknown step', async () => {
-  const rounds = mixed('hornbook-task', [['prepare', 'bash'], ['implement', 'prompt'], ['answer', 'approval'], ['verify', 'bash'], ['review-r1', 'prompt'], ['audit-r1', 'prompt'], ['save-r1', 'bash'], ['fix-r1', 'prompt'], ['review-r2', 'prompt'], ['audit-r2', 'prompt'], ['fix-r2', 'prompt'], ['close', 'bash']]);
-  const dir = fixture({ definitions: { 'hornbook-task': rounds, scripts: yaml('scripts', ['prepare', 'merge', 'check']) } });
-  const line = async (step, states, extra = {}, workflow = 'hornbook-task') => shortOf(rowOf(running(await render(dir, { list: [listed(ID(1), workflow, 'running', step, extra)].map((r) => ({ ...r, ...extra })), stepStates: () => states })), `track:shop:${ID(1)}`));
-  const built = { prepare: 'completed', implement: 'completed', answer: 'skipped', verify: 'completed' };
-  const one = { ...built, 'review-r1': 'completed', 'audit-r1': 'completed', 'save-r1': 'completed', 'fix-r1': 'completed' };
-  assert.equal(await line('implement', { prepare: 'completed' }), 'Step 1 of 2', 'no round has started');
-  assert.equal(await line('verify', built), 'Step 2 of 2', 'a script still belongs to the last counted step before it');
-  assert.equal(await line('review-r1', built), 'Step 3 of 5', 'the first round started');
-  assert.equal(await line(null, one, { active_nodes: ['review-r2', 'audit-r2'] }), 'Steps 6 and 7 of 8', 'two steps at once');
-  assert.equal(await line('close', { ...one, 'review-r2': 'skipped', 'audit-r2': 'pending' }), 'Step 5 of 5', 'the second round never started, and the total stays');
-  assert.equal(await line('close', null), null, 'before the reading nobody knows how many rounds there were');
-  assert.equal(await line('review-r1', null), 'Step 3 of 5', 'but nothing before this step is a later round');
-  assert.equal(await line('prepare', null), null, 'nothing a person knows has begun');
-  assert.equal(await line('brand-new', built), null, 'a step the definition does not hold has no number');
-  assert.equal(await line(null, built), null, 'nor has a run that names no step');
-  assert.equal(await line('merge', null, {}, 'scripts'), 'Step 2 of 3', 'a workflow of scripts alone counts them');
+// DH-2898: the line and the run's own page (`runSummary` in src/ui-workflows.mjs) say one number: the steps that are done
+// of all the workflow has, scripts and later rounds included.
+test('the short line counts the steps of a run as its own page does, and says nothing before they were read', async () => {
+  const rounds = mixed('hornbook-task', [['prepare', 'bash'], ['implement', 'prompt'], ['answer', 'approval'], ['verify', 'bash'], ['review-r1', 'prompt'], ['fix-r1', 'prompt'], ['review-r2', 'prompt'], ['close', 'bash']]);
+  const dir = fixture({ definitions: { 'hornbook-task': rounds } });
+  const line = async (step, states) => shortOf(rowOf(running(await render(dir, { list: [listed(ID(1), 'hornbook-task', 'running', step)], stepStates: () => states })), `track:shop:${ID(1)}`));
+  assert.equal(await line('prepare', { prepare: 'running' }), '0 of 8 steps done');
+  assert.equal(await line('implement', { prepare: 'completed', implement: 'running' }), '1 of 8 steps done');
+  assert.equal(await line('review-r1', { prepare: 'completed', implement: 'completed', answer: 'skipped', verify: 'completed', 'review-r1': 'running' }), '3 of 8 steps done', 'a skipped step is not done, as on the page of the run');
+  assert.equal(await line('review-r1', null), null, 'the run list alone does not say what is done');
+});
+
+test('a run a console draws has the same count in its short line as on its own page', async () => {
+  const dir = FLOW_DIR();
+  const run = runObject({ id: ID(1), workflow: 'hornbook-task', status: 'running', origin: dir, codebase: { id: 'cb1' }, startedAt: 0 });
+  const drawn = console_(dir, [{ run, events: eventsFor({ prepare: { state: 'completed', ms: MIN }, plan: { state: 'completed', ms: MIN }, implement: { state: 'running' } }) }], [{ name: 'hornbook-task', nodes: FLOW.map(([id, kind]) => ({ id, [kind]: 'x' })) }]);
+  const track = rowOf(running(await render(dir, { fetchImpl: drawn })), `track:shop:${ID(1)}`);
+  const signs = steps(track).map((s) => s.sign);
+  assert.equal(shortOf(track), `${signs.filter((s) => s === 'done').length} of ${signs.length} steps done`);
+  assert.equal(signs.filter((s) => s === 'done').length, 2);
 });
 
 test('only the newest five runs of a project are read, and a run a console draws needs no reading', async () => {
@@ -399,7 +402,14 @@ test("a run's log is found by its transcript_path too, and a workspace that is n
   const log = runLogFile(ID(1)), read = (fields) => runState.runLogs()({ id: ID(1), ...fields })?.step ?? null;
   log.add('node_start', 'implement');
   assert.equal(read(log.named), 'implement');
-  assert.equal(read({ output_root: path.relative(process.cwd(), log.row.output_root) }), null);
+  // Read from the folder above it, the bare name would lead to the log. path.relative gives an absolute path between two Windows drives.
+  const cwd = process.cwd();
+  process.chdir(path.dirname(log.row.output_root));
+  try {
+    assert.equal(read({ output_root: path.basename(log.row.output_root) }), null);
+  } finally {
+    process.chdir(cwd);
+  }
   assert.equal(read({}), null);
 });
 

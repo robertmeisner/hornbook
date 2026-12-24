@@ -15,7 +15,7 @@ import { hashFile, readJson, sha256 } from './util.mjs';
 import { parseDefinition } from './workflow-definitions.mjs';
 
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SAYS = { passed: 'passed', blocked: 'ended blocked', interrupted: 'was interrupted', 'launch-failed': 'could not start', cancelled: 'was cancelled' };
+export const SAYS = { passed: 'passed', blocked: 'ended blocked', interrupted: 'was interrupted', 'launch-failed': 'could not start', cancelled: 'was cancelled' };
 // The list may be this much older than it seems, as reading it takes seconds: a journal line wins that long.
 const MARGIN_MS = 2 * KEPT_MS;
 // How long a look waits for the kept list while the last one still stands, and how old that one may be.
@@ -87,7 +87,7 @@ export function runsReader(project, { ownRuns, now }) {
     if (!answer) return { runs: null, lately };
     const listed = new Map(answer.runs.map((r) => [r.id, r]));
     // The journal is later than the list where its line is newer than the reading of the list, or as good as.
-    const later = (r) => !(Date.parse(r.at) < answer.at - MARGIN_MS);
+    const later = (r) => Date.parse(r.at) >= answer.at - MARGIN_MS;
     const started = [...said].filter(([id, r]) => !listed.has(id) && r.launch && r.state !== 'ended' && later(r)).map(([id]) => id);
     const ids = [...listed.keys(), ...started];
     const own = new Map(ids.map((id) => [id, folderOf((listed.has(id) && runArtifactsOf(listed.get(id), id)) || said.get(id)?.artifacts, id)]));

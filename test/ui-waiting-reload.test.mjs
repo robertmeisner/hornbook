@@ -7,6 +7,7 @@ import test, { after, before, describe } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { withPage } from '../src/ui-inspect.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import { PANE_SCRIPT } from '../src/ui-tasks.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { closeServer } from './ui-server-cleanup.mjs';
 
@@ -18,6 +19,17 @@ const DONE = page('<p class="state" id="release">done</p>');
 // The page clicks its link itself, on its first load only: a click sent from the test could come after the reload.
 const CHOOSING = page(`${TAG}<p class="state">being computed</p><a id="next" href="/late">Next</a>
 <script>addEventListener('load', () => { if (!sessionStorage.clicked) { sessionStorage.clicked = 1; document.getElementById('next').click(); } })</script>`);
+// DH-2898: the board while its first report is made. Its card is clicked on the first load only, and the page notes the
+// loading line once the reload would have been due.
+const board = (state, pane = '', tag = '') => page(`${tag}${pane && `<div class="tasks-view on-board"><div class="board-col">`}<div class="tasks-bar"></div><div class="stage-scroll"><div class="stage-board"><div class="stage-card"><a class="task-link" href="/task?task=T-1">T-1</a></div></div></div>${pane && `</div>${pane}</div>`}<p class="state">${state}</p>`);
+const OPENING = board('being computed', '', TAG).replace('</body>', `<script id="tasks-pane">${PANE_SCRIPT}</script>
+<script>addEventListener('load', () => {
+  if (sessionStorage.opened) return;
+  sessionStorage.opened = 1;
+  document.querySelector('.task-link').click();
+  setTimeout(() => { sessionStorage.line = document.getElementById('page-loading').hidden ? 'hidden' : 'shown'; }, 1500);
+})</script></body>`);
+const OPENED = board('done', '<article class="task-pane"><header class="pane-head"><h2 class="pane-title">T-1</h2></header></article>');
 
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
@@ -31,13 +43,15 @@ test('a waiting page keeps its reload tag for browsers without scripts, and a fi
 
 describe('drawn', { skip }, () => {
   let server, base, browser;
-  let asked = 0;
+  let asked = 0, boards = 0, tasks = 0;
   before(async () => {
     if (lookup.error) throw lookup.error;
     server = http.createServer(async (req, res) => {
       // The late page answers well after the reload of the page that links to it was due.
       if (req.url === '/late') await delay(5000);
-      const body = { '/setup': () => ((asked += 1) === 1 ? WAITING : DONE), '/choosing': () => CHOOSING, '/late': () => DONE }[req.url]?.();
+      if (req.url === '/task?task=T-1' && (tasks += 1) === 1) await delay(2500);
+      const body = { '/setup': () => ((asked += 1) === 1 ? WAITING : DONE), '/choosing': () => CHOOSING, '/late': () => DONE,
+        '/board': () => ((boards += 1) === 1 ? OPENING : DONE), '/task?task=T-1': () => OPENED }[req.url]?.();
       res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(body ?? 'not found');
     });
@@ -51,6 +65,7 @@ describe('drawn', { skip }, () => {
 
   // Opens the address and returns { state, address } once the page says done, or as it stands after 30 seconds. The tab
   // opens blank, because withPage waits for its page's fonts and frames, which a reload would cut off.
+  let loading;
   const finished = (address) => withPage(browser, 'about:blank', { width: 1440 }, async ({ sessionId, evaluate }) => {
     await browser.send('Page.navigate', { url: `${base}${address}` }, sessionId);
     const until = performance.now() + 30000;
@@ -61,6 +76,7 @@ describe('drawn', { skip }, () => {
       if (now?.state === 'done') break;
       await delay(100);
     } while (performance.now() < until);
+    loading = await evaluate("sessionStorage.line ?? null");
     return now;
   });
 
@@ -70,5 +86,11 @@ describe('drawn', { skip }, () => {
 
   test('a link chosen while the page waits is followed, also when its page answers late', async () => {
     assert.deepEqual(await finished('/choosing'), { state: 'done', address: '/late' });
+  });
+
+  test('DH-2898: a task opened while the page waits for its first report is not lost to the reload, and a line shows it is coming', async () => {
+    // Its answer comes after the reload was due; the board then waits on, at the address of the task.
+    assert.deepEqual(await finished('/board'), { state: 'done', address: '/task' });
+    assert.equal(loading, 'shown');
   });
 });

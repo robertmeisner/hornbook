@@ -1,11 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { loadManifest } from './manifest.mjs';
 import { lockPath } from './names.mjs';
 import { repoUrl, snapshotGit } from './resolve.mjs';
 import { builderRoot, compiled } from './identity.mjs';
-import { readJson } from './util.mjs';
+import { isMain, readJson } from './util.mjs';
 
 export const ALLOWED_LICENCES = ['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC'];
 export const LICENCE_MANIFEST = 'LICENSES.md';
@@ -101,7 +100,7 @@ export function libraryNotices(root = builderRoot) {
 
 export const renderCommittedNotices = (root = builderRoot) => renderNotices(loadManifest(root, { offline: true }), readJson(lockPath(root)), [...photoNotices(root), ...libraryNotices(root)]);
 
-if (!compiled && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (!compiled && isMain(import.meta.url)) {
   fs.writeFileSync(path.join(builderRoot, NOTICES), renderCommittedNotices());
   console.log(`wrote ${NOTICES}`);
 }

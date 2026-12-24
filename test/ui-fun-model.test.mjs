@@ -5,6 +5,7 @@ import test from 'node:test';
 
 const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; };
 const { first, moments, sentence, stations } = await import('../src/ui-assets/fun/now.mjs').catch(missing);
+const { draw } = await import('../src/ui-assets/fun/draw.mjs').catch(missing);
 const { asker } = await import('../src/ui-assets/fun/ask.mjs').catch(missing);
 const made = (fn, what) => assert.equal(typeof fn, 'function', `the model of Fun mode says ${what}`);
 
@@ -87,4 +88,21 @@ test('an open page asks about once a second and a hidden page does not ask until
   await page.seen();
   await page.seen();
   assert.deepEqual([asked, waits.length], [2, 1], 'the page asks at once when it is seen again, and once');
+});
+
+// DH-2898: the address of the station named `name` on the page that shows `state`.
+const stop = (state, name) => new RegExp(`data-key="station:${name}" href="([^"]*)"`).exec(draw(state))?.[1];
+test('a number over a station opens the board of its project at that stage, or Tasks per stage when all projects show', () => {
+  const task = { id: 'DH-6', title: 'Six', stage: 'READY', priority: null, holder: null };
+  const one = now(project({ tasks: [task] })), all = now(project({ tasks: [task], landing: landing() }), project({ key: 'shelf', name: 'shelf' }));
+  assert.equal(stop(one, 'Ready'), '/p/shop/tasks?layout=board#stage-READY');
+  assert.equal(stop(one, 'Build'), '/p/shop/tasks?layout=board#stage-IMPLEMENTING');
+  for (const { name } of stations(project())) assert.equal(stop(all, name), name === 'Landing' ? '/p/shop/workflows/landing/lane-1' : '/overview#tasks-per-stage', name);
+});
+
+test('the records of one task are one line, the newest, and another task and a run keep their own', () => {
+  const step = (task, says, minute) => ({ kind: 'step', task, step: 'claim', says, at: `2026-12-20T09:5${minute}:00.000Z` });
+  const lately = [step('DH-5', 'it was reviewed', 9), step('DH-5', 'an agent took it', 7), step('DH-6', 'an agent took it', 6), step('DH-5', 'a draft was written', 5), { kind: 'run', id: 'a', task: 'DH-5', name: 'Build', verdict: 'passed', says: 'passed', at: '2026-12-20T09:54:00.000Z' }];
+  const lines = [...draw(now(project({ lately }))).matchAll(/<a class="fun-event[^>]*>(.*?) <span class="fun-quiet">/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
+  assert.deepEqual(lines, ['DH-5: it was reviewed', 'DH-6: an agent took it', 'Build of DH-5 passed']);
 });

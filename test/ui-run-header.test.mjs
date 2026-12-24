@@ -32,12 +32,23 @@ const STOPS = [
   { n: 26, record: { nodes: { prepare: 'completed', implement: 'completed', checks: 'failed' }, failedChecks: [unread('test')], nodeErrors: { checks: "Bash node 'checks' failed [exit 1]: 1 check failed" } },
     files: { 'implement-diagnostic.json': { ok: false, message: checkOutput } } },
 ];
-function stoppedRun({ n, record, files = {} }) {
+// DH-2897: stopped builds whose step names the command to run next, in the older run records cut inside a word; `at` keeps
+// them older than the ones above. Run 28 is the newer build of run 27's task and names no command.
+const ADVICE = 'use hb task fast-lane DH-1 --full --as <coordinator-or-po>, then hb deliver DH-1 for full route repair';
+const advised = (error) => ({ nodes: { prepare: 'completed', implement: 'failed' }, nodeErrors: { implement: error } });
+const cutInside = (length) => `${'the checks of the last try are red '.repeat(40).slice(0, length - ADVICE.length + 6)}; ${ADVICE}`.slice(0, length);
+STOPS.push({ n: 27, task: 'DH-27', at: 300000, record: advised(`the fast lane check failed; ${ADVICE}`) },
+  { n: 28, task: 'DH-27', at: 300000, record: advised('the lock file is out of date') },
+  { n: 29, task: 'DH-29', at: 300000, record: advised(`the fast lane check failed; ${ADVICE}`) },
+  { n: 30, task: 'DH-30', at: 300000, record: advised(cutInside(300)) },
+  { n: 31, task: 'DH-31', at: 300000, record: advised(cutInside(1000)) },
+  { n: 32, task: 'DH-32', at: 300000, record: null });
+function stoppedRun({ n, record, files = {}, task = 'DH-1', at = 400000 }) {
   const art = path.join(f.ws, 'artifacts', 'runs', ID(n));
   const workflow = files['reviews/02.json'] ? 'round-build' : 'fixture-build';
-  writeJson(path.join(art, 'run-record.json'), { run: ID(n), workflow, status: 'failed', verdict: 'blocked', startedAt: iso(0), completedAt: iso(400000), ...record });
+  if (record) writeJson(path.join(art, 'run-record.json'), { run: ID(n), workflow, status: 'failed', verdict: 'blocked', startedAt: iso(0), completedAt: iso(at), ...record });
   for (const [rel, v] of Object.entries(files)) writeJson(path.join(art, rel), v);
-  return [{ launch: `l${n}`, run: ID(n), workflow, task: 'DH-1' }, { run: ID(n), workflow, verdict: 'blocked', artifacts: art, at: iso(400000), ...(record.stopped ? { stopped: record.stopped } : {}) }];
+  return [{ launch: `l${n}`, run: ID(n), workflow, task }, { run: ID(n), workflow, verdict: 'blocked', artifacts: art, at: iso(at), ...(record?.stopped ? { stopped: record.stopped } : {}) }];
 }
 
 let f;
@@ -86,7 +97,7 @@ test('each fact once', async () => {
   assert.equal(count(text, /6 min 40 s/g), 1, `the time taken once: ${text}`);
   assert.equal(count(text, /\$1\.25/g), 1, `the cost once: ${text}`);
   assert.ok(!text.includes('steps done'), `no steps done on a settled run: ${text}`);
-  assert.match(text, /round-build of DH-1 · round 2/, 'the summary names the run, its task and its round');
+  assert.match(text, /round-build of DH-1 Task 1 · round 2/, 'the summary names the run, its task and its round');
 });
 
 test('no empty lanes', () => {
@@ -110,6 +121,7 @@ test('finishing', async () => {
 
 // The one sentence outside the fold.
 const sentence = (html) => visible(html.replace(/<details\b[\s\S]*?<\/details>/g, '')).trim();
+const next = (body) => (body.match(/<dt>What next<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '').replace(/<[^>]*>/g, '');
 const why = (body) => body.match(/<dt>Why it stopped<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '';
 
 test('a stopped run says in one sentence why it stopped, and the Overview says the same', async () => {
@@ -122,7 +134,7 @@ test('a stopped run says in one sentence why it stopped, and the Overview says t
   const said = {
     22: 'The review of round 2 found a blocker, F3: src/cart.mjs drops the last item of an order.',
     23: 'The check test failed; first failing test: keeps the last item of an order.',
-    26: 'The check test failed; first failing test: counts each item; the total follows.',
+    26: 'The check test failed; first failing test: counts each item; the total follows (test/cart.test.mjs): Error: 1 !== 2.',
     24: 'hb stopped the run at a limit: token limit reached: 5000000 of 4000000 tokens.',
   };
   for (const [n, want] of Object.entries(said)) {
@@ -136,13 +148,55 @@ test('a stopped run says in one sentence why it stopped, and the Overview says t
 
 test('a listed check that names no test takes the first failing test from the other messages of the run', () => {
   const said = (record) => runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', verdict: 'blocked', nodes: { checks: 'failed' }, failedChecks: [unread('test')], ...record } }).sentence;
-  const named = 'The check test failed; first failing test: counts each item; the total follows.';
+  const named = 'The check test failed; first failing test: counts each item; the total follows (test/cart.test.mjs): Error: 1 !== 2.';
+  const bare = 'The check test failed; first failing test: counts each item; the total follows.';
   const cut = `Bash node 'checks' failed [exit 1] running 'bash': est at test/cart.test.mjs:31:3 ✖ counts each item; the total follows (1335.76ms) Error: ${'1 is not 2 '.repeat(30)}`.slice(0, 300);
-  assert.equal(said({ nodeErrors: { checks: cut } }), named, 'the step error, cut inside a word');
+  const long = said({ nodeErrors: { checks: cut } });
+  assert.ok(long.startsWith('The check test failed; first failing test: counts each item; the total follows (test/cart.test.mjs): Error: 1 is not 2 1 is'), `the step error, cut inside a word: ${long}`);
+  assert.match(long, / (?:1|is|not|2)…$/, 'the long error ends after a whole word');
   assert.equal(said({ problems: ['gate checks is failed', `review not started: fast lane check failed; use the full route; ${checkOutput}`] }), named, 'a problem');
-  assert.equal(said({ failedChecks: [unread('lint'), 'check test failed (log: /tmp/t.log): failing test: counts each item; the total follows'] }), named, 'a later listed check');
+  assert.equal(said({ failedChecks: [unread('lint'), 'check test failed (log: /tmp/t.log): failing test: counts each item; the total follows'] }), bare, 'a later listed check');
   assert.equal(said({ failedChecks: [unread('lint'), unread('test')], problems: [checkOutput.replace('FAIL test', 'FAIL lint (npm run lint)\nFAIL test')] }), named, 'the test goes with its own check');
   assert.equal(said({ problems: ['FAIL test (npm test)\nno test is named here'] }), 'The check test failed: exit code 1.', 'the exit code when nothing names a test');
+});
+
+// DH-2897: hb keeps the end of a check's output, which can begin after the line that names the test.
+test('a failed check names its test file and the first line of the error where the kept output holds them', () => {
+  const said = (output) => runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', verdict: 'blocked', nodes: { checks: 'failed' }, failedChecks: [unread('test')], problems: [output] } }).sentence;
+  const error = 'AssertionError [ERR_ASSERTION]: the total is 3, not 4';
+  const stack = (file) => `\n      at TestContext.<anonymous> (${file}:33:10)\n      at Test.runInAsyncScope (node:async_hooks:214:14)`;
+  assert.equal(said(`FAIL test (npm test)\n the total follows (1335.76ms)\n  ${error}${stack('file:///work/shop/test/cart.test.mjs')}`),
+    `The check test failed in test/cart.test.mjs: ${error}.`, 'the file from the stack, without the folders above the project');
+  assert.equal(said(`FAIL test (npm test) the total follows (1335.76ms) ${error}${stack('C:\\work\\shop\\test\\cart.test.mjs').replace(/\s+/g, ' ')}`),
+    `The check test failed in test/cart.test.mjs: ${error}.`, 'the same on one line, from Windows');
+  assert.equal(said(`FAIL test (npm test)\n  ${error}`), `The check test failed: ${error}.`, 'the error alone');
+  const long = said(`FAIL test (npm test)\n\ntest at test/cart.test.mjs:31:3\n✖ ${'a very long name of a test '.repeat(12).trim()} (2ms)\n  ${error}`);
+  assert.ok(long.length <= 205 && long.includes('(test/cart.test.mjs): AssertionError'), `a long name leaves room for the file and the error: ${long}`);
+});
+
+test('a stopped run leads to the newer run of its task, else to the advice its record holds, else to nothing', async () => {
+  const [passedOn, newest, advice] = [await runPage(27), await runPage(28), await runPage(29)];
+  assert.match(passedOn, new RegExp(`<dt>Newer run</dt><dd><a href="/p/shop/workflows/run/${ID(28)}">`));
+  assert.ok(!passedOn.includes('<dt>What next</dt>'), 'the newer run takes the place of the advice');
+  for (const row of ['Newer run', 'What next']) assert.ok(!newest.includes(`<dt>${row}</dt>`), `no ${row} without a newer run and without advice`);
+  assert.ok(!advice.includes('<dt>Newer run</dt>'));
+  assert.equal(next(advice), 'Use hb task fast-lane DH-1 --full --as &lt;coordinator-or-po&gt;, then hb deliver DH-1 for full route repair');
+});
+
+test('advice that was cut ends after its last whole part', async () => {
+  for (const [n, length] of [[30, 300], [31, 1000]]) assert.equal(next(await runPage(n)), 'Use hb task fast-lane DH-1 --full --as &lt;coordinator-or-po&gt;', `an error cut at ${length} characters`);
+});
+
+test('the page of an ended run whose record is not here says so once and claims nothing else', async () => {
+  const body = await runPage(32);
+  assert.match(body, /<\/h1><a class="how-link"[^>]*>\?<\/a>\n<p class="run-elsewhere">The details of this run are not on this computer\.<\/p>/, 'below the heading');
+  assert.equal(count(body, /not on this computer/g), 1, 'once');
+  for (const gone of ['panel graph-section', '<dt>Changed files</dt>', 'The run record is ', 'recorded no commits', 'No reason was recorded', 'Where the time went']) assert.ok(!body.includes(gone), `no ${gone}`);
+  assert.ok(!(await runPage(9)).includes('class="run-elsewhere"'), 'a run whose record is read says nothing of it');
+  // Run 3's record is here, but in a folder the page refuses: its panel says why, and nothing says it is elsewhere.
+  const refused = await runPage(3);
+  assert.equal(count(refused, /Recorded sources are not read/g), 1);
+  for (const gone of ['class="run-elsewhere"', 'panel graph-section', 'Where the time went']) assert.ok(!refused.includes(gone), `a refused record: no ${gone}`);
 });
 
 test('a sentence made of a cut message starts and ends between words', async () => {

@@ -6,6 +6,12 @@ import path from 'node:path';
 
 const POINTER = 'version https://git-lfs.github.com/spec/v1';
 
+// The text of a pointer file, else null. Only a file under 1024 bytes can be one, so only such small files are read.
+export function pointerText(file, size) {
+  const text = size < 1024 ? fs.readFileSync(file, 'utf8') : '';
+  return text.startsWith(POINTER) ? text : null;
+}
+
 // { files, bytes }, or null when git cannot list the files.
 export function workspaceLfs(cwd) {
   const listed = spawnSync('git', ['ls-files', '-z', '--', ':(attr:filter=lfs)'], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true });
@@ -16,8 +22,7 @@ export function workspaceLfs(cwd) {
     let stat;
     try { stat = fs.lstatSync(file); } catch { continue; } // missing: deleted or not checked out
     if (!stat.isFile()) continue;
-    // Only a file under 1024 bytes can be pointer text, so only such small files are read.
-    if (stat.size < 1024 && fs.readFileSync(file, 'utf8').startsWith(POINTER)) continue;
+    if (pointerText(file, stat.size)) continue;
     files++;
     bytes += stat.size;
   }

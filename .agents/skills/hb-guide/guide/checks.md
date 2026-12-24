@@ -1,6 +1,6 @@
 # Hornbook guide: checks
 
-This page covers check tiers, check setup, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
+This page covers check tiers, check setup, checks that fall silent, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
 
 ## Check tiers
 
@@ -105,9 +105,41 @@ This assumes the worktrees are on the same filesystem and that `node_modules` is
 
 A check or `checkSetup` can also run a script a domain harness ships in a skills component; see [Checking a domain harness before tagging](customising.md#checking-a-domain-harness-before-tagging) for its installed path and for projects that disable or replace that component.
 
+## Checks that fall silent
+
+Some checks never end: a test waits for a reply that does not come, and the check stands still until its time limit, 60 minutes by default. With `checkQuietSeconds` in `hornbook.json`, hb ends a check that has printed nothing for that long, and keeps a picture of what it was waiting for. It is off until you set it. One number holds for every check:
+
+```json
+"checkQuietSeconds": 600
+```
+
+An object gives single checks a time of their own; a check it does not name has none:
+
+```json
+"checkQuietSeconds": { "test": 600, "lint": 120 }
+```
+
+The names are those in `checks` and in every tier of `checkTiers`, including `checkTiers.reportOnly.checks`. A name the project does not have, or a value that is not a number above 0, is refused when hb reads the file. The setting takes effect with the next `hb apply`.
+
+**Choose a time well above the longest silent part of a healthy run.** Some test tools print only when they end, so a healthy run of them is silent from start to finish. Only printing counts: a check that works hard without printing is ended too.
+
+**Where it holds.** For every named check in a build, in the check a groom runs first, in a conflict run, in `hb lane check` and in the merge of a single task. The silent time starts with the check, not while the check waits for its slot, and starts again with everything the check prints. `checkLimitSeconds` stays the limit for the whole check. The check setup, a test file run alone and the commands of `hb release` and `hb validate --domain` have only that limit.
+
+**What you see.** The check fails, and is not run again on its own. Its record, the run page, the landing page, the lines of `hb lane check` and the refusal of a merge say `stood still for <n> s`. The check's record holds `quiet`, `{ seconds, picture }`, beside `timedOut: true`.
+
+**The picture** is a text file beside the check's log, ending in `quiet.txt`. hb takes it before it ends the check. It holds:
+
+- the check's own processes as a tree, each with its command line;
+- the state and the processor time of each of their threads, where the system tells them;
+- the end of what the check printed.
+
+A part that cannot be read says so in one line. Taking the picture has a time limit of its own, and the check is ended even when the picture fails. The picture stays on the computer that ran the check: records name only its place and the seconds. It holds full command lines, so read it before you share it if your checks take a password or a key as an argument. It never lists environment variables.
+
 ## Git LFS content in run worktrees
 
-In a project that keeps large files in Git LFS, every run worktree first checks out their content, which can take longer than Archon allows for creating a worktree. Set `"lfs": { "runs": "pointers" }` in `hornbook.json` to give runs the LFS pointer files instead. `runs` is `pointers` or `content`, and `content` is the default; any other value or key under `lfs` is refused by the manifest check.
+In a project that keeps large files in Git LFS, every run worktree first gets a full copy of them. If your checks read only some of these files, or none, name them in `hornbook.json`, and every other file stays a small pointer: [Restoring only the LFS files checks need](#restoring-only-the-lfs-files-checks-need) shows how. The rest of this section describes the setting underneath.
+
+Checking that content out can take longer than Archon allows for creating a worktree. Set `"lfs": { "runs": "pointers" }` in `hornbook.json` to give runs the LFS pointer files instead. `runs` is `pointers` or `content`, and `content` is the default. The other key, `needs`, is the list of files the checks read; it includes `pointers`, so it needs no `runs` beside it. The manifest check refuses any other value or key under `lfs`, and `needs` together with `"runs": "content"`.
 
 With `pointers`, hb starts the Archon process of every run on that release, new or resumed, with `GIT_LFS_SKIP_SMUDGE=1`. So Archon's run worktree, the steps and checks inside the run, and the worktrees hb creates for integration host checks and for `hb lane` (its prep worktree and its check worktree), with their setup and check commands, hold pointer files instead of the content. The setting is built into the release, like `checkSetup`, so a change applies from the next release built (`hb upgrade --bump patch`), and a run keeps the setting of the release it started on.
 
@@ -115,65 +147,40 @@ With `pointers`, the same processes also get the Git setting `checkout.workers=0
 
 Some machines and prepared images tell Git LFS to skip content: `git lfs install --skip-smudge` writes `--skip` into the Git settings `filter.lfs.smudge` and `filter.lfs.process`. Without the setting, or with `content`, hb sets that skip aside for the processes it starts, in the same way and without writing a Git config file, so the run and check worktrees hold the real files there too. Git LFS may then fetch content missing from the local store, as on any other machine. Where the filter is marked as required, as `git lfs install` does, a file whose content cannot be had stops the work before any check runs, and Git's message names it, for example `clip.bin: smudge filter lfs failed`. Your own checkout and the worktrees you add by hand keep skipping. To keep pointer files in runs on such a machine, set `"lfs": { "runs": "pointers" }`, or `GIT_LFS_SKIP_SMUDGE=1` in the shell for one command. hb's setting also reaches repositories that your own tests create; a test that sets up its own `filter.lfs` on such a machine clears the `GIT_CONFIG_*` variables first.
 
-A check that needs some LFS files fills them in `checkSetup`. `git lfs checkout` copies them from the local LFS store that a repository's worktrees share, so the setup stays offline and leaves the worktree clean:
+The content that checks need comes from the local LFS store, which a repository's worktrees share, so filling it stays offline and leaves the worktree clean. The objects must be in the person's own checkout already (`git lfs pull` there); hb fetches nothing.
 
-```json
-{
-  "lfs": { "runs": "pointers" },
-  "checkSetup": ["git", "lfs", "checkout", "assets/textures/*.png"]
-}
-```
-
-This needs the objects in the person's own checkout already (`git lfs pull` there); hb fetches nothing. `hb doctor`, in a project whose index holds files with the `filter=lfs` attribute, prints one information line with their count, their total size and whether the active release gives runs pointers or content. For content it says that each run gets a full copy of that size, and names `"lfs": { "runs": "pointers" }` as the setting that avoids it. The size is what the pointers in Git name; a file that is marked for Git LFS but was committed without a pointer is counted but adds nothing to the size. The next line, `lfs check setup:`, shows what the newest recorded check setup cost: its run and workflow, how many seconds it took, and the bytes of LFS content in its worktree once it ended, for example `lfs check setup: run 3ba1c5ad (hornbook-task) took 361 s; 11234567890 bytes (11.2 GB) of LFS content in its worktree`. A failed setup shows `failed (exit <code>)` or `timed out` with no byte count, and a project with no recorded setup shows `lfs check setup: unknown; no recorded run has a check setup record`. The number comes from the files in the worktree, not from the LFS store, so it is not a download size; in content mode those files were there before the setup ran. When runs get pointers and the setup still filled in every LFS file, the line ends with `that is every LFS file: name in checkSetup only those a check reads`; the next part shows how. The `hb doctor --json` report holds the total as `lfs.bytes` and the setup's facts as `lfs.setup`, and the run's `check-setup.json` holds them as `lfs: { files, bytes }` (`null` after a failed setup).
+`hb doctor`, in a project whose index holds files with the `filter=lfs` attribute, prints one information line with their count, their total size and whether the active release gives runs pointers or content. For content it says that each run gets a full copy of that size, and names `"lfs": { "runs": "pointers" }` as the setting that avoids it. The size is what the pointers in Git name; a file that is marked for Git LFS but was committed without a pointer is counted but adds nothing to the size. The next line, `lfs check setup:`, shows what the newest recorded check setup cost: its run and workflow, how many seconds it took, and the bytes of LFS content in its worktree once it ended, for example `lfs check setup: run 3ba1c5ad (hornbook-task) took 361 s; 11234567890 bytes (11.2 GB) of LFS content in its worktree`. A failed setup shows `failed (exit <code>)` or `timed out` with no byte count, and a project with no recorded setup shows `lfs check setup: unknown; no recorded run has a check setup record`. The number comes from the files in the worktree, not from the LFS store, so it is not a download size; in content mode those files were there before the setup ran. When runs get pointers and the setup still filled in every LFS file, the line ends with `that is every LFS file: name in lfs.needs only those a check reads` (`checkSetup` in a project without the list); the next part shows how. The `hb doctor --json` report holds the total as `lfs.bytes` and the setup's facts as `lfs.setup`, and the run's `check-setup.json` holds them as `lfs: { files, bytes }` (`null` after a failed setup).
 
 ### Restoring only the LFS files checks need
 
-A `checkSetup` that restores every LFS file (`git lfs checkout` with no path) pays for content no check reads, on every run: in one media project that was about 11 GB and 6 minutes per run. Restore only what the checks read instead, from a list the project keeps in Git:
+Name the files your checks read in `lfs.needs`. Runs then hold pointer files, and before the checks hb fills just the named files:
 
-1. The need list, `checks/lfs-needs.txt`: one path or glob per line, for each LFS file a check reads; `#` starts a comment.
+```json
+{
+  "lfs": { "needs": ["clips/checks/*.mp4", "fixtures/audio/short.wav"] }
+}
+```
 
-   ```text
-   # LFS files the checks read; update this list when a check starts reading another one.
-   assets/textures/*.png
-   fixtures/audio/short.wav
-   ```
+- **Names and patterns.** A pattern finds files the way `git ls-files` does, so `clips/checks/*.mp4` also finds `clips/checks/intro/a.mp4`. Prefer a pattern for a folder, such as `clips/checks/*.mp4`, when tasks keep adding clips: the list then stays as it is, while two tasks that each add a name to it collide when they land. Keep single names for exceptions.
+- **No file at all.** `"needs": []` says that the checks read no Git LFS file, so no run copies any. `hb init`, and `hb apply` where it creates the settings, write this empty list in a project that already has Git LFS files, and say so in one line. If your project should use the list of its profile, remove the empty one: a project's own `lfs` replaces the profile's as a whole.
+- **When something is missing.** The setup stops before the checks, and before your own `checkSetup`, when a name matches no Git LFS file or a named file has no content on this computer. Its message names the file, so a missing clip does not look like a failed test. For missing content, run `git lfs pull` in your own checkout.
+- **Your own setup.** `checkSetup` is not needed for these files. When the project has one, it runs after they are filled.
+- **Where the list is read.** hb reads it from the settings of the commit it checks, so a task that adds a clip and its name takes effect in that task's own run. A commit that sets no list gets the one of its release, which can come from a profile. Turning the list on or off, or a changed list in a profile, takes effect from the next release built (`hb upgrade --bump patch`).
+- **Older commits.** A commit from before the first release with the list lacks the script that fills the files, so its setup fails there with `Cannot find module`, as with any new setup script.
 
-2. A setup script, `scripts/lfs-restore.mjs`, that restores only the listed paths from the local LFS store, offline, and then guards only those: it fails when a listed file is still pointer text, so a missing object stops the checks with a clear message instead of a confusing test failure. A pattern finds files the way `git ls-files` does, so `audio/*.wav` also finds `audio/sub/b.wav`; a line that matches no file stops the script before anything is filled in, and Git's message names the line.
+A check that reads a file you did not name finds a pointer and fails on it; add the name in the same change. After the next run, `hb doctor`'s `lfs check setup:` line shows the setup's time and the LFS bytes in its worktree, so you can compare the saving with earlier runs.
 
-   ```js
-   import { execFileSync } from 'node:child_process';
-   import fs from 'node:fs';
+**Looking at one file.** To view, hear or compare a file that is still a pointer, ask for its place in the shared LFS store:
 
-   const needs = fs.readFileSync('checks/lfs-needs.txt', 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-   if (!needs.length) process.exit(0); // with no path, git lfs checkout would restore every LFS file
-   let listed;
-   try {
-     listed = execFileSync('git', ['ls-files', '-z', '--error-unmatch', '--', ...needs], { encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'inherit'] }).split('\0').filter(Boolean);
-   } catch { process.exit(1); } // Git has named the line that matches no file
-   // Git LFS gets the files Git found, because it reads a pattern differently. The slash keeps it to the top folder,
-   // and a ? stands for a square bracket, which would begin a pattern of its own.
-   const paths = listed.map((f) => (f.includes('/') ? f : `/${f}`).replace(/[[\]]/g, '?'));
-   // 100 at a time: Windows limits the length of a command
-   for (let i = 0; i < paths.length; i += 100) execFileSync('git', ['lfs', 'checkout', '--', ...paths.slice(i, i + 100)], { stdio: 'inherit' });
-   const pointers = listed.filter((f) => fs.statSync(f).size < 1024 && fs.readFileSync(f, 'utf8').startsWith('version https://git-lfs.github.com/spec/v1'));
-   if (pointers.length) {
-     console.error(`still LFS pointer text: ${pointers.join(', ')}; run git lfs pull in your own checkout`);
-     process.exit(1);
-   }
-   ```
+```sh
+node .archon/workflows/hornbook/.shared/lfs-needs.mjs path clips/intro.mp4
+```
 
-3. The setting in `hornbook.json`, from the next release built:
+It prints a path that holds the content and leaves the pointer in the work folder, so nothing is copied. Never write there: every worktree of the repository reads the same file. The command refuses a file that is not in Git LFS or has no content on this computer. The path has no file extension, so an agent that opens a picture there may be asked for a line range first; with a range the picture opens.
 
-   ```json
-   {
-     "lfs": { "runs": "pointers" },
-     "checkSetup": ["node", "scripts/lfs-restore.mjs"]
-   }
-   ```
+**Without the list.** A project that sets `"lfs": { "runs": "pointers" }` and fills its files in a `checkSetup` of its own, for example with a list file and a script copied from an earlier version of this page, keeps working as before. To change over, move the names into `lfs.needs` and remove that script from `checkSetup`.
 
-When a check starts reading another LFS file, add it to the list in the same change; the guard checks only listed files, so a file left off the list stays a pointer and that check fails on it. After the next run, `hb doctor`'s `lfs check setup:` line shows the setup's time and the LFS bytes in its worktree, so the saving can be compared with the earlier runs.
-
-A `pointers` release also appends one `- Git LFS pointers:` line to the policy, so every workflow step reads it: the implement, implement-continue and fix prompts through the node core, and review and every other AI step through the policy system prompt. It tells agents that each LFS file in a run worktree is a pointer text starting `version https://git-lfs.github.com/spec/v1`, that `checkSetup` fills only the files it names and only when checks run, and that before viewing, judging, hashing or comparing an LFS file they fill just the files they need with `git lfs checkout <path>`, report a missing object rather than judge the pointer, and never treat a pointer as the file. A release without the setting, or with `content`, has no such line, and a `GIT_LFS_SKIP_SMUDGE` set in the shell adds none, since the build cannot see it.
+A `pointers` release also appends one `- Git LFS pointers:` line to the policy, so every workflow step reads it: the implement, implement-continue and fix prompts through the node core, and review and every other AI step through the policy system prompt. It tells agents that each LFS file in a run worktree is a pointer text starting `version https://git-lfs.github.com/spec/v1`, that only the named files are filled and only when checks run, and that they report a missing object rather than judge the pointer, and never treat a pointer as the file. Before viewing, judging, hashing or comparing an LFS file, they get its place in the shared store with the command above and never write there; in a project without the list, they fill just the files they need with `git lfs checkout <path>`. A release without the setting, or with `content`, has no such line, and a `GIT_LFS_SKIP_SMUDGE` set in the shell adds none, since the build cannot see it.
 
 ## Windows long paths in run worktrees
 

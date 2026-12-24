@@ -8,6 +8,7 @@ import path from 'node:path';
 import { hb, outcomeFixture } from './clean-fixture.mjs';
 import { noMetrics, noRuns } from './ui-page-helpers.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
+import { sizeText } from '../src/run-records.mjs';
 
 test('project Overview refresh reads only a valid local saved estimate', async t => {
   const f = outcomeFixture();
@@ -30,7 +31,10 @@ test('project Overview refresh reads only a valid local saved estimate', async t
   const html = await render();
   assert.match(html, /2 min ago/);
   assert.match(html, /hb clean --completed-worktrees-only --save-preview/);
-  for (const [name, group] of Object.entries(data.estimates)) assert.ok(html.includes(name + ': ' + group.count + ' worktrees (' + group.bytes + ' bytes)'));
+  const { successful, failed } = data.estimates;
+  const held = ({ count, bytes }) => (count ? `${count} ${count === 1 ? 'worktree' : 'worktrees'}, ${sizeText(bytes)}` : 'none');
+  assert.ok(html.replace(/<\/?time[^>]*>/g, '').includes(`<p>Successful runs keep ${held(successful)}; failed runs keep ${held(failed)}. Estimated 2 min ago.</p>`), html.match(/<section class="panel ov-clean">.*/)?.[0]);
+  assert.doesNotMatch(html, /\d bytes/, 'no number a person has to divide');
   for (const bad of ['{', 'x'.repeat(5000), JSON.stringify({ ...data, project: 'foreign' }), raw.replace('"count": 1', '"count": "<script>unsafe"')]) {
     fs.writeFileSync(file, bad);
     const page = await render();

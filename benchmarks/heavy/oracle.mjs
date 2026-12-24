@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { sha256 } from '../../src/util.mjs';
+import { isMain, sha256 } from '../../src/util.mjs';
 import { datasetName, validateStagedInputs } from './dataset.mjs';
 import { runSandbox } from './sandbox.mjs';
 
@@ -137,7 +136,7 @@ export function oracleProof(config, referencePath, referenceSha256, sandbox = ru
     verifierImage: instance.source.verifierImage, snapshotSha256: config.dataset.snapshotSha256, referenceSha256, runs };
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   try {
     const [, , config, reference, digest] = process.argv;
     if (!config || !reference || !/^[a-f0-9]{64}$/.test(digest ?? '') || process.argv.length !== 5) {

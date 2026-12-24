@@ -312,8 +312,10 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
     foreignBacklog();
     if (unnamed && createsLedger(project)) throw noName();
   }
-  if (!exists(manifestPath(project)) && initProject(project, { platform, as: actor ?? process.env.HB_ACTOR }).manifest === 'created') {
-    console.error(newProjectLimitsLine(project));
+  if (!exists(manifestPath(project))) {
+    const created = initProject(project, { platform, as: actor ?? process.env.HB_ACTOR });
+    if (created.lfsNote) console.error(created.lfsNote);
+    if (created.manifest === 'created') console.error(newProjectLimitsLine(project));
   }
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');

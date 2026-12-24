@@ -7,14 +7,15 @@ import { draw } from './ui-assets/fun/draw.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { nowReader } from './ui-fun-data.mjs';
 import { doneReader } from './ui-fun-done.mjs';
+import { historyReader } from './ui-fun-history.mjs';
 import { builderRoot } from './identity.mjs';
 import { barePage, releaseBanner } from './ui-shell.mjs';
 
 const BASE = '/hb-ui/fun/', TYPES = { '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs'].flatMap((name) => {
+const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'place.mjs', 'flow.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs'].flatMap((name) => {
   try { return [[name, fs.readFileSync(path.join(builderRoot, 'src', 'ui-assets', 'fun', name), 'utf8')]]; } catch { return []; }
 }));
-const ANSWERS = { 'now.json': nowReader, 'done.json': doneReader };
+const ANSWERS = { 'now.json': nowReader, 'history.json': historyReader, 'done.json': doneReader };
 
 function page(projects, chosen, state, { boot, notice }) {
   const link = (href, name, on) => `<a href="${escapeHtml(href)}"${on ? ' aria-current="page"' : ''}>${escapeHtml(name)}</a>`;

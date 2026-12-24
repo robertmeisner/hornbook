@@ -223,7 +223,9 @@ export function gather(outDir, {
   return out;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// Node gives import.meta.url with symlinks resolved, so the script path is compared resolved too.
+const isMain = () => { try { return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url; } catch { return false; } };
+if (isMain()) {
   const [cmd, outDir, ...rest] = process.argv.slice(2);
   const opt = (name) => { const i = rest.indexOf(`--${name}`); return i < 0 ? undefined : rest[i + 1]; };
   try {

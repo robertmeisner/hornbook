@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.767.
+Applies to builder 0.12.773.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -68,9 +68,10 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Re-adopting a moved local remote](guide/local-remote.md#re-adopting-a-moved-local-remote)
   - [A bare outside the store](guide/local-remote.md#a-bare-outside-the-store)
   - [Git LFS data: checkouts, worktrees, clones and bares](guide/local-remote.md#git-lfs-data-checkouts-worktrees-clones-and-bares)
-- [`guide/checks.md`](guide/checks.md): This page covers check tiers, check setup, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
+- [`guide/checks.md`](guide/checks.md): This page covers check tiers, check setup, checks that fall silent, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
   - [Check tiers](guide/checks.md#check-tiers)
   - [Check setup](guide/checks.md#check-setup)
+  - [Checks that fall silent](guide/checks.md#checks-that-fall-silent)
   - [Git LFS content in run worktrees](guide/checks.md#git-lfs-content-in-run-worktrees)
     - [Restoring only the LFS files checks need](guide/checks.md#restoring-only-the-lfs-files-checks-need)
   - [Windows long paths in run worktrees](guide/checks.md#windows-long-paths-in-run-worktrees)
@@ -427,7 +428,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/pump-resume-answered.md`](guide/pump-resume-answered.md): When a build of a task stopped to ask the coordinator something and failed, and the PO has since recorded an answer for every item it asked, [`hb pump`](guide/parallel.md#keeping-the-places-full) continues that build by itself, as the same run, once, as it does for a build that paused to ask.
 - [`guide/replay.md`](guide/replay.md): `hb replay` checks, without calling any model or service, whether a release would judge this project's recent runs the way they were judged; this page gives its options and what it compares.
 - [`guide/jev-advice.md`](guide/jev-advice.md): With Jev mode on, a `hornbook-task` builder can ask Jev whether each acceptance criterion is met, and a reviewer can ask whether a blocker it is about to report is real; this page says what is asked, what is sent, where each request is recorded and how `hb metrics` counts it.
-- [`guide/test-coverage.md`](guide/test-coverage.md): Once a UTC day one landing check also measures how much of each hb module the tests ran, and `hb brief` shows the totals and the least covered modules in a `test coverage` section, so a person sees where tests are missing without running anything.
+- [`guide/test-coverage.md`](guide/test-coverage.md): Once a week one landing check also measures how much of each hb module the tests ran, and `hb brief` shows the totals and the least covered modules in a `test coverage` section, so a person sees where tests are missing without running anything.
 - [`guide/landing-privacy.md`](guide/landing-privacy.md): A landing can stop work that would publish a private e-mail address, a home-folder path or the machine's name. This page says how a project turns the check on, what it stops and what to do next.
 - [`guide/operational-workflows.md`](guide/operational-workflows.md): A procedure the coordinator keeps repeating by hand, such as a staging release, can become a workflow of the project's own: hb runs it step by step, records each run and shows it in hb ui. This page builds one bash-only example.
   - [When a procedure is worth a workflow](guide/operational-workflows.md#when-a-procedure-is-worth-a-workflow)
@@ -483,6 +484,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [When a report is old or missing](guide/ui-run-sources.md#when-a-report-is-old-or-missing)
 - [`guide/coordinator-note.md`](guide/coordinator-note.md): A coordinator can leave one short note on this computer, so a new chat, another coordinator or another model sees what the work was aiming at and what came next.
   - [Save, replace and clear](guide/coordinator-note.md#save-replace-and-clear)
+  - [Mark as read, look back and remove](guide/coordinator-note.md#mark-as-read-look-back-and-remove)
   - [Where it shows](guide/coordinator-note.md#where-it-shows)
   - [Limits](guide/coordinator-note.md#limits)
   - [Privacy](guide/coordinator-note.md#privacy)
@@ -541,6 +543,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [What hb leaves to people](guide/numbered-files.md#what-hb-leaves-to-people)
 - [`guide/ui-fun-mode.md`](guide/ui-fun-mode.md): Fun mode is a page for watching your agents work, or for showing somebody what they do. Choose **Fun mode** at the foot of the menu on any page. It fills the window, says in one sentence what is going on, and follows the work while it is open.
   - [What it shows](guide/ui-fun-mode.md#what-it-shows)
+  - [The flow and the last day](guide/ui-fun-mode.md#the-flow-and-the-last-day)
   - [Find a finished task](guide/ui-fun-mode.md#find-a-finished-task)
   - [How soon a change shows](guide/ui-fun-mode.md#how-soon-a-change-shows)
   - [What it does not do](guide/ui-fun-mode.md#what-it-does-not-do)

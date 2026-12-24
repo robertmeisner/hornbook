@@ -169,7 +169,8 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   // The candidate's own step caps (DH-1051): the scratch project mirrors no runs, so deriving there would record none and
   // the rebuilt release would differ from the candidate. A candidate built before derived caps has none and adds no key.
   // The layers are the original project's (DH-2866): in the mirror the shipped harness is a folder like any other.
-  const script = `import { buildRelease } from ${JSON.stringify(moduleUrl)}; const result = await buildRelease(process.argv[1], { outDir: process.argv[2], recovery: true, stepCaps: ${JSON.stringify(release.stepCaps ?? null)}, layers: ${JSON.stringify(manifest.layers ?? null)} }); process.stdout.write(JSON.stringify(result))`;
+  // So are the places of its policy lines (DH-2911): the mirror writes the manifests on one line.
+  const script = `import { buildRelease } from ${JSON.stringify(moduleUrl)}; const result = await buildRelease(process.argv[1], { outDir: process.argv[2], recovery: true, stepCaps: ${JSON.stringify(release.stepCaps ?? null)}, layers: ${JSON.stringify(manifest.layers ?? null)}, policySources: ${JSON.stringify(manifest.policySources)} }); process.stdout.write(JSON.stringify(result))`;
   let result;
   try {
     result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project, output], { env, ...startEnv(env) })).stdout);

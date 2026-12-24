@@ -16,7 +16,7 @@ import { FOLD_AT, errorView, fold, ledgerToggle, listArgs } from './ui-backlog.m
 import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, tabs, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
 import { findTasks } from './ui-find.mjs';
-import { historyCard, historyRuns } from './ui-history.mjs';
+import { historyCard, historyRuns, settledLine } from './ui-history.mjs';
 import { laneState } from './lane.mjs';
 import { LONG_TEXT_STYLE, itemText } from './ui-long-text.mjs';
 import { cut, nextStep, nextSteps, showRow, waitText } from './ui-next.mjs';
@@ -25,6 +25,7 @@ import { waitingFor } from './ui-shell.mjs';
 import { runRecordReader } from './runs.mjs';
 import { FOCUS_SCRIPT, LINKS_FOCUS_SCRIPT } from './ui-task-focus.mjs';
 import { settledRow, taskRunsTable } from './ui-run-row.mjs';
+import { cancellation } from './ui-run-reason.mjs';
 import { LIMITS, readActive, readJournal, recordedRow, taskRunStates } from './ui-workflows.mjs';
 
 // DH-1749: the Find results the page lists, and the longest Find text it reads.
@@ -86,8 +87,11 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-pane .detail code{background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);padding:1px 5px;font:var(--text-sm) var(--font-mono)}
 .task-text pre{overflow:auto;padding:10px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius)}.task-text pre code{background:none;border:0;padding:0}
 .task-pane .doc-unlinked{color:var(--muted)}
-.pane-head{display:flex;flex-direction:column;gap:8px;margin:0 0 16px}
-.pane-title{margin:0;font-size:var(--text-xl);line-height:1.3;overflow-wrap:anywhere;text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
+/* The title is part of the line, its end kept free for the question mark, so the mark never stands alone. */
+.pane-head{margin:0 0 16px}
+.pane-head>:not(.pane-title,.how-link){margin-top:var(--space-2)}
+.pane-title{display:inline;margin:0;padding-inline-end:calc(1.6*var(--text-xs) + var(--space-2));font-size:var(--text-xl);line-height:1.3;overflow-wrap:anywhere;text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
+.pane-head>.how-link{margin-left:calc(-1.6*var(--text-xs))}
 .parent-note{margin:0;font-size:var(--text-sm)}
 .pane-chips{display:flex;flex-wrap:wrap;gap:6px}
 .cond-chip{display:inline-flex;align-items:center;padding:0 9px;border:1px solid color-mix(in srgb,var(--accent) 25%,transparent);border-radius:var(--radius-pill);background:var(--accent-soft);font-size:var(--text-xs);font-weight:var(--weight-strong);white-space:nowrap}
@@ -101,7 +105,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .fact-label{color:var(--muted)}
 .pane-actions{display:flex;gap:14px;margin:0;font-size:var(--text-sm)}
 .pane-actions .pane-close{margin-left:auto}
-.pane-head .card-live{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:var(--text-sm);text-decoration:none;overflow-wrap:anywhere}
+.pane-head .card-live{display:block;width:fit-content;color:var(--accent);font-size:var(--text-sm);text-decoration:none;overflow-wrap:anywhere}
 .pane-head .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
 .advice-source{font-size:var(--text-xs);white-space:nowrap}
 .empty-sections,.answered-mark{color:var(--muted);font-size:var(--text-sm)}
@@ -177,23 +181,29 @@ function adviceLine(f) {
 }
 
 // The facts row: first what comes next and who does it (DH-2879), then each fact that has a value and that the line does
-// not already say. tasks: the page's list rows, for the stages of the tasks it waits for; href: the page's address with
-// the chosen task replaced.
-function factsRow(project, show, href, tasks, now) {
+// not already say. tasks: the page's list rows, for the stages of the tasks it waits for and the open ones that wait for
+// it; rows: its history, for what a finished task's line says (DH-2898); href: the page's address with the chosen task
+// replaced.
+function factsRow(project, show, href, tasks, now, rows) {
   const link = (id) => `<a href="${esc(href({ task: id }))}">${esc(id)}</a>`;
   const deps = show.meta?.dependencies ?? [];
   const children = show.derived?.children ?? [];
   const line = nextStep(showRow(show), { waiting: [...(project.needsYou ?? []), ...(project.agentQueue ?? [])], stages: new Map(tasks.map((t) => [t.id, t.stage])), now })?.line ?? '';
   const claimant = show.derived?.claim?.actor?.id;
+  const stage = show.derived?.stage;
+  const settled = FINISHED.has(stage) ? settledLine(rows, now) : '';
+  const blocks = FINISHED.has(stage) || stage === 'ACCEPTANCE' ? [] : tasks.filter((t) => t.dependencies?.includes(show.id) && !FINISHED.has(t.stage));
   const fact = (label, html) => `<li><span class="fact-label">${esc(label)}</span> ${html}</li>`;
   const facts = [
     line && `<li class="fact-waits">${esc(line)}</li>`,
+    settled && `<li class="fact-waits">${settled} · <a href="#task-history">History</a></li>`,
     show.meta?.priority && fact('Priority', esc(show.meta.priority)),
     show.owner && fact('Owner', esc(show.owner)),
     claimant && !line.includes(claimant) && fact('Claimed by', esc(claimant)),
     show.derived?.parent && fact('Parent', link(show.derived.parent)),
     children.length && fact(`${children.length} ${children.length === 1 ? 'child' : 'children'}`, children.map((c) => `${link(c.id)} ${stageChip(c.stage)}`).join(', ')),
     deps.length && fact('Depends on', deps.map(link).join(', ')),
+    blocks.length && fact('Blocks', blocks.map((t) => link(t.id)).join(', ')),
   ].filter(Boolean);
   // DH-1735: a parent is never worked on itself; its stage is derived from its children's (components/backlog/lib/state.mjs).
   const note = children.length ? `<p class="muted parent-note">This task's stage follows its children: it shows the earliest stage among them.</p>` : '';
@@ -219,17 +229,28 @@ export function runsCard(project, taskId, history, ctx, journal = readJournal(pr
   return `<section><h2>Workflow runs</h2>${taskRunsTable(project, all.map((r) => settledRow(r)), ctx?.now ?? Date.now())}<p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
+// DH-2908: whether the build a `run` receipt tells of was cancelled, as the run journal of this computer knows it. A run
+// taken up again has a journal row for each try; the one nearest in time is the receipt's.
+function cancelledBuild(project, journal) {
+  const readRecord = runRecordReader(project.dir);
+  return (receipt) => {
+    const apart = (v) => Math.abs(Date.parse(v.at) - Date.parse(receipt.at));
+    const [row] = journal.verdicts.filter((v) => v.run === receipt.actor.session).sort((a, b) => apart(a) - apart(b));
+    return receipt.outcome !== 'passed' && Boolean(row && cancellation(row, readRecord(row.artifacts).record));
+  };
+}
+
 // A condition's chip; none for a pause, which the line on what comes next says with its time and reason (DH-2879).
 const conditionChip = (condition) => (condition && String(condition).toUpperCase() !== 'PAUSED' ? chip(condition, 'cond-chip') : '');
 
 // One task's detail: a header with the id and title, stage and condition chips, a facts row and the Copy link and Links
 // actions; then the description folded after its first paragraph and, each only when not empty, the criteria, open
 // questions, notes folded with their paragraph count, open findings and review and code-review advice, with one muted
-// line naming the empty ones; last the history timeline (src/ui-history.mjs) and workflow runs. href: the page's address
+// line naming the empty ones; last what its runs made (DH-2898), the history timeline (src/ui-history.mjs) and workflow runs. href: the page's address
 // with values replaced. DH-1567: a code-findings read still running leaves out its advice section and its empty-line
 // name, a history read still running shows a loading line, and the pane then reloads itself. DH-1841: live: each task's
 // run in progress (runsByTask), shown as the card's live line under the chips; close: the Close action of the board and Links (DH-2345).
-function taskPane(project, id, read, ctx, href, { live, journal, media, tasks = [], close = false } = {}) {
+function taskPane(project, id, read, ctx, href, { live, journal = readJournal(project.dir), media, tasks = [], close = false } = {}) {
   const args = paneArgs(project, id);
   const [show, code, history] = args.map(read);
   const now = ctx?.now ?? Date.now();
@@ -272,15 +293,15 @@ function taskPane(project, id, read, ctx, href, { live, journal, media, tasks = 
   const loading = !code || !history;
   return `${loading ? RELOAD : ''}<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>${how('a-tasks-page')}
 <div class="pane-chips">${stageChip(show.derived?.stage ?? '')}${condition}</div>
-${live ? `<div data-live="pane-run"><span data-key="pane-run" style="display:contents">${liveLine(project, live.get(show.id), now)}</span></div>` : ''}${factsRow(project, show, href, tasks, now)}
-<p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(href({ task: show.id, layout: 'links' }))}">Links</a>${close ? `<a class="pane-close" href="${esc(href({ task: null }))}">Close</a>` : ''}</p></header>
+${live ? `<div data-live="pane-run"><span data-key="pane-run" style="display:contents">${liveLine(project, live.get(show.id), now)}</span></div>` : ''}${factsRow(project, show, href, tasks, now, history?.history)}
+<p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(href({ task: show.id, layout: 'links' }))}#links-diagram">Links</a>${close ? `<a class="pane-close" href="${esc(href({ task: null }))}">Close</a>` : ''}</p></header>
 <div class="detail">
-${loading || ctx?.loading ? '' : featured(project, journal, show.id, null, media)}
 <section><h2>Description</h2>${how('description')}${description}</section>
 ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
 ${emptyLine}
+${loading || ctx?.loading ? '' : featured(project, journal, show.id, null, media)}
 ${history && !code ? waitingFor('Loading the code-review advice', { since: codeSince, now, cls: 'muted pane-loading' }) : ''}
-<section><h2>History</h2>${how('history')}${history ? historyCard(history.history, now, key) : waitingFor('Loading the history', { since: historySince, now, cls: 'muted pane-loading' })}</section>
+<section id="task-history"><h2>History</h2>${how('history')}${history ? historyCard(history.history, now, key, cancelledBuild(project, journal)) : waitingFor('Loading the history', { since: historySince, now, cls: 'muted pane-loading' })}</section>
 ${runsCard(project, show.id, history?.history, ctx, journal)}
 </div>`;
 }
@@ -463,14 +484,23 @@ export const PANE_SCRIPT = `(() => {
     if (opened && opened.getBoundingClientRect().top < 0) opened.scrollIntoView();
     return true;
   };
+  // While a task is fetched the page's loading line shows, and a page that waits for its first report does not reload,
+  // which would lose the task.
+  const busy = (on) => {
+    const line = document.getElementById?.('page-loading');
+    if (line) line.hidden = !on;
+    globalThis.waitingReload?.(!on);
+  };
   const load = async (url, push, focus) => {
     const n = ++asked;
+    busy(true);
     try {
       const res = await fetch(url, { headers: { accept: 'text/html' } });
       if (!res.ok) throw new Error(String(res.status));
       const html = await res.text();
       if (n !== asked) return;
       if (!swap(html)) throw new Error('no pane');
+      busy(false);
       if (push) history.pushState(null, '', url);
       const before = taskOf(shown);
       shown = here();
@@ -524,7 +554,7 @@ function movedOn(project, ledgerTip) {
 export const TASKS_VIEW = {
   id: 'tasks', label: 'Tasks', manual: 'tasks', keepOnSwitch: true, style: TASKS_STYLE,
   icon: '<svg class="icon tasks" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 1.2 1.2L5.5 3M2 10.5l1.2 1.2 2.3-2.2M7.75 4.25h6.25M7.75 10.75h6.25"/></svg>',
-  help: "<strong>Tasks</strong> opens on Links, which draws each task in its stage column with its links (described below); the switch above it opens the stage board, at <code>?layout=board</code>, and the List, at <code>?layout=list</code>. The board shows every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person, <strong>Running now</strong> for each task being built, refined or landed, and <strong>With agents</strong>. The Running now heading, stage chip and List group count tasks. A task in both a run and a landing counts once. A Running now card says building, refining or landing, the step or the landing's stage and how long it has run, linked to the run or the landing; with nothing running, one muted line, Nothing running now, stands in for the column. A card shows its task's id, how long the task has been in its present stage, its title and one muted line saying what comes next and who does it; a paused task's card says since when and as much of the reason as fits. A pause or a handover does not set that time back, and a parent has none, as its stage follows its children. With nothing waiting on you, one muted line, Nothing needs you, stands in for the Needs you column. Each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, refining or the workflow's name, the step and a clock counting from the run's start; a paused run shows paused and no dot. Cards in Needs you flash a brief highlight when the page opens. Until the page's first report answers, one loading line stands in for Needs you and With agents, the List selects no task, and the page reloads itself. A chip per stage above the board, with its count, brings that column into view in one click. On a wide window the stages scroll in their own box, which opens at its left edge, and each column's header stays in view while its cards scroll; on a narrow screen it shows one stage at a time, a chip showing its stage, opening on the chosen task's stage, else on Needs you, Running now, With agents or VERIFY, whichever first holds something. A card's title or id opens the task in a pane in place, keeping the board where it is, with the address bar, Back and Forward following the opened task. The keyboard's focus goes to the opened task's heading, and back to its card when you close it. The pane is headed by its id and title, stage and condition chips, the card's live line when a run is in progress, one line on what comes next and who does it (for a paused task since when, and the whole reason), a facts row (priority, owner, parent, children and dependencies, and the claimant when that line does not name it) and the Copy link and Links actions. Copy link copies the task's full address and reads Copied, and on the board without a search Close takes the pane away and keeps the board where it is; on Links Close goes back to the diagram without the task, and on either Esc does the same outside a text field. Under it come the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line. Its history follows as a timeline of stage groups: what each review decided, with a link to its run, each decision, return and pause with its reason, and the landing. Equal entries in a row are one with their number, and the raw receipts sit behind All receipts. A long text shows its start with Show all, which then reads Show less. Each advice item reads its words first, then a muted source such as grill S1 · 28 Nov. A history or code-review advice still being read after a second shows a loading line with a sliding bar, a clock of how long it has been read and a countdown to the page's next look, and the page reloads itself every 5 seconds. On a window wider than 1100 pixels the board or diagram keeps the full width and the pane floats over its right edge, at most 360 pixels wide with its own scroll, and the board scrolls each column clear of it; at the task's own address the task is as wide to read as in the List, beside a narrower diagram; on a narrower one the pane comes above it, so the chosen task opens first. In the Board, List and Links switch, List shows the tasks as a list by stage instead, each with what comes next and who does it, beside the chosen task or, with none chosen, the first waiting task, Needs you before With agents; and Links draws each task in its stage column with what comes next, its run state and parent, dependency and related links, under the chosen task's floating pane. The List leads with a Needs you, a Running now and a With agents group, each row naming whom its item waits on and for what without repeating the title, and shows each title on up to two lines; on a narrower window the list comes before the pane unless the address names a task. One toolbar holds the legend, Zoom in, Zoom out and Fit, under at most one muted line about hidden finished tasks; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom. On a desktop window the first view shows the whole width, every stage column at once; on a phone it keeps card text at 11 px or more, panning for the rest; Fit shrinks the diagram until every stage column shows, smaller text included, and Zoom in brings the text back, while with a task selected Fit frames its whole path, with smaller cards when needed. Click a task to highlight its whole path, the tasks it depends on and those that depend on it, keeping your view, and use Fit to frame them; with the keyboard, Enter on a card opens its task. Coming back in the same tab shows the part you moved to, as long as the drawing has the same size and the chosen card is in that part; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted; the chosen card's id is a link that opens the task. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. <strong>Find</strong>, beside the switch, takes a task id or a few words of a title and answers when you press Enter: an exact id, in any case, opens that task; other text lists tasks in pages of 20 above the view. Previous and Next move between pages. On Board and List, open a match below the results and use Close or browser Back to return to the same range. Find matches tasks whose id or title holds every word, with id matches first. The address keeps the search and page, the chosen task, the layout and the show-all-Done choice, so a copied link opens exactly this view. Featured results near the task title let you open selected images, play sound or video and follow each link to its run.",
+  help: "<strong>Tasks</strong> opens on Links, which draws each task in its stage column with its links (described below); the switch above it opens the stage board, at <code>?layout=board</code>, and the List, at <code>?layout=list</code>. The board shows every task as a compact card in a column for its stage, after <strong>Needs you</strong> for what waits on a person, <strong>Running now</strong> for each task being built, refined or landed, and <strong>With agents</strong>. The Running now heading, stage chip and List group count tasks. A task in both a run and a landing counts once. A Running now card says building, refining or landing, the step or the landing's stage and how long it has run, linked to the run or the landing; with nothing running, one muted line, Nothing running now, stands in for the column. A card shows its task's id, how long the task has been in its present stage, its title and one muted line saying what comes next and who does it; a paused task's card says since when and as much of the reason as fits. A pause or a handover does not set that time back, and a parent has none, as its stage follows its children. With nothing waiting on you, one muted line, Nothing needs you, stands in for the Needs you column. Each column shows 8 cards and folds the rest, and Done shows its newest 8 with a link to all. A task with a run in progress shows one live line on its card, linked to the run: a pulsing dot, building, refining or the workflow's name, the step and a clock counting from the run's start; a paused run shows paused and no dot. Cards in Needs you flash a brief highlight when the page opens. Until the page's first report answers, one loading line stands in for Needs you and With agents, the List selects no task, and the page reloads itself. A chip per stage above the board, with its count, brings that column into view in one click. On a wide window the stages scroll in their own box, which opens at its left edge, and each column's header stays in view while its cards scroll; on a narrow screen it shows one stage at a time, a chip showing its stage, opening on the chosen task's stage, else on Needs you, Running now, With agents or VERIFY, whichever first holds something. A card's title or id opens the task in a pane in place, keeping the board where it is, with the address bar, Back and Forward following the opened task. The keyboard's focus goes to the opened task's heading, and back to its card when you close it. The pane is headed by its id and title, stage and condition chips, the card's live line when a run is in progress, and one line on what comes next and who does it (for a paused task since when, and the whole reason; for a finished one what the review said, when it landed and when it was accepted). Below them stand a facts row (priority, owner, parent, children, the tasks it depends on and the open ones it blocks, and the claimant when that line does not name it) and the Copy link and Links actions. Copy link copies the task's full address and reads Copied, and on the board without a search Close takes the pane away and keeps the board where it is; on Links Close goes back to the diagram without the task, and on either Esc does the same outside a text field. Under it come the description's first paragraph with the rest folded, the first five criteria with the rest folded, open questions with the answered ones folded, the notes folded with their paragraph count, open findings and review advice, the empty ones named on one muted line. The pictures, sound and video its runs selected come next, to open or play, each with a link to its run. Its history follows as a timeline of stage groups: what each review decided, with a link to its run, each decision, return and pause with its reason, and the landing. Equal entries in a row are one with their number, and the raw receipts sit behind All receipts. A long text shows its start with Show all, which then reads Show less. Each advice item reads its words first, then a muted source such as grill S1 · 28 Nov. A history or code-review advice still being read after a second shows a loading line with a sliding bar, a clock of how long it has been read and a countdown to the page's next look, and the page reloads itself every 5 seconds. On a window wider than 1100 pixels the board or diagram keeps the full width and the pane floats over its right edge, at most 360 pixels wide with its own scroll, and the board scrolls each column clear of it; at the task's own address the task is as wide to read as in the List, beside a narrower diagram; on a narrower one the pane comes above it, so the chosen task opens first. In the Board, List and Links switch, List shows the tasks as a list by stage instead, each with what comes next and who does it, beside the chosen task or, with none chosen, the first waiting task, Needs you before With agents; and Links draws each task in its stage column with what comes next, its run state and parent, dependency and related links, under the chosen task's floating pane. The List leads with a Needs you, a Running now and a With agents group, each row naming whom its item waits on and for what without repeating the title, and shows each title on up to two lines; on a narrower window the list comes before the pane unless the address names a task. One toolbar holds the legend, Zoom in, Zoom out and Fit, under at most one muted line about hidden finished tasks; the diagram fills the window below it, with the Ledger toggle under it. Drag or swipe to pan, wheel or pinch to zoom. On a desktop window the first view shows the whole width, every stage column at once; on a phone it keeps card text at 11 px or more, panning for the rest; Fit shrinks the diagram until every stage column shows, smaller text included, and Zoom in brings the text back, while with a task selected Fit frames its whole path, with smaller cards when needed. Click a task to highlight its whole path, the tasks it depends on and those that depend on it, keeping your view, and use Fit to frame them; with the keyboard, Enter on a card opens its task. Coming back in the same tab shows the part you moved to, as long as the drawing has the same size and the chosen card is in that part; the depends on and blocks labels show on its lit links, and a chosen task starts highlighted; a click anywhere on the chosen card opens the task, and one on the empty ground puts the light out. The finished tasks on its path show as compact cards beside the tasks they link to; without a selection every finished task is hidden, and showing all Done shows them all. <strong>Find</strong>, beside the switch, takes a task id or a few words of a title and answers when you press Enter: an exact id, in any case, opens that task; other text lists tasks in pages of 20 above the view. Previous and Next move between pages. On Board and List, open a match below the results and use Close or browser Back to return to the same range. Find matches tasks whose id or title holds every word, with id matches first. The address keeps the search and page, the chosen task, the layout and the show-all-Done choice, so a copied link opens exactly this view.",
   route: async ({ project, parts, query, ctx, read, ledgerTip, refresh }) => {
     // A task id is one plain path segment, never an option or a path: it is looked up in the ledger only.
     const path = parts[2] === 'tasks' && parts.length === 3 ? null

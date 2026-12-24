@@ -117,6 +117,7 @@ test('a claimant who is the coordinator or PO can return its fast-lane task to t
     const status = task(project, ['show', 'DH-1', '--json']).derived;
     assert.equal(status.stage, 'REFINING', claimant);
     assert.equal(status.claim, null, claimant);
+    assert.deepEqual(task(project, ['history', 'DH-1', '--json']).history.filter((r) => r.type === 'fast-lane').map((r) => r.attestation), ['observable', 'full'], 'the history says which of the two each record is');
     assert.ok(!status.ignored.some((r) => r.reason === 'the implementer cannot select the fast lane'), claimant);
   }
   const project = claimedBy('codex:w1');

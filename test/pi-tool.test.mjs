@@ -1,11 +1,10 @@
 // DH-1563: Pi is a pinned, checksum-verified tool a project opts in to. Its Unix archives unpack into a `pi/` folder,
 // so a tool's executable may be one wrapper folder plus a file name; the installer refuses an archive entry that would
-// leave the install folder. Fixture archives are written here from Node and served by a stubbed fetch: no network.
+// leave the install folder. Fixture archives are written from Node (tool-archive.mjs) and served by a stubbed fetch: no network.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import zlib from 'node:zlib';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { validate } from '../src/manifest.mjs';
 import { lockPath } from '../src/names.mjs';
@@ -13,37 +12,13 @@ import { readLocal } from '../src/project.mjs';
 import { installTool, toolInstalled, toolPath } from '../src/tools.mjs';
 import { readJson, sha256, storeDir, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { tarGz } from './tool-archive.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const HOME = path.join(TEST_TMP, 'pi-home');
 process.env.HB_HOME = HOME;
 const STORE = path.join(storeDir(), 'tools');
 const plat = `${process.platform}-${process.arch}`;
-
-// One ustar header plus the padded body per entry, then two zero blocks, gzipped.
-function tarGz(entries) {
-  const blocks = [];
-  for (const { name, body = '', type = '0', mode = 0o755 } of entries) {
-    const data = Buffer.from(body);
-    const h = Buffer.alloc(512);
-    h.write(name, 0, 100);
-    h.write(`${mode.toString(8).padStart(7, '0')}\0`, 100);
-    h.write('0000000\0', 108);
-    h.write('0000000\0', 116);
-    h.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124);
-    h.write('00000000000\0', 136);
-    h.write('        ', 148);
-    h.write(type, 156);
-    h.write('ustar\0', 257);
-    h.write('00', 263);
-    let sum = 0;
-    for (const b of h) sum += b;
-    h.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
-    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
-  }
-  blocks.push(Buffer.alloc(1024));
-  return zlib.gzipSync(Buffer.concat(blocks));
-}
 
 let served;
 globalThis.fetch = async (url) => {
@@ -104,10 +79,9 @@ test('AC 3: an archive entry that leaves the install folder is refused by name, 
   for (const entry of ['../escape', 'pi/../../escape', '/escape-abs']) {
     const evil = serve(tarGz([{ name: 'pi/pi', body: 'pi' }, { name: entry, body: 'out' }]), 'pi/pi');
     await assert.rejects(installTool(evil.name, evil.tool), (e) => e.message.includes(`"${entry}"`) && /leaves the install folder/.test(e.message));
-    assert.deepEqual(fs.readdirSync(evil.dir), [], `${entry}: no archive or extracted file is left`);
+    assert.equal(fs.existsSync(path.join(STORE, evil.name)), false, `${entry}: no version folder, archive or extracted file is left`);
     assert.equal(fs.existsSync(path.join(STORE, 'escape')), false);
-    assert.equal(fs.existsSync(path.join(STORE, evil.name, 'escape')), false);
-    assert.equal(fs.existsSync(path.join(evil.dir, 'escape-abs')), false);
+    assert.deepEqual(fs.readdirSync(STORE).filter((name) => name.startsWith('.')), [], `${entry}: no working folder is left`);
   }
 });
 

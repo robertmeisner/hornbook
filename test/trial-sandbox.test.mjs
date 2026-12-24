@@ -440,6 +440,28 @@ test('a project on a folder harness is rebuilt with the layers of its candidate'
   await assert.rejects(setupSandbox(args), /scratch rebuild metadata or lock mismatch: release\.json layers$/);
 });
 
+// DH-2911: the scratch copy writes each manifest on one line, which must not change the recorded places of the policy lines.
+test('a project whose rules do not all fit is rebuilt with the places of its candidate', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'left-out-rules-'));
+  const project = path.join(inputs, 'project');
+  const film = path.join(inputs, 'film');
+  await offlineProject(film);
+  const harness = JSON.parse(await fs.readFile(path.join(film, 'harness.json'), 'utf8'));
+  harness.components.core = { kind: 'plugin', source: { type: 'local', path: path.resolve('components/core') } };
+  await fs.writeFile(path.join(film, 'harness.json'), JSON.stringify({ ...harness, policy: { append: ['- Film: a short rule.'] } }));
+  await fs.mkdir(path.join(project, 'flows/sample'), { recursive: true });
+  await fs.writeFile(path.join(project, 'flows/sample/sample.yaml'), 'name: sample\ndescription: Runs a sample.\nprovider: {{provider}}\nnodes:\n  - id: gate # hb:gate\n    bash: true\n');
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
+    policy: { append: ['x'.repeat(9000)] }, extends: '../film', name: 'my-film', version: '1.0.0', archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
+    components: { 'trial-workflows': { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} } },
+  }, null, 2));
+  const { buildRelease } = await import('../src/build.mjs');
+  const built = await buildRelease(project);
+  assert.deepEqual(built.startupRules.leftOut, ['harness.json line 4']);
+  // As above: this refusal comes right after a rebuild the trial accepted.
+  await assert.rejects(setupSandbox({ candidate: built.dir, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /trial-workflows component already exists/);
+});
+
 test('setup rebuilds a candidate whose local component is an absolute path inside the builder checkout', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'trial-in-builder-'));
   const project = path.join(inputs, 'candidate-project');

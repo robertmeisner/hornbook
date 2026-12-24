@@ -27,7 +27,7 @@ async function overviewFile() {
   fs.writeFileSync(file, `name: hornbook-task\nnodes:\n${STEPS.map((id) => `  - id: ${id}\n    # hb:about ${ABOUT}\n    bash: |\n      true\n`).join('')}`);
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
   const run = { ...runObject({ id: '00000001-0000-4000-8000-000000000001', workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' }, startedAt: 0, message: 'Backlog task DH-1 (version x): Task 1' }), current_step_name: 'implement' };
-  const ctx = { now: T0 + 10 * MIN, ownRuns: async () => ({ runs: [run] }) };
+  const ctx = { now: T0 + 10 * MIN, ownRuns: async () => ({ runs: [run] }), stepStates: () => ({ prepare: 'completed', implement: 'running' }) };
   const read = async (p, args) => (args?.[0] === 'history' ? { history: [] } : { tasks: [{ id: 'DH-1', title: 'Task 1' }] });
   const body = await OVERVIEW_VIEW.route({ project, parts: ['overview'], query: new URLSearchParams(), ctx, projects: [project], read, metrics: async () => { throw new Error('no metrics read expected'); } });
   const page = path.join(TEST_TMP, 'overview.html');
@@ -174,7 +174,7 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
       const line = document.querySelector('.ov-steps-short');
       return { line: shown(line) ? line.textContent : null, signs: [...document.querySelectorAll('.ov-tip > summary')].filter(shown).length, wider: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     };
-    assert.deepEqual(await inPage(browser, url, { width: 390, scheme: 'light', motion: 'reduce' }, seen), { line: 'Step 2 of 4', signs: 0, wider: 0 });
+    assert.deepEqual(await inPage(browser, url, { width: 390, scheme: 'light', motion: 'reduce' }, seen), { line: '1 of 4 steps done', signs: 0, wider: 0 });
     assert.deepEqual(await inPage(browser, url, { width: 1440, scheme: 'light', motion: 'reduce' }, seen), { line: null, signs: STEPS.length, wider: 0 });
   });
 

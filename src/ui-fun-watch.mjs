@@ -27,13 +27,15 @@ export function byStamp() {
 }
 
 // Hands each whole line added to `file` since the last look to `line`; `begin` starts over when the file was replaced or
-// cut. The look answers the file's stat, or null without one. A last line without its end waits for the rest.
+// cut. The look answers the file's stat, or null without one, and throws where something else than a file stands. A last
+// line without its end waits for the rest.
 export function addedLines(file, { begin, line }) {
   let at = 0, ino = null, rest = Buffer.alloc(0);
   return () => {
     const stat = statOf(file);
     if (!stat) return null;
     if (stat.ino !== ino || stat.size < at) { at = 0; rest = Buffer.alloc(0); ino = stat.ino; begin(); }
+    if (!stat.isFile()) throw new Error('not a file'); // before the sizes are compared: a folder has none on Windows
     if (stat.size === at) return stat;
     const added = Buffer.alloc(stat.size - at), fd = fs.openSync(file, 'r');
     let read;
@@ -59,7 +61,7 @@ export function journalReader(dir) {
         if (invalid || typeof row?.run !== 'string') continue;
         const run = runs.get(row.run) ?? { state: 'work', at: row.at, reason: null, verdict: null, launch: null, profile: null, artifacts: null };
         runs.set(row.run, run);
-        const set = (state, more) => Object.assign(run, { state, at: row.at, reason: null, verdict: null }, more);
+        const set = (state, more) => Object.assign(run, { state, at: row.at ?? run.at, reason: null, verdict: null }, more);
         if (row.profile?.id) run.profile ??= row.profile;
         if (typeof row.artifacts === 'string') run.artifacts = row.artifacts;
         if (row.launch) { run.launch ??= row; set('work'); }
@@ -114,13 +116,13 @@ export function recordNames(dir, from, to) {
 }
 
 // The steps of tasks recorded lately, [{ task, step, at }], from the names of the files each new tip of the backlog adds.
-// Git is asked only when the ref moved, and no receipt is opened.
-export function stepsReader(dir, now) {
+// Git is asked only when the ref moved, and no receipt is opened. `span` is how far back they reach.
+export function stepsReader(dir, now, span = LATELY_MS) {
   let route, refs, stamp, tipSeen = null, steps = [];
   return () => {
     if (!refs) { route = runRoute(dir); refs = [route.ref(BRANCH), 'packed-refs'].map((ref) => path.join(commonDir(dir), ref)); }
     const seen = refs.map(stampOf).join();
-    const recent = ({ at }) => now() - Date.parse(at) <= LATELY_MS;
+    const recent = ({ at }) => now() - Date.parse(at) <= span;
     if (seen !== stamp) {
       staleRefs(dir);
       const at = tip(dir, route);
@@ -136,11 +138,11 @@ export function stepsReader(dir, now) {
 }
 
 // The active release and the versions that became active lately.
-export function releaseReader(dir, now) {
+export function releaseReader(dir, now, span = LATELY_MS) {
   const kept = byStamp();
   return () => {
     const active = kept(statePath(dir, 'active.json'), () => { try { return readActive(dir); } catch { return null; } });
     const history = Array.isArray(active?.history) ? active.history : [];
-    return { release: active?.release ?? null, lately: history.filter((h) => h?.action === 'activate' && now() - Date.parse(h.at) <= LATELY_MS).map((h) => ({ release: h.release, at: h.at })) };
+    return { release: active?.release ?? null, lately: history.filter((h) => h?.action === 'activate' && now() - Date.parse(h.at) <= span).map((h) => ({ release: h.release, at: h.at })) };
   };
 }

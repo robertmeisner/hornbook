@@ -66,7 +66,9 @@ export function check(outDir) {
   if (problems.length) throw new Error(problems.join('; '));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// Node gives import.meta.url with symlinks resolved, so the script path is compared resolved too.
+const isMain = () => { try { return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url; } catch { return false; } };
+if (isMain()) {
   const [cmd, outDir, message] = process.argv.slice(2);
   try {
     if (cmd === 'gather' && outDir) {

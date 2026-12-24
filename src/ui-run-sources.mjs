@@ -212,7 +212,8 @@ export function runSources(manifest, read = readJson, host = hostSystem()) {
         absent.length ? `<p class="muted">No connected report holds the runs of ${absent.join(', ')}.</p>` : ''}` };
   }
 
-  const combined = (query, now, projects = []) => {
+  // DH-2897: `titles`: the task titles by id of each of the panel's projects, where they are there (taskTitles).
+  const combined = (query, now, projects = [], titles = new Map()) => {
     if (!observe(now)) return unavailable(projects);
     const filters = filtersOf(query, sources);
     const { chosen, unknown, filtering, page } = filters;
@@ -229,7 +230,7 @@ export function runSources(manifest, read = readJson, host = hostSystem()) {
     const tr = (r) => {
       const holder = projects.find((p) => runsOf(p).has(r.run));
       const known = holder ?? projects.find((p) => reports(r.source, p));
-      return `<tr data-key="${r.key}">${taskCell(known?.key, r.task)}${byProject ? `<td class="run-lead">${escape(r.source.project)}</td>` : ''}<td class="ov-nowrap">${workflowLink(holder && runHref(holder, runsOf(holder).get(r.run)), r.workflow || null)}</td><td>${r.sign}</td><td class="when">${ago(r.at, now, r.ended ? 'Ended' : 'Started')}</td>${bySystem ? `<td class="ov-nowrap">${escape(systemOf(r.source))}</td>` : ''}</tr>`;
+      return `<tr data-key="${r.key}">${taskCell(known?.key, r.task, titles.get(known)?.get(r.task))}${byProject ? `<td class="run-lead">${escape(r.source.project)}</td>` : ''}<td class="ov-nowrap">${workflowLink(holder && runHref(holder, runsOf(holder).get(r.run)), r.workflow || null)}</td><td>${r.sign}</td><td class="when">${ago(r.at, now, r.ended ? 'Ended' : 'Started')}</td>${bySystem ? `<td class="ov-nowrap">${escape(systemOf(r.source))}</td>` : ''}</tr>`;
     };
     const list = (some, key) => runList('runs', headers, some.map(tr), { box: 'runs-scroll', key, limit: Infinity });
 

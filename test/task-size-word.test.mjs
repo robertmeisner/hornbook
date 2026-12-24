@@ -145,7 +145,7 @@ test('a drafted text cannot choose the word: a groomed card keeps its own and a 
 test('the size advice and the aims of the draft follow the word, and a project\'s own number only lowers them', () => {
   const { project, remote } = fixture(8);
   const advice = () => task(project, ['groom', '--json']).findings.some((f) => f.rule === 'task-checks');
-  const aims = () => task(project, ['show', 'DH-1', '--json']).size.aims;
+  const aims = () => task(project, ['show', 'DH-1', '--json']).aims;
   assert.equal(advice(), true);
   assert.deepEqual(aims(), { taskSize: 'small', criteria: 5, checks: 10, splitAbove: 6 });
   word(project, 'large');

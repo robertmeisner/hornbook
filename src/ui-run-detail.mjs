@@ -651,5 +651,6 @@ tr.missing td{color:var(--warn)}
 .run-detail td:is(:empty,:has(>.dash:only-child)){display:none}
 .run-detail td[data-label]{color:var(--muted)}.run-detail td[data-label]::before{content:attr(data-label) ": "}
 table.detail-steps td .muted{display:inline-block}
+table.detail-steps tbody tr::after{content:"";flex:0 0 100%;order:1}table.detail-steps td[data-label]{order:2}
 }
 `;

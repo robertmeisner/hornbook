@@ -19,7 +19,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - on a phone, read every page's project under the one header row, tap it for the project list, and open the menu over the page
   - on a phone, see the Tasks board one stage at a time, opening on a stage tile's stage, else the selected task's, else Needs you, With agents or VERIFY; on a wider window stages scroll in their own box
   - see how tasks connect in Links, where `/p/<project>/tasks` opens (or `?links=1`): parent, dependency and related links; pan, zoom, a click highlights the whole path and the finished tasks on its path, marked Done or Closed ([guide](ui-tasks.md#links))
-  - filter Workflows by task, workflow or verdict. Trace branches in Flow and Time, inspect logs and artifacts, spot image, audio and video icons on tasks and runs, and preview selected files in Featured results ([Workflows guide](ui-workflows.md))
+  - filter Workflows by task, workflow or verdict. See why a run stopped, trace branches in Flow and Time, inspect logs and artifacts, spot image, audio and video icons, and preview selected files in Featured results ([Workflows guide](ui-workflows.md))
   - read the project's committed Markdown in a searchable, read-only Documents view at `/p/<project>/docs` ([Documents guide page](ui-documents.md))
   - see where tasks stand and how they land: the Overview's stage strip marks where work piles up, each landing is a run in Workflows with its own page, each VERIFY card says whether it can land, and the old `/p/<project>/pipeline` address opens Workflows
   - filter Improvements by what worked, failed or is unclear, compare expected effects with results, follow task links and explore evidence, suggestions, lessons and retrospective cadence ([Improvements guide page](ui-improvements.md))
@@ -28,6 +28,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see what waits for a decision and the decisions in force on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat) ([Decisions guide page](ui-decisions.md))
   - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb, explains views panel by panel and has a glossary ([Manual guide page](ui-manual.md))
   - see what is moving now: run step tracks (a tap opens a step's name, purpose and state), the open lane, pulsing dots, counting clocks, highlights on what waits on you, wait bars and live pages, even under reduced motion ([signs guide page](ui-signs.md))
+  - open Fun mode from the foot of the menu: a page that fills the window and shows live what every agent is doing, what has failed or waits for you, and the landing ([Fun mode guide page](ui-fun-mode.md))
   - recognise each project by its [sidebar name and logo](ui-sidebar.md#project-name-and-logo) while All projects keeps the Hornbook name and logo
   - see in the menu what waits for you and where work moves: an amber count beside Tasks and Decisions of what waits for you, a pulsing dot beside Workflows while runs go or a landing is open ([sidebar cues guide page](ui-sidebar.md))
   - see who took the photos hb ui carries and under which licence, in Help's Photos part ([look guide page](ui-look.md))

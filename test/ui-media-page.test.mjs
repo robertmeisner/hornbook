@@ -59,6 +59,8 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
     held.resolve();
     assert.equal(html.includes('<meta http-equiv="refresh"'), Boolean(pending));
     assert.equal(panel(html).includes('<audio'), !pending, pending ?? 'ready');
+    // DH-2898: a task's page says what the task is before it shows what its runs made.
+    if (!pending) assert.deepEqual(['<h2>Description</h2>', 'class="muted empty-sections"', 'id="featured-results"', '<h2>History</h2>'].map((part) => html.indexOf(part)).filter((at, i, all) => at > (all[i - 1] ?? -1)).length, 4, 'description, sections, results, history');
   }
   const gallery = panel(await page(f.url, task));
   for (const text of ['Featured results', 'still.png', name, run(1), run(2), '<video', '<audio', a.url(a.items[0]).pathname, b.url(b.items[0]).pathname]) assert.ok(gallery.includes(text), text);

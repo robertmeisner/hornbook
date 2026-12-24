@@ -103,3 +103,37 @@ test('All projects has no Flow row and asks the page\'s own reader for no histor
   assert.ok(!html.includes('ov-flow'));
   assert.ok(!reads.some((r) => r[0] === 'history'));
 });
+
+// DH-2898: the stage strip's pile-up mark is worked out from the whole history, so an unchanged page does not repeat it.
+test('the pile is worked out once for two drawings of the same data, and again for new data or after ten minutes', async () => {
+  const p = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir: path.join(TEST_TMP, 'ui-overview-flow-none') };
+  let looks = 0;
+  const receipts = () => [{ get type() { looks++; return 'claim'; }, task: 'S-1', at: NOW }];
+  let history = receipts(), list = { tasks: stages({ VERIFY: 3 }) }, now = Date.parse(NOW);
+  const draw = async () => {
+    const before = looks;
+    const html = await OVERVIEW_VIEW.route({ project: p, parts: ['overview'], query: new URLSearchParams(), ctx: { now, ownRuns: async () => ({ runs: [] }), history: () => history }, projects: [p], read: async () => list, metrics: async () => ({}) });
+    return { counted: looks > before, mark: /class="strip-note" title="([^"]*)"/.exec(html)?.[1] };
+  };
+  const mark = '3 waiting, none moved on in 3 days';
+  assert.deepEqual(await draw(), { counted: true, mark });
+  now += 15_000;
+  assert.deepEqual(await draw(), { counted: false, mark }, 'the same receipts and tasks');
+  history = receipts();
+  assert.deepEqual(await draw(), { counted: true, mark }, 'new receipts');
+  list = { tasks: stages({ VERIFY: 4 }) };
+  assert.deepEqual(await draw(), { counted: true, mark: mark.replace('3', '4') }, 'new tasks');
+  now += 600_000;
+  assert.deepEqual(await draw(), { counted: false, mark: mark.replace('3', '4') }, 'ten minutes on it still stands');
+  now += 1;
+  assert.equal((await draw()).counted, true, 'then it is worked out again');
+});
+
+test('the Overview says nothing about the age of the run list', async () => {
+  const p = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir: path.join(TEST_TMP, 'ui-overview-flow-none') };
+  for (const runs of [[RUN], []]) {
+    const html = await OVERVIEW_VIEW.route({ project: p, parts: ['overview'], query: new URLSearchParams(), ctx: { now: Date.parse(NOW), ownRuns: async () => ({ runs, ageMs: 23_000 }) }, projects: [p], read: async () => ({ tasks: [] }), metrics: async () => ({}) });
+    assert.ok(html.includes('id="running-now"'));
+    assert.doesNotMatch(html, /Run list read|23 s/);
+  }
+});

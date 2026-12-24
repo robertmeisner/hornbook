@@ -110,3 +110,13 @@ test('what cannot be read is named, and the rest is still shown', async (t) => {
   assert.deepEqual([landing.step, landing.minutes, landing.done, landing.all, landing.left], ['Full check', 6, null, null, null]);
   assert.doesNotMatch(text(/<[^>]*data-key="landing:[\s\S]*?<\/a>/.exec(body)[0]), /test files/, 'no number of tests is shown');
 });
+
+test('DH-2898: a record without words of its own is left out of the last ten minutes', async (t) => {
+  const time = clock(), shop = project('shop', time, { tasks: TASKS });
+  const page = await serve(t, time, [shop]);
+  assert.deepEqual((await page.project('shop')).lately, []);
+  shop.receipt('DH-1', 'path-change');
+  shop.receipt('DH-3', 'claim');
+  assert.deepEqual((await page.project('shop')).lately.map((e) => [e.task, e.says]), [['DH-3', 'an agent took it']]);
+  assert.doesNotMatch(text((await page.get('/fun')).body), /a step was recorded|path change/);
+});

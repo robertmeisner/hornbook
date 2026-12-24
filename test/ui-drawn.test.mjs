@@ -172,6 +172,7 @@ describe('every view, drawn', { skip }, () => {
     const boxes = () => Object.fromEntries(['live-status', 'release-banner'].map((id) => {
       const el = document.getElementById(id);
       if (!el) return [id, null];
+      el.classList.remove('live-fine'); // as it stands while the page is paused (DH-2898)
       const b = el.getBoundingClientRect();
       return [id, { top: b.top, bottom: b.bottom, left: b.left, right: b.right }];
     }));

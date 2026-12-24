@@ -4,9 +4,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
+import http from 'node:http';
+import { withPage } from '../src/ui-inspect.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { criterionLine } from '../src/ui-components.mjs';
 import { PANE_SCRIPT, TASKS_VIEW, tasksBoard, tasksHref, tasksView } from '../src/ui-tasks.mjs';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
+import { closeServer } from './ui-server-cleanup.mjs';
 
 const WAITING = { id: 'DH-5', outcome: 'PO approval', result: 'Pane title', waitsOn: 'human:robert' };
 const project = { key: 'shop', name: 'shop', ledger: 'abc123def4567890', needsYou: [WAITING], agentQueue: [] };
@@ -57,7 +61,7 @@ test('header: the id and title as an h2, stage and condition chips, one facts ro
   assert.ok(row.includes('waits on human:robert for PO approval') && !row.includes('Pane title'), `the facts row says what the task waits on, without the title: ${row}`);
   for (const id of ['DH-2', 'DH-7', 'DH-8']) assert.ok(row.includes(`<a href="/p/shop/tasks?task=${id}&amp;layout=list">${id}</a>`), `${id} is a link that keeps the layout`);
   assert.match(html, /<a class="stable-link" href="\/p\/shop\/task\/DH-5" title="\/p\/shop\/task\/DH-5">Copy link<\/a>/, 'Copy link is the stable address');
-  assert.match(html, /<a class="connections-link" href="\/p\/shop\/tasks\?task=DH-5">Links<\/a>/, 'Links opens the diagram');
+  assert.match(html, /<a class="connections-link" href="\/p\/shop\/tasks\?task=DH-5#links-diagram">Links<\/a>/, 'Links opens the page at the diagram');
   assert.ok(!html.includes('Stable link:') && !html.includes('Connections of'), 'neither old paragraph remains');
 });
 
@@ -627,7 +631,7 @@ test('Find keeps page two through opening, Back, Close and layout changes', asyn
       await settle();
       assert.equal(doc.querySelector('.task-pane').scrolled, 1);
       assert.equal(doc.querySelector('.pane-close').getAttribute('href'), bare);
-      assert.equal(doc.querySelector('.connections-link').getAttribute('href'), '/p/shop/tasks?task=DH-21&find=A+%26+B&page=2');
+      assert.equal(doc.querySelector('.connections-link').getAttribute('href'), '/p/shop/tasks?task=DH-21&find=A+%26+B&page=2#links-diagram');
       for (const tab of doc.querySelector('.tabs').children) {
         const params = new URL(tab.getAttribute('href'), 'http://shop').searchParams;
         assert.deepEqual(['find', 'page', 'task'].map((key) => params.get(key)), ['A & B', '2', 'DH-21']);
@@ -759,4 +763,83 @@ test('DH-2879 focus: a page that loads itself again while it waits leaves the fo
   assert.equal(focused(row), row.cardLink('DH-7'), 'or the same card');
   assert.equal(focused(again(waiting, () => null)), null, 'nothing is focused when nothing was');
   assert.equal(focused(again(boardPage('DH-5'), (page) => page.cardLink('DH-7'))), null, 'a page that does not wait keeps to the browser\'s own way');
+});
+
+test('DH-2898: a task names the open tasks that wait for it, each with a link', () => {
+  const rows = [{ id: 'DH-6', stage: 'READY', dependencies: ['DH-5'] }, { id: 'DH-9', stage: 'IDEA', dependencies: ['DH-1', 'DH-5'] },
+    { id: 'DH-12', stage: 'DONE', dependencies: ['DH-5'] }, { id: 'DH-13', stage: 'CLOSED', dependencies: ['DH-5'] }, { id: 'DH-14', stage: 'READY', dependencies: ['DH-1'] }, { id: 'DH-15', stage: 'READY' }];
+  const shown = (stage, tasks = rows) => header(tasksView(project, { read: (args) => (args[0] === 'list' ? { tasks } : args[0] === 'show' ? showOf({ derived: { stage } }) : args[0] === 'findings' ? { advice: [] } : { history: [] }), selected: 'DH-5', ctx: { now: 0 } }));
+  const link = (id) => `<a href="/p/shop/tasks?task=${id}&amp;layout=list">${id}</a>`;
+  assert.ok(shown('IMPLEMENTING').includes(`<li><span class="fact-label">Blocks</span> ${link('DH-6')}, ${link('DH-9')}</li>`), shown('IMPLEMENTING'));
+  assert.ok(!shown('IMPLEMENTING', []).includes('Blocks'), 'nothing waits for it');
+  assert.ok(!shown('ACCEPTANCE').includes('Blocks'), 'a landed task holds nobody up');
+});
+
+test('DH-2898: a finished task says in its heading what the review said, when it landed and when it was accepted', () => {
+  const now = Date.parse('2026-12-24T12:00:00Z');
+  const row = (type, at, outcome = null) => ({ type, at, outcome, actor: { kind: 'agent', id: 'claude:x' } });
+  const all = [row('review', '2026-12-24T07:00:00Z', 'approve'), row('verify', '2026-12-24T08:00:00Z'), row('owner-decision', '2026-12-24T10:30:00Z', 'accept')];
+  const shown = (history, stage = 'DONE') => tasksView(project, { read: (args) => (args[0] === 'list' ? { tasks: [] } : args[0] === 'show' ? showOf({ derived: { stage, condition: null, claim: null } }) : args[0] === 'findings' ? { advice: [] } : history && { history }), selected: 'DH-5', ctx: { now } });
+  const told = (history, stage) => /<li class="fact-waits">([\s\S]*?)<\/li>/.exec(header(shown(history, stage)))?.[1];
+  const said = (history) => told(history)?.replace(/<[^>]+>/g, '');
+  assert.equal(said(all), 'Review approved · landed 4 h ago · accepted 1 h ago · History');
+  const [, target] = /<a href="#([^"]+)">History<\/a>$/.exec(told(all)) ?? assert.fail(told(all));
+  assert.match(shown(all), new RegExp(`id="${target}"[^>]*><section><h2>History</h2>`), 'the link leads to the history of the same page');
+  assert.equal(said(all.slice(1)), 'Landed 4 h ago · accepted 1 h ago · History', 'no review is recorded');
+  assert.equal(said([row('review', '2026-12-24T06:00:00Z', 'changes'), row('recheck', '2026-12-24T07:00:00Z', 'approve'), row('verify', '2026-12-24T08:00:00Z', 'failed'), row('landing', '2026-12-24T11:00:00Z')]), 'Review approved · History', 'the last word of the review; a failed landing check and a later arrival elsewhere are no landing');
+  assert.equal(told([]), undefined, 'nothing is recorded');
+  assert.equal(told(null), undefined, 'the history is still being read');
+  assert.ok(!(told(all, 'ACCEPTANCE') ?? '').includes('landed'), 'an open task says what comes next instead');
+});
+
+test('DH-2898: while a task is fetched the loading line shows and the waiting reload stands still', async () => {
+  const to = (id) => tasksHref('shop', { task: id, layout: 'board' });
+  const page = live(boardPage('DH-5'), to('DH-5'), { [to('DH-6')]: boardPage('DH-6'), [to('DH-5')]: boardPage('DH-5') });
+  const line = { hidden: true }, reload = [];
+  page.doc.getElementById = (id) => (id === 'page-loading' ? line : null);
+  page.win.waitingReload = (on) => reload.push(on);
+  const answers = [];
+  const { fetch } = page.win;
+  page.win.fetch = async (url) => { await new Promise((resolve) => answers.push(resolve)); return fetch(url); };
+  fire(page.cardLink('DH-6'), 'click');
+  assert.deepEqual([line.hidden, reload], [false, [false]], 'the line shows from the click on');
+  // A second choice before the first answers: the first answer ends nothing.
+  fire(page.cardLink('DH-5'), 'click');
+  answers[0]();
+  await settle();
+  assert.deepEqual([line.hidden, reload.includes(true)], [false, false]);
+  answers[1]();
+  await settle();
+  assert.deepEqual([line.hidden, reload.at(-1)], [true, true], 'the task is there: no line, and the page goes on waiting');
+  assert.equal(page.paneTitle(), 'DH-5 Title of DH-5');
+});
+
+test('DH-2898 drawn: the question mark stands behind the last word of the title at every width', async (t) => {
+  const { binary, reason } = findBrowser();
+  if (!binary) return void t.skip(reason);
+  const titles = ['One', 'Print the price labels in two sizes', 'Print the price labels in two sizes so that customers read them from the door of the shop'];
+  const body = titles.map((title) => pane(showOf({ meta: { title } }))).map((html) => `<article class="task-pane">${html}</article>`).join('');
+  const server = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(shell([project], project, 'tasks', body, { views: [TASKS_VIEW], pagePort: 4000, running: 0 })));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const browser = await openBrowser(binary);
+  try {
+    await withPage(browser, `http://127.0.0.1:${server.address().port}/`, { width: 1440, features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, async ({ evaluate }) => {
+      // Every width in steps smaller than a letter, so that some line ends at any place near the mark.
+      const off = await evaluate(`(() => {
+        const wrong = [], panes = [...document.querySelectorAll('.task-pane')];
+        for (let width = 240; width <= 460; width += 5) {
+          for (const p of panes) p.style.width = width + 'px';
+          for (const [i, p] of panes.entries()) {
+            const text = p.querySelector('.pane-title').firstChild, range = document.createRange();
+            range.setStart(text, text.length - 1); range.setEnd(text, text.length);
+            const last = range.getBoundingClientRect(), mark = p.querySelector('.pane-head > .how-link').getBoundingClientRect();
+            const middle = (mark.top + mark.bottom) / 2, gap = mark.left - last.right;
+            if (middle < last.top || middle > last.bottom || gap < 2 || gap > 16 || mark.right > p.getBoundingClientRect().right) wrong.push([width, i, Math.round(middle - last.top), Math.round(gap)]);
+          }
+        }
+        return wrong;
+      })()`);
+      assert.deepEqual(off, []);
+    });
+  } finally { await browser.close(); await closeServer(server); }
 });

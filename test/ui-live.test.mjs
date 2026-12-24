@@ -204,6 +204,26 @@ test('DH-1900 criterion 1: on a phone the status pill has an opaque theme backgr
   assert.ok(opaque(name), `every definition of ${name} is opaque: ${values(name).join(', ')}`);
 });
 
+// DH-2898: the pill lies over the text of a phone, so it stands there only while it says something is wrong.
+test('on a phone the pill about the last update shows only while the page is paused or could not be updated', async () => {
+  const quiet = /@media \(max-width:760px\)\{\.live-status\.([\w-]+)\{display:none\}\}/.exec(style)?.[1];
+  assert.ok(quiet, 'a phone hides the pill in one state');
+  const p = live('<div data-live="x">old</div>', { answer: page('<div data-live="x">new</div>') });
+  const hidden = () => p.doc.getElementById('live-status').classList.contains(quiet);
+  assert.equal(hidden(), true, 'just loaded');
+  p.doc.hidden = true;
+  p.doc.listeners.visibilitychange?.();
+  assert.deepEqual([p.status(), hidden()], ['Paused', false]);
+  p.doc.hidden = false;
+  await p.tick();
+  assert.match(p.status(), /^Updated /);
+  assert.equal(hidden(), true, 'updated again');
+  const failing = live('<div data-live="x">old</div>', { status: 500 });
+  await failing.tick();
+  assert.match(failing.status(), /^Not updated: /);
+  assert.equal(failing.doc.getElementById('live-status').classList.contains(quiet), false);
+});
+
 // DH-1940: a plain click on Show all N done tasks fills the Done column in place from the link's address.
 const TASKS = 'http://127.0.0.1:4000/p/shop/tasks';
 const DONE_BOARD = (ids, link = '') => `<div class="stage-scroll"><div data-live="board"><div class="stage-board"><section class="stage-col" data-stage="DONE" data-key="col:DONE"><ul class="stage-cards">${ids.map((id) => `<li class="stage-card" data-key="DONE:${id}">${id}</li>`).join('')}${link}</ul></section></div></div></div>`;

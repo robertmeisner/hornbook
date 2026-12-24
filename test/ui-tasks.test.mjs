@@ -384,7 +384,7 @@ test('the list layout and its Board and List switch keep task, layout and done i
   assert.deepEqual(hrefs(stageCols(linked).map((c) => c.html).join('')).map(([, href]) => href).sort(), ['/p/shop/tasks?task=DH-2&layout=board', '/p/shop/tasks?task=DH-4&layout=board']);
   assert.deepEqual(switchOf(linked), { Board: ['/p/shop/tasks?task=DH-2&layout=board', true], List: ['/p/shop/tasks?task=DH-2&layout=list', false], Links: ['/p/shop/tasks?task=DH-2', false] });
   assert.match(paneOf(linked), /<a class="stable-link" href="\/p\/shop\/task\/DH-2"[ >]/, "the pane's stable link stays");
-  assert.match(paneOf(linked), /<a class="connections-link" href="\/p\/shop\/tasks\?task=DH-2">Links<\/a><a class="pane-close" href="\/p\/shop\/tasks\?layout=board">Close<\/a>/, "the pane's Links action opens Links, and Close keeps the board");
+  assert.match(paneOf(linked), /<a class="connections-link" href="\/p\/shop\/tasks\?task=DH-2#links-diagram">Links<\/a><a class="pane-close" href="\/p\/shop\/tasks\?layout=board">Close<\/a>/, "the pane's Links action opens Links, and Close keeps the board");
 });
 
 test('the board selects by path over ?task=, and a ?task= value that is not a plain id selects nothing', async () => {

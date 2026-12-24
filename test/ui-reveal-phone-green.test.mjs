@@ -1,6 +1,6 @@
 // DH-1942: at 1100 px and below the board's task pane stops being its own scroll container, so its sections' view()
-// reveal follows the page scroll, while the wide pane keeps its own scroll; Help's hb-focus effect is gated out of
-// Green like the shell's shared reveal rule. Both view styles are read in-process.
+// reveal follows the page scroll, while the wide pane keeps its own scroll. Help's cards stand still (DH-2898). Both view
+// styles are read in-process.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HELP_VIEW } from '../src/ui-help.mjs';
@@ -8,8 +8,6 @@ import { TASKS_VIEW } from '../src/ui-tasks.mjs';
 import { rules } from './ui-palette.mjs';
 
 const PANE = '.tasks-view.on-board>.task-pane';
-const GREEN_GATE = ':where(:root:not([data-theme=green]))';
-const GUARD = '@media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){';
 
 // The body of each block starting at `head` in `css`, found by brace counting, and `css` with those blocks cut out.
 function blocks(css, head) {
@@ -52,29 +50,10 @@ test('on a wide window the board pane floats, bounded, and scrolls by itself', (
   assert.equal(decl(body, 'overflow').at(-1), 'auto');
 });
 
-// The Help rule running hb-focus, with its guard.
-function focusRule() {
-  const { bodies } = blocks(HELP_VIEW.style, GUARD);
-  assert.ok(bodies.length > 0, 'Help has its reduced-motion and scroll-timeline guard');
-  const found = bodies.flatMap((b) => rules(b)).filter(([, body]) => /animation:\s*hb-focus/.test(body));
-  assert.equal(found.length, 1, 'one guarded Help rule runs hb-focus');
-  const outside = rules(blocks(HELP_VIEW.style, GUARD).rest).filter(([, body]) => /animation:\s*hb-focus/.test(body));
-  assert.deepEqual(outside, [], 'no Help rule runs hb-focus outside the guard');
-  return found[0];
-}
-
-test('in Green, Help cards and boxes stand still: every hb-focus selector carries the Green gate', () => {
-  const [selectors] = focusRule();
-  assert.ok(selectors.length >= 2);
-  for (const s of selectors) assert.ok(s.startsWith(GREEN_GATE), `${s} starts with the Green gate`);
-  for (const target of ['.help-card', '.help-box']) {
-    assert.ok(selectors.some((s) => s.endsWith(` ${target}`)), `${target} still has the focus effect`);
-  }
-});
-
-test('in Light and Dark, Help cards keep the guarded hb-focus animation and range', () => {
-  const [, body] = focusRule();
-  assert.match(body, /(?:^|;)animation:hb-focus linear both(?:;|$)/);
-  assert.match(body, /(?:^|;)animation-timeline:view\(\)(?:;|$)/);
-  assert.match(body, /(?:^|;)animation-range:entry 0% entry min\(160px,100%\)(?:;|$)/);
+// DH-2898: a card in Help was blurred and pale until it had scrolled in, so the lower edge of the page could not be read.
+test('no card or box in Help is moved, blurred or faded, in any theme', () => {
+  const cards = [...HELP_VIEW.style.matchAll(/([^{}]*\.help-(?:card|box)[^{}]*)\{([^{}]*)\}/g)];
+  assert.ok(cards.length >= 2, 'Help draws its cards and boxes');
+  for (const [, selector, body] of cards) assert.doesNotMatch(body, /animation|filter|opacity/, selector);
+  assert.doesNotMatch(HELP_VIEW.style, /@keyframes/);
 });

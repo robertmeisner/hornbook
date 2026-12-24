@@ -378,18 +378,30 @@ test('a run stopped on purpose is counted apart from the failed ones, in grey, a
   const row = (panel, n) => new RegExp(`<tr[^>]*data-key="failed:shop:${runId(n)}"[^>]*>[\\s\\S]*?</tr>`).exec(panel)[0];
   for (const by of ['human:pat', 'name not supplied']) {
     const panel = await panelOf(null, by);
-    assert.equal(text(heading(panel)), 'Done, last 24 hours 0 1 open · 1 failed · 1 stopped on purpose', 'what still needs work comes first');
+    assert.equal(text(heading(panel)), 'Done, last 24 hours 0 1 open · 1 failed · 1 cancelled', 'what still needs work comes first');
     assert.match(heading(panel), /<span class="badge ov-failed-badge"[^>]*>1 open · 1 failed<\/span>/, 'the red part counts the failed run alone');
     assert.match(row(panel, 1), /sign-failed[\s\S]*Blocked[\s\S]*<strong>Open<\/strong>/);
-    assert.match(row(panel, 2), new RegExp(`data-settled[\\s\\S]*<span class="sign sign-stopped">[\\s\\S]*?Stopped on purpose</span></span> · ${by}</td>`));
+    assert.match(row(panel, 2), new RegExp(`data-settled[\\s\\S]*<span class="sign sign-stopped">[\\s\\S]*?Cancelled</span></span> · ${by}</td>`));
     assert.doesNotMatch(row(panel, 2), /sign-failed|Blocked/, 'no red sign');
     const only = await panelOf(by);
-    assert.equal(text(heading(only)), 'Done, last 24 hours 0 1 stopped on purpose');
+    assert.equal(text(heading(only)), 'Done, last 24 hours 0 1 cancelled');
     assert.doesNotMatch(heading(only), /ov-failed-badge/, 'nothing in the heading is red');
   }
   const unnamed = await panelOf('');
   assert.equal(text(heading(unnamed)), 'Done, last 24 hours 0 1 open · 1 failed', 'a stop nobody is named for is counted as before');
   assert.match(row(unnamed, 1), /sign-failed[\s\S]*<strong>Open<\/strong>/);
+});
+
+// DH-2898: a count of failed attempts is a call for help only while one is open.
+test('the count of failed attempts is red only while one is open, otherwise quiet, and a title under Failed attempts has room on a wide window', async () => {
+  const heading = (panel) => /<h2>([\s\S]*?)<\/h2>/.exec(panel)[1];
+  const open = heading(await failedPanel('checks failed'));
+  assert.match(open, /<span class="badge ov-failed-badge"[^>]*>1 open · 1 failed<\/span>/);
+  const settled = heading(await failedPanel('checks failed', 'manual'));
+  assert.equal(text(settled), 'Done, last 24 hours 0 1 failed, all settled');
+  assert.doesNotMatch(settled, /ov-failed-badge/, 'nothing in the heading is red');
+  assert.doesNotMatch(OVERVIEW_VIEW.style, /ov-settled-badge[^{]*\{[^}]*trouble/, 'nor is its own colour');
+  assert.match(OVERVIEW_VIEW.style, /^@media \(min-width:761px\)\{table\.ov-failed-table td\.ov-title\{min-width:18em\}\}$/m);
 });
 
 // DH-1388: on a phone each Overview table scrolls sideways in its own box, so a long title never cuts an id.
@@ -484,7 +496,7 @@ test('an interrupted refinement stays open until the parent finishes through its
   assert.match(open, /<strong>Open<\/strong>/);
 
   const done = await panelFor('DONE');
-  assert.match(done, /0 open · 1 failed/);
+  assert.match(done, /<span class="badge ov-settled-badge"[^>]*>1 failed, all settled<\/span>/);
   assert.match(done, /data-settled[^]*href="\/p\/shop\/task\/DH-1">Task done<\/a>/);
 });
 
@@ -492,13 +504,13 @@ test('a closed task settles its blocked build and keeps its title and link', asy
   const panel = await failedPanel('blocked', null, { verdict: 'blocked' }, [], [
     { id: 'DH-1', title: 'Retire the old report', stage: 'CLOSED' },
   ]);
-  assert.match(panel, /0 open · 1 failed/);
+  assert.match(panel, /<span class="badge ov-settled-badge"[^>]*>1 failed, all settled<\/span>/);
   assert.match(panel, /data-settled[^]*Retire the old report[^]*href="\/p\/shop\/task\/DH-1">Task closed<\/a>/);
 });
 
 test('a failed outcome wraps separately from the workflow and verdict', async () => {
   const panel = await failedPanel('cancelled', null, { verdict: 'blocked', rowExtra: { cancelledBy: 'human:pat' } });
-  assert.match(panel, /<td class="ov-outcome"><span class="ov-nowrap"><a [^>]+>task<\/a> <span class="sign sign-stopped">[^]*?Stopped on purpose<\/span><\/span> · human:pat<\/td>/);
+  assert.match(panel, /<td class="ov-outcome"><span class="ov-nowrap"><a [^>]+>task<\/a> <span class="sign sign-stopped">[^]*?Cancelled<\/span><\/span> · human:pat<\/td>/);
   assert.match(OVERVIEW_VIEW.style, /table\.ov-table tr\.ov-failed td\.ov-outcome\{white-space:normal[;}]/);
 });
 
@@ -507,7 +519,7 @@ test('only acceptance after a blocked conflict repair settles it without a retry
     const done = offset === null ? [] : [{ id: 'DH-1', at: iso(offset * MIN), outcome: 'accepted' }];
     const panel = await failedPanel('conflict', null, { workflow: 'hornbook-conflict', verdict: 'blocked' }, done);
     if (offset === -1) {
-      assert.match(panel, /0 open · 1 failed/);
+      assert.match(panel, /<span class="badge ov-settled-badge"[^>]*>1 failed, all settled<\/span>/);
       assert.match(panel, /data-settled[^]*href="\/p\/shop\/task\/DH-1">Task done<\/a>/);
     } else {
       assert.match(panel, /1 open · 1 failed/);
@@ -556,7 +568,7 @@ for (const [name, recordExtra, visible, full, files] of [
 for (const retry of ['adopted', 'manual']) {
   test(`a later ${retry} pass clears the open attempt`, async () => {
     const panel = await failedPanel('checks failed', retry);
-    assert.match(panel, /0 open · 1 failed/);
+    assert.match(panel, /<span class="badge ov-settled-badge"[^>]*>1 failed, all settled<\/span>/);
     assert.ok(panel.includes(`href="/p/shop/workflows/run/${retryId}">Passed later</a>`));
   });
 }
@@ -583,9 +595,9 @@ for (const verdict of ['interrupted', 'blocked']) test(`a supervisor cancellatio
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 },
     projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
   const panel = section(body, 'ov-done');
-  assert.match(panel, /<h2>Done, last 24 hours <span class="badge">0<\/span> <span class="badge ov-stopped-badge">1 stopped on purpose<\/span><\/h2>/, 'no failed count, nothing red');
-  assert.match(panel, /<h3>Stopped on purpose<\/h3>/, 'no list of failed attempts is announced');
-  assert.match(panel, /data-settled[^]*<span class="sign sign-stopped">[^]*?Stopped on purpose<\/span><\/span> · human:pat/);
+  assert.match(panel, /<h2>Done, last 24 hours <span class="badge">0<\/span> <span class="badge ov-stopped-badge">1 cancelled<\/span><\/h2>/, 'no failed count, nothing red');
+  assert.match(panel, /<h3>Cancelled<\/h3>/, 'no list of failed attempts is announced');
+  assert.match(panel, /data-settled[^]*<span class="sign sign-stopped">[^]*?Cancelled<\/span><\/span> · human:pat/);
 });
 
 // DH-1695: the attempts that ended failed, blocked or interrupted in the last 24 hours, under the finished tasks.

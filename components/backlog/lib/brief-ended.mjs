@@ -1,19 +1,23 @@
-// DH-2294: the store of finished tasks hb brief and the start screen share (DH-2627), brief-ended.json in the task
-// script's cache folder (lib/cache.mjs), so another release's script starts with an empty one. Of a DONE or CLOSED task
-// briefOf and startOf read only its stage, route, condition and claim, and deriveTask reads only the stage of a
-// dependency or child; the store keeps those and gives them back instead of deriving the task while everything that
-// decided them holds: the task file and its own receipts, the backlog-wide receipts and the ledger settings, its
-// dependencies and children (each reused in the same call) and every ref its derivation read, of which only an
-// integration tip may have moved forward.
+// DH-2294: the store of finished tasks hb brief, the start screen (DH-2627) and hb task list (DH-2843) share,
+// brief-ended.json in the task script's cache folder (lib/cache.mjs), so another release's script starts with an empty one.
+// Of a DONE or CLOSED task briefOf and startOf read only its stage, route, condition and claim, a row of list also the
+// coordinator in force, the time of a requested new refinement and whether the task has a goal-fit record of its own, and
+// deriveTask reads only the stage of a dependency or child; the store keeps those and gives them back instead of deriving
+// the task while everything that decided them holds: the task file and its own receipts, those of its parent (whose roles
+// decide whether a split child's role change counts) and of the parents above it, the backlog-wide receipts and the ledger
+// settings, its dependencies and children (each reused in the same call) and every ref its derivation read, of which only
+// an integration tip may have moved forward. Receipts are compared by name, hash and order and never parsed for it.
 import { sha256 } from './format.mjs';
 import { deriveTask, ended, liveBranch } from './state.mjs';
 import { workflowRef } from './remotes.mjs';
 
 const FILE = 'brief-ended.json';
 const hashOf = (value) => sha256(JSON.stringify(value));
-const receiptKeys = (list = []) => list.map((r) => [r.file, r.hash, r.order]);
-const commonKey = (model) => hashOf([model.files?.get('hb.json') ?? null, model.files?.get('config.yml') ?? null, receiptKeys(model.receipts.get('*'))]);
-const taskKey = (model, t) => hashOf([t.raw, receiptKeys(model.receipts.get(t.id))]);
+const commonKey = (model) => hashOf([model.files?.get('hb.json') ?? null, model.files?.get('config.yml') ?? null, model.receipts.marks('*')]);
+const taskKey = (model, t) => {
+  const parent = model.tasks.get(model.parents.get(t.id));
+  return hashOf([t.raw, model.receipts.marks(t.id), parent ? taskKey(model, parent) : null]);
+};
 const sameIds = (a, b) => Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i]);
 
 // The refs a task's integration tip is read from (state.mjs, integrationSha): only these may move forward.
@@ -22,14 +26,14 @@ function tipRefs(model, t) {
   return new Set([workflowRef(model, branch), `refs/heads/${branch}`]);
 }
 
-// The store of one call: view(model) gives briefOf or startOf the model it derives through, save() writes the file at most once.
+// The store of one call: view(model) gives briefOf, startOf or list the model it derives through, save() writes the file at most once.
 // An unreadable or malformed file counts as empty; with readOnly (or a read-only cache) nothing is written.
 export function endedStore(cache, { readOnly = false } = {}) {
   const disk = cache.keptJson(FILE);
   const stored = disk && typeof disk.common === 'string' && disk.entries && typeof disk.entries === 'object' && !Array.isArray(disk.entries) ? disk : { common: null, entries: {} };
   let common = null, kept = {}, changed = false;
   return {
-    // A brief-only view of `model`: derived() reads stored entries from a layer over the call's memo (model.memo), and
+    // A view of `model` for these readers: derived() reads stored entries from a layer over the call's memo (model.memo), and
     // deriveTask's recursion uses the same layer. Everything else is derived into that memo as today; an entry never enters it.
     view(model) {
       common = commonKey(model);
@@ -77,7 +81,8 @@ export function endedStore(cache, { readOnly = false } = {}) {
         const t = model.tasks.get(id);
         if (!t || d.cycle || !ended(d.stage)) return;
         kept[id] = { key: taskKey(model, t), children: model.children.get(id) ?? [], refs: reads.get(id),
-          task: { stage: d.stage, condition: d.condition ?? null, claim: d.claim ?? null, ...(d.route && { route: d.route }) } };
+          task: { stage: d.stage, condition: d.condition ?? null, claim: d.claim ?? null, ...(d.route && { route: d.route }),
+            ...(d.roles && { roles: { coordinator: { holder: d.roles.coordinator.holder } } }), ...(d.regrill && { regrill: d.regrill }), ownGoalFit: d.ownGoalFit } };
         changed = true;
       };
       const layered = {

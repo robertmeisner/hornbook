@@ -105,7 +105,7 @@ A check that needs some LFS files fills them in `checkSetup`. `git lfs checkout`
 }
 ```
 
-This needs the objects in the person's own checkout already (`git lfs pull` there); hb fetches nothing. `hb doctor`, in a project whose index holds files with the `filter=lfs` attribute, prints one information line with their count and whether the active release gives runs pointers or content, and for content names `"lfs": { "runs": "pointers" }` as the setting to try when worktree creation is slow or times out. The next line, `lfs check setup:`, shows what the newest recorded check setup cost: its run and workflow, how many seconds it took, and the bytes of LFS content in its worktree once it ended, for example `lfs check setup: run 3ba1c5ad (hornbook-task) took 361 s; 11234567890 bytes (11.2 GB) of LFS content in its worktree`. A failed setup shows `failed (exit <code>)` or `timed out` with no byte count, and a project with no recorded setup shows `lfs check setup: unknown; no recorded run has a check setup record`. The number comes from the files in the worktree, not from the LFS store, so it is not a download size; in content mode those files were there before the setup ran. The `hb doctor --json` report holds the same facts as `lfs.setup`, and the run's `check-setup.json` holds them as `lfs: { files, bytes }` (`null` after a failed setup).
+This needs the objects in the person's own checkout already (`git lfs pull` there); hb fetches nothing. `hb doctor`, in a project whose index holds files with the `filter=lfs` attribute, prints one information line with their count, their total size and whether the active release gives runs pointers or content. For content it says that each run gets a full copy of that size, and names `"lfs": { "runs": "pointers" }` as the setting that avoids it. The size is what the pointers in Git name; a file that is marked for Git LFS but was committed without a pointer is counted but adds nothing to the size. The next line, `lfs check setup:`, shows what the newest recorded check setup cost: its run and workflow, how many seconds it took, and the bytes of LFS content in its worktree once it ended, for example `lfs check setup: run 3ba1c5ad (hornbook-task) took 361 s; 11234567890 bytes (11.2 GB) of LFS content in its worktree`. A failed setup shows `failed (exit <code>)` or `timed out` with no byte count, and a project with no recorded setup shows `lfs check setup: unknown; no recorded run has a check setup record`. The number comes from the files in the worktree, not from the LFS store, so it is not a download size; in content mode those files were there before the setup ran. When runs get pointers and the setup still filled in every LFS file, the line ends with `that is every LFS file: name in checkSetup only those a check reads`; the next part shows how. The `hb doctor --json` report holds the total as `lfs.bytes` and the setup's facts as `lfs.setup`, and the run's `check-setup.json` holds them as `lfs: { files, bytes }` (`null` after a failed setup).
 
 ### Restoring only the LFS files checks need
 
@@ -119,7 +119,7 @@ A `checkSetup` that restores every LFS file (`git lfs checkout` with no path) pa
    fixtures/audio/short.wav
    ```
 
-2. A setup script, `scripts/lfs-restore.mjs`, that restores only the listed paths from the local LFS store, offline, and then guards only those: it fails when a listed file is still pointer text, so a missing object stops the checks with a clear message instead of a confusing test failure.
+2. A setup script, `scripts/lfs-restore.mjs`, that restores only the listed paths from the local LFS store, offline, and then guards only those: it fails when a listed file is still pointer text, so a missing object stops the checks with a clear message instead of a confusing test failure. A pattern finds files the way `git ls-files` does, so `audio/*.wav` also finds `audio/sub/b.wav`; a line that matches no file stops the script before anything is filled in, and Git's message names the line.
 
    ```js
    import { execFileSync } from 'node:child_process';
@@ -127,8 +127,14 @@ A `checkSetup` that restores every LFS file (`git lfs checkout` with no path) pa
 
    const needs = fs.readFileSync('checks/lfs-needs.txt', 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
    if (!needs.length) process.exit(0); // with no path, git lfs checkout would restore every LFS file
-   execFileSync('git', ['lfs', 'checkout', '--', ...needs], { stdio: 'inherit' });
-   const listed = execFileSync('git', ['ls-files', '-z', '--', ...needs], { encoding: 'utf8' }).split('\0').filter(Boolean);
+   let listed;
+   try {
+     listed = execFileSync('git', ['ls-files', '-z', '--error-unmatch', '--', ...needs], { encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'inherit'] }).split('\0').filter(Boolean);
+   } catch { process.exit(1); } // Git has named the line that matches no file
+   // Git LFS gets the files Git found, because it reads a pattern differently. The slash keeps it to the top folder.
+   const paths = listed.map((f) => (f.includes('/') ? f : `/${f}`));
+   // 100 at a time: Windows limits the length of a command
+   for (let i = 0; i < paths.length; i += 100) execFileSync('git', ['lfs', 'checkout', '--', ...paths.slice(i, i + 100)], { stdio: 'inherit' });
    const pointers = listed.filter((f) => fs.statSync(f).size < 1024 && fs.readFileSync(f, 'utf8').startsWith('version https://git-lfs.github.com/spec/v1'));
    if (pointers.length) {
      console.error(`still LFS pointer text: ${pointers.join(', ')}; run git lfs pull in your own checkout`);

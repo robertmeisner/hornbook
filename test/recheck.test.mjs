@@ -68,12 +68,18 @@ function adjudicate(p, subject, receipt, finding, disposition = 'accepted', as =
 
 const target = (p, subject, extra = [], opts = {}) => task(p, ['recheck-target', 'DH-1', '--subject', subject, ...extra, '--json'], opts);
 
-// The in-run part of the workflow without a provider: load-recheck, then the reviewer's output through save-recheck.
-function load(p, subject, tgt, run, id = 'DH-1') {
+// The artifacts folder of one run, with the provenance its first node writes.
+function runFolder(run) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-recheck-'));
   const art = path.join(root, 'artifacts/runs', run);
   fs.mkdirSync(art, { recursive: true });
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, provider: 'codex', requestedModel: 'gpt-6.1-sol' }));
+  return { root, art, run };
+}
+
+// The in-run part of the workflow without a provider: load-recheck, then the reviewer's output through save-recheck.
+function load(p, subject, tgt, run, id = 'DH-1') {
+  const { root, art } = runFolder(run);
   const res = gateRun(p, ['load-recheck', art, `${id} ${subject} ${tgt}`]);
   const selection = res.status === 0 ? JSON.parse(fs.readFileSync(path.join(art, 'selection.json'), 'utf8')) : null;
   return { root, art, run, target: tgt, selection, res };
@@ -86,32 +92,46 @@ function save(p, prop, output) {
   return { ...prop, res, file, bytes, digest: bytes && sha(bytes) };
 }
 
-function propose(p, subject, run, decide = () => ({ unresolved: false, note: 'fixed' }), newFindings = []) {
-  const tgt = target(p, subject).target;
-  const prop = load(p, subject, tgt, run);
+const fixed = () => ({ unresolved: false, note: 'fixed' });
+const answered = (selection, decide, newFindings) => ({ selected: selection.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, ...decide(f) })), newFindings });
+
+// A proposal through the real load and save gates, for the cases about those gates.
+function propose(p, subject, run, decide = fixed, newFindings = []) {
+  const selection = target(p, subject);
+  const prop = load(p, subject, selection.target, run);
   if (prop.res.status !== 0) return prop;
-  return save(p, prop, { selected: prop.selection.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, ...decide(f) })), newFindings });
+  assert.deepEqual(prop.selection, selection, 'the load gate captures the target command\'s own answer, as capture() writes it');
+  return save(p, prop, answered(prop.selection, decide, newFindings));
 }
 
 const confirm = (p, prop, as, { subject = 'task', target: tgt = prop.target, digest = prop.digest, fail = false } = {}) => task(p,
   ['confirm-recheck', 'DH-1', '--run', prop.run, '--subject', subject, '--target', tgt, '--proposal', prop.file, '--digest', digest, '--artifacts', prop.art, '--json'], { as, fail });
 
-// The proof cases are not about the proposal-save gate, so their proposals are built with the same library the gate
-// uses, in this process, instead of starting the gate for every load.
+// Cases that are not about the load and save gates start neither: the target command's answer is what the load gate
+// writes as selection.json, and the proposal is built in this process with the library the save gate uses.
+function capture(p, subject, run, tgt) {
+  const selection = target(p, subject, tgt ? ['--head', tgt] : []);
+  const folder = runFolder(run);
+  fs.writeFileSync(path.join(folder.art, 'selection.json'), JSON.stringify(selection));
+  return { ...folder, target: selection.target, selection };
+}
 const saveBuilt = (prop, output) => {
   const bytes = buildProposal(prop.selection, output, prop.run);
   const file = path.join(prop.art, 'proposal.json');
   fs.writeFileSync(file, bytes);
-  return { ...prop, res: { status: 0, stdout: '', stderr: '' }, file, bytes, digest: sha(bytes) };
+  return { ...prop, file, bytes, digest: sha(bytes) };
 };
+function draft(p, subject, run, decide = fixed, newFindings = []) {
+  const prop = capture(p, subject, run);
+  return saveBuilt(prop, answered(prop.selection, decide, newFindings));
+}
 
 // A confirmed code recheck of the task branch head with no selected finding, as DH-985's proof is recorded: its reviewer
 // answers `whole` for wholeChangeRead (omitted when null). The head must still need a recheck.
-function proven(p, run, whole = true, tgt = target(p, 'code').target) {
-  const prop = load(p, 'code', tgt, run);
-  assert.equal(prop.res.status, 0, prop.res.stderr);
+function proven(p, run, whole = true, tgt = undefined) {
+  const prop = capture(p, 'code', run, tgt);
+  assert.equal(prop.selection.uncovered, true, 'the head still needs a recheck');
   const saved = saveBuilt(prop, { selected: [], newFindings: [], ...(whole === null ? {} : { wholeChangeRead: whole }) });
-  assert.equal(saved.res.status, 0, saved.res.stderr);
   return { ...saved, receipt: confirm(p, saved, 'claude:coord', { subject: 'code' }).receipt };
 }
 
@@ -482,8 +502,7 @@ describe('hornbook-recheck confirmation', () => {
     const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'the scope is broad' }, { id: 'S2', severity: 'blocker', text: 'missing outcome' }]);
     adjudicate(p, 'task', source, 'S1');
     adjudicate(p, 'task', source, 'S2');
-    const prop = propose(p, 'task', 'run-1', (f) => (f.finding === 'S1' ? { unresolved: true, note: 'still broad' } : { unresolved: false, note: 'fixed' }), [{ id: 'N1', severity: 'blocker', text: 'a new problem' }]);
-    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const prop = draft(p, 'task', 'run-1', (f) => (f.finding === 'S1' ? { unresolved: true, note: 'still broad' } : { unresolved: false, note: 'fixed' }), [{ id: 'N1', severity: 'blocker', text: 'a new problem' }]);
     assert.equal(rechecks(p).length, 0, 'the workflow records nothing');
     const before = tip(p);
     const out = confirm(p, prop, 'claude:coord');
@@ -520,7 +539,7 @@ describe('hornbook-recheck confirmation', () => {
     const { project: p } = fixtures.tasks(1);
     const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'a' }]);
     adjudicate(p, 'task', source, 'S1');
-    const prop = propose(p, 'task', 'run-refuse', () => ({ unresolved: true }));
+    const prop = draft(p, 'task', 'run-refuse', () => ({ unresolved: true }));
     assert.match(confirm(p, prop, 'claude:coord', { digest: 'abc', fail: true }), /64-character/);
     assert.match(confirm(p, prop, 'claude:coord', { digest: sha('other'), fail: true }), /not the inspected/);
     assert.match(confirm(p, prop, 'codex:w1', { fail: true }), /is not the coordinator/);
@@ -533,14 +552,13 @@ describe('hornbook-recheck confirmation', () => {
     refine(p, 'DH-1', 'claude:coord', { description: 'Do DH-1 carefully.' });
     assert.match(confirm(p, prop, 'claude:coord', { fail: true }), /changed since the run captured it/);
 
-    const second = propose(p, 'task', 'run-disposition', () => ({ unresolved: true }));
+    const second = draft(p, 'task', 'run-disposition', () => ({ unresolved: true }));
     adjudicate(p, 'task', source, 'S1', 'rejected');
     assert.match(confirm(p, second, 'claude:coord', { fail: true }), /stale recheck.*S1/);
 
     // A source receipt rewritten on the ledger also changes the selection the run loaded.
     adjudicate(p, 'task', source, 'S1', 'accepted');
-    const third = propose(p, 'task', 'run-receipt', () => ({ unresolved: true }));
-    assert.equal(third.res.status, 0, third.res.stderr);
+    const third = draft(p, 'task', 'run-receipt', () => ({ unresolved: true }));
     rewriteReceipt(p, source, (r) => { r.findings[0].text = 'rewritten after the run loaded it'; });
     assert.match(confirm(p, third, 'claude:coord', { fail: true }), /stale recheck.*S1/);
     assert.equal(rechecks(p).length, 0);
@@ -550,8 +568,7 @@ describe('hornbook-recheck confirmation', () => {
     const { project: p } = fixtures.ready();
     task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
     const head = commitOnTaskBranch(p, 'DH-1');
-    const prop = propose(p, 'code', 'run-code');
-    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const prop = draft(p, 'code', 'run-code');
     assert.equal(prop.target, head);
     const next = commitOnTaskBranch(p, 'DH-1', 'src/y.txt');
     assert.notEqual(next, head);
@@ -607,8 +624,7 @@ describe('hornbook-recheck confirmation', () => {
     const source = rechecks(p).at(-1).receipt;
     adjudicate(p, 'code', source, 'F1');
     const repaired = commitOnTaskBranch(p, 'DH-1', 'src/y.txt');
-    const prop = propose(p, 'code', 'run-dropped', () => ({ unresolved: false, note: 'fixed' }));
-    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const prop = draft(p, 'code', 'run-dropped', () => ({ unresolved: false, note: 'fixed' }));
     assert.deepEqual(prop.selection.findings.map((f) => [f.receipt, f.finding]), [[source, 'F1']]);
     const out = confirm(p, prop, 'claude:coord', { subject: 'code' });
     assert.deepEqual(receiptOf(p, out.receipt).coverage, [{ receipt: source, finding: 'F1', result: 'resolved', sourceHead: merge, head: repaired, branch: true }]);
@@ -621,8 +637,7 @@ describe('hornbook-recheck confirmation', () => {
     const review = history(p).filter((r) => r.type === 'review').at(-1).receipt;
     adjudicate(p, 'code', review, 'F2');
     const second = commitOnTaskBranch(p, 'DH-1', 'src/y.txt');
-    const prop = propose(p, 'code', 'run-unresolved', () => ({ unresolved: true, note: 'still loose' }));
-    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const prop = draft(p, 'code', 'run-unresolved', () => ({ unresolved: true, note: 'still loose' }));
     const out = confirm(p, prop, 'claude:coord', { subject: 'code' });
     const receipt = receiptOf(p, out.receipt);
     assert.deepEqual(receipt.findings.map((f) => [f.id, f.severity, f.source]), [['F2', 'blocker', { receipt: review, finding: 'F2' }]]);
@@ -633,7 +648,7 @@ describe('hornbook-recheck confirmation', () => {
   test('a finding the reviewer still finds unresolved stays open and withdraws READY until it is adjudicated', () => {
     const { project: p } = fixtures.ready();
     const source = history(p).find((r) => r.type === 'grill').receipt;
-    const prop = propose(p, 'task', 'run-open', () => ({ unresolved: true, note: 'still broad' }));
+    const prop = draft(p, 'task', 'run-open', () => ({ unresolved: true, note: 'still broad' }));
     assert.deepEqual(prop.selection.findings.map((f) => f.finding), ['F1']);
     confirm(p, prop, 'claude:coord');
     const state = status(p);
@@ -655,12 +670,8 @@ describe('hornbook-recheck proof of a full read', () => {
     return { p, baseline: status(p).batchBaseline, next: () => commitOnTaskBranch(p, 'DH-1', `src/p${n++}.txt`) };
   };
   const covered = (p, extra = []) => target(p, 'code', extra).covered;
-  // A loaded and saved run whose reviewer says it read the whole change; nothing is recorded until it is confirmed.
-  const open = (p, head, run) => {
-    const prop = load(p, 'code', head, run);
-    assert.equal(prop.res.status, 0, prop.res.stderr);
-    return saveBuilt(prop, { selected: [], newFindings: [], wholeChangeRead: true });
-  };
+  // A captured run with a proposal whose reviewer says it read the whole change; nothing is recorded until it is confirmed.
+  const open = (p, head, run) => saveBuilt(capture(p, 'code', run, head), { selected: [], newFindings: [], wholeChangeRead: true });
   const runOf = (p, implementers) => task(p, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'impl-run', head: target(p, 'code').head, verdict: 'pass', implementers })], { as: 'claude:coord' });
 
   test('a confirmed recheck whose reviewer read the whole change is proof, and the next load captures the latest one or null', () => {
@@ -1005,8 +1016,7 @@ describe('hb run hornbook-recheck', () => {
     adjudicate(p, 'task', source, 'S1');
     adjudicate(p, 'task', source, 'S2');
     const run = '11111111-2222-3333-4444-555555555555';
-    const prop = propose(p, 'task', run, (f) => (f.finding === 'S1' ? { unresolved: true, note: 'still broad' } : { unresolved: false, note: 'fixed' }), [{ id: 'N1', severity: 'blocker', text: 'new issue' }]);
-    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const prop = draft(p, 'task', run, (f) => (f.finding === 'S1' ? { unresolved: true, note: 'still broad' } : { unresolved: false, note: 'fixed' }), [{ id: 'N1', severity: 'blocker', text: 'new issue' }]);
     const { hb, started } = fakeArchon(p, root, run, prop, 'task');
     const r = hb('hornbook-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord');
     assert.equal(r.status, 0, err(r));
@@ -1047,8 +1057,7 @@ describe('hb run hornbook-recheck', () => {
     const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'the scope is broad' }]);
     adjudicate(p, 'task', source, 'S1');
     const run = '22222222-3333-4444-5555-666666666666';
-    const prop = propose(p, 'task', run);
-    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const prop = draft(p, 'task', run);
     const profile = { id: 'claude-subscription', variant: 'c'.repeat(64) };
     const provenanceFile = path.join(prop.art, 'provenance.json');
     fs.writeFileSync(provenanceFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(provenanceFile, 'utf8')), profile }));
@@ -1095,7 +1104,7 @@ describe('hb run hornbook-recheck', () => {
     task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
     const head = commitOnTaskBranch(p, 'DH-1');
     const run = '99999999-8888-7777-6666-555555555555';
-    const prop = propose(p, 'code', run);
+    const prop = draft(p, 'code', run);
     const { hb, started } = fakeArchon(p, root, run, prop, 'code');
     const r = hb('hornbook-recheck', '--task', 'DH-1', '--subject', 'code', '--head', 'abc123', '--as', 'claude:coord');
     assert.notEqual(r.status, 0);

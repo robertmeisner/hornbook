@@ -91,10 +91,16 @@ const listOf = (text) => text.split(`${READ}\n`)[1].trimEnd().split('\n');
 
 // One project, built once: the cases below read it and never write it, each with its own hb home.
 const project = twoReleases();
+// The same start gives the same answer, so each different one runs once and the cases share it.
+const answers = new Map();
 const run = (actor, { mark = R1, tree = agentTree, args = [], hb } = {}) => {
-  const env = envOf(tree);
-  marked(env, project, mark, hb);
-  return hbIn(project, env)('start', '--as', actor, ...args);
+  const key = JSON.stringify([actor, mark, tree, args, hb]);
+  if (!answers.has(key)) {
+    const env = envOf(tree);
+    marked(env, project, mark, hb);
+    answers.set(key, hbIn(project, env)('start', '--as', actor, ...args));
+  }
+  return answers.get(key);
 };
 
 test('a release that changed a skill and a policy rule: each changed file with its added lines, then the list, last', () => {

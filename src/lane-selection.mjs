@@ -23,6 +23,14 @@ const REASONS = {
   mode: (lane, file) => `${inline(file)} is executable or not a regular file`,
   nested: (lane, file) => `${inline(file)} is in a subfolder of the reports folder`,
   name: (lane, file) => `${inline(file)} is not named like a report (<name>.md)`,
+  unlisted: (lane, file) => `${inline(file)} is neither a listed document nor a new report`,
+  'edit-nested': (lane, file) => `${inline(file)} is in a subfolder of a listed folder`,
+  'edit-new': (lane, file) => `${inline(file)} is new, not an edit of a listed document`,
+  'edit-deleted': (lane, file) => `${inline(file)} is deleted, not an edited document`,
+  'edit-mode': (lane, file) => `${inline(file)} is or was executable or not a regular file`,
+  'edit-name': (lane, file) => `${inline(file)} is not named like a document (<name>.md)`,
+  'agent-file': (lane, file) => `${inline(file)} has a usual name for agent instructions`,
+  'agent-folder': (lane, file, folder) => `${inline(file)} is below a folder named ${folder}, a usual place for agent instructions`,
   chain: () => "the lane's commits do not follow from its starting commit",
   'no-lane': (lane) => base(lane, 'no landed lane pushed it (a release activation, for example)'),
   'many-lanes': (lane) => base(lane, 'more than one landed lane is recorded as pushing it'),
@@ -31,7 +39,8 @@ const REASONS = {
   policy: (lane, id) => base(lane, `${id} checked it under another check policy`),
   evidence: (lane, id) => base(lane, `the saved evidence of ${id} is incomplete or no longer matches`),
   error: (lane, message) => `deciding failed: ${inline(String(message))}`,
-  reports: (lane, directory, id) => `every change is a new report in ${directory} and ${id} passed the full checks on the starting commit ${short(lane.base)}`,
+  proven: (lane, { directory, edits }, id) => `every change is ${[edits && 'an edit of a listed document', directory && `a new report in ${directory}`]
+    .filter(Boolean).join(' or ')} and ${id} passed the full checks on the starting commit ${short(lane.base)}`,
 };
 
 // The earlier short result of this lane that sends it to the full checks, or null. A failed reader is run again.

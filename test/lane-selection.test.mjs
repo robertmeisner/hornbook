@@ -96,7 +96,7 @@ test('a release without a usable short route, a moved branch and an earlier shor
   }
   full('src/app.mjs is not a new report', code);
   policy('check-tiers.json', { ...tiers, reportOnly: {} });
-  full('deciding failed: checkTiers.reportOnly requires one literal relative directory and checks', code);
+  full('deciding failed: checkTiers.reportOnly requires checks and a directory, a nonempty edits list or both, each path literal and relative', code);
 });
 
 test('the missing part of the full pass of the starting commit is named', () => {

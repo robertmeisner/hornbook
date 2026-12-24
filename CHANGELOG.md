@@ -6,7 +6,7 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.770] - 2026-12-24
+## [0.12.773] - 2026-12-25
 
 What you will notice compared with 0.12.722:
 
@@ -21,13 +21,14 @@ What you will notice compared with 0.12.722:
 
 ### Before you update
 
-- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.770`. **Until then, do not run `hb build`, `hb apply` or `hb upgrade` on that computer in a project that is already updated**: the hb of 0.12.722 takes it back to the older version without a warning.
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.773`. **Until then, do not run `hb build`, `hb apply` or `hb upgrade` on that computer in a project that is already updated**: the hb of 0.12.722 takes it back to the older version without a warning.
 - Let a landing (putting finished work on the main branch) finish first. Other builds may go on: they finish on the version they started with, and a build that waits for your answer can be answered afterwards. Only a build that waits at a usage limit, has failed or was cut off by a restart of the computer cannot go on after the update. Once hb itself is updated, but before `hb upgrade`, continue it with `hb run --resume <run-id> --as <claimant>` (whoever claimed the task). Or give it up and build the task again afterwards: end a paused one with `hb run --cancel <run-id> --as <you>`, a cut-off one with `hb run --wait <run-id> --as <you>` and the command it prints; both save its work. A failed one needs no command.
 - `hb lane check` and the merge of a single task now stop a check after an hour, or after 15 times your `testBudget.suiteSeconds` if that is longer. If your whole test suite takes longer than that, first set `checkLimitSeconds` in `hornbook.json` (7200 is two hours).
 - Then update each project once, on one computer: run `hb upgrade --bump patch` in its main folder, look at the files hb puts into the next commit, then commit and push (to your private remote, if you have one) before new work. Archon, which runs the workflows, stays at 0.20.2. On your other computers, pull and run `hb sync`. To go back, run `hb rollback` on the computer where you updated, then the Git commands it prints under "Setup files to save", then commit and push; on your other computers, pull and run `hb sync` again.
 - **The size of your tasks can change.** hb now takes `large` when a model of the strongest class builds (`frontier`, such as `opus` or `gpt-6.2-sol`), otherwise `small`, which keeps [the limits you have now](docs/guide/task-size.md). To keep small tasks, run `hb task set taskSize small --as human:<name>` right after `hb upgrade`; the older version does not know this setting.
 - **If your project keeps its tasks on a private remote, a push to `origin` by name is now off**, unless you set a push address. Push your work and this update with `git push -u hb-private <branch>`, using your remote's name. To publish, the owner runs `git push "$(git remote get-url origin)" <commit>:refs/heads/<branch>` in Bash or PowerShell, then `git fetch origin`. [What hb sets, and how to undo it](docs/guide/origin-push.md).
 - Check your scripts. `hb task` commands now refuse unknown options and extra words: `hb task list READY` used to list every task; write `hb task list --status READY`. `hb task record` takes only `blocker`, `should` or `nit` as the severity of a finding. In the builds table of `hb runs report`, Question, Checks, Findings, Unfinished and Limit replace the column Task, and Not recorded comes last; `--json` keeps its old fields, adds new ones, and now counts builds of other computers too.
+- hb now refuses a key it does not know under `policy` in `hornbook.json`; it used to ignore it. If hb stops there, correct or remove the key it names, in your own `hornbook.json` or in that of the shared harness it names.
 - If you allowed your agents to run every `hb` command without asking, that now covers any command they put behind the new `hb slot`, which runs a command of your choice. To be asked before `hb slot` only, add `"Bash(hb slot *)"` under `permissions.ask` in the Claude Code settings file that holds `"Bash(hb *)"` or `"Bash(hb:*)"`; in Codex add `prefix_rule(pattern=["hb", "slot"], decision="prompt")` to your rules file and restart it.
 - The update hides `.hornbook/archive/`, where `hb clean --archive --yes` saves unfinished work, from Git. If you have committed such files, run `git rm -r --cached .hornbook/archive` and commit; commits already pushed still hold them.
 
@@ -39,7 +40,10 @@ What you will notice compared with 0.12.722:
 - `hb guide <page>` or `hb guide <page>#<section>` prints a part of the guide, for example `hb guide models#subscription-reset`.
 - New in the guide: [cloud sessions and containers without an AI account](docs/guide/cloud-session.md), [clones with a short history](docs/guide/shallow-clone.md), [how many agents may work at once](docs/guide/agent-pool.md#choosing-the-numbers) and [rules only for the coordinating agent](docs/guide/customising.md#making-it-yours).
 - A project of texts can copy [a ready check](docs/guide/checks.md#a-link-check-for-texts) for links in Markdown pages that lead to a missing file. Run it once yourself first: until the broken links are repaired, no work can land.
+- If your project keeps video, sound or pictures in Git LFS, name the files your checks read in `hornbook.json`, for example `"lfs": { "needs": ["clips/checks/*.mp4"] }`, then run `hb upgrade --bump patch`: runs [copy only these](docs/guide/checks.md#restoring-only-the-lfs-files-checks-need) instead of all, and an empty list copies none. A new project that already has such files starts with the empty list, so add the files your checks read; otherwise a check finds only a small placeholder. An older hb refuses the setting, so update every computer first.
 - If you build on a shared harness (a ready-made setup from a Git address or a folder), [Setup](docs/guide/ui-setup.md) in `hb ui` shows what each layer brings and changes. If you maintain one, `hb validate --domain` names the Hornbook version it was tested with and how much room it leaves for a project's own rules.
+- hb can give Claude only a limited amount of rules at the start of a chat, so rules that you or a shared harness add under `policy.append` may not all fit. `hb build` and `hb doctor` now show how much of [that room](docs/guide/customising.md#room-for-a-projects-rules) Hornbook, the harness and your project use, and name the file and line of each rule left out. With `"policy": { "overflow": "stop" }` in `hornbook.json`, hb refuses a build that would leave one out.
+- Two more settings make room for rules. `"summary": "short"` under `policy` shortens the overview of tasks that Claude gets at the start; run `hb upgrade --bump patch` after setting it. If you maintain a shared harness, set `"policy": { "reserveBytes": 800 }` in its `hornbook.json`, and `hb validate --domain` fails when it leaves less than 800 bytes for a project's rules.
 
 **Writing and refining tasks**
 
@@ -57,6 +61,7 @@ What you will notice compared with 0.12.722:
 - The reviewer [answers each criterion](docs/guide/acceptance-checks.md) that names no test file: met, not met or cannot tell from here. `hb acceptance <id>` shows the open answers first; an open answer does not stop a build.
 - `hb slot -- <command>` lets [a test run you start by hand](docs/guide/checks.md#hb-slot) wait its turn beside hb's checks; `hb slot --short -- <command>` is for a few named test files and does not wait for long checks.
 - Your own test command can list the tests it plans, so that a missing one is noticed, and leave slow tests far from the change to the landing. [Both are optional](docs/guide/checks.md#check-tiers).
+- With `"checkQuietSeconds": 600` in `hornbook.json`, hb ends [a check that has printed nothing](docs/guide/checks.md#checks-that-fall-silent) for ten minutes, in a build and before a landing, and saves what was running and the last output. The check counts as failed. It is off until you set it and run `hb upgrade --bump patch`. Choose a time well above the longest silence of a healthy check: some test tools print only when they end.
 - A model of the strongest class can build from [a shorter text of the rules](docs/guide/models.md#lean-prompts-for-the-strongest-class): add `"leanPrompts": ["hornbook-task.implement"]` to `hornbook.json`, then run `hb upgrade --bump patch`. It is off until you do, and not meant for a project with its own `hb-testing` or `ponytail` skill. On a run's page the Steps table says under Instruction whether an AI step got the `short` or the `full` text.
 
 **Landing**
@@ -86,12 +91,14 @@ What you will notice compared with 0.12.722:
 - The plan of `hb upgrade` and `hb apply` names only what really changes, with old and new limits. If your shared harness was built on another Hornbook version than your hb, `hb upgrade` and `hb doctor` say which of the two to update.
 - In a project with `"checks": "none"`, hb says early that finished work cannot land, and how to add a check.
 - `hb doctor` says how large your Git LFS files are, and warns when Git is older than 2.38, because `hb deliver` cannot land a task with it.
+- If you copied the guide's script that fetches only some Git LFS files, move its names into the new list `lfs.needs`, take the script out of `checkSetup` and run `hb upgrade --bump patch`. The old script still runs, but says nothing when a name matches no file; the list stops the checks and names it.
 
 **Writing and refining tasks**
 
 - `hb brief` names only the delegations that still matter and unfinished tasks delivered outside the workflows, and counts the rest; Setup shows every delegation.
 - `hb start` prints a coordinator's duties in full again, but in fewer words: in Hornbook's own project the first start of a new chat is about half as long. With the default setup it also names the planned AI models.
 - `/hb-handover` (in Codex `$hb-handover`) looks for unsaved files and unpushed commits in every working folder of the project.
+- The coordinating agent's [note for the next chat](docs/guide/coordinator-note.md#mark-as-read-look-back-and-remove) can be marked as read with `hb note read --as <coordinator>`; `hb start` and `hb brief` then show one line instead of its text, until a new note is saved. hb now keeps the last 20 notes on this computer: `hb note list` shows them, and `hb note clear --all --as <coordinator>` deletes them all.
 - Agents put small repairs that belong together into one task, and the coordinating agent tells you which gaps in your request it filled. An approval names the parts of a changed task that no independent reviewer has read; it still counts.
 
 **Building and reviewing**
@@ -138,8 +145,7 @@ What you will notice compared with 0.12.722:
 - `hb upgrade` also works when a new version needs a newer Archon, and first checks your own workflows with it.
 - After `hb rollback`, hb names the Git commands that save the setup; before, an ordinary commit left out a folder, and nobody else could set up the project. If that happened to you, `hb sync` now takes the folder back from the project's history.
 - A new project gets its own main branch in its settings, also when that is not called `main`. When checks or a tool are missing, or a setup broke off, hb says what to do.
-- Two projects set up at the same moment on one computer no longer get in each other's way while they download hb's programs. If hb was never set up on that computer before, one of them can still stop with `Plugin mutation locked`; run `hb apply` there again when the other is done. A setup cut off while it saves or unpacks a download, for example because the disk is full, no longer leaves half a program behind that counts as installed.
-- The guide's script that fetches only some Git LFS files stops at a line that matches no file, and handles square brackets. [If you copied it, copy it again](docs/guide/checks.md#git-lfs-content-in-run-worktrees).
+- Two projects set up at the same moment on one computer no longer get in each other's way while they download hb's programs. If hb was never set up on that computer before, the second setup waits for the first and says so. A setup cut off while it saves or unpacks a download, for example because the disk is full, no longer leaves half a program behind that counts as installed.
 
 **Writing and refining tasks**
 
@@ -163,7 +169,7 @@ What you will notice compared with 0.12.722:
 **The panel `hb ui`**
 
 - A landing's page names the test file that failed, if your checks tell hb which one it was, and a merge hb refused reads as blocked. A run you cancelled with `hb run --cancel` while it was working reads as cancelled in every list of runs, on its own page, in the history of its task, on the Overview and in Metrics. The Overview says in one plain sentence why an attempt failed, with the full message on a click, and on a phone a run's steps need no sideways scrolling.
-- Lists of runs show the title of each task. In Links a second click or touch anywhere on a task's card opens the task; until now only its number did. When tests run with `node --test` stopped a build, its page names the failing test, its file and the error. Metrics no longer says that nothing ran when it knows of runs whose records it cannot read on this computer; it says so and links to Workflows.
+- Lists of runs show the title of each task. In Links a second click or touch anywhere on a task's card opens the task; until now only its number did. When tests run with `node --test` stopped a build, its page names the failing test, its file and the error. Metrics no longer says that nothing ran when it knows of runs whose records it cannot read on this computer; it says so and links to Workflows. On a phone the words beside the number of today's runs in Workflows no longer break in the middle.
 
 **Measuring**
 

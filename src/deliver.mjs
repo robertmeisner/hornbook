@@ -20,6 +20,7 @@ import { acceptanceFiles, reviewAnswers } from './acceptance-checks.mjs';
 import { acquireExclusive } from './launch-reservations.mjs';
 import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { isFastLaneStop } from './runs.mjs';
+import { buildCheckSays } from './check-fault.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
 
@@ -255,7 +256,7 @@ export async function deliver(project, id, actor, {
       try {
         return await resume(project, runId, actor);
       } catch (e) {
-        return { run: runId, verdict: 'unavailable', message: `${what} ${runId} cannot be resumed: ${e.message}` };
+        return { run: runId, verdict: 'unavailable', code: e.code, message: `${what} ${runId} cannot be resumed: ${e.message}` };
       }
     };
     const openIntegrations = () => readJournals(project).filter(({ j }) => j.task === id && j.phase !== 'done' && !(j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final'));
@@ -935,17 +936,22 @@ export async function deliver(project, id, actor, {
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
         const over = state.status.fastLane?.selected && !goingOn(source) && source.verdict !== 'passed' && laneEnded(source);
-        const cause = over ? '' : failure(source);
+        // Only the gate's check stop, which it names in a problem line, can have a cause outside the change (DH-2739).
+        const red = over && isFastLaneStop({ problems: source.problems }, source.verdict);
+        const cause = red ? buildCheckSays(source.artifacts) : over ? '' : failure(source);
         const why = goingOn(source)
           ? `source run ${source.run} is still ${source.status ?? 'running'}; finish it with hb run --wait ${source.run} --as ${actor}`
           : attempt
-            ? `resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}${cause}; read its evidence, fix the cause, then run hb deliver ${id} again`
+            ? `resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}${cause}${red ? '' : `; read its evidence, fix the cause, then run hb deliver ${id} again`}`
             : `source run did not produce a reviewed task ready for integration${cause}`;
         const recovery = over
           ? `; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for repair, independent re-review and fresh checks` : '';
-        // Only the gate's check stop, which it names in a problem line, can pass on the same commit (DH-2739).
-        const repeat = over && isFastLaneStop({ problems: source.problems }, source.verdict)
-          ? `; when the cause lies outside the change, fix it and run hb run --resume ${source.run} --as ${actor} first: it runs the checks again and does not build again` : '';
+        // A resume checks the same commit again, so it helps only against a fault of the computer; a fault the project had
+        // before needs a new start from the repaired branch (DH-2875).
+        const main = state.show.liveIntegration || state.show.meta?.integration || 'main';
+        const repeat = red
+          ? `; when this computer caused it, fix that and run hb run --resume ${source.run} --as ${actor} instead: it runs the checks again and does not build again`
+            + `; when the project had the fault before this change, repair it on ${main}, then run hb task refresh ${id} --drift --as ${actor} and hb run hornbook-task --task ${id} --as ${actor} instead: that builds anew on the repaired ${main}` : '';
         return stop(why + recovery + repeat, state, { source });
       }
     }
@@ -1005,13 +1011,22 @@ export async function deliver(project, id, actor, {
       building();
       integration = await resumeRun(j.run, 'integration');
       state = read();
-      if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') {
+      if (integration.code === 'target-moved') {
+        // DH-2875: the branch moved under this landing, as a repair moves it, so the attempt is over and the task lands as
+        // any new landing does. Once: a branch that moves again ends the call.
+        saySource(`hb: ${j.integration ?? 'the integration branch'} moved since landing ${j.run} started, so that landing is over; starting a fresh landing of ${id}`);
+        const taken = await relock();
+        if (taken) return { ...taken, source };
+        state = read();
+        j = null;
+      } else if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') {
         const why = goingOn(integration)
           ? `integration ${j.run} is still ${integration.status ?? 'running'}; finish it with hb run --wait ${j.run} --as ${actor}`
           : `integration ${j.run} did not reach acceptance${integration.message ? `: ${integration.message}` : ''}; read its journal and evidence under ${stateRel(project, 'integration')}/ and use the recovery it names`;
         return stop(why, state, { source, integration });
       }
-    } else {
+    }
+    if (!j) {
       const active = live('hornbook-integrate', (m) => m.split(' ')[0] === id);
       if (active.length) return stop(`integration run ${active.map((r) => r.id).join(', ')} is running without a readable journal; finish it with hb run --check <run-id> --as ${actor} before another launch`, state, { source });
       const denied = admit('hornbook-integrate', state);

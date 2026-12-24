@@ -82,6 +82,20 @@ test('a moved target and a changed release each refuse for good', async () => {
   assert.equal(verifies(p).length + verifies(q).length, 0);
 });
 
+test('a repaired main ends the old attempt without another check', async () => {
+  const p = fixture();
+  const run = await stopped(p);
+  const checksRun = () => fs.readFileSync(process.env.FAKE_CHECK_COUNTER, 'utf8').length;
+  const before = checksRun();
+  moveMain(p, 'repair.txt', () => 'repaired\n');
+  assert.equal(await refusal(check(p, run)), 'target-moved');
+  assert.equal(checksRun(), before, 'the old attempt ran a check');
+  assert.deepEqual([journal(p, run).refusal.kind, verifies(p).length], ['final', 0]);
+  // Refused for good, the old attempt leaves the way free for a landing on the repaired main.
+  assert.equal((await integrate(p)).recorded.status, 'ACCEPTANCE');
+  assert.equal(checksRun(), before + 1);
+});
+
 test('a DH-2-like batch whose merged patch differs needs a covering recheck and its adjudication before the update', async () => {
   const p = fixture({ lines: true });
   // main changes a line next to the task's own change after the claim, so the merge is clean but its patch differs.

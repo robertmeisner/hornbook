@@ -31,6 +31,8 @@ const probe = () => ({
 // checks its delivery runs take the documented test settings: no heavy-check slot and no post-check grace. The
 // product's limits and defaults stay as they are (docs/testing.md, "Time limits on a busy machine").
 Object.assign(process.env, { HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
+// hb clean --yes refuses inside a workflow step, and this suite can run in one.
+delete process.env.HB_READONLY;
 const ID = 'SHOP-1';
 
 // The same call without blocking, for the independent read-only refusals a test starts together.

@@ -175,12 +175,12 @@ async function finishedProject() {
 }
 // A source edit that fails when its text is not there, so a candidate never silently equals the active reader.
 const swap = (from, to) => (s) => { assert.ok(s.includes(from), `missing: ${from}`); return s.replace(from, to); };
-// The `git patch-id` and `git merge-base` processes started in p while fn runs.
-async function gitAsks(p, fn) {
+// The git processes of `kinds` started in p while fn runs.
+async function gitAsks(p, fn, kinds = ['patch-id', 'merge-base']) {
   const asked = [];
   const original = cp.spawnSync;
   cp.spawnSync = function spawnSync(command, args, options) {
-    if (command === 'git' && options?.cwd === p && ['patch-id', 'merge-base'].includes(args?.[0])) asked.push(args.join(' '));
+    if (command === 'git' && options?.cwd === p && kinds.includes(args?.[0])) asked.push(args.join(' '));
     return original.call(this, command, args, options);
   };
   syncBuiltins();
@@ -232,8 +232,8 @@ async function releasedProject() {
   return p;
 }
 // A copy of it after that status read kept the list and the answers, with a candidate whose lib/`file` is changed.
-async function lent(file, change) {
-  const p = await copyOf(releasedProject);
+async function lent(file, change, build = releasedProject) {
+  const p = await copyOf(build);
   const dir = fs.mkdtempSync(path.join(p, 'reader-'));
   fs.cpSync(components('backlog'), dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'lib', file), change(fs.readFileSync(path.join(dir, 'lib', file), 'utf8')));
@@ -298,5 +298,36 @@ test('a missing and a damaged store give the same verdict, read from git', async
     const { result, seen } = await reads(p, () => upgrade(p, { validate }));
     assert.equal(result.activated, true, name);
     assert.deepEqual(seen, { list: 1, owners: 2 }, name);
+  }
+});
+
+// DH-2852: a small task's delivered diff is the costly answer of a list read. The candidate takes it while the code that
+// decided it (the read mark: ledger.mjs and fast-lane.mjs) is the same.
+async function smallProject() {
+  const p = project();
+  assert.equal((await upgrade(p, { validate })).activated, true);
+  const coord = { as: 'claude:coord' }, owner = { as: 'human:robert' };
+  task(p, ['init', '--prefix', 'DH'], coord);
+  task(p, ['new', 'A task'], coord);
+  refine(p, 'DH-1', 'claude:coord');
+  task(p, ['set', 'fastLane', '{"enabled":true}'], owner);
+  task(p, ['fast-lane', 'DH-1', '--attest', 'observable'], coord);
+  task(p, ['ready', 'DH-1', '--channel', 'approved'], owner);
+  task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(p, 'DH-1', 'VERIFY');
+  const { digest } = task(p, ['fast-lane-diff', 'DH-1', '--json']);
+  task(p, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', digest], coord);
+  advance(p, 'DH-1', 'DONE');
+  assert.equal(task(p, ['list', '--json']).tasks.find((t) => t.id === 'DH-1').stage, 'DONE');
+  return p;
+}
+
+test('a candidate with the same diff code asks no diff of a delivered small task again; one with other diff code does', async () => {
+  for (const [file, kept] of [['names.mjs', true], ['fast-lane.mjs', false]]) {
+    const p = await lent(file, touched, smallProject);
+    const { result, asked } = await gitAsks(p, () => upgrade(p, { validate }), ['diff']);
+    assert.equal(result.activated, true, file);
+    if (kept) assert.deepEqual(asked, [], 'every delivered diff is kept');
+    else assert.ok(asked.length > 0, 'another lib/fast-lane.mjs works the diffs out itself');
   }
 });

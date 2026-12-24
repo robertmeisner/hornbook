@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
-import { laneCheck, lanePrep } from '../src/lane.mjs';
+import { laneCheck, lanePrep, laneState } from '../src/lane.mjs';
 import { rerunAlone } from '../src/rerun-alone.mjs';
 import { fixedFile } from './backlog-helpers.mjs';
 import { fixture as integrateFixture, integrate, journal, journalFiles, originMain, refusal, useArchon } from './integrate-helpers.mjs';
@@ -20,12 +20,39 @@ delete process.env[ADMITTED_ENV];
 delete process.env[CUSTODY_ENV];
 const slashes = (file) => file.replaceAll('\\', '/');
 
-test('a lane check that hangs is ended at the check limit, with everything it started', async () => {
+// A lane whose release runs `source(ready)` as its check, with the limit started by the ready file that source writes.
+function limited(ids, source) {
   const p = fixture();
   const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
-  const script = path.join(rel, 'hang.cjs'), pids = path.join(p.root, 'pids.json'), ready = path.join(p.root, 'ready');
+  const script = path.join(rel, 'hang.cjs'), ready = path.join(p.root, 'ready');
+  fs.writeFileSync(script, source(ready, p));
+  const full = { test: `"${slashes(process.execPath)}" "${slashes(script)}"` };
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, script, '{test}'] }));
+  fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: LIMIT }));
+  const proc = path.join(p.root, 'empty-proc');
+  fs.mkdirSync(proc);
+  Object.assign(process.env, { HB_TEST_PROC_ROOT: proc, HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'hb-check-limit-')), HB_HEAVY_CHECKS: '1' });
+  const check = () => {
+    const prep = lanePrep(p.project, ids);
+    assert.equal(prep.ok, true, prep.lines.join('\n'));
+    process.env.HB_TEST_READY_FILE = ready;
+    try { return laneCheck(p.project); } finally { delete process.env.HB_TEST_READY_FILE; }
+  };
+  return { ...p, shared, check };
+}
+// The closing line and the lane's next step both say that the time ran out, where to read on and what helps.
+function saysTimeLimit(p, checked, output) {
+  for (const text of [checked.lines.at(-1), laneState(p.project).next]) {
+    for (const part of ['checkLimitSeconds', `${LIMIT} s`, output, 'hb apply', 'hb lane check']) assert.ok(text.includes(part), `${part}: ${text}`);
+    assert.doesNotMatch(text, /first half/);
+  }
+}
+
+test('a lane check that hangs is ended at the check limit, with everything it started', async () => {
+  const pids = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'pids-')), 'pids.json');
   // Called with a file it is the solo run of that file, which passes. The ready file starts the limit once both pids are known.
-  fs.writeFileSync(script, `const fs = require('fs'), id = 'app.mjs';
+  const p = limited(['DH-1', 'DH-2'], (ready) => `const fs = require('fs'), id = 'app.mjs';
 const report = (status) => fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id, status }]));
 if (process.argv[2]) { report('passed'); process.exit(0); }
 const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${HANG_MS})'], { stdio: 'ignore', windowsHide: true });
@@ -35,19 +62,7 @@ fs.writeFileSync(${JSON.stringify(pids)}, JSON.stringify([process.pid, child.pid
 fs.writeFileSync(${JSON.stringify(ready)}, '');
 setTimeout(() => process.exit(0), ${HANG_MS});
 `);
-  const full = { test: `"${slashes(process.execPath)}" "${slashes(script)}"` };
-  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
-  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, script, '{test}'] }));
-  fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: LIMIT }));
-  const proc = path.join(p.root, 'empty-proc');
-  fs.mkdirSync(proc);
-  Object.assign(process.env, { HB_TEST_PROC_ROOT: proc, HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'hb-check-limit-')), HB_HEAVY_CHECKS: '1' });
-  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
-  assert.equal(prep.ok, true, prep.lines.join('\n'));
-
-  process.env.HB_TEST_READY_FILE = ready;
-  let checked;
-  try { checked = laneCheck(p.project); } finally { delete process.env.HB_TEST_READY_FILE; }
+  const checked = p.check();
   const text = checked.lines.join('\n'), [record] = checked.checks;
   assert.equal(checked.ok, false, text);
   assert.ok(checked.lines.some((l) => l.startsWith(`test: timed out after ${LIMIT} s; output `)), text);
@@ -62,6 +77,30 @@ setTimeout(() => process.exit(0), ${HANG_MS});
   assert.match(log, /the check printed this before it hung/);
   assert.match(log, /checkLimitSeconds/);
   assert.doesNotMatch(log, /hang\.cjs/);
+  saysTimeLimit(p, checked, record.output);
+});
+
+// DH-2852: a runner that prints every file it starts names each task's files, which says nothing about why it hung.
+test('a hanging check that printed every file name accuses no task', () => {
+  const p = limited(['DH-1', 'DH-2'], (ready) => `console.log(require('child_process').execFileSync('git', ['ls-files'], { encoding: 'utf8', windowsHide: true }));
+require('fs').writeFileSync(${JSON.stringify(ready)}, '');
+setTimeout(() => process.exit(0), ${HANG_MS});
+`);
+  const checked = p.check(), text = checked.lines.join('\n');
+  assert.match(fs.readFileSync(path.join(p.project, checked.checks[0].output), 'utf8'), /DH-1\.txt[^]*DH-2\.txt/);
+  assert.deepEqual(checked.suspects, [], text);
+  assert.deepEqual(checked.lines.filter((l) => l.startsWith('repair:')), []);
+  saysTimeLimit(p, checked, checked.checks[0].output);
+});
+
+test('a check setup that hangs says so too, and a one-task lane names no split', () => {
+  const p = limited(['DH-1'], () => '');
+  fs.writeFileSync(path.join(p.shared, 'check-setup.json'), JSON.stringify([process.execPath, '-e', `setTimeout(() => {}, ${HANG_MS})`]));
+  const checked = p.check();
+  assert.deepEqual([checked.ok, checked.checks, checked.suspects], [false, [], []], checked.lines.join('\n'));
+  saysTimeLimit(p, checked, checked.lines.find((l) => l.startsWith('setup: ')).match(/output (\S+)/)[1]);
+  assert.match(checked.lines.at(-1), /check setup/);
+  assert.doesNotMatch(checked.lines.at(-1), /hb lane split/);
 });
 
 test('a timed-out check is not recovered by a rerun alone', () => {

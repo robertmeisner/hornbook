@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { maskValue } from '../lib/private-email.mjs';
-import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, openQuestions, parseTask, runBudget, sizeWord, taskCheckFinding, taskVersion } from '../lib/format.mjs';
+import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, normativeValues, openQuestions, parseTask, runBudget, sizeWord, taskCheckFinding, taskVersion, withExactWords } from '../lib/format.mjs';
 import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { CLOSED, SEVERITIES, STAGE, adviceText, approvingVerdict, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues } from '../lib/state.mjs';
+import { CLOSED, SEVERITIES, STAGE, adviceText, approvingVerdict, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
@@ -255,6 +255,27 @@ function lostReview({ findings, verdict, coverage }) {
   return `the verdict ${JSON.stringify(verdict)} would hold nothing back, because no finding is a blocker; mark what must change as a blocker, or write the verdict approve`;
 }
 
+// Why the exact words of a hand-recorded check of a task's text could never go in, or null (DH-2868). They are read as the
+// receipt will hold them, with e-mail addresses masked, against the text the check names.
+function lostWords(model, t, data) {
+  const worded = (Array.isArray(data.findings) ? data.findings : []).filter((f) => f?.replace !== undefined);
+  if (!worded.length) return null;
+  const values = data.taskVersion === t.version ? normativeValues(t) : versionValues(model, data.taskVersion);
+  if (!values) return `the backlog holds no text of version ${data.taskVersion}, so the exact words of finding ${worded[0].id} cannot be checked`;
+  const problems = maskValue(worded).map((f) => [f.id, withExactWords(values, f).problem]).filter(([, problem]) => problem);
+  return problems.length ? problems.map(([id, problem]) => `finding ${id}: ${problem}`).join('; ') : null;
+}
+
+// The findings whose exact words can go into the current text together, in the order they were recorded.
+function wordsToPutIn(t, derived) {
+  let values = normativeValues(t);
+  return (derived.exactWords?.findings ?? []).filter((w) => {
+    const put = w.why ? {} : withExactWords(values, w.finding);
+    if (put.values) values = put.values;
+    return !!put.values;
+  }).map(({ receipt, finding: f }) => ({ receipt, finding: f.id, section: f.section ?? null, replace: f.replace }));
+}
+
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
 const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', 'handover', 'handover-summary', 'landing', 'groom-hold', 'start-hold', 'evidence'];
 
@@ -287,6 +308,8 @@ export default {
       const data = { ...extra, ...fields, ...(filled && { base: batch }) };
       if (filled) note = `the file names no base, so it is recorded as a review of the whole change since ${batch}, the commit ${id} was claimed on`;
       else note = batch && data.base !== batch ? `it does not count for this batch: its base is ${data.base}, and ${id} was claimed on ${batch}. If you read the whole change, record it again without a base; only hb task direct takes a review of another range` : '';
+      const wordless = type === 'grill' || (type === 'recheck' && data.subject === 'task') ? lostWords(model, t, data) : null;
+      if (wordless) throw refuse(`${id} ${type}: ${wordless}; nothing recorded`);
       if (type === 'verify') {
         const none = checksNoneDeclaration();
         if (none) throw refuse(`${id}: ${checksNoneRefusal(none)}`);
@@ -458,8 +481,11 @@ export default {
       : (d.advice ?? []).map(({ severity, ...f }) => f);
     // Observations are listed with the task findings as information: they are not findings and need no disposition.
     const observations = subject === 'task' ? taskObservations(model, t.id) : [];
-    print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings, advice, observations },
-      (x) => [[...x.findings.map((e) => e.severity.padEnd(8) + ' ' + e.receipt + '#' + e.finding + ' ' + e.text), ...x.advice.map((e) => 'advice   ' + e.receipt + '#' + e.id + ' ' + e.text)].join('\n') || 'no open material ' + subject + ' findings', ...observationLines(x.observations)].join('\n'));
+    const words = subject === 'task' ? wordsToPutIn(t, d) : [];
+    // The list stands in double quotes, because PowerShell splits a bare a,b into two arguments.
+    const exactWords = words.length ? { findings: words, command: `hb task edit ${t.id} --apply "${words.map((w) => `${w.receipt}#${w.finding}`).join(',')}" --as <actor>` } : null;
+    print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings, advice, observations, ...(subject === 'task' && { exactWords }) },
+      (x) => [[...x.findings.map((e) => e.severity.padEnd(8) + ' ' + e.receipt + '#' + e.finding + ' ' + e.text), ...x.advice.map((e) => 'advice   ' + e.receipt + '#' + e.id + ' ' + e.text)].join('\n') || 'no open material ' + subject + ' findings', ...(exactWords ? [`exact words ready to go in (${words.map((w) => w.finding).join(", ")}): ${exactWords.command}`] : []), ...observationLines(x.observations)].join('\n'));
   },
 
   // Asks Jev for a second opinion on the open findings or on acceptance. It advises and writes nothing.

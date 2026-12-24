@@ -94,6 +94,8 @@ Claude Code loads a project's plugins for a person working in it, but a workflow
 
 A component in `hornbook.json` may carry three optional one-sentence texts, `description` (what it is), `rationale` (why the harness uses it) and `effect` (what turning it off changes); `hb build` copies them into `release.json`, the Setup view shows them in the component's row under "What it is", "Why the harness uses it" and "What it changes", and a release without them shows "no description in this release". The default profile fills them for every component it ships, `hb component set <id> description '"..."'` sets one for a project's own component, and a value that is not a nonblank string fails the build and names the component and the field.
 
+A harness that needs something from outside, such as a program on the computer or an account with a service, says so in the `description` or `effect` of the component that needs it, for example "Needs ffmpeg installed on this computer". Everyone who builds on the harness then reads it in Setup. hb does not check that the program or the account is there, and an account is named by what it is for, never by a key or an address.
+
 ### Archon projects and probes
 
 Archon lists every folder it has registered as a project in its Web UI, and each Archon home keeps its own list. A project on 0.19.0 uses `<base>/hornbook-engines/0.19.0` beside the legacy base, so switching engines does not share a project registry or provider list; the same probe rules apply in each home. A probe, scratch or test run that starts Archon with your own home leaves its folder there, where it has to be removed by hand. So the harness works in three places:
@@ -449,7 +451,7 @@ A `hornbook.json` that extends another file is a layer over it: a project over a
 }
 ```
 
-The merged result for the project, as `loadManifest` returns it, leaving out `extends` (the project's own), the empty `bases` record hb adds, and the empty `archon`, `testBudget` and `optimisation` maps the merge always returns. `notes` keeps its base fields and is disabled, `lint-guard` is gone, `sprites` has the project's source, `checks` and `limits` merged key by key, the policy lines run base first, and `checkTiers` is the project's own, without the domain's `afterFix`:
+The merged result for the project, as `loadManifest` returns it, leaving out `extends` (the project's own), the empty `bases` record and the `layers` record hb adds, and the empty `archon`, `testBudget` and `optimisation` maps the merge always returns. `notes` keeps its base fields and is disabled, `lint-guard` is gone, `sprites` has the project's source, `checks` and `limits` merged key by key, the policy lines run base first, and `checkTiers` is the project's own, without the domain's `afterFix`:
 
 ```json
 {

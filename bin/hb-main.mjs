@@ -25,7 +25,7 @@ import { monitorStatus, monitorStatusText, probePump, startMonitor, stopMonitor 
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { quotaWays } from '../components/backlog/lib/continuation.mjs';
 import { clearNote, noteLines, saveNote } from '../src/coordinator-note.mjs';
-import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
+import { CAP, OUTPUT_LIMIT, changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
 import { agentSession, coordinatorOf, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { deferredLaunch } from '../src/task-launch.mjs';
@@ -62,7 +62,7 @@ import { extractIntoRoute } from '../src/extract-into.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
-import { readGuide } from '../src/guide.mjs';
+import { readGuide, readGuidePage } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
@@ -165,8 +165,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // project has installed), what changed since this agent session last ran hb start here, and the mark that this session
   // now knows this hb and release. Printing it puts the rules into the agent's context; the skills hold the depth.
   // write: stdout, or stderr under --json, where stdout holds the start screen's JSON; mark: what markStart recorded.
+  // printed: how many characters stand above the card, for the limit on the whole output (OUTPUT_LIMIT, DH-2871).
   // guest: the screen above was the guest's (src/guest-start.mjs), who holds no role, so no role is asked for or shown.
-  function roleCard(script, write, plan, mark, guest) {
+  function roleCard(script, write, plan, mark, printed, guest) {
     const active = readActive(project);
     let required = ['hb-guide'];
     const lines = [];
@@ -181,26 +182,28 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const rel = [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`].find((r) => exists(path.join(project, r)));
       if (!rel) { lines.push(`--- ${skill}: this project's release ${active.release} does not have it yet; the coordinator gets it with hb upgrade --bump patch`); continue; }
       const body = fs.readFileSync(path.join(project, rel), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').split('\n## Where the detail lives')[0];
-      lines.push(`--- ${skill} (${rel})`, ...body.split('\n').filter((l) => l.trim() && !l.startsWith('# ')).slice(0, 25));
+      lines.push(`--- ${skill} (${rel})`, ...body.split('\n').filter((l) => l.trim() && !l.startsWith('# ')));
     }
     const { session, me } = mark;
     // The paths the reading list names: the copy of each required skill this project has, as the role card reads it.
     const pathOf = (skill) => (skill === 'hb-guide' ? ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'] : [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`]).find((r) => exists(path.join(project, r)));
-    let screen = [];
+    let screen = () => [];
     if (markable(session)) {
       const before = plan?.before;
       if (plan?.change) {
         const coordinator = (coordinatorOf(project) ?? '').split(/,\s*/).includes(opts.as);
-        screen = [before ? `what changed since ${before.release}, which this session knew${plan.change.noSnapshot ? " (the project's history holds no install record of it, so all of it counts as new)" : ''}:` : `this session has not run hb start in this project, so release ${active.release} is all new to it:`,
-          ...startScreen(plan.change, { required, pathOf, coordinator, hbChanged: !!before && before.hb !== me })];
-      } else if (plan) screen = [`what changed since ${plan.before?.release ?? 'none'} cannot be listed (${plan.error}); run hb changes`, ...readingList([...new Set(['hb-guide', ...required])].map(pathOf).filter(Boolean))];
+        screen = (cap) => [before ? `what changed since ${before.release}, which this session knew${plan.change.noSnapshot ? " (the project's history holds no install record of it, so all of it counts as new)" : ''}:` : `this session has not run hb start in this project, so release ${active.release} is all new to it:`,
+          ...startScreen(plan.change, { required, pathOf, coordinator, hbChanged: !!before && before.hb !== me, cap })];
+      } else if (plan) screen = () => [`what changed since ${plan.before?.release ?? 'none'} cannot be listed (${plan.error}); run hb changes`, ...readingList([...new Set(['hb-guide', ...required])].map(pathOf).filter(Boolean))];
       lines.push(mark.error
         ? `hb cannot record that this agent session knows hb ${me} at ${active.release} (${mark.error}); commands that write print the notice instead of refusing`
         : `this agent session now knows hb ${me} at ${active.release}; after an hb update or a lost context, run hb start --as ${opts.as} again${session.pseudo ? ' (an agent reaching hb through a relay is kept per project: a lost context is not seen, so run it again yourself)' : session.chat ? ' (this computer has no process table, so hb knows this chat by its program\'s id: a lost context is not seen, so run it again yourself)' : ''}`);
     } else lines.push('no agent session found for this command, so nothing was marked (hb asks hb start only of a session it finds; an agent runs it from its own session)');
     // DH-2273: another live chat that already acts as this actor here, so the person chooses which goes on.
     const others = liveSessionLines(liveSessions({ project, actor: opts.as, own: session?.pid ? session : null }));
-    write([...lines, ...screen, ...others].join('\n'));
+    // The changed text gets the room that everything else leaves, its reading list at its longest (nothing printed) included.
+    const text = (cap) => [...lines, ...screen(cap), ...others].join('\n');
+    write(text(Math.min(CAP, OUTPUT_LIMIT - printed - text(0).length - 2)));
   }
 
   // DH-2373: hb start marks this agent session as knowing this hb and release before it prints anything, so a start cut
@@ -664,7 +667,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const folders = localBareOriginFolders(project);
         toStderr(folders
           ? `origin is a bare repository on this machine: ${folders.join(', ')}. Hornbook keeps the hb/backlog ledger and hb/task/* branches there, as on any origin.`
-          : 'warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup. To keep the tasks private, set up a second, private remote before hb apply: see "A private workflow remote" in the Hornbook guide (docs/guide/getting-started.md).');
+          : 'warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup. To keep the tasks private, set up a second, private remote before hb apply: see hb guide getting-started#a-private-workflow-remote.');
       }
       if (typeof result.checksNote === 'string') toStderr(result.checksNote);
       toStderr(platformLine(result.platforms));
@@ -1469,8 +1472,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         try { for (const s of taskScript(project, ['next-step', r.recorded.task, '--no-fetch', '--as', actor, '--json']).steps) for (const l of s.lines) console.error(`next: ${l}`); } catch { /* advice only */ }
       }
     },
-    // Prints the agent guide the active release carries. The text is the release's copy, not the builder's.
+    // Prints the agent guide the active release carries. The text is the release's copy, not the builder's. With a page it
+    // prints that page of the user guide, and rebuilds nothing.
     async guide() {
+      if (args.length) {
+        const active = readActive(project).release;
+        process.stdout.write(readGuidePage(args[0], active && releasePath(project, active)));
+        return;
+      }
       await recoverRelease(project);
       const id = readActive(project).release;
       if (!id) throw new Error('no active release in this project; run hb apply first');
@@ -1616,28 +1625,31 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const count = plan?.change ? countLine(plan.change) : null;
       // The first line says which hb ran: the project's own or the shared one, and which the project chose.
       const origin = hbOrigin(project);
-      if (!opts.json) console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${count ? `; ${count}` : ''}${origin.warning ? `\nwarning: ${origin.warning}` : ''}`);
+      let printed = 0;
+      const say = (text) => { printed += text.length + 1; console.log(text); };
+      if (!opts.json) say(`${versionLine(builderIdentity())}; ${originLine(origin)}${count ? `; ${count}` : ''}${origin.warning ? `\nwarning: ${origin.warning}` : ''}`);
       else if (count) toStderr(count);
       if (guest) {
         const guidance = guestScreen(guest, opts.as);
         if (opts.json) show({ release: readActive(project).release, backlog: { reachable: false, remote: guest }, guidance });
-        else console.log(guidance.join('\n'));
-        if (opts.as) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, true);
+        else say(guidance.join('\n'));
+        if (opts.as) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed, true);
         return;
       }
       process.stdout.write(res.stdout ?? '');
-      if (!opts.json && res.status === 0) for (const line of noteLines(project)) console.log(line);
+      printed += `${res.stdout ?? ''}${res.stderr ?? ''}`.length;
+      if (!opts.json && res.status === 0) for (const line of noteLines(project)) say(line);
       // A script older than this hb does not check which role skills its release installed: say so, with the update.
       // Since DH-2298 the start command sits in commands/reading.mjs, which the script imports.
       const source = fs.readFileSync(script, 'utf8'), reading = path.join(path.dirname(script), 'commands', 'reading.mjs');
       const namesSkills = source.includes('missingSkills') || (source.includes("from './commands/reading.mjs'") && fs.existsSync(reading) && fs.readFileSync(reading, 'utf8').includes('missingSkills'));
-      if (!opts.json && res.status === 0 && !namesSkills) console.log(OLDER_RELEASE);
+      if (!opts.json && res.status === 0 && !namesSkills) say(OLDER_RELEASE);
       // The planned models, on the plain screen only: the JSON of the start screen stays the task script's own.
-      if (!opts.json && res.status === 0) console.log(modelPlanLines(project).join('\n'));
+      if (!opts.json && res.status === 0) say(modelPlanLines(project).join('\n'));
       process.stderr.write(res.stderr ?? '');
       process.exitCode = res.status ?? 1;
       if (!opts.as) return;
-      if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark);
+      if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed);
       else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${startWayOut(res.stderr ?? '')}`);
     },
     version: () => show({ builder: builderIdentity({ writeCache: false }), activeHarness: readActive(project).release }),

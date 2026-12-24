@@ -1344,7 +1344,7 @@ export function doctorNext(r) {
   const kept = drifted('modified').filter((p) => theirs.has(p));
   if (replace.length && r.forceTaken) out.push(`${bumpThenForce(replace.join(', '), stateRel(r.project, 'replaced'), r.forceTaken)}; then hb doctor again`);
   else if (replace.length) out.push(`hb apply --force puts the release's copies of ${replace.join(', ')} back, keeping your versions under ${stateRel(r.project, 'replaced')}/ (or git checkout -- <path> restores a committed copy); then hb doctor again`);
-  if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (docs/guide.md, "your project already keeps"), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
+  if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (hb guide customising#your-own-version-of-a-workflow-skill), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
   if (drifted('unowned').length) out.push(`move ${drifted('unowned').join(', ')} out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again`);
   if ((r.drift ?? []).some((d) => d.startsWith('reused skill '))) out.push('hb apply');
   for (const target of drifted('interrupted activation')) {

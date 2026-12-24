@@ -73,6 +73,8 @@ With `keepQuotes` off, the refusals of `hb task role-default`, `hb task new` and
 
 Other commands that record a person's exact words, such as `hb task ready` or `hb task accept` with `--words`, do not take a summary, and `keepQuotes` does not change them.
 
+With `keepQuotes` off, `hb start` and `hb task start` also tell every agent in one line, before the first command, to write a person's decision down as a summary with who decided, when and where.
+
 ## Reading it back
 
 `hb task history <id>` prints a summary handover with the owner's id, the text marked as a summary, and its source:

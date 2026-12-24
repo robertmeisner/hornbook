@@ -5,7 +5,7 @@ import path from 'node:path';
 import { hasUnmanagedOriginPushTarget, localPushRepository, localRemotePath } from './edit.mjs';
 import { git, storeDir } from './util.mjs';
 
-export const READOPT_SECTION = 'docs/guide/local-remote.md#re-adopting-a-moved-local-remote';
+const READOPT_SECTION = 'hb guide local-remote#re-adopting-a-moved-local-remote';
 
 // Every value of a config key; [] when unset, null when Git cannot read the config.
 const values = (dir, key) => {

@@ -15,6 +15,8 @@
 // DH-1600: the Release part's Updates on GitHub row is read from the update checker's cache file on every render
 // (src/ui-update-check.mjs); a render never starts the check.
 // DH-2566: the Release part names the bases of the shown release (bases.json) and each component's fold its skills.
+// DH-2866: a release that records its layers shows them in a table that opens the Components part, instead of the bases,
+// and each component's fold gives its skills and workflows with their first sentence.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -22,16 +24,17 @@ import path from 'node:path';
 import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
 import { BUILD_MODEL } from '../components/backlog/lib/format.mjs';
 import { PARALLEL_DEFAULTS } from '../components/backlog/lib/groom.mjs';
-import { taskSizeText } from '../components/backlog/lib/task-size-line.mjs';
+import { taskSizeFacts } from '../components/backlog/lib/task-size-line.mjs';
 import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
 import { lockPath, manifestPath, statePath } from './names.mjs';
 import { releasePath } from './project.mjs';
 import { readRunJournal, runJournalRows } from './runs.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { badge, chip, dateText, escapeHtml as esc, howLink } from './ui-components.mjs';
-import { addressOf, headingIds, slug } from './ui-documents.mjs';
+import { addressOf, firstSentence, headingIds, slug } from './ui-documents.mjs';
 import { spawnScript, verifyScript } from './ui-reads.mjs';
 import { howWorkRuns, pickOf, readiness } from './ui-setup-jobs.mjs';
+import { skillDescription } from './skill-condition.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { readJson, writeJsonAtomic } from './util.mjs';
 
@@ -99,12 +102,17 @@ function readBases(project) {
 // Only a folder with a SKILL.md is a skill.
 const holdsSkill = (folder) => fs.existsSync(path.join(folder, 'SKILL.md'));
 
-// DH-2566: the skills in the release's Claude plugin folders, as [skill, component id]: the release record's own
-// skills field names only the Codex copies and the standalone skills.
+// DH-2866: the first sentence of a skill's description, for a release that records its layers; '' without one.
+const layersOf = (release) => list(obj(release).layers).map(obj);
+const skillSentence = (release, folder) => (layersOf(release).length && holdsSkill(folder)
+  ? firstSentence(skillDescription(fs.readFileSync(path.join(folder, 'SKILL.md'), 'utf8')), Infinity) : '');
+
+// DH-2566: the skills in the release's Claude plugin folders, as [skill, component id, first sentence]: the release
+// record's own skills field names only the Codex copies and the standalone skills.
 function readPluginSkills(project, release) {
   return list(obj(release).plugins).flatMap(({ id, dir }) => {
     const root = path.join(releasePath(project.dir, project.release), 'claude', dir, 'skills');
-    return fs.existsSync(root) ? fs.readdirSync(root).filter((name) => holdsSkill(path.join(root, name))).map((name) => [name, id]) : [];
+    return fs.existsSync(root) ? fs.readdirSync(root).filter((name) => holdsSkill(path.join(root, name))).map((name) => [name, id, skillSentence(release, path.join(root, name))]) : [];
   });
 }
 
@@ -240,21 +248,19 @@ const GUIDE = {
   roles: [['docs/guide/roles.md', 'Roles and the skill of each role']],
 };
 
-// A link to the Documents view's address for a guide heading that exists at the pinned commit; otherwise the file or
-// heading the project does not have is named, never linked.
+// A link to the Documents view's address for a guide heading that exists at the pinned commit; otherwise the command that
+// prints the section, which every project has.
 function guideLinks(project, links) {
   const docs = project.docs;
   project.guideIds ??= new Map();
   return links.map(([file, heading]) => {
-    if (!docs || docs.error) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: the committed documents cannot be read${docs?.error ? ` (${esc(docs.error)})` : ''}</span>`;
     if (!project.guideIds.has(file)) {
-      try { project.guideIds.set(file, headingIds(docs, file)); } catch (e) { project.guideIds.set(file, { error: oneLine(e) }); }
+      let ids = null;
+      try { if (docs && !docs.error) ids = headingIds(docs, file); } catch { /* unreadable: the command serves */ }
+      project.guideIds.set(file, ids);
     }
-    const ids = project.guideIds.get(file);
-    if (!ids) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} is not in this project's committed documents</span>`;
-    if (ids.error) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} cannot be read (${esc(ids.error)})</span>`;
     const id = slug(heading);
-    if (!ids.has(id)) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} has no such heading</span>`;
+    if (!project.guideIds.get(file)?.has(id)) return `<span class="guide-missing">${esc(heading)}: <code>hb guide ${path.basename(file, '.md')}#${id}</code></span>`;
     return `<a class="guide-link" href="${esc(addressOf(project.key, file))}#${esc(encodeURIComponent(id))}">${esc(heading)}</a>`;
   }).join('');
 }
@@ -351,25 +357,43 @@ function releasePart(project, { release, bases, doctor, updates, change }) {
     rows.push(['Release version', shown(r.version)], [change ? 'Snapshot builder' : 'Built by hb', shown(obj(r.builder).version)]);
     if (plain(obj(r.builder).revision)) rows.push(['Builder revision', esc(plain(r.builder.revision))]);
   }
-  rows.push(['Built on', basesRow(bases)]);
+  // DH-2866: the layers table of the Components part says what the release is built on.
+  const layered = layersOf(r).length > 0;
+  if (!layered) rows.push(['Built on', basesRow(bases)]);
   if (doctor.value) rows.push(['Previous release', shown(doctor.value.previous ?? 'none')], ['hb reading it now', readingRow(v)]);
   else if (doctor.pending) rows.push(['Previous release', computing], ['hb reading it now', computing]);
   if (updates) rows.push(['Updates on GitHub', updatesRow(updates)]);
   return part(project, { id: 'release', title: change ? 'Release and builder at startup' : 'Release and builder',
     // The row gives the bases problem, so the part does not list it again.
-    sources: [release, { label: bases.label }, doctor], body: facts(rows) });
+    sources: [release, ...(layered ? [] : [{ label: bases.label }]), doctor], body: facts(rows) });
 }
 
 // DH-1391: the component's own texts from the release record, each under its label; an older record carries none.
 const ABOUT = [['description', 'What it is'], ['rationale', 'Why the harness uses it'], ['effect', 'What it changes']];
 const NO_ABOUT = '<span class="none">no description in this release</span>';
 const skillNames = (names) => names.map((name) => `<code>${esc(name)}</code>`).join(', ');
-// DH-1475: folded behind "About", so each component stays one short row. DH-2566: the skills it brings close the fold.
-function about(c, skills) {
+// DH-2866: with a first sentence each name has a line of its own.
+const brought = (label, names, sentences) => (!names.length ? ''
+  : `<dt>${label} it brings</dt>${sentences ? names.map((name) => `<dd><code>${esc(name)}</code> ${esc(sentences.get(name) ?? '')}</dd>`).join('') : `<dd>${skillNames(names)}</dd>`}`);
+// DH-1475: folded behind "About", so each component stays one short row. DH-2566: the skills it brings close the fold,
+// and DH-2866 its workflows.
+function about(c, brings) {
   const texts = ABOUT.some(([k]) => plain(c[k])) ? ABOUT.map(([k, label]) => `<dt>${label}</dt><dd>${plain(c[k]) ? esc(plain(c[k])) : NO_ABOUT}</dd>`).join('') : '';
-  const brings = skills.length ? `<dt>Skills it brings</dt><dd>${skillNames(skills)}</dd>` : '';
   return `<details class="about-fold"><summary>About</summary>${texts ? '' : `<div class="about">${NO_ABOUT}</div>`}${texts || brings ? `<dl class="about">${texts}${brings}</dl>` : ''}</details>`;
 }
+
+// DH-2866: the harness layers, the project first, and what each does to the components. The shipped layer counts its own.
+const ORIGIN = { project: 'this project', folder: 'a folder', shipped: 'shipped with hb' };
+const DOES = [['brings', 'Brings'], ['replaces', 'Replaces', ' with its own'], ['changes', 'Changes'], ['switchesOn', 'Switches on'], ['switchesOff', 'Switches off'], ['leavesOut', 'Leaves out']];
+const layersTable = (layers) => table(['Layer', 'Version', 'Comes from', 'What it does'], layers.map((l) => {
+  const does = DOES.map(([k, verb, after = '']) => {
+    const ids = list(l[k]);
+    if (!ids.length) return '';
+    return k === 'brings' && l.origin === 'shipped' ? `Brings ${ids.length} component${ids.length === 1 ? '' : 's'}` : `${verb} ${skillNames(ids)}${after}`;
+  }).filter(Boolean);
+  return [plain(l.name) ? `<strong>${esc(plain(l.name))}</strong>` : '<span class="none">no name</span>', shown(l.version),
+    ORIGIN[l.origin] ?? `<code class="route-ref">${esc(plain(l.origin))}</code>`, does.join('<br>') || '<span class="none">Changes no component</span>'];
+}));
 
 function componentsPart(project, { release, pluginSkills, doctor }) {
   const r = obj(release.value);
@@ -380,16 +404,22 @@ function componentsPart(project, { release, pluginSkills, doctor }) {
     const folder = path.join(releasePath(project.dir, project.release), 'skills', name);
     return holdsSkill(folder) || !fs.existsSync(folder);
   });
-  const owned = [...recorded.map(([name, s]) => [name, obj(s).component]), ...list(pluginSkills.value)];
+  const owned = [...recorded.map(([name, s]) => [name, obj(s).component, skillSentence(r, path.join(releasePath(project.dir, project.release), 'skills', name))]), ...list(pluginSkills.value)];
   const skillsOf = (match) => [...new Set(owned.filter(([, id]) => match(id)).map(([name]) => name))].sort();
+  const layers = layersOf(r);
+  const flows = Object.entries(obj(r.workflows)).map(([name, w]) => [name, obj(w)]).sort(([a], [b]) => (a < b ? -1 : 1));
+  const skillSays = layers.length ? new Map(owned.map(([name, , says]) => [name, says])) : null;
+  const flowSays = new Map(flows.map(([name, w]) => [name, firstSentence(plain(w.description), Infinity)]));
+  const brings = (id) => brought('Skills', skillsOf((owner) => owner === id), skillSays)
+    + brought('Workflows', flows.filter(([, w]) => w.component === id).map(([name]) => name), flowSays);
   const unowned = skillsOf((id) => !Object.hasOwn(known, id));
   const rows = new Map(list(doctor.value?.components).filter((c) => plain(c?.id)).map((c) => [c.id, c]));
   const unread = doctor.value ? dash : doctor.pending ? computing : '<span class="none">not read</span>';
   const body = release.value
-    ? table(['Component', 'Kind', 'Pinned', 'Installed', 'Active and hooks', 'Signed in'], Object.entries(known).map(([id, c]) => {
+    ? (layers.length ? `${layersTable(layers)}<h3>Every component</h3>` : '') + table(['Component', 'Kind', 'Pinned', 'Installed', 'Active and hooks', 'Signed in'], Object.entries(known).map(([id, c]) => {
       const d = rows.get(id);
       const pinned = obj(obj(r.tools)[id]).version ?? obj(c).version;
-      return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}${about(obj(c), skillsOf((owner) => owner === id))}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
+      return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}${about(obj(c), brings(id))}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
         d ? shown(d.installed) : unread, d ? shown(d.active) : unread, d ? shown(d.authenticated) : unread];
     })) + (unowned.length ? `<p class="note">Skills the release names no component for: ${skillNames(unowned)}</p>` : '')
     : '';
@@ -567,6 +597,14 @@ function modelsPart(project, { release, profiles, journal, doctor, work }) {
   return part(project, { id: 'models', title: 'Models', def: 'Who does each job: the provider, model and effort each workflow step runs on.', sources: [release, profiles, journal, doctor], body });
 }
 
+const number = (n) => (typeof n === 'number' ? n.toLocaleString('en-US', { maximumFractionDigits: 20 }) : plain(n));
+
+// The task size's numbers in force, one per line, in a closed fold under its word.
+function sizeFold({ problem, numbers }) {
+  if (problem) return `; ${esc(problem)}`;
+  return `<details class="about-fold"><summary>Numbers in force</summary><dl class="facts">${numbers.map((n) => `<dt>${n.name}</dt><dd>${esc(n.value)}</dd>`).join('')}</dl></details>`;
+}
+
 function settingsPart(project, { release, manifest, settings, brief }) {
   const m = obj(manifest.value);
   const hb = settings.value ? obj(settings.value) : null;
@@ -576,7 +614,7 @@ function settingsPart(project, { release, manifest, settings, brief }) {
     rows.push(['Jev mode', m.jev === undefined ? 'not set' : m.jev ? 'on' : 'off', from(manifest)]);
     rows.push(['Model set', plain(m.modelSet) || 'not set', from(manifest)]);
     const limits = Object.entries(obj(m.limits));
-    if (limits.length) for (const [k, val] of limits) rows.push([`Spend limit ${k}`, plain(val), from(manifest)]);
+    if (limits.length) for (const [k, val] of limits) rows.push([`Spend limit ${k}`, number(val), from(manifest)]);
     else rows.push(['Spend limits', 'not set; the defaults apply', from(manifest)]);
     rows.push(['Checks', m.checks === 'none' ? 'none declared' : Object.entries(obj(m.checks)).map(([k, c]) => `${k}: ${plain(c)}`).join('; ') || 'not set', from(manifest)]);
     rows.push(['LFS in runs', plain(obj(m.lfs).runs) || 'content (default)', from(manifest)]);
@@ -585,7 +623,8 @@ function settingsPart(project, { release, manifest, settings, brief }) {
     const f = fastLaneSettings(hb);
     rows.push(['Fast lane', f.enabled ? `on; auto selection ${f.auto ? 'on' : 'off'}` : `off (${f.reason})`, from(settings)]);
     const builder = obj(release.value).buildModels?.default;
-    rows.push(['Task size', taskSizeText({ ...hb, ...(typeof builder?.model === 'string' && { [BUILD_MODEL]: builder }) }), from(!hb.taskSize && builder ? release : settings)]);
+    const size = taskSizeFacts({ ...hb, ...(typeof builder?.model === 'string' && { [BUILD_MODEL]: builder }) }, number);
+    rows.push(['Task size', `${size.word} (${size.source})`, from(!hb.taskSize && builder ? release : settings), sizeFold(size)]);
     const max = obj(hb.parallel).max;
     rows.push(['Parallel places', max === undefined ? `${PARALLEL_DEFAULTS.max} (default)` : plain(max), from(settings)]);
   }
@@ -597,7 +636,7 @@ function settingsPart(project, { release, manifest, settings, brief }) {
     const value = typeof set.value === 'boolean' ? (set.value ? 'on' : 'off') : plain(set.value);
     rows.push([name, `${value || 'unknown'} (${plain(set.source) || 'unknown'}${set.problem ? `: ${plain(set.problem)}` : ''})`, from(brief)]);
   }
-  const body = rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src]) => [`<strong>${esc(k)}</strong>`, esc(v), src])) : '<p class="empty">No settings source could be read.</p>';
+  const body = rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src, fold = '']) => [`<strong>${esc(k)}</strong>`, esc(v) + fold, src])) : '<p class="empty">No settings source could be read.</p>';
   return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body });
 }
 
@@ -711,6 +750,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .about-fold{margin:4px 0 0;font-size:var(--text-xs)}
 .setup .about-fold>summary{cursor:pointer;color:var(--muted);font-weight:600}
 .setup .about-fold>summary:hover{color:var(--text)}
+.setup .about-fold .facts{margin-top:6px;font-size:var(--text-sm)}
 .setup .about{min-width:260px;max-width:560px;margin:6px 0 0;padding:8px 10px;border-radius:var(--radius-sm);background:var(--glass-2);font-size:var(--text-xs);font-weight:400;white-space:normal}
 .setup .about dt{margin:4px 0 0;font-weight:600;color:var(--muted)}
 .setup .about dt:first-child{margin-top:0}

@@ -23,9 +23,11 @@ test('guidance: every place a task is written or groomed states the three rules'
     const text = read(f).toLowerCase();
     for (const rule of ['plain title', 'what a person gains', 'two to four plain sentences', 'outcome first']) assert.ok(text.includes(rule), `${f}: ${rule}`);
   }
-  // The coordinator's fast-lane card keeps the rules inside its one duty line.
-  const duty = fs.readFileSync(path.join(REPO, GUIDES[1]), 'utf8').split('\n').find((l) => l.startsWith('- **Consider the fast lane'));
-  for (const rule of ['plain title', 'plain opening', 'outcome first']) assert.ok(duty.includes(rule), rule);
+  // The coordinator's fast-lane duty names the part below the card that holds the rules for its task card (DH-2871).
+  const [card, detail = ''] = fs.readFileSync(path.join(REPO, GUIDES[1]), 'utf8').split('\n## Where the detail lives');
+  assert.match(card.split('\n').find((l) => l.startsWith('- **Consider the fast lane')), /write its card \(below: Fast lane\)/);
+  const steps = detail.split('\n### ').find((s) => s.startsWith('Fast lane\n')) ?? '';
+  for (const rule of ['plain title', 'plain opening', 'outcome first']) assert.ok(steps.includes(rule), rule);
 });
 
 test('grill: task-fields makes a breach of the three rules a should finding, never a blocker', () => {

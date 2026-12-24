@@ -992,6 +992,10 @@ const HELP = `usage: task.mjs <command> [args]
                                        of a new --batch entry but alias; a key left out leaves its part, a list replaces the whole list,
                                        an empty text or list empties the part; it counts as a save of the same edit; --expect-version
                                        (hb task show <id> --json prints it) refuses when somebody changed the card since you read it
+  edit <id> --apply "<receipt>#<finding>[,...]" [--expect-version <version>] --as <actor>
+                                       put in the exact words a reviewer gave with these findings (replace: [{"old", "new"}] on a finding
+                                       of a grill or a task recheck), all or none; when nothing else changed since that check, the new
+                                       version needs no second check; hb task findings <id> prints the command with what can go in now
   split <parent> --run RUN --as <po-or-coordinator>
                                        create the child tasks of a settled groom run's last-round split drafts in one write
   role-default <role> <value> | <role> --clear  set or clear a default as a human
@@ -1046,7 +1050,8 @@ const HELP = `usage: task.mjs <command> [args]
   record --example <type>              print a --file payload for one of the eleven record types; no ledger or actor needed
                                        (--out <file> writes it; a type with its own command is refused)
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node; expect: {task: {version, batchBaseline, reviewedHead}} refuses the batch if those moved
-  findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
+  findings <id> [--subject task|code]  open material findings an adjudication weighs, and the command that puts in the exact words
+                                       reviewers gave for the task text (read only)
   integration-check <id> --base SHA --head SHA [--json]
                                        would a verify of base..head pass the ACCEPTANCE range rules (read only)
   integration-check --batch JSON --json
@@ -1096,7 +1101,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        the brief's refine plan) until --clear; it blocks no record written by hand
   redact --strings <file> [--yes]     the default coordinator or PO replaces line n of the file with <private-n> in every
                                        commit of the ledger; a preview by count without --yes, a forced push with a lease
-                                       with it; every other clone must then be cloned again (docs/guide/redact.md)
+                                       with it; every other clone must then be cloned again (hb guide redact)
   start-hold <id> --reason "<why>" [--until <task>] [--clear]
                                        the coordinator or PO holds a REFINING or READY task from the pump's READY approval
                                        and the automatic claim (hb pump, hb task next, the brief's claim plan) until
@@ -1112,7 +1117,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        default) or a ledger-wide owner delegate changes every setting; an agent passes --channel
                                        and the commit names its role or delegation; any other agent is refused
   set taskSize small|large             how large a task may be; unset, it follows the model that builds: large for a frontier
-                                       model, else small; a card's own taskSize wins (docs/guide/task-size.md); who may: a
+                                       model, else small; a card's own taskSize wins (hb guide task-size); who may: a
                                        person, the owner, or a holder of any ledger-wide delegation, as for fastLane
   set taskLimits '{"large":{"supportFiles":60}}'
                                        the project's own numbers for small, large or both, any of criteria, checks, planSteps,

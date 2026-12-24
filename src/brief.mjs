@@ -12,6 +12,7 @@ import { parseNodes } from './models.mjs';
 import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { STOP_CAUSES } from './runs.mjs';
+import { withMergeRefusal } from './merge-refusal.mjs';
 import { startEnv } from './identity.mjs';
 import { laneWaiting } from './lane.mjs';
 import { uiStateText } from './dashboard-status.mjs';
@@ -827,9 +828,11 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
   const rows = ended.slice(0, limit).map((r) => {
     const task = taskOf(r);
     const settled = verdicts.get(r.id);
-    const verdict = settled?.verdict ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
+    // DH-2875: a landing hb refused after its run passed reads as refused, on one line, from its journal on this computer.
+    const { refusal } = withMergeRefusal(project, { run: r.id, workflow: r.workflow_name, verdict: settled?.verdict });
+    const verdict = refusal ? 'refused' : settled?.verdict ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
     return { run: r.id, ended: new Date(r.completed_at).toISOString(), task, title: tasks.get?.(task)?.title ?? null, workflow: r.workflow_name ?? null,
-      verdict, ...(settled?.stopCause && { stopCause: settled.stopCause }), ...(settled?.verdict === 'retired' && { reason: settled.reason, by: settled.by }), duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
+      verdict, ...(refusal && { reason: refusal.reason.replace(/\s+/g, ' ').trim() }), ...(settled?.stopCause && { stopCause: settled.stopCause }), ...(settled?.verdict === 'retired' && { reason: settled.reason, by: settled.by }), duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
   });
   return { rows, ...(unavailable.length && { unavailable }) };
 }
@@ -837,7 +840,7 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
 export function recentText({ rows, unavailable = [] }) {
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   return [...unavailable.map((u) => `unavailable: ${u}`), 'Ended (UTC) | Task | Title | Workflow | Verdict | Duration | Next',
-    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict === 'retired' ? `retired by ${r.by}: ${r.reason}` : `${r.verdict}${r.stopCause ? ` (${r.stopCause})` : ''}`, r.duration ?? '-', r.next ?? '-'].join(' | ')),
+    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict === 'retired' ? `retired by ${r.by}: ${r.reason}` : r.verdict === 'refused' ? `refused: ${r.reason}` : `${r.verdict}${r.stopCause ? ` (${r.stopCause})` : ''}`, r.duration ?? '-', r.next ?? '-'].join(' | ')),
     ...(rows.length ? [] : ['no ended runs'])].join('\n');
 }
 

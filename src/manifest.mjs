@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { resolveLimits } from './limits.mjs';
 import { PROVIDER_TABLE, modelSets } from './models.mjs';
 import { modelClassesProblem } from './model-classes.mjs';
@@ -299,6 +300,22 @@ function gitNeededPaths(root, file, sub) {
   return [...new Set(needed)];
 }
 
+// DH-2866: what a layer's component entries do to the components below it. An entry with a source of its own replaces the
+// component, so its content is the layer's; any other new value but `enabled` only changes it.
+function layerChanges(below, entries) {
+  const out = { brings: [], replaces: [], changes: [], switchesOn: [], switchesOff: [], leavesOut: [] };
+  for (const [id, c] of Object.entries(entries)) {
+    const was = below[id];
+    if (c === null) { if (was) out.leavesOut.push(id); continue; }
+    if (!was) { out.brings.push(id); continue; }
+    if (c.source) out.replaces.push(id);
+    else if (Object.keys(c).some((k) => k !== 'enabled' && !isDeepStrictEqual(c[k], was[k]))) out.changes.push(id);
+    const on = c.enabled === undefined ? was.enabled !== false : c.enabled !== false;
+    if (on !== (was.enabled !== false)) out[on ? 'switchesOn' : 'switchesOff'].push(id);
+  }
+  return out;
+}
+
 // The checks each layer passes before the merge; `name` prefixes the message and names the layer.
 function checkLayer(raw, name) {
   const fail = (msg) => { throw new Error(`${name}: ${msg}`); };
@@ -333,6 +350,8 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   // DH-2227: per loaded layer, the git reference of the layer that set each component's source (null for a non-git layer);
   // build-time only, so it stays out of the components and the lock.
   const origins = new WeakMap();
+  // DH-2866: the layers, the project first; a folder layer is known by its own name and version, never by its path.
+  const layers = [];
   // A repeated link is named with the links from its first appearance, so the message reads A -> B -> A.
   const link = (chain, id, label) => {
     const at = chain.findIndex((l) => l.id === id);
@@ -376,7 +395,8 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     const raw = readJson(file);
     if ('bases' in raw) throw new Error(`${MANIFEST}: bases is written by hb into ${LOCK}; remove it`);
     const rel = path.relative(PROFILES, file);
-    if (rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)) checkShippedPins(file, raw.components ?? {});
+    const shipped = rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
+    if (shipped) checkShippedPins(file, raw.components ?? {});
     // A layer other than the project's own is named, so its error does not read as a fault in the project's manifest.
     const where = gitRef ? `${MANIFEST}: ${gitRef} (resolved ${bases[gitRef].version} at ${bases[gitRef].commit.slice(0, 12)})`
       : file === root ? MANIFEST : `${MANIFEST}: ${file}`;
@@ -397,7 +417,14 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       }
       return out;
     };
+    const note = (below) => layers.unshift({
+      name: raw.name ?? null,
+      version: gitRef ? bases[gitRef].version : shipped ? readJson(path.join(builderRoot, 'package.json')).version : raw.version ?? null,
+      origin: file === root ? 'project' : gitRef ?? (shipped ? 'shipped' : 'folder'),
+      ...layerChanges(below, own.components),
+    });
     if (!raw.extends) {
+      note({});
       own.components = Object.fromEntries(Object.entries(own.components).filter(([, c]) => c));
       origins.set(own, setBy({}));
       return own;
@@ -412,6 +439,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       const target = resolveExtends(raw.extends, dir);
       base = load(target, link(chain, target, target), from);
     }
+    note(base.components);
     const components = { ...base.components };
     for (const [id, c] of Object.entries(own.components)) {
       if (c === null) delete components[id];
@@ -441,7 +469,11 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   const checksNone = manifest.checks === 'none' && checksNoneAt
     ? { file: checksNoneAt.ref ?? declarationFile(checksNoneAt.file, path.resolve(projectDir)), line: 'checks: none' } : null;
   const componentBases = Object.fromEntries(Object.entries(origins.get(manifest)).filter(([id, ref]) => ref && manifest.components[id]));
-  return { ...manifest, bases, componentBases, ...(checksNone && { checksNone }) };
+  // The release takes its name and version from the merged manifest, so the project's layer does too.
+  Object.assign(layers[0], { name: manifest.name, version: manifest.version });
+  // Only a harness between the project and the shipped one gives a record; every other project's release stays as it was.
+  const harness = layers.some(({ origin }) => origin !== 'project' && origin !== 'shipped');
+  return { ...manifest, bases, componentBases, ...(harness && { layers }), ...(checksNone && { checksNone }) };
 }
 
 // A patch must never write one of these keys: an assignment to it reaches a prototype, directly or through a

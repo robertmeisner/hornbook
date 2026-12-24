@@ -428,6 +428,58 @@ test('AC12: hb guide with no active release exits 1 and names the missing step',
   assert.match(none.stderr, /no active release in this project; run hb apply first/);
 });
 
+test('DH-2873: hb guide prints one page or one section of it, from the active release', () => {
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
+  install(dir, release.dir);
+  const pages = path.join(projectArchive(dir), releaseOf(release).id, GUIDE_DIR, 'guide');
+  const soak = path.join(pages, 'soak.md');
+  fs.appendFileSync(soak, '\nA line only this release holds.\n');
+  const print = (page) => {
+    const run = hb(dir, 'guide', page);
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout;
+  };
+  const copy = fs.readFileSync(soak, 'utf8');
+  for (const page of ['soak', 'docs/guide/soak.md', 'docs\\guide\\soak.md']) assert.equal(print(page), copy, page);
+  assert.equal(print('guide'), fs.readFileSync(path.join(pages, '../guide.md'), 'utf8'), 'the index');
+
+  const setup = print('checks#check-setup');
+  assert.ok(setup.startsWith('## Check setup\n'), setup.slice(0, 80));
+  assert.equal(setup.match(/^## /gm).length, 1, 'it ends before the next heading of its rank');
+  const reset = print('docs/guide/models.md#subscription-reset');
+  assert.ok(reset.startsWith('<a name="subscription-reset"></a>\n'), reset.slice(0, 80));
+  assert.ok(reset.includes('**Subscription reset.**'));
+  assert.equal(reset.match(/<a (?:name|id)=/g).length, 1, 'it ends before the next named place');
+  // A place inside a paragraph starts there, not at the paragraph's first word.
+  assert.ok(print('tasks#recovering-an-integration').startsWith('<a id="recovering-an-integration"></a>An interrupted unbound launch'));
+  assert.equal(print('soak#no-such-section'), copy, 'a section the page lacks gives the whole page');
+});
+
+test('DH-2873: hb guide <page> prints the copy of hb itself where the release has none, and lists the pages for an unknown name', () => {
+  const none = guideProject();
+  const own = (page) => fs.readFileSync(path.join(repoRoot, 'docs/guide', page), 'utf8');
+  const first = hb(none, 'guide', 'getting-started');
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(first.stdout, own('getting-started.md'));
+  for (const page of ['nosuch', '../../package', 'guide/', '']) {
+    const refused = hb(none, 'guide', page);
+    assert.equal(refused.status, 1, page);
+    assert.equal(refused.stdout, '', page);
+    assert.match(refused.stderr, /the guide has no page .*; its pages: .*\bgetting-started, .*\bguide, .*\bmodels, /, page);
+  }
+
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
+  install(dir, release.dir);
+  const stored = path.join(projectArchive(dir), releaseOf(release).id);
+  fs.rmSync(path.join(stored, GUIDE_DIR, 'guide/soak.md'));
+  assert.equal(hb(dir, 'guide', 'soak').stdout, own('soak.md'), 'a release without the page');
+  fs.rmSync(stored, { recursive: true });
+  assert.equal(hb(dir, 'guide', 'soak').stdout, own('soak.md'), 'a release whose folder is missing');
+  assert.equal(fs.existsSync(stored), false, 'reading a page rebuilds nothing');
+});
+
 test('AC12: a damaged stored release is named with the step that rebuilds it, and that step restores it', async () => {
   const dir = copyOf(base.dir);
   const release = buildOf(dir);

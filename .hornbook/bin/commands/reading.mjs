@@ -419,7 +419,7 @@ function startOf(loaded, actor, store) {
   const noneNamed = Object.values(fields).every((names) => !names.length);
   // The owner is a person, often named after the first setup; until then the coordinator default asks for the name.
   const base = { project: projectFacts(), ledger: model.commit, actor: actor?.id ?? null, named, noneNamed, never: NEVER,
-    ownerNamed: fields.owner.length > 0, coordinatorDefault: defaults.coordinator ?? null, openTasks: open.length };
+    keepsQuotes: keepQuotesSetting(model).value !== false, ownerNamed: fields.owner.length > 0, coordinatorDefault: defaults.coordinator ?? null, openTasks: open.length };
   if (!actor) return { ...base, roles: null, next: null, also: [], required: ['hb-guide'], missingSkills: [], load: ['hb-delivery (the stages and gates)'] };
   const settings = parallelSettings(model.hb);
   const holders = pathHolders(model);
@@ -536,10 +536,13 @@ function unsettledText(s) {
     '  reviewer: load hb-review and review only a change you did not build'];
 }
 
+// Before any command, since the forms below ask for words (DH-2871); a command that takes only exact words is as before.
+const SUMMARISE = "this project keeps no quotations: write a person's decision down as a summary in your own words, with who decided, when and where, in free text such as --channel or a note and wherever hb takes a summary";
+
 function startText(s) {
   const lines = [`hb start: ${s.project.name}, release ${s.project.release}`,
     `goal: ${s.project.goal ?? 'none written yet; the coordinator writes it at the head of docs/goals.md'}`,
-    ...(s.project.goals.length ? [`goals: ${s.project.goals.join('; ')}`] : [])];
+    ...(s.project.goals.length ? [`goals: ${s.project.goals.join('; ')}`] : []), ...(s.keepsQuotes ? [] : [SUMMARISE])];
   const roleless = !s.actor || s.required.length + s.missingSkills.length === 1;
   const me = s.actor ?? '<host>:<name>';
   // No role at all (a ledger made without hb apply --as): the default, recorded by the agent that sets the harness up.

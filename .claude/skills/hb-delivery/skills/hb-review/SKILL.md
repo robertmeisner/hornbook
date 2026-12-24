@@ -5,7 +5,7 @@ description: "Required: load this skill whenever you act as reviewer in a projec
 
 # Reviewing a change you did not build
 
-A review counts only when its reviewer did not build the change: a review by the task's implementer is recorded but does not count, and `hb task status <id>` then says `review by an implementer`. Use your own `--as` name, such as `claude:reviewer-1`, never the builder's.
+A review by the task's implementer is recorded but does not count, and `hb task status <id>` then says `review by an implementer`. Use your own `--as` name, such as `claude:reviewer-1`, never the builder's.
 
 ## What you are asked
 
@@ -50,18 +50,18 @@ hb task record <id> review --file review.json --as <you>
 
 ## Worked example
 
-APP-3 adds a retry to `hb deliver`. Its status names the batch baseline `4f1c...`, the `base` below; the head of `origin/hb/task/APP-3` is `9a7e...`. The change writes a journal line and then pushes. Asking the first kind's second question, you find that a crash after the push and before the journal line makes the next run push again. `review.json`:
+APP-3 adds a retry to `hb deliver`. Its status names the batch baseline `4f1c...`, the `base` below; the head of `origin/hb/task/APP-3` is `9a7e...`. The change pushes and then writes a journal line. The question about a crash between two steps finds the defect. `review.json`:
 
 ```json
 { "base": "4f1c...", "head": "9a7e...", "findings": [
   { "id": "F1", "severity": "blocker", "text": "src/deliver.mjs:212 pushes before the journal records the attempt; a crash between them makes a rerun push a second time. Record first, push second, and test a rerun after the push." } ] }
 ```
 
-`hb task record APP-3 review --file review.json --as claude:reviewer-1` prints `recorded review for APP-3` and the next step: the coordinator weighs the finding.
+`hb task record APP-3 review --file review.json --as claude:reviewer-1` prints `recorded review for APP-3` and the next step.
 
 ## Refusals and gates you will meet
 
 - **`review by an implementer`** in `hb task status`: you built it or share its name. Another reviewer records it.
 - **`no review covering the batch from <baseline>`**: your `base` is not the batch baseline the status prints, or the head moved. Once you have read the whole change up to the current head, record it without `base`.
 - **`invalid review receipt: ...`**: the file lacks `head` or `findings`, or `base` on an unclaimed task; see `hb task record --example review`.
-- **A recheck** of a repaired task version or code head (or of a lane merge whose patch differs) is recorded by a reviewer who did not build it, in either of two ways: `hb run hornbook-recheck --task <id> --subject task|code [--head <sha>] --as <you>`, or `hb task record <id> recheck --file recheck.json --as <you>` (`hb task record --example recheck` prints the file; a code recheck names `"subject": "code"` and the `head`).
+- **A recheck** of a repaired task version or code head (or of a lane merge whose patch differs) is recorded by a reviewer who did not build it, with `hb run hornbook-recheck --task <id> --subject task|code [--head <sha>] --as <you>` or `hb task record <id> recheck --file recheck.json --as <you>` (`hb task record --example recheck` prints the file; a code recheck names `"subject": "code"` and the `head`). If you know the right words for a task's text, add `"replace": [{ "old": "...", "new": "..." }]` to the finding, each `old` standing once in its `section`: once put in, they need no second check.

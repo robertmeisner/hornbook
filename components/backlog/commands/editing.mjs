@@ -6,7 +6,7 @@ import path from 'node:path';
 import { plainTextFindings } from '../lib/plain-text.mjs';
 import { privateEmails } from '../lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from '../lib/fixes.mjs';
-import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normalizeText, normativeValues, parseTask, renderSkeleton, SECTIONS, setField, taskFileName, taskVersion } from '../lib/format.mjs';
+import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normalizeText, normativeValues, parseTask, renderSkeleton, SECTIONS, setField, taskFileName, taskVersion, withExactWords } from '../lib/format.mjs';
 import { RECOVERY, assertCheckoutRoute, assertNotElsewhere, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
 import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, refuse, withAdditive } from '../lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from '../lib/split.mjs';
@@ -220,6 +220,22 @@ function editedCard(t, entry) {
     throw refuse(`${t.id} would not read right after this edit: ${wrong.join(', ')}; nothing was written. The marker lines of its file are probably damaged. To repair it: in backlog/${t.file} give every section its <!-- NAME:BEGIN --> line and, after its own text and before the next heading, its <!-- NAME:END --> line, run hb task save ${t.id} --as <actor>, then edit again`);
   }
   return { text, card: after };
+}
+
+// The parts of a card with the exact words of the named findings put in, as an `edit` entry (DH-2868).
+function wordsEntry(model, t, refs) {
+  const before = normativeValues(t);
+  const known = model.derived(t.id).exactWords?.findings ?? [];
+  let values = before;
+  for (const ref of refs) {
+    const found = known.find((w) => `${w.receipt}#${w.finding.id}` === ref);
+    const why = found ? found.why : `no check of the text of ${t.id} recorded it`;
+    if (why) throw refuse(`${ref} has no exact words to put in: ${why}; hb task findings ${t.id} lists what can go in now; nothing was written`);
+    const put = withExactWords(values, found.finding);
+    if (put.problem) throw refuse(`${ref}: ${put.problem}; nothing was written`);
+    values = put.values;
+  }
+  return Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== before[key]));
 }
 
 // Says, without refusing, where a card's title or opening is not in plain words (DH-1690).
@@ -816,18 +832,24 @@ export default {
 
   // Replaces the parts of one card that a JSON file names, straight on the ledger, so it needs no backlog/ folder (DH-2847).
   // In everything else it is the save of the same edit made by hand. Its keys reach no field that `save` guards by role.
+  // With --apply the parts come from the exact words of a check's findings, and the draft receipt says so for the gate.
   edit(opts) {
     const id = opts._[0];
-    if (!id || typeof opts.file !== 'string') throw new Error('usage: edit <id> --file changes.json [--expect-version <version>] --as <actor>');
+    const refs = opts.apply === undefined ? null : [...new Set(opts.apply.split(',').map((ref) => ref.trim()).filter(Boolean))];
+    if (refs && opts.file !== undefined) throw new Error('edit takes --file or --apply, not both; nothing was written');
+    if (!id || (refs ? !refs.length : typeof opts.file !== 'string')) throw new Error('usage: edit <id> --file changes.json, or edit <id> --apply "<receipt>#<finding>[,...]"; both take [--expect-version <version>] --as <actor>');
     let entry;
-    try { entry = JSON.parse(fs.readFileSync(opts.file, 'utf8')); } catch (e) { throw new Error(`edit: cannot read the file of changes: ${e.message}; nothing was written`); }
-    const problem = entryProblem(entry, true) ?? (Object.keys(entry).length ? null : `names no part to change; the keys are ${BATCH_KEYS.join(', ')}`);
-    if (problem) throw new Error(`edit: the file of changes: ${problem}; nothing was written`);
+    if (!refs) {
+      try { entry = JSON.parse(fs.readFileSync(opts.file, 'utf8')); } catch (e) { throw new Error(`edit: cannot read the file of changes: ${e.message}; nothing was written`); }
+      const problem = entryProblem(entry, true) ?? (Object.keys(entry).length ? null : `names no part to change; the keys are ${BATCH_KEYS.join(', ')}`);
+      if (problem) throw new Error(`edit: the file of changes: ${problem}; nothing was written`);
+    }
     const actor = makeActor(opts, call.env);
     let card, version;
     const prepare = (model) => {
       const t = task(model, id);
       if (opts.expectVersion !== undefined && t.version !== opts.expectVersion) throw refuse(`${id} is at version ${t.version}, not the expected ${opts.expectVersion}; read it again with hb task show ${id}; nothing was written`);
+      if (refs) entry = wordsEntry(model, t, refs);
       for (const name of (entry.dependencies ?? []).map((d) => d.trim())) {
         if (name === id) throw new Error(`edit: dependencies names ${id} itself; nothing was written`);
         if (!model.tasks.has(name)) throw new Error(`edit: dependencies names ${name}, which the backlog does not have; nothing was written`);
@@ -836,7 +858,7 @@ export default {
       card = edited?.card ?? t;
       version = taskVersion(card);
       if (!edited) return null;
-      const draft = version === t.version ? [] : [newReceipt('draft', id, { taskVersion: version }, actor, 'drafter')];
+      const draft = version === t.version ? [] : [newReceipt('draft', id, { taskVersion: version, ...(refs && { exactWords: { from: t.version, findings: refs } }) }, actor, 'drafter')];
       return { message: `Edit ${id}`, result: version, changes: [[t.file, edited.text], ...draft] };
     };
     let res;

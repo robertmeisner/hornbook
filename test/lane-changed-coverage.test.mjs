@@ -39,7 +39,7 @@ test('full coverage', () => {
   const { checked } = lane(IDS);
   const lines = coverage(checked);
   assert.equal(lines.length, 1, checked.lines.join('\n'));
-  assert.match(lines[0], /^test: the changed tier passed 3 of the 3 tests the whole suite ran; .*HB_CHANGED_WHOLE_SUITE/);
+  assert.match(lines[0], /^test: the changed tier passed 3 of the 3 tests the whole suite ran; .*HB_CHANGED_WHOLE_SUITE and the whole suite will not run twice \(hb guide checks\)$/);
 });
 
 test('full coverage still runs the suite', () => {

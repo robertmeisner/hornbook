@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { exists, treeHash } from './util.mjs';
 import { builderRoot } from './identity.mjs';
+import { guideSection } from './guide-index.mjs';
 
 // The agent guide ships as one built-in skill in every release. Its files sit under this folder, which the
 // release content hash leaves out, so a rebuilt guide does not change what a release is. That also means the
@@ -30,11 +31,12 @@ export function readGuideSources(root = builderRoot) {
   return out;
 }
 
+const pageFiles = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name).sort() : []);
+
 // The topic files of readGuideSources alone; prepareSource rebuilds the guide's Topics list from them (DH-1783).
 export function readTopics(root = builderRoot) {
   const dir = path.join(root, TOPICS);
-  const names = fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name).sort() : [];
-  return Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]));
+  return Object.fromEntries(pageFiles(dir).map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]));
 }
 
 // The text between `const USAGE = \`` and the closing backtick in bin/hb.mjs: the commands exactly as hb prints them.
@@ -55,9 +57,19 @@ const ROLES = [
 
 const code = (s) => `\`${s}\``;
 
+// DH-2866: where a layer comes from, in words; a Git harness is its reference.
+const ORIGIN = { project: 'this project', folder: 'a folder', shipped: 'shipped with hb' };
+const layerName = (l) => (l.name ? code(l.name) : 'a harness without a name');
+// The layer whose content a component has: the first one, the project first, that brings or replaces it. '' for the
+// shipped one and for a release without layers.
+function fromLayer(layers, id) {
+  const l = layers?.find((x) => x.brings.includes(id) || x.replaces.includes(id));
+  return !l || l.origin === 'shipped' ? '' : `, from ${l.origin === 'project' ? ORIGIN.project : layerName(l)}`;
+}
+
 // The generated part of the skill: built only from the facts passed in, so a changed release changes the map.
 function renderMap(facts) {
-  const { id, lockFingerprint, builder, components, gates, descriptions, checks, checksNone } = facts;
+  const { id, lockFingerprint, builder, components, gates, descriptions, checks, checksNone, layers } = facts;
   const out = [
     `- Release: ${code(id)}.`,
     `- Lock fingerprint: ${code(lockFingerprint)}.`,
@@ -66,11 +78,14 @@ function renderMap(facts) {
     '### Components',
     '',
   ];
+  if (layers) {
+    out.push(`The layers, each building on the next: ${layers.map((l) => `${layerName(l)}${l.version ? ` ${l.version}` : ''} (${ORIGIN[l.origin] ?? code(l.origin)})`).join(', ')}. A component that names no layer is shipped with hb.`, '');
+  }
   const cids = Object.keys(components);
   if (!cids.length) out.push('None.');
   for (const cid of cids) {
     const c = components[cid];
-    out.push(`- ${code(cid)}: ${c.kind}, version ${c.version}, ${c.enabled ? 'enabled' : 'disabled'}.`);
+    out.push(`- ${code(cid)}: ${c.kind}, version ${c.version}, ${c.enabled ? 'enabled' : 'disabled'}${fromLayer(layers, cid)}.`);
   }
   out.push('', '### Workflows', '');
   const names = Object.keys(gates);
@@ -131,4 +146,21 @@ export function readGuide(releaseDir) {
     const why = error.code === 'ENOENT' ? 'has no hb-guide skill' : `has unreadable hb-guide (${error.code ?? error.message})`;
     throw new Error(`release ${path.basename(releaseDir)} ${why}; build and activate a new release with this builder (hb upgrade --bump patch)`);
   }
+}
+
+// The user guide's page that `name` names (`models`, `docs/guide/models.md`, `models#spend-limits`; `guide` is the index),
+// from the release folder or, where that has no such page, from hb's own copy. A section the page lacks gives the whole page.
+export function readGuidePage(name, releaseDir) {
+  const [file, ...rest] = name.split('#');
+  const page = file.split(/[\\/]/).at(-1).replace(/\.md$/, '');
+  const pages = new Map();
+  for (const root of [path.join(builderRoot, 'docs'), releaseDir && path.join(releaseDir, GUIDE_DIR)]) {
+    if (!root) continue;
+    for (const rel of ['guide.md', ...pageFiles(path.join(root, 'guide')).map((f) => `guide/${f}`)]) {
+      if (fs.existsSync(path.join(root, rel))) pages.set(path.basename(rel, '.md'), path.join(root, rel));
+    }
+  }
+  if (!pages.has(page)) throw new Error(`the guide has no page '${page}'; its pages: ${[...pages.keys()].sort().join(', ')}`);
+  const text = fs.readFileSync(pages.get(page), 'utf8');
+  return guideSection(text, rest.join('#')) ?? text;
 }

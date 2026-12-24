@@ -47,7 +47,7 @@ const stateFile = (project) => path.join(home(project), 'current.json');
 const folder = (project, lane) => path.join(home(project), lane.id);
 const now = () => new Date().toISOString();
 const short = (sha) => String(sha ?? 'none').slice(0, 12);
-const SETUP_DOC = 'docs/guide/checks.md "Check setup"';
+const SETUP_DOC = 'hb guide checks#check-setup';
 // DH-2376: the bisect's extra runs of a failing file at the lane's base before it names a merge.
 const BASE_RERUNS = 2;
 // DH-2416: the extra runs at a named merge none of whose files is linked to the failure, before it is called possibly flaky.
@@ -992,7 +992,7 @@ export function laneCheck(project, request = null) {
           const mine = !c.timing?.wholeSuite && lists.afterFix.get(c.name), all = lists.full.get(c.name);
           if (!mine || !all) continue;
           const passed = new Set(mine.filter((x) => x.status === 'passed').map((x) => x.id)), n = all.filter((x) => passed.has(x.id)).length;
-          lines.push(`${c.name}: the changed tier passed ${n} of the ${all.length} tests the whole suite ran${n === all.length ? '; it already ran the whole suite, so the afterFix command should write HB_CHANGED_WHOLE_SUITE and the whole suite will not run twice (docs/guide/checks.md)' : ''}`);
+          lines.push(`${c.name}: the changed tier passed ${n} of the ${all.length} tests the whole suite ran${n === all.length ? '; it already ran the whole suite, so the afterFix command should write HB_CHANGED_WHOLE_SUITE and the whole suite will not run twice (hb guide checks)' : ''}`);
         }
       } finally {
         timing.finishedAt = now();

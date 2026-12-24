@@ -65,9 +65,13 @@ test('criterion 1: the Friction rule below "Further rules" says to look for an o
 });
 
 test('criterion 2: the coordinator duty merges the same outcome, groups small repairs that belong together, closes duplicates and obsolete ideas, pauses owner waits', () => {
-  const duty = bullet(read(COORDINATOR), '- **Keep the backlog worth working from.**');
+  // The duty line says when and what; its steps stand in the part it names, below the card that hb start prints (DH-2871).
+  const [card, detail = ''] = read(COORDINATOR).split('\n## Where the detail lives');
+  const line = bullet(card, '- **Keep the backlog worth working from.**');
+  present(line, ['After each batch', 'close, merge, group or pause (below: Triage)'], 'the duty line');
+  assert.match(line, / Reason: \S/);
+  const duty = `${line}\n${detail.split('\n### ').find((s) => s.startsWith('Triage\n')) ?? ''}`;
   present(duty, [
-    'After each batch',
     'merge tasks with the same outcome, or the same change to the same code, into the one that goes on',
     ...GROUPING, 'whenever you write new tasks',
     "its outcome must be in the survivor's acceptance criteria",
@@ -76,7 +80,6 @@ test('criterion 2: the coordinator duty merges the same outcome, groups small re
     'pause with `hb task pause <id> --reason` the work that waits on an owner decision',
     "a groom's `Backlog overlap:` line as the proposal",
   ], 'the duty');
-  assert.match(duty, / Reason: \S/);
   noOldRule(duty, 'the duty');
 });
 

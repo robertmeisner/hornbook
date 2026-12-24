@@ -68,11 +68,11 @@ When the profile runs use cannot run, start the next run on the profile the next
 
 ### What it shows
 
-The active release, its version, the hb version and revision that built it, Built on: each ready-made harness from a Git address the project builds on with its version, or that none from a Git address is recorded, the previous release, the hb version reading it now with the fingerprint of its files (a twelve-character code, not a git commit), a mark when that hb is newer or older than the builder, and Updates on GitHub: whether the GitHub origin of the hb source checkout has a newer release, newer source, both, or neither (current), or why it could not be checked, with when it was checked. When the lookup needs sign-in, the row says how to check by hand with `git ls-remote` where you are signed in to GitHub.
+The active release, its version, the hb version and revision that built it, Built on: each ready-made harness from a Git address the project builds on with its version, or that none from a Git address is recorded (a release that records its layers has no such row; its Components part opens with the layers instead), the previous release, the hb version reading it now with the fingerprint of its files (a twelve-character code, not a git commit), a mark when that hb is newer or older than the builder, and Updates on GitHub: whether the GitHub origin of the hb source checkout has a newer release, newer source, both, or neither (current), or why it could not be checked, with when it was checked. When the lookup needs sign-in, the row says how to check by hand with `git ls-remote` where you are signed in to GitHub.
 
 ### The rule
 
-The release facts come from the active release's own record and the previous release and current hb from `hb doctor --json`. The versions shown are the pinned ones. Built on lists the harnesses kept in git that the release records in its `bases.json`; when that record cannot be read, the row gives the reason. A harness taken from a folder is not recorded in a release, so it is not listed; when no harness from a Git address is recorded, the row says both. Updates on GitHub is read from a stored answer on each visit; the page checks GitHub itself at most once a day per repository and only after 15 minutes with no runs in progress in the named projects, with one read-only lookup that sends no credentials.
+The release facts come from the active release's own record and the previous release and current hb from `hb doctor --json`. The versions shown are the pinned ones. Built on lists the harnesses kept in git that the release records in its `bases.json`; when that record cannot be read, the row gives the reason. The row stays for a project built only on the harness shipped with hb and for a release built before hb recorded layers. Such a release does not record a harness taken from a folder, and when it records none from a Git address either, the row says both. A newer release of a project that builds on a harness from a Git address or a folder records every layer, the folder's included, and Components shows them. Updates on GitHub is read from a stored answer on each visit; the page checks GitHub itself at most once a day per repository and only after 15 minutes with no runs in progress in the named projects, with one read-only lookup that sends no credentials.
 
 ### How to use it
 
@@ -82,15 +82,19 @@ Check that the active release is the one you expect after an activation, and nam
 
 ### What it shows
 
-One row per component of the release, such as Archon or RTK: its kind, its pinned version, the installed version, whether it is active with its hooks, and whether it is signed in. Each row folds an About with what the component is, why the harness uses it, what it changes and the skills it brings to its agents. A component that brings no skill has no such line, and one line below the table names the skills whose component the release does not record.
+When the project builds on a ready-made harness from a Git address or a folder, a small table of the layers comes first, the project at the top and the harness shipped with hb at the bottom. Each layer has its name, its version, where it comes from (this project, a Git address, a folder, or shipped with hb) and what it does: the components it brings, replaces with its own, changes, switches on, switches off or leaves out. The shipped layer gives only the number of its components.
+
+Then one row per component of the release, such as Archon or RTK: its kind, its pinned version, the installed version, whether it is active with its hooks, and whether it is signed in. Each row folds an About with what the component is, why the harness uses it, what it changes and the skills it brings to its agents. In a release that records its layers, the fold also lists the workflows the component brings, and each skill and workflow has the first sentence of its description. A component that brings no skill or workflow has no such line, and one line below the table names the skills whose component the release does not record.
 
 ### The rule
+
+The layers come from the release record, written when the release was built. A harness in a folder is recorded by its own name and version, never by the folder's path. A project built only on the harness shipped with hb, and a release built before hb recorded layers, show no layers table, no workflows and no description sentences; Built on stays under Release and builder there. The next release you build of a project on such a harness records its layers.
 
 The rows and their pins come from the release record, the skills from that record and the release's own folders, where a folder without a `SKILL.md` is not listed as a skill, and the installed, active and signed-in states from `hb doctor`. A component's pin is exact, and changing it is a task of its own; a disabled component is marked.
 
 ### How to use it
 
-Compare Pinned with Installed: a difference is what `hb doctor` warns about and `hb install` fixes. Open About to learn what a component does and which skills it brings before you ask to change it.
+Compare Pinned with Installed: a difference is what `hb doctor` warns about and `hb install` fixes. Open About to learn what a component does and which skills and workflows it brings before you ask to change it. To see which harness a component came from, find the topmost layer that brings it or replaces it with its own: a change to its content belongs there.
 
 ## Settings
 

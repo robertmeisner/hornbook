@@ -894,7 +894,7 @@ export async function buildRelease(dir, options = {}) {
 // built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
 // replaceUnactivated (hb upgrade): a build or installed folder at this id with other content, of a release no recorded state
 // ever named (neverActivated), is removed and built again, and the result names it as `replaced`; without it the id is refused.
-async function buildReleasePrepared(dir, { outDir, recovery = false, originalPluginSkills = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, replaceUnactivated = false, dryRun = false } = {}, own = false) {
+async function buildReleasePrepared(dir, { outDir, recovery = false, originalPluginSkills = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, layers, replaceUnactivated = false, dryRun = false } = {}, own = false) {
   const resolved = own ? loadManifest(dir) : undefined;
   if (own) {
     const id = releaseId(resolved);
@@ -905,6 +905,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   const { manifest, lock, diff } = resolved
     ? await lockManifest(dir, resolved, { write: !recovery && !dryRun })
     : await lockProject(dir, { write: !recovery && !dryRun });
+  // A trial's scratch rebuild hands in the layers of the original project (null: none); its own copy holds every layer in a folder.
+  if (layers !== undefined) manifest.layers = layers;
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
   const out = path.resolve(outDir ?? statePath(dir, 'build'), id);
@@ -920,8 +922,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   let policy = '';
   let policySource = 'the policy component';
   let workflows;
-  // DH-2227: workflow name -> the pinned git base whose workflows component supplied it.
-  const workflowBases = {};
+  // The workflows component that supplied each workflow: DH-2227 names its pinned git base in a warning, DH-2866 records it.
+  const workflowComponents = {};
   const ruleSets = [];
 
   for (const [cid, c] of Object.entries(manifest.components)) {
@@ -985,8 +987,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
         if (exists(path.join(tmp, 'archon/hornbook', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
       }
       copyComponent(content, path.join(tmp, 'archon/hornbook'));
-      const baseRef = manifest.componentBases?.[cid];
-      if (baseRef) for (const f of content.files.filter((x) => x.endsWith('.yaml'))) workflowBases[path.basename(f, '.yaml')] = baseRef;
+      for (const f of content.files.filter((x) => x.endsWith('.yaml'))) workflowComponents[path.basename(f, '.yaml')] = cid;
       workflows = { ...c, shared: { ...workflows?.shared, ...c.shared } };
     } else if (c.kind === 'backlog') {
       if (exists(path.join(tmp, 'bin'))) throw new Error(`${cid}: only one backlog component is allowed`);
@@ -1103,7 +1104,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
       for (const [name, yaml] of Object.entries(pristine)) {
         const missing = aboutProblems(name, yaml);
         if (!missing.length) continue;
-        const ref = workflowBases[name];
+        const ref = manifest.componentBases?.[workflowComponents[name]];
         if (ref) (fromBases[ref] ??= []).push(name);
         else console.error(`hb: ${name} has no # hb:about line for ${missing.join(', ')}; the hb-archon skill says how to write one.`);
       }
@@ -1143,7 +1144,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   const guideDocs = guideSources ?? readGuideSources();
   const guide = renderGuide({
     id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
-    checks: checksMap, checksNone,
+    checks: checksMap, checksNone, layers: manifest.layers,
   }, guideDocs);
   // DH-1123: LF whatever the builder checkout's line endings (core.autocrlf), so every machine installs the same bytes.
   const lf = (text) => text.replace(/\r\n/g, '\n');
@@ -1170,6 +1171,9 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
     ...(checksNone && { checks: 'none' }),
+    // DH-2866: only for a project on a ready-made harness, so other projects' release.json stays as it was.
+    ...(manifest.layers && { layers: manifest.layers,
+      workflows: Object.fromEntries(Object.entries(descriptions).map(([name, description]) => [name, { component: workflowComponents[name], description }])) }),
     ...(Object.keys(codexHooks).length && { codexHooks }),
     improvement: manifest.improvement ?? null, jev, estimate,
     ...(stepCaps && { stepCaps }),

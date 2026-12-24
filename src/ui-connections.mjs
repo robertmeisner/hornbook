@@ -289,7 +289,7 @@ function pan(box, dx, dy, scale) {
   const key = 'hb-links-view ' + svg.getAttribute('data-project');
   const keep = (v) => { try { sessionStorage.setItem(key, v); } catch {} };
   const kept = (() => { try { return sessionStorage.getItem(key); } catch { return null; } })();
-  // DH-2879: the kept part names the size of its drawing, as it means nothing on another; only a move keeps one.
+  // The kept part names the size of its drawing, as it means nothing on another; only a move keeps one.
   const show = (b) => svg.setAttribute('viewBox', b.join(' '));
   const set = (b) => { show(b); keep([...b, base[2], base[3]].join(' ')); };
   // The natural size is the first viewBox's, never the attributes this rewrites; 34 is the box's padding and border.
@@ -401,7 +401,7 @@ function pan(box, dx, dy, scale) {
     const dx = w < v.width ? w / 2 : 0, dy = h < v.height ? h / 2 : 0;
     return x - dx >= v.left && x + dx <= v.left + v.width && y - dy >= v.top && y + dy <= v.top + v.height;
   };
-  // DH-2879: a line the browser's font draws wider than its card is squeezed into it; a finished card has no width
+  // A line the browser's font draws wider than its card is squeezed into it; a finished card has no width
   // until it shows, so each choice looks again.
   const squeeze = () => {
     for (const n of nodes) for (const cls of ['.node-title', '.node-condition']) for (const line of n.querySelectorAll(cls)) {
@@ -443,7 +443,7 @@ function pan(box, dx, dy, scale) {
     const node = e.target.closest('.node');
     if (dragged && !(node && e.detail === 0)) return e.preventDefault();
     if (node && (e.ctrlKey || e.shiftKey || e.metaKey || e.button > 0)) return;
-    // DH-2879: Enter clicks with detail 0; the keyboard has no other way to open a card, so it follows the card's address.
+    // Enter clicks with detail 0; the keyboard has no other way to open a card, so it follows the card's address.
     if (node && e.detail === 0) return;
     // The chosen card's id is drawn as a link, so a plain click on it follows the card's own address.
     if (node && node === chosen && e.target.closest('.node-id')) return;

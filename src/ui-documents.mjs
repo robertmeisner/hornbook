@@ -396,11 +396,11 @@ const unescapeHtml = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => 
 const textOf = (html) => unescapeHtml(html.replace(/<\/?(?:p|h[1-6]|li|ul|ol|pre|blockquote|div|table|thead|tbody|tr|td|th|hr|br|details|summary)\b[^>]*>/g, ' ')
   .replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
 
-// A rendered document cut at its headings: each section's heading id, heading text and words; the text before the
-// first heading has id ''.
+// A rendered document cut at its headings: each section's heading id, heading text, words and the words under its
+// heading; the text before the first heading has id ''.
 const sectionsOf = (html) => html.split(/(?=<h[1-6] id=")/).map((part) => {
   const head = /^<h([1-6]) id="([^"]*)">([\s\S]*?)<\/h\1>/.exec(part);
-  return { id: head ? head[2] : '', title: head ? textOf(head[3]) : '', text: textOf(part) };
+  return { id: head ? head[2] : '', title: head ? textOf(head[3]) : '', text: textOf(part), under: textOf(part.slice(head ? head[0].length : 0)) };
 });
 
 // A document's sections, rendered once per page from the pinned blob and kept on its index.
@@ -410,8 +410,10 @@ function sections(docs, file, text) {
   return docs.sections.get(file);
 }
 
-// About 70 characters before a match and 90 after it, widened or narrowed to whole words, with an ellipsis where cut.
+// About 70 characters before a match and 90 after it, widened or narrowed to whole words, with an ellipsis where cut;
+// without a match the text's opening words.
 function snippet(text, hit) {
+  hit ??= { index: 0, 0: '' };
   const end = hit.index + hit[0].length;
   let from = Math.max(0, hit.index - 70);
   let to = Math.min(text.length, end + 90);
@@ -424,7 +426,7 @@ function snippet(text, hit) {
     const after = text.indexOf(' ', end);
     to = space >= end ? space : after < 0 ? text.length : after;
   }
-  return `${from > 0 ? '…' : ''}${escape(text.slice(from, hit.index))}<mark>${escape(hit[0])}</mark>${escape(text.slice(end, to))}${to < text.length ? '…' : ''}`;
+  return `${from > 0 ? '…' : ''}${escape(text.slice(from, hit.index))}${hit[0] && `<mark>${escape(hit[0])}</mark>`}${escape(text.slice(end, to))}${to < text.length ? '…' : ''}`;
 }
 
 // The contents of a long document: its second- and third-level headings, after its title when it opens with one.
@@ -590,7 +592,9 @@ function hits(project, docs, query) {
     const at = shown?.id ? `#${escape(encodeURIComponent(unescapeHtml(shown.id)))}` : '';
     // The document's own title heading is not named again as its section: the shown title stands for it.
     const section = shown?.title && shown.title !== title ? ` <span class="docs-hit-section">› ${escape(shown.title)}</span>` : '';
-    found.push([inTitle ? 0 : headed ? 1 : 2, `<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}${at}">${escape(titles.get(file))}${section}<span class="doc-path">${escape(file)}</span></a>${shown ? `<p>${snippet(shown.text, re.exec(shown.text))}</p>` : ''}</li>`]);
+    // The link shows the heading, so the excerpt is the text under it.
+    const under = shown?.under;
+    found.push([inTitle ? 0 : headed ? 1 : 2, `<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}${at}">${escape(titles.get(file))}${section}<span class="doc-path">${escape(file)}</span></a>${under ? `<p>${snippet(under, re.exec(under))}</p>` : ''}</li>`]);
   });
   return found.sort(([a], [b]) => a - b).map(([, html]) => html);
 }

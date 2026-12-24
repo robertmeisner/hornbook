@@ -694,6 +694,9 @@ test('DH-2880: a search lists title matches first, then headings, then mentions,
   const heading = links.find((m) => m[1].includes('c-heading'));
   assert.equal(heading[1], '/p/shop/docs/docs/c-heading.md#the-zebra-crossing', 'the result opens at its matching heading, not at the earlier mention');
   assert.match(heading[2], /› The Zebra Crossing</, 'and names that heading');
+  const excerpts = [...html.matchAll(/<\/a><p>([\s\S]*?)<\/p><\/li>/g)].map((m) => m[1]);
+  assert.deepEqual(excerpts, ['The page itself.', 'The other page.', 'How it works.', 'One line about a <mark>zebra crossing</mark>.', 'Another <mark>zebra crossing</mark>.'],
+    'the excerpt is the text under the heading and never repeats the title or heading the link shows');
 });
 
 test('DH-2880: the project goals stand under Start here, and a project without them shows none', async (t) => {

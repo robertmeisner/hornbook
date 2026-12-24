@@ -38,7 +38,7 @@ The documents that hold the words you typed, in this order:
 2. The words are in one of its headings.
 3. The words are only in its text or its path.
 
-Each result shows the title and path, the heading of the section where the words were found and a short extract with the match marked. The first 50 matches show.
+Each result shows the title and path, the heading of the section where the words were found and a short extract of the text under that heading, with the match marked where the extract holds it. The first 50 matches show.
 
 ### The rule
 

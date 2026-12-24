@@ -395,7 +395,7 @@ test('--changed omits quick files that already passed on this tree', () => {
 });
 
 const missedReaders = [
-  ['docs/guide/maintainers.md', 'hornbook-workflow-names', '\nFormerly harness-task.\n',
+  ['docs/guide/maintainers.md', 'scan/document-texts', '\nFormerly harness-task.\n',
     'active source and documentation use the current workflow names', /docs\/guide\/maintainers\.md/],
   ['bin/hb.mjs', 'next-step', ['Only the coordinator or PO of every task may land', 'Any actor may land'],
     'hb help <command> prints the usage and one example', /Only the coordinator or PO of every task may land/],
@@ -487,10 +487,10 @@ test('--changed selects the exact union for adds, deletes and both sides of a re
 test('--changed selects each reviewed reader from its input alone (DH-1070)', () => {
   const cases = [
     ['components/workflows/hornbook-task/hornbook-task.yaml', 'check-tiers implement-complete run-suggestions'],
-    ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'check-tiers groom-baseline groom-facts'],
+    ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'check-tiers groom-baseline groom-facts hb-archon'],
     ['components/policy/policy.md', 'dh-776-node-policy'],
     ...['bin/hb', 'bin/hb-main', 'bin/hb-project', 'bin/hb-gates', 'src/help-text', 'src/agent-session']
-      .map(file => [`${file}.mjs`, 'delivery-entry dh-455-cli-identity hb-help-light']),
+      .map(file => [`${file}.mjs`, `delivery-entry dh-455-cli-identity hb-help-light${file.startsWith('bin/') ? ' store' : ''}`]),
     ['src/identity.mjs', 'hb-help-light'],
     ['src/dashboard-status.mjs', 'hb-help-light'],
     ['test/fixtures/hb-help-light.json', 'hb-help-light'],
@@ -499,6 +499,16 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator'],
     ['docs/designs/DH-2-backlog.md', 'guide-links', 'delete'],
     ['docs/guide/draft.txt', 'guide-links'],
+    // DH-2796: tests that left the quick list and start their program by path, or load it through a helper.
+    ['components/backlog/task.mjs', 'backlog-manifest'],
+    ['components/backlog/lib/groom.mjs', 'backlog-overlap'],
+    ['components/workflows/.shared/gate.mjs', 'gate-leak-owner'],
+    ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'outdated'],
+    ['src/ui-overview.mjs', 'ui-run-header'],
+    ['src/runs.mjs', 'runs-report'],
+    ['src/build.mjs', 'dh-31-apply'],
+    ['src/util.mjs', 'isolation npm-test-script'],
+    ['test/run-suite.mjs', 'changed-tier-send-backs running-suites'],
   ];
   const readers = new Set(cases.flatMap(([, names]) => names.split(' ')));
   const dir = fixture(Object.fromEntries([...readers].map((name) => [`test/${name}.test.mjs`, true])));

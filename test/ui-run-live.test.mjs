@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { openUi } from '../src/ui.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, MIN, T0, box, eventsFor, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -38,9 +38,7 @@ async function start(t, { up = false, status = 'running', runRead }) {
   const runList = async () => ({ runs: [{ ...run, current_step_name: 'implement' }] });
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(NOW), runList, ...(runRead ? { runRead } : {}) } }));
-  promise.catch(() => {});
-  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  startUi(t, [dir], optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(NOW), runList, ...(runRead ? { runRead } : {}) } }));
   const url = await pageUrl(out);
   if (up) await openConsole(url);
   return { url, stub, run };

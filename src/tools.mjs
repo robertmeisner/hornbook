@@ -185,10 +185,21 @@ export async function installRefTools(project, ref, { release, exec, announce = 
   return done;
 }
 
+// hb upgrade: the tools a built release pins and this machine lacks, announced and then downloaded into the same store.
+// A failure names the tool and its version, which a checksum or unpack error alone does not; upgrade adds what to run.
+export async function installMissing(release) {
+  const tools = enabledTools(release).filter(([name, tool]) => !toolInstalled(name, tool));
+  await announceDownloads(tools, (line) => console.error(line));
+  for (const [name, tool] of tools) {
+    try { await installTool(name, tool, ''); }
+    catch (err) { throw new Error(`could not install ${name} ${tool.version}: ${err.message}`, { cause: err }); }
+  }
+}
+
 // The asset's bytes. A fetch that throws (a dropped or refused connection) is tried once more after a second; an HTTP
-// error answer is not. A failure names the tool, version, URL and cause, and says a second hb tools finishes the job.
-async function download(name, tool, url) {
-  const failed = (cause) => new Error(`could not download ${name} ${tool.version} from ${url}: ${cause}; nothing of ${name} was installed; run hb tools again, it downloads only what is missing`);
+// error answer is not. A failure names the tool, version, URL and cause, and `again` says what finishes the job.
+async function download(name, tool, url, again) {
+  const failed = (cause) => new Error(`could not download ${name} ${tool.version} from ${url}: ${cause}; nothing of ${name} was installed${again}`);
   let res;
   try {
     res = await fetch(url).catch(async () => {
@@ -204,10 +215,10 @@ async function download(name, tool, url) {
 
 // Downloads go to a shared versioned store; PATH and global tools are left alone. The version folder is made only once
 // the bytes are in and their checksum matches, so a failed download leaves no empty folder behind.
-export async function installTool(name, tool) {
+export async function installTool(name, tool, again = '; run hb tools again, it downloads only what is missing') {
   const { asset, url, dir } = toolDownload(name, tool);
   if (toolInstalled(name, tool)) return toolPath(name, tool);
-  const bytes = await download(name, tool, url);
+  const bytes = await download(name, tool, url, again);
   if (sha256(bytes) !== asset.sha256) throw new Error(`${name}: checksum mismatch for ${asset.name}`);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, asset.name);

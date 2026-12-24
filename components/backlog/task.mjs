@@ -18,7 +18,7 @@ import { afterLandingWait } from './lib/after-landing-wait.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { parseTaskArgs } from './lib/task-args.mjs';
+import { checkTaskArgs, parseTaskArgs } from './lib/task-args.mjs';
 import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
 import setupCommands from './commands/setup.mjs';
 import editingCommands from './commands/editing.mjs';
@@ -126,7 +126,7 @@ export const noLedger = () => new Error(`no ledger: ${BRANCH} does not exist on 
 // the middle of the batch neither rebuilds the kept model nor splits the batch's answers; reads() clears it with kept.
 let batchCommit = null;
 function readCommit(opts) {
-  if (call.keepModel !== 'reads') return ledgerCommit(opts);
+  if (!call.batch) return ledgerCommit(opts);
   const route = call.route.key ?? null;
   if (batchCommit?.project === call.project && batchCommit.route === route) return batchCommit.commit;
   const commit = ledgerCommit(opts);
@@ -143,40 +143,46 @@ export function load(opts) {
       throw new Error(`the requested ledger snapshot is outside the history of ${routeName()}/${BRANCH}`);
     }
   }
-  const { files, model, memo } = keptModel(commit) ?? built(commit);
+  const { files, model, shared } = keptModel(commit) ?? built(commit);
   if (['list', 'status', 'next', 'claim'].includes(call.cmd) && model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
-  return Object.assign(wrap(model, commit, opts, memo), { files });
+  return Object.assign(wrap(model, commit, opts, shared), { files });
 }
 
-function built(commit) {
+function built(commit, keep = keepsModel()) {
   const [files, order, blobs] = ledgerFiles(readLedger(call.project, commit, cache()));
   const base = { commit, project: call.project, route: call.route.key ?? null, files, model: cachedModel(files, order, blobs) };
-  if (!keepsModel()) return base;
-  kept = { ...base, memo: new Map() };
-  return { files, model: { ...base.model }, memo: batchMemo() };
+  if (!keep) return base;
+  kept = { ...base, memo: new Map(), refs: null };
+  return { files, model: { ...base.model }, shared: sharedReads() };
 }
 
 // DH-1324: the hb ui reader worker passes keepModel, so its reads of one ledger commit build the model once. A write, any
 // other command or another commit, project or route builds afresh; each read wraps its own copy of the kept model.
 // DH-1369: the reads of a batch (`reads`) keep it too, and share its derived tasks, which the ledger commit and the
-// repository decide (not the time): the batch is one moment of the repository, while the ui worker's kept model outlives it.
-const KEPT_READS = new Set(['list', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show', 'who', 'verify', 'brief', 'start', 'goals show']);
+// repository decide (not the time): the batch is one moment of the repository.
+// DH-2799: the ui worker's report and lists ('reads') share the derived tasks too, and the ref listing they were derived
+// from, for as long as the worker keeps that commit's model: they show one moment even when a branch moves between them.
+// Its other reads (true) share the model alone, so a task's page is derived when it is asked for.
+const KEPT_READS = new Set(['list', 'report', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show', 'who', 'verify', 'brief', 'start', 'goals show']);
 let kept = null;
 const keepsModel = () => !!call.keepModel && (KEPT_READS.has(call.cmd) || KEPT_READS.has(`${call.cmd} ${call.sub}`));
 function keptModel(commit) {
   if (!keepsModel() || kept?.commit !== commit || kept.project !== call.project || kept.route !== (call.route.key ?? null)) return null;
-  return { files: kept.files, model: { ...kept.model }, memo: batchMemo() };
+  return { files: kept.files, model: { ...kept.model }, shared: sharedReads() };
 }
-const batchMemo = () => (call.keepModel === 'reads' ? kept.memo : undefined);
+function sharedReads() {
+  if (call.keepModel !== 'reads') return undefined;
+  return { memo: kept.memo, refs: call.batch ? undefined : (kept.refs ??= refs(call.project, call.route)) };
+}
 
-function wrap(model, commit, opts, memo = new Map()) {
+function wrap(model, commit, opts, { memo = new Map(), refs: listed = refs(call.project, call.route) } = {}) {
   const now = opts.now ?? new Date().toISOString();
   model.commit = commit;
   model.now = now;
   model.route = call.route;
   // The project's real root: the claim check classifies a task's paths as inside or outside it (DH-1723).
   model.root = fs.realpathSync(call.project);
-  model.refs = refs(call.project, call.route);
+  model.refs = listed;
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark()) : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
@@ -191,17 +197,27 @@ function wrap(model, commit, opts, memo = new Map()) {
   return model;
 }
 
-function modelAt(files, order, opts) {
-  return wrap(buildModel(files, order), null, opts);
+// The model a write would leave (DH-2715): `blobs` names only the files the write leaves alone, so a changed one is worked
+// out afresh and enters no store.
+function modelAt(files, order, blobs, opts) {
+  return wrap(buildModel(files, order, cache().parsed(), blobs), null, opts);
 }
 
 // The size of a ledger task's run message against the ledger's budget.
 export const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 
 // The last fetched ledger, read without a fetch, a ref update or a cache write: the repository does not change.
+// DH-2799: only the report of the hb ui reader worker takes the kept model, or builds it from the stored texts and keeps
+// it for the lists that follow, and stores its answers as they do: lists that share its derived tasks ask git nothing, so
+// answers left in memory would never be stored. A report that names another revision than the tip it reads keeps nothing,
+// so the kept model of the revision the page shows stays.
 export function loadLocal(opts) {
   const commit = tip(call.project, call.route);
   if (!commit) throw noLedger();
+  if (call.cmd === 'report' && call.keepModel === 'reads' && !call.batch) {
+    const { model, shared } = keptModel(commit) ?? built(commit, opts.ref === undefined || opts.ref === commit);
+    return wrap(model, commit, opts, shared);
+  }
   const [files, order] = ledgerFiles(readLedger(call.project, commit, null));
   return wrap(buildModel(files, order), commit, { ...opts, readOnly: true });
 }
@@ -347,7 +363,7 @@ export function write(opts, actor, prepare, saved, fetched) {
     const changes = new Map(plan.changes);
     const next = new Map(files);
     for (const [f, c] of changes) if (c === null) next.delete(f); else next.set(f, c);
-    const after = modelAt(next, order, opts);
+    const after = modelAt(next, order, new Map([...blobs].filter(([f]) => !changes.has(f))), opts);
     // A command's own check of the model it would leave; a throw writes nothing, as a refusal does.
     plan.check?.(after);
     // Snapshot every version a new receipt names, and keep the status copy current.
@@ -835,7 +851,8 @@ function cachedRead(name, read, opts) {
   if (call.cmd !== name || opts.now !== undefined || (opts.ref !== undefined && !pinned) || opts.out !== undefined) return read(opts);
   const ledger = pinned ? opts.ref : readCommit(opts);
   if (!ledger) return read(opts);
-  const listed = [...refs(call.project, call.route)].map(([ref, sha]) => `${sha} ${ref}`).sort().join('\n');
+  // Shared derived tasks are stored under the refs they were derived from, never under those of a branch that moved since.
+  const listed = [...(keptModel(ledger)?.shared?.refs ?? refs(call.project, call.route))].map(([ref, sha]) => `${sha} ${ref}`).sort().join('\n');
   const options = Object.entries(opts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const key = sha256(JSON.stringify([ownHash(), ledger, call.project, call.route.key ?? null, name, options, sha256(listed), checksNoneSources()]));
   const store = cache();
@@ -1058,8 +1075,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        the value is defaulted or stored
   set keepQuotes true|false            on when unset: handover and role-default --person record the owner's exact words; false: they
                                        record the recorder's summary of the decision instead; who may: as parallel.max
-  set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, checking again
-                                       for integration after VERIFY; declared: every new launch needs a typed --admission; opt out
+  set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, and a landing
+                                       at any number of builds; declared: every new launch needs a typed --admission; opt out
                                        with hb task set admission declared; who may: as parallel.max
   role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
   role-default <role>=<host>:<name>... --person human:<name> --words "<their words>" --source "<where and when>"
@@ -1096,7 +1113,8 @@ Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
   goals review --answer <id>=<yes|partly|no>:<evidence> ... [--add-to <id>=<task>] ... --as <actor>
                                        record one answer per question in goal-reviews.jsonl, then file each partly or no answer:
                                        a lesson on the --add-to task, else one improvement idea per question; exits 1 if one is not filed
-  --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing`;
+  --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing
+  An option or a word a command does not read is refused; --name=value works, and a text that begins with dashes goes after --`;
 
 // One example for each backlog command a session uses most; help <command> prints it under the command's lines.
 const EXAMPLES = {
@@ -1149,8 +1167,8 @@ function helpOf(sub) {
 
 // Starts a call: options give the project, the environment, the working directory and optional writers.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
-function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live, keepModel } = {}) {
-  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null, live, keepModel };
+function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live, keepModel, batch } = {}) {
+  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null, live, keepModel, batch };
   setGitEnv(env);
   setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
@@ -1174,6 +1192,8 @@ function prepare(args, sync) {
     return null;
   }
   if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }
+  // A word or an option the command does not read is refused before any path, remote or ledger is looked at (DH-2700).
+  checkTaskArgs({ ...opts, _: [cmd, ...opts._] });
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
@@ -1231,6 +1251,7 @@ function reads(args, options = {}) {
     const opts = parseTaskArgs(own);
     if (opts.help) res = { stdout: `${helpOf('reads')}\n`, stderr: '', status: 0 };
     else {
+      checkTaskArgs({ ...opts, _: ['reads'] });
       if (opts._.length || !batch.length) throw new Error('usage: reads [--json] [--no-fetch] -- <read> [-- <read>]...');
       for (const r of batch) {
         const [cmd, sub] = parseTaskArgs(r)._;
@@ -1239,7 +1260,7 @@ function reads(args, options = {}) {
       const { project, env, cwd, live } = options;
       kept = null; // a batch starts from the ledger and repository as they are now
       batchCommit = null;
-      const results = batch.map((r) => ({ args: r, ...runSync(opts.noFetch && !r.includes('--no-fetch') ? [...r, '--no-fetch'] : r, { project, env, cwd, live, keepModel: 'reads' }) }));
+      const results = batch.map((r) => ({ args: r, ...runSync(opts.noFetch && !r.includes('--no-fetch') ? [...r, '--no-fetch'] : r, { project, env, cwd, live, keepModel: 'reads', batch: true }) }));
       res = { stdout: `${JSON.stringify({ results }, null, 2)}\n`, stderr: '', status: 0 };
     }
   } catch (e) { res = { stdout: '', stderr: `task: ${e.message}\n`, status: 1 }; }

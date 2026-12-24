@@ -268,18 +268,21 @@ export function harnessGitConfig(env = process.env, clock = realClock) {
 }
 
 // DH-1074: the pinned Archon fetches `origin <base>` and reads `origin/<base>` in the launch checkout before it cuts the
-// worktree at --from. On a private workflow route a Git view, local to the Archon process and to the launch checkout's own
-// Git directory (an env includeIf), makes origin's URL the verified private one. A run's worktree has another Git
-// directory, so its steps keep the shared configuration. Archon's fetch still writes origin's tracking ref for <base>, so
-// that ref's earlier value is kept here and restored by restoreBaseView once the worktree is cut.
+// worktree at --from. On a private workflow route a Git view, local to the Archon process, makes origin's URL the verified
+// private one in the two Git directories Archon may work from (one env includeIf each): the launch checkout's own and the
+// project's shared one, where Archon fetches even for a launch from a linked worktree. In the main checkout they are the
+// same. A run's worktree has another Git directory, so its steps keep the shared configuration. Archon's fetch still
+// writes origin's tracking ref for <base>, so that ref's earlier value is kept here and restored by restoreBaseView once
+// the worktree is cut.
 const GLOB = /[*?[\\]/;
 export function workflowBaseView(project, route, base, tip, env = process.env, detached = false) {
-  const gitDir = run('git', ['rev-parse', '--absolute-git-dir'], { cwd: project, allowFail: true }).stdout.trim();
+  const dirs = run('git', ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], { cwd: project, allowFail: true });
+  const gitDirs = dirs.ok ? [...new Set(dirs.stdout.trim().split(/\r?\n/))] : [];
   // Git matches insteadOf against the configured URL, before the person's own rewrites; fetch uses the first value.
   // shortcut: a personal rule keyed on origin's whole URL ties with this one and wins; key it on a prefix if that is ever needed.
   const configured = run('git', ['config', '--get-all', 'remote.origin.url'], { cwd: project, allowFail: true });
   const originUrl = configured.ok ? configured.stdout.split('\n')[0].trim() : '';
-  if (!gitDir || GLOB.test(gitDir)) throw new Error(`hb: the Git directory of ${project} cannot be named in a Git condition; nothing launched`);
+  if (!gitDirs.length || gitDirs.some((d) => GLOB.test(d))) throw new Error(`hb: the Git directory of ${project} cannot be named in a Git condition; nothing launched`);
   if (!originUrl) throw new Error('hb: Archon cuts a run from origin, and this checkout has no origin remote; nothing launched');
   const ref = `refs/remotes/origin/${base}`;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-view-'));
@@ -292,7 +295,8 @@ export function workflowBaseView(project, route, base, tip, env = process.env, d
   }
   fs.chmodSync(file, 0o600);
   const count = Number(env.GIT_CONFIG_COUNT) || 0;
-  const view = { dir, ref, tip, env: { GIT_CONFIG_COUNT: String(count + 1), [`GIT_CONFIG_KEY_${count}`]: `includeIf.gitdir:${gitDir}.path`, [`GIT_CONFIG_VALUE_${count}`]: file } };
+  const entries = gitDirs.flatMap((d, i) => [[`GIT_CONFIG_KEY_${count + i}`, `includeIf.gitdir:${d}.path`], [`GIT_CONFIG_VALUE_${count + i}`, file]]);
+  const view = { dir, ref, tip, env: { GIT_CONFIG_COUNT: String(count + gitDirs.length), ...Object.fromEntries(entries) } };
   if (!detached) lockBaseView(project, view);
   return view;
 }

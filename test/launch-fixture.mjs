@@ -188,8 +188,9 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
   const nodeOptions = '--require=' + JSON.stringify(shim);
   fs.writeFileSync(shim, onMarker.toString() + '\n' + launchMarkers.toString() + '\n(' + engine.toString() + ')(' + JSON.stringify(root) + ')');
   const mark = name => fs.writeFileSync(f(name), '');
+  // A wait with a signal has no limit of its own: the end of the launching command, which hb limits, cancels it.
   const wait = (name, signal) => new Promise((resolve, reject) => {
-    onMarker(fs, root, f(name), () => resolve(name), signal, () => reject(Error('missing ' + name)));
+    onMarker(fs, root, f(name), () => resolve(name), signal, signal ? undefined : () => reject(Error('missing ' + name)));
   });
   const publish = id => fs.renameSync(f('pending-' + id), f('row-' + id));
   const runs = [];

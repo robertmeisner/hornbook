@@ -8,7 +8,7 @@ import path from 'node:path';
 import { commonDir, PARSED_ADDED, parsedStore } from '../components/backlog/lib/cache.mjs';
 import { buildModel } from '../components/backlog/lib/state.mjs';
 import { readLedger } from '../components/backlog/lib/ledger.mjs';
-import { fixtures, git, receiptFile, run, taskFile, tmp } from './backlog-helpers.mjs';
+import { bulkLedger, fixtures, git, receiptFile, run, taskFile, taskPath, tmp } from './backlog-helpers.mjs';
 
 const blobId = (text) => { const b = Buffer.from(text); return createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex'); };
 const ledger = (entries) => ({ files: new Map(entries), order: new Map(), blobs: new Map(entries.map(([p, c]) => [p, blobId(c)])) });
@@ -241,4 +241,39 @@ test("an adding read leaves every existing store file's inode and bytes unchange
   // The next read hits every entry, so it adds no file and changes none.
   assert.equal(status(project), out);
   assert.deepEqual(fileState(dir), now);
+});
+
+// DH-2715: the model of the backlog as a write would leave it takes what the write leaves alone from the store too.
+test('a write parses no receipt of another task', () => {
+  const { project } = fixtures.ready();
+  bulkLedger(project, { tasks: 4, receipts: 30, appointed: 0, commits: 31 });
+  const others = new Set(readLedger(project, git(project, 'rev-parse', 'refs/remotes/origin/hb/backlog')).files
+    .filter(([name]) => /^receipts\/DH-[2-4]\//.test(name)).map(([, , text]) => text));
+  assert.equal(others.size, 30);
+  const parse = JSON.parse;
+  const note = (n) => {
+    let parsed = 0;
+    JSON.parse = (text, ...rest) => { if (others.has(text)) parsed++; return parse(text, ...rest); };
+    let res;
+    try { res = run(project, ['lesson', `Note ${n}`, '--task', 'DH-1'], { as: 'claude:coord', env: ENV }); } finally { JSON.parse = parse; }
+    assert.equal(res.status, 0, res.stderr);
+    return parsed;
+  };
+  assert.ok(note(1) >= 30, 'the first note fills the store');
+  assert.deepEqual([note(2), note(3)], [0, 0]);
+});
+
+test('an edited READY task goes back to refining with a filled store', () => {
+  const { project } = fixtures.ready();
+  status(project);
+  assert.deepEqual(tipBlobs(project).filter((b) => !union(storeDir(project))[b]), []);
+  const card = taskPath(project, 'DH-1');
+  const text = fs.readFileSync(card, 'utf8');
+  assert.match(text, /^status: READY$/m);
+  fs.writeFileSync(card, text.replace('Do DH-1.', 'Do DH-1 another way.'));
+  const res = run(project, ['save', 'DH-1'], { as: 'claude:coord', env: ENV });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /DH-1 moved from READY to REFINING \(new task version\)/);
+  assert.match(status(project), /^DH-1 REFINING$/m);
+  assert.match(fs.readFileSync(card, 'utf8'), /^status: REFINING$/m);
 });

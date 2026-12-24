@@ -23,7 +23,7 @@ import { waitText } from './after-landing-wait.mjs';
 export const ADMISSION = '--admission "<the instruction you follow and your capacity decision>"';
 
 // The roles and who records them: one text, printed by hb start and hb task new, and copied word for word into the
-// hb-delivery skill, docs/agent-guide.md and README (test/next-step.test.mjs keeps the copies equal).
+// hb-delivery skill, docs/agent-guide.md and README (test/scan/document-texts.test.mjs keeps the copies equal).
 export const ROLES = [
   ['product owner (po)', 'decides what is built: approves READY, declines a version, changes scope, closes what will not be done', 'by default the agent that set the harness up; a person can take it back'],
   ['owner', 'accepts or rejects the integrated result', 'a person, an agent a person names, or the owner\'s delegate'],

@@ -1,6 +1,10 @@
 import { fork } from 'node:child_process';
 import { laneCheck, laneCheckRequest } from './lane.mjs';
 
+// Before it answers, the background process reads the integration branch and the backlog from the remote and compares every
+// task of the batch, so the limit is as generous as a launch's; a process that exits or reports an error ends the wait at once.
+const STARTUP_MS = 300000;
+
 export async function startLaneCheck(project) {
   const { lane, head, generation } = laneCheckRequest(project);
   let child, timer;
@@ -10,7 +14,7 @@ export async function startLaneCheck(project) {
     });
     child.unref();
     return await new Promise((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('lane check startup timed out, outcome unknown')), 30000);
+      timer = setTimeout(() => reject(new Error('lane check startup timed out, outcome unknown')), STARTUP_MS);
       child.once('error', reject);
       child.once('exit', (code, signal) => reject(new Error(`lane check exited before acknowledgement (${signal ?? code})`)));
       child.once('message', result => result.error ? reject(new Error(result.error)) : resolve(result));

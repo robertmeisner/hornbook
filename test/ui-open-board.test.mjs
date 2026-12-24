@@ -9,8 +9,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, fakeConsole, install, optionsFor, output, pageUrl } from './ui-workflow-helpers.mjs';
-import { openUi } from '../src/ui.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const shop = () => snapshot('ui-open-board-shop', () => { const p = setup(1); refine(p.project, 'DH-1', 'claude:coord', { description: 'Shop-Description-Marker' }); return p; });
@@ -26,9 +26,7 @@ async function start(t, { up = () => false, extra = {} } = {}) {
   const ended = [];
   const endImpl = async (child) => { ended.push(child); child.emit('exit', null, 'SIGTERM'); child.emit('close', 0); };
   const options = optionsFor(b, out, { signals, port: 6660, extra: { endImpl, boardSpawn: board.spawn, boardProbe: async () => up(), boardTmp: tmp, ...extra } });
-  const promise = openUi([dir], options);
-  promise.catch(() => {});
-  t.after(() => signals.emit('SIGTERM'));
+  const promise = startUi(t, [dir], options);
   const url = await pageUrl(out);
   const stop = async () => { signals.emit('SIGINT'); assert.equal(await promise, 0); };
   return { dir, tmp, url, board, ended, stop };

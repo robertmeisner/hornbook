@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { engineListings, mergeListings, taskOf } from './archon.mjs';
 import { runList } from './brief.mjs';
 import { builderIdentity, compiled, hbId, startEnv } from './identity.mjs';
-import { checkExecution } from './integrate.mjs';
+import { checkLimit } from './integrate.mjs';
 import { laneWaiting } from './lane.mjs';
 import { statePath } from './names.mjs';
 import { readActive } from './project.mjs';
@@ -127,8 +127,12 @@ function holdsOf(known) {
   return { holds, unknown };
 }
 
+// DH-2675: on Windows a question that gets no connection in time has met a busy holder. The pipe takes four unanswered
+// connections and leaves the next one waiting, neither open nor failed; without a holder it fails at once.
+const onWindows = (socketOptions) => (socketOptions?.platform ?? process.platform) === 'win32';
+
 // Connect-only probe of the pump lock: it never listens or binds. null when no pump listens, { pid } (null when the
-// holder sends no pid within timeoutMs), or an Error for any other failure.
+// holder sends no pid within timeoutMs, on Windows also when it takes no connection), or an Error for any other failure.
 export function probePump(project, { timeoutMs = PROBE_MS, socketOptions } = {}) {
   let at;
   try {
@@ -136,12 +140,12 @@ export function probePump(project, { timeoutMs = PROBE_MS, socketOptions } = {})
     if (!at) return Promise.resolve(null);
   } catch (e) { return Promise.resolve(e); }
   return new Promise((resolve) => {
-    let data = '', accepted = false, done = false;
+    let data = '', held = onWindows(socketOptions), done = false;
     const socket = net.createConnection(at);
     const finish = (value) => { if (done) return; done = true; clearTimeout(timer); socket.destroy(); resolve(value); };
-    const timer = setTimeout(() => finish(accepted ? { pid: null } : new Error(`the pump lock did not answer within ${timeoutMs} ms`)), timeoutMs);
+    const timer = setTimeout(() => finish(held ? { pid: null } : new Error(`the pump lock did not answer within ${timeoutMs} ms`)), timeoutMs);
     socket.setEncoding('utf8');
-    socket.on('connect', () => { accepted = true; });
+    socket.on('connect', () => { held = true; });
     socket.on('data', (d) => { data += d; });
     socket.on('error', (e) => finish(NO_LISTENER.has(e.code) ? null : new Error(`the pump lock probe failed (${e.code ?? e.message})`)));
     socket.on('close', () => finish({ pid: /^\d+$/.test(data.trim()) ? Number(data.trim()) : null }));
@@ -152,21 +156,22 @@ export function probePump(project, { timeoutMs = PROBE_MS, socketOptions } = {})
 export const monitorAddress = (project, options) => projectSocket(project, 'monitor', options);
 
 // Asks the project's monitor: null when none listens, { pid, reply } when it answers, { busy: true, error } when it
-// accepted the connection but sent no pid within timeoutMs (DH-2231: alive, busy in a synchronous read), { error } otherwise.
+// accepted the connection but sent no pid within timeoutMs (DH-2231: alive, busy in a synchronous read) or on Windows
+// took no connection in that time, { error } otherwise.
 export function askMonitor(project, { request = '', timeoutMs = PROBE_MS, socketOptions } = {}) {
   return new Promise((resolve) => {
-    let data = '', done = false, accepted = false;
+    const windows = onWindows(socketOptions);
+    let data = '', done = false, held = windows;
     const at = monitorAddress(project, { ...socketOptions, probe: true });
     if (!at) return resolve(null);
     const socket = net.createConnection(at);
     const finish = (value) => { if (done) return; done = true; clearTimeout(timer); socket.destroy(); resolve(value); };
-    const timer = setTimeout(() => finish({ ...(accepted && { busy: true }), error: `no answer within ${timeoutMs} ms` }), timeoutMs);
+    const timer = setTimeout(() => finish({ ...(held && { busy: true }), error: `no answer within ${timeoutMs} ms` }), timeoutMs);
     socket.setEncoding('utf8');
-    const windows = (socketOptions?.platform ?? process.platform) === 'win32';
     const pipeStatus = windows && !request;
     // Windows pipes can lose the reply if the client ends its write side first.
     socket.on('connect', () => {
-      accepted = true;
+      held = true;
       if (request) socket.write(request + '\n');
       // Older POSIX monitors wait for EOF. Status probes always send zero bytes.
       if (!windows) socket.end();
@@ -229,8 +234,7 @@ const activeReleaseOf = (project) => { try { return readActive(project).release 
 const primaryRelease = (project) => { try { return activeReleaseOf(primaryOf(project)); } catch { return null; } };
 // The release's check limit, or an hour when it cannot be read.
 export function pumpLimits(project) {
-  // Only the limit is needed. Skip the Node version subprocess on Bun.
-  try { return { checkSeconds: checkExecution(project, activeReleaseOf(project), { bun: false })?.limitSeconds ?? 3600 }; } catch { return { checkSeconds: 3600 }; }
+  try { return { checkSeconds: checkLimit(project, activeReleaseOf(project)) ?? 3600 }; } catch { return { checkSeconds: 3600 }; }
 }
 // The runs and the lane as the monitor needs them: each run's own Archon status from every known home's run list, read
 // without saving a listing and without any run's detail, and the lane's stage. { runs, lane, unavailable } as

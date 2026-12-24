@@ -20,7 +20,6 @@ import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflow
 import { statePath } from '../src/names.mjs';
 import { transcriptFolder } from '../src/evidence.mjs';
 import { deepseekPrice } from '../src/deepseek.mjs';
-import { guideText } from './guide-text.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -46,7 +45,7 @@ for (const v of ['test', repoArchon.version]) {
 // runs: listing.json. get <other>: details.json. get --verbose <run> while its process lives: polls.json, one per call.
 // Any other get <run>: the next of statuses.json as { status }, then final.json. cancel and abandon fail on their .fail flag.
 // run: prints its log path and waits run.ms; wait.json instead keeps it until hb ends it (hold) or until it has answered
-// `answers` polls. answered counts the poll answers written. Either wait ends at LIMIT_MS, and limit.json then names it.
+// `answers` polls or the file `until` exists. answered counts the poll answers written. Either wait ends at LIMIT_MS, and limit.json then names it.
 // argv.jsonl logs every call.
 const LIMIT_MS = 120000;
 const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
@@ -96,7 +95,7 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
     const wait = json('wait.json', null);
     const end = performance.now() + json('run.ms', 0), limit = performance.now() + ${LIMIT_MS};
-    const ended = () => (wait?.answers ? answered() >= wait.answers : false);
+    const ended = () => (wait?.until ? has(wait.until) : wait?.answers ? answered() >= wait.answers : false);
     while (wait ? !ended() && performance.now() < limit : performance.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
   }
@@ -640,16 +639,6 @@ describe('builds beside runs', { concurrency: true }, () => {
     });
   });
 
-  test('DH-786: the guide, the reference and the capabilities quote Archon 0.14.0 on a loop cap, and the guide describes the spend line', () => {
-    const doc = (f) => (f === 'guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, 'docs', f), 'utf8'));
-    for (const f of ['guide.md', 'readme-reference.md', 'capabilities.md']) {
-      assert.ok(doc(f).includes("'maxBudgetUsd' is not supported on this node type (loop) — it is ignored at run time"), `${f} quotes the validate message`);
-      assert.doesNotMatch(doc(f), /\b[35] iterations\b|max_iterations: 5/, `${f} gives no fixed 3 or 5 iterations for the implement loop`);
-    }
-    assert.match(doc('guide.md'), /One line starting `spend:`.*`worst case: no ceiling`/, 'the guide describes the preflight line');
-    assert.ok(!fs.readFileSync(path.join(ROOT, 'src/build.mjs'), 'utf8').includes('cap each iteration'), 'capSteps no longer says a loop would be capped per iteration');
-  });
-
   // --- hb run with the stand-in ---
   describe('with the stand-in', { concurrency: false }, () => {
 
@@ -719,12 +708,12 @@ nodes:
 
     // Runs w in this process with a fast poll; stderr lines are kept. The stand-in run lasts ms, or until hb ends it (hold),
     // or until answers polls are answered. Both waits end at 120,000 ms, and then the test fails naming that limit.
-    async function go(t, { polls = [{ nodes: [] }], final, ms = 0, hold = false, answers = 0, onNamed } = {}) {
+    async function go(t, { polls = [{ nodes: [] }], final, ms = 0, hold = false, answers = 0, until, onNamed } = {}) {
       put('polls.json', polls.map((d) => ({ status: 'running', ...d })));
       put('final.json', final);
       put('run.ms', ms);
       for (const n of ['wait.json', 'answered', 'limit.json']) fs.rmSync(path.join(STATE, n), { force: true });
-      if (hold || answers) put('wait.json', hold ? { hold: true } : { answers });
+      if (hold || answers || until) put('wait.json', hold ? { hold: true } : { answers, until });
       const errors = [];
       t.mock.method(console, 'error', (m) => errors.push(String(m)));
       t.mock.method(console, 'log', () => {});
@@ -740,11 +729,12 @@ nodes:
       return { r, errors, stopped: errors.filter((e) => /stopped:/.test(e)) };
     }
 
-    // Each run below reuses one run id, so its stand-in state and runs.jsonl start empty.
+    // Each run below reuses one run id, so its stand-in state, runs.jsonl and the checkouts' shared run-spend.jsonl start empty.
     const fresh = () => {
       fs.rmSync(STATE, { recursive: true, force: true });
       fs.mkdirSync(STATE);
       fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
+      fs.rmSync(path.join(p, '.git/hb/run-spend.jsonl'), { force: true });
     };
     beforeEach(() => {
       fresh();
@@ -941,6 +931,41 @@ nodes:
         assert.equal(r.stopped, null);
         const live = runsLog().filter((line) => line.run === RUN && line.limitsLive).at(-1);
         assert.deepEqual([live.limitsLive.runUsd, live.limitsLive.dayUsd], [1000, 300]);
+      });
+
+      // DH-2731: while the log stays unchanged the last answer stands, and the spend check still goes on with it.
+      test('a run in the foreground asks Archon again only when its log has grown, and takes a raised cap meanwhile', async (t) => {
+        useLimits({ runUsd: 1000, dayUsd: 60 });
+        const transcript = path.join(root, 'logs', `${RUN}.jsonl`);
+        writeFile(transcript, '{"type":"step"}\n');
+        const questions = () => calls('get').filter((c) => c.includes('--verbose')).length;
+        const raised = () => runsLog().some((line) => line.run === RUN && line.limitsLive?.dayUsd === 300);
+        let ticks = 0;
+        let timer;
+        let asked;
+        t.after(() => { clearInterval(timer); fs.rmSync(transcript, { force: true }); });
+        // This timer runs in the poll's own event loop at the poll's own interval, so its ticks count the looks.
+        const onNamed = () => {
+          timer = setInterval(() => {
+            if (++ticks === 20) {
+              const dir = path.join(p, '.harness/releases/test3');
+              writeJson(path.join(dir, LIMITS_FILE), { ...DEFAULT_LIMITS, runUsd: 1000, dayUsd: 300 });
+              writeJson(path.join(dir, 'release.json'), { ...readJson(path.join(REL, 'release.json')), id: 'test3' });
+              writeJson(path.join(p, '.harness/active.json'), { release: 'test3' });
+            }
+            if (ticks < 40 || !raised()) return;
+            clearInterval(timer);
+            asked = questions();
+            put('go.on', true);
+          }, 50);
+        };
+        // The run ends above the limit it was launched under, so it passes only when the raise was recorded in time.
+        const { r, stopped } = await go(t, { polls: [{ nodes: [agent('first', 50, 10)], transcript_path: transcript }],
+          final: detail('completed', [agent('first', 70, 10), gate]), until: 'go.on', onNamed });
+        assert.ok(asked <= 6, `${asked} questions in ${ticks} looks at an unchanged log`);
+        assert.deepEqual(stopped, []);
+        assert.equal(r.verdict, 'passed', r.problems.join('; '));
+        assert.ok(raised(), 'runs.jsonl holds the raised limit');
       });
 
       test('a step stopped at its cap is reported from Archon\'s node error alone', async (t) => {

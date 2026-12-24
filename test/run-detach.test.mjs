@@ -510,6 +510,35 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.ok(!text.slice(at).includes('heartbeat '), 'no heartbeat follows the cancel');
     assert.ok(!text.includes('failure evidence'), 'a spend stop keeps its own reason');
   });
+
+  test('the supervisor asks Archon only when the run log has grown, and still stops the run at its limit', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    await peer('run');
+    const transcript = path.join(root, 'arch/logs', `${UUID}.jsonl`);
+    fs.mkdirSync(path.dirname(transcript), { recursive: true });
+    fs.writeFileSync(transcript, '{"type":"step"}\n');
+    const update = (detail) => {
+      const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+      Object.assign(state.runs.find((row) => row.id === UUID), detail);
+      publishStandInState(fs, STATE, state);
+    };
+    update({ transcript_path: transcript });
+    const questions = () => calls('get').filter((a) => a.includes('--verbose')).length;
+    const checks = () => (fs.readFileSync(r.started.log, 'utf8').match(/^spend /gm) ?? []).length;
+    const pass = async (n) => { const from = checks(); await until(() => checks() >= from + n, `${n} more spend checks`); };
+    await pass(5); // The answer under way, the one that names the log and the two at its size.
+    const before = questions();
+    await pass(10);
+    const asked = questions() - before;
+    assert.ok(asked <= 1, `${asked} questions for ten spend checks of an unchanged log`);
+    update({ nodes: [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] });
+    fs.appendFileSync(transcript, '{"type":"step"}\n');
+    const stop = await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
+    assert.match(stop.stopped, /^run limit \$40\.00 of \$30\.00 reached/);
+    const owner = await recordOf(`supervisor-${r.supervisorPid}.pid`);
+    await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to finish');
+  });
 }
 
 test('a default CLI launch survives its session and a later check records completion', async (t) => {

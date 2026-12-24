@@ -9,10 +9,10 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, projectArg, spacedProject, get, install, optionsFor, output, pageUrl } from './ui-workflow-helpers.mjs';
 import { statePath } from '../src/names.mjs';
 import { escapeHtml } from '../src/ui-components.mjs';
-import { openUi } from '../src/ui.mjs';
 import * as uiShell from '../src/ui-shell.mjs';
 import { writeJson } from '../src/util.mjs';
 
@@ -25,9 +25,7 @@ const BANNER = /id="release-banner"/;
 async function start(t, dir, clock, views = []) {
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(box('release'), out, { signals, port: 6670, extra: { now: () => new Date(clock.at), views } }));
-  promise.catch(() => {});
-  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  startUi(t, [dir], optionsFor(box('release'), out, { signals, port: 6670, extra: { now: () => new Date(clock.at), views } }));
   return pageUrl(out);
 }
 
@@ -223,7 +221,7 @@ test('Setup distinguishes a second project activation from its snapshot until ma
   async function launch(port) {
     const signals = new EventEmitter();
     const out = output();
-    const run = openUi([first, second], optionsFor(home, out, { signals, port: 6670,
+    const run = startUi(t, [first, second], optionsFor(home, out, { signals, port: 6670,
       extra: { port, legacyConsole: true, now: () => new Date(now) } }));
     const stop = () => { signals.emit('SIGTERM'); return run; };
     t.after(stop);

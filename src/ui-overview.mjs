@@ -70,13 +70,14 @@ const titleCell = (titles, id, kinds) => `<td class="ov-title run-lead">${esc(id
 const workflowLink = (p, run, workflow) => runLink(runHref(p, run), workflow, idTitle(run));
 
 // The shared run row with the task's title after its Task cell; DH-1687: each row carries its unique data-key. DH-1779: a
-// run with no task is titled by its workflow's about, and its step track follows its row.
-function runRows(p, { listed, active, drawnById }, titles, now, media) {
+// run with no task is titled by its workflow's about, and its step track follows its row. DH-2643: here and in the two lists
+// below, `tag` is the project's label on All projects, beside the task or under it in a narrow column ('' on a project's page).
+function runRows(p, { listed, active, drawnById }, titles, now, media, tag) {
   const definition = definitionsOf(p.dir);
   return listed.map((r, i) => {
     const [task, ...rest] = runCells(p, r, now);
     const title = r.task ? titleCell(titles, r.task, i < FOLD_AT && media.run(r.run)) : `<td class="ov-title run-lead">${esc(aboutSentence(definition(r.workflow)))}</td>`;
-    return `<tr${keyOf('run', p.key, r.run)}>${task}${title}${rest.join('')}</tr>${trackRow(p.key, active[i], drawnById.get(r.run), definition(r.workflow), RUNNING_COLUMNS.length)}`;
+    return `<tr${keyOf('run', p.key, r.run)}>${task.replace(/<\/td>$/, (end) => tag + end)}${title}${rest.join('')}</tr>${trackRow(p.key, active[i], drawnById.get(r.run), definition(r.workflow), RUNNING_COLUMNS.length)}`;
   });
 }
 
@@ -135,12 +136,12 @@ function builds(p, journal) {
   return out;
 }
 
-function doneRows(p, titles, journal, media) {
+function doneRows(p, titles, journal, media, tag) {
   const found = builds(p, journal);
   return (p.done ?? []).map((d) => {
     const b = found.get(d.id);
     const elapsed = b?.start != null ? duration(Date.parse(d.at) - b.start) : null;
-    return `<tr${keyOf('done', p.key, d.id)}><td class="run-lead">${taskLink(p.key, d.id)}</td>${titleCell(titles, d.id, media.task(d.id))}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td>${startedCell(b?.last, b ? 'the run record of its last build run holds no start' : 'the run journal records no build run of this task')}<td class="ov-nowrap">${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
+    return `<tr${keyOf('done', p.key, d.id)}><td class="run-lead">${taskLink(p.key, d.id)}${tag}</td>${titleCell(titles, d.id, media.task(d.id))}<td>${b ? workflowLink(p, b.run, b.workflow) : dash('the run journal records no build run of this task')}</td><td>${esc(d.outcome ?? 'accepted')}</td>${startedCell(b?.last, b ? 'the run record of its last build run holds no start' : 'the run journal records no build run of this task')}<td class="ov-nowrap">${elapsed ?? dash('the run journal holds no build start before the acceptance')}</td></tr>`;
   });
 }
 
@@ -275,7 +276,7 @@ function attemptState(p, a) {
   return `<strong>Open</strong>${a.waitsOn ? ` · ${esc(a.waitsOn)}` : ''}`;
 }
 
-const failedRows = (p, attempts, titles, media) => attempts.map((a, i) => `<tr class="ov-failed"${a.later ? ' data-settled' : ''}${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task, i < FOLD_AT && media.run(a.run))}<td class="ov-outcome"><span class="ov-nowrap">${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</span> · ${attemptState(p, a)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
+const failedRows = (p, attempts, titles, media, tag) => attempts.map((a, i) => `<tr class="ov-failed"${a.later ? ' data-settled' : ''}${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}${tag}</td>${titleCell(titles, a.task, i < FOLD_AT && media.run(a.run))}<td class="ov-outcome"><span class="ov-nowrap">${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</span> · ${attemptState(p, a)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
 const WAIT = '<span class="ov-value ov-wait" aria-busy="true">Loading…</span>';
@@ -377,15 +378,16 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const titles = lists.map((l) => new Map(l.tasks.map((t) => [t.id, t.title])));
   const flows = all ? [] : await Promise.all(readable.map((p, i) => flowOf(p, read, lists[i], ctx.now)));
   const media = readable.map((p, i) => overviewMedia(p, runs[i].journal));
-  const active = readable.flatMap((p, i) => runRows(p, runs[i], titles[i], ctx.now, media[i]));
+  const tagOf = (p) => (all ? ` ${chip(p.name, 'ov-tag')}` : '');
+  const active = readable.flatMap((p, i) => runRows(p, runs[i], titles[i], ctx.now, media[i], tagOf(p)));
   // DH-1779: each project's open lane as its own row; an unreadable lane state is a note.
   const lanes = readable.map((p) => laneRow(p, RUNNING_COLUMNS.length, all, ctx.now));
   const rowsNow = [...active, ...lanes.map((l) => l.row).filter(Boolean)];
   // DH-1653: a backlog an earlier checkout reads adds no cards or Done rows; the earlier checkout's stand.
   const once = (p) => !repeatsBacklog(p, readable);
-  const done = readable.flatMap((p, i) => (once(p) ? doneRows(p, titles[i], runs[i].journal, media[i]) : []));
+  const done = readable.flatMap((p, i) => (once(p) ? doneRows(p, titles[i], runs[i].journal, media[i], tagOf(p)) : []));
   const open = attempts.flat().filter((a) => !a.later).length;
-  const failed = readable.flatMap((p, i) => failedRows(p, attempts[i], titles[i], media[i]));
+  const failed = readable.flatMap((p, i) => failedRows(p, attempts[i], titles[i], media[i], tagOf(p)));
   const needs = readable.flatMap((p, i) => (once(p) ? (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i], media[i])) : []));
   // All projects links the manual through the first named project's address, as its idle line does.
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
@@ -449,6 +451,10 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
 .ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;background:var(--glass-2);border:1px solid var(--glass-line);border-left:3px solid var(--warn);border-radius:var(--radius);box-shadow:var(--shadow)}
 .ov-tag{padding:1px 8px;border-radius:var(--radius-pill);background:var(--chroma-soft);color:var(--text);font-size:var(--text-xs);font-weight:var(--weight-strong)}
+table.ov-table td>.ov-tag{display:inline-block}
+:is(#running-now,#done) td:has(>.ov-tag){white-space:normal}
+#running-now td:has(>.ov-tag)~td:not(.ov-title){overflow-wrap:break-word}
+@media (min-width:761px){table.ov-table td>.ov-tag{min-width:max-content}}
 .ov-card .task-link{text-decoration:none}
 .ov-title{overflow-wrap:anywhere}
 .ov-title .media-kind{display:inline-flex;vertical-align:middle;margin-left:4px}

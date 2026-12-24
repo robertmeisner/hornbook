@@ -119,9 +119,14 @@ test('a test file that never ends fails at the limit with timedOut, and the work
   const f = fixture(criteria('node --test test/hang.test.mjs', 'node --test test/ok.test.mjs'), { files: { 'test/hang.test.mjs': hang, 'test/ok.test.mjs': ok }, limit: 1 });
   delete f.deps.acceptanceRunner;
   const before = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('hb-acceptance-'));
-  const [timed, passed] = await resultsOf(f);
+  const [timed, next] = await resultsOf(f);
   assert.equal(timed.status, 'fail');
   assert.equal(timed.timedOut, true);
+  // The one-second limit holds for the good file too, and a busy machine may need longer to start it.
+  assert.equal(next.status, next.timedOut ? 'fail' : 'pass', next.reason ?? next.output);
+  const good = fixture(criteria('node --test test/ok.test.mjs'), { files: { 'test/ok.test.mjs': ok } });
+  delete good.deps.acceptanceRunner;
+  const [passed] = await resultsOf(good);
   assert.equal(passed.status, 'pass', passed.output);
   assert.equal(passed.exitCode, 0);
   assert.equal(worktrees(f.project).length, 1);

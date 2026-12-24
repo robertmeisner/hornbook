@@ -8,7 +8,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { openUi } from '../src/ui.mjs';
 import { statePath } from '../src/names.mjs';
 import { LIMITS, WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { duration } from '../src/ui-flow.mjs';
@@ -17,6 +16,7 @@ import { rewriteEffort, startRunsListing } from '../src/archon.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import {
   EventEmitter, MIN, PLATFORM, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
 } from './ui-workflow-helpers.mjs';
@@ -41,10 +41,7 @@ async function start(t, { binary, pin = '0.17.1', version = '0.17.1', stub: spec
   const cb = stub.codebases[0];
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], { ...optionsFor(b, out, { signals, port: stub.port, version: up ? version : null, extra: { now: () => new Date(NOW), ...extra } }) });
-  promise.catch(() => {});
-  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
-  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  const promise = startUi(t, [dir], { ...optionsFor(b, out, { signals, port: stub.port, version: up ? version : null, extra: { now: () => new Date(NOW), ...extra } }) });
   const url = await pageUrl(out);
   // DH-1335: the page starts no console; a console that answers is opened as the sidebar link would. With no pin none can start.
   if (up && pin !== null) await openConsole(url);

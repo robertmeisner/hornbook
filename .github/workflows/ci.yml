@@ -20,6 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.full && '["ubuntu-latest","windows-latest","macos-latest"]' || '["macos-latest"]') }}
+        part: [1/5, 2/5, 3/5, 4/5, 5/5]
     defaults:
       run:
         shell: bash
@@ -44,7 +45,7 @@ jobs:
       - name: npm test
         env:
           HB_HEAVY_WORKERS: ${{ matrix.os == 'windows-latest' && '3' || '' }}
-        run: npm test
+        run: npm test -- --part=${{ matrix.part }}
       - name: smoke
         if: ${{ !cancelled() }}
         run: node scripts/ci-smoke.mjs

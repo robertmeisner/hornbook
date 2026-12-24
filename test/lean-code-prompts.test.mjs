@@ -1,40 +1,10 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import { buildRelease } from '../src/build.mjs';
-import { parseNodes } from '../src/models.mjs';
-import { writeFile, writeJson } from '../src/util.mjs';
-import { TEST_TMP } from './temp-root.mjs';
+import { builtNodes } from './built-nodes.mjs';
 
-const root = path.resolve(import.meta.dirname, '..');
-const local = (kind, dir, include) => ({ kind, source: { type: 'local', path: path.join(root, dir) }, include });
-
-async function render(flow, lean = false) {
-  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'lean-code-'));
-  const build = flow === 'hornbook-task';
-  const skills = build ? ['hb-engineering', 'hb-testing', 'hb-project-shape'] : ['hb-project-shape', 'hb-testing'];
-  writeJson(path.join(dir, 'harness.json'), {
-    name: 'fixture', version: '1.0.0', agents: ['claude'],
-    archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: build ? [...skills, 'ponytail'] : skills },
-    leanPrompts: lean ? ['hornbook-task.review'] : [],
-    components: {
-      policy: local('policy', 'components/policy'),
-      backlog: local('backlog', 'components/backlog'),
-      deliverySkills: local('skills', 'components/delivery/skills', skills),
-      ...(build && { rules: local('skills', '.claude/skills/hb-ponytail/skills', ['ponytail']) }),
-      workflows: local('workflows', 'components/workflows', ['.shared', flow]),
-    },
-  });
-  writeFile(path.join(dir, 'workflow-models.yaml'), 'default: claude/opus high\n');
-  const release = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  const { lines, nodes } = parseNodes(fs.readFileSync(path.join(release.dir, 'archon/hornbook', flow, flow + '.yaml'), 'utf8'));
-  return Object.fromEntries(nodes.map((n, i) => [n.id, lines.slice(n.line, nodes[i + 1]?.line).join('\n')]));
-}
-
-const full = await render('hornbook-task');
-const lean = await render('hornbook-task', true);
-const recheck = (await render('hornbook-recheck')).review;
+const full = await builtNodes('hornbook-task');
+const lean = await builtNodes('hornbook-task', true);
+const recheck = (await builtNodes('hornbook-recheck')).review;
 
 test('compatibility with skill-only builds and rechecks without Ponytail', () => {
   assert.match(full.implement, /You are a lazy senior developer/);

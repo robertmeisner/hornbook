@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { setup, refine, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { noMetrics, noRuns, noSetup } from './ui-page-helpers.mjs';
+import { noMetrics, noRuns, noSetup, output, pageUrl, startUi } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -69,18 +69,9 @@ function fixtureView(extra = {}) {
 async function start(t, views, extra) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-views-'));
   const dir = install(shopFixture());
-  const said = [];
-  const signals = new EventEmitter();
-  const run = openUi([dir], options(root, said, signals, views, extra));
-  run.catch(() => {});
-  // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
-  t.after(() => { signals.emit('SIGTERM'); return run.catch(() => {}); });
-  const end = Date.now() + 5000;
-  while (!said.some((l) => l.startsWith('hb: ui: '))) {
-    if (Date.now() > end) throw new Error('timed out waiting for the page URL');
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  const base = said.find((l) => l.startsWith('hb: ui: ')).slice('hb: ui: '.length);
+  const out = output();
+  startUi(t, [dir], { ...options(root, out.said, new EventEmitter(), views, extra), out });
+  const base = await pageUrl(out);
   return { dir, get: (p) => fetch(new URL(p, base)).then(async (res) => ({ status: res.status, body: await res.text() })) };
 }
 

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { personNameRefusal } from '../src/agent-session.mjs';
 import { thisHb } from '../src/changes.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
@@ -110,8 +111,19 @@ test('a repeated, empty or = form actor option cannot hide a person from the che
   assert.match(agent({}, 'task', 'list', '--as', 'claude:x', '--as', 'human:pat'), REFUSED);
   // an empty --as falls back to HB_ACTOR in the task script
   assert.match(agent({ HB_ACTOR: 'human:pat' }, 'task', 'list', '--as', ''), /show the person this line to type: hb task list --as '' --project \S+ --as human:pat\n$/);
-  // the task script does not read --as=<v>, so HB_ACTOR is the actor there
+  // a task script from before DH-2700 does not read --as=<v>, so HB_ACTOR is the actor there
   assert.match(agent({ HB_ACTOR: 'human:pat' }, 'task', 'list', '--as=claude:x'), REFUSED);
+});
+
+test('the check reads the actor of a backlog command as the task script does', () => {
+  const refusal = (actor, ...words) => personNameRefusal({ actor, command: ['task', ...words], name: 'task', session: { pid: 1 }, project, env: {} });
+  assert.match(refusal(undefined, 'accept', 'DH-1', '--channel=ok', '--as', 'human:pat') ?? 'not refused', REFUSED);
+  assert.match(refusal('claude:me', 'accept', 'DH-1', '--channel', 'ok', '--as=human:pat') ?? 'not refused', REFUSED);
+  assert.match(refusal('claude:me', 'ready', 'DH-1', '--unless-held', '--as', 'human:pat') ?? 'not refused', REFUSED);
+  assert.equal(refusal(undefined, 'accept', 'DH-1', '--channel=ok', '--as=claude:me'), null);
+  assert.equal(refusal(undefined, 'lesson', '--as', 'claude:me', '--', '--as human:pat is a text here'), null);
+  // the actor from HB_ACTOR goes before a separate --, after which it would be text
+  assert.match(refusal('human:pat', 'lesson', '--task=DH-1', '--', 'text'), /: hb task lesson --task=DH-1 --as human:pat -- text$/);
 });
 
 test('a relay-only session is refused; no session, an unreadable tree and a workflow step are not', () => {

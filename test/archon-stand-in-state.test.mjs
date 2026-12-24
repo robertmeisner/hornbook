@@ -94,3 +94,47 @@ test('reset leaves an in-progress writer owned temporary file alone', () => {
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), { runs: ['new'] });
   assert.deepEqual(fs.readdirSync(dir), ['state.json']);
 });
+
+// A file system whose rename is refused with this code the first `times` times, as Windows does while a file is open.
+function refusing(code, times) {
+  const refused = { ...fs, renames: 0, renameSync(from, to) {
+    refused.renames += 1;
+    if (refused.renames > times) return fs.renameSync(from, to);
+    throw Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+  } };
+  return refused;
+}
+
+test('a state file in use for a moment is replaced on a later try', () => {
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'state-'));
+    publishStandInState(fs, dir, { runs: ['old'] });
+    const busy = refusing(code, 3);
+    publishStandInState(busy, dir, { runs: ['new'] });
+    assert.equal(busy.renames, 4);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), { runs: ['new'] });
+    assert.deepEqual(fs.readdirSync(dir), ['state.json']);
+  }
+});
+
+test('a rename refused for another reason fails at the first try', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'state-'));
+  publishStandInState(fs, dir, { runs: ['old'] });
+  const full = refusing('ENOSPC', Infinity);
+  assert.throws(() => publishStandInState(full, dir, { runs: ['new'] }), { code: 'ENOSPC' });
+  assert.equal(full.renames, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), { runs: ['old'] });
+  assert.deepEqual(fs.readdirSync(dir), ['state.json']);
+});
+
+test('a state file that stays in use fails with the refusal within 10 seconds', (t) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'state-'));
+  publishStandInState(fs, dir, { runs: ['old'] });
+  let clock = 0;
+  t.mock.method(Date, 'now', () => clock);
+  t.mock.method(Atomics, 'wait', (_cell, _index, _value, ms) => { clock += ms; return 'timed-out'; });
+  assert.throws(() => publishStandInState(refusing('EPERM', Infinity), dir, { runs: ['new'] }), { code: 'EPERM' });
+  assert.ok(clock > 5_000 && clock <= 10_000, `gave up after ${clock} ms`);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), { runs: ['old'] });
+  assert.deepEqual(fs.readdirSync(dir), ['state.json']);
+});

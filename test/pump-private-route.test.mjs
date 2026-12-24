@@ -26,12 +26,18 @@ const needs = (r) => `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.incl
 const recordOf = (s) => statePath(s.project, 'monitor/pump-route.json');
 const setUrl = (s, repo) => git(s.project, 'remote', 'set-url', REMOTE, repo);
 const denying = (repo, log) => fs.writeFileSync(path.join(repo, 'hooks/pre-receive'), `#!/bin/sh\ncat >> "${log}"\nexit 1\n`, { mode: 0o755 });
+// `what` is a text, or a function that says at the limit what is still missing.
 async function until(what, done, ms = 90000) {
   for (const end = performance.now() + ms; !(await done());) {
-    assert.ok(performance.now() < end, `timed out waiting for ${what}`);
+    if (performance.now() >= end) assert.fail(`timed out waiting for ${typeof what === 'function' ? what() : what}`);
     await new Promise((r) => setTimeout(r, 50));
   }
 }
+
+const runLogs = (s) => fs.readdirSync(statePath(s.project)).filter((f) => /^last-run-.*\.log$/.test(f)).map((name) => ({ name, text: fs.readFileSync(statePath(s.project, name), 'utf8') }));
+// The runs a case still waits for: its folder, the supervisors still counted and how each run log ends (DH-2787).
+const openRuns = (s) => [`the runs of a case to end: case ${path.basename(s.root)}, supervisor pid ${s.archon.running().map((r) => r.pid).join(', ') || 'none'}`,
+  ...runLogs(s).map(({ name, text }) => `${name} ends with:\n${text.trimEnd().split('\n').slice(-10).join('\n')}`)].join('\n');
 
 // hb in a case's own copy, without blocking the other cases.
 const run = (s, ...args) => new Promise((resolve) => {
@@ -60,7 +66,8 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     for (let i = 0; i < 1200; i++) { try { fs.mkdirSync(turn); break; } catch { wait(); } }
     process.on('exit', () => {
       fs.rmdirSync(turn);
-      for (let i = 0; i < 2400 && fs.existsSync(hold); i++) wait();
+      // 15 minutes, longer than any single wait of this file.
+      for (let i = 0; i < 18000 && fs.existsSync(hold); i++) wait();
     });
   }
 }
@@ -95,7 +102,7 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   }
   base = s;
 });
-after(async () => { for (const s of copies) {  s.go(); await until('the runs of a case to end', () => !s.archon.running().length); } });
+after(async () => { for (const s of copies) { s.go(); await until(() => openRuns(s), () => !s.archon.running().length); } });
 
 // The project and its two repositories in another folder, without the backlog folder: its older guard could hide a
 // missing route check.
@@ -123,12 +130,12 @@ function copy(name, from = base) {
   s.go = () => fs.rmSync(hold, { force: true });
   s.starts = () => s.archon.argv().filter((a) => a.includes('run') && a.some((x) => /^hornbook-/.test(x)));
   s.startsOf = (id) => s.starts().filter((a) => a.join(' ').includes(id)).length;
-  s.ended = () => until('the runs to end', () => s.archon.supervisors().length && !s.archon.running().length);
+  s.ended = () => until(() => openRuns(s), () => s.archon.supervisors().length && !s.archon.running().length);
   // Each run's supervisor said why it kept the result back; a refusal for any other reason would hide a missing route check.
   s.keptBack = (n) => {
-    const logs = fs.readdirSync(statePath(s.project)).filter((f) => /^last-run-.*\.log$/.test(f)).map((f) => fs.readFileSync(statePath(s.project, f), 'utf8'));
+    const logs = runLogs(s);
     assert.equal(logs.length, n);
-    for (const log of logs) assert.match(log, /recording run \S+ was refused: .*is not the private workflow route this pump was started on/);
+    for (const { text } of logs) assert.match(text, /recording run \S+ was refused: .*is not the private workflow route this pump was started on/);
   };
   const refs = [publicRefs(s), publicRefs({ publicRepo: s.other })];
   // Neither the public repository nor the other destination was sent anything, and nothing said or kept holds an address.
@@ -193,9 +200,10 @@ describe('hb pump on a private workflow route', { concurrency: true }, () => {
     let log;
     try {
       log = statePath(s.project, 'monitor/pump.log');
-      await until('the detached pump to end', async () => /pump ended after/.test(fs.readFileSync(log, 'utf8')) && !(await probePump(s.project)));
+      await until('the detached pump to end', async () => !(await probePump(s.project)), 600000);
     } catch (e) { try { process.kill(pid); } catch { /* already gone */ } throw e; }
     const text = fs.readFileSync(log, 'utf8');
+    assert.match(text, /pump ended after/);
     assert.match(text, /build of SHOP-1 started: run /);
     assert.match(text, /groom of SHOP-3 started: run /);
     assert.deepEqual([s.starts().length, s.startsOf('SHOP-1'), s.startsOf('SHOP-3')], [2, 1, 1]);

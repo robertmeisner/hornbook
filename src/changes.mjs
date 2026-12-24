@@ -230,8 +230,9 @@ export const READ_NOW = 'read each of these in full now, before your next write'
 export const CAP = 15000;
 
 // The screen after the role card: the changed text (within the cap, a file whole or not at all, in order), then the
-// reading list: what was not printed in full, for a coordinator the workflows and the guide, the required skills, and
-// the command entries. `pathOf(skill)` is where the session finds a skill; `hbChanged`: the hb itself changed since the mark.
+// reading list: what was not printed in full, for a coordinator the workflows and the guide skill, the required skills,
+// and the command entries. The guide's index and topic pages are there to look things up, so guideLine names them above
+// the list instead. `pathOf(skill)` is where the session finds a skill; `hbChanged`: the hb itself changed since the mark.
 export function startScreen(c, { required, pathOf, coordinator = false, hbChanged = false, cap = CAP }) {
   const everything = !c.since || c.noSnapshot;
   const need = [...new Set(['hb-guide', ...required])];
@@ -247,14 +248,27 @@ export function startScreen(c, { required, pathOf, coordinator = false, hbChange
     x.shown = true;
   }
   const whole = new Set(units.filter((x) => x.shown && x.isNew && !x.summary).flatMap((x) => [x.path, ...(x.also ?? [])]));
+  const guide = units.filter((x) => x.skill === 'hb-guide' && !x.path.endsWith('/hb-guide/SKILL.md'));
   const list = [];
   const add = (p) => { if (p && !list.includes(p)) list.push(p); };
-  for (const x of units) if (x.kind !== 'task' && x.listable !== false && !whole.has(x.path)) add(x.path);
+  for (const x of units) if (x.kind !== 'task' && x.listable !== false && !whole.has(x.path) && !guide.includes(x)) add(x.path);
   if (coordinator && !everything) { for (const x of units) if (x.kind === 'workflow' && x.listable) add(x.path); if (!whole.has(pathOf('hb-guide'))) add(pathOf('hb-guide')); }
   for (const r of need) { const p = pathOf(r); if (p && !whole.has(p)) add(p); }
   if (!everything) { if (units.some((x) => x.kind === 'task')) add('hb task help'); if (hbChanged) add('hb help'); }
   const other = everything ? [...new Set(c.addedSkills)].filter((s) => !need.includes(s)) : [];
-  return [...out, ...(other.length ? [`other skills this release has, by name only: ${other.join(', ')}`] : []), ...readingList(list)];
+  return [...out, ...(other.length ? [`other skills this release has, by name only: ${other.join(', ')}`] : []), ...guideLine(everything ? guide : guide.filter((x) => !x.shown), everything), ...readingList(list)];
+}
+
+// The line above the list on the guide's index (guide.md) and topic pages (guide/): how many there are and the index for
+// a new session, else the changed ones by name. A release whose guide is one file has no topic page.
+function guideLine(units, everything) {
+  if (!units.length) return [];
+  const folder = units[0].path.replace(/(\/hb-guide\/).*$/, '$1');
+  const names = [...new Set(units.map((x) => x.path.split('/hb-guide/')[1]))]; // one name for a Claude and a Codex copy that differ
+  if (!everything) return [`guide pages that changed, not in the list below; open them when you need them, in ${folder}: ${names.join(', ')}`];
+  const topics = names.filter((n) => n !== 'guide.md').length;
+  return [topics ? `guide pages, not in the list below: ${topics}; open one when you need it, from their index ${folder}guide.md`
+    : `the guide is one file, not in the list below; open it when you need it: ${folder}guide.md`];
 }
 
 export const readingList = (list) => [READ_NOW, ...list.map((p, i) => `${i + 1}. ${p}`)];
@@ -373,7 +387,7 @@ function withProjectsLock(file, fn) {
 // The project folder in the repository's primary checkout (DH-2248): the workflow route's primary, at the folder's place
 // below the worktree root, accepted only when it owns the shared Git directory, as the event feed proves it; null when
 // it cannot be proven (no git, a linked worktree of a bare repository, an unprovable separate Git directory).
-function primaryOf(project) {
+export function primaryOf(project) {
   try {
     const { primary, checkout } = workflowConfig(project, routeGit);
     const common = commonDir(checkout);

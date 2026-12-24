@@ -2,7 +2,7 @@
 
 This page says how much disk the project's run records use, as `hb doctor` shows it.
 
-Every workflow run leaves files behind: Archon's artifacts and log for the run, a line in the state folder's `runs.jsonl` and, for a launch, a `last-run-*.log` file. Archon also keeps a row for each run in the database of its engine home. These records are kept as evidence, so they grow with every run, until `hb clean --records` archives the old runs of finished tasks (below). `hb doctor` shows how much disk they take, so the growth is seen before the disk is full. It only reads file sizes and `runs.jsonl`: it never opens `archon.db`, starts Archon or changes a record.
+Every workflow run leaves files behind: Archon's artifacts and log for the run, a line in the state folder's `runs.jsonl` and, for a launch, a `last-run-*.log` file. A run whose way of paying is recorded also has lines in `hb/run-spend.jsonl` in the project's Git folder, which all its checkouts read ([What counts](models.md#spend-limits)); `hb clean --records` leaves that file alone. Archon also keeps a row for each run in the database of its engine home. These records are kept as evidence, so they grow with every run, until `hb clean --records` archives the old runs of finished tasks (below). `hb doctor` shows how much disk they take, so the growth is seen before the disk is full. It only reads file sizes and `runs.jsonl`: it never opens `archon.db`, starts Archon or changes a record.
 
 ## The run records line
 

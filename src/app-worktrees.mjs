@@ -81,7 +81,8 @@ export const recentFirst = (result) => ({ ...result, entries: result.entries.map
 
 // { ref, entries } for each linked app worktree that lacks commits of the default; { ref: null, entries: [] } when no
 // app worktree remains, without reading the default. Throws when the default or a worktree cannot be read.
-export function appWorktrees(project, { route = originRoute, env = process.env, tmpdir = os.tmpdir() } = {}) {
+// statusMs and statusTotalMs limit one status read and all of them; only tests pass them.
+export function appWorktrees(project, { route = originRoute, env = process.env, tmpdir = os.tmpdir(), statusMs = 500, statusTotalMs = 2000 } = {}) {
   const [main, ...linked] = listing(project);
   const tmp = real(tmpdir);
   const archon = real(archonBase(env));
@@ -92,7 +93,7 @@ export function appWorktrees(project, { route = originRoute, env = process.env, 
   if (!candidates.length) return { ref: null, entries: [] };
   const base = defaultRef(project, route, env);
   const entries = [];
-  let statusBudget = 2000; // Share the wait across checkouts, excluding unrelated Git commands.
+  let statusBudget = statusTotalMs; // Share the wait across checkouts, excluding unrelated Git commands.
   for (const w of candidates) {
     if (w.head === base.sha) continue;
     const counts = git(project, 'rev-list', '--left-right', '--count', `${w.head}...${base.sha}`);
@@ -107,7 +108,7 @@ export function appWorktrees(project, { route = originRoute, env = process.env, 
         // Keep private filenames in pipes. The timed run helper captures both streams in shared temporary files.
         const status = spawnSync('git', ['--no-optional-locks', 'status', '--porcelain'], {
           cwd: w.path, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true,
-          detached: DETACHED, killSignal: 'SIGKILL', timeout: Math.min(500, Math.floor(statusBudget)),
+          detached: DETACHED, killSignal: 'SIGKILL', timeout: Math.min(statusMs, Math.floor(statusBudget)),
         });
         if (DETACHED && status.pid && (status.error?.code === 'ETIMEDOUT' || status.signal)) {
           try { process.kill(-status.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }

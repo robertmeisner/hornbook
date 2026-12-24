@@ -11,6 +11,8 @@ import { HARNESS_GITIGNORE, hashFile, walk, writeFile, writeJson } from '../src/
 import { TEST_TMP } from './temp-root.mjs';
 import { noMetrics, noRuns, noSetup } from './ui-page-helpers.mjs';
 
+export { pageUrl, until } from './ui-page-helpers.mjs';
+
 export const PLATFORM = `${process.platform}-${process.arch}`;
 export { EventEmitter, HARNESS_GITIGNORE };
 
@@ -62,21 +64,10 @@ export const noRunState = async () => null;
 export function optionsFor(b, out, { signals, port, version = '0.17.1', extra = {} } = {}) {
   return {
     port: 0, cwd: b.root, health: async (p) => (p === port && version ? { version } : null), consoleSpawn: fakeConsole().spawn, endImpl: fakeEnd, signals,
-    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, runRead: noRunState, ...extra,
+    consoleEnv: {}, archonHome: path.join(b.root, 'archon-home'), consolePort: async () => port, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, runRead: noRunState, out, ...extra,
   };
 }
 
-export async function until(condition, what, ms = 5000) {
-  const end = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-export async function pageUrl(out) {
-  await until(() => out.said.some((l) => l.startsWith('hb: ui: ')), 'the page URL');
-  return out.said.find((l) => l.startsWith('hb: ui: ')).slice('hb: ui: '.length);
-}
 export async function get(url) {
   const res = await fetch(url);
   return { status: res.status, body: await res.text() };

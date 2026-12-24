@@ -8,8 +8,8 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { namedArtifacts } from '../src/ui-run-detail.mjs';
-import { openUi } from '../src/ui.mjs';
 import { ID, KEY_LINE, LONG_CALL, detailFixture } from './ui-run-detail-helpers.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, MIN, T0, box, get, install, iso, optionsFor, output, page, pageUrl, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 
 let f;
@@ -31,15 +31,17 @@ test('stable address: a Workflows row opens the run page, which carries its stab
   for (const id of ['steps', 'log', 'artifacts']) assert.ok(f.detail.includes(`<section class="panel run-detail" id="${id}">`), `${id} section`);
 });
 
-test('binding: each step shows its bound and reported provider, model and effort, names an unrecorded value and labels a difference', () => {
+test('binding: each step shows its provider, model and effort once, a dash with its reason for no value and a mark on a difference', async () => {
   const impl = stepRow(f.detail, 'implement');
-  assert.ok(impl.includes('<td>claude</td>'), 'an agreeing provider shows once');
-  assert.ok(impl.includes('opus <span class="muted">(claude-opus-5-5)</span>'), 'the requested model with the model it resolved to');
-  assert.ok(impl.includes('<span class="pair">bound high</span><span class="pair">reported <span class="dash" title="the step reported no value">—</span></span>'), 'an unrecorded effort is a dash with its reason');
+  assert.ok(impl.includes('<td>claude</td><td>opus <span class="muted">(claude-opus-5-5)</span></td><td>high</td>'), 'one provider, the requested model with the model it resolved to, and one effort');
   assert.ok(!impl.includes('differs'), 'no difference without two recorded values');
   const review = stepRow(f.detail, 'review');
   assert.ok(review.includes('<span class="pair">bound gpt-6.2-sol</span><span class="pair">reported gpt-6.1</span> <span class="chip differs">differs</span>'));
-  assert.ok(review.includes('<span class="pair">bound xhigh</span><span class="pair">reported <span class="dash" title="the step reported no value">—</span></span>'));
+  assert.ok(review.includes('<td>xhigh</td>'), 'an effort only the binding holds shows once');
+  const gaps = await page(f.url, `/p/shop/workflows/run/${ID(2)}`);
+  const none = '<td><span class="dash" title="the run record holds no value">—</span></td>';
+  assert.ok(stepRow(gaps, 'review').includes(`<td>codex</td><td>gpt-6.2-sol</td>${none}`), 'a value recorded nowhere is one dash with its reason');
+  assert.ok(stepRow(gaps, 'verify').includes(`<td>codex</td><td>gpt-6.1</td>${none}`), 'an unbound step shows what its record holds');
 });
 
 test('tools: per-step counts, failures and durations equal the extraction, with command lines, tool names and the differing recorded total', () => {
@@ -375,9 +377,7 @@ async function liveRunPage(t) {
     { nodeId: STEPS[5], state: 'running', startedAt: iso(80 * MIN), durationMs: null }] });
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: null, version: null, extra: { now: () => new Date(T0 + 120 * MIN), runList: async () => ({ runs: [run] }), runRead } }));
-  promise.catch(() => {});
-  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  startUi(t, [dir], optionsFor(b, out, { signals, port: null, version: null, extra: { now: () => new Date(T0 + 120 * MIN), runList: async () => ({ runs: [run] }), runRead } }));
   const url = await pageUrl(out);
   return { live: await page(url, `/p/shop/workflows/run/${LIVE_ID}`), settled: await page(url, `/p/shop/workflows/run/${ID(11)}`) };
 }

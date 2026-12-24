@@ -9,6 +9,7 @@ import { nothingToContinue, stoppedContinuation } from '../components/backlog/li
 import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
+import { launchFailureOf } from './launch-failure.mjs';
 import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
@@ -278,11 +279,19 @@ export async function deliver(project, id, actor, {
       && String(r.user_message ?? '').startsWith(`Backlog task ${id} `);
     const operatorRefusal = (source) => source?.operatorStop && stop(source.reason, state, { source, runs: [source.run], nextAction: source.nextAction });
     const abandoned = new Set();
+    // Starts Archon failed at launch, before the first step wrote provenance: judged as if they had not happened (DH-2646).
+    const unstarted = new Set();
+    const ignored = (run) => abandoned.has(run) || unstarted.has(run);
     let sourceInventory;
     const inspectOperatorStops = async () => {
       const inspect = async (run) => {
-        const result = await checkOperatorStop(project, run, actor, { read: runs, task: id });
+        let detail;
+        const result = await checkOperatorStop(project, run, actor, { read: (...args) => (detail = runs(...args)), task: id });
         if (result?.operatorStopResolution === 'abandoned') abandoned.add(run);
+        if (!result && detail?.id === run && exactBuild(detail) && launchFailureOf(detail)) {
+          const artifacts = runArtifactsOf(detail, run);
+          if (!artifacts || !fs.existsSync(path.join(artifacts, 'provenance.json'))) unstarted.add(run);
+        }
         return operatorRefusal(result);
       };
       const known = [...operatorStops(project).values()].filter((row) => row.task === id && currentWorkflow(row.workflow) === 'hornbook-task');
@@ -307,7 +316,7 @@ export async function deliver(project, id, actor, {
         checked.add(run);
       }
       for (const row of sourceInventory ?? []) {
-        if (!exactBuild(row) || (row.metadata ? !isOperatorStop(row) : row.status !== 'failed')) continue;
+        if (!exactBuild(row) || (row.metadata ? !isOperatorStop(row) && !launchFailureOf(row) : row.status !== 'failed')) continue;
         if (counts.get(row.id) !== 1 || checked.has(row.id)) continue;
         const held = await inspect(row.id);
         if (held) return held;
@@ -317,11 +326,11 @@ export async function deliver(project, id, actor, {
     let evidence;
     const readSourceEvidence = (proofs) => {
       const all = sourceInventory ?? listing();
-      const matching = all.filter((row) => !abandoned.has(row.id) && exactBuild(row));
+      const matching = all.filter((row) => !ignored(row.id) && exactBuild(row));
       const others = new Set(all.filter((r) => currentWorkflow(r.workflow_name) !== 'hornbook-task').map((r) => r.id));
       const h = history();
       const proven = new Set(proofs.map((r) => r.run));
-      const receipts = h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r)).filter((r) => !others.has(r.run) && !abandoned.has(r.run));
+      const receipts = h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r)).filter((r) => !others.has(r.run) && !ignored(r.run));
       const entries = [...new Map(receipts.map((r) => [r.run, r])).values()];
       let current = null;
       try { current = active(project)?.release ?? null; } catch { /* no readable active release */ }
@@ -376,11 +385,11 @@ export async function deliver(project, id, actor, {
       return { all, matching, entries, current, stale, stopped, spendStops };
     };
     const sourceEvidence = () => {
-      let proofs = readProofs().filter((r) => !abandoned.has(r.run));
+      let proofs = readProofs().filter((r) => !ignored(r.run));
       if (!evidence && !proofs.some((r) => !r.run)) {
         evidence = readSourceEvidence(proofs);
         // An intent or binding can land during the Archon lookup or between continuation and recovery.
-        proofs = readProofs().filter((r) => !abandoned.has(r.run));
+        proofs = readProofs().filter((r) => !ignored(r.run));
       }
       const pending = proofs.filter((r) => !r.run);
       const proven = new Set(proofs.map((r) => r.run).filter(Boolean));
@@ -457,7 +466,7 @@ export async function deliver(project, id, actor, {
     // The effective ledger setting, carried by status --json with the limit it compares against.
     const auto = (state) => !state.status.admissionError && state.status.admission === 'auto';
     // One typed admission covers one launch: the first new launch of the call. The integration that follows a build
-    // under auto is admitted by the count, never by the build's typed text.
+    // under auto takes no build place and is never admitted by the build's typed text.
     let typed = typeof admission === 'string' ? admission.trim() : '';
     const admit = (workflow, state, inventory) => {
       let activeRuns, count;
@@ -472,7 +481,9 @@ export async function deliver(project, id, actor, {
       let limit = '';
       if (!basis && auto(state)) {
         const max = state.status.parallelMax;
-        if (Number.isInteger(max) && count < max) basis = `automatic (admission auto): active ${counted} ${count}, fewer than parallel.max ${max}`;
+        // The landing lock lets one landing run at a time and its checks queue as heavy checks, so parallel.max does not bound it.
+        if (workflow === 'hornbook-integrate') basis = `automatic (admission auto): a landing takes no build place; active builds ${count}, parallel.max ${max ?? 'unreadable'}`;
+        else if (Number.isInteger(max) && count < max) basis = `automatic (admission auto): active ${counted} ${count}, fewer than parallel.max ${max}`;
         else limit = `; admission auto does not admit it: ${count} ${counted} are active and parallel.max is ${max ?? 'unreadable'}`;
       }
       if (!basis) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying${state.status.admissionError ? `; admission error: ${state.status.admissionError}` : ''}${limit}`, state, { activeRuns, ...left() });
@@ -806,7 +817,7 @@ export async function deliver(project, id, actor, {
     if (unready) return await refine(rows);
     if (state.status.stage === 'DONE') return { outcome: 'complete', task: id, reason: `task ${id} is already complete`, status: state.status };
     if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
-      const continued = continuation(project, { id, version: state.show.version, claim: state.status.claim, decisions: state.show.interpretations ?? [],
+      const continued = continuation(project, { id, version: state.show.version, claim: state.status.claim, decisions: state.show.interpretations ?? [], skip: unstarted,
         inspectProofless: (row) => {
           try {
             const { stopped, stale } = sourceEvidence();

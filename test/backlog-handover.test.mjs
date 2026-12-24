@@ -469,6 +469,57 @@ for (const paused of [false, true]) test('handover preserves ' + (paused ? 'an a
   for (const role of allRoles) assert.equal(after.roles[role].holder, next);
 });
 
+// DH-2647: the text of show, split at its stage line; the lines after it start with the line under the stage.
+const text = (p, id = 'DH-1') => task(p, ['show', id]);
+const underStage = (p, id = 'DH-1') => { const lines = text(p, id).split('\n'); return lines[lines.findIndex((l) => l.startsWith(`${id} `)) + 1]; };
+const lastHandover = (p, id = 'DH-1') => history(p, id).history.filter((r) => r.type === 'handover').at(-1).receipt;
+const COUNTS = '; for these roles the handover counts, not the fields above';
+
+test('the text of show names who holds the roles a handover moved, and a task nobody handed over reads as before', () => {
+  const p = readyAgents().project, before = text(p), other = text(p, 'DH-2');
+  assert.match(underStage(p), /^ {2}ok {3}READY/, 'the gates follow the stage while no role has moved');
+  passed(handover(p));
+  const line = `roles now: codex:new is po, owner, coordinator, implementer by ${lastHandover(p)}${COUNTS}`;
+  assert.equal(underStage(p), line);
+  assert.equal(text(p).replace(`${line}\n`, ''), before, 'the line is the only change');
+  assert.equal(text(p, 'DH-2'), other);
+});
+
+test('the text of show names each holder of separate handovers and only the roles that moved', () => {
+  const p = readyAgents().project, third = 'codex:third', before = text(p);
+  passed(handover(p, ['DH-1'], { roles: ['po', 'coordinator'], words: 'Appoint codex:new as PO and coordinator of DH-1.' }));
+  const first = lastHandover(p);
+  passed(handover(p, ['DH-1'], { delegate: third, roles: ['owner'], words: 'Appoint codex:third as owner of DH-1.' }, { as: third }));
+  assert.equal(underStage(p), `roles now: codex:new is po, coordinator by ${first}; codex:third is owner by ${lastHandover(p)}${COUNTS}`);
+  passed(handover(p, ['DH-1'], { delegate: old, roles: ['po', 'owner', 'coordinator'], words: 'Give the three roles of DH-1 back to claude:coord.' }, { as: old }));
+  assert.equal(text(p), before);
+});
+
+test('the text of show prints nothing new for an empty owner field that the project default fills', () => {
+  const p = fixtures.tasks(1).project;
+  refine(p, 'DH-1', 'human:robert', { owner: "''" });
+  task(p, ['role-default', 'owner=human:robert'], { as: 'human:robert' });
+  const { meta, roles } = show(p);
+  assert.deepEqual([meta.owner || '', roles.owner.holder], ['', 'human:robert']);
+  assert.match(underStage(p), /^ {2}(ok {2}|todo) READY/);
+});
+
+test('after a handover the start screen names only the present holders', () => {
+  const p = readyAgents().project;
+  const defaults = (id) => task(p, ['role-default', ...allRoles.map((role) => `${role}=${id}`), '--channel', `chat: ${id} takes the roles of new tasks`], { as: 'human:robert' });
+  const start = (as) => task(p, ['start', ...(as ? ['--as', as] : []), '--json']);
+  const everyRole = (id) => Object.fromEntries(allRoles.map((role) => [role, [id]]));
+  defaults(old);
+  assert.deepEqual({ ...start().named }, everyRole(old));
+  passed(handover(p, ['DH-1', 'DH-2'], { tasks: ['DH-1', 'DH-2'], words: 'Appoint codex:new to these roles for DH-1 and DH-2.' }));
+  defaults(next);
+  assert.deepEqual({ ...start().named }, everyRole(next));
+  assert.doesNotMatch(task(p, ['start']), new RegExp(old));
+  // An agent no role names reads the same holders; what else the answer holds for the former agent stays as it was.
+  assert.deepEqual(start('claude:newcomer').unsettled, { coordinator: [next], po: [next], owner: [next] });
+  assert.equal('unsettled' in start(old), false);
+});
+
 // A ledger read validates every handover receipt, each with the same large frozen selection, so the selection is checked
 // once per distinct selection, not once per receipt (DH-1323). Receipts are separate parsed copies, as read from the ledger.
 const bigIds = Array.from({ length: 1000 }, (_, i) => `DH-${i + 1}`);

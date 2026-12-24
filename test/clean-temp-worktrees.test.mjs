@@ -4,11 +4,11 @@
 import { after, test } from 'node:test';
 import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { git, makeProject } from './backlog-helpers.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import * as util from '../src/util.mjs';
@@ -35,8 +35,6 @@ fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
 fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
 
-// A pid that has exited: a child that ran and ended.
-const exitedPid = spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
 const hoursAgo = (h) => new Date(Date.now() - h * 3600 * 1000);
 
 // A leftover as a killed command leaves it: <tmpdir>/<prefix><random>/wt, a registered detached worktree, and the
@@ -52,7 +50,7 @@ const temps = (items) => items.filter((i) => i.kind === 'temp-worktree');
 const find = (items, wt) => temps(items).find((i) => i.path === wt);
 
 test('a clean leftover whose owner exited is listed as a temp-worktree and removed with its folder', () => {
-  const wt = leftover('hb-lane-check-', { pid: exitedPid, host: os.hostname() });
+  const wt = leftover('hb-lane-check-', { pid: DEAD_PID, host: os.hostname() });
   const plan = cleanPlan(project);
   const item = find(plan.remove, wt);
   assert.ok(item, `not listed for removal: ${JSON.stringify(plan)}`);
@@ -70,7 +68,7 @@ test('a clean leftover whose owner exited is listed as a temp-worktree and remov
 });
 
 test('a leftover with an uncommitted file is kept and stays on disk', () => {
-  const wt = leftover('hb-integrate-', { pid: exitedPid, host: os.hostname() });
+  const wt = leftover('hb-integrate-', { pid: DEAD_PID, host: os.hostname() });
   fs.writeFileSync(path.join(wt, 'check-output.txt'), 'left by a check\n');
   assert.equal(find(cleanPlan(project).keep, wt)?.reason, 'has uncommitted changes');
   cleanRemove(project);
@@ -115,7 +113,7 @@ test('markTempOwner writes this process as the owner of a fresh folder', () => {
 // A lane check or integration that cannot confirm its setup cleanup keeps the worktree and leaves setup-<id>.json
 // beside it (DH-1516): hb clean keeps it registered and on disk, and says why.
 test('a leftover holding a setup result file is kept with the unconfirmed setup cleanup as its reason', () => {
-  const wt = leftover('hb-lane-check-', { pid: exitedPid, host: os.hostname() });
+  const wt = leftover('hb-lane-check-', { pid: DEAD_PID, host: os.hostname() });
   const result = path.join(path.dirname(wt), 'setup-x.json');
   fs.writeFileSync(result, '{}');
   fs.utimesSync(path.dirname(wt), hoursAgo(7), hoursAgo(7));
@@ -128,7 +126,7 @@ test('a leftover holding a setup result file is kept with the unconfirmed setup 
 });
 
 test('a leftover whose owner exited and with no setup result file is still removed', () => {
-  const wt = leftover('hb-integrate-', { pid: exitedPid, host: os.hostname() });
+  const wt = leftover('hb-integrate-', { pid: DEAD_PID, host: os.hostname() });
   fs.utimesSync(path.dirname(wt), hoursAgo(7), hoursAgo(7));
   assert.ok(find(cleanPlan(project).remove, wt));
   const result = cleanRemove(project);

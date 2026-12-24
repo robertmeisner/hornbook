@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { configEnv, git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { heldLock, heldLockRefusal, NET_RETRY_MS, pause } from '../components/backlog/lib/ref-lock.mjs';
 import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -20,7 +21,7 @@ import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
-import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
+import { exists, git, markTempOwner, readJson, replaceFile, run, sha256, writeJsonAtomic } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
@@ -61,13 +62,6 @@ const dir = (project) => statePath(project, 'integration');
 const fileOf = (project, name) => path.join(dir(project), `${name}.json`);
 const now = () => new Date().toISOString();
 
-function save(file, j) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(j, null, 2)}\n`);
-  fs.renameSync(tmp, file);
-}
-
 // Journals are <launch>.json until Archon names the run, then <run>.json; batch files and temporaries are skipped.
 // Every journal file is reported, the unreadable and unknown-version ones with their error, so readiness can name one.
 export function journalFiles(project, read = readJson) {
@@ -94,7 +88,7 @@ export const openIntegration = (project, task) => journals(project).find((x) => 
 // Records a refusal in the journal with the phase it was refused at, unless the code leaves the journal as it is.
 // Callers mark only a journal they have read under the lock, so no stale copy is written.
 function mark(code, message, { file, j }) {
-  if (!KEEP.has(code)) save(file, { ...j, phase: 'refused', refusal: { code, message, kind: REFUSALS[code], from: j.phase === 'refused' ? j.refusal.from : j.phase, at: now() } });
+  if (!KEEP.has(code)) writeJsonAtomic(file, { ...j, phase: 'refused', refusal: { code, message, kind: REFUSALS[code], from: j.phase === 'refused' ? j.refusal.from : j.phase, at: now() } });
 }
 function refuse(code, message, at) {
   mark(code, message, at);
@@ -235,11 +229,21 @@ export const lfsEnv = (project, release) => {
 // variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
 // A pointers release also gets checkout.workers=0 after it, so large worktrees check out on every core (DH-1554); a value
 // the base or a Git config the project reads already sets is kept, and no Git config file is written.
+// Any other release promises the content, so a skip in the Git settings (`git lfs install --skip-smudge` writes --skip into
+// both filter commands) is set aside by the same commands without it (DH-2682); GIT_LFS_SKIP_SMUDGE in the base still skips.
 export const runGitEnv = (project, release, base = process.env, platform = process.platform) => {
   const lfs = lfsEnv(project, release);
-  const env = { ...withLongPaths(base, platform), ...lfs };
+  let env = { ...withLongPaths(base, platform), ...lfs };
   delete env.CLAUDE_PROJECT_DIR;
-  if (!lfs.GIT_LFS_SKIP_SMUDGE || inherited(base, 'checkout.workers') !== undefined) return env;
+  if (!lfs.GIT_LFS_SKIP_SMUDGE) {
+    for (const key of ['filter.lfs.smudge', 'filter.lfs.process']) {
+      const command = run('git', ['config', '--get', key], { cwd: project, env: base, allowFail: true }).stdout.trim();
+      const content = command.replace(/\s+--skip(?=\s|$)/g, '');
+      if (content !== command) env = withConfigEntry(env, key, content);
+    }
+    return env;
+  }
+  if (inherited(base, 'checkout.workers') !== undefined) return env;
   if (run('git', ['config', '--get', 'checkout.workers'], { cwd: project, env: base, allowFail: true }).ok) return env;
   return withConfigEntry(env, 'checkout.workers', '0');
 };
@@ -305,7 +309,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
     };
     const file = fileOf(project, launch);
-    save(file, j);
+    writeJsonAtomic(file, j);
     const branched = git(project, 'branch', j.base, target);
     if (!branched.ok) {
       fs.rmSync(file, { force: true });
@@ -316,7 +320,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
   return preflight ? check() : withLock(path.join(lockDir(project), `task-${sha256(task).slice(0, 16)}.lock`), check);
 }
 
-// Bind as soon as Archon names the run; its base remains until the run settles.
+// Bind as soon as Archon names the run; its base remains until the run has ended (dropBase).
 export function bindLaunch(project, launch, runId) {
   if (!/^[\w-]+$/.test(runId ?? '') || !/^[\w-]+$/.test(launch.launch ?? '')) throw new Refusal('ambiguous-launch', 'invalid launch or run id');
   const from = fileOf(project, launch.launch);
@@ -327,7 +331,7 @@ export function bindLaunch(project, launch, runId) {
   }
   if (exists(to)) throw new Refusal('ambiguous-launch', `run ${runId} already has a journal`);
   const j = readJson(from);
-  save(from, { ...j, run: runId, phase: 'running' });
+  writeJsonAtomic(from, { ...j, run: runId, phase: 'running' });
   fs.renameSync(from, to);
   return to;
 }
@@ -385,8 +389,11 @@ function loadJournal(project, runId, message) {
   if (exists(file)) return { file, j: readJson(file) };
   const launch = journals(project).find((x) => !x.j.run && x.j.message === message && x.j.phase !== 'refused');
   if (!launch) throw new Refusal('no-journal', `no integration journal names run ${runId}; only a run started by hb run ${INTEGRATE} can finish`);
-  return { file: settleLaunch(project, launch.j, runId), j: readJson(fileOf(project, runId)) };
+  return { file: bindLaunch(project, launch.j, runId), j: readJson(fileOf(project, runId)) };
 }
+
+// Archon may cut the workspace from the base branch long after it named the run, so only an ended run loses it (DH-2711).
+const dropBase = (project, j, status) => { if (j.base && status && !UNFINISHED_RUN.includes(status)) git(project, 'branch', '-D', j.base); };
 
 // --- finish ---
 
@@ -435,7 +442,7 @@ function writeEvidence(project, at, record, candidate) {
   const file = evidenceFile(project, j.run);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, text);
-  fs.renameSync(`${file}.tmp`, file);
+  replaceFile(`${file}.tmp`, file);
   return sha256(text);
 }
 // The evidence the journal pins, or null when the file is missing, changed, or names another run or candidate.
@@ -477,12 +484,10 @@ export function integrationReuse(record, { tree, head, release, checks, tiers = 
   return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key, ...sourceSetup }));
 }
 
-// The `node` that runs the workflow gate and the project's checks. Under Node that is this runtime; under Bun (a compiled
-// hb) it is the `node` on PATH, read once per process (DH-1119). When it cannot be read the contract keeps hb's own
-// version, so reuse is refused rather than granted on a guess.
+// The `node` that runs the workflow gate and the project's checks: the one on PATH, whatever runs hb itself (DH-1119,
+// DH-2692), read once per process. When it cannot be read the contract keeps hb's own version.
 let pathNode;
-const nodeVersion = (bun) => {
-  if (!bun) return process.version;
+const nodeVersion = () => {
   if (pathNode === undefined) {
     const r = spawnSync('node', ['--version'], { encoding: 'utf8', timeout: 30000, windowsHide: true });
     pathNode = r.status === 0 && /^v\d+\.\d+\.\d+\S*$/.test(r.stdout.trim()) ? r.stdout.trim() : null;
@@ -490,14 +495,20 @@ const nodeVersion = (bun) => {
   return pathNode ?? process.version;
 };
 
-// The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
-// check-limit.json/test-budget.json rule sourceChecks() applies, so a groom gate can hold a reused check to it.
-export function checkExecution(project, release, { bun = !!process.versions.bun } = {}) {
+// The release's check limit in seconds, by the check-limit.json/test-budget.json rule; null when it is not a positive number.
+export function checkLimit(project, release) {
   const shared = sharedWorkflowFile(releasePath(project, release), '');
   const limitFile = path.join(shared, 'check-limit.json');
   const budget = readJson(path.join(shared, 'test-budget.json'), {});
   const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
-  return Number.isFinite(seconds) && seconds > 0 ? { node: nodeVersion(bun), platform: process.platform, arch: process.arch, limitSeconds: seconds } : null;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+// The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
+// rule sourceChecks() applies, so a groom gate can hold a reused check to it.
+export function checkExecution(project, release) {
+  const limitSeconds = checkLimit(project, release);
+  return limitSeconds === null ? null : { node: nodeVersion(), platform: process.platform, arch: process.arch, limitSeconds };
 }
 
 // The one-minute load a check ran under, for its failure text (DH-1452): one decimal, none when the record holds none.
@@ -750,7 +761,7 @@ function hostChecks(project, at, candidate) {
       j.hostSetup = integrationProgress('setup', () =>
         keptHostSetup(project, j.run, { command: j.checkSetup, cwd: wt, candidate, execution, env }));
       cleanupConfirmed = j.hostSetup.cleanupConfirmed;
-      save(at.file, j);
+      writeJsonAtomic(at.file, j);
       if (!cleanupConfirmed || j.hostSetup.exitCode !== 0 || j.hostSetup.timedOut) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
     }
     // Each check gets its own results file under host-checks/<run>; a failed one whose failed test files all pass alone
@@ -820,22 +831,32 @@ function pushProofOf(j, candidate, runId, nonce, text) {
 
 // Runs this run's push of the candidate, with its output written to the attempt's own file. `j` gives the integration
 // branch and the pinned target; a lane passes its own. One atomic push to the route's remote moves the target and the
-// ledger fence together: origin, or the verified private remote with its bound one-use destination (DH-1075).
+// ledger fence together: origin, or the verified private remote with its bound one-use destination (DH-1075). A push that
+// found a ref locked in the remote wrote nothing and is sent again after a wait; the last attempt decides (DH-2776).
 export function push(project, j, candidate, runId, nonce, fence, ledger, route = originRoute) {
   const dst = `refs/heads/${j.integration}`;
   const file = attemptFile(project, nonce);
   const flags = ['--porcelain', '--atomic', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`];
   const refs = [`${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`];
-  let res;
-  try {
-    res = pushWorkflowRefs(project, routeGit, flags, refs, { route: route.key ? route : undefined, run(cwd, args, options = {}) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const fd = fs.openSync(file, 'w');
-      try { return spawnSync('git', args, { cwd, stdio: ['ignore', fd, fd], windowsHide: true, env: configEnv({ ...process.env, ...options.env }, options.config) }); }
-      finally { fs.closeSync(fd); }
-    } });
-  } catch (e) { return { error: e.message }; }
-  const text = fs.readFileSync(file, 'utf8');
+  let res, text;
+  for (let sent = 1; ; sent++) {
+    try {
+      res = pushWorkflowRefs(project, routeGit, flags, refs, { route: route.key ? route : undefined, run(cwd, args, options = {}) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const fd = fs.openSync(file, 'w');
+        // The C locale keeps the text read below in English.
+        const env = configEnv({ ...process.env, ...options.env, LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' }, options.config);
+        try { return spawnSync('git', args, { cwd, stdio: ['ignore', fd, fd], windowsHide: true, env }); }
+        finally { fs.closeSync(fd); }
+      } });
+    } catch (e) { return { error: e.message }; }
+    text = fs.readFileSync(file, 'utf8');
+    const held = res.status ? heldLock(text) : null;
+    if (!held) break;
+    const wait = NET_RETRY_MS[sent - 1];
+    if (!wait) return { error: heldLockRefusal(held, sent, route), ledgerRace: false };
+    pause(wait);
+  }
   const { proof, flag, out } = pushProofOf(j, candidate, runId, nonce, text);
   if (res.status === 0 && proof) return { proof };
   if (flag === '=') return { ambiguous: out };
@@ -884,6 +905,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
   return withLock(targetLock(project, first.j.integration, route), () => {
     const at = { file: first.file, j: readJson(first.file) };
     const { j } = at;
+    dropBase(project, j, detail.status);
     const fail = (code, text) => refuse(code, text, at);
     if (j.phase === 'refused' && j.refusal.kind === 'final') throw new Refusal(j.refusal.code, j.refusal.message, at.file);
     const from = j.phase === 'refused' ? j.refusal.from : j.phase;
@@ -908,7 +930,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const candidate = acceptCandidate(project, at, record.workingPath);
     const evidence = j.candidate ? j.evidence : writeEvidence(project, at, record, candidate);
     // The phase never moves back, so a re-check keeps the evidence of an intent or a push.
-    const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); save(at.file, j); };
+    const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); writeJsonAtomic(at.file, j); };
     const tipNow = () => targetTip(project, j.integration, route);
     const remote = route.alias;
     progress('prepared', { candidate, evidence });
@@ -1074,6 +1096,7 @@ export function closeIntegrate(project, runId, actor) {
     const from = j.phase === 'refused' ? j.refusal.from : j.phase;
     if (PHASES.indexOf(from) >= PHASES.indexOf('intent')) throw new Refusal('close-refused', `${runId} reached ${from}, so it may have moved ${j.integration}; finish it with hb run --check, or reconcile it, instead of closing it`, at.file);
     if (UNFINISHED_RUN.includes(detail.status)) throw new Refusal('run-active', `run ${runId} is still ${detail.status}; close it once it has ended`, at.file);
+    dropBase(project, j, detail.status);
     mark('closed', `closed by ${actor} at ${from}; ${j.integration} was not changed and no receipt was written`, at);
     return { run: runId, task: j.task, integration: j.integration, closedAt: from, journal: at.file };
   });

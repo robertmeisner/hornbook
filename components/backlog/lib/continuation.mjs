@@ -19,7 +19,8 @@ export function nothingToContinue(rows, run) {
     && missing('implement-diagnostic.json') && missing('implement-stop.json');
 }
 
-export function stoppedContinuation(project, { id, version, claim, decisions = [], inspectProofless } = {}) {
+// skip: runs that never began, left out as if they had not been launched (DH-2646).
+export function stoppedContinuation(project, { id, version, claim, decisions = [], inspectProofless, skip } = {}) {
   const actor = claim?.actor?.id ?? '<claimant>';
   const inspect = `inspect ${stateRel(project, 'runs.jsonl')} and hb ui; hb task status ${id}`;
   const blocked = (reason, run = null, nextAction = inspect) => ({ action: 'blocked', run, reason, nextAction });
@@ -30,7 +31,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   const missingJournal = () => knownStops.length ? blocked(`run journal proof is unavailable for known coordinator stop ${knownStops.join(', ')}; current ledger decisions do not replace its launch proof`, knownStops.length === 1 ? knownStops[0] : null,
     `inspect the original host records and restore ${stateRel(project, 'runs.jsonl')} before continuing; hb task status ${id}`) : null;
   let rows;
-  try { rows = readRunJournal(project, id); }
+  try { rows = readRunJournal(project, id).filter((r) => !skip?.has(r.run)); }
   catch (error) { return blocked(error.message, null, 'ask the coordinator to inspect the original host records privately'); }
   const launches = new Map();
   for (const row of rows) {

@@ -38,7 +38,8 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     const all = argv.includes('--all');
     const rows = all || !home.scope ? home.runs : home.runs.filter((r) => r.codebase_id === home.scope);
     const limit = Number(argv[argv.indexOf('--limit') + 1]);
-    out({ runs: rows.slice(0, limit), total: home.total ?? rows.length, scopeFallback: !all && !home.scope });
+    const listed = home.endless ? Array.from({ length: limit }, (_, i) => ({ id: 'run-' + i })) : rows.slice(0, limit);
+    out({ runs: listed, total: home.noTotal ? undefined : home.total ?? rows.length, scopeFallback: !all && !home.scope });
   }
   process.exit(1);
 }
@@ -162,6 +163,21 @@ test('still refused: the message names the home, the reason and what to do', () 
   }
 });
 
+test('a home that gives no total: a full answer is read again with a larger limit, and refused when it stays full', () => {
+  const limits = (from) => fs.readFileSync(path.join(root, `argv-${OLD}`), 'utf8').trim().split('\n').slice(from).map((line) => JSON.parse(line))
+    .filter((argv) => argv.includes('--all')).map((argv) => Number(argv[argv.indexOf('--limit') + 1]));
+  for (const [others, expected] of [[998, [1000]], [999, [1000, 10000]], [1200, [1000, 10000]]]) {
+    nothingSaved();
+    const from = calls(OLD);
+    oldHome({ noTotal: true, runs: [...Array.from({ length: others }, (_, i) => theirs(`run-theirs-${i}`)), run('run-early', 'cb-before')] });
+    assert.deepEqual(ids(allRunsListing(project).runs), ['run-early', 'run-now'], `${others + 1} runs`);
+    assert.deepEqual(limits(from), expected, `the limits asked for with ${others + 1} runs`);
+  }
+  nothingSaved();
+  oldHome({ noTotal: true, endless: true });
+  assert.match(allRunsListing(project).refused ?? 'no refusal', /listed 100000 of an unknown number of runs; try again/);
+});
+
 test('cost record: it keeps the earlier runs and gains the new one', () => {
   const record = path.join(project, 'docs/costs.md');
   writeFile(record, '# Costs\n\n<!-- hb:costs:begin -->\n<!-- hb:costs:end -->\n');
@@ -197,6 +213,21 @@ test('a run is placed by the folder its project is registered under, never by a 
   }
   assert.deepEqual(ids(place([run('run-listed', undefined)], ['run-listed']).runs), ['run-listed'], 'a run the home lists for this project counts without a registration');
   assert.deepEqual(place(each, null, { own: null }).runs, [], 'without a repository of our own no folder is ours');
+});
+
+test('a long history: the ids a home lists for this project are walked once, not once per run', () => {
+  const listed = Array.from({ length: 20000 }, (_, i) => run(`run-${i}`, undefined));
+  let reads = 0;
+  // Every read of the list counts, and the case stops at the first one past a few walks instead of after millions.
+  const scoped = new Proxy(listed.map((r) => r.id), {
+    get(target, key) {
+      reads += 1;
+      if (reads > 5 * listed.length) assert.fail(`the listed ids were read more than ${5 * listed.length} times for ${listed.length} runs`);
+      return Reflect.get(target, key);
+    },
+  });
+  const placed = ownRuns({ runs: [theirs('run-theirs'), ...listed], projects: [{ id: 'cb-theirs', folder: other }], own: repositoryOf(project), scoped });
+  assert.deepEqual(placed.runs, listed);
 });
 
 test('a listed row keeps what a list reader uses', () => {

@@ -12,7 +12,7 @@ import { unknownWhy } from '../src/identity.mjs';
 import { activate } from '../src/project.mjs';
 import { agentSession, clearSession, markOriented, orientation, readsOnly, releaseGate, workflowStep } from '../src/session.mjs';
 import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
-import { fixtures } from './backlog-helpers.mjs';
+import { fixtures, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { noHbPath } from './path-tools.mjs';
 
@@ -161,8 +161,7 @@ test('a workflow step is exempt only with the value its run sets; the run forms 
 });
 
 // The fixture project with a release record and a ledger of the task script, as hb apply leaves them.
-function releasedProject(builder, activatedBy) {
-  const { project, remote } = fixtures.ready();
+function releasedProject(builder, activatedBy, { project, remote } = fixtures.ready()) {
   fs.mkdirSync(path.join(project, '.harness/releases/fx-1.0.0'), { recursive: true });
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-1.0.0', ...(builder && { builder }), ...(activatedBy && { activatedBy }) }));
   const files = Object.fromEntries(walk(path.join(project, '.harness/bin')).map((f) => [`.harness/bin/${f}`, hashFile(path.join(project, '.harness/bin', f))]));
@@ -718,6 +717,36 @@ test('hb start --json marks the session and keeps stdout JSON; a failed start sa
   const failed = hbIn(project, other)('start', '--as', 'claude:coord', '--no-fetch');
   assert.equal(failed.status, 3);
   assert.match(failed.stderr, /^hb: this session was NOT marked as knowing release fx-1\.0\.0: the start screen failed \(exit 3, above\); run hb start --as claude:coord again$/m);
+});
+
+// The last line of a failed hb start: the session is not marked, and the line names the command that leads on (DH-2703).
+const failedStart = (project) => {
+  const env = withAgent();
+  const res = hbIn(project, env)('start', '--as', 'claude:coord');
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(hbIn(project, env)('task', 'new', 'X', '--as', 'claude:coord').stderr, GATES);
+  const last = res.stderr.trim().split('\n').at(-1);
+  assert.match(last, /^hb: this session was NOT marked as knowing release fx-1\.0\.0: the start screen failed \(exit 1, above\)/);
+  return last;
+};
+
+test('a start without a backlog names hb apply', () => {
+  const last = failedStart(releasedProject(thisHb(), thisHb(), makeProject()).project);
+  assert.match(last, /hb apply --as claude:coord\b/);
+  assert.doesNotMatch(last, /--no-fetch/);
+});
+
+test('a start without the private remote names it', () => {
+  const { project } = releasedProject(thisHb(), thisHb(), makeProject());
+  fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({ name: 'fx', version: '1.0.0', checks: 'none', workflowRemote: 'hb-private' }));
+  const last = failedStart(project);
+  assert.match(last, /git remote add hb-private <URL>.*hb sync.*hb start --as claude:coord/);
+  assert.match(last, /hb guide, hb changes and the project's own files and tests work without it/);
+  assert.doesNotMatch(last, /--no-fetch/);
+  // A missing origin gives the same refusal under its own name: it is not the remote the backlog is kept on.
+  gitIn(project)('remote', 'add', 'hb-private', gitIn(project)('remote', 'get-url', 'origin'));
+  gitIn(project)('remote', 'remove', 'origin');
+  assert.match(hbIn(project, withAgent())('start', '--as', 'claude:coord').stderr, /offline, add --no-fetch; run hb start --as claude:coord again$/m);
 });
 
 test('hb changes reads the install ledger and its history: each surface, the full guide, the rules and the policy text', () => {

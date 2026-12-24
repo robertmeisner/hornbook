@@ -222,6 +222,34 @@ test('the changed block never exceeds the cap: printing stops at the first file 
   assert.equal(screen.some((l) => l.startsWith('--- ')), false);
 });
 
+test('the guide\'s index and topic pages stay out of the list: one line above it says where they are, or which of them changed', () => {
+  // Each page is longer than the printing limit, as the real guide is, in the Claude and the Codex folder.
+  const long = (word) => `${`${word} ${'x'.repeat(90)}\n`.repeat(180)}`;
+  const pages = (runs) => Object.fromEntries(['.claude', '.agents'].flatMap((s) => [[`${s}/skills/hb-guide/guide.md`, long('Index')], [`${s}/skills/hb-guide/guide/runs.md`, long(runs)]]));
+  const split = twoReleases({ ...FIRST, ...pages('Runs') }, { ...SECOND, ...pages('Runs, changed') });
+  const start = (release) => {
+    const env = envOf(agentTree);
+    marked(env, split, release);
+    const res = hbIn(split, env)('start', '--as', 'claude:coord');
+    assert.equal(res.status, 0, res.stderr);
+    return { list: listOf(res.stdout).map((l) => l.replace(/^\d+\. /, '')), above: res.stdout.split(`\n${READ}\n`)[0].split('\n').at(-1) };
+  };
+  const fresh = start(null);
+  assert.deepEqual(fresh.list.filter((p) => /\/hb-guide\/guide/.test(p)), [], 'a new session');
+  assert.match(fresh.above, /^guide pages.*: 1;.* \.claude\/skills\/hb-guide\/guide\.md$/);
+  const updated = start(R1);
+  assert.deepEqual(updated.list.filter((p) => /\/hb-guide\/guide/.test(p)), [], 'after an update');
+  assert.ok(updated.list.includes('.claude/skills/hb-delivery/skills/hb-coordinator/SKILL.md'));
+  assert.match(updated.above, /^guide pages that changed.* \.claude\/skills\/hb-guide\/: guide\/runs\.md$/);
+  // A changed page that was printed is not named again.
+  const printed = startScreen(startChanges(split, { since: R1 }), { required: [], pathOf: () => undefined, cap: 100000 });
+  assert.ok(printed.includes('--- .claude/skills/hb-guide/guide/runs.md'));
+  assert.equal(printed.some((l) => l.startsWith('guide pages')), false);
+  // An older release has the whole guide in one file.
+  const one = { since: null, addedSkills: [], units: [{ kind: 'skill', skill: 'hb-guide', path: '.agents/skills/hb-guide/guide.md', lines: ['Guide.'], isNew: true }] };
+  assert.deepEqual(startScreen(one, { required: [], pathOf: () => undefined, cap: 0 }), ['the guide is one file, not in the list below; open it when you need it: .agents/skills/hb-guide/guide.md', READ]);
+});
+
 test('hb changes and the text after an activation end with the instruction to run hb start and read each listed file', () => {
   const text = changesText(releaseChanges(project));
   assert.equal(text.split('\n').at(-1), 'every agent session runs `hb start --as <host>:<name>` and reads each file it lists in full before its next write');

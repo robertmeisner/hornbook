@@ -547,7 +547,10 @@ export function inspectTaskLaunch(project, task, actor, inventory, { named, sett
   const matched = matching.length === 1 && (run ? target.id === run : ownedByAttempt(saved, target)) &&
     candidates.every(row => row === target || (printed && ended(row) &&
       (row.workflow_name !== saved.workflow || typeof row.user_message === 'string')));
-  const noStart = registration === 'gone' && candidates.length === 0 && !matching.length && !rows.some(row => row.possibleConflict && !staleRun(row));
+  // Archon can end a run before any process claims it (DH-2646). Only a listing with metadata shows that nothing did.
+  const unclaimed = !run && matching.length === 1 && ended(target) && !target.attributionUnknown
+    && target.metadata && !target.metadata.execution_owner;
+  const noStart = registration === 'gone' && candidates.length === 0 && (!matching.length || unclaimed) && !rows.some(row => row.possibleConflict && !staleRun(row));
   if ((matched || noStart) && JSON.stringify(readAttempt(file)) === JSON.stringify(saved)) {
     const row = matching[0] ?? null;
     settle?.(saved, row);

@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask, parseYaml } from './format.mjs';
+import { identityGone, processStart } from './heavy-checks.mjs';
 import { manifestPath } from './names.mjs';
 import { forgetRemoteMemo, originRoute, pushWorkflowRefs, remoteGitEnv } from './remotes.mjs';
-import { connectionLost, fetchFailure, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
+import { connectionLost, fetchFailure, heldLock, heldLockRefusal, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
 import { sweepRunRefs } from './run-refs.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
@@ -640,21 +641,89 @@ export function ledgerMoves(repo, from, to, ids) {
   return { own, last };
 }
 
+// shortcut: HB_TEST_LEDGER_WAIT_MS caps the waits after a race and the limit of a turn for tests.
+const waitCap = (ms) => { const test = callEnv.HB_TEST_LEDGER_WAIT_MS; return /^\d+$/.test(test ?? '') ? Math.min(Number(test), ms) : ms; };
+
 // The wait after the nth race (from 0) lost only to unrelated writes, or before a landing's nth validation round again:
 // 100 ms doubling to 2 s, each spread between half and all of it so racing writers part.
-// shortcut: HB_TEST_LEDGER_WAIT_MS caps it for tests.
 export function raceWait(n) {
-  const test = callEnv.HB_TEST_LEDGER_WAIT_MS;
-  const ms = Math.min(/^\d+$/.test(test ?? '') ? Number(test) : 2000, 100 * 2 ** n);
+  const ms = Math.min(waitCap(2000), 100 * 2 ** n);
   return ms / 2 + Math.random() * (ms / 2);
 }
 export const UNRELATED_ATTEMPTS = 20;
+
+// The writers of one repository and route on this computer take turns, linked worktrees included, so a quick write does
+// not land during a slow one's preparation and make it start again (DH-2800). A turn only saves that work: the push
+// still decides. TURN_MS is both the longest wait and the age at which a turn is put aside.
+const TURN_MS = 120_000;
+const TURN_NOTICE_MS = 5000;
+const TURN_POLL_MS = 100;
+
+// Whether the turn in `text` no longer counts: its process has ended (by number alone where the system gives no start
+// time, as on Windows), it is older than `limit`, or it is damaged, since a turn is always written whole.
+function turnOver(text, limit) {
+  try {
+    const { pid, start, at } = JSON.parse(text);
+    if (!(Math.abs(Date.now() - Date.parse(at)) < limit) || identityGone({ pid, start })) return true;
+    process.kill(pid, 0);
+    return false;
+  } catch (e) { return e.code !== 'EPERM'; }
+}
+
+// Waits for the turn and takes it. Returns { waited, end }, where end() gives the turn back; without a turn, because the
+// wait reached its limit or none can be kept here, the write goes on all the same.
+// Not withSlotGuard: it removes its file whoever holds it, so a writer put aside for its age would free its successor's.
+function takeTurn(repo, route) {
+  const turn = { waited: false, end: () => {} };
+  const common = commonDir(repo);
+  if (!common) return turn;
+  const file = path.join(common, 'hb', ...(route.key ? ['workflow', route.key] : []), 'ledger-turn');
+  const tmp = `${file}.${process.pid}.tmp`;
+  const read = () => { try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+  const limit = waitCap(TURN_MS);
+  const from = performance.now();
+  let said = false;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    for (;;) {
+      const held = read();
+      if (held === null) {
+        const mine = JSON.stringify({ pid: process.pid, start: processStart(process.pid), at: new Date().toISOString() });
+        try {
+          fs.writeFileSync(tmp, mine);
+          fs.linkSync(tmp, file);
+          turn.end = () => { try { if (read() === mine) fs.rmSync(file, { force: true }); } catch {} };
+          return turn;
+        } catch (e) { if (e.code !== 'EEXIST') throw e; } finally { fs.rmSync(tmp, { force: true }); }
+      } else if (turnOver(held, limit)) {
+        // shortcut: two waiters can both put it aside and then both write, which costs one repeated preparation.
+        fs.rmSync(file, { force: true });
+        continue;
+      }
+      const waited = performance.now() - from;
+      if (waited >= limit) return turn;
+      if (!said && waited >= TURN_NOTICE_MS) {
+        said = true;
+        refNotice('note: this write waits for another write to the backlog on this computer; nothing is written yet');
+      }
+      turn.waited = true;
+      starter.sleep(TURN_POLL_MS);
+    }
+  } catch { return turn; }
+}
+
+// One ledger write, in this computer's turn. The tip the caller fetched is old once the write had to wait.
+export function casWrite(repo, prepare, options = {}) {
+  const turn = takeTurn(repo, options.route ?? originRoute);
+  try { return pushWrite(repo, prepare, turn.waited ? { ...options, fetched: null } : options); } finally { turn.end(); }
+}
 
 // Builds a commit on top of the fetched tip without touching any working tree, then pushes it.
 // prepare(tip) returns { changes: Map<path, content|null>, message, extraRefs: [refspec], leases: [lease] } or throws.
 // A race lost to a change of the write's own records (ownRecord) counts against `attempts`; one lost only to unrelated
 // changes counts against `unrelatedAttempts`, with a longer wait. Every attempt prepares the write again on the new tip.
-export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRELATED_ATTEMPTS, trailers = {}, cache, route = originRoute, fetched: first = null } = {}) {
+// So does a push that found a ref locked in the remote, after a wait (DH-2776).
+function pushWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRELATED_ATTEMPTS, trailers = {}, cache, route = originRoute, fetched: first = null } = {}) {
   let lastErr = '';
   // The tip the rejection check fetched, the next attempt's base: a lost race fetches once, not twice (DH-994).
   // `fetched` names a tip the caller has just fetched, the first attempt's base.
@@ -662,6 +731,8 @@ export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRE
   // Pushes sent and server faults answered across the whole write, so a lost race does not reset the retry budget.
   let pushes = 0;
   let faults = 0;
+  // Waits for a lock another process holds in the remote, also across the whole write.
+  let locks = 0;
   let own = 0, unrelated = 0, last = null, i = 0;
   for (; ; i++) {
     const base = fetched ?? fetchLedger(repo, route);
@@ -708,7 +779,15 @@ export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRE
     }
     lastErr = `${res.err}\n${res.out}`;
     if (!Number.isInteger(res.status)) throw new Error(`push failed: ${route.detail(lastErr)}`);
-    const raced = rejectedLedger(lastErr) ? fetchLedger(repo, route) : base;
+    let raced = rejectedLedger(lastErr) ? fetchLedger(repo, route) : base;
+    const held = raced === base && heldLock(lastErr);
+    if (held) {
+      const wait = NET_RETRY_MS[locks++];
+      if (!wait) throw new Error(heldLockRefusal(held, pushes, route));
+      starter.sleep(wait);
+      raced = fetchLedger(repo, route);
+      if (raced === base) { fetched = raced; continue; }
+    }
     const ledgerRace = raced !== base;
     if (ledgerRace) fetched = raced;
     if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan, route)) throw new Error(`push failed: ${route.detail(lastErr)}`);
@@ -752,7 +831,8 @@ export function dirtyFiles(dir) {
   return files;
 }
 
-export const RECOVERY = (file, route = originRoute) => `copy your edit of backlog/${file} aside, run git -C backlog checkout -- ${file} and git -C backlog merge --ff-only ${route.ref(BRANCH)}, then reapply the edit and save`;
+// A task's file name holds spaces; double quotes keep it one argument in Bash and in PowerShell.
+export const RECOVERY = (file, route = originRoute) => `copy your edit of backlog/${file} aside, run git -C backlog checkout -- "${file}" and git -C backlog merge --ff-only ${route.ref(BRANCH)}, then make the same change again in the new file (do not copy the old file over it) and save`;
 
 // Moves backlog/ to the ledger tip past this write's own changes and keeps every other unsaved edit.
 // `saved` maps checkout paths to the content this write committed (null for a deletion). Another unsaved file the

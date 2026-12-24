@@ -87,6 +87,15 @@ export function checksNotApplicable(project, releaseId) {
 // The codex lookup takes over a second on Windows, and the daily spend check makes one Archon call per run of the day,
 // so it is done once per process.
 let codexBin;
+
+// Archon 0.20.2 starts no run without a user name, and lets only that user cancel it: so it is the account's, the same
+// for every agent, never the --as name (DH-2696). A container may run under a number that has no account.
+// shortcut: the compiled hb gets "unknown" here (Bun reads USER), look the account up if it must match hb on Node.
+function accountName() {
+  try { const name = os.userInfo().username.trim(); if (name) return name; } catch { /* a number without an account */ }
+  return `uid-${process.getuid?.() ?? 'unknown'}`;
+}
+
 // The environment an Archon call gets. `engine` is a release or a pinned version: the selected engine's home is set,
 // unless a run's owning route is bound (withArchonHome), which wins. The legacy 0.14.0 keeps the effective base.
 export function archonEnv(engine) {
@@ -100,10 +109,11 @@ export function archonEnv(engine) {
   // With no engine named the environment's own home stands: a supervisor or step started on another engine keeps that
   // engine's store, which deriving the base here would replace with the legacy one (DH-1152).
   const home = boundHome(env) ?? (version ? engineHome(version, env) : env.ARCHON_HOME || archonBase(env));
+  const named = [env.ARCHON_USER_ID, env.USER, env.USERNAME].some((name) => name?.trim());
   // Archon's server binds HOST and defaults to every interface; hb's servers stay local unless HOST says otherwise (DH-1672).
   // Archon gives a Claude step 60 s to print its first output; two groom reviewers starting at once on a busy machine
   // miss it, so hb gives three minutes unless the person set the limit (DH-2203).
-  return { HOST: '127.0.0.1', ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS: '180000', ...env, ARCHON_HOME: home, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
+  return { HOST: '127.0.0.1', ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS: '180000', ...env, ...(named ? {} : { ARCHON_USER_ID: accountName() }), ARCHON_HOME: home, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
 }
 
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
@@ -295,16 +305,34 @@ const usedListings = (project, listed) => listed.filter((e) => e.selected || e.n
 // A run list is bounded: killed at this, which fails it.
 const LIST_MS = 120000;
 
-// DH-1500: an unselected home is answered from the listing saved at its last live read while its run-start marks (the
-// mtimes of each workspace's run, worktree and log folders) are unchanged and every saved run is finished. Reading an
+// DH-1500: an unselected home is answered from the listing saved at its last live read while its marks (the mtimes of each
+// workspace's run, worktree and log folders, and its database's) are unchanged and every saved run is finished. Reading an
 // old engine's home costs seconds and starts its background server, so an idle one is read once, not on every list.
 const FINISHED = new Set(['completed', 'failed', 'cancelled']);
 const SAVED_LISTINGS = 'engine-listings.json';
 // DH-2584: the whole lists of the older homes with the folders their projects are registered under (readWhole). Its name
 // starts like the file above, so the ignore line of that file covers it.
 const SAVED_WHOLE = `${SAVED_LISTINGS}.whole`;
-function runMarks(home) {
-  const marks = [];
+// DH-2794: Archon writes every change of a run, a resume included, into the home's database or first into the log beside
+// it, and a read changes neither: their sizes and times are marks. An empty log is none, since a reader can create one.
+// null: no saved list may answer. Windows shows a file's right time only once its writer has closed it, so there a log
+// that holds something proves nothing.
+const DATABASE = 'archon.db';
+function databaseMarks(home, platform) {
+  try {
+    // SQLite keeps the log beside the file a link leads to.
+    const db = fs.realpathSync(path.join(home, DATABASE));
+    const log = fs.statSync(`${db}-wal`, { throwIfNoEntry: false });
+    const { size, mtimeMs } = fs.statSync(db);
+    if (!log?.size) return [[DATABASE, size, mtimeMs]];
+    return platform === 'win32' ? null : [[DATABASE, size, mtimeMs], [`${DATABASE}-wal`, log.size, log.mtimeMs]];
+  } catch (e) { return e.code === 'ENOENT' ? [] : null; }
+}
+const hasDatabase = (marks) => marks.some(([name]) => name === DATABASE);
+const sameMarks = (saved, marks) => marks !== null && JSON.stringify(saved) === JSON.stringify(marks);
+export function runMarks(home, platform = process.platform) {
+  const marks = databaseMarks(home, platform);
+  if (!marks) return null;
   const names = (dir) => { try { return fs.readdirSync(dir).sort(); } catch { return []; } };
   const workspaces = path.join(home, 'workspaces');
   for (const owner of names(workspaces)) {
@@ -340,7 +368,7 @@ function savedListing(all, entry, limit, marks) {
   // DH-1591: a saved fallback (an earlier release's, or one whose --all proof failed) is read live and proven again. One
   // whose --all answer named runs (provenEmpty) is settled: that home is not empty. engineListings decides whether it may answer.
   if (saved?.listing?.scopeFallback === true && saved.listing.others !== true) return null;
-  if (!Number.isInteger(saved?.limit) || !Array.isArray(runs) || JSON.stringify(saved.marks) !== JSON.stringify(marks)) return null;
+  if (!Number.isInteger(saved?.limit) || !Array.isArray(runs) || !sameMarks(saved.marks, marks)) return null;
   if (saved.limit < limit && !isWhole(saved.listing)) return null;
   return runs.every((r) => FINISHED.has(r?.status)) ? { ...saved.listing, runs: runs.slice(0, limit) } : null;
 }
@@ -348,20 +376,21 @@ function savedListing(all, entry, limit, marks) {
 // a mark past the saved one. A lost race between two writers only costs a later live read. An entry with the same marks
 // read with a larger limit, whose runs are all finished, is kept: it still answers this limit.
 function saveListing(project, entry, limit, marks, listing) {
-  if (entry.selected || !Array.isArray(listing?.runs)) return;
+  if (entry.selected || !marks || !Array.isArray(listing?.runs)) return;
   try {
     const saved = openSaved(project, SAVED_LISTINGS);
     if (!saved) return;
     const kept = Object.fromEntries(Object.entries(saved.all).filter(([, v]) => Number.isInteger(v?.limit)));
     const prior = kept[entry.home];
-    if (prior && prior.limit > limit && JSON.stringify(prior.marks) === JSON.stringify(marks) && savedListing(kept, entry, limit, marks)) return;
+    if (prior && prior.limit > limit && savedListing(kept, entry, limit, marks)) return;
     kept[entry.home] = { marks, limit, listing };
-    writeJsonAtomic(saved.file, kept);
+    // DH-2812: the file holds the rows of every home, tens of megabytes on a long-lived project, so the same answer is not written again.
+    if (JSON.stringify(prior) !== JSON.stringify(kept[entry.home])) writeJsonAtomic(saved.file, kept);
   } catch { /* a state folder that cannot be written only loses the saving */ }
 }
 // DH-1524: drops the saved listing of the selected home, the one a resume works in. A resumed run appends to files that
-// already exist, so the home's marks may not move, and its old saved entry would answer once the home is unselected
-// again. A missing, unreadable or non-object file, or one without the entry, is left as it is.
+// already exist, so the marks of a home without a database file may not move, and its old saved entry would answer once
+// the home is unselected again. A missing, unreadable or non-object file, or one without the entry, is left as it is.
 export function forgetSavedListing(project) {
   for (const name of [SAVED_LISTINGS, SAVED_WHOLE]) {
     try {
@@ -395,9 +424,9 @@ function withSaved(project, entries, limit, fresh, readSaved = readSavedListings
 export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false, selectedListing, readSaved, save = true } = {}) {
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
   return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh, readSaved).map(({ entry, marks, saved }) => {
-    // A saved fallback only spares asking a home this project never used, whose rows are dropped here anyway. One it did use
-    // is read live: a run resumed there from another checkout moves no mark.
-    if (saved && !(saved.others && engineUsed(project, entry.home, entry.version, saved))) return { ...entry, listing: saved };
+    // A saved fallback spares asking a home this project never used, whose rows are dropped here anyway. One it did use is
+    // read live unless its database is among the marks: without it a run resumed there from another checkout moves none.
+    if (saved && !(saved.others && !hasDatabase(marks) && engineUsed(project, entry.home, entry.version, saved))) return { ...entry, listing: saved };
     const listing = provenEmpty(project, entry, (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry)), limit, timeout);
     if (save) saveListing(project, entry, limit, marks, listing);
     return { ...entry, listing };
@@ -469,13 +498,15 @@ export function mergeListings(listings) {
 
 const LIST_CAP = 100000;
 // A list read with a larger limit until it is whole: { listing }, or { problem } for a failed or short read. `listing`
-// is the answer already read with `limit`.
+// is the answer already read with `limit`. Without a total only an answer shorter than its limit is whole: a full one may
+// have been cut off.
 function untilWhole(listing, limit, read) {
   for (;;) {
     if (!Array.isArray(listing?.runs)) return { problem: 'could not list its runs' };
     const count = listing.runs.length;
-    if (!Number.isInteger(listing.total) || listing.total === count) return { listing };
-    if (count < limit || limit >= LIST_CAP) return { problem: `listed ${count} of ${listing.total} runs` };
+    const total = Number.isInteger(listing.total) ? listing.total : null;
+    if (total === null ? count < limit : total === count) return { listing };
+    if (count < limit || limit >= LIST_CAP) return { problem: `listed ${count} of ${total ?? 'an unknown number of'} runs` };
     limit = Math.min(limit * 10, LIST_CAP);
     listing = read(limit);
   }
@@ -503,14 +534,14 @@ function readWhole(project, entry, first, limit, timeout) {
 
 // The homes a merged list reads, each older one with its marks and, by the rules of a saved listing (withSaved), what
 // readWhole last read there. Folders are saved, never where they lead: that is looked up at every read.
-function withSavedWhole(project, named) {
+function withSavedWhole(project, named, release) {
   let all = null;
   try { all = readSavedListings(statePath(project, SAVED_WHOLE)); } catch { /* unreadable: every home reads live */ }
-  return listingEntries(project, undefined, named).map((entry) => {
+  return listingEntries(project, release, named).map((entry) => {
     if (entry.selected) return { entry };
     const marks = runMarks(entry.home);
     const saved = all?.[entry.home];
-    const answers = Array.isArray(saved?.runs) && Array.isArray(saved.projects) && JSON.stringify(saved.marks) === JSON.stringify(marks)
+    const answers = Array.isArray(saved?.runs) && Array.isArray(saved.projects) && sameMarks(saved.marks, marks)
       && saved.runs.every((r) => FINISHED.has(r?.status));
     return { entry, marks, saved: answers ? saved : null };
   });
@@ -534,7 +565,7 @@ function ownEntry(project, entry, whole, limit) {
 function mergedEntry(project, { entry, marks, saved }, answer, limit, timeout, save) {
   if (entry.selected) return { ...entry, listing: answer };
   const whole = saved ?? readWhole(project, entry, answer, limit, timeout);
-  if (save && !saved && !whole.problem) {
+  if (save && marks && !saved && !whole.problem) {
     try {
       const opened = openSaved(project, SAVED_WHOLE);
       if (opened) writeJsonAtomic(opened.file, { ...opened.all, [entry.home]: { marks, ...whole } });
@@ -1460,9 +1491,31 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
 }
 
 const RUNS = (project) => statePath(project, 'runs.jsonl');
-export const appendRunsLine = (project, line) => appendJournal(RUNS(project), line);
+export function appendRunsLine(project, line) {
+  appendJournal(RUNS(project), line);
+  shareSpendLine(project, line);
+}
 // Intent and identity must survive a crash in the order in which they were observed.
-export const writeDeliveryLine = (project, line) => appendJournal(RUNS(project), line, true);
+export function writeDeliveryLine(project, line) {
+  appendJournal(RUNS(project), line, true);
+  shareSpendLine(project, line);
+}
+
+// What a run's spend counts as, in the Git folder every checkout of the project shares, so the others count the run the same
+// way and the lines outlive the checkout that wrote them. Null for a project that is not the top of a checkout.
+function sharedSpendFile(project) {
+  const common = commonDir(project);
+  return common && path.join(common, 'hb/run-spend.jsonl');
+}
+function shareSpendLine(project, { run, billing, deepseek, verdict, usd, tokens }) {
+  if (typeof run !== 'string' || !run || (typeof billing !== 'string' && deepseek !== true)) return;
+  const file = sharedSpendFile(project);
+  if (!file) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    appendJournal(file, { run, billing, deepseek, verdict, usd, tokens });
+  } catch { /* The other checkouts then count the run as charged; the run itself goes on. */ }
+}
 
 // The delivery launch a managed run started with, from the state folder's runs.jsonl: the last line that names it.
 export function deliveryLaunchOf(project, runId, workflow = 'hornbook-task') {
@@ -1551,19 +1604,26 @@ export function settledRunLine(row) {
 }
 
 // Every well-formed journal line, in the order it was written.
-export function journalLines(project) {
-  const file = RUNS(project);
+export const journalLines = (project) => jsonLines(RUNS(project));
+function jsonLines(file) {
   if (!exists(file)) return [];
   return fs.readFileSync(file, 'utf8').split('\n').flatMap((line) => {
     try { const r = JSON.parse(line); return r && typeof r === 'object' && !Array.isArray(r) ? [r] : []; } catch { return []; }
   });
 }
 
-// The charge mode each run's launch recorded, newest line winning. A run with none (started from hb ui or the Archon
-// command line) is absent here and counts as charged, the conservative default.
-export function runBillings(project) {
+// This checkout's journal, then the lines all checkouts share. A shared file that cannot be read adds nothing.
+function spendLines(project) {
+  const own = journalLines(project);
+  const file = sharedSpendFile(project);
+  try { return file ? [...own, ...jsonLines(file)] : own; } catch { return own; }
+}
+
+// The charge mode each run's launch recorded; a line that says charged wins, else the last one. A run with none (started
+// from hb ui or the Archon command line) is absent here and counts as charged, the conservative default.
+export function runBillings(project, lines = spendLines(project)) {
   const billings = new Map();
-  for (const row of journalLines(project)) if (typeof row?.run === 'string' && typeof row.billing === 'string') billings.set(row.run, row.billing);
+  for (const row of lines) if (typeof row?.run === 'string' && typeof row.billing === 'string' && billings.get(row.run) !== 'charged') billings.set(row.run, row.billing);
   return billings;
 }
 export const billingFor = (project, runId) => runBillings(project).get(runId) ?? 'charged';
@@ -1572,7 +1632,7 @@ export const billingFor = (project, runId) => runBillings(project).get(runId) ??
 // A run may name the marker on any of its lines, so a plain later line does not erase it.
 export function runModes(project) {
   const modes = new Map();
-  for (const row of journalLines(project)) {
+  for (const row of spendLines(project)) {
     if (typeof row?.run !== 'string' || !row.run) continue;
     if (row.deepseek === true || !modes.has(row.run)) modes.set(row.run, row.deepseek === true ? 'deepseek' : null);
   }
@@ -1583,7 +1643,7 @@ export function runModes(project) {
 // `paused` line is not final, so a paused DeepSeek run is still running and read from Archon until a final line prices it.
 export function deepseekSpend(project) {
   const spent = new Map();
-  for (const r of journalLines(project)) {
+  for (const r of spendLines(project)) {
     if (typeof r.run === 'string' && r.run && r.deepseek === true && typeof r.verdict === 'string' && r.verdict !== 'paused'
       && Number.isFinite(r.usd) && r.usd >= 0) spent.set(r.run, { usd: r.usd, tokens: Number.isFinite(r.tokens) ? r.tokens : 0 });
   }
@@ -2998,12 +3058,22 @@ const managedBuildBranch = (branch, workflow) => {
 
 export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb/${workflow}-${now}${pid}`;
 
+// A saved whole list as the home's own answer to `workflow runs`, for this project alone or with --all.
+function wholeAnswer({ runs, scoped }, all) {
+  const listed = new Set(scoped);
+  const rows = all ? runs : runs.filter((r) => listed.has(r.id));
+  return { runs: rows, total: rows.length, ...(!all && !scoped && { scopeFallback: true }) };
+}
+
+// DH-2794: the older homes' rows for a start. The list hb brief saved answers for a home whose database is among the
+// unchanged marks; nothing is saved here, so any other home is asked live at every start.
 export function otherEngineTaskRows(project, task, release) {
   const rows = [];
-  for (const entry of listingEntries(project, release)) {
+  for (const { entry, marks, saved } of withSavedWhole(project, [], release)) {
     if (entry.selected) continue;
-    rows.push(...taskLaunchInventory(project, task, (dir, args) =>
-      archonTry(entry.bin, dir, [...args, '--json'], LIST_MS, listEnv(entry))));
+    rows.push(...taskLaunchInventory(project, task, (dir, args) => saved && hasDatabase(marks)
+      ? wholeAnswer(saved, args.includes('--all'))
+      : archonTry(entry.bin, dir, [...args, '--json'], LIST_MS, listEnv(entry))));
   }
   return rows;
 }
@@ -3643,9 +3713,10 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       };
       // The spend of the run's finished steps, read while it goes; the first limit reached cancels it in Archon.
       // The reason goes to runs.jsonl first, so the verdict (and hb run --check) reads it from there.
+      const status = statusAsker();
       const poll = () => {
         if (stop || limited || exited() || !runId) return;
-        const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain);
+        const detail = status(runId, () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain));
         // A quota pause is recorded while Archon's process waits for the reset, once per pause (DH-1172).
         quota.watch(runId, detail, { failed: false });
         // A run that has just ended is left to the final check, so a finished run is never cancelled.
@@ -5097,6 +5168,29 @@ export function logTail(file, bytes = 262144) {
   } finally { fs.closeSync(fd); }
 }
 
+// Every question to Archon starts its whole program, so a watcher keeps the last answer while nothing can have changed
+// (DH-2731): the run was running, its owner still lives, its log has the size it had before each of the last two
+// questions, and the answer is under two minutes old. The second question is there because Archon may write the log line
+// a moment before its own record. `ask` may answer at once or with a promise; the size is taken before it is called.
+const HOLD_MS = 2 * 60000;
+export function statusAsker({ clock = () => performance.now() } = {}) {
+  let last = null;
+  const logSize = (file) => {
+    try { return typeof file === 'string' && path.isAbsolute(file) ? fs.statSync(file).size : null; } catch { return null; }
+  };
+  return (runId, ask) => {
+    if (last?.runId !== runId) last = null;
+    const size = logSize(last?.detail?.transcript_path);
+    const at = clock();
+    if (size !== null && size === last.size && size === last.earlier && last.detail.status === 'running'
+      && at - last.at < HOLD_MS && !ownerGone(last.detail)) return last.detail;
+    const earlier = last?.size ?? null;
+    const keep = (detail) => { last = { runId, detail, at, size, earlier }; return detail; };
+    const answer = ask();
+    return answer instanceof Promise ? answer.then(keep) : keep(answer);
+  };
+}
+
 // The time of the last `<kind> <token> <time>` line in a supervisor's log, or null. Lines of other tokens never match.
 export function lastStamp(text, kind, token) {
   let last = null;
@@ -5219,9 +5313,10 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
       return type === 'workflow_complete' || type === 'workflow_error';
     } catch { return false; } // An unreadable or incomplete log leaves the regular poll in charge.
   }
+  const ask = statusAsker({ clock });
   for (;;) {
     const started = performance.now();
-    const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain);
+    const detail = ask(runId, () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain));
     const took = performance.now() - started;
     const status = detail?.status ?? null;
     if (stop) return interrupted(status);
@@ -6132,7 +6227,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       return { id, batch: null, refusal: `round ${last}'s question evidence is missing, invalid or does not match its saved synthesis` };
     }
     questions = expected;
-    batch.proposal = { task: id, expectVersion: task.version, content: withQuestions(content, questions), run: record.run };
+    batch.proposal = { task: id, expectVersion: task.version, content: withQuestions(content, questions), loaded: task.raw, run: record.run };
     if (exhausted) {
       // The final synthesis's findings join the receipts so every material one, SIZE included, is adjudicated at READY;
       // the earlier findings it repeats with their `ref` stay open on their own receipts, so they are not copied;

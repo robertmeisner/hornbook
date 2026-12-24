@@ -15,6 +15,7 @@ import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
 import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
 import { laneWaiting } from './lane.mjs';
 import { isProfileSource } from './provider-profiles.mjs';
+import { runRecordReader } from './runs.mjs';
 
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
 // its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
@@ -118,12 +119,16 @@ const tokenCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1000 ? `
 const whole = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
 const time = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infinity);
 
-// The provider group a release ran on, from release.json's archon.models. Anything mixed or unreadable is Unknown.
-function providerOf(project, release) {
-  if (!/^[\w.+-]+$/.test(String(release ?? ''))) return 'Unknown';
+// The default model of each step of a release, from release.json's archon.models; none when it cannot be read.
+function releasePicks(project, release) {
+  if (!/^[\w.+-]+$/.test(String(release ?? ''))) return [];
   let models;
-  try { models = JSON.parse(fs.readFileSync(statePath(project, 'releases', String(release), 'release.json'), 'utf8'))?.archon?.models; } catch { return 'Unknown'; }
-  const picks = Object.values(models ?? {}).flatMap((w) => Object.values(w ?? {}));
+  try { models = JSON.parse(fs.readFileSync(statePath(project, 'releases', String(release), 'release.json'), 'utf8'))?.archon?.models; } catch { return []; }
+  return Object.values(models ?? {}).flatMap((w) => Object.values(w ?? {}));
+}
+
+// The provider group of these steps. Anything mixed or unreadable is Unknown.
+function providerOf(picks) {
   if (!picks.length || picks.some((p) => !p || typeof p.provider !== 'string' || typeof p.model !== 'string' || !p.model.trim())) return 'Unknown';
   if (picks.every((p) => p && onDeepseek(p))) return 'DeepSeek';
   if (picks.every((p) => p?.provider === 'codex')) return 'Codex';
@@ -230,14 +235,20 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
 
   // Numbers: the windowed run log, then provider spend, the newest test count and the release activations.
   const numbers = [];
-  const windowRuns = lines.filter((l) => Date.parse(l.at) >= sinceMs);
+  const windowLines = lines.filter((l) => Date.parse(l.at) >= sinceMs);
+  // One line per finished run, its newest with a verdict: a run also writes start lines, and a result each time it is checked.
+  const windowRuns = [...new Map(windowLines.filter((l) => l.run && l.verdict).sort((a, b) => time(a.at) - time(b.at)).map((l) => [l.run, l])).values()];
   const verdict = (v) => windowRuns.filter((l) => l.verdict === v).length;
   numbers.push(logError ? unavailable('Runs', logError)
     : { id: 'Runs', outcome: String(windowRuns.length), result: `${verdict('passed')} passed, ${verdict('blocked')} blocked, ${verdict('paused')} paused, ${verdict('interrupted')} interrupted` });
 
   const list = listed?.error ? [] : (listed?.runs ?? []);
   const byId = new Map(list.map((x) => [x.id, x]));
-  const groups = windowRuns.map((l) => providerOf(project, l.release));
+  // The models a run really used are in its own record; one that names none (scripts only) has no provider.
+  const readRecord = runRecordReader(project);
+  const records = windowRuns.map((l) => readRecord(l.artifacts).record);
+  const picks = records.map((r, i) => (r ? Object.values(r.steps ?? {}).filter((s) => s?.model) : releasePicks(project, windowRuns[i].release)));
+  const groups = picks.map((p, i) => (records[i] && !p.length ? null : providerOf(p)));
   const ofGroup = (g) => groups.filter((x) => x === g).length;
   // The list may be short when its oldest run is still inside the window; then the joined totals may miss runs.
   const oldest = list.reduce((min, x) => Math.min(min, time(x.started_at)), Infinity);
@@ -249,7 +260,12 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const balanceFile = common ? path.join(common, 'hb/report-balance.json') : null;
   const deepseekRuns = ofGroup('DeepSeek');
   const spend = [];
-  if (key) {
+  let active = null, releasesError = null;
+  try { active = JSON.parse(fs.readFileSync(statePath(project, 'active.json'), 'utf8')); } catch (e) { releasesError = e.code === 'ENOENT' ? 'no active release record' : e.message; }
+  // The balance is asked only where DeepSeek is used; a start line says so for a run that has no record yet.
+  const usesDeepseek = windowLines.some((l) => l.deepseek)
+    || [...releasePicks(project, active?.release), ...picks.flat()].some((p) => typeof p?.model === 'string' && onDeepseek(p));
+  if (key && usesDeepseek) {
     const read = await balance(env);
     if (read?.error) spend.push(unavailable('DeepSeek', read.error));
     else {
@@ -297,8 +313,6 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const testsOutcome = (t) => (t.pass === null ? `count not recorded (${(t.checks ?? []).map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
   if (!ledgerError && data?.tests) numbers.push({ id: 'Tests', outcome: testsOutcome(data.tests), result: `${data.tests.task}, ${data.tests.release || 'release not recorded'}` });
 
-  let active = null, releasesError = null;
-  try { active = JSON.parse(fs.readFileSync(statePath(project, 'active.json'), 'utf8')); } catch (e) { releasesError = e.code === 'ENOENT' ? 'no active release record' : e.message; }
   if (!releasesError && !active?.release) releasesError = 'no active release record';
   if (!releasesError && active.history != null && (!Array.isArray(active.history) || active.history.some((h) => !h || typeof h !== 'object' || Array.isArray(h)))) releasesError = 'active release history is unreadable';
   if (releasesError) numbers.push(unavailable('Releases', releasesError));

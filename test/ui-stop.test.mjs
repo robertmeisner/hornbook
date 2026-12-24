@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, projectArg, spacedProject, install, openConsole, optionsFor, output, pageUrl, until } from './ui-workflow-helpers.mjs';
-import { openUi } from '../src/ui.mjs';
 import { pageRecordPath } from '../src/ui-state.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -46,9 +46,7 @@ async function start(t, dir, extra = {}) {
   const signals = new EventEmitter();
   const ended = [];
   const endImpl = (child) => { ended.push(child); child.emit('exit', null); child.emit('close', 0); return Promise.resolve(); };
-  const run = openUi([dir], optionsFor(box('stop'), out, { signals, port: CONSOLE_PORT, extra: { endImpl, ...extra } }));
-  run.catch(() => {});
-  t.after(() => { signals.emit('SIGTERM'); return run.catch(() => {}); });
+  const run = startUi(t, [dir], optionsFor(box('stop'), out, { signals, port: CONSOLE_PORT, extra: { endImpl, ...extra } }));
   return { url: await pageUrl(out), run, out, ended };
 }
 

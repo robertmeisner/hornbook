@@ -8,7 +8,7 @@ import test, { describe, mock } from 'node:test';
 import { fixtureEnv } from './fixture-program.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { brief, briefText } from '../src/brief.mjs';
-import { doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
+import { claudeTrustStep, doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
 import { profileStatus } from '../src/profile-status.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
 import { statePath } from '../src/names.mjs';
@@ -24,7 +24,8 @@ fs.mkdirSync(HOME, { recursive: true });
 fs.mkdirSync(BIN, { recursive: true });
 
 // The stand-ins log their arguments, whether an Anthropic key reached them, then answer from a marker file in their folder:
-// `login` signs it in, `hang` never answers, `garbage` prints nothing readable.
+// `login` signs it in, `hang` never answers, `garbage` prints nothing readable. For `claude plugin list`, `trusted` lists
+// hb-core, `hang-list` never answers, `garbage-list` is not JSON, `failed-list` exits 1; any other folder shows it suppressed.
 const programs = {};
 const stand = (name, dirVar, body) => {
   const script = path.join(BIN, `${name}.mjs`);
@@ -38,7 +39,12 @@ if ('${name}' === 'claude') call.push('ANTHROPIC_API_KEY' in process.env);
 fs.appendFileSync(${JSON.stringify(LOG)}, JSON.stringify(call) + '\\n');
 ${body}`);
 };
-stand('claude', 'CLAUDE_CONFIG_DIR', `if (mark('hang')) setTimeout(() => {}, 20000);
+stand('claude', 'CLAUDE_CONFIG_DIR', `if (process.argv[2] === 'plugin') {
+  if (mark('hang-list')) setTimeout(() => {}, 20000);
+  else if (mark('garbage-list')) console.log('oops');
+  else console.log(JSON.stringify([{ id: mark('trusted') ? 'hb-core@skills-dir' : '(suppressed)@skills-dir', enabled: mark('trusted') }]));
+  if (mark('failed-list')) process.exitCode = 1;
+} else if (mark('hang')) setTimeout(() => {}, 20000);
 else if (mark('garbage')) console.log('oops');
 else console.log(JSON.stringify({ loggedIn: mark('login') }));
 `);
@@ -88,14 +94,14 @@ const FAST_LIST = FAST_IDS.map((id, i) => (i === 0 ? `${id} (default)` : id)).jo
 let count = 0;
 // A project with one active release: the roster, its rendered variants, and a content hash that covers them.
 // `profiled: false` builds the same release without a roster.
-function project({ profiled = true, skip = [] } = {}) {
+function project({ profiled = true, skip = [], profiles = PROFILES, plugins = [] } = {}) {
   const dir = path.join(ROOT, `p${++count}`);
   const rel = statePath(dir, 'releases/r1');
-  const base = { id: 'r1', gates: { demo: ['final-gate'] }, jev: false, improvement: null, components: {}, plugins: [], skills: {}, tools: {}, agents: ['claude'],
+  const base = { id: 'r1', gates: { demo: ['final-gate'] }, jev: false, improvement: null, components: {}, plugins, skills: {}, tools: {}, agents: ['claude'],
     archon: { provider: 'claude', providers: ['claude'], models: { demo: { plan: CLAUDE } } } };
   let roster;
   if (profiled) {
-    roster = { runtime: 'profile-selection', failover: false, profiles: PROFILES.filter(([id]) => !skip.includes(id)).map(([id, model, accounts]) => {
+    roster = { runtime: 'profile-selection', failover: false, profiles: profiles.filter(([id]) => !skip.includes(id)).map(([id, model, accounts]) => {
       writeFile(variantFile(rel, id, 'demo'), variant(model));
       return { id, modelClass: id, accounts, providers: [model.provider], efforts: { demo: { plan: 'high' } }, models: { demo: { plan: model } },
         gates: { demo: ['final-gate'] }, sessions: { demo: {} }, stepCaps: {}, variants: { demo: hashFile(variantFile(rel, id, 'demo')) } };
@@ -118,7 +124,7 @@ const env = (extra = {}, tools = programs) => fixtureEnv(BIN, tools, {
 const FAST_STATUS = (dir, extra) => profileStatus(dir, { env: env(extra), timeoutMs: 10000 });
 const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
 const briefOf = (dir, extra) => brief(dir, { fetch: false, now: NOW, archon, env: env(extra) });
-const probeFor = (dir, e) => ({ ...doctorProbe(dir, e, { home: HOME, versionOf: () => '1.1.0' }), toolInstalled: () => true, jevLauncher: () => '/j', codexTrusted: () => true, cli: () => ({ state: 'same' }), auth: () => ({ claude: true, codex: true }), plugins: () => [] });
+const probeFor = (dir, e, options) => ({ ...doctorProbe(dir, e, { home: HOME, versionOf: () => '1.1.0', ...options }), toolInstalled: () => true, jevLauncher: () => '/j', codexTrusted: () => true, cli: () => ({ state: 'same' }), auth: () => ({ claude: true, codex: true }), plugins: () => [] });
 const doctorOf = (dir, extra) => doctor(dir, { probe: probeFor(dir, env(extra)), env: env(extra), home: HOME, external: { spend: () => { throw new Error('no spend in this fixture'); }, projects: () => [] } });
 const printed = (report) => {
   const lines = [];
@@ -288,5 +294,71 @@ describe('profile probe boundary', () => {
     assert.equal(routeOf(status, 'slow')[0].state, 'unknown');
     assert.match(routeOf(status, 'slow')[0].detail, /did not answer/);
     assert.ok(Date.now() - started < 15000, 'the 20 second stand-in was not waited for');
+  });
+});
+
+// DH-2652: Claude Code asks its trust question once per account folder, so doctor lists the plugins under each profile's.
+describe('project trust per profile folder', () => {
+  const TRUSTED = folder('trust-yes', 'login', 'trusted');
+  const OPEN = folder('trust-no', 'login');
+  const on = (id, dir, model = CLAUDE) => [id, model, { claude: { claudeConfigDir: dir } }];
+  const trustOf = (profiles, caller, options) => {
+    const dir = project({ profiles, plugins: [{ id: 'hb-core', name: 'hb-core', dir: 'hb-core' }] });
+    const e = env({ CLAUDE_CONFIG_DIR: caller });
+    reset();
+    const probe = { ...probeFor(dir, e, options), plugins: doctorProbe(dir, e).plugins };
+    const report = doctor(dir, { probe, env: e, home: HOME, external: { spend: () => { throw new Error('no spend in this fixture'); }, projects: () => [] } });
+    return { report, lines: printed(report), steps: report.nextSteps.filter((s) => s.id.startsWith('claude-trust')),
+      lists: calls().filter(([name, args]) => name === 'claude' && args[0] === 'plugin').map(([, , at]) => at) };
+  };
+
+  test('a second account that has not trusted the project gets one step with its profile, folder and command', () => {
+    const { lines, steps, lists } = trustOf([on('first', TRUSTED), on('second', OPEN)], TRUSTED);
+    assert.equal(steps.length, 1, JSON.stringify(steps));
+    assert.ok(steps[0].what.includes(OPEN) && steps[0].what.includes('second'), steps[0].what);
+    assert.equal(steps[0].step, claudeTrustStep(OPEN));
+    assert.equal(steps[0].actor, 'person');
+    assert.ok(lines.includes(`  second: claude config-dir ${OPEN}: ready (signed in); reset unknown; project not trusted here`), lines.join('\n'));
+    assert.ok(lines.includes(`  first: claude config-dir ${TRUSTED}: ready (signed in); reset unknown`), lines.join('\n'));
+    assert.ok(lines.includes(`you: ${claudeTrustStep(OPEN)}`), lines.join('\n'));
+    assert.deepEqual(lists, [TRUSTED, OPEN]);
+  });
+
+  test('profiles on one folder share one reading and one step, and the folder in force is not read again', () => {
+    const shared = trustOf([on('first', TRUSTED), on('second', OPEN), on('third', OPEN)], TRUSTED);
+    assert.deepEqual(shared.lists, [TRUSTED, OPEN]);
+    assert.equal(shared.steps.length, 1);
+    assert.match(shared.steps[0].what, /second, third/);
+    const own = trustOf([on('first', OPEN)], OPEN);
+    assert.deepEqual(own.lists, [OPEN]);
+    assert.deepEqual(own.steps.map((s) => s.id), ['claude-trust']);
+  });
+
+  test('a trusted folder and a profile without Claude steps cause no step', () => {
+    const also = folder('trust-also', 'login', 'trusted');
+    const { steps, lists } = trustOf([on('first', TRUSTED), on('second', also), ['cx', pick('codex', 'gpt-test'), { codex: { codexHome: CODEX } }]], TRUSTED);
+    assert.deepEqual(steps, []);
+    assert.deepEqual(lists, [TRUSTED, also]);
+  });
+
+  test('a list that is unreadable, failed or too slow, or a missing folder, is unknown and causes no step', () => {
+    const dirs = ['garbage-list', 'failed-list', 'hang-list'].map((mark) => folder(`trust-${mark}`, 'login', mark));
+    const { steps, lines, lists } = trustOf([on('first', TRUSTED), ...dirs.map((dir, i) => on(`p${i}`, dir)), on('gone', MISSING)], TRUSTED, { pluginTimeout: 3000 });
+    assert.deepEqual(steps, []);
+    assert.deepEqual(lists, [TRUSTED, ...dirs], 'Claude is never started on a missing folder, which it would create');
+    assert.equal(lines.filter((l) => l.endsWith('; project trust unknown')).length, 4, lines.join('\n'));
+  });
+
+  test('the default folder is read and trusted without CLAUDE_CONFIG_DIR, as a run on it is', (t) => {
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    t.after(() => { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+    Object.assign(process.env, { HOME, USERPROFILE: HOME });
+    const dir = folder('.claude', 'login');
+    const { steps, lists } = trustOf([on('main', '~/.claude'), on('work', TRUSTED)], TRUSTED);
+    assert.deepEqual(lists, [TRUSTED, '']);
+    assert.equal(steps.length, 1);
+    assert.ok(steps[0].what.includes(dir), steps[0].what);
+    assert.match(steps[0].step, /^with CLAUDE_CONFIG_DIR unset/);
+    assert.ok(steps[0].step.endsWith(claudeTrustStep(null)), steps[0].step);
   });
 });

@@ -26,6 +26,11 @@ const TYPE_STAGE = {
 const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', SUMMARY_HANDOVER, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'evidence', 'redaction']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
+// The severities a reviewer may record. An old receipt can hold another word: no gate counts it, so it is listed as
+// advice with that word named (DH-2701).
+export const SEVERITIES = ['blocker', 'should', 'nit'];
+export const unknownSeverity = (f) => !SEVERITIES.includes(f.severity);
+export const adviceText = (f) => (unknownSeverity(f) ? `${f.text ?? ''} (severity ${JSON.stringify(f.severity)}, which no gate counts)`.trimStart() : f.text);
 // The four role fields: a save that changes only these keeps the task's version evidence through a role-change receipt.
 export const ROLE_FIELDS = ['po', 'owner', 'coordinator', 'implementer'];
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
@@ -1131,9 +1136,11 @@ export function directGaps(task, valid, implementers = new Set(), range, settled
   return gaps;
 }
 
-// An approving review: a review or code recheck with no blocker finding and only approve (case-insensitive) or no verdict.
+// A verdict that asks for nothing: approve (case-insensitive) or none.
+export const approvingVerdict = (v) => v == null || (typeof v === 'string' && v.toLowerCase() === 'approve');
+// An approving review: a review or code recheck with no blocker finding and an approving verdict.
 export const approves = (r) => (r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
-  && (r.verdict == null || typeof r.verdict === 'string' && r.verdict.toLowerCase() === 'approve')
+  && approvingVerdict(r.verdict)
   && !(r.findings ?? []).some((f) => f.severity === 'blocker');
 
 function gitSha(model, ref) {
@@ -1451,7 +1458,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     && (reaches(c.taskVersion) || (f.section !== undefined && c.sections?.[f.section] === sectionNow[f.section])));
   const settled = settledBy(namers);
   const handSettled = settledBy(findingSources.filter((c) => Array.isArray(c.rechecked)));
-  const adviceSettled = (r, f) => settled(r, f) || (f.severity === 'should' && handSettled(r, f));
+  const isAdvice = (f) => f.severity === 'should' || unknownSeverity(f);
+  const adviceSettled = (r, f) => settled(r, f) || (isAdvice(f) && handSettled(r, f));
   // An approval of the current version was given with nothing listed, so what was recorded before it is not listed again
   // while it stands; this keeps the approvals given under the earlier rule. hb task ready needs an empty list first. It
   // stands only when the PO or a delegate gave it and no adjudication came after it.
@@ -1462,10 +1470,11 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
   // A counted PO answer settles a should finding for advice too: it leaves the list and shows as answered (DH-2310).
   const answeredBy = (f) => valid.some((a) => a.type === 'answer' && a.receipt === f.receipt && a.finding === f.id);
-  // Should findings of those sources, still unsettled and undecided, are advice: shown, never a stop (DH-726).
-  const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should' && !adviceSettled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: 'should', text: f.text ?? '' })))
+  // Should findings of those sources, and old ones with an unknown severity, still unsettled and undecided, are advice:
+  // shown, never a stop (DH-726).
+  const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => isAdvice(f) && !adviceSettled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: f.severity, text: adviceText(f) ?? '' })))
     .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)) && !answeredBy(f));
-  const taskAnswered = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should').map((f) => ({ receipt: r.file, id: f.id, text: f.text ?? '' }))).filter(answeredBy);
+  const taskAnswered = findingSources.flatMap((r) => (r.findings ?? []).filter(isAdvice).map((f) => ({ receipt: r.file, id: f.id, text: adviceText(f) ?? '' }))).filter(answeredBy);
   // What a groom's reviewers recheck: every blocker finding no adjudication decided, settled or not, as a new draft is a
   // new version; and every should finding still unsettled and undecided and not a question, carried for recheck only, so
   // a reviewer who finds it repaired can name it and it leaves the advice list (DH-1719). It never blocks.
@@ -1505,7 +1514,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const grill = last(counted);
       open.task = taskOpen;
       if (!grills.length) reasons.push('no grill receipt');
-      else if (!grill) reasons.push(draftActors(last(grills).taskVersion).length ? 'no independent grill: grill by the drafter' : 'no draft receipt for the grilled version');
+      else if (!grill) reasons.push(draftActors(last(grills).taskVersion).length ? 'no independent grill: grill by the drafter'
+        : `no draft receipt for the grilled version${reaches(last(grills).taskVersion) ? `: whoever wrote the card records it with hb task record ${id} draft --file <a file that holds {}> --as <the writer>` : ''}`);
       else {
         if (!reaches(grill.taskVersion)) {
           if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
@@ -1817,8 +1827,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
-  // Changing role holders, or holding the groom, is administrative and does not start refinement of an idea.
-  const worked = list.some((r) => !['migrated', 'handover', 'role-change', 'groom-hold'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
+  // Changing role holders, or holding the groom, is administrative and does not start refinement of an idea; nor does
+  // the draft receipt that filing a complete card writes (`filed`), or hb pump would groom it before its goal fit.
+  const worked = list.some((r) => !['migrated', 'handover', 'role-change', 'groom-hold'].includes(r.type) && !(r.type === 'draft' && r.filed === true)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
   const laneSettings = fastLaneSettings(model.hb);

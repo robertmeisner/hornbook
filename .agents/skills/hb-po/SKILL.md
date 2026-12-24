@@ -31,7 +31,7 @@ Decline and close are different: decline refuses this version; close ends the ta
 
 - Decide for someone else or invent decision words.
 - Accept or reject a result as product owner: that is the owner's decision, a person's or that of a delegate the owner recorded. Whoever built a change never reviews it, and a task text is grilled by someone other than its drafter, whatever roles you hold.
-- Edit a task's Description, Scope or criteria after READY to fit new text yourself: use `scope-change`, which sends it back for grooming.
+- Edit a task's Description, Scope or criteria after READY to fit new text yourself: use `scope-change`, which takes the approval back; only `--regrill` also sends the task back for grooming. Then approve the changed text again.
 
 ## Central files
 

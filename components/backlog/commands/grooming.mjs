@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { maskValue } from '../lib/private-email.mjs';
-import { CHECKLIST, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, openQuestions, parseTask, runBudget, taskCheckFinding, taskVersion } from '../lib/format.mjs';
+import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, openQuestions, parseTask, runBudget, taskCheckFinding, taskVersion } from '../lib/format.mjs';
 import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
+import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { CLOSED, STAGE, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, continuingVersions, versionContinues } from '../lib/state.mjs';
+import { CLOSED, SEVERITIES, STAGE, adviceText, approvingVerdict, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
@@ -138,37 +139,6 @@ function recheckCoverage(model, id, findings, selected, head) {
 
 // --- applying a groomed proposal ---
 
-// The text between one section's marker lines, exactly as the file holds it; null when the file has no such section.
-function sectionInner(text, key) {
-  const s = SECTIONS[key];
-  const begin = `<!-- ${s.marker}:BEGIN -->`;
-  const end = `<!-- ${s.marker}:END -->`;
-  const a = text.indexOf(begin);
-  const b = a < 0 ? -1 : text.indexOf(end, a);
-  return a >= 0 && b > a ? text.slice(a + begin.length, b) : null;
-}
-
-const sectionBlock = (key, inner) => {
-  const s = SECTIONS[key];
-  return `## ${s.title}\n\n<!-- ${s.marker}:BEGIN -->${inner ?? '\n'}<!-- ${s.marker}:END -->`;
-};
-
-// A section the task file lacks is appended; its markers are what the parser reads, so its place does not matter.
-function addSection(raw, key, inner) {
-  return `${raw.replace(/\s*$/, '')}\n\n${sectionBlock(key, inner)}\n`;
-}
-
-// Replaces one section's content, or adds the section when the file has no complete markers for it.
-function setSection(raw, key, inner) {
-  const s = SECTIONS[key];
-  const begin = `<!-- ${s.marker}:BEGIN -->`;
-  const end = `<!-- ${s.marker}:END -->`;
-  const a = raw.indexOf(begin);
-  const b = a < 0 ? -1 : raw.indexOf(end, a);
-  if (a < 0 || b <= a) return addSection(raw, key, inner);
-  return raw.slice(0, a + begin.length) + inner + raw.slice(b);
-}
-
 // Appends checklist lines to a section, keeping the lines already there.
 function appendSection(raw, key, content) {
   const inner = sectionInner(raw, key);
@@ -186,14 +156,11 @@ function applyProposal(raw, proposalText) {
   return text;
 }
 
-// The proposal's open questions the task does not have yet.
-function applyQuestions(raw, proposalText) {
-  const have = new Set();
-  for (const line of parseTask(raw).sections.questions.split('\n')) {
-    const m = line.match(CHECKLIST);
-    if (m) have.add(m[2].trim());
-  }
-  const add = openQuestions(parseTask(proposalText)).map((q) => q.text.trim()).filter((text) => !have.has(text));
+// The proposal's open questions the task does not have yet, answered ones included. A question the run loaded is not the
+// drafter's: when its line reads differently now, a person wrote on it or took it off.
+function applyQuestions(raw, proposalText, loaded) {
+  const have = [raw, loaded].filter(Boolean).flatMap((text) => parseTask(text).sections.questions.split('\n'));
+  const add = openQuestions(parseTask(proposalText)).map((q) => q.text.trim()).filter((text) => !isAsked(have, text));
   return add.length ? appendSection(raw, 'questions', add.map((text) => `- [ ] ${text}`).join('\n')) : raw;
 }
 
@@ -277,6 +244,17 @@ const RECORD_EXAMPLES = {
 
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 
+// Why a hand-recorded grill, recheck or review would be lost on every gate, or null (DH-2701). It is checked here and not in
+// validateReceipt, which also decides whether an old receipt counts. A missing or malformed field is left to that check.
+function lostReview({ findings, verdict, coverage }) {
+  const list = Array.isArray(findings) ? findings.filter(Boolean) : [];
+  const unknown = list.filter((f) => f.severity && unknownSeverity(f));
+  const words = `${SEVERITIES.slice(0, -1).join(', ')} or ${SEVERITIES.at(-1)}`;
+  if (unknown.length) return `${unknown.map((f) => `finding ${f.id} has severity ${JSON.stringify(f.severity)}`).join('; ')}; no gate counts any word but ${words}: write one of these`;
+  if (approvingVerdict(verdict) || list.some((f) => f.severity === 'blocker') || (Array.isArray(coverage) && coverage.some((c) => c?.result === 'unresolved'))) return null;
+  return `the verdict ${JSON.stringify(verdict)} would hold nothing back, because no finding is a blocker; mark what must change as a blocker, or write the verdict approve`;
+}
+
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
 const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', 'handover', 'handover-summary', 'landing', 'groom-hold', 'start-hold', 'evidence'];
 
@@ -293,6 +271,8 @@ export default {
     if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>', evidence: `: hb task evidence ${id} --file <path> --as <the coordinator, PO, owner or a delegate they recorded>`, 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
+    const lost = ['grill', 'recheck', 'review'].includes(type) ? lostReview(fields) : null;
+    if (lost) throw refuse(`${id} ${type}: ${lost}; nothing recorded`);
     let note = '';
     let filled = false;
     const res = write(opts, actor, (model) => {
@@ -402,11 +382,15 @@ export default {
         const t = task(model, batch.proposal.task);
         const content = batch.proposal.content.replace(/\r\n/g, '\n');
         const final = taskVersion(parseTask(content));
+        // The card as the run loaded it; a proposal of an older hb has none and is recorded without the join.
+        const { loaded } = batch.proposal;
         if (t.version === final) {
-          if (batch.note) {
-            const text = applyNote(applyQuestions(t.raw, content), batch.note);
-            if (text !== t.raw) changes.push([t.file, text]);
-          }
+          // A first recording can find the final version when the refinement changed only questions, notes or other fields.
+          const first = loaded && !(batch.receipts ?? []).some(exists);
+          let text = t.raw;
+          if (batch.note) text = applyNote(applyQuestions(t.raw, content, loaded), batch.note);
+          else if (first) text = mergeCard(loaded, t.raw, content);
+          if (text !== t.raw) changes.push([t.file, text]);
         } else if (t.version === batch.proposal.expectVersion) {
           // A groomed proposal changes the version of a task someone holds a claim on only when hb admitted the run with
           // --claimed from the task's coordinator or PO (the run message names who); otherwise the whole batch is refused.
@@ -422,10 +406,10 @@ export default {
           if (batch.note) {
             const applied = applyProposal(t.raw, content);
             if (taskVersion(parseTask(applied)) !== final) throw new Error(`${t.id}: applying the proposal would not reproduce version ${final}; proposal refused`);
-            const text = noted(applyNote(applyQuestions(applied, content), batch.note));
+            const text = noted(applyNote(applyQuestions(applied, content, loaded), batch.note));
             if (text !== t.raw) changes.push([t.file, text]);
           } else {
-            changes.push([t.file, noted(content)]);
+            changes.push([t.file, noted(loaded ? mergeCard(loaded, t.raw, content) : content)]);
           }
         } else {
           throw new Error(`${t.id} changed since the run loaded it; proposal refused`);
@@ -464,12 +448,12 @@ export default {
     const d = model.derived(t.id);
     const subject = selectSubject(d.stage, opts.subject);
     const findings = selectionOf(d, subject).map(({ deferred, ...f }) => f);
-    // Code advice: a counted code receipt's advice and its should and nit findings, which never block (DH-1282); a
+    // Code advice: a counted code receipt's advice and every finding but its blockers, which never block (DH-1282); a
     // finding already listed (an accepted one owed repair) is not repeated.
     const listed = new Set(findings.map((f) => `${f.receipt}#${f.finding}`));
     const advice = subject === 'code'
       ? countedReceipts(model, t.id).valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
-        .flatMap((r) => [...(r.advice ?? []), ...(r.findings ?? []).filter((f) => f.severity === 'should' || f.severity === 'nit')].map((f) => ({ receipt: r.file, id: f.id, text: f.text })))
+        .flatMap((r) => [...(r.advice ?? []), ...(r.findings ?? []).filter((f) => f.severity !== 'blocker').map((f) => ({ ...f, text: adviceText(f) }))].map((f) => ({ receipt: r.file, id: f.id, text: f.text })))
         .filter((f) => !listed.has(`${f.receipt}#${f.id}`))
       : (d.advice ?? []).map(({ severity, ...f }) => f);
     // Observations are listed with the task findings as information: they are not findings and need no disposition.

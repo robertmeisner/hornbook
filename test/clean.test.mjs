@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { git, importCommits, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { cleanPlan, cleanRemove, formatClean, worktrees } from '../src/clean.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 
@@ -44,8 +45,6 @@ const RUNS = [
   ['W6', 6, 'completed', 'passed'], ['W7', 7, 'completed', 'passed'], ['W8', 8, 'completed', 'passed'], ['W8', 18, 'failed', 'blocked'],
   ['W9', 9, 'completed', 'passed'],
 ];
-// A pid a released child no longer holds: proof that an owner process is gone.
-const deadPid = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).pid;
 function worktreesFixture() {
   const f = project();
   const p = f.project;
@@ -388,10 +387,10 @@ describe('hb clean retires failed runs and finished integrations', () => {
     owner({ host: 'elsewhere', pid: process.pid });
     assert.match(w8().reason, new RegExp(`^run ${runId(18)} is owned on elsewhere, not this host$`));
     if (process.getuid) {
-      owner({ host: os.hostname(), pid: deadPid, uid: process.getuid() + 1 });
+      owner({ host: os.hostname(), pid: DEAD_PID, uid: process.getuid() + 1 });
       assert.match(w8().reason, new RegExp(`^run ${runId(18)} is owned by uid ${process.getuid() + 1}, not ${process.getuid()}$`));
     }
-    owner({ host: os.hostname(), pid: deadPid, ...(process.getuid ? { uid: process.getuid() } : {}) });
+    owner({ host: os.hostname(), pid: DEAD_PID, ...(process.getuid ? { uid: process.getuid() } : {}) });
     assert.equal(byPath(plan(f).remove, f, 'W8').branch, 'hb/hornbook-task-2008');
     // The blocked verdict is required: a failed run without one keeps its worktree.
     writeRuns(f, [...base, ['W8', 18, 'failed']]);
@@ -565,6 +564,18 @@ describe('hb clean retires failed runs and finished integrations', () => {
     assert.ok(fs.existsSync(f.wt('I1')) && branchNames(f.p).has(f.branch));
   });
 
+  test('a landed worktree whose verify receipts disagree since the listing stays', () => {
+    const f = integrationFixture();
+    const other = git(f.p, 'commit-tree', '-m', 'unrelated', 'main^{tree}');
+    let pushed;
+    const r = inProcess(f, () => cleanRemove(f.p, { beforeRemove: () => {
+      pushed = pushLedger(f, { 'receipts/DH-2/20260101T000001000Z-verify-bbbbbbbb.json': JSON.stringify({ ...f.receiptBody, integrated: other, range: { base: f.target, head: other } }) });
+    } }));
+    assert.equal(pushed.status, 0, pushed.stderr);
+    assert.equal(r.failed.find((i) => i.kind === 'worktree')?.reason, `verify receipt for run ${f.run} does not confirm hb/task/DH-2 at ${f.target} since the listing`);
+    assert.ok(fs.existsSync(f.wt('I1')) && branchNames(f.p).has(f.branch));
+  });
+
   // A retire-mode branch gets the ordinary keep rules too: the always-kept names, the run/task-branch gate and the
   // unmerged rule. The integration branch of (y) is the only non-run name that may pass, and only with its evidence.
   test('(ad) a retired worktree leaves always-kept and non-run branches; only an evidence-matched integration branch passes the gate', () => {
@@ -614,7 +625,7 @@ describe('hb clean --yes removes exactly what it listed', () => {
     assert.deepEqual(records(b.f), recB);
     // The code passes one force flag, only to remove a worktree --archive has saved first (DH-1540); otherwise the
     // expected-commit lease of the origin delete is the only one. Its only file writes are origin's hb/backlog lock, its
-    // release and an archive's diff, which never overwrites.
+    // release, an archive's diff, which never overwrites, and the archive folder's own .gitignore (DH-2768).
     const src = fs.readFileSync(path.join(ROOT, 'src/clean.mjs'), 'utf8');
     for (const bad of ["'-f'", "'-D'", "'gc'", "'prune'", 'fs.append', 'fs.rename']) assert.ok(!src.includes(bad), bad);
     assert.deepEqual(src.split('\n').filter((l) => l.includes('isolation')).map((l) => l.trim()), ["? ['isolation', 'complete', '--branch', item.branch]"]);
@@ -627,10 +638,11 @@ describe('hb clean --yes removes exactly what it listed', () => {
     assert.match(sweep, /fs\.rmSync\(dir, \{ recursive: true, force: true \}\)/);
     assert.equal(src.match(/--force-with-lease/g).length, 1);
     const writes = src.split('\n').filter((l) => /fs\.(?:writeFileSync|unlinkSync)/.test(l));
-    assert.equal(writes.length, 3, writes.join('\n'));
+    assert.equal(writes.length, 4, writes.join('\n'));
     assert.match(writes[0], /fs\.writeFileSync\(lock/);
     assert.match(writes[1], /fs\.unlinkSync\(lock\)/);
-    assert.match(writes[2], /fs\.writeFileSync\(diff, d\.stdout, \{ flag: 'wx' \}\)/);
+    assert.match(writes[2], /fs\.writeFileSync\(ignore, '\*\\n'\)/);
+    assert.match(writes[3], /fs\.writeFileSync\(diff, d\.stdout, \{ flag: 'wx' \}\)/);
   });
 
   test('(e) an item that moved or changed checkout after the listing is reported failed and kept', () => {

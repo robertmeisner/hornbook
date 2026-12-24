@@ -258,7 +258,7 @@ test('the Help view keeps its named sections, rerun command and checkout command
   }
   assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
   assert.match(pane, /reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages/, 'Help says each revision is read once, in the background, and lists are paged (DH-1285)');
-  assert.match(pane, /Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering; a task newer than the page's revision says so and reloads itself\./, 'Help says the page follows the ledger (DH-1399)');
+  assert.match(pane, /Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering, but only while somebody looks: a project no page was asked for in the last five minutes is not read, and its next page starts that reading at once\. Until it is done, the top bar says how old the shown backlog is, such as <strong>Backlog 12 h old<\/strong>; the mark goes when the page shows the new state\. A task newer than the page's revision says so and reloads itself\./, 'Help says the page follows the ledger only while somebody looks, and what the mark means (DH-1399, DH-2798)');
   assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   // DH-1440: Board and Backlog folded into Tasks, so Help names no such view; the Backlog.md footer link stays.
@@ -1177,7 +1177,8 @@ test('DH-1399: a task newer than the page\'s ledger revision answers a notice th
   const signals = new EventEmitter();
   // No tick runs during the test: only the task route reads the tip, on demand.
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { ledgerTip: () => tipNow, refreshMs: 3600000 } }));
-  const url = await pageUrl(out);
+  // DH-2764: the page starts no refresh while its start reads run, and nothing here would ask again.
+  const url = await readyUrl(out);
   const same = await fetch(new URL('/p/shop/task/DH-2', url));
   assert.equal(same.status, 404, 'with the tip at the pinned revision a missing task stays 404');
   assert.match(await same.text(), /hb ui cannot find task DH-2\./);

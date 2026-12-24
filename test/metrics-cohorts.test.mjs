@@ -9,6 +9,7 @@ import { compareReport, parseChange } from '../src/metrics-compare.mjs';
 import { cohortWindow, readCohorts } from '../src/metrics-cohorts.mjs';
 import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { modelClassOf } from '../src/model-classes.mjs';
+import { modelSets, parseModels, readModelSet } from '../src/models.mjs';
 import { binding, buildMapping, retainRelease, stubLedger } from './metrics-cohort-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -59,20 +60,19 @@ const succeeds = (result) => { assert.equal(result.status, 0, result.stderr); re
 const rowsOf = (window, id, cohort) => window.rows.filter((r) => r.measureId === id && r.cohort === cohort);
 const total = (window, id, cohort) => rowsOf(window, id, cohort).find((r) => !Object.keys(r.dimensions).length);
 
-test('model classes: every shipped model-set ID has its class and a project modelClasses wins', () => {
-  const expected = {
-    opus: 'frontier', sonnet: 'mid', haiku: 'light', 'deepseek-flash': 'light', 'claude-opus-5-5': 'frontier', 'claude-sonnet-5-5': 'mid', 'claude-haiku-5-5': 'light',
-    'gpt-6.3-astra': 'frontier', 'gpt-6.2-sol': 'frontier', 'gpt-6.1-sol': 'frontier', 'gpt-6.1-terra': 'light', 'openai/gpt-6.1-terra': 'light', 'openai/gpt-6.2-sol': 'frontier',
-  };
-  const ids = new Set();
-  for (const file of fs.readdirSync('model-sets').filter((f) => f.endsWith('.yaml'))) {
-    for (const line of fs.readFileSync(path.join('model-sets', file), 'utf8').split('\n')) {
-      const m = /^[a-z0-9.-]+: ([a-z]+)\/(\S+)/.exec(line);
-      if (m) ids.add(m[2]);
-    }
-  }
-  assert.ok(ids.size >= 8, 'the model sets name their models');
-  for (const id of ids) assert.equal(modelClassOf(id), expected[id], `${id} has its shipped class`);
+// One line for each model of a set that has no class in the program's list, saying where to add it (DH-2654).
+const unclassed = (name, { entries }) => [...new Set(entries.map((e) => e.model))].filter((model) => modelClassOf(model) === 'unknown')
+  .map((model) => `${model}, named by the model set ${name}, has no class: add it to SHIPPED_CLASSES in src/model-classes.mjs`);
+
+test('every model a shipped set names has a class in the one list', () => {
+  assert.deepEqual(modelSets().flatMap((name) => unclassed(name, readModelSet(name))), []);
+  const made = parseModels('default: codex/gpt-6.3-astra\nhornbook-task.review: codex/gpt-9-nova high\n', 'made-up');
+  assert.deepEqual(unclassed('made-up', made),
+    ['gpt-9-nova, named by the model set made-up, has no class: add it to SHIPPED_CLASSES in src/model-classes.mjs']);
+});
+
+test('model classes: one example of each class, and a project modelClasses wins', () => {
+  for (const [model, cls] of [['opus', 'frontier'], ['sonnet', 'mid'], ['haiku', 'light']]) assert.equal(modelClassOf(model), cls, model);
   assert.equal(modelClassOf('google/gemini-4-neon'), 'frontier');
   assert.equal(modelClassOf('toString'), 'unknown');
   assert.equal(modelClassOf('some-new-model'), 'unknown');

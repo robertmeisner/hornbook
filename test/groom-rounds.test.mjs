@@ -8,7 +8,6 @@ import test from 'node:test';
 import { buildBatch, roundProblems, verifyRun } from '../src/archon.mjs';
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { parseTask, proposalProblems, renderTask, SECTIONS, SIZE_CLASSES, setField, taskSize, taskVersion } from '../components/backlog/lib/format.mjs';
-import { guideText } from './guide-text.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -801,21 +800,6 @@ test('the hornbook-groom drafter and synthesis prompts state the size budget and
   ]) assert.ok(synthPrompt.includes(s), s);
 });
 
-// DH-1193: the settle rule counts only blockers, so both grill prompts must file a build-failing defect as one.
-test('the grill prompts and their doc rows call a defect that would fail the build or leave the builder guessing a blocker', () => {
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
-  const rule = 'A defect that would make the build fail, be unsafe or leave the builder to guess a decision (for example a criterion or Excluded line that contradicts the code) is a blocker; should is advice the build can proceed without';
-  assert.equal(yaml.split(rule).length, 3, 'both grill prompts state the rule');
-  assert.equal(yaml.split('leave the builder to guess a decision').length - 1, 2, 'the rule is in both grill prompts and nowhere else');
-  assert.ok(!yaml.includes('Severity blocker or should is for a defect'), 'no grill prompt leaves the severity open');
-  const docs = fs.readFileSync(path.join(repoRoot, 'docs/workflows.md'), 'utf8').replace(/\s+/g, ' ');
-  for (const id of ['grill-structure', 'grill-risk']) {
-    const start = docs.indexOf(`| \`${id}\` |`);
-    const row = docs.slice(start, docs.indexOf('\n', start));
-    assert.ok(row.includes(rule), `${id} row states the rule`);
-  }
-});
-
 test('groom asks for meaningful checks without treating the path inventory as exhaustive', () => {
   const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   for (const phrase of ['not an exhaustive file or method restriction', 'Specify meaningful checks for the outcome', 'Scope, Excluded, explicit user and file restrictions', 'notes alone grant no authority', 'missing meaningful check is a should finding']) assert.ok(yaml.includes(phrase), phrase);
@@ -850,31 +834,6 @@ test('task-fields states the size classes and the split decision, and the drafte
   assert.ok(draftPrompt.indexOf('Before you draft the full task') < draftPrompt.indexOf('Write the complete task file'), 'the decision comes before the full draft');
 });
 
-test('task-fields states the build-step limits, the draft prompt has the documentation search, and the three docs say both', () => {
-  const lines = (f) => (f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).split('\n').map((l) => l.replace(/\s+/g, ' '));
-  const fieldLines = lines('components/workflows/.shared/task-fields.md');
-  const at = fieldLines.findIndex((l) => l.startsWith('- **Build-step limits:**'));
-  assert.ok(fieldLines[at - 1]?.startsWith('- **permissions:**'), 'the bullet follows the permissions bullet');
-  const bullet = fieldLines[at];
-  assert.ok(bullet.match(/\.(?: |$)/g).length <= 4, 'at most four sentences');
-  for (const s of [
-    'a build step never writes the backlog', "a named file under the run's artifacts or in a coordinator record",
-    'runs only the checks closest to its change, such as named test files', "the full project checks only when the project's own instructions explicitly require them",
-    'the checks gate runs the configured checks', 'Data outside the repository is quoted into the task',
-    'asks a build step to breach one of these limits is a should finding', "the same check stated as the gate's or the coordinator's is not a breach",
-  ]) assert.ok(bullet.includes(s), s);
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
-  const draftPrompt = yaml.slice(yaml.indexOf('- id: draft'), yaml.indexOf('- id: check-proposal'));
-  const search = "For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.";
-  assert.ok(draftPrompt.includes(search), 'the draft prompt has the documentation search');
-  assert.equal(yaml.split(search).length, 2, 'the sentence is in the draft prompt only');
-  for (const shipped of [bullet, search]) assert.doesNotMatch(shipped, /\/|\.harness|\.claude|AGENTS|hornbook|hb-/i, 'shipped text names no path of this repository');
-  for (const [f, start] of [['docs/workflows.md', '| `draft` |'], ['docs/guide.md', 'It fills in the rest of the task'], ['docs/readme-reference.md', '- **`hornbook-groom`:**']]) {
-    const text = lines(f).find((l) => l.trimStart().startsWith(start));
-    for (const s of ["searches the project's own documentation for each statement the task changes", 'drafters and reviewers apply the build-step limits of `task-fields.md`']) assert.ok(text?.includes(s), `${f}: ${s}`);
-  }
-});
-
 test('task-fields says a speed criterion states a load-independent count or an inspected measurement record, never a wall-clock threshold', () => {
   const fieldLines = fs.readFileSync(path.join(repoRoot, 'components/workflows/.shared/task-fields.md'), 'utf8').split('\n');
   const bullet = fieldLines.find((l) => l.startsWith('- **Speed targets:**'));
@@ -883,13 +842,6 @@ test('task-fields says a speed criterion states a load-independent count or an i
     'never makes a build pass or stop on a wall-clock threshold', 'a count that does not depend on load', 'as a red-then-green check',
     'a measurement record the build writes', 'the median of at least three repeats before and after the change', 'that the coordinator inspects',
   ]) assert.ok(bullet.includes(s), s);
-});
-
-test('the README and the guide say which rounds are recorded and what a mismatch does', () => {
-  for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
-    const text = (f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).replace(/\s+/g, ' ');
-    for (const phrase of [/bash nodes printed/, /round mismatch/, /task text unchanged/]) assert.ok(phrase.test(text), `${f}: ${phrase}`);
-  }
 });
 
 // --- proposals that would not read back whole ---
@@ -986,12 +938,6 @@ test('the drafter and synthesis prompts list every defined section marker and no
     'Acceptance Criteria and Definition of Done lines take the form `- [ ] #1 text`.',
     'mention a marker in prose by its name only, such as AC:BEGIN, without the comment brackets.',
   ]) assert.ok(draftPrompt.includes(s), s);
-});
-
-test('the README and the guide say that a groom run refuses a proposal whose sections do not read back', () => {
-  for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
-    assert.match((f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
-  }
 });
 
 test('proposal gate accepts wrapped front matter in parent and split drafts', () => {

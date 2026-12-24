@@ -15,7 +15,7 @@ import path from 'node:path';
 import test, { after, before, describe } from 'node:test';
 import { makeReady, refine, setup, snapshot, task } from './backlog-helpers.mjs';
 import { drawn, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
-import { bigLedger, boxFor, install, optionsFor, output, readyUrl } from './ui-page-helpers.mjs';
+import { bigLedger, boxFor, install, optionsFor, output, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath } from '../src/names.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -123,7 +123,7 @@ describe('every view, drawn', { skip }, () => {
     const signals = new EventEmitter();
     const options = optionsFor(boxFor('drawn'), out, { signals, extra: { taskRead: manyRows, metrics, setup: { doctor, env: {} } } });
     const done = openUi([install(fixture(), { name: 'shop' })], options);
-    done.catch(() => {});
+    done.catch((e) => { out.failed = e; });
     page = { signals, done, url: await readyUrl(out) };
   });
   after(async () => {
@@ -146,9 +146,7 @@ describe('every view, drawn', { skip }, () => {
     const out = output();
     const signals = new EventEmitter();
     const dir = install(fixture(), { name: 'shop' });
-    const done = openUi([dir], optionsFor(boxFor('drawn-banner'), out, { signals, extra: { now: () => new Date(clock.at), metrics, setup: { doctor, env: {} } } }));
-    done.catch(() => {});
-    t.after(() => { signals.emit('SIGTERM'); return done.catch(() => {}); });
+    startUi(t, [dir], optionsFor(boxFor('drawn-banner'), out, { signals, extra: { now: () => new Date(clock.at), metrics, setup: { doctor, env: {} } } }));
     const url = new URL('/p/shop/overview', await readyUrl(out)).toString();
     writeJson(statePath(dir, 'releases', 'rel-2', 'release.json'), { id: 'rel-2', tools: {} });
     writeJson(statePath(dir, 'active.json'), { release: 'rel-2', content: 'rel-2-content', history: [] });

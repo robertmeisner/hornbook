@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseTask } from '../components/backlog/lib/format.mjs';
-import { fixtures, gate, ledgerTip, run, task, taskPath, tmp } from './backlog-helpers.mjs';
+import { fixtures, gate, ledgerTip, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const CO = 'claude:coord';
 let p;
@@ -85,4 +85,49 @@ test('a bad second entry refuses the whole batch, naming the entry and the key, 
     assert.equal(ledgerTip(p.remote), before, key);
   }
   assert.equal(task(p.project, ['list', '--json']).tasks.length, count);
+});
+
+// A card with every section and field the full route's READY gate asks for (issue 370).
+const FULL = { ...FIX, excluded: 'No other page.', plan: '1. Edit the guide.', dod: ['Tests pass'] };
+const record = (id, type, as, fields) => task(p.project, ['record', id, type, '--file', writeJsonFile(tmp(), `${type}.json`, fields)], { as });
+const review = (id, as) => record(id, 'grill', as, { findings: [] });
+const approve = (id) => run(p.project, ['ready', id, '--channel', 'chat: approved'], { as: 'human:ann' });
+
+test('a complete batch card is approved after a review by somebody else, with no save', () => {
+  const [plain, moved] = create([{ ...FULL, title: 'Approved as filed' }, { ...FULL, title: 'Approved after a role change' }]);
+  review(plain, 'codex:rev');
+  const first = approve(plain);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(stageOf(p.project, plain), 'READY');
+
+  review(moved, 'codex:rev');
+  const file = taskPath(p.project, moved);
+  const text = card(moved);
+  const edited = text.replace(/^implementer: .*$/m, "implementer: 'codex:builder'");
+  assert.notEqual(edited, text);
+  fs.writeFileSync(file, edited);
+  task(p.project, ['save', moved], { as: CO });
+  const second = approve(moved);
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(stageOf(p.project, moved), 'READY');
+});
+
+test('a batch card stays an idea, and a review by its writer does not count', () => {
+  const [id] = create([{ ...FULL, title: 'Reviewed by its writer' }]);
+  assert.equal(stageOf(p.project, id), 'IDEA');
+  review(id, CO);
+  const res = approve(id);
+  assert.equal(res.status, 1, res.stdout);
+  assert.match(res.stderr, /no independent grill: grill by the drafter/);
+});
+
+test('the refusal names the command that records the draft', () => {
+  const [id] = create([{ ...FULL, title: 'Filed without criteria', acceptance: undefined }]);
+  review(id, 'codex:rev');
+  const res = approve(id);
+  assert.equal(res.status, 1, res.stdout);
+  assert.match(res.stderr, new RegExp(`no draft receipt for the grilled version: .*hb task record ${id} draft`));
+  assert.match(task(p.project, ['status', id]), /no draft receipt/);
+  record(id, 'draft', CO, {});
+  assert.doesNotMatch(task(p.project, ['status', id]), /no draft receipt/);
 });

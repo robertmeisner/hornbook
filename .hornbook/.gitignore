@@ -28,3 +28,5 @@ delivered-counts.json*
 costs.lock
 records-archive/
 judge/
+/archive/
+upgrade-building.json

@@ -50,6 +50,8 @@ const SETUP_DOC = 'docs/guide/checks.md "Check setup"';
 const BASE_RERUNS = 2;
 // DH-2416: the extra runs at a named merge none of whose files is linked to the failure, before it is called possibly flaky.
 const MERGE_RERUNS = 2;
+// DH-2802: where a file both passed and failed alone, and how often; shared by the lane's lines and the pump's request.
+export const unsteadyLine = ({ file, base, unsteady: { commit, passed, runs } }) => `${file} is unsteady: run alone at ${commit === base ? "the lane's base" : 'the lane head'} ${short(commit)}, it passed in ${passed} of ${runs} runs`;
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const head = (lane) => lane.steps.at(-1)?.merge ?? lane.base;
 // The contained tasks (DH-2199); a lane from before them has none.
@@ -340,9 +342,10 @@ function addTask(project, lane, task, lines, earlier = []) {
     return { task, waiting: waits.map((w) => ({ task, ...w })) };
   }
   const old = earlier.find((s) => s.task === task);
+  let forwarded = null;
   // The old worktree is gone, so its merge is unreachable but still stored until git collects it.
   if (old?.base === base && old.reviewedHead === rh && sideOf(old) === bh && git(project, 'cat-file', '-e', `${old.merge}^{commit}`).ok
-    && out(project, 'rev-list', '--parents', '-n', '1', old.merge) === `${old.merge} ${base} ${bh}` && gitLfs('merge', '--ff-only', '-q', old.merge).ok) {
+    && out(project, 'rev-list', '--parents', '-n', '1', old.merge) === `${old.merge} ${base} ${bh}` && (forwarded = gitLfs('merge', '--ff-only', '-q', old.merge)).ok) {
     lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
     return addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how: old.how, files: old.files }, lines, true);
   }
@@ -353,11 +356,14 @@ function addTask(project, lane, task, lines, earlier = []) {
   const message = path.join(folder(project, lane), `merge-${task}.txt`);
   fs.writeFileSync(message, `Integrate ${task} (${short(rh)})${suffix.suffix ? ` ${suffix.suffix}` : ''}\n\nIntegrated in a batch of several tasks, with one run of the checks on the head of the batch.\n`);
   let how = 'clean merge', files = [];
-  if (!gitLfs('merge', '--no-ff', '-q', '-F', message, bh).ok) {
+  const merged = gitLfs('merge', '--no-ff', '-q', '-F', message, bh);
+  if (!merged.ok) {
     files = out(wt, '-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean);
     if (!files.length) {
       gitLfs('merge', '--abort');
-      throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}`);
+      // A fast-forward that stopped on a file leaves others behind, so the merge after it names only those (DH-2682).
+      const why = [forwarded, merged].map((r) => r?.stderr.trim()).filter(Boolean).join('\n') || `exit ${merged.status}`;
+      throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}: ${why}`);
     }
     const left = [];
     const lock = lockName(project);
@@ -671,7 +677,7 @@ export function laneCheck(project, request = null) {
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, bisectSkipped = null, reproduced = 0, slot = null, waitKept = false, ownFailed = null;
+      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, bisectSkipped = null, reproduced = 0, ranAlone = [], slot = null, waitKept = false, ownFailed = null;
       try {
         outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -712,9 +718,11 @@ export function laneCheck(project, request = null) {
         // names no task. DH-2416: a named task none of whose merged files is linked to the failure runs at its merge up to
         // MERGE_RERUNS more times; a rerun that passes marks it possiblyFlaky, and one failing every time is named as a linked
         // task is, with the count in `reproduced` for its bisected: line only.
+        // DH-2802: a file that also passed where it failed, at the base or on the lane head (its last merge), names no task
+        // and carries `unsteady`, its passed and all runs alone there; `ranAlone` holds one line per run that gave an answer.
         const bisectOf = (file, admitted) => {
           // The run's output, with whether it failed; null where the file is missing at the commit.
-          const at = (commit) => {
+          const at = (commit, task) => {
             // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
             const co = run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env });
             if (!co.ok) throw new Error(`cannot check out ${short(commit)}: ${String(co.stderr || co.stdout || '').trim().split('\n').pop() || 'git checkout failed'}`);
@@ -722,22 +730,27 @@ export function laneCheck(project, request = null) {
             const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } });
             // Only a run that reports the file failed counts; a timeout or a run that listed nothing proves no failure (DH-2350).
             if (!r.passed && !repeatFailure(r)) throw new Error(`the run of ${file} alone at ${short(commit)} ${r.timedOut ? 'timed out' : `exited ${r.exitCode ?? 'without a status'} and listed no failure`}; output ${r.output}`);
+            ranAlone.push(`  run alone: ${file} at ${task ? `the merge of ${task}` : "the lane's base"} (${short(commit)}): ${r.passed ? 'passed' : 'failed'} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`);
             return { failed: !r.passed, text: fs.readFileSync(path.join(project, r.output), 'utf8') };
           };
           try {
             const base = steps[0].base, first = at(base), kept = first ? [first.text] : [];
             if (first?.failed) { bisect = { file, base }; return; }
             let hit = null;
-            const s = steps.find((x) => (hit = at(x.merge))?.failed);
-            if (!s) return;
+            const s = steps.find((x) => (hit = at(x.merge, x.task))?.failed);
+            if (!s) {
+              // The last merge is the lane head, where the file has just failed alone; null means it is no file there.
+              if (hit) bisect = { file, base, unsteady: { commit: steps.at(-1).merge, passed: 1, runs: 2 } };
+              return;
+            }
             for (let i = 0; first && i < BASE_RERUNS; i++) {
               const again = at(base);
-              if (again.failed) { bisect = { file, base }; return; }
+              if (again.failed) { bisect = { file, base, unsteady: { commit: base, passed: kept.length, runs: kept.length + 1 } }; return; }
               kept.push(again.text);
             }
             const reruns = linked(project, s, file, hit.text, kept) ? 0 : MERGE_RERUNS;
             let passed = false;
-            for (let i = 0; i < reruns && !passed; i++) passed = !at(s.merge).failed;
+            for (let i = 0; i < reruns && !passed; i++) passed = !at(s.merge, s.task).failed;
             if (!passed) reproduced = reruns;
             bisect = { file, task: s.task, merge: s.merge, ...(passed && { possiblyFlaky: true }) };
           } catch (e) { bisectSkipped = { file, reason: e.message }; }
@@ -915,8 +928,8 @@ export function laneCheck(project, request = null) {
       if (ownFailed) lines.push(`the own test file ${ownFailed} failed, so the quick tier, the changed tier and the whole suite did not run`, ...(noSetup ? [noSetup] : []));
       if (quickFailed) lines.push('the quick tier failed, so the changed tier and the whole suite did not run');
       if (changedFailed) lines.push('the changed tier (afterFix) failed, so the whole suite did not run');
-      // The suspects: the first merge that fails the file run alone (none when it fails at the base), else the tasks whose
-      // own merged patch touches a file the failing output names.
+      // The suspects: the first merge that fails the file run alone (none when it fails at the base or is unsteady),
+      // else the tasks whose own merged patch touches a file the failing output names.
       // shortcut: matches the repository-relative path as written in the output; a reporter that prints only base names
       // finds no suspect, and the batch is halved instead.
       const suspects = bisect ? (bisect.task ? [bisect.task] : [])
@@ -924,7 +937,9 @@ export function laneCheck(project, request = null) {
       const skippedRun = bisectSkipped && `run ${bisectSkipped.file} alone at the lane's base ${short(steps[0]?.base ?? lane.base)} to tell a broken ${lane.integration} from a lane task`;
       if (bisectSkipped) lines.push(`bisect not run: ${bisectSkipped.file}: ${bisectSkipped.reason}; ${skippedRun}`);
       if (bisect) lines.push(bisect.task ? `bisected: ${bisect.file} passes alone at the lane's base and fails first at the merge of ${bisect.task} (${short(bisect.merge)})${reproduced ? `; reproduced: it failed again in each of ${reproduced} more runs at that merge` : ''}`
+        : bisect.unsteady ? `bisected: ${unsteadyLine(bisect)}, so no task of the lane is named`
         : `bisected: ${bisect.file} already fails alone at the lane's base ${short(bisect.base)}; the failure predates the lane, so no task of the lane is named${noSetup ? `; ${noSetup}` : ''}`);
+      lines.push(...ranAlone);
       // Each suspect's claimant and the route that repairs it, printed and never started (DH-1291). A lane's task is at
       // VERIFY, which hb run hornbook-task refuses, so the route sends it back first (DH-1444).
       for (const id of suspects) {
@@ -944,6 +959,7 @@ export function laneCheck(project, request = null) {
         : lane.steps.length === 1 ? 'the checks failed on the lane head ' + short(candidate) + '; nothing is pushed. ' + singletonFailureAdvice(lane.steps[0].task)
         : `the checks failed on the lane head ${short(candidate)}; nothing is pushed. ${suspects.length && suspects.length < lane.steps.length
           ? `${bisect ? `${bisect.file} fails first at the merge of ${bisect.task}` : `The failing output names files that ${suspects.join(' ')} changed`}; next: hb lane split ${suspects.join(' ')} (named tasks are excluded and wait for a later lane)`
+          : bisect?.unsteady ? `${unsteadyLine(bisect)}; nothing shows that ${lane.integration} or a task needs a repair. If the test stays unsteady, give it a task of its own; next: when the computer is less busy, run hb lane check again`
           : bisect ? `${bisect.file} already fails at the lane's base, so a split does not remove the failure; next: fix the cause on the target and run hb lane check again`
           : bisectSkipped ? `No task is named because the bisect did not run (see the bisect not run: line); before any split, ${skippedRun}: a file that fails there is not removed by a split; otherwise next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)`
           : 'No single task is named by the failing output; next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)'}, or hb lane split <task>... to exclude named tasks into a later lane. With no names, hb lane split keeps the first half, rounded up; the rest wait for a later lane`);
@@ -1105,7 +1121,7 @@ export function laneLand(project, { actor }) {
       if (!result || result.head !== T) throw new Error(`the checks have not run on ${at}; run hb lane check`);
       const stale = result.release !== release ? `the active release changed to ${release} since the checks ran on ${result.release}; run hb lane check again`
         : !lanePass(project, lane, T, release, checkExecution(project, release))
-          ? `the checks did not pass on ${at}, the release's check commands changed, or a retained log no longer matches its record; run hb lane check` : null;
+          ? `the checks did not pass on ${at}, the release's check commands changed, the \`node\` on PATH or the check time limit changed, or a retained log no longer matches its record; run hb lane check` : null;
       if (stale) {
         // Origin holds the head now, and this lane's own push proof names it: the pass that push stood on (checked
         // under this lock before it) stays the evidence, so a release or a retained log changed later asks for no new run.

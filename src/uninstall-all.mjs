@@ -11,7 +11,7 @@ import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { runsHolding } from './activation.mjs';
 import { archonProjects } from './archon.mjs';
 import { forgetProject, listedProjects, projectsFile } from './changes.mjs';
-import { dirty, removeWorktree, worktrees } from './clean.mjs';
+import { dirty, innerRepository, removeWorktree, worktrees } from './clean.mjs';
 import { deliverablesHeld } from './deliverables.mjs';
 import { localRemotePath } from './edit.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
@@ -141,7 +141,7 @@ function localPlan(project) {
     const present = exists(w.path);
     const changes = present ? dirty(w.path) : null;
     return { path: w.path, branch: w.branch, size: present ? sizeOf(w.path) : 'its folder is gone', changes: Boolean(changes), unique: unique(project, w.sha, w.branch),
-      keep: real(w.path) === here ? 'it is the project folder' : changes };
+      keep: real(w.path) === here ? 'it is the project folder' : changes ?? (present ? innerRepository(w.path) : null) };
   });
   const removed = new Set(items.filter((w) => !w.keep).map((w) => w.path));
   const held = new Map(all.filter((w) => w.branch && !removed.has(w.path)).map((w) => [w.branch, w.path]));
@@ -307,6 +307,13 @@ function batches(branches, budget) {
 }
 const leaseArg = (b) => `--force-with-lease=refs/heads/${b.name}:${b.sha}`;
 
+// Archon 0.20.2 keeps a run's workflow files in read-only folders, which nothing can be deleted from (DH-2721). Gives the
+// owner access to each real folder; a link or a Windows junction is not a directory here, so what it points at stays as it is.
+function unlockFolders(dir) {
+  if ((fs.lstatSync(dir).mode & 0o700) !== 0o700) fs.chmodSync(dir, 0o700);
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) unlockFolders(path.join(dir, e.name));
+}
+
 // Runs the steps in order; one that fails stops the run and names itself, and the later ones are left undone. A step whose
 // work is already done has a skip reason (a function, when what it finds depends on the steps before it) and is not run.
 // The local steps and the dropping of the project's entry in hb's list of projects are steps only when the plan found something for them.
@@ -351,6 +358,7 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
       run() {
         return found().map(({ dir, why }) => {
           if (why) return `skipped workspace removal for ${dir}: ${why}; the records sweep can still delete it if nested inside the project state folder`;
+          unlockFolders(dir);
           fs.rmSync(dir, { recursive: true, force: true });
           if (exists(dir)) throw new Error(`${dir} is still present after removal`);
           return `deleted ${dir}`;

@@ -35,12 +35,18 @@ placeStandIn(archon);
 const shim = path.join(home, 'shim.cjs');
 // hb's detached supervisor loads the shim too: it records itself before it runs, and a hold file keeps it at its exit
 // (DH-2610). Windows starts it as the test's own child, so no start time is read there (that costs a PowerShell start).
+// Its last act here is a sign that it ended, so running() can tell it from a program that got its number (DH-2787).
 fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) require(${JSON.stringify(path.join(ROOT, 'test/fixtures/integrate/fake-archon.cjs'))});
 else if (process.argv.includes('--supervise')) {
   const fs = require('fs'), path = require('path'), state = process.env.FAKE_ARCHON_STATE, hold = path.join(state, 'supervisor.hold');
   const startTime = process.platform === 'win32' ? null : require(${JSON.stringify(path.join(ROOT, 'test/started-pid.mjs'))}).startTimeOf(process.pid);
+  const sign = path.join(state, 'supervisor-' + process.pid + '.ended');
+  fs.rmSync(sign, { force: true });
   fs.writeFileSync(path.join(state, 'supervisor-' + process.pid + '.json'), JSON.stringify({ pid: process.pid, startTime }));
-  process.on('exit', () => { for (let i = 0; i < 1200 && fs.existsSync(hold); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); });
+  process.on('exit', () => {
+    for (let i = 0; i < 1200 && fs.existsSync(hold); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    try { fs.writeFileSync(sign, ''); } catch { /* the test has removed its state folder */ }
+  });
 }
 `);
 
@@ -135,6 +141,10 @@ export const fixture = (opts = {}) => sharedSnapshot(`integrate ${createHash('sh
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
 
+// hb's own exit work comes after the sign, so a supervisor counts as ended only once its sign is this old. It stays below
+// the 60 s of untilSupervisorsEnd.
+const SIGN_MS = 30000;
+
 // Each test gets its own Archon state; the environment points hb at the stand-in Archon.
 export function useArchon(p, mode = 'merge') {
   const state = fs.mkdtempSync(path.join(TEST_TMP, 'archon-'));
@@ -143,11 +153,13 @@ export function useArchon(p, mode = 'merge') {
   delete process.env.FAKE_CHECK_FAIL;
   const lines = (f) => (fs.existsSync(path.join(state, f)) ? fs.readFileSync(path.join(state, f), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const supervisors = () => fs.readdirSync(state).filter((f) => /^supervisor-\d+\.json$/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(state, f), 'utf8')));
+  const signedOff = (pid) => Date.now() - (fs.statSync(path.join(state, `supervisor-${pid}.ended`), { throwIfNoEntry: false })?.mtimeMs ?? Infinity) > SIGN_MS;
   return {
     state,
     supervisors,
-    // The recorded supervisors still running, proven by start time where they recorded one. It only reads.
-    running: () => supervisors().filter(({ pid, startTime }) => (startTime ? startTimeOf(pid) === startTime : alive(pid))),
+    // The recorded supervisors still running, proven by start time where they recorded one. Without one, a living number
+    // whose supervisor signed off a while ago belongs to another program. It only reads.
+    running: () => supervisors().filter(({ pid, startTime }) => (startTime ? startTimeOf(pid) === startTime : alive(pid) && !signedOff(pid))),
     hold: () => fs.writeFileSync(path.join(state, 'supervisor.hold'), ''),
     release: () => fs.rmSync(path.join(state, 'supervisor.hold'), { force: true }),
     mode: (m) => fs.writeFileSync(path.join(state, 'mode.json'), JSON.stringify(m)),

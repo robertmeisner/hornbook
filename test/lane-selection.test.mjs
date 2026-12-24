@@ -23,6 +23,8 @@ function repository() {
   git(project, 'init', '-q');
   git(project, 'config', 'user.name', 'tester');
   git(project, 'config', 'user.email', 'tester@example.invalid');
+  // Git for Windows refuses the file name with a line break below without this; nothing here is checked out.
+  git(project, 'config', 'core.protectNTFS', 'false');
   const tiers = { quick: { test: 'quick' }, full: { test: 'full' }, singleTest: ['run', '{test}'], reportOnly: { directory: DIR, checks: { guide: 'guide' } } };
   const policy = (name, value) => (value ? write(path.join(shared, name), value) : fs.rmSync(path.join(shared, name)));
   policy('check-tiers.json', tiers);

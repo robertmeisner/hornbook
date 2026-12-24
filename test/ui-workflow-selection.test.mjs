@@ -7,7 +7,7 @@ import { setEnv } from './archon-homes-fixture.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { statePath } from '../src/names.mjs';
-import { openUi } from '../src/ui.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, MIN, T0, box, install, iso, optionsFor, output, page, pageUrl, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 
 const id = n => 'run-' + String(n).padStart(8, '0');
@@ -87,10 +87,10 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
   const save = () => writeJournal(dir, b, [...active.map(r => ({ run: r.id, task: 'DH-1' })), ...records]);
   save();
   const signals = new EventEmitter(), out = output();
-  const server = openUi([dir], optionsFor(b, out, { signals, version: null, extra: {
+  const server = startUi(t, [dir], optionsFor(b, out, { signals, version: null, extra: {
     now: () => new Date(clock), runRead, runList: async () => ({ runs: structuredClone(active) }),
   } }));
-  t.after(() => { signals.emit('SIGTERM'); return server; });
+  t.after(() => server);
   const url = new URL(route, await pageUrl(out)).href;
   const browser = await openBrowser(binary);
   t.after(() => browser.close());

@@ -103,6 +103,13 @@ function rewriteOrigin(f) {
   git(f.p, 'remote', 'set-url', 'origin', `/fake/${path.basename(f.publicRepo)}`);
 }
 
+// A second checkout inside the project, as a desktop agent app opens one for each session.
+function linkedCheckout(f) {
+  const linked = path.join(f.p, '.claude/worktrees/session');
+  git(f.p, 'worktree', 'add', '-q', '-b', 'session', linked, 'main');
+  return linked;
+}
+
 test('the Git view points origin at the private remote even when the person\'s config rewrites origin\'s URL', () => {
   const f = routed();
   privateCommit(f);
@@ -143,6 +150,48 @@ test('pinned private checkout: the pinned Archon cuts the run worktree at the ex
   assert.equal(path.normalize(git(wt, 'remote', 'get-url', 'origin')), f.publicRepo);
   assert.deepEqual(publicState(f.p, f.publicRepo), before);
   assert.equal(fs.existsSync(view.dir), false, 'the view file holding the private URL is removed');
+});
+
+test('launch from a linked worktree: origin is the private remote in both checkouts and stays public in a run worktree', () => {
+  const f = routed();
+  const tip = privateCommit(f);
+  const linked = linkedCheckout(f);
+  const runWorktree = path.join(f.root, 'run-worktree');
+  git(f.p, 'worktree', 'add', '-q', '--detach', runWorktree, 'main');
+  const view = workflowBaseView(linked, f.route, 'hb/task/DH-1', tip);
+  const head = (cwd) => {
+    const r = spawnSync('git', ['ls-remote', 'origin', 'refs/heads/hb/task/DH-1'], { cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, ...view.env } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.split('\t')[0];
+  };
+  try {
+    assert.equal(head(linked), tip, 'the linked worktree reads the private remote');
+    assert.equal(head(f.p), tip, 'the main checkout reads the private remote');
+    assert.equal(head(runWorktree), '', 'the run worktree still sees the public origin');
+  } finally { restoreBaseView(linked, view, null, true); }
+});
+
+test('launch from a linked worktree: the pinned Archon cuts the run worktree at the exact private tip and never asks the public repository', { skip: !fs.existsSync(archon) && `the pinned Archon ${pin.version} is not cached at ${archon}` }, t => {
+  const f = routed();
+  const tip = privateCommit(f);
+  const linked = linkedCheckout(f);
+  fs.mkdirSync(path.join(linked, '.archon/workflows'), { recursive: true });
+  fs.writeFileSync(path.join(linked, '.archon/workflows/probe.yaml'), 'name: probe\ndescription: print HEAD\nnodes:\n  - id: show\n    bash: "git rev-parse HEAD"\n');
+  const before = publicState(f.p, f.publicRepo);
+  const run = probe(t, linked);
+  const view = workflowBaseView(linked, f.route, 'hb/task/DH-1', tip);
+  // Git's own trace names the repository of every upload-pack the launch starts.
+  const trace = path.join(f.root, 'git-trace.log');
+  const started = run(['--branch', 'probe-linked', '--base', 'hb/task/DH-1', '--from', tip], { ...view.env, GIT_TRACE: trace });
+  restoreBaseView(linked, view, 'probe-linked');
+  assert.equal(started.status, 0, started.launchError ?? started.stdout + started.stderr);
+  const wt = git(f.p, 'worktree', 'list', '--porcelain').split('\n\n').find((b) => b.includes('branch refs/heads/probe-linked'))?.match(/^worktree (.+)$/m)?.[1];
+  assert.ok(wt, 'Archon created the run worktree');
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), tip);
+  const asked = fs.readFileSync(trace, 'utf8').split('\n').filter((l) => l.includes('upload-pack'));
+  assert.ok(asked.some((l) => l.includes(path.basename(f.privateRepo))), 'the trace shows the fetch from the private remote');
+  assert.deepEqual(asked.filter((l) => l.includes(path.basename(f.publicRepo))), [], 'the public repository is never asked');
+  assert.deepEqual(publicState(f.p, f.publicRepo), before);
 });
 
 test('node ledger lookup: a step loads its task from the private ledger at the pinned commit, not from origin', () => {

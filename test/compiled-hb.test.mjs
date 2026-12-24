@@ -141,20 +141,26 @@ run(['bin/hb.mjs', 'clone'], ${JSON.stringify(copy)});`;
   assert.deepEqual(lines.filter((l) => !l.node).map((l) => l.args), ['absolute', 'relative']);
 });
 
-test('under Bun the execution contract names the node on PATH, which runs the gate and the checks, and under Node its own', { skip: process.platform === 'win32' && 'the fake node is a POSIX shell script' }, () => {
+test('the execution contract names the node on PATH, which runs the gate and the checks, under Node and under Bun', { skip: process.platform === 'win32' && 'the fake node is a POSIX shell script' }, () => {
   const bin = path.join(root, 'fake-node');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'node'), '#!/bin/sh\necho v99.1.2\n', { mode: 0o755 });
   const project = path.join(root, 'project');
   fs.mkdirSync(project);
-  assert.equal(checkExecution(project, 'r1', { bun: false }).node, process.version);
-  const saved = process.env.PATH;
+  const contract = { node: 'v99.1.2', platform: process.platform, arch: process.arch, limitSeconds: 3600 };
+  const saved = process.env.PATH, versions = Object.getOwnPropertyDescriptor(process, 'versions');
+  const { bun, ...node } = process.versions;
+  const under = (value) => Object.defineProperty(process, 'versions', { ...versions, value });
   process.env.PATH = `${bin}${path.delimiter}${saved}`;
   try {
-    assert.deepEqual(checkExecution(project, 'r1', { bun: true }), { node: 'v99.1.2', platform: process.platform, arch: process.arch, limitSeconds: 3600 });
+    under(node);
+    assert.deepEqual(checkExecution(project, 'r1'), contract, 'under Node');
+    under({ ...node, bun: bun ?? '1.4.5' });
+    assert.deepEqual(checkExecution(project, 'r1'), contract, 'under Bun');
   } finally {
     process.env.PATH = saved;
+    Object.defineProperty(process, 'versions', versions);
   }
   // Read once per process: the gate's node does not change under a running hb.
-  assert.equal(checkExecution(project, 'r1', { bun: true }).node, 'v99.1.2');
+  assert.equal(checkExecution(project, 'r1').node, 'v99.1.2');
 });

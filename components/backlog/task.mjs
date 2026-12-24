@@ -1087,6 +1087,9 @@ const HELP = `usage: task.mjs <command> [args]
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved
+  accept --batch FILE --as <actor>     accept several tasks in one write, all or none, from a JSON array of {task, version, verify,
+                                       integrated, channel | person, words and source, scope?, residuals?}: each entry holds the
+                                       values and the words of its own decision; the same file again adds only what is missing
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   interpret <id> --run R --question Q (--criterion N --answer A [--criterion M --answer B ...] --widen-scope no | --done D) --as <po>

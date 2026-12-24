@@ -16,7 +16,7 @@ export const ADMITTED_ENV = 'HB_HEAVY_ADMITTED';
 // it and the admitted checks together do not oversubscribe the host. Never set for a check without a slot.
 export const WORKERS_ENV = 'HB_HEAVY_WORKERS';
 // The check that holds the only taken slot gets the larger of its equal share and three fifths of the cores (DH-1990): most
-// checks run alone, and the equal share left the processor mostly idle. `taken` counts the slot files in the lock folder
+// checks run alone, and the equal share left the processor mostly idle. `taken` counts the slots in the lock folder
 // when the check starts; a folder that cannot be read gives the equal share.
 export const heavyWorkers = ({ cores, limit, dir, taken = takenSlots(dir) }) => {
   if (!(limit > 0)) return null;
@@ -32,9 +32,16 @@ export const STOP_WAIT_MS = 5000;
 export const storeDir = (env = process.env) => storePath(env.HB_HOME ?? os.homedir());
 export const lockDirectory = (env = process.env) => path.join(storeDir(env), ...SLOT_DIR);
 export const slotName = (n) => `slot-${n}.lock`;
-// The number of slot files in the lock folder; null when the folder cannot be read.
+// The number of slot files in the lock folder whose owner has not ended; null when the folder cannot be read.
 export function takenSlots(dir = lockDirectory()) {
-  try { return fs.readdirSync(dir).filter((name) => /^slot-\d+\.lock$/.test(name)).length; } catch { return null; }
+  try { return fs.readdirSync(dir).filter((name) => /^slot-\d+\.lock$/.test(name) && !ownerEnded(path.join(dir, name))).length; } catch { return null; }
+}
+// A killed check leaves its file until another check needs that very slot (DH-2695). A file that cannot be read counts.
+function ownerEnded(file) {
+  try {
+    const { pid, start, supervisor } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return identityGone({ pid, start }) && (supervisor == null || identityGone(supervisor));
+  } catch { return false; }
 }
 
 // The one-minute host load average in the OS units; null when the platform does not report one.

@@ -1,12 +1,12 @@
 // Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger file lists by commit (their texts in the shared
 // blob store <git common dir>/hb/blobs/, DH-2307), the parsed store (DH-1513), hb brief's finished tasks (DH-2294), answers about fixed
 // commits and the printed results of reads (DH-1272); and <git common dir>/hb/cache/history-answers-<format>.json (DH-1671, DH-1809)
-// and history-replay-<format>.bin (DH-1925). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
+// and history-replay-<format>.bin (DH-1925), and metrics-report-<hash>.json.gz (DH-2885). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
 import { deserialize, serialize } from 'node:v8';
 import fs from 'node:fs';
 import path from 'node:path';
-import { crc32 } from 'node:zlib';
-import { randomUUID } from 'node:crypto';
+import { crc32, gunzipSync, gzipSync } from 'node:zlib';
+import { createHash, randomUUID } from 'node:crypto';
 
 const KEEP_VERSIONS = 4;
 // File lists kept per version.
@@ -408,6 +408,27 @@ export function runReads(common) {
     track: (paths) => (p) => { if (!paths.has(p)) paths.set(p, fileStat(p)); },
     put(run, key, paths, value) { fresh[run] = { key, files: [...paths], value }; unsaved = true; saveNow(); },
     save,
+  };
+}
+
+// The last finished reports of the Metrics page (DH-2885): one gzip-packed JSON file for each checkout `dir` and question
+// `args`, the KEEP_REPORTS written last. The worktrees share the folder, so a report names its checkout, and load answers
+// only the report of this one and these arguments, else null. What else a report holds is the page's own.
+const KEEP_REPORTS = 24;
+const REPORT = /^metrics-report-[0-9a-f]+\.json\.gz$/;
+export function keptReports(dir) {
+  const common = commonDir(dir), folder = common && path.join(common, 'hb/cache');
+  const fileOf = (args) => path.join(folder, `metrics-report-${createHash('sha256').update(JSON.stringify([dir, args])).digest('hex').slice(0, 24)}.json.gz`);
+  return {
+    load: (args) => folder && attempt(() => {
+      const kept = JSON.parse(gunzipSync(fs.readFileSync(fileOf(args))));
+      return kept.dir === dir && JSON.stringify(kept.args) === JSON.stringify(args) ? kept : null;
+    }),
+    save: (args, report) => folder && attempt(() => {
+      writeFile(fileOf(args), gzipSync(JSON.stringify({ dir, args, ...report })));
+      const files = fs.readdirSync(folder).filter((n) => REPORT.test(n)).map((n) => path.join(folder, n)).map((file) => ({ file, at: mtime(file) }));
+      for (const { file } of files.sort((a, b) => b.at - a.at).slice(KEEP_REPORTS)) attempt(() => fs.rmSync(file, { force: true }));
+    }),
   };
 }
 

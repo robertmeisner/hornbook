@@ -184,7 +184,7 @@ test('a kept good read 11 minutes old is answered unchanged and renewed once thr
   assert.equal(max, 1, 'through the queue, one at a time');
   assert.equal(tileValue(await metricsAt(a, read, signal, later), 'First-pass build rate'), '75%', 'the renewed report replaces it');
   fail = true;
-  const failing = NOW + 22 * MIN;
+  const failing = NOW + 22 * MIN + 1000;
   await metricsAt(a, read, signal, failing);
   await drain();
   assert.equal(defaults(), 3, 'the renewal was tried');

@@ -6,7 +6,9 @@
 // A missing measure is named as missing with its coverage, never shown as zero. DH-1258: a page whose read is pending
 // answers at once with a notice; DH-1748: the notice is a marked part the page script fills in place, with no reload.
 // DH-1474: a request answers from the kept reads of the report, the model comparison and the three trend reports. DH-1571: nothing is read at page start or on a timer; each request
-// queues the reads it needs, one at a time per page, and a kept read 10 minutes old is served and read again.
+// queues the reads it needs, and a kept read is served and read again ten minutes after its last try ended. DH-2885: two
+// reads run at a time, never two of one project; the last finished reports are kept on disk too, so a restarted page shows
+// them at once, with their age.
 // A measure table shows at most five rows, with a link to the address that shows the whole table. DH-1264: the page opens
 // with a dashboard of one model cohort (six headline tiles (DH-1747: Spend added, ahead of the pickers), a Period selector, a build-time line chart, a step-time bar
 // chart and a model comparison) read from the same default report and `headline`. DH-1390: the dashboard answers five
@@ -15,31 +17,54 @@
 // tile also carries a trend line of six weekly values of the shown cohort, read from three 7-day reports (each giving two
 // weeks), with its first-to-last change as a direction word and a percent of the first value, and a tick per release.
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
+import { keptReports } from '../components/backlog/lib/cache.mjs';
+import { REPORT_SCHEMA } from './metrics.mjs';
 import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
-import { chip, details, escapeHtml as esc, howLink, label, panel, problems, table, tabs } from './ui-components.mjs';
+import { ago, chip, details, escapeHtml as esc, howLink, label, panel, problems, table, tabs } from './ui-components.mjs';
 import { duration, money, percent, tokenText, tokens as tokenCount } from './ui-numbers.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { NOUN } from './ui-workflows.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
-const READ_MS = 15 * 60 * 1000;
+// The hb a report is made by, read again for each: an hb updated in place answers with its new version at once.
+const hbVersion = () => { try { return JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8')).version ?? null; } catch { return null; } };
+// DH-2885: a report that says nothing for this long is stopped, however long it takes in all.
+const SILENCE_MS = 15 * 60 * 1000;
+const PROGRESS = /^hb metrics: read(?:ing)? (?:(\d+) of )?(\d+) (runs|ledger changes)\b/;
+const GOES_ON = 'the next look goes on from what was read';
 const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 
 // The default reader: `hb metrics <args> --json` for the project's checkout, in a child process so the page keeps serving.
-export function readMetrics(project, args, signal) {
+// `progress(read, total, what)` is called for each progress line. `silenceMs` and `program` are there for its test.
+export function readMetrics(project, args, signal, { silenceMs = SILENCE_MS, program = HB, progress } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [HB, 'metrics', ...args, '--project', project.dir, '--json'], {
-      cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: READ_MS, signal,
+    const child = spawn(process.execPath, [program, 'metrics', ...args, '--project', project.dir, '--json'], {
+      cwd: project.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal,
       env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
     });
-    let out = '', err = '';
+    let out = '', rest = '', err = '', silent = false, timer;
+    const heard = () => { clearTimeout(timer); timer = setTimeout(() => { silent = true; child.kill(); }, silenceMs); };
+    heard();
     child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
-    child.stderr.setEncoding('utf8').on('data', (d) => { err += d; });
-    child.once('error', reject);
-    child.once('close', (code, signal) => {
-      if (code !== 0) return reject(new Error(lastLine(err || out) || `hb metrics ${signal ? `was stopped by ${signal}` : `exited ${code}`}`));
+    child.stderr.setEncoding('utf8').on('data', (d) => {
+      const lines = (rest + d).split('\n');
+      rest = lines.pop();
+      for (const line of lines) {
+        heard();
+        const told = PROGRESS.exec(line);
+        if (told) progress?.(Number(told[1] ?? 0), Number(told[2]), told[3]);
+        else if (line.trim()) err = line;
+      }
+    });
+    child.once('error', (error) => { clearTimeout(timer); reject(error); });
+    child.once('close', (code, stopped) => {
+      clearTimeout(timer);
+      if (silent) return reject(new Error(`it made no progress for ${Math.round(silenceMs / 60000)} min and was stopped; ${GOES_ON}`));
+      if (stopped) return reject(new Error(`it was stopped before it was done; ${GOES_ON}`));
+      if (code !== 0) return reject(new Error(lastLine(rest) || err || lastLine(out) || `hb metrics exited ${code}`));
       try { resolve(JSON.parse(out)); } catch { reject(new Error('hb metrics answered no JSON report')); }
     });
   });
@@ -47,32 +72,57 @@ export function readMetrics(project, args, signal) {
 
 const reads = new WeakMap();
 const readsOf = (project) => reads.get(project) ?? reads.set(project, new Map()).get(project);
-// DH-1571: one demand queue per page (its abort signal), or per project for a caller with no signal: one `read` call is
-// outstanding at a time, in demand order, and a queued read of a page that stopped is dropped.
+// DH-1571: one demand queue per page (its abort signal), or per project for a caller with no signal, in demand order; a
+// queued read of a page that stopped is dropped. DH-2885: two reads run at a time and never two of one project, so a big
+// project holds no small one up and no two processes replay one ledger.
+const AT_A_TIME = 2;
 const queues = new WeakMap();
 function pump(queue) {
-  while (!queue.busy && queue.jobs.length) {
-    const job = queue.jobs.shift();
-    if (job.signal?.aborted) job.drop();
-    else { queue.busy = true; job.run().finally(() => { queue.busy = false; pump(queue); }); }
+  for (let i = 0; i < queue.jobs.length;) {
+    const job = queue.jobs[i];
+    if (!job.signal?.aborted && (queue.busy.size >= AT_A_TIME || queue.busy.has(job.project))) { i += 1; continue; }
+    queue.jobs.splice(i, 1);
+    if (job.signal?.aborted) { job.drop(); continue; }
+    queue.busy.add(job.project);
+    job.run().finally(() => { queue.busy.delete(job.project); pump(queue); });
   }
 }
 // DH-1748: per project, how long its newest good read took, from the read's start to its end on the process clock (a
-// read settles outside any request, so the request clock cannot time it). Kept in memory only, for this hb ui process.
+// read settles outside any request, so the request clock cannot time it).
 const took = new WeakMap();
-// A read that never rejects: `done` is set when it settles; `at` is the request clock of the request that asked for it.
+// DH-2885: per project with a read outstanding, how many are and the entries asked for since the first of them. None of
+// these is read again before all have ended, and the ten minutes to the next read count from that end: reports slower
+// than ten minutes would otherwise be due again as fast as they come, for as long as a page is open.
+const rounds = new WeakMap();
+// A read that never rejects: `done` is set when it settles. By the request clock, `at` is when a request asked for it,
+// `from` when its reading started and `ended` when that ended; `by` is the hb that reads it and `progress` how far it is.
 function begin(project, read, args, signal, at) {
-  const entry = { done: false, at };
+  const entry = { project, done: false, at }, asked = Date.now(), clock = () => at + Date.now() - asked;
+  const round = rounds.get(project) ?? rounds.set(project, { left: 0, asked: [] }).get(project);
+  round.left += 1;
+  round.asked.push(entry);
   entry.settled = new Promise((resolve) => {
-    const end = () => { entry.done = true; resolve(); };
+    const end = () => {
+      entry.done = true;
+      entry.ended = clock();
+      round.left -= 1;
+      if (!round.left) { rounds.delete(project); for (const e of round.asked) e.ended = entry.ended; }
+      resolve();
+    };
     const key = signal ?? project;
-    const queue = queues.get(key) ?? queues.set(key, { busy: false, jobs: [] }).get(key);
+    const queue = queues.get(key) ?? queues.set(key, { busy: new Set(), jobs: [] }).get(key);
     queue.jobs.push({
+      project,
       signal,
       run: () => {
-        const start = Date.now();
-        return Promise.resolve().then(() => read(project, args, signal))
-          .then((value) => { entry.value = value; took.set(project, Date.now() - start); }, (error) => { entry.error = error ?? new Error('unreadable'); }).finally(end);
+        const start = Date.now(), from = clock(), by = hbVersion();
+        Object.assign(entry, { running: true, from, by });
+        const progress = (...told) => { entry.progress = told; };
+        return Promise.resolve().then(() => read(project, args, signal, { progress })).then((value) => {
+          entry.value = value;
+          took.set(project, Date.now() - start);
+          keptReports(project.dir).save(args, { hb: by, at: from, ended: clock(), value });
+        }).catch((error) => { entry.error = error ?? new Error('unreadable'); }).finally(end);
       },
       drop: () => { entry.error = new Error('the page stopped'); entry.forget?.(); end(); },
     });
@@ -85,29 +135,73 @@ function keep(project, args, entry) {
   mine.set(key, Object.assign(entry, { forget: () => { if (mine.get(key) === entry) mine.delete(key); } }));
   return entry;
 }
-// DH-1571: a good kept read this much older than the request's clock is served as it is and renewed once.
+// DH-2885: the last finished report of this checkout and question, from the disk, or null; one of another hb version
+// counts when it has the shape this one draws. `spoiled` holds the projects of which a view could not draw one.
+const spoiled = new WeakSet();
+function lastKept(project, args, now) {
+  const kept = spoiled.has(project) ? null : keptReports(project.dir).load(args);
+  const value = kept?.value, p = value?.projects?.[0];
+  const whole = value?.schemaVersion === REPORT_SCHEMA && (args.includes('--view') ? Array.isArray(p?.columns) : value.measures && p?.current && p.previous);
+  if (!whole || !Number.isFinite(kept.at) || !Number.isFinite(kept.ended)) return null;
+  if (!took.has(project)) took.set(project, Math.max(0, kept.ended - kept.at));
+  const from = Math.min(kept.at, now);
+  return keep(project, args, { project, disk: true, done: true, at: from, from, ended: Math.min(kept.ended, now), by: kept.hb, value });
+}
+// Draws a view; when that fails over reports from the disk they count as none, and it is drawn once more.
+function drawn(project, draw) {
+  try { return draw(); } catch (error) {
+    const mine = readsOf(project), old = [...mine].filter(([, e]) => e.disk);
+    if (!old.length) throw error;
+    spoiled.add(project);
+    for (const [key, e] of old) { if (e.renewing) keep(project, JSON.parse(key), e.renewing); else mine.delete(key); }
+    return draw();
+  }
+}
+// DH-1571: a good kept read is served as it is and renewed once when it is due: this long after the last try for it
+// ended, well or badly, or at once when another hb version made it.
 const STALE_MS = 10 * 60 * 1000;
-// One kept read per project and address; a request starts one only when none is kept, and renews a stale good one.
+const due = (entry, now) => entry.done && !entry.error && !entry.renewing && !rounds.get(entry.project)?.asked.includes(entry)
+  && (now - entry.ended >= STALE_MS || (!entry.failed && entry.by !== hbVersion()));
+// One kept read per project and address; a request starts one only when none is kept, in memory or on the disk.
 function cached(project, read, args, signal, now) {
-  const kept = readsOf(project).get(JSON.stringify(args));
+  const kept = readsOf(project).get(JSON.stringify(args)) ?? lastKept(project, args, now);
   if (!kept) return keep(project, args, begin(project, read, args, signal, now));
-  if (kept.done && !kept.error && !kept.renewing && now - kept.at >= STALE_MS) renew(project, read, args, signal, now, kept);
+  if (due(kept, now)) renew(project, read, args, signal, now, kept);
   return kept;
 }
-// The renewal replaces the kept read when it settles good; a failed or dropped one keeps it. The mark stops a second one.
+// The renewal replaces the kept read when it settles good; a failed one leaves it, with the reason.
 function renew(project, read, args, signal, now, old) {
-  old.renewing = true;
-  const entry = begin(project, read, args, signal, now);
+  const entry = old.renewing = begin(project, read, args, signal, now);
+  rounds.get(project).asked.push(old);
   entry.settled.then(() => {
-    old.renewing = false;
-    if (!entry.error && readsOf(project).get(JSON.stringify(args)) === old) keep(project, args, entry);
+    old.renewing = null;
+    if (entry.error) old.failed = reason(entry);
+    else if (readsOf(project).get(JSON.stringify(args)) === old) keep(project, args, entry);
   });
 }
-// A settled read's outcome; a failure is named once and then dropped, so the next request tries again.
+const reason = (entry) => lastLine(entry.error.message ?? entry.error) || 'unreadable';
+// A settled read's outcome; a failure is named and then dropped, so the next request tries again, but not while other
+// reads of the project run: a page that looks on for those would start it over and over (DH-2885).
 function outcome(entry) {
   if (!entry.error) return { value: entry.value };
-  entry.forget();
-  return { problem: `hb metrics could not be read: ${lastLine(entry.error.message ?? entry.error) || 'unreadable'}` };
+  if (!rounds.has(entry.project)) entry.forget();
+  return { problem: `hb metrics could not be read: ${reason(entry)}` };
+}
+// DH-2885: how old the oldest of the shown reports is, counted from the start of its reading, which other hb made one of
+// them, and whether a new one is being made or the last try failed: `{ ms, html }`, or null when none is shown.
+function ageOf(shown, now) {
+  const good = shown.filter((e) => e?.done && !e.error);
+  if (!good.length) return null;
+  const from = Math.min(...good.map((e) => e.from)), version = hbVersion();
+  const other = good.find((e) => e.by && e.by !== version), failed = good.find((e) => e.failed);
+  const next = good.some((e) => e.renewing) ? ' · a new report is being made' : failed ? ` · the last try for a new report failed: ${esc(failed.failed)}` : '';
+  return { ms: now - from, html: `Read ${ago(new Date(from).toISOString(), now)}${other ? ` · made by hb ${esc(other.by)}` : ''}${next}` };
+}
+// The age line of a Metrics view, empty while it shows no report. For the page script, `data-shown` names each shown
+// report by its place and start, and `data-renewing` says that a new one is being made.
+function ageLine(shown, now) {
+  const names = shown.flatMap((e, i) => (e?.done && !e.error ? [`${i}-${e.from}`] : []));
+  return `<p id="metrics-age" class="metrics-age" data-shown="${names.join(' ')}"${shown.some((e) => e?.renewing) ? ' data-renewing' : ''}>${ageOf(shown, now)?.html ?? ''}</p>`;
 }
 
 // ---- the address ----------------------------------------------------------------------------------------------------
@@ -349,14 +443,14 @@ ${sourcesLine(p.coverage)}`;
 function ladderView(project, id, query, read, signal, now) {
   const view = VIEWS[id];
   const when = periodOf(query, now);
-  const head = (body, pending = false) => live(`<h1>Metrics: ${esc(view.label)}</h1>${metricTabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${part('metrics-report', pending, body)}`);
+  const head = (body, pending = false, shown = []) => live(`<h1>Metrics: ${esc(view.label)}</h1>${metricTabs(project.key, when.params, `/${id}`)}${problems(when.notes)}${ageLine(shown, now)}${part('metrics-report', pending, body)}`);
   if (when.problems.length) return head(problems(when.problems));
   const first = cached(project, read, when.args, signal, now);
   if (!first.done) return head(computing('report', first, now, project), true);
   const base = outcome(first);
   if (base.problem) return head(problems([base.problem]));
   const options = choices(base.value.projects?.[0]);
-  if (!options.size) return head('<p class="empty">The report records no model step in this period, so there is nothing to compare. Try an earlier period with <code>?since=</code> and <code>?until=</code>.</p>');
+  if (!options.size) return head('<p class="empty">The report records no model step in this period, so there is nothing to compare. Try an earlier period with <code>?since=</code> and <code>?until=</code>.</p>', false, [first]);
   const asked = query.get('step');
   // DH-1786: without an address value, the step, then its model or class, that ran most in the period; ties keep the order.
   const sel = { step: STEP.test(asked ?? '') ? asked : most([...options.keys()], (s) => options.get(s).runs) };
@@ -370,13 +464,13 @@ function ladderView(project, id, query, read, signal, now) {
   const pickers = `<details class="ladder-choices"><summary>${esc(chosen)}</summary>${pick('Step', [...options.keys()].map((s) => [s, [['step', s]]]), sel.step)
     + (view.needs === 'model' ? pick('Model', [...(here?.models ?? [])].sort().map((m) => [m, [['step', sel.step], ['model', m]]]), sel.model) : '')
     + (view.needs === 'class' ? pick('Class', MODEL_CLASSES.filter((c) => here?.classes.has(c)).map((c) => [c, [['step', sel.step], ['class', c]]]), sel.class) : '')}</details>`;
-  if (view.needs && !sel[view.needs]) return head(`<p class="cross-banner">${esc(view.label)}: ${esc(view.what(sel))}</p>${pickers}<p class="empty">This step has no ${view.needs} to compare.</p>`);
+  if (view.needs && !sel[view.needs]) return head(`<p class="cross-banner">${esc(view.label)}: ${esc(view.what(sel))}</p>${pickers}<p class="empty">This step has no ${view.needs} to compare.</p>`, false, [first]);
   const args = ['--view', id, '--step', sel.step, ...(sel.model ? ['--model', sel.model] : []), ...(sel.class ? ['--class', sel.class] : []), ...when.args];
   const entry = cached(project, read, args, signal, now);
   const named = `${view.what(sel)}${sel.model ? ` for ${sel.model}` : ''}${sel.class ? ` in class ${sel.class}` : ''}`;
   const banner = `<p class="cross-banner"><strong>Cross-cohort comparison.</strong> ${esc(named)}. The columns are different model setups, set side by side on purpose. It is observational: cost or time alone says nothing about quality.</p>`;
   // The view read is a part of its own inside the report's, so an open pickers fold stays open while it fills in.
-  const result = (body, pending = false) => head(`${banner}${pickers}${part('metrics-view', pending, body)}`);
+  const result = (body, pending = false) => head(`${banner}${pickers}${part('metrics-view', pending, body)}`, false, [first, entry]);
   if (!entry.done) return result(computing('report', entry, now, project), true);
   const got = outcome(entry);
   if (got.problem) return result(problems([got.problem]));
@@ -486,13 +580,13 @@ function trendReads(project, read, now, signal) {
 
 // The six weeks, oldest first, each `{ since, window }` with a null window while its read is pending or failed; the
 // releases of the settled reads, each once, as ticks on their weeks; and one note naming each pending or failed read.
-// `wait(names, since)` is the waiting place of the pending reads, `since` the earliest start among them; none without it.
+// `wait(names, reads)` is the waiting place of the pending reads; none without it.
 function weeks(reads, wait = () => '') {
-  const list = [], releases = new Map(), pending = [], failed = [], starts = [];
+  const list = [], releases = new Map(), pending = [], failed = [], waits = [];
   for (const { end, entry } of [...reads].reverse()) {
     const name = `${dayLabel(utcDate(end - 2 * WEEK_MS))} to ${dayLabel(utcDate(end - DAY_MS))}`;
     let p = null;
-    if (!entry.done) { pending.push(name); starts.push(entry.at); }
+    if (!entry.done) { pending.push(name); waits.push(entry); }
     else {
       const got = outcome(entry);
       if (got.problem) failed.push(`<p class="trend-note"><span class="gap">missing</span> The trend for the weeks ${esc(name)}: ${esc(got.problem)}</p>`);
@@ -505,7 +599,7 @@ function weeks(reads, wait = () => '') {
   const marks = [...releases.values()].map((r) => ({ r, at: Date.parse(r.at) })).sort((a, b) => a.at - b.at)
     .map(({ r, at }) => ({ r, at, week: weekOf(at) })).filter((m) => m.week >= 0);
   const names = pending.length > 1 ? `${pending.slice(0, -1).join(', ')} and ${pending.at(-1)}` : pending[0];
-  const waiting = pending.length ? wait(names, Math.min(...starts)) : '';
+  const waiting = pending.length ? wait(names, waits) : '';
   return { list, marks, read: list.some((w) => w.window), note: waiting + failed.join(''), pending: pending.length > 0, failed: failed.join('') };
 }
 
@@ -549,24 +643,29 @@ function trendLine(t, trend, key, caption = true) {
 // DH-1470: `pending` marks a 7-day report or a weekly read still running; the Overview then draws a placeholder, so the
 // answer carries only the refresh tag and no sentence (the Metrics view keeps its own note).
 const OVERVIEW_TILES = TILES.filter((t) => t.label === 'Median lead time' || t.label === 'First-pass build rate');
-export function overviewTrend(project, read, now, signal) {
+export const overviewTrend = (project, read, now, signal) => drawn(project, () => trendOf(project, read, now, signal));
+function trendOf(project, read, now, signal) {
   const entry = cached(project, read, [], signal, now);
   if (!entry.done) return { pending: true, line: REFRESH };
   const got = outcome(entry);
   const p = got.value?.projects?.[0];
   const key = p ? dashCohort(p) : null;
   if (!key) return { line: `<p class="trend-note"><span class="gap">missing</span> ${esc(got.problem ?? 'No model cohort ran in the last 7 days, so there is no trend to draw.')}</p>` };
-  const trend = weeks(trendReads(project, read, now, signal));
+  const weekly = trendReads(project, read, now, signal), trend = weeks(weekly);
+  // DH-2885: reports ten minutes old or more are shown with their age.
+  const age = ageOf([entry, ...weekly.map((w) => w.entry)], now);
+  const aged = age.ms >= STALE_MS ? `<p class="trend-note">${age.html}</p>` : '';
   const title = cohortLabel(key, p.cohorts?.find((c) => c.key === key), p.cohorts ?? []).title;
-  if (trend.pending) return { pending: true, title, figures: [], note: REFRESH + trend.failed };
+  if (trend.pending) return { pending: true, title, figures: [], note: REFRESH + trend.failed + aged };
   const figures = trend.read ? OVERVIEW_TILES.map((t) => ({ label: t.label, html: trendLine(t, trend, key) })) : [];
-  return { title, figures, note: trend.note };
+  return { title, figures, note: trend.note + aged };
 }
 
 // DH-1470: the Overview's first-pass build rate and cost per task for the last 7 days, from the default report the trend
 // reads, for the cohort the dashboard opens on. Leave failed reads cached for the trend to explain.
 const HEADLINE_TILES = ['First-pass build rate', 'Cost per task'].map((label) => TILES.find((t) => t.label === label));
-export function overviewHeadline(project, read, now, signal) {
+export const overviewHeadline = (project, read, now, signal) => drawn(project, () => headlineOf(project, read, now, signal));
+function headlineOf(project, read, now, signal) {
   const entry = cached(project, read, [], signal, now);
   if (!entry.done) return { pending: true };
   const p = entry.error ? null : entry.value?.projects?.[0];
@@ -681,24 +780,38 @@ function cohortChart(p, how = '') {
 const COMPARE = ['--view', 'provider', '--step', 'hornbook-task.implement', '--class', 'frontier'];
 // The Overview's pending Metrics places still reload the page (DH-1748 leaves them as they are).
 const REFRESH = '<meta http-equiv="refresh" content="5">';
-// DH-1748: the usual time of a read, from the project's newest good read in this process; none before one finished.
+// DH-1748: the usual time of a read, from the project's newest good read; none before one finished.
 const usual = (project) => (took.has(project) ? ` (usually about ${Math.max(1, Math.round(took.get(project) / 60000))} min)` : '');
-// DH-1686: a read still running shows the sliding bar, a clock from its start (`at`, the clock of the request that asked
-// for it) and the countdown to the page script's next look; DH-1748 adds the usual time.
-const computing = (what, entry, now, project) => waitingFor(`The ${what} is being computed${usual(project)}`, { since: entry.at, now });
+// DH-2885: how far a running read says it is.
+const soFar = (entry) => (entry.progress ? `, ${esc(entry.progress[0])} of ${esc(entry.progress[1])} ${esc(entry.progress[2])} read` : '');
+// DH-1686: a read not yet done shows the sliding bar, a clock from when it was asked for (`at`) and the countdown to the
+// page script's next look; DH-1748 adds the usual time and DH-2885 how far it is, or that it waits for reads before it.
+const computing = (what, entry, now, project) => waitingFor(entry.running ? `The ${what} is being computed${soFar(entry)}${usual(project)}` : `The ${what} waits its turn`, { since: entry.at, now });
 // DH-1748: a part of the page the script below fills in; `data-pending` while its read runs. The id stays when it is done.
 const part = (id, pending, body) => `<div id="${id}"${pending ? ' data-pending' : ''}>${body}</div>`;
-// Every 5 seconds while a part is pending, the script fetches this address and swaps each pending part for the part of the
-// same id in the answer, so the rest of the page (an open fold, the scroll) stays; it stops when none is pending. The clock
+// Every 5 seconds while a part is pending or a new report is being made, the script fetches this address. While the answer
+// still has every report the page shows, it swaps each pending part for the part of the same id, and the age line. Once
+// one of them is replaced (DH-2885) it waits until all new ones are there and then changes the whole report and its age
+// together, so no old number is ever called new; an open fold is found again by its title without its counts. The clock
 // script counts every countdown from the page's load, so a new countdown is moved on by the time since then.
-const LIVE = `(function(){var start=Date.now();
-function pending(){return document.querySelectorAll('[data-pending]')}
-function look(){fetch(location.href,{headers:{accept:'text/html'}}).then(function(r){return r.ok?r.text():null}).then(function(text){if(!text)return;
-var d=new DOMParser().parseFromString(text,'text/html'),old=pending();for(var i=0;i<old.length;i++){var n=old[i].id&&d.getElementById(old[i].id);if(!n)continue;
-var c=n.querySelectorAll('time.countdown');for(var j=0;j<c.length;j++)c[j].setAttribute('datetime','PT'+(Math.round((Date.now()-start)/1000)+5)+'S');
-old[i].replaceWith(document.importNode(n,true))}},function(){}).then(function(){if(pending().length)setTimeout(look,5000)})}
-if(pending().length)setTimeout(look,5000);})();`;
-const live = (page) => (page.includes(' data-pending>') ? `${page}<script id="metrics-live">${LIVE}</script>` : page);
+const LIVE = `(function(){var start=Date.now(),all=[].slice;
+function waits(d){return d.querySelector('[data-pending]')||d.querySelector('[data-renewing]')}
+function shown(d){var a=d.getElementById('metrics-age');return (a&&a.getAttribute('data-shown')||'').split(' ').filter(Boolean)}
+function title(f){var s=f.querySelector('summary');return s?s.textContent.replace(/\\d+/g,''):''}
+function put(old,n){if(!old||!n)return;
+all.call(n.querySelectorAll('time.countdown')).forEach(function(c){c.setAttribute('datetime','PT'+(Math.round((Date.now()-start)/1000)+5)+'S')});
+var open=all.call(old.querySelectorAll('details')).filter(function(f){return f.open}).map(title);
+all.call(n.querySelectorAll('details')).forEach(function(f){if(open.indexOf(title(f))>=0)f.open=true});
+old.replaceWith(document.importNode(n,true))}
+function change(d){var now=shown(d),same=shown(document).every(function(r){return now.indexOf(r)>=0}),hold=!same&&waits(d);
+if(!same&&!hold)put(document.getElementById('metrics-report'),d.getElementById('metrics-report'));
+else all.call(document.querySelectorAll('[data-pending]')).forEach(function(old){var n=old.id&&d.getElementById(old.id);if(n&&(!hold||n.hasAttribute('data-pending')))put(old,n)});
+if(!hold)put(document.getElementById('metrics-age'),d.getElementById('metrics-age'))}
+function look(){fetch(location.href,{headers:{accept:'text/html'}}).then(function(r){return r.ok?r.text():null}).then(function(text){if(!text)return true;
+var d=new DOMParser().parseFromString(text,'text/html');change(d);return waits(d)},function(){return true}).then(next)}
+function next(more){if(more)setTimeout(look,5000)}
+next(waits(document))})();`;
+const live = (page) => (/ data-(?:pending|renewing)>/.test(page) ? `${page}<script id="metrics-live">${LIVE}</script>` : page);
 function comparison(project, entry, now) {
   const block = (body, pending = false) => part('metrics-compare', pending, panel('Model comparison', body, 'compare'));
   if (!entry.done) return block(computing('comparison', entry, now, project), true);
@@ -737,14 +850,14 @@ function dashboard(project, p, when, asked, compare, trend, picker) {
   return `${tiles(p, key, trend, how)}${picker}<div class="picker dash-cohort">${label('Cohort')}${how('the-model-cohort')}${link(p.cohorts?.find((c) => c.key === key) ?? { key })}${more}</div><div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
 }
 
-async function metricsPage(project, query, read, signal, now) {
+function metricsPage(project, query, read, signal, now) {
   const when = periodOf(query, now);
   const picker = periodPicker(project.key, when);
   // The Period picker sits in the head unless the dashboard draws it after its tiles.
-  const head = (body, withPicker = true, pending = false) => live(`<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
+  const head = (body, withPicker = true, pending = false, shown = []) => live(`<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
 ${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same and whether that is better or worse, and gives each tile's change over six weekly reports the same way, with its percent of the first week.</p>
-<p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it, one report at a time, and kept; a request that finds a kept report ${esc(STALE_MS / 60000)} minutes old or more gets it at once and has it read again.</p>`)}
-${metricTabs(project.key, when.params, '')}${problems(when.notes)}${part('metrics-report', pending, `${withPicker ? picker : ''}${body}`)}`);
+<p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it and kept, also for the next start of <code>hb ui</code>. Two reports are read at a time, never two of one project; the others say that they wait. A request that comes ${esc(STALE_MS / 60000)} minutes or more after the last read ended gets the kept report at once, with its age, and has a new one made; this page then changes the numbers and their age together. A report that makes no progress for ${esc(SILENCE_MS / 60000)} minutes is stopped, and the next one goes on from what was read.</p>`)}
+${metricTabs(project.key, when.params, '')}${problems(when.notes)}${ageLine(shown, now)}${part('metrics-report', pending, `${withPicker ? picker : ''}${body}`)}`);
   if (when.problems.length) return head(problems(when.problems));
   const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;
   // DH-1571: the request demands its reads, the report first, then the comparison and the trend; each is kept.
@@ -754,11 +867,14 @@ ${metricTabs(project.key, when.params, '')}${problems(when.notes)}${part('metric
   if (!entry.done) return head(computing('report', entry, now, project), true, true);
   const got = outcome(entry);
   if (got.problem) return head(problems([got.problem]));
-  let drawn = false;
-  const wait = (names, since) => waitingFor(`The trend is being read for the weeks ${esc(names)}${usual(project)}`, { since, now, cls: 'trend-note' });
-  const board = (p) => { drawn = true; return dashboard(project, p, when, query.get('cohort'), comparison(project, compare, now), weeks(trend, wait), picker); };
+  let dashed = false;
+  const wait = (names, waits) => {
+    const running = waits.find((e) => e.running);
+    return waitingFor(running ? `The trend is being read for the weeks ${esc(names)}${soFar(running)}${usual(project)}` : `The trend waits its turn for the weeks ${esc(names)}`, { since: Math.min(...waits.map((e) => e.at)), now, cls: 'trend-note' });
+  };
+  const board = (p) => { dashed = true; return dashboard(project, p, when, query.get('cohort'), comparison(project, compare, now), weeks(trend, wait), picker); };
   const body = defaultView(project, got.value, when.params, only, board, query.get('cohort'));
-  return head(body, !drawn);
+  return head(body, !dashed, false, [entry, ...(dashed ? [compare, ...trend.map((w) => w.entry)] : [])]);
 }
 
 // DH-1857: Chromatic Motion. Every surface is glass with a light streak along its top edge in its own hue (--ink): the
@@ -906,6 +1022,8 @@ table.metrics.compare td{white-space:nowrap;font-variant-numeric:tabular-nums}
 .tile .trend-point{fill:var(--ink-line)}
 .trend-release{stroke:var(--warn);stroke-width:2}
 .trend-finding{font-size:var(--text-xs);color:var(--muted)}
+.metrics-age{margin:0 0 10px;font-size:var(--text-sm);color:var(--muted);overflow-wrap:anywhere}
+.metrics-age:empty{display:none}
 .trend-note{margin:0 0 14px;font-size:var(--text-sm);color:var(--muted)}
 @keyframes cm-bar{from{transform:scaleX(0)}}
 @keyframes cm-split{from{opacity:0;transform:translate3d(0,12px,0);filter:blur(4px);text-shadow:-6px 0 var(--ca-1),6px 0 var(--ca-2)}}
@@ -930,14 +1048,14 @@ export const METRICS_VIEW = {
   label: 'Metrics',
   manual: 'metrics',
   icon: ICON,
-  help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. It is read-only and computes nothing.',
+  help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. The line above the numbers says how old they are and whether a new report is being made. It is read-only and computes nothing.',
   style: STYLE,
   keepOnSwitch: true,
   route({ project, parts, query, ctx, metrics = readMetrics, signal }) {
     if (parts[2] !== 'metrics') return null;
     const now = ctx?.now ?? Date.now();
-    if (parts.length === 3) return metricsPage(project, query, metrics, signal, now);
-    if (parts.length === 4 && Object.hasOwn(VIEWS, parts[3])) return ladderView(project, parts[3], query, metrics, signal, now);
+    if (parts.length === 3) return drawn(project, () => metricsPage(project, query, metrics, signal, now));
+    if (parts.length === 4 && Object.hasOwn(VIEWS, parts[3])) return drawn(project, () => ladderView(project, parts[3], query, metrics, signal, now));
     return null;
   },
 };

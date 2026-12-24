@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { taskSize } from '../components/backlog/lib/format.mjs';
 import { usdSum } from './costs.mjs';
-import { DAY, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
+import { DAY, REPORT_SCHEMA, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
 import { LATER_FIX_MEASURES, repairLinks } from './metrics-later-fixes.mjs';
 import { qualityRows } from './metrics-quality.mjs';
 import { MODEL_CLASSES, modelClassOf, readProjectModelClasses } from './model-classes.mjs';
@@ -379,7 +379,7 @@ export function cohortView(sources, [since, until], spec) {
 
 export function viewReport(projects, windows, spec) {
   const { view, workflow, step, model, class: cls } = spec;
-  return { schemaVersion: 2, crossCohort: true, view, step: `${workflow}.${step}`, ...(model && { model }), ...(cls && { class: cls }),
+  return { schemaVersion: REPORT_SCHEMA, crossCohort: true, view, step: `${workflow}.${step}`, ...(model && { model }), ...(cls && { class: cls }),
     projects: projects.map(({ project, sources }) => ({ project, coverage: sources.coverage, ...cohortView(sources, windows.current, spec) })) };
 }
 

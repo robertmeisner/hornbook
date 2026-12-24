@@ -429,10 +429,13 @@ export function countWindow(sources, [since, until], by) {
   };
 }
 
+// The shape of a report. The Metrics page shows a kept report of another hb version only when it has this one (DH-2885).
+export const REPORT_SCHEMA = 2;
+
 export function metricsReport(projects, windows, by) {
   const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source, target }]) =>
     [id, { name, definition, unit, source, ...(target !== undefined && { target }), observed: observedKind(id) }]));
-  return { schemaVersion: 2, measures, projects: projects.map(({ project, sources }) => {
+  return { schemaVersion: REPORT_SCHEMA, measures, projects: projects.map(({ project, sources }) => {
     const current = cohortWindow(sources, windows.current, by), previous = cohortWindow(sources, windows.previous, by);
     // DH-1264: the dashboard's headline values, for every cohort either window holds, and the releases of both windows.
     const keys = [...new Set([...current.cohorts, ...previous.cohorts])];

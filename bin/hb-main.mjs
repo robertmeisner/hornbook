@@ -570,12 +570,22 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           return print(result, formatChange);
         }
         // DH-1331: include older builds for completions in either report window; progress goes to stderr, never stdout.
+        // DH-2885: a line every so many reads and at least every few seconds, which the Metrics page of hb ui reads too.
         const since = windows.previous[0];
+        const teller = (every, what) => {
+          let last = Date.now();
+          return (read, total) => {
+            if (!read || (read % every && Date.now() - last < 3000)) return;
+            last = Date.now();
+            console.error(`hb metrics: read ${read} of ${total} ${what}`);
+          };
+        };
+        const ledgerProgress = teller(500, 'ledger changes'), runProgress = teller(100, 'runs');
         const progress = (read, total) => {
           if (!read) console.error(`hb metrics: reading ${total} runs finished since ${iso(since)}`);
-          else if (read % 100 === 0) console.error(`hb metrics: read ${read} of ${total} runs`);
+          runProgress(read, total);
         };
-        const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress, until: spec ? undefined : windows.current[1] }) }));
+        const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress, ledgerProgress, until: spec ? undefined : windows.current[1] }) }));
         if (spec) {
           const result = viewReport(sources, windows, spec);
           return print(result, formatView);

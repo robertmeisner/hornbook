@@ -87,7 +87,7 @@ const TREND = [['--since', '2026-11-25', '--until', '2026-12-02'], ['--since', '
 async function ready(url) {
   for (let i = 0; i < 200; i++) {
     const page = await fetchPage(url);
-    if (!page.body.includes(NOTICE) && !page.body.includes('waits its turn')) return page;
+    if (!page.body.includes(NOTICE) && !page.body.includes('The report waits its turn')) return page;
     await new Promise((r) => setTimeout(r, 10));
   }
   throw new Error(`${url} still answers the notice`);

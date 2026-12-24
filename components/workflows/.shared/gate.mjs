@@ -10,7 +10,7 @@ import { DETACHED, STOP_SIGNALS, endTree, psGroupMembers, whenReady } from './pr
 import { reproductionFault } from './reproduction.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
-import { PROSE, wordMergeFile } from './wordmerge.mjs';
+import { wordMergeFile } from './wordmerge.mjs';
 import writes from './test-writes.cjs';
 import { LEAK_GUARD, leakOwners, partialFailure, planOf } from './leak-owners.mjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
@@ -3472,7 +3472,7 @@ const CONFLICT_IDENTITY = { GIT_AUTHOR_NAME: 'hb-conflict', GIT_AUTHOR_EMAIL: 'h
 // The prepare gate: fetches the integration branch, starts a merge of it with --no-commit and lists the files git left
 // conflicted in conflict.json, with the files the integration side renamed or copied a conflicted file's lines into as
 // `carried` (DH-1494) and the files the task branch changed since the merge base as `taskChanged` (DH-1508). Conflicted
-// Markdown and YAML files it merged word by word, as the lane does, are staged and listed as `wordMerged` (DH-1785).
+// files it merged word by word, as the lane does, are staged and listed as `wordMerged` (DH-1785, DH-2839).
 // stdout is exactly `clean` (no conflicted file is left) or `conflict`, which the resolve step's `when:` compares.
 async function conflictPrepare(outDir, message) {
   if (!outDir) die('usage: conflict-prepare <run artifacts folder> <message>');
@@ -3499,9 +3499,9 @@ async function conflictPrepare(outDir, message) {
     git('merge', '--abort');
     die(`merging ${ref} failed with no conflicted file: ${gitFailure(res)}`);
   }
-  // DH-1785: the documentation files the lane would word-merge are merged word by word first, as the lane does; a file
+  // DH-1785: the files the lane would word-merge are merged word by word first, by the same rule (DH-2839); a file
   // with no block left is staged, and the agent runs only when a conflicted file is left.
-  const wordMerged = conflicted.filter((f) => PROSE.test(f) && wordMergeFile(process.cwd(), f).left === 0 && git('add', '--', f).status === 0);
+  const wordMerged = conflicted.filter((f) => wordMergeFile(process.cwd(), f).left === 0 && git('add', '--', f).status === 0);
   const state = conflicted.length > wordMerged.length ? 'conflict' : 'clean';
   const base = conflicted.length ? gitOut('merge-base', head, theirs) : null;
   const carried = base ? carriedFiles(base, theirs, conflicted) : [];

@@ -31,7 +31,7 @@ import { acquireHeavyCheckSync, ADMITTED_ENV } from '../components/backlog/lib/h
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
+import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
 import { lockName, sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
@@ -240,7 +240,7 @@ function handOff(project, lane, { task, base, reviewedHead: rh, files, empty = f
       : `Who acts: the claimant of ${task}, under its own --as, once ${on(lane)} holds the lane commits listed under each file (hb lane status shows no lane once it has landed); hb pump starts this run itself once the lane has landed.`;
   fs.writeFileSync(file, `${[
     `# ${task}: integration conflict in ${files.join(', ')}`, '',
-    `The lane for ${lane.integration} could not merge the reviewed head ${rh} of ${task} onto the lane at ${base} (merge base ${mb}): these files conflict and are not prose the lane merges word by word. The lane left ${task} out and went on with the other tasks; nothing of ${task} was pushed or recorded.`, '',
+    `The lane for ${lane.integration} could not merge the reviewed head ${rh} of ${task} onto the lane at ${base} (merge base ${mb}): these files conflict, and the lane could not settle every conflict by merging words or imports. The lane left ${task} out and went on with the other tasks; nothing of ${task} was pushed or recorded.`, '',
     `${who} The run merges ${r}/${lane.integration} into ${branch} in a worktree of its own, an agent resolves only the conflicted files, and hb run publishes the merge:`, '',
     `hb run hornbook-conflict --task ${task} --as <actor>`, '',
     `A run that fails commits nothing; its conflict-handoff.json says why, and the conflict goes back to the coordinator.`, '',
@@ -382,8 +382,7 @@ function addTask(project, lane, task, lines, earlier = []) {
     const left = [];
     const lock = lockName(project);
     for (const f of files) {
-      const r = f === lock ? mergeLock(wt, f)
-        : PROSE.test(f) ? wordMergeFile(wt, f) : { merged: 0, left: 1, note: 'not a prose file, so it is not merged word by word' };
+      const r = f === lock ? mergeLock(wt, f) : wordMergeFile(wt, f);
       lines.push(`${task}: ${f}: ${r.note ?? `${r.merged} block(s) merged word by word, ${r.left} left`}`);
       if (r.left) left.push(f);
     }
@@ -403,10 +402,10 @@ function addTask(project, lane, task, lines, earlier = []) {
     }
     out(wt, 'add', '--', ...files);
     out(wt, 'commit', '-q', '-F', message);
-    const prose = files.filter((f) => f !== lock);
+    const byWord = files.filter((f) => f !== lock);
     how = [
       files.includes(lock) && `merged ${lock} by entry`,
-      prose.length && `conflict merged word by word: ${prose.join(' ')}`,
+      byWord.length && `conflict merged word by word: ${byWord.join(' ')}`,
     ].filter(Boolean).join('; ');
   }
   lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);

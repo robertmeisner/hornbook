@@ -1,12 +1,12 @@
-// Word-level merge for prose that keeps a whole paragraph on one line: two tasks that each change a few words of the same
-// paragraph conflict line by line although their changes do not touch. Each conflict block is merged word by word with
+// Word-level merge for files with long lines, prose first: two tasks that each change a few words of the same paragraph
+// conflict line by line although their changes do not touch. Each conflict block is merged word by word with
 // git merge-file; a block whose two sides changed the same words stays a conflict. The merge proves nothing about
 // meaning (two changed words may stand next to each other), so a word-merged commit always goes to an independent recheck.
 // The merge itself is the shipped module the hornbook-conflict prepare gate runs too (DH-1785), here its host copy
 // components/backlog/lib/wordmerge.mjs; this module re-exports it and keeps the reviewer's material.
 import { git } from './util.mjs';
 
-export { mergeWords, PROSE, wordMergeFile } from '../components/backlog/lib/wordmerge.mjs';
+export { mergeWords, wordMergeFile } from '../components/backlog/lib/wordmerge.mjs';
 
 const words = (s) => s.trim().split(/\s+/);
 

@@ -14,7 +14,6 @@ import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { journalNotes } from './journal-damage.mjs';
-import { addressOf } from './ui-documents.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { bar, chip, dash, details, escapeHtml as esc, howLink, label, newTab, panel, sign, signOf, stableLink, table, taskLink as taskPart } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
@@ -824,9 +823,7 @@ async function workflowsView(project, ctx, query) {
   const openRow = open && landingMatches(list.f, open) ? [open] : [];
   const rows = [...(list.f.page === 1 ? openRow : []), ...running, ...settledRows(recorded, liveById)];
   const sources = [problem ? `The open landing's state cannot be read: ${problem}` : null, journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null].filter(Boolean);
-  // shortcut: the guide link opens the project's Documents copy of run-records.md, absent where a project does not commit
-  // hb's guide; link hb's own guide when hb ui serves it.
-  const damage = journalNotes(project.dir, journal).map((n) => `<p class="unavailable">${esc(n.text)}${n.guide ? ` <a href="${esc(addressOf(project.key, n.guide.file))}#${n.guide.anchor}">${esc(n.guide.text)}</a>` : ''}</p>`).join('');
+  const damage = journalNotes(project.dir, journal).map((n) => `<p class="unavailable">${esc(n.text)}${n.guide ? ` ${esc(n.guide.text)}: hb guide ${path.basename(n.guide.file, '.md')}#${n.guide.anchor}` : ''}</p>`).join('');
   const explicit = rows.find(r => !r.landing && rowKey(r) === query?.get('inspect'));
   let row = explicit ?? rows.find(r => r.active && !r.landing);
   let chosen, refused = null;

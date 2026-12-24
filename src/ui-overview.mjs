@@ -10,7 +10,7 @@ import path from 'node:path';
 import { stepCause } from '../components/backlog/lib/continuation.mjs';
 import { errorView, listArgs } from './ui-backlog.mjs';
 import { readPreview } from './clean-preview.mjs';
-import { ago, MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
+import { ALL_RUNS, ago, MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { hasOpenLanding, runLabel } from './ui-own-runs.mjs';
@@ -22,6 +22,7 @@ import { runRecordReader } from './runs.mjs';
 import { overviewMedia } from './ui-media.mjs';
 import { mediaIcons } from './ui-media-icons.mjs';
 import { FOLD_AT, RUN_HEADERS, idTitle, runCells, runList, workflowLink as runLink } from './ui-run-row.mjs';
+import { SYSTEMS, reports } from './ui-run-sources.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
 import { TRACK_SCRIPT, TRACK_STYLE, aboutSentence, definitionsOf, laneRow, trackRow } from './ui-overview-tracks.mjs';
 
@@ -287,14 +288,11 @@ const TREND_WAIT = '<div class="ov-trend-wait ov-wait" aria-busy="true">Loadingâ
 // DH-1523: a figure whose value cannot be read, as the 7-day report's missing rate and cost draw it.
 const MISSING = '<span class="gap">missing</span>';
 
-// DH-2637: what a connected report (src/ui-run-sources.mjs) says of its project, linking its rows on Combined runs. A
-// project's key is its page address's; a report cannot name a dot, so a hyphen stands for it.
-const SYSTEMS = { windows: 'Windows', wsl: 'WSL' };
-const PROBLEMS = { missing: 'The report is missing or cannot be used.', outdated: 'The last report is more than a minute old.' };
-const reports = (s, p) => s.project.toLowerCase() === p.key.replaceAll('.', '-').toLowerCase();
+// DH-2637: what a connected report (src/ui-run-sources.mjs) says of its project, linking its rows on Runs on all systems.
+const PROBLEMS = { missing: 'The report is missing or cannot be used.', outdated: 'The last report is more than three minutes old.' };
 function sourceFigure({ machine, system, project, problem, running: count, ageMs }, where) {
   const text = problem ? `${where ? `${where} report` : 'Report'} ${problem}` : where ? `${count}\u00a0on ${where}` : runLabel(count);
-  const link = `<a href="${esc(`/combined-runs?${new URLSearchParams({ machine, system, project })}`)}" title="${esc(PROBLEMS[problem] ?? `Reported by ${machine}`)}">${esc(text)}</a>`;
+  const link = `<a href="${esc(`${ALL_RUNS.href}?${new URLSearchParams({ machine, system, project })}`)}" title="${esc(PROBLEMS[problem] ?? `Reported by ${machine}`)}">${esc(text)}</a>`;
   return problem ? link : `${link} <span class="ov-fresh ov-nowrap">${Math.floor(ageMs / 1000)} s ago</span>`;
 }
 // The figures a listed project's Running cell adds; a machine is named only where two report the same system.
@@ -399,7 +397,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   // With reports connected, an idle dashboard speaks only for itself.
   const here = sources.length ? ' here' : '';
   const elsewhere = sources.filter((s) => !readable.some((p) => reports(s, p))).map(sourceRow).join('');
-  const summary = `<section class="panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i], sources)).join('') + elsewhere))}${connected === null ? '<p class="ov-none">Connected reports unavailable. Check HB_UI_SOURCES.</p>' : ''}</section>`;
+  const summary = `<section class="panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i], sources)).join('') + elsewhere))}${connected === null ? '<p class="ov-none">Connected reports unavailable. Check HB_UI_SOURCES.</p>' : ''}${connected === undefined ? '' : `<p class="ov-none"><a href="${ALL_RUNS.href}">${ALL_RUNS.title}</a> lists the runs of every connected report.</p>`}</section>`;
   const notes = [...runs.flatMap((r) => r.notes), ...lanes.flatMap((l) => (l.note ? [l.note] : []))];
   const ages = runs.flatMap((r, i) => r.ageMs == null ? [] : [
     `${all ? esc(readable[i].name) + ': ' : ''}Run list read ${Math.floor(r.ageMs / 1000)} s ago`,

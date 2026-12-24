@@ -27,7 +27,7 @@ export const chip = (text, cls = 'stage-tag', title = '') => `<span class="${esc
 // DH-1765: one sign for every run verdict and step state: seven states, each with its class (`sign-<state>`, coloured by
 // the shared base style) and icon; a run's or step's own name picks its state, an unknown name shows as not yet.
 export const SIGNS = { done: '✓', running: '◌', paused: '⏸', failed: '✕', stopped: '■', skipped: '⊘', 'not-yet': '○' };
-const SIGN_OF = { passed: 'done', completed: 'done', running: 'running', paused: 'paused', waiting: 'paused', failed: 'failed', blocked: 'failed',
+const SIGN_OF = { passed: 'done', completed: 'done', running: 'running', paused: 'paused', waiting: 'paused', failed: 'failed', blocked: 'failed', 'launch-failed': 'failed',
   interrupted: 'stopped', retired: 'stopped', stopped: 'stopped', cancelled: 'stopped', skipped: 'skipped', pending: 'not-yet', queued: 'not-yet' };
 export const signOf = (state) => (Object.hasOwn(SIGN_OF, state) ? SIGN_OF[state] : 'not-yet');
 // The icon alone, as a step's mark; `title` is its hover word.
@@ -51,6 +51,8 @@ export const unwrap = (html) => (/^<p>[\s\S]*<\/p>\n$/.test(html) && html.indexO
 export const criterionLine = (key, item, body = unwrap(markdown(key, item.text))) => `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${body}</li>`;
 // DH-1259: the sidebar's view order (src/ui-shell.mjs); DH-1846: Help's cards and the Manual's page list follow it.
 export const NAV_ORDER = ['overview', 'workflows', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements'];
+// DH-2881: the page of the runs on all connected systems (src/ui-run-sources.mjs) and its one name.
+export const ALL_RUNS = { href: '/combined-runs', title: 'Runs on all systems' };
 // DH-1462: a view's or panel's link to its section of the hb ui manual (src/ui-manual.mjs). DH-1846: it shows a quiet
 // "?", and its accessible name and tooltip say How this works.
 export const manualHref = (key, page, anchor) => `/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(page)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;

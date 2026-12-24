@@ -20,7 +20,7 @@ import { bar, chip, dash, details, escapeHtml as esc, howLink, label, newTab, pa
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
-import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, counts, runCells, runHref, runList, settledRow, workflowName } from './ui-run-row.mjs';
+import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, chipGroup, counts, pagerLine, runCells, runHref, runList, settledRow, workflowName } from './ui-run-row.mjs';
 import { roundResults } from './ui-round-results.mjs';
 import { archonLogFile } from './metrics-tools.mjs';
 import { nowNext } from './ui-run-now.mjs';
@@ -678,10 +678,7 @@ function listPage(journal, query, size, landings = [], open = null) {
 // and a task box whose hidden inputs carry the chosen workflow and verdict.
 function filterForm(project, { f, workflows, filtering }) {
   const base = listHref(project, {}, null);
-  const group = (key, title, values, name = (v) => v) => {
-    const link = (v, text) => `<a class="fchip" href="${listHref(project, { ...f, [key]: v }, null)}"${text !== v && v ? ` title="${esc(v)}"` : ''}${(f[key] ?? null) === v ? ' aria-current="true"' : ''}>${esc(text)}</a>`;
-    return `<div class="fchips" role="group" aria-label="${title}">${label(title)}${link(null, 'All')}${values.map((v) => link(v, name(v))).join('')}</div>`;
-  };
+  const group = (key, title, values, name) => chipGroup(title, values, f[key], (v) => listHref(project, { ...f, [key]: v }, null), name);
   const hidden = ['workflow', 'verdict'].filter((k) => f[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(f[k])}" class="control">`).join('');
   return `<div class="run-filters"><form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10" class="control"></label>${hidden}
 <button type="submit" class="control">Filter</button>${filtering ? ` <a href="${base}">Clear filters</a>` : ''}</form>
@@ -719,9 +716,7 @@ function pager(project, list, total, ahead) {
   const of = filtering ? `, filtered from ${total}` : '';
   const first = f.page === 1 ? 1 : from + ahead + 1, last = from + ahead + shown.length;
   const range = last >= first ? `Runs ${first}–${last} of ${filtered.length + ahead}${of}` : '';
-  const prev = f.page > 1 ? ` <a rel="prev" href="${listHref(project, f, f.page - 1)}">Previous</a>` : '';
-  const next = from + shown.length < filtered.length ? ` <a rel="next" href="${listHref(project, f, f.page + 1)}">Next</a>` : '';
-  return range ? `<nav class="pager"><span class="muted">${esc(range)}.</span>${prev}${next}</nav>` : '';
+  return range ? pagerLine(range, f.page > 1 && listHref(project, f, f.page - 1), from + shown.length < filtered.length && listHref(project, f, f.page + 1)) : '';
 }
 
 // DH-1692: where a workflow comes from, as a person says it.

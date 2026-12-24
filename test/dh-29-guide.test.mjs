@@ -331,16 +331,18 @@ test('AC8: the improvement section gives the local and upstream routes, the buil
   assert.match(body, /show the project's owner the exact text and patch before anything is published/i);
 });
 
+// Each case: its label, the words its entry holds, and the stale words it no longer holds.
 const RECOVERY = [
   ['A refused gate', ['names the missing check', 'Do not work around it']],
   ['A blocked run', ['`problems`', 'run the workflow again']],
+  ['A failing check your task did not cause', ['Record the command', 'report it to the coordinator and stop', 'do not repair it in this task', 'weaken the test'], ["outside the task's paths"]],
   ['An untrusted folder', ['trust this folder', '/hooks', 'not loaded']],
   ['A task branch built on an older release', ['hb task release', 'hb task ready', '--as <po>', 'claim it again', 'no commit of its own', 'merge the integration head']],
-  ['An integration conflict', ['integration branch', 'Resolve only the files that conflict', 'independent code recheck']],
+  ['An integration conflict', ['`hb run hornbook-conflict --task <id> --as <you>`', 'integration branch', 'Resolve only the files that conflict', 'independent code recheck']],
   ['A clean merge that still fails a check', ['no textual conflict', 'do not merge any further task']],
   ['Stopping a run', ['`hb run --wait <run-id>', 'Interrupting the launcher or wait does not cancel it', '`hb run --cancel <run-id>`', 'forced kill', 'prints the abandon command']],
   ['Abandoning a run left without an owner', ['workflow abandon <run-id>', 'owner process has gone', 'a paused old-version build it clears']],
-  ['Activating a release while runs are in flight', ['each run is checked against the release it started on', 'wait for the runs']],
+  ['Activating a release while runs are in flight', ['each run is checked against the release it started on', 'landing run', '`--no-worktree`'], ['Still wait for the runs']],
   ['A task split into children', ['rounds/<last>/split/', 'hb task split <parent> --run <exact run id>', 'parent_task_id: <parent id>', 'real id', '`draft`', '`grill`', 'REFINING', 'hb task ready', 'refuses, writing nothing', 'completed, passed', 'run-record.json.outputs', 'names another task', 'last round holds no drafts', 'rounds/<last>/round.json.version', 'already has children', 'PO, coordinator or a delegate', 'Never claim the parent', 'its own `dependencies` do not move it', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies']],
   ['A criterion quotes text that later changed', ['hb task scope-change', '--regrill', 'PO or recorded PO delegate changes scope']],
   ['Reading a failed run when the shell log is gone', ['the selected state folder lacks `last-run-<pid>.log`', 'hb ui', 'run-record.json', 'provenance.json', 'logs/<run-id>.jsonl', 'workflow get <run-id> --json', 'the node logs the nodes wrote there', '`checks.json`', '`check-<name>.log`']],
@@ -354,13 +356,14 @@ test('AC9: the recovery section covers every case with its command or next actor
   assert.match(section, /no commit of its own/);
   assert.match(section, /A parent's stage is its earliest child's/);
   assert.match(section, /says which change it follows/);
-  for (const [label, keys] of RECOVERY) {
+  for (const [label, keys, stale = []] of RECOVERY) {
     const at = section.indexOf(`**${label}.**`);
     assert.ok(at >= 0, `case ${label}`);
     const next = section.indexOf('\n- **', at + 1);
     const text = section.slice(at, next < 0 ? undefined : next);
     assert.match(text, /Actor: /, `${label} names its actor`);
     for (const key of keys) assert.ok(text.includes(key), `${label} mentions ${key}`);
+    for (const key of stale) assert.ok(!text.includes(key), `${label} no longer says ${key}`);
   }
 });
 

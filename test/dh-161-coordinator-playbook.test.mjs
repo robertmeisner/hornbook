@@ -13,6 +13,15 @@ test('coordinator references describe supported delivery and recovery', () => {
   for (const file of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/guide.md', 'docs/readme-reference.md']) assert.match(file === 'docs/guide.md' ? guideText() : read(file), /coordinator-playbook\.md/);
 });
 
+test('foreground delivery and its bound acceptance stand in one chapter', () => {
+  const chapters = read('components/delivery/skills/hb-delivery/coordinator-playbook.md').split(/^## /m).slice(1);
+  const headings = chapters.map((chapter) => chapter.slice(0, chapter.indexOf('\n')));
+  assert.ok(!headings.includes('Deliver a reviewed task'), 'the second chapter "Deliver a reviewed task" is gone');
+  const accepting = chapters.flatMap((chapter, i) =>
+    [...chapter.matchAll(/^hb task accept .*--expect-verify .*--expect-integrated /gm)].map(() => headings[i]));
+  assert.deepEqual(accepting, ['Foreground delivery']);
+});
+
 // The fallback payloads must pass the same validator `hb task record` uses, or a coordinator following them cannot record.
 test('documented receipt examples pass the installed validator', () => {
   const text = read('components/delivery/skills/hb-delivery/receipt-examples.md');

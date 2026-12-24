@@ -40,6 +40,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
       else if (entry.verdict === 'interrupted') row.interrupted++;
       // A fast-lane stop is planned: the task goes on by the full route. It is counted apart and left out of builds, as above.
       else if (workflow === 'hornbook-task' && isFastLaneStop(record, entry.verdict)) row.fastLaneStops++;
+      else if (isCleanCancel(record, entry.verdict)) row.interrupted++;
       else {
         row.builds++;
         // A build on a release that declares checks: none is counted apart rather than as a pass: no check ran, so its
@@ -181,6 +182,16 @@ export function isFastLaneStop(record, verdict) {
   if (verdict === 'passed' || verdict === 'paused' || verdict === 'interrupted') return false;
   return problemsOf(record).some((p) => p.startsWith('review not started: fast lane check failed;'))
     || Object.entries(objectOf(record?.nodeErrors)).some(([n, e]) => /^save-review-r\d+$/.test(n) && typeof e === 'string' && e.includes('GATE FAILED: fast lane stopped by review'));
+}
+
+// A build cancelled before anything failed (DH-2835): no failed step, and no cause once the lines a cancel itself can leave are
+// set aside: a removed worktree, gates never reached, and reused checks with no final commit to compare their key with.
+function isCleanCancel(record, verdict) {
+  if (record.status !== 'cancelled' || verdict === 'passed' || verdict === 'paused') return false;
+  const nodes = objectOf(record.nodes);
+  const problems = problemsOf(record).filter((p) => !/^gate \S+ is (?!failed)/.test(p) && !(p.startsWith('worktree ') && p.includes(' is gone'))
+    && !(nodes['final-gate'] !== 'completed' && p.startsWith('checks mismatch: the reused checks are for key ')));
+  return !Object.values(nodes).includes('failed') && blockCause({ ...record, problems }) === 'unclassified';
 }
 
 // A selftest run is passed, a probe block or other.

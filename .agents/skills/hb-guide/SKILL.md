@@ -56,14 +56,14 @@ These steps follow this release’s claim baseline. A fresh claim without its ow
 
 - **A refused gate.** It names the missing check. Supply it: run it, record its result, or get the requested review, then retry. Do not work around it. Actor: whoever runs the command.
 - **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Inspect an [operator stop](guide/runs.md#operator-stops) before resuming or abandoning that run. Otherwise fix the cause and run the workflow again. Actor: the run's owner.
-- **A failing check your task did not cause.** Record the command, its output and why the cause lies outside your task, report it to the coordinator and stop: do not edit files outside the task's paths, weaken the test or relaunch unchanged. The coordinator repairs it through a task of its own; then bring the task branch up to date and resume. Actor: the implementer, then the coordinator.
+- **A failing check your task did not cause.** Record the command, its output and why the cause lies outside your task, report it to the coordinator and stop: do not repair it in this task, weaken the test or relaunch unchanged. The coordinator repairs it through a task of its own; then bring the task branch up to date and resume. Actor: the implementer, then the coordinator.
 - **An untrusted folder.** Accept Claude Code's "trust this folder" prompt, or trust the project and approve Codex hooks with `/hooks`. Sign: `not loaded` in `hb doctor` or `hb validate`. Actor: the person at the machine; an agent cannot accept these.
 - **A task branch built on an older release.** A damaged journal or pending run ID [blocks refresh](guide/run-records.md#when-the-journal-blocks-work). `hb run` and `hb deliver` use `hb task refresh` before launch. A conflict names the files and stops the build. For stale branches, (a) with no commit of its own, `hb task release <id> --reason "stale harness branch" --as <you>`, `hb task ready <id> --as <po>`, then claim it again with `hb task claim <id> --as <you>`; (b) with commits, `hb task refresh` or merge the integration head and push, and for a merge that conflicts, `hb run hornbook-conflict --task <id> --as <you>`, which takes a branch on any older release (a stale task at VERIFY included) and checks it against the merged integration head; (c) activate the active release on integration first. `hb pump` can retry refresh after a failed start. Actor: the claimant, and the PO for the second approval.
-- **An integration conflict.** Merge the integration branch's head into the task branch. Resolve only the files that conflict, run the checks, and ask for an independent code recheck of the merged head. The task's VERIFY stage then needs the integration recheck. Actor: the claimant, then the coordinator.
+- **An integration conflict.** Run `hb run hornbook-conflict --task <id> --as <you>`, which merges the integration branch's head into the task branch. If that run cannot do it, merge by hand. Resolve only the files that conflict and run the checks. Either way, ask for an independent code recheck of the merged head. The task's VERIFY stage then needs the integration recheck. Actor: the claimant, then the coordinator.
 - **A clean merge that still fails a check.** If an independent recheck finds a failing check despite no textual conflict, report it to the coordinator and do not merge any further task until it passes. Actor: the coordinator, with an independent recheck.
 - **Stopping a run.** `hb run` prints the run ID. `hb run --wait <run-id> --as <actor>` records the result. Interrupting the launcher or wait does not cancel it. Use `hb run --cancel <run-id>` for your own run and check the result. After a forced kill, `hb run` saves work and prints the abandon command. Actor: the operator.
 - **Abandoning a run left without an owner.** `hb run` says the run is marked running but its owner process has gone, with `"<archon>" workflow abandon <run-id>`; hb abandons only a run it just cancelled or a paused old-version build it clears. It first delivers the run branch's commits the task branch lacks, naming any undelivered, then commits claim files; abandon deletes the rest (listed): copy them out. Check it is yours and run it. Actor: the run's owner.
-- **Activating a release while runs are in flight.** Activation neither stops nor refuses a run: each run is checked against the release it started on. Still wait for the runs, so receipts and releases do not mix. Actor: the coordinator.
+- **Activating a release while runs are in flight.** Activation neither stops nor refuses a run: each run is checked against the release it started on. Do not wait for them; wait only for a landing run (`hornbook-integrate`) or a run started with `--no-worktree`, because activation refuses while one runs or is paused. Actor: the coordinator.
 - **A task split into children.** A settled groom's drafts (`rounds/<last>/split/`) become tasks with `hb task split <parent> --run <exact run id> --as <you>`: one ledger write, next ids, `parent_task_id: <parent id>`, placeholders mapped to the `real id`, and the round's `draft` and both `grill` receipts, each REFINING pending `hb task ready`. It refuses, writing nothing, for a run not completed, passed, problem-free, artifacts unlike `run-record.json.outputs`, a run that names another task or whose last round holds no drafts, a parent off `rounds/<last>/round.json.version` or already has children, or an actor not its PO, coordinator or a delegate. Until they exist, `hb task ready <parent>` refuses while its last groom left drafts at its current version and names this command. Never claim the parent; it waits on its children's dependencies, and its own `dependencies` do not move it, so put each dependency on each child that needs it. Actor: the parent's PO or coordinator.
 - **A criterion quotes text that later changed.** The PO or recorded PO delegate changes scope with `hb task scope-change <id> --reason "<why>" --as <actor>`, adding `--regrill` to send it back for grilling. Run `hb run hornbook-groom --task <id> --as <you>` again. Actor: the PO or recorded PO delegate, then the grooming run.
 - **Reading a failed run when the shell log is gone.** If the selected state folder lacks `last-run-<pid>.log`, open `hb ui`. In its artifacts read `run-record.json`, `provenance.json`, and the node logs the nodes wrote there: `checks.json` and each `check-<name>.log`. Archon's run log is `logs/<run-id>.jsonl` in the project's Archon workspace, and `"<archon>" workflow get <run-id> --json` with the pinned Archon binary shows its status. Actor: whoever diagnoses the run.
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.736`.
-- Lock fingerprint: `1edde91816fc543e55dc8330d28aa658d61de7091cb919e6097e5572cc0b347e`.
-- Builder version: `0.12.736`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.740`.
+- Lock fingerprint: `2d1e9b3e05c528293c11cde43d9aca7758ffc1a1f34d4bf13af21ebd5b09e076`.
+- Builder version: `0.12.740`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,10 +90,10 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-d7173ae875e2, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-fa0a3789390d, enabled.
-- `backlog`: backlog, version local-fd0da83e8e3a, enabled.
-- `delivery`: plugin, version local-bf77afd3d23e, enabled.
-- `workflows`: workflows, version local-79437bdf0212, enabled.
-- `authoring`: skills, version local-9c44f71e4944, enabled.
+- `backlog`: backlog, version local-22ccb6e3dfc9, enabled.
+- `delivery`: plugin, version local-18ac3ec95a15, enabled.
+- `workflows`: workflows, version local-226a2219d19e, enabled.
+- `authoring`: skills, version local-e674bdc018c1, enabled.
 
 ### Workflows
 

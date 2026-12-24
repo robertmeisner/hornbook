@@ -533,12 +533,12 @@ export function checkExecution(project, release) {
 // The one-minute load a check ran under, for its failure text (DH-1452): one decimal, none when the record holds none.
 export const atLoad = (n) => (Number.isFinite(n) ? ` at load ${Math.round(n * 10) / 10}` : '');
 
-// The check-failed refusal text: each failed check with its exit, its load and, from onTarget, a failure the target shares.
-export const checkFailedMessage = (failed, onTarget = () => '') => `check ${failed.map((c) => `${c.name} exited ${c.exitCode}${atLoad(c.loadAverage)}${onTarget(c)}`).join(', ')}`;
+// The check-failed refusal text: each failed check with its exit or the limit it ran past (DH-2693), its load and, from onTarget, a failure the target shares.
+export const checkFailedMessage = (failed, onTarget = () => '') => `check ${failed.map((c) => `${c.name} ${c.timedOut ? `timed out after ${c.execution.limitSeconds} s` : `exited ${c.exitCode}`}${atLoad(c.loadAverage)}${onTarget(c)}`).join(', ')}`;
 
 // One host check's record, written identically into the integration journal and the verify receipt (DH-678).
 export const hostCheckRecord = (fields) => ({
-  name: fields.name, command: fields.command, candidate: fields.candidate, exitCode: fields.exitCode,
+  name: fields.name, command: fields.command, candidate: fields.candidate, exitCode: fields.exitCode, ...(fields.timedOut && { timedOut: true }),
   durationMs: fields.durationMs, loadAverage: fields.loadAverage, outputSha256: fields.outputSha256,
   output: fields.output, execution: fields.execution, ...(fields.setup && { setup: fields.setup }),
   ...(fields.timing && { timing: fields.timing }),
@@ -613,7 +613,8 @@ export const admittedEnv = (holder, note = null) => holds(holder) ? { [ADMITTED_
 // DH-1797: with `slot`, a holder the caller already took, the check runs under it and neither takes nor gives back a
 // slot; `wait` says whether this check's result carries that admission's wait. A failed version-2 registration under it
 // marks the holder `kept`, so the caller leaves the slot for a contender as this function does with its own.
-export function runHostCheck(command, { cwd, project, run, env = process.env, slot = null, wait: withWait = true, watch, kind = 'landing', then = (result) => result }) {
+// DH-2693: with `limitSeconds` the supervisor ends a check that runs longer; the result then says timedOut and never passes.
+export function runHostCheck(command, { cwd, project, run, env = process.env, slot = null, wait: withWait = true, watch, limitSeconds, kind = 'landing', then = (result) => result }) {
   const holder = slot ?? acquireHeavyCheckSync({ project, run, env, kind });
   const wait = withWait ? admissionOf(holder) : null;
   const releaseOwn = () => { if (!slot) holder.releaseSync(); };
@@ -634,7 +635,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
       const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot, custody: holder.custody }) : '';
       // The supervisor leads the check's process group, so the identity the slot records names the whole tree even
       // after this host is killed (DH-636).
-      const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command, monitor], { cwd, stdio: ['ignore', fd, fd], env, ...startEnv(env), windowsHide: true, detached: process.platform !== 'win32' });
+      const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command, monitor, String(limitSeconds ?? '')], { cwd, stdio: ['ignore', fd, fd], env, ...startEnv(env), windowsHide: true, detached: process.platform !== 'win32' });
       status = res.status ?? 1;
     } finally {
       fs.closeSync(fd);
@@ -648,15 +649,18 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
   let progress;
   let loadAverage = null;
   let note = null;
+  let timedOut = false;
   try {
     const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
     if (monitor) progress = sample;
     if (Number.isFinite(sample?.loadAverage)) loadAverage = sample.loadAverage;
     if (typeof sample?.note === 'string' && sample.note) note = sample.note;
+    timedOut = sample?.timedOut === true;
   } catch { /* no sample: null, as when the platform reports none */ }
   fs.rmSync(file, { force: true });
   fs.rmSync(handoff, { force: true });
   if (note) console.error(`heavy checks: ${note}`);
+  if (timedOut) status ||= 1;
   const admitted = admittedEnv(holder, note);
   try {
     if (monitor && !note && !progress?.cleanupConfirmed) {
@@ -664,7 +668,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
       progress = { ...progress, cleanupConfirmed: false };
       if (slot) slot.kept = true;
     }
-    return then({ ...(monitor && { progress }), exitCode: status, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes }, admitted);
+    return then({ ...(monitor && { progress }), exitCode: status, timedOut, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes }, admitted);
   } finally {
     // A failed version-2 registration ran unmarked; leave any retained slot for a contender to verify.
     if (!note || !holder.custody) releaseOwn();
@@ -736,11 +740,11 @@ export function coverageDigest(results) {
 // or afterFix record (DH-1455, DH-2341).
 // DH-1797: `slot` and `wait` pass through to runHostCheck, for checks run under a slot their caller holds.
 export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null, bindResults = false, slot = null, watch, wait = true }) {
-  return runHostCheck(command, { cwd, project, run, env, slot, watch, wait, then: ({ progress, exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
+  return runHostCheck(command, { cwd, project, run, env, slot, watch, wait, limitSeconds: execution?.limitSeconds, then: ({ progress, exitCode, timedOut, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
     const { folder, id, output } = keepOutput(project, run, outputBytes);
     const timing = { id: randomBytes(16).toString('hex'), at: now(), source, release, tier, ...(wait && { wait }), ...(results && { results: path.basename(results) }) };
     if (bindResults) timing.coverageDigest = coverageDigest(results);
-    let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup, timing });
+    let record = hostCheckRecord({ name, command, candidate, execution, exitCode, timedOut, durationMs, loadAverage, outputSha256, output, setup, timing });
     if (exitCode !== 0 && settle) record = settle(record, admitted, progress);
     fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
     return record;

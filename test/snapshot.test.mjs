@@ -10,6 +10,7 @@ import { TEST_TMP, testRoot } from './temp-root.mjs';
 import { gitSnapshotWarnings } from '../src/doctor.mjs';
 import { gitVersion } from '../src/git-version.mjs';
 
+const ROOT = path.resolve(import.meta.dirname, '..');
 const inside = (p, root) => path.relative(root, p).split(path.sep)[0] !== '..' && !path.isAbsolute(path.relative(root, p));
 const rows = (p) => task(p, ['list', '--json']).tasks.map((r) => [r.id, r.stage]);
 
@@ -142,13 +143,18 @@ describe('Git version and doctor guidance', () => {
   });
 
   test('doctor names the observed Git 2.43 limitation and claims no minimum', () => {
-    const warning = gitSnapshotWarnings('2.43.0').join('\n');
+    const warning = gitSnapshotWarnings('2.43.0', ROOT).join('\n');
     assert.match(warning, /Git 2\.43 was observed/);
     assert.match(warning, /Git 2\.56 was observed to pass/);
     assert.match(warning, /No other release was measured/);
     assert.doesNotMatch(warning, /2\.35\.2/);
-    assert.deepEqual(gitSnapshotWarnings('2.56.0'), []);
-    assert.match(gitSnapshotWarnings(null).join('\n'), /could not be read/);
+    assert.deepEqual(gitSnapshotWarnings('2.56.0', ROOT), []);
+    assert.match(gitSnapshotWarnings(null, ROOT).join('\n'), /could not be read/);
+  });
+
+  test('doctor says nothing about the fixture tests in a project', () => {
+    const project = fs.mkdtempSync(path.join(TEST_TMP, 'plain-project-'));
+    for (const version of ['2.43.0', null]) assert.deepEqual(gitSnapshotWarnings(version, project), [], String(version));
   });
 });
 

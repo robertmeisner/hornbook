@@ -35,7 +35,7 @@ if (process.argv[1] === import.meta.filename && process.send) {
   };
   try {
     const started = () => reply({ ok: true, started: true, lane, head, pid: process.pid,
-      lines: [`lane check started on ${head} (pid ${process.pid}). Follow it with hb lane status`] });
+      lines: [`lane check started on ${head} (pid ${process.pid}). Wait for its end with hb watch --as <you>; hb lane status shows where it stands`] });
     const result = laneCheck(project, { lane, head, generation, started });
     if (result.reused) reply(result);
   } catch (e) {

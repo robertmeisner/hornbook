@@ -85,6 +85,16 @@ if (process.argv.includes('--supervise')) {
     if (group === 'project' && sub === 'list') reply({ ok: true, projects: has('registered') ?
       [{ id: 'p1', name: 'demo', kind: 'git', key: 'demo', path: process.cwd(), baseBranch: 'main' }] : [] });
     if (group === 'project' && sub === 'add' && flag('--path') === process.cwd()) {
+      // registrations counts the asks. register.exits lists the exit codes of the next ones: 1 is an error, 2 a refusal.
+      // A start takes the list by renaming it, so of two starts at once only one gets the first code.
+      if (has('registrations')) fs.appendFileSync(f('registrations'), '+');
+      let exits = [];
+      const taken = f('register.exits.' + process.pid);
+      try { fs.renameSync(f('register.exits'), taken); exits = JSON.parse(fs.readFileSync(taken, 'utf8')); fs.unlinkSync(taken); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      const exit = exits.shift();
+      if (exits.length) fs.writeFileSync(f('register.exits'), JSON.stringify(exits));
+      if (exit === 1) { fs.writeSync(1, 'EEXIST: file already exists'); process.exit(1); }
+      if (exit === 2) refuse('registration_refused');
       fs.writeFileSync(f('registered'), '');
       reply({ ok: true, project: { id: 'p1', path: process.cwd() }, registered: true });
     }

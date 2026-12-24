@@ -9,7 +9,7 @@ import { prepareRun, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { CLAUDE_CHARGE_VARS } from '../src/limits.mjs';
 import { statePath } from '../src/names.mjs';
 import { projectIo } from '../src/pump.mjs';
-import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdLine, holdsForWorkflow, recordedQuotaDomain, recordHolds, routeHolds } from '../src/route-hold.mjs';
+import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdLine, holdRefusal, holdsForWorkflow, recordedQuotaDomain, recordHolds, routeHolds } from '../src/route-hold.mjs';
 import { RUN as HELP_RUN, node as retroNode, stage, useArchon } from './run-retrospective-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -428,6 +428,53 @@ test('a past resumeAt holds nothing and a run with no step on the held route ret
   } }));
   const free = await standInArchon(() => prepareRun(other, 'codex-demo', '', options));
   assert.deepEqual(free.where, ['--no-worktree']);
+});
+
+// The clear command as a person runs it: in the folder whose start was refused.
+const runCommand = (project, command) => spawnSync(process.execPath, [CLI, ...command.split(' ').slice(1)],
+  { cwd: project, encoding: 'utf8', windowsHide: true });
+const refusalOf = (project) => standInArchon(() => prepareRun(project, 'demo', '', options)).then(() => assert.fail('the launch was not refused'), (e) => e.message);
+const pumpLineOf = async (project) => holdLine((await standInArchon(() => projectIo(project, options.actor).holds('demo')))[0], options.actor);
+
+test('a kept usage-limit hold names the early-reset command, and that command admits the launch', async () => {
+  const project = archonProject('demo', 'claude', 'claude-sonnet-5-5');
+  recordHolds(project, { run: 'limited-run', at: iso(NOW),
+    nodes: [{ ...claudeNode, state: 'failed', error: 'You have hit your usage limit, resets 2099-01-02T00:00:00Z' }] });
+  const early = /until 2099-01-02T00:00:00\.000Z; .*run limited-run; if the provider lifted the limit early, first go on with the runs it paused or give them up, then clear the hold with (hb run --clear-route-hold \S+ --as \S+)$/;
+  const refusal = await refusalOf(project);
+  assert.match(refusal, /^nothing launched: claude\/claude-sonnet-5-5/);
+  assert.match(refusal, early);
+  const line = await pumpLineOf(project);
+  assert.match(line, /^holding claude\/claude-sonnet-5-5/);
+  assert.match(line, early);
+  const command = refusal.match(early)[1];
+  assert.equal(command, `hb run --clear-route-hold ${ROUTE} --as claude:tester`);
+  assert.equal(line.match(early)[1], command);
+  const cleared = runCommand(project, command);
+  assert.equal(cleared.status, 0, cleared.stderr);
+  assert.equal(cleared.stdout.trim(), `cleared ${ROUTE}`);
+  const prep = await standInArchon(() => prepareRun(project, 'demo', '', options));
+  assert.deepEqual(prep.where, ['--no-worktree']);
+});
+
+test('a hold the command cannot end names its run and no clear command, and the command says what can still hold', async () => {
+  const project = archonProject('demo', 'claude', 'claude-sonnet-5-5');
+  fs.writeFileSync(path.join(STATE, 'runs.json'), JSON.stringify({ runs: quotaRows(), total: 1 }));
+  fs.writeFileSync(path.join(STATE, 'details.json'), JSON.stringify({ 'paused-run': { id: 'paused-run', nodes: [claudeNode] } }));
+  const failed = stateProject();
+  blockedRun(failed, { id: 'fresh-run', at: iso(NOW - 1000), errors: { review: 'HTTP 429' }, bindings: { review: claudeBinding } });
+  const [fresh] = holdsForWorkflow(failed, 'demo', { now: NOW, steps: claudeSteps });
+  for (const [run, texts] of [
+    ['paused-run', [await refusalOf(project), await pumpLineOf(project)]],
+    ['fresh-run', [holdRefusal(fresh, options.actor), holdLine(fresh, options.actor)]],
+  ]) for (const text of texts) {
+    assert.ok(text.includes(`; run ${run}`), text);
+    assert.doesNotMatch(text, /clear-route-hold|lifted the limit/);
+  }
+  const answer = runCommand(project, `hb run --clear-route-hold ${ROUTE} --as claude:tester`);
+  assert.equal(answer.status, 0, answer.stderr);
+  assert.match(answer.stdout, /^nothing was held on claude\/claude-sonnet-5-5 .*a paused run, or a run that failed on a limit in the last five minutes, can still hold it$/m);
+  assert.match(await refusalOf(project), /; run paused-run$/, 'the paused run still holds the route');
 });
 
 test('prepareRun refuses a credits hold with the route and the clear command, and clearing admits the launch', async () => {

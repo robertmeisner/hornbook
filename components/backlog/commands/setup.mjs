@@ -5,7 +5,7 @@ import { fastLaneSettings } from '../lib/fast-lane.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STATUSES, TASK_SIZES, canonical, parseTask, renderTask, stringifyYaml, fullTaskFileName, taskFileName, taskVersion } from '../lib/format.mjs';
-import { BRANCH, assertCheckoutFree, checkLastSeen, clearRefs, dirtyFiles, ensureCheckout, fetchLedger, git, ledgerPath, redactionOf, tip, buildCommit } from '../lib/ledger.mjs';
+import { BRANCH, assertCheckoutFree, assertNotElsewhere, checkLastSeen, clearRefs, dirtyFiles, ensureCheckout, fetchLedger, git, ledgerPath, redactionOf, tip, buildCommit } from '../lib/ledger.mjs';
 import { commonDir } from '../lib/cache.mjs';
 import { byOrdinal, PARALLEL_DEFAULTS, parallelSettings, refuse, runRows } from '../lib/groom.mjs';
 import { defaultsSplit, defaultsWarning } from '../lib/build-split.mjs';
@@ -266,6 +266,7 @@ export default {
   init(opts) {
     // Before the fetch, the write and the checkout: a refused init writes nothing anywhere.
     assertCheckoutFree(call.project, call.route);
+    if (!opts.dryRun && !fs.existsSync(path.join(call.project, 'backlog', '.git'))) assertNotElsewhere(call.project, call.route);
     const base = fetchLedger(call.project, call.route);
     // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
     // So does a --prefix that differs from the ledger's: write() decides on a fresh read whether it still can apply.

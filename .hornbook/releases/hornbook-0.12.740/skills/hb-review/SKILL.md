@@ -1,0 +1,67 @@
+---
+name: hb-review
+description: "Required: load this skill whenever you act as reviewer in a project that uses the Hornbook harness (hb), and read it again after every hb update. Review a change you did not build in a project that uses the Hornbook backlog. Covers what an independent reviewer is asked (defects only), the questions to ask for each kind of change, and how to record the review. Load it when you are asked to review, grill or recheck a task or its code, and before you record a review receipt."
+---
+
+# Reviewing a change you did not build
+
+A review counts only when its reviewer did not build the change: a review by the task's implementer is recorded but does not count, and `hb task status <id>` then says `review by an implementer`. Use your own `--as` name, such as `claude:reviewer-1`, never the builder's.
+
+## What you are asked
+
+- **Defects only.** Something that is wrong, breaks, loses or leaks data, lets the wrong thing through or stops the right thing. A blocker is a defect that the task's acceptance criteria or a normal supported use reaches, one that weakens the tests guarding the change, or one that loses data, breaks security or breaks the build. Not style, not a design you would prefer, not work the task did not ask for.
+- **Each finding** has an id, a severity and a text: `blocker` (must not land), `should` (a real defect the coordinator weighs) or `nit` (cosmetic; usually leave it out). A defect that only a rare case reaches — a platform or route the project does not test, a corrupted or partial repository, or an unusual input nobody reported — is a `should` finding with a proposed follow-up title, not a `blocker`; data loss, security loss and a broken build still block. The text names the file and line and the evidence: the input or the order of steps that shows the defect.
+- **The task's own change only.** Read `git diff origin/<integration>...origin/hb/task/<id>` (on a private workflow route, the refs `hb task next-step <id>` names), and `git show --remerge-diff <merge>` for each merge the task branch made since the batch baseline that `hb task status <id>` prints. What the integration branch already had never blocks and is not searched for faults; a real fault met there is a `should` finding whose text begins `older than this change:`, unless the change worsens or newly reaches it.
+- **Project shape.** Each unit of work sits in its own file, as the `hb-project-shape` skill says; a break is a `should` finding, a `blocker` only when it causes a defect.
+
+## The questions, by kind of change
+
+In 17 of 21 independent reviews of hb they found a real defect. Ask all of each kind the change touches.
+
+- **Every change**
+  - [ ] Where does an agent meet each new rule or command of this change? A rule reachable only by reading a guide is a finding.
+- **Code that pushes, writes or records evidence**
+  - [ ] Is every path that writes checked for authority before it writes?
+  - [ ] What does a second run of the same command do after a crash between two of its steps?
+  - [ ] Can what was checked change between the check and its use?
+- **Gates and stop conditions**
+  - [ ] What else satisfies the condition by accident: any note, a retried step, a stale file?
+  - [ ] What happens when the evidence cannot be read?
+- **Rules that drop, expire or settle something**
+  - [ ] In which order of events does it disappear by silence, with nobody deciding?
+- **Limits and guards**
+  - [ ] What is refused that must proceed?
+  - [ ] What proceeds that must be refused?
+- **Anything published** (a push, an issue, a message, a page)
+  - [ ] Every place the private text can reach: files, history, commit messages, the ledger, logs.
+- **A file people look at** (a picture, mockup, rendered page, PDF or other document, video)
+  - [ ] Did you open the file itself and judge it against the task's criteria, not only its diff? Picture or PDF page: the host's file viewer (in Claude Code, Read shows a picture or a PDF page). Video: still frames from hb-frames, the read-guard plugin's command. Page: a browser at the widths and themes the task names.
+- **Tests** (these questions apply to code and tests)
+  - [ ] Would this test fail if the rule it covers were removed? Use `hb-testing` to weigh each costly test’s distinct failure against added time and disk writes within project budgets. Separate measurements from estimates.
+
+## Recording it
+
+```sh
+hb task record --example review --out review.json     # the file's shape
+hb task record <id> review --file review.json --as <you>
+```
+
+`head` is the commit you read. Leave `base` out only if you read the task's whole change: hb fills in the batch baseline, which can differ from the start of your diff.
+
+## Worked example
+
+APP-3 adds a retry to `hb deliver`. Its status names the batch baseline `4f1c...`, the `base` below; the head of `origin/hb/task/APP-3` is `9a7e...`. The change writes a journal line and then pushes. Asking the first kind's second question, you find that a crash after the push and before the journal line makes the next run push again. `review.json`:
+
+```json
+{ "base": "4f1c...", "head": "9a7e...", "findings": [
+  { "id": "F1", "severity": "blocker", "text": "src/deliver.mjs:212 pushes before the journal records the attempt; a crash between them makes a rerun push a second time. Record first, push second, and test a rerun after the push." } ] }
+```
+
+`hb task record APP-3 review --file review.json --as claude:reviewer-1` prints `recorded review for APP-3` and the next step: the coordinator weighs the finding.
+
+## Refusals and gates you will meet
+
+- **`review by an implementer`** in `hb task status`: you built it or share its name. Another reviewer records it.
+- **`no review covering the batch from <baseline>`**: your `base` is not the batch baseline the status prints, or the head moved. Once you have read the whole change up to the current head, record it without `base`.
+- **`invalid review receipt: ...`**: the file lacks `head` or `findings`, or `base` on an unclaimed task; see `hb task record --example review`.
+- **A recheck** of a repaired task version or code head (or of a lane merge whose patch differs) is recorded by a reviewer who did not build it, in either of two ways: `hb run hornbook-recheck --task <id> --subject task|code [--head <sha>] --as <you>`, or `hb task record <id> recheck --file recheck.json --as <you>` (`hb task record --example recheck` prints the file; a code recheck names `"subject": "code"` and the `head`).

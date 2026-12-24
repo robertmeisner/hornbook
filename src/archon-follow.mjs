@@ -6,7 +6,11 @@ import { registeredProject, refusal, workflowArgs } from './archon-cli.mjs';
 delete process.env.BUN_BE_BUN;
 const [bin, version, ...args] = process.argv.slice(2);
 function call(argv, timeout = 120000) {
-  const result = spawnSync(bin, argv, { encoding: 'utf8', windowsHide: true, timeout });
+  const ask = () => spawnSync(bin, argv, { encoding: 'utf8', windowsHide: true, timeout });
+  let result = ask();
+  // A registration loses when another start registers the same checkout meanwhile, as a refusal or as an error; the
+  // engine finds the project when asked again. A time limit or a signal leaves no exit code and is not repeated.
+  if (argv[0] === 'project' && result.status > 0) result = ask();
   if (result.status === 3 && argv[1] === 'wait') {
     const reply = JSON.parse(result.stdout);
     if (reply.ok && reply.runId === argv[2] && reply.result === 'deadline') return reply;

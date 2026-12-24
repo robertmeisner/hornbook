@@ -183,8 +183,8 @@ test('origin reset to the first step of a pushed lane: that step is owed its rec
   prefixOnOrigin(p, prep);
   assert.match(message(() => laneDrop(p.project)), /origin's main holds the merge of DH-1 without a verify receipt of this lane/);
   assert.match(message(() => lanePrep(p.project, [])), /nothing is added/);
-  // The refusal keeps the line that says DH-2 is no longer owed.
-  assert.match(message(() => laneLand(p.project, { actor: COORD })), /DH-2 is not on it and no longer owed by this lane\nthe checks have not run on [0-9a-f]{12}, the last lane commit origin's main holds; run hb lane check/);
+  // The refusal comes first and keeps the line that says DH-2 is no longer owed.
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /^the checks have not run on [0-9a-f]{12}, the last lane commit origin's main holds; run hb lane check\n[^]*DH-2 is not on it and no longer owed by this lane$/);
   // The check passes only on a tree without DH-2's file, so a pass proves it ran on the merge of DH-1.
   process.env.FAKE_CHECK_PASS = 'first';
   let checked;

@@ -8,7 +8,7 @@ Plain Git keeps every version of every file in every clone. That suits text, scr
 
 Large binary media belongs in Git LFS: video, audio masters, high-resolution images and model files, and any media that is regenerated often. Git then holds a short pointer text for each file, the content sits in the LFS store, and a checkout fetches only the versions it needs. Choose the file types for LFS in `.gitattributes` before the first large file is committed: files committed earlier stay in the plain Git history, and moving them out means rewriting that history, which every clone must then follow.
 
-hb works with either. In a project whose files carry the `filter=lfs` attribute, `hb doctor` prints how many there are and whether workflow runs get their content or only their pointers.
+hb works with either. In a project whose files carry the `filter=lfs` attribute, `hb doctor` prints how many there are, how large they are together, and whether each workflow run gets a full copy of them or only their pointers.
 
 ## Restoring only the media a check needs
 

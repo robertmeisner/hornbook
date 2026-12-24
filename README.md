@@ -92,7 +92,7 @@ Know four things before you start, whether an agent sets hb up or you do it your
 
 To run hb yourself instead, you need:
 
-- Node.js 22 or newer and Git 2.36 or newer; on Windows, use Git Bash.
+- Node.js 22 or newer and Git 2.38 or newer; on Windows, use Git Bash.
 - Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested. macOS (`darwin-arm64`) is supported but unverified: advisory in Mac-only checks and required in full CI ([failure list](docs/investigations/dh-2432-macos-failures.md)). See the [support matrix](docs/capabilities.md#supported-platforms).
 - A coding tool such as Claude Code or Codex, installed, signed in and trusted for your project, or Pi with a provider API key.
 - An existing Git project with at least one commit and a test command. Set hb up in its top folder, not in a subfolder.

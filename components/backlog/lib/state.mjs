@@ -5,7 +5,7 @@ import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, SUMMAR
 import { git, gitEnv } from './ledger.mjs';
 import { patchId as computePatchId } from './patch-id.mjs';
 import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
-import { workflowRef } from './remotes.mjs';
+import { originRoute, workflowRef } from './remotes.mjs';
 import { fileListProblems } from './evidence.mjs';
 
 export const STAGE = Object.fromEntries(STATUSES.map((s, i) => [s, i]));
@@ -1172,7 +1172,7 @@ const memoryStore = () => { const m = new Map(); return { answer: (k) => m.get(k
 const HISTORY_AFTER = 3;
 export function asker(repo, store = memoryStore()) {
   const causes = new Map();
-  let asked;
+  let asked, cutOff;
   const histories = new Map();
   // The commits b reaches, read with one rev-list once b was asked about more than HISTORY_AFTER times; null before that
   // or when git cannot list them.
@@ -1205,6 +1205,8 @@ export function asker(repo, store = memoryStore()) {
   };
   return {
     store,
+    // Whether the clone's history is cut off (git clone --depth), where git's "no" about old commits proves nothing.
+    shallow: () => (cutOff ??= git(repo, ['rev-parse', '--is-shallow-repository'], { allowFail: true }).out === 'true'),
     diffFacts: (a, b, read) => ask('d', a, b, () => {
       const value = read();
       return { value, keep: !!value.digest && !!value.stats };
@@ -1310,6 +1312,10 @@ export function activeClaim(valid, legacy) {
   return { claim, superseded, released };
 }
 
+// What a task says whose recorded landing git cannot confirm in a clone with cut-off history (DH-2740); `fetch` is the
+// command that brings the history back, the derived task's historyFetch.
+export const historyFetchText = (fetch) => `this clone's history is cut off, so hb cannot confirm the recorded landing; run ${fetch} and ask again`;
+
 // The ACCEPTANCE conditions that do not depend on the verify receipt being recorded, shared with integration-check.
 // Reachability: the integrated commit is on the target and contains the compared range head.
 function reachReasons(ctx, target, { integration, integrated, range }) {
@@ -1385,6 +1391,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const inputs = {};
   const open = { task: [], code: [], owed: [] };
   const historicalGaps = [];
+  let historyFetch = null;
   const gate = (into, reasons, extra = {}) => { gates.push({ into, ok: reasons.length === 0, reasons, ...extra }); return reasons.length === 0; };
   const of = (type, pred = () => true) => valid.filter((r) => r.type === type && pred(r));
   const last = (arr) => arr[arr.length - 1];
@@ -1744,11 +1751,18 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       } else {
         const target = integrationSha(model, ask, verify.integration);
         inputs.integration = target;
-        reasons.push(...reachReasons(ctx, target, verify));
         const range = rangeReasons(ctx, verify);
-        reasons.push(...range.reasons);
-        const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
-        open.code.push(...range.open.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
+        const landing = [...reachReasons(ctx, target, verify), ...range.reasons];
+        // Asked only when a reason stands. In a shallow clone none of them can be told from the missing history, so the
+        // fetch takes their place; a record that is really wrong shows its reason after it.
+        if (landing.length && ask().shallow?.()) {
+          historyFetch = `git fetch --unshallow ${(model.route ?? originRoute).alias}`;
+          reasons.push(historyFetchText(historyFetch));
+        } else {
+          reasons.push(...landing);
+          const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
+          open.code.push(...range.open.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
+        }
       }
     }
     ok = gate('ACCEPTANCE', reasons);
@@ -1896,7 +1910,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     ? { reason: startReceipt.reason, until: startReceipt.until ?? null, by: startReceipt.actor.id, at: startReceipt.at } : null;
   // The time of the newest counted grill or task recheck at the current version: the pump's advice wait starts there.
   const groomedAt = last(valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion) && reaches(r.taskVersion)))?.at ?? null;
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: settled });
   // The approval reads this for its note; not enumerable for the same reason.

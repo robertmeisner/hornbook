@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { once } from 'node:events';
 import { TEST_TMP } from './temp-root.mjs';
+import { uncollected } from './uncollected.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { writeFile, writeJson } from '../src/util.mjs';
-import { archonEnv, archonProjects, cancelRun } from '../src/archon.mjs';
+import { archonEnv, archonProjects, cancelRun, gone } from '../src/archon.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
 
 const id = '01234567-0000-4000-8000-000000000001';
@@ -121,6 +122,11 @@ test('stop cancels then abandons a still active run', () => {
     ['workflow', 'cancel', '--run', id, '--json'], ['workflow', 'abandon', '--run', id, '--json'],
   ]);
 });
+test('an ended process that nobody collected counts as gone', { skip: process.platform !== 'linux' }, async t => {
+  const { pid, parent } = await uncollected(t);
+  assert.equal(gone(pid), true);
+  assert.equal(gone(parent), false);
+});
 test('a failed terminal answer exits 1 even though wait succeeded', t => {
   const flag = path.join(TEST_TMP, 'failed');
   writeFile(flag, '');
@@ -140,6 +146,44 @@ test('start refusal exits 2 and preserves its code', async t => {
   const { code, output } = await launch('run', 'demo', 'hello world');
   assert.equal(code, 2);
   assert.match(output, /Archon refused: not_permitted/);
+});
+
+// A project the engine does not know yet, and the exit codes it gives the next registrations.
+function newProject(t, exits) {
+  const file = name => path.join(TEST_TMP, name);
+  fs.rmSync(file('registered'), { force: true });
+  writeJson(file('register.exits'), exits);
+  writeFile(file('registrations'), '');
+  writeFile(log, '');
+  t.after(() => { for (const name of ['register.exits', 'registrations']) fs.rmSync(file(name), { force: true }); });
+  return () => fs.readFileSync(file('registrations'), 'utf8').length;
+}
+for (const [how, exit] of [['refused', 2], ['failed', 1]]) {
+  test('two first starts of a project: the one ' + how + ' meanwhile still gets its run', async t => {
+    const asked = newProject(t, [exit]);
+    for (const { code, output } of await Promise.all([launch('run', 'demo', 'hello world'), launch('run', 'demo', 'hello world')])) {
+      assert.equal(code, 0, output);
+      assert.equal(output.match(RUN_ID)?.[1], id);
+      assert.doesNotMatch(output, /refused|EEXIST/);
+    }
+    assert.equal(asked(), 3);
+  });
+}
+test('a checkout the engine keeps refusing is refused after the second ask', async t => {
+  const asked = newProject(t, [2, 2]);
+  const { code, output } = await launch('run', 'demo', 'hello world');
+  assert.equal(code, 2);
+  assert.equal(output.match(/Archon refused: registration_refused/g)?.length, 1, output);
+  assert.equal(asked(), 2);
+  assert.equal(fs.readFileSync(log, 'utf8'), '', 'no run was started');
+});
+test('a refused start of the run itself is asked once', async t => {
+  t.after(() => fs.unlinkSync(path.join(TEST_TMP, 'refuse')));
+  writeFile(path.join(TEST_TMP, 'refuse'), '');
+  writeFile(log, '');
+  const { code } = await launch('run', 'demo', 'hello world');
+  assert.equal(code, 2);
+  assert.equal(commands().length, 1);
 });
 
 // The three names Archon 0.20.2 looks for, in the process environment archonEnv reads.

@@ -34,6 +34,35 @@ test('goal-fit adds one dated line to the notes and leaves the version and the s
   assert.equal(task(project, ['list', '--json']).tasks[0].goalFit, true);
 });
 
+// What goal-fit says on stderr for a reason, with docs/goals.md as given (null: no such file).
+const fitSays = (project, goals, reason) => {
+  const file = path.join(project, 'docs/goals.md');
+  fs.rmSync(file, { force: true });
+  if (goals !== null) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, goals); }
+  const res = run(project, ['goal-fit', 'DH-1', 'yes', reason, '--now', NOW], { as: 'claude:coord' });
+  assert.equal(res.status, 0, res.stderr);
+  return res.stderr;
+};
+
+test('goal-fit says when the reason names a goal docs/goals.md does not have', () => {
+  const { project } = groomed();
+  assert.match(fitSays(project, '# Goals\n\n## Goal 1\n\nWork is fast.\n', 'Goal 7: people wait less'), /^note: DH-1: .*goal 7\b.*docs\/goals\.md.*goal 1\b.*\n$/);
+  assert.ok(notes(project).includes('- 2026-11-11: Goal fit (coordinator): yes, Goal 7: people wait less'));
+  assert.equal(task(project, ['list', '--json']).tasks[0].goalFit, true);
+});
+
+test('goal-fit stays silent when the goal exists or cannot be checked', () => {
+  const { project } = groomed();
+  for (const [goals, reason] of [
+    ['## Goal 1\n', 'G1: people wait less'],
+    ['1. **G1 Speed.** Fast.\r\n2. **G2 Quality.** Good.\r\n', 'goal 1 and G2'],
+    ['1) Speed\n2) Quality\n', 'Goal 2: fewer mistakes'],
+    ['## Goal 1\n', 'people wait less'],
+    ['# Goals\n\nWork is fast.\n', 'G7: people wait less'],
+    [null, 'G7: people wait less'],
+  ]) assert.equal(fitSays(project, goals, reason), '', `${goals} / ${reason}`);
+});
+
 test('goal-fit refuses another answer, a missing reason and an actor who is not the coordinator, and writes nothing', () => {
   const { project } = groomed();
   for (const args of [['DH-1', 'maybe', 'a reason'], ['DH-1', 'yes'], ['DH-1']]) {

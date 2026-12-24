@@ -26,6 +26,20 @@ export function parseQuestions(text) {
   return questions;
 }
 
+const numbersIn = (text, pattern) => [...new Set([...text.matchAll(pattern)].map((m) => Number(m[1])))];
+const goalNames = (numbers) => `goal${numbers.length > 1 ? 's' : ''} ${numbers.join(', ')}`;
+
+// What to say when a reason names a goal number the goals file does not have (DH-2679), or null. A goal is a line that
+// opens with `Goal 1` or `G1`, whatever marks a heading or a list puts before it; a file with no such line numbers its
+// goals as a list, `1.` or `2)`.
+export function unknownGoals(reason, text) {
+  const file = text ?? '';
+  const named = numbersIn(file, /^[ \t>#*_|+-]*(?:\d+[.)][ \t]+)?[*_]*(?:[Gg]oal[ \t]+|G)(\d+)\b/gm);
+  const known = named.length ? named : numbersIn(file, /^ {0,3}(\d+)[.)][ \t]/gm);
+  const unknown = numbersIn(reason, /\b(?:[Gg]oal\s+|G)(\d+)\b/g).filter((n) => !known.includes(n));
+  return known.length && unknown.length ? `the reason names ${goalNames(unknown)}, which docs/goals.md does not have; it has ${goalNames(known)}` : null;
+}
+
 // The reviews in file order.
 export const readReviews = (text) => (text ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 

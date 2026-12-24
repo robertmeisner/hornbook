@@ -158,7 +158,7 @@ test('README and docs/guide.md name the same block, route and JSON shape', () =>
 });
 
 describe('hb: projects that have part of a harness keep their old output', () => {
-  test('harness.json without an active release keeps the per-part output and the old task line', () => {
+  test('harness.json without an active release keeps the per-part output, and its task line names hb apply', () => {
     const { project } = freshRepo();
     fs.writeFileSync(path.join(project, 'harness.json'), '{"name":"clerk","version":"0.1.0","extends":"hb:default","checks":{"test":"true"}}\n');
     const text = briefTextOf(project, '--no-fetch');
@@ -169,7 +169,25 @@ describe('hb: projects that have part of a harness keep their old output', () =>
     const next = hb('task', 'next', '--project', project);
     assert.equal(next.status, 1);
     assert.equal(next.stdout, '');
-    assert.equal(next.stderr.trimEnd(), 'hb: this project has no backlog component; add it to harness.json and activate');
+    assert.equal(next.stderr.trimEnd(), 'hb: no active release in this project; run hb apply first');
+  });
+
+  test('without an active release doctor, start and task all name hb apply', () => {
+    const { project } = freshRepo();
+    const lastLine = (res) => { assert.equal(res.status, 0, res.stderr); return res.stdout.trimEnd().split('\n').at(-1); };
+    assert.equal(lastLine(hb('doctor', '--project', project)), 'next: hb start --as <host>:<name>', 'without a manifest hb start explains the setup');
+    // sonnet-only: without it doctor ends with its question about Codex where Codex is not signed in.
+    fs.writeFileSync(path.join(project, 'hornbook.json'), '{"name":"clerk","version":"0.1.0","extends":"hb:default","modelSet":"sonnet-only","checks":{"test":"true"}}\n');
+    assert.equal(lastLine(hb('doctor', '--project', project)), 'next: hb apply --as <host>:<name>');
+    const refusals = () => [['start', '--as', 'claude:coord'], ['task', 'next']].map((args) => {
+      const res = hb(...args, '--project', project);
+      assert.equal(res.status, 1, args[0]);
+      return res.stderr.trimEnd();
+    });
+    for (const line of refusals()) assert.equal(line, 'hb: no active release in this project; run hb apply first');
+    fs.mkdirSync(statePath(project, '.'), { recursive: true });
+    fs.writeFileSync(statePath(project, 'active.json'), '{"release":"clerk-0.1.0"}\n');
+    for (const line of refusals()) assert.match(line, /this project has no backlog component; add it to hornbook\.json and activate$/);
   });
 
   test('the task script without a manifest or active release keeps its parts and the drift refusal', () => {

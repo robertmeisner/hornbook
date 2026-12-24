@@ -12,7 +12,7 @@ const SUB_MODEL = { provider: 'claude', model: 'opus', effort: 'high' };
 const WORK_MODEL = { provider: 'claude', model: 'sonnet', effort: 'high' };
 
 // A rendered variant whose parsed node bindings are exactly the profile's recorded models.
-const variant = (model, workflow = 'demo') => `name: ${workflow}\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
+const variant = (model, workflow = 'demo') => `name: ${workflow}\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    bash: echo ok\n`;
 
 function profile(id, workflow, model, accounts) {
   return {
@@ -44,7 +44,7 @@ function project({ runtime = 'profile-selection', capable = true, workflow = 'de
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   // The conventional installed tree a launch and preflight read for the workflow's shape, plus a model-free workflow.
-  for (const [name, text] of [[workflow, variant(SUB_MODEL, workflow)], ['noai', 'name: noai\nnodes:\n  - id: go\n    command: echo hi\n']]) {
+  for (const [name, text] of [[workflow, variant(SUB_MODEL, workflow)], ['noai', 'name: noai\nnodes:\n  - id: go\n    bash: echo hi\n']]) {
     writeFile(path.join(p, `.archon/workflows/hornbook/${name}/${name}.yaml`), text);
   }
   return { root, p, rel, subFolder, roster, sub, work };

@@ -42,7 +42,7 @@ const MODEL = shipped.models['hornbook-task'].implement;
 const ROUTE = `${MODEL.provider}/${MODEL.model}`;
 const codexSteps = [{ provider: MODEL.provider, model: MODEL.model }];
 const codexNode = { nodeId: 'implement', execution: { binding: { provider: MODEL.provider, model: { requested: MODEL.model } } } };
-const variant = `name: ${WF}\nnodes:\n  - id: implement\n    provider: ${MODEL.provider}\n    model: ${MODEL.model}\n    prompt: implement\n  - id: final-gate\n    command: echo ok\n`;
+const variant = `name: ${WF}\nnodes:\n  - id: implement\n    provider: ${MODEL.provider}\n    model: ${MODEL.model}\n    prompt: implement\n  - id: final-gate\n    bash: echo ok\n`;
 
 let n = 0;
 // A Codex home holding `auth` as `codex login` writes it, whose last session reports the plan's weekly window used up.

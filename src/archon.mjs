@@ -2764,7 +2764,8 @@ const scalar = (text) => {
 // The AI steps of a rendered workflow file. A mapped release writes provider/model next to each AI node; an unmapped one
 // has only the file's top level, filled from the manifest's archon, which applies to every step. The per-node line wins,
 // exactly as Archon reads it. `capped` is true for a Claude step that is not a loop and carries its own maxBudgetUsd:
-// the only step Archon stops inside the step at a dollar cap.
+// the only step Archon stops inside the step at a dollar cap. A step that runs a saved command starts a model too, but
+// parseNodes does not mark it `ai`: the models file does not reach it (DH-2626).
 export function renderedSteps(text) {
   const parsed = parseNodes(text);
   const { lines, nodes } = parsed;
@@ -2777,7 +2778,7 @@ export function renderedSteps(text) {
     const key = node.keys.find((k) => k.name === name && !k.claudeOnly);
     return key ? scalar((lines[key.line].match(/:\s*(.*)$/) ?? [])[1]) : undefined;
   };
-  return nodes.filter((n) => n.ai).map((node) => {
+  return nodes.filter((n) => n.ai || n.keys.some((k) => k.name === 'command' && !k.claudeOnly)).map((node) => {
     const provider = own(node, 'provider') ?? top.provider ?? 'unknown';
     const plugins = provider === 'claude' && !node.loop ? nodePlugins(parsed, node) : [];
     return {
@@ -3029,6 +3030,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   if (selection) lines.push(profileLine({ id: selection.id, variant: selection.variant, accounts: selection.accounts }));
   const needs = new Map();
   for (const step of steps) {
+    if (step.provider === 'unknown') { lines.push(`step ${step.node}: ${step.provider}/${step.model}; neither the step nor its workflow names a provider, so hb cannot check its sign-in`); continue; }
     const need = stepNeed(step, authState, claude.env, claude.named, claude.removed);
     if (!need) { lines.push(`step ${step.node}: ${step.provider}/${step.model}; no key needed`); continue; }
     needs.set(need.id, need);
@@ -3503,11 +3505,11 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const baseEnv = launchResult.env;
   const profiled = selection ? profileEnv(selection, baseEnv) : { env: baseEnv, removed: [] };
   const env = profiled.env;
-  const billing = selection ? chargeMode(Object.values(selection.models ?? {}).map((pick) => pick?.provider), env) : runChargeMode(release, env, workflow);
   const bin = archonBinFor(release);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
   try { aiSteps = selection ? profileSteps(project, release, selection) : workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+  const billing = selection ? chargeMode(aiSteps.map((step) => step.provider), env) : runChargeMode(release, env, workflow);
   const stop = !quotaSource && quotaStop(release, selection, aiSteps, env);
   if (stop && !overrideQuota) throw Object.assign(new Error(stop), { quotaRefusal: true });
   const quotaDomain = launchHoldDomain(aiSteps, env);

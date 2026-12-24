@@ -3879,7 +3879,7 @@ const PROFILED_WORKFLOWS = ['hornbook-groom', 'hornbook-adjudicate', 'hornbook-t
 // workflow and an API-key account per profile; the keys are synthetic and reach the process environment only inside a check.
 function profiledProject(dir, { runtime = 'profile-selection' } = {}) {
   const rel = path.join(dir, '.harness/releases/test');
-  const text = (name) => `name: ${name}\nnodes:\n  - id: plan\n    provider: claude\n    model: sonnet\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
+  const text = (name) => `name: ${name}\nnodes:\n  - id: plan\n    provider: claude\n    model: sonnet\n    prompt: plan\n  - id: final-gate\n    bash: echo ok\n`;
   const model = { provider: 'claude', model: 'sonnet', effort: 'high' };
   const byWorkflow = (value) => Object.fromEntries(PROFILED_WORKFLOWS.map((wf) => [wf, value(wf)]));
   const profiles = ['sub', 'work'].map((id) => {

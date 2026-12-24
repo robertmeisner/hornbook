@@ -102,7 +102,15 @@ nodes:
 const NO_AI = `name: demo
 nodes:
   - id: gather
-    command: echo hi
+    bash: echo hi
+`;
+// DH-2626: the only model step runs a saved command, on the provider and model of the workflow's top level.
+const SAVED = `name: demo
+provider: claude
+model: sonnet
+nodes:
+  - id: review
+    command: my-review
 `;
 const ESTIMATE = {
   label: 'estimate',
@@ -189,6 +197,32 @@ test('AC 9: a workflow with no AI step reports none and needs no sign-in', () =>
   const report = preflightReport(w.project, 'demo', { env: {}, auth: () => ({ claude: false, codex: false }) });
   assert.equal(report.ok, true);
   assert.ok(report.lines.includes('steps: none; this workflow has no AI step that needs a sign-in or key'));
+});
+
+test('DH-2626: a step that runs a saved command is listed with its model and the sign-in it needs, and is never called free', () => {
+  const w = world({ yaml: SAVED });
+  const absent = preflightReport(w.project, 'demo', { env: {}, auth: () => ({ claude: false }) });
+  assert.ok(absent.lines.includes('step review: claude/sonnet; Claude login missing'), absent.lines.join('\n'));
+  assert.equal(absent.ok, false);
+  assert.ok(absent.lines.includes('unmet: Claude login is missing; run claude auth login'));
+  assert.equal(absent.lines.some((line) => line.includes('uses no model')), false);
+  assert.ok(absent.lines.includes('estimate: demo about 16m per run, about $7.33 per run (sample: 3 completed runs; source: docs/costs.md)'));
+  const own = world({ yaml: `${SAVED}    provider: codex\n    model: gpt-5-codex\n` });
+  const ready = preflightReport(own.project, 'demo', { env: {}, auth: () => ({ codex: true }) });
+  assert.equal(ready.ok, true, ready.lines.join('\n'));
+  assert.ok(ready.lines.includes('step review: codex/gpt-5-codex; Codex login present'), 'the lines of the step win over the top level');
+});
+
+test('DH-2626: a saved command with no provider named anywhere passes, and hb says it cannot check its sign-in', () => {
+  const alone = 'name: demo\nnodes:\n  - id: review\n    command: my-review\n';
+  for (const yaml of [alone, `${alone}  - id: plan\n    provider: claude\n    model: sonnet\n    prompt: plan it\n`]) {
+    const report = preflightReport(world({ yaml }).project, 'demo', { env: {}, auth: () => ({ claude: true }) });
+    const text = report.lines.join('\n');
+    assert.equal(report.ok, true, text);
+    assert.match(text, /^step review: .*hb cannot check its sign-in/m);
+    assert.doesNotMatch(text, /unknown sign-in|uses no model|^unmet:/m);
+    assert.equal(report.lines.includes('step plan: claude/sonnet; Claude login present'), yaml !== alone);
+  }
 });
 
 test('AC 11: the worktree statement names the default and the --no-worktree request', () => {

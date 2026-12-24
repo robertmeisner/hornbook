@@ -36,7 +36,7 @@ function repoWorkflows() {
 }
 const manifest = loadManifest(REPO);
 const shipped = compileProfiles(manifest, repoWorkflows(), manifest.agents).profiles.filter((c) => ['claude-api', 'claude-subscription'].includes(c.id));
-const variant = (model) => `name: ${WF}\nnodes:\n  - id: review\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: review\n  - id: final-gate\n    command: echo ok\n`;
+const variant = (model) => `name: ${WF}\nnodes:\n  - id: review\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: review\n  - id: final-gate\n    bash: echo ok\n`;
 
 // A charged usage-limit failure on one route, with the launch line that proves its domain, as test/route-hold.test.mjs.
 function chargedFailure(p, id, model) {

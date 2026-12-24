@@ -1,5 +1,5 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
-import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, settleLine, sha256, taskVersion } from './format.mjs';
+import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, settleLine, sha256, taskVersion, valueHashes, withExactWords } from './format.mjs';
 import { isId } from './cache.mjs';
 import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, SUMMARY_HANDOVER } from './handover.mjs';
 import { git, gitEnv } from './ledger.mjs';
@@ -1557,18 +1557,54 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // names it in `rechecked` by its full reference and does not report its id again. A finding's references are
   // "<receipt file>#<id>" and, for a run's receipt, "run:<run>:<node>#<id>", the name the gate gives it inside its own run.
   // Nothing else settles one: not silence, a new run, the versions since, a draft back at earlier text, a hand recheck.
+  // One whose reviewer's exact words are in the text is done, whatever its severity (`applied`, below).
   // Advice alone is wider (DH-2244): a counted Grill or task recheck recorded by hand, under the same order, naming and
   // version or section-hash condition, settles a should finding for the advice list and the should part of the recheck
   // list; it never settles a blocker, so READY and direct delivery keep the round-only rule.
   const findingSources = valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion));
+  // A reviewer's exact words (DH-2868). A draft receipt that says its version came from another one by the words of named
+  // findings is believed only when putting those words into that text again gives exactly this version.
+  const checkOf = (ref) => findingSources.find((r) => ref.startsWith(`${r.file}#`));
+  const findingOf = (ref) => { const r = checkOf(ref); return r?.findings?.find((f) => `${r.file}#${f.id}` === ref); };
+  const wordEdges = drafts.flatMap((d) => {
+    const { from, findings: refs } = d.exactWords ?? {};
+    if (!Array.isArray(refs) || !refs.length || new Set(refs).size !== refs.length || from === d.taskVersion) return [];
+    if (!refs.every((ref) => typeof ref === 'string' && findingOf(ref)?.replace)) return [];
+    const after = valuesFor(model, task, d.taskVersion);
+    const built = refs.reduce((values, ref) => values && withExactWords(values, findingOf(ref)).values, valuesFor(model, task, from));
+    return built && after && canonical(built) === canonical(after) ? [{ draft: d, from, to: d.taskVersion, refs }] : [];
+  });
+  // Nobody's own check vouches for text they wrote. Whoever only put a reviewer's words in wrote nothing, so the author of
+  // the text before them stays the one to be independent of.
+  const outsider = (r, versions) => [...drafts, ...of('migrated')].filter((d) => versions.has(d.taskVersion) && !wordEdges.some((e) => e.draft === d))
+    .every((d) => d.actor.id !== r.actor.id && (d.actor.session === 'unknown' || d.actor.session !== r.actor.session));
+  // The versions `ver` comes from by such words and by path-only or role-only changes, itself included, and the findings
+  // whose words are in it. A finding counts once on the whole way, and only when its check read one of the versions before.
+  const cameFrom = (ver, used = []) => {
+    const versions = new Set([ver]);
+    for (const v of versions) for (const e of edges) if (e.to === v) versions.add(e.from);
+    const applied = new Set();
+    for (const e of wordEdges.filter((w) => versions.has(w.to) && !w.refs.some((ref) => used.includes(ref)))) {
+      const before = cameFrom(e.from, [...used, ...e.refs]);
+      if (!e.refs.every((ref) => before.versions.has(checkOf(ref).taskVersion) && outsider(checkOf(ref), before.versions))) continue;
+      for (const v of before.versions) versions.add(v);
+      for (const ref of [...before.applied, ...e.refs]) applied.add(ref);
+    }
+    return { versions, applied };
+  };
+  const { versions: origins, applied } = cameFrom(V);
+  const isApplied = (r, f) => applied.has(`${r.file}#${f.id}`);
+  // What is left of the checks once the findings whose words are in the text are done.
+  const openSources = !applied.size ? findingSources : findingSources.map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => !isApplied(r, f)) }));
   const refsOf = (r, id) => [`${r.file}#${id}`, ...(r.run && r.node ? [`run:${r.run}:${r.node}#${id}`] : [])];
   // A round's result is bound to its node's own actor, as record-batch requires; run and node fields typed by hand are not.
   const namers = findingSources.filter((c) => c.run && /^.+-r[1-9]\d*$/.test(c.node ?? '') && c.actor?.id === `archon:${c.run}:${c.node}` && Array.isArray(c.rechecked));
   // A naming receipt of another version still settles a finding that cites a section whose hash it recorded and the
   // current text has unchanged; a finding with no section, or a receipt without that hash, needs the current version (DH-727).
-  const sectionNow = sectionHashes(task);
+  // A version that came from another by exact words alone keeps both ways of the version the words went into.
+  const originHashes = [...origins].map((v) => valuesFor(model, task, v)).filter(Boolean).map(valueHashes);
   const settledBy = (list) => (r, f) => list.some((c) => c.order > r.order && refsOf(r, f.id).some((x) => c.rechecked.includes(x)) && !(c.findings ?? []).some((g) => g.id === f.id)
-    && (reaches(c.taskVersion) || (f.section !== undefined && c.sections?.[f.section] === sectionNow[f.section])));
+    && (origins.has(c.taskVersion) || (f.section !== undefined && originHashes.some((h) => h[f.section] === c.sections?.[f.section]))));
   const settled = settledBy(namers);
   const handSettled = settledBy(findingSources.filter((c) => Array.isArray(c.rechecked)));
   const isAdvice = (f) => f.severity === 'should' || unknownSeverity(f);
@@ -1580,32 +1616,45 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const stands = standing?.outcome === 'approve' && holdsRole(delegations, 'po', decider(standing), at(standing), standing.order)
     && standing.order > (last(taskAdjudications)?.order ?? -1);
   const since = stands ? standing.order : -1;
-  const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
+  const taskOpen = materialUnresolved(openSources.filter((r) => r.order > since).map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
   // A counted PO answer settles a should finding for advice too: it leaves the list and shows as answered (DH-2310).
   const answeredBy = (f) => valid.some((a) => a.type === 'answer' && a.receipt === f.receipt && a.finding === f.id);
   // Should findings of those sources, and old ones with an unknown severity, still unsettled and undecided, are advice:
   // shown, never a stop (DH-726).
-  const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => isAdvice(f) && !adviceSettled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: f.severity, text: adviceText(f) ?? '' })))
+  const taskAdvice = openSources.flatMap((r) => (r.findings ?? []).filter((f) => isAdvice(f) && !adviceSettled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: f.severity, text: adviceText(f) ?? '' })))
     .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)) && !answeredBy(f));
   const taskAnswered = findingSources.flatMap((r) => (r.findings ?? []).filter(isAdvice).map((f) => ({ receipt: r.file, id: f.id, text: adviceText(f) ?? '' }))).filter(answeredBy);
   // What a groom's reviewers recheck: every blocker finding no adjudication decided, settled or not, as a new draft is a
   // new version; and every should finding still unsettled and undecided and not a question, carried for recheck only, so
   // a reviewer who finds it repaired can name it and it leaves the advice list (DH-1719). It never blocks.
-  const advised = findingSources.map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => f.kind !== 'question' && !adviceSettled(r, f)) }));
-  const toRecheck = [...materialUnresolved(findingSources, taskDecisions), ...materialUnresolved(advised, taskDecisions, [], new Set(), 'should')].map(({ deferred, ...e }) => {
+  const advised = openSources.map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => f.kind !== 'question' && !adviceSettled(r, f)) }));
+  const toRecheck = [...materialUnresolved(openSources, taskDecisions), ...materialUnresolved(advised, taskDecisions, [], new Set(), 'should')].map(({ deferred, ...e }) => {
     const r = findingSources.find((x) => x.file === e.receipt);
     return { ...e, ref: `${e.receipt}#${e.finding}`, run: r.run ?? null, node: r.node ?? null };
   });
   // A version the PO or a recorded PO delegate drafted, with no blocker open, needs no recheck: nothing is left to
-  // check (DH-727). Any other drafter's version still needs an independent one.
+  // check (DH-727). Any other drafter's version still needs an independent one, unless only exact words changed (`covered`).
   const recheckExempt = draftActors(V).length > 0 && !taskOpen.length && [...drafts, ...of('migrated')].filter((r) => r.taskVersion === V || linked(r.taskVersion, V)).every((r) => holdsRole(delegations, 'po', r.actor, at(r), r.order));
   // The parts of the current version that differ from the newest one an independent reviewer read, by their titles in the
   // card, for the note an approval prints (DH-2685). Empty when a reviewer read this version, when only its paths or
   // roles differ, on the fast lane, and when that reviewer's snapshot is missing.
-  const readValues = !fastSelected && findingSources.length && !findingSources.some((r) => reaches(r.taskVersion)) ? versionValues(model, last(findingSources).taskVersion) : null;
+  const readValues = !fastSelected && findingSources.length && !findingSources.some((r) => origins.has(r.taskVersion)) ? versionValues(model, last(findingSources).taskVersion) : null;
   const nowValues = readValues && normativeValues(task);
   const unread = !readValues || sameBut(readValues, nowValues, ['paths', ...ROLE_FIELDS]) ? []
     : Object.keys(nowValues).filter((k) => canonical(readValues[k]) !== canonical(nowValues[k])).map((k) => SECTIONS[k]?.title ?? k);
+  // The words that are in the text, whether they are all that parts it from a version that needs no other check, and every
+  // finding of the task with why its words cannot go in now (null when they can), for the edit and the findings list.
+  const lastGrill = last(findingSources.filter((r) => r.type === 'grill'));
+  const covered = applied.size > 0 && findingSources.some((r) => origins.has(r.taskVersion) && (r.type === 'recheck' || r === lastGrill));
+  const decided = new Map(taskDecisions.flatMap((a) => a.dispositions.map((d) => [`${d.receipt}#${d.finding}`, d.disposition])));
+  const exactWords = { applied, covered, findings: valid.filter(taskSource).flatMap((r) => (r.findings ?? []).map((f) => {
+    const disposition = decided.get(`${r.file}#${f.id}`) ?? 'accepted';
+    const why = !f.replace ? 'it gives none' : isApplied(r, f) ? 'they are in the text already'
+      : !findingSources.includes(r) || !outsider(r, origins) ? 'its check was made by a drafter of the text'
+        : !origins.has(r.taskVersion) ? 'its check read another text than the current one'
+          : disposition !== 'accepted' ? `the finding was ${disposition}` : adviceSettled(r, f) ? 'a later check settled the finding' : null;
+    return { receipt: r.file, finding: f, why };
+  })) };
   let ok;
   if (legacyAt('READY') && !taskOpen.length) ok = gate('READY', [], { legacy: true });
   else {
@@ -1640,7 +1689,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         if (!reaches(grill.taskVersion)) {
           if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
           const rechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion));
-          if (recheckExempt) { /* nothing is left to check */ }
+          if (recheckExempt || covered) { /* nothing is left to check */ }
           else if (!rechecks.length) reasons.push('the current version differs from the grilled one and has no recheck');
           else if (!versionRechecks.length) reasons.push('no independent recheck: recheck by the drafter');
         }
@@ -2027,15 +2076,16 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const untilDone = (u) => model.tasks.has(u) && ['DONE', CLOSED].includes(deriveTask(model, u, { repo, memo: new Map(), stack: new Set(stack), historical }).stage);
   const startHold = !closed && ['REFINING', 'READY'].includes(stage) && startReceipt && !startReceipt.cleared && !(startReceipt.until && untilDone(startReceipt.until))
     ? { reason: startReceipt.reason, until: startReceipt.until ?? null, by: startReceipt.actor.id, at: startReceipt.at } : null;
-  // The time of the newest counted grill or task recheck at the current version: the pump's advice wait starts there.
-  const groomedAt = last(valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion) && reaches(r.taskVersion)))?.at ?? null;
+  // The time of the newest counted grill or task recheck at the current version, or at one it came from by exact words: the pump's advice wait starts there.
+  const groomedAt = last(valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion) && origins.has(r.taskVersion)))?.at ?? null;
   // The early start for its readers: ownRange says that the task's own change begins at the start commit now.
   const startedOn = early && { ...early, ownRange: !!repo && !!taskHead && !!integrationTip && beforeStart(ask(), early.commit, ask().mergeBase(taskHead, integrationTip)) };
   const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
-  Object.defineProperty(result, 'settled', { value: settled });
+  Object.defineProperty(result, 'settled', { value: (r, f) => settled(r, f) || isApplied(r, f) });
   // The approval reads this for its note; not enumerable for the same reason.
   Object.defineProperty(result, 'unread', { value: unread });
+  Object.defineProperty(result, 'exactWords', { value: exactWords });
   noteGoalFit(result, valid);
   stack.delete(id);
   memo.set(id, result);

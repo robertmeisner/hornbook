@@ -992,6 +992,10 @@ const HELP = `usage: task.mjs <command> [args]
                                        of a new --batch entry but alias; a key left out leaves its part, a list replaces the whole list,
                                        an empty text or list empties the part; it counts as a save of the same edit; --expect-version
                                        (hb task show <id> --json prints it) refuses when somebody changed the card since you read it
+  edit <id> --apply "<receipt>#<finding>[,...]" [--expect-version <version>] --as <actor>
+                                       put in the exact words a reviewer gave with these findings (replace: [{"old", "new"}] on a finding
+                                       of a grill or a task recheck), all or none; when nothing else changed since that check, the new
+                                       version needs no second check; hb task findings <id> prints the command with what can go in now
   split <parent> --run RUN --as <po-or-coordinator>
                                        create the child tasks of a settled groom run's last-round split drafts in one write
   role-default <role> <value> | <role> --clear  set or clear a default as a human
@@ -1046,7 +1050,8 @@ const HELP = `usage: task.mjs <command> [args]
   record --example <type>              print a --file payload for one of the eleven record types; no ledger or actor needed
                                        (--out <file> writes it; a type with its own command is refused)
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node; expect: {task: {version, batchBaseline, reviewedHead}} refuses the batch if those moved
-  findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
+  findings <id> [--subject task|code]  open material findings an adjudication weighs, and the command that puts in the exact words
+                                       reviewers gave for the task text (read only)
   integration-check <id> --base SHA --head SHA [--json]
                                        would a verify of base..head pass the ACCEPTANCE range rules (read only)
   integration-check --batch JSON --json

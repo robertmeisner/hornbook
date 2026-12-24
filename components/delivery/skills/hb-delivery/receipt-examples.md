@@ -6,7 +6,9 @@ Use supported workflows first. These examples are only for unavailable workflows
 
 `grill.json`: `{ "findings": [{ "id": "G1", "severity": "blocker", "text": "<evidence and defect>" }] }`
 
-A Grill of a repaired version names the earlier findings it checked and found resolved: `{ "findings": [], "rechecked": ["<receipt file>#<id>"] }`, each reference as `hb task findings <id> --subject task` prints it. A hand Grill or recheck by an independent reviewer clears only the should findings it names; blockers still need an adjudication, a PO answer or a groom round's reviewer.
+A Grill of a repaired version names the earlier findings it checked and found resolved: `{ "findings": [], "rechecked": ["<receipt file>#<id>"] }`, each reference as `hb task findings <id> --subject task` prints it. A hand Grill or recheck by an independent reviewer clears only the should findings it names; blockers still need an adjudication, a PO answer, a groom round's reviewer or the reviewer's own words put in.
+
+A reviewer of a task's text who knows the right wording gives it with the finding: `{ "id": "S1", "severity": "blocker", "section": "scope", "text": "<what is wrong>", "replace": [{ "old": "<words that stand there once>", "new": "<the right words>" }] }`. `hb task findings <id> --subject task` then prints the `hb task edit <id> --apply` command that puts them in, and that version needs no second check.
 
 `hb task record APP-1 grill --file grill.json --as <independent-reviewer>`
 

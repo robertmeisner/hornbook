@@ -9,9 +9,9 @@ It shows every project together. Choose a project at the top to see it alone; it
 1. The sentence: how many agents work, what is landing, what has failed and what waits for a person.
 2. What needs a look first: failures, agents that stand still, and what waits for a person.
 3. Each agent at its step, with its task, its time, and its model and effort.
-4. The stations of a task, from idea to acceptance, with the tasks at each.
+4. The stations of a task, from idea to acceptance, with the tasks at each. A click on a station's number opens its tasks.
 5. The landing, with its progress and about how long it still takes.
-6. What ended or moved in the last ten minutes.
+6. What ended or moved in the last ten minutes, one line for each task's steps.
 
 The [manual page](manual/fun-mode.md) explains each part.
 

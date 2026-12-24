@@ -9,4 +9,6 @@ The page holds a `Not found` heading, one sentence `hb ui cannot find <what>.` a
 - `<what>` names what the address asked for: `task <id>`, `decision <id>`, `workflow <name>`, `run <id>` (an address whose fourth part is `run`, as on a Workflows or Improvements run page), `project <key>` for a project the page does not serve, and `this page` for any other address. A name taken from the address is shown as text, never as markup.
 - The link leads back to the view that owns the address: Tasks for a task page, Decisions for a decision page, Workflows for a workflow or a Workflows run, Improvements for an Improvements run. Any other address of a project leads to its Overview, and an unknown project or an address outside `/p/<project>/` leads to `/`.
 
+The browser tab says `Not found` too, as `Not found · acme — Hornbook`. An address inside a project keeps that project chosen in the menu. An unknown project, or an address outside `/p/<project>/`, chooses no project: the page shows All projects and its counters cover them all.
+
 Errors other than not found keep their own short pages: a read that fails (500), an unrecognised Host (403) and another method than GET or HEAD (405).

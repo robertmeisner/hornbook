@@ -388,7 +388,7 @@ test('AC11: the built policy holds the guide bullet first, and the other bullets
     assert.match(built[0], /Codex.*\.agents\/skills\/hb-guide\/SKILL\.md/);
     assert.match(built[0], /discovery.*omits/);
     assert.match(built[0], /own surface's path applies.*does not configure that surface need not have it/);
-    assert.match(built[0], /cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow/);
+    assert.doesNotMatch(built[0], /in a workflow step|cannot find its guide/i, 'it sends no step to the guide and stops none without it');
     assert.deepEqual(built.slice(1), repo.filter((l) => l !== guideBullets[0]), `${file} keeps every other bullet`);
   }
 });

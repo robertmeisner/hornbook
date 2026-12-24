@@ -70,7 +70,6 @@ Current excerpt from `components/workflows/hornbook-groom/hornbook-groom.yaml`:
           hb_later_after: [baseline-check]
           systemPrompt: {{policy}}
           #hb-claude plugins: {{workflowPlugins}}
-          #hb-claude skills: [hb-guide]
           prompt: |
 ```
 

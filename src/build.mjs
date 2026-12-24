@@ -35,24 +35,24 @@ export const SESSION_CONTEXT_BUDGET = 8500;
 export const FURTHER_RULES_HEADING = '## Further rules';
 const CORE_CLOSING = 'The rest of the policy (unsafe commands, workflow routing, friction, documentation and other rules) is the section "Further rules" of `.claude/skills/hb-core/policy.md`: read it in full before you change files, Git state or the backlog.';
 
-// The node core's own closing line: the session line names the Claude-only hb-core file and lists unsafe commands among the rules it leaves out,
-// while a workflow step runs on either provider and holds that rule. The one policy file every build with workflows writes is the one in the
-// workflow folder (written below as archon/hornbook/.shared/policy.md); the path is spelled in two parts because criterion 3 of DH-776 keeps the
-// whole path out of the implement and fix prompts, which no longer send the agent there to receive the rules.
-// NODE_CORE_MARK is the part of it that a rendered prompt always holds when it carries the node core; hb doctor reads it (src/rule-contexts.mjs).
+// The rules of the policy that bind a session only (DH-2825). A step's text leaves them out and NODE_CLOSING says what a step still needs of
+// them. Every other rule, one with an unknown name included, reaches every step. docs/guide/customising.md names them for a project's own policy.
+const SESSION_RULES = ['Guide', 'Use hb', 'Backlog', 'Session start', 'Coordinator', 'Reporting', 'Workflow routing', 'Friction', 'Checks between steps', 'Parallel work', 'Optimisation log', 'Project rules'];
+const SESSION_LINES = [...SESSION_RULES.map((name) => `- ${name}:`), 'For coordinator delivery and recovery, open `hb-delivery`'];
+
+// The path of the policy file is spelled in two parts because criterion 3 of DH-776 keeps the whole path out of the implement and fix prompts.
+// NODE_CORE_MARK is the part of the closing that a rendered prompt always holds when it carries the node core; hb doctor reads it (src/rule-contexts.mjs).
 export const NODE_CORE_MARK = 'the file `policy.md` in the `.shared` folder of `.archon/workflows/hornbook`';
-const NODE_CLOSING = `The rest of the policy (workflow routing, friction, documentation and other rules) is the section "Further rules" of ${NODE_CORE_MARK}: read it once, on your first try, before you change files, Git state or the backlog.`;
+const NODE_CLOSING = `These are all the policy rules for a workflow step. A step starts no workflow, does not run \`hb brief\`, only reads the backlog, and reports friction and overlapping tasks in its output. It opens the guide only when a command refuses or its prompt does not name a command it needs: \`.claude/skills/hb-guide/SKILL.md\` in Claude Code, \`.agents/skills/hb-guide/SKILL.md\` in Codex or Pi. The rules for sessions, which a step does not need, are in ${NODE_CORE_MARK}.`;
 
 // The text the Claude session hook delivers: the policy above the `## Further rules` line (all of it when there is none),
 // each policy.append line as policy.md has it, then the closing line that names the rest. Sizes are UTF-8 bytes, never fewer than characters.
-// `rules` are whole policy lines that follow the text above the heading and `closingLine` replaces the session closing (nodeCore passes both;
-// the session hook passes neither).
-export function policyCore(policy, append = [], rules = [], closingLine = CORE_CLOSING) {
+export function policyCore(policy, append = []) {
   const above = policy.split('\n');
   const cut = above.indexOf(FURTHER_RULES_HEADING);
-  const head = (cut < 0 ? policy : `${above.slice(0, cut).join('\n').replace(/\n*$/, '')}\n`) + rules.map((line) => `${line}\n`).join('');
+  const head = cut < 0 ? policy : `${above.slice(0, cut).join('\n').replace(/\n*$/, '')}\n`;
   const lines = append.map((line) => `\n${line}\n`).join('');
-  const closing = closingLine ? `\n${closingLine}\n` : '';
+  const closing = `\n${CORE_CLOSING}\n`;
   const bytes = (s) => Buffer.byteLength(s);
   return { text: head + lines + closing, headingFound: cut >= 0, head: bytes(head), append: bytes(lines), closing: bytes(closing), total: bytes(head + lines + closing) };
 }
@@ -86,20 +86,19 @@ export function policyCoreParts(policy, append = []) {
   return { text: text(keep) + point, omitted };
 }
 
-// The two rules of "Further rules" that also bind a workflow node (DH-776 criterion 1, as the PO interpreted it), taken by name at build time.
-export const NODE_RULES = ['Unsafe commands', 'Yielded commands'];
-
-// The node core: what the implement and fix prompts carry as text. It is the session core with the NODE_RULES lines after the policy text
-// above the heading and NODE_CLOSING in place of the session closing, so the hook's core and policy.md stay as they are. With no heading the
-// whole policy is the core and holds them already, so it has no closing line; with the heading but without a named rule the node core is
-// the session core alone, and `missing` names the rules it lacks.
+// The node core: the rules every AI step gets, as text ({{policy-core}}) or as systemPrompt ({{policy}}). It is the policy without
+// SESSION_LINES and the heading, then every policy.append line and NODE_CLOSING. A rule is its line and the indented lines under it.
+// With no heading the whole policy is the core, with no closing line.
 export function nodeCore(policy, append = []) {
   const lines = policy.split('\n');
-  const cut = lines.indexOf(FURTHER_RULES_HEADING);
-  if (cut < 0) return { text: policyCore(policy, append, [], '').text, missing: [] };
-  const found = NODE_RULES.map((name) => lines.slice(cut + 1).find((l) => l.startsWith(`- ${name}:`)));
-  const missing = NODE_RULES.filter((_, i) => !found[i]);
-  return { text: policyCore(policy, append, missing.length ? [] : found, NODE_CLOSING).text, missing };
+  const appended = append.map((line) => `\n${line}\n`).join('');
+  if (!lines.includes(FURTHER_RULES_HEADING)) return policy + appended;
+  let session = false;
+  const rules = lines.filter((line) => {
+    if (/^\S/.test(line)) session = SESSION_LINES.some((start) => line.startsWith(start));
+    return !line.trim() || (!session && line !== FURTHER_RULES_HEADING);
+  });
+  return `${rules.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n${appended}\n${NODE_CLOSING}\n`;
 }
 
 // A policy with the heading never stops the build over its size: the plan beside the core drops whole appended lines that do not fit and
@@ -487,7 +486,8 @@ export function skillBody(text) {
   return text.replace(/\r\n/g, '\n').replace(/^---\n[^]*?\n---\n/, '').replace(/^(\s*\n)+/, '').trimEnd();
 }
 
-// {{skill-rules:NAME}} stands alone on its line and takes that line's indentation, so the body sits in the node's prompt.
+// {{skill-rules:NAME}} stands alone on its line and takes that line's indentation, so the body sits in the node's prompt, under a line
+// that names the skill, because a step that sees rules without a name tries to load the same skill again (DH-2825).
 // It is for steps that cannot load a skill themselves: Codex steps, and Claude steps that only name the skill in text.
 export function inlineSkillRules(text, file, { allowed = [], releaseDir }) {
   const { owner } = parseNodes(text);
@@ -506,13 +506,13 @@ export function inlineSkillRules(text, file, { allowed = [], releaseDir }) {
     // Archon reads $name as a variable and {{ }} as a token, so neither may reach a prompt.
     if (body.includes('$')) throw new Error(`${where}: skill ${name} text contains a dollar sign`);
     if (/\{\{|\}\}/.test(body)) throw new Error(`${where}: skill ${name} text contains a template token`);
-    return body.split('\n').map((l) => (l.trim() ? indent + l : '')).join('\n');
+    return [`The \`${name}\` skill follows, complete: do not load it again.`, ...body.split('\n')].map((l) => (l.trim() ? indent + l : '')).join('\n');
   }).join('\n');
 }
 
-// {{policy-core}} stands alone on its line and takes that line's indentation, as {{skill-rules:NAME}} does. It puts the node core (the
-// session core plus the NODE_RULES, see nodeCore) into a prompt as text: the implement loop cannot take a systemPrompt (Archon ignores
-// it on loop nodes) and a resumed fix step must not (it would replace the preset and break the session's cache).
+// {{policy-core}} stands alone on its line and takes that line's indentation, as {{skill-rules:NAME}} does. It puts the node core (see
+// nodeCore) into a prompt as text: the implement loop cannot take a systemPrompt (Archon ignores it on loop nodes) and a resumed fix
+// step must not (it would replace the preset and break the session's cache).
 export function inlinePolicyCore(text, file, core) {
   const { owner } = parseNodes(text);
   return text.split('\n').map((line, i) => {
@@ -1118,14 +1118,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
         copyFile(path.join(src.root, f), path.join(tmp, 'archon/hornbook/.shared', sub, f.slice(rel.length + 1)));
       }
     }
-    // The whole built policy stays in the workflow folder, where the rules below the core are one file away. No prompt names it: the
-    // implement and fix steps get the node core as text ({{policy-core}}) and every other AI step gets the whole policy as systemPrompt.
+    // The whole built policy stays in the workflow folder; every AI step gets the node core in its text or its systemPrompt.
     writeFile(path.join(tmp, 'archon/hornbook/.shared/policy.md'), policy);
-    // shortcut: warns whenever workflows are built, even when none holds the marker; narrow it if a project ships its own workflows without one.
-    if (node.missing.length && !recovery) {
-      const names = node.missing.map((n) => `"${n}"`).join(' and ');
-      console.error(`hb: the policy has no ${names} rule below its "${FURTHER_RULES_HEADING}" line, so the implement and fix prompts of hornbook-task carry the session core alone and not ${node.missing.length > 1 ? 'those rules' : 'that rule'}. Update the base pin to a release whose policy has ${node.missing.length > 1 ? 'them' : 'it'}.`);
-    }
     writeJson(path.join(tmp, 'archon/hornbook/.shared/checks.json'), checksMap);
     if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-setup.json'), manifest.checkSetup);
     if (manifest.lfs !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/lfs.json'), manifest.lfs);
@@ -1140,7 +1134,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     const renderTokens = () => ({
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort, groomProofCommand: GROOM_SURFACE_PROOF_COMMAND,
       workflowPlugins: `[${workflowPlugins.map((p) => JSON.stringify(`${p.name}@skills-dir`)).join(', ')}]`,
-      implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
+      implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(node),
     });
     // Before the conventional render writes over them, so every profile renders from the same sources it did.
     const pristine = workflowSources(tmp);
@@ -1169,14 +1163,14 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     if (!recovery && journal.file) console.error(`hb: step caps learned from ${journal.file} (${runs.length} runs)`);
     else if (!recovery && journal.tried.length) console.error(`hb: no run journal at ${journal.tried.join(' or ')}; every capped step keeps its configured cap (stepUsd ${limits.stepUsd} USD)`);
     if (stepCaps === undefined) {
-      const configured = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { write: false }).steps;
+      const configured = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node, { write: false }).steps;
       stepCaps = Object.fromEntries(Object.entries(configured).map(([workflow, steps]) => [workflow, capsForSteps(steps, measuredSamples(runs, workflow), limits.stepUsd)]));
     }
     writeJson(path.join(tmp, LIMITS_FILE), stepCaps ? { ...limits, stepCaps } : limits);
-    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { caps: renderedCaps(stepCaps) }));
+    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node, { caps: renderedCaps(stepCaps) }));
     // The profile variants live outside the installed workflow tree, so ordinary discovery keeps seeing the conventional render only.
     if (manifest.providerProfiles) {
-      profileBundle = renderProfiles(manifest, runs, tmp, pristine, renderTokens(), agents, limits.stepUsd, node.text, profileCaps);
+      profileBundle = renderProfiles(manifest, runs, tmp, pristine, renderTokens(), agents, limits.stepUsd, node, profileCaps);
       writeJson(path.join(tmp, PROFILES_FILE), profileBundle);
     }
   } else {

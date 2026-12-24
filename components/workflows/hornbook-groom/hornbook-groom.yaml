@@ -65,7 +65,6 @@ nodes:
           hb_later_after: [baseline-check]
           systemPrompt: {{policy}}
           #hb-claude plugins: {{workflowPlugins}}
-          #hb-claude skills: [hb-guide]
           prompt: |
             {{skill-rules:hb-engineering}}
 

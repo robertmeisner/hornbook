@@ -38,7 +38,7 @@ const criteria = (...texts) => texts.map((text) => ({ checked: false, text }));
 const NAMED = criteria('`node --test test/x.test.mjs`: red before, green after.', 'The bare file `y.test.mjs` passes.', 'The guide names the option.');
 
 // The ledger reads are stubbed; every task-script call is kept.
-function lookup({ acceptance = NAMED, history = [{ task: 'DH-1', type: 'verify', receipt: VERIFY }], ignored = [], release = 'r1' } = {}) {
+function lookup({ acceptance = NAMED, receipts = {}, history = [{ task: 'DH-1', type: 'verify', receipt: VERIFY }], ignored = [], release = 'r1' } = {}) {
   const calls = [];
   const deps = {
     task: (_p, args) => {
@@ -48,7 +48,7 @@ function lookup({ acceptance = NAMED, history = [{ task: 'DH-1', type: 'verify',
       if (args[0] === 'history') return { ledger: 'l', history };
       throw new Error(`unexpected task call ${args.join(' ')}`);
     },
-    readReceipt: (_p, _l, file) => (file === VERIFY ? { task: 'DH-1', type: 'verify', integrated: head, reviewedHead: head } : null),
+    readReceipt: (_p, _l, file) => (file === VERIFY ? { task: 'DH-1', type: 'verify', integrated: head, reviewedHead: head } : receipts[file] ?? null),
     active: () => ({ release }),
   };
   return { result: acceptanceLookup(project, 'DH-1', deps), calls };
@@ -65,7 +65,7 @@ test('a delivered task prints one ready command per named test file, a bare name
   assert.equal(json.code, 0);
   assert.deepEqual(JSON.parse(json.stdout), {
     task: 'DH-1', version: 'v', stage: 'ACCEPTANCE', verify: VERIFY, integrated: head, files: ['test/x.test.mjs', 'test/sub/y.test.mjs'],
-    unresolved: [], commands: ['npm test -- test/x.test.mjs', 'npm test -- test/sub/y.test.mjs'], note: result.note,
+    unresolved: [], commands: ['npm test -- test/x.test.mjs', 'npm test -- test/sub/y.test.mjs'], note: result.note, reviewAnswers: null,
   });
 });
 
@@ -92,6 +92,53 @@ test('with no command to print it exits 1 with the reason on standard error and 
   assert.ok(typeof body.reason === 'string' && body.reason.length > 0, json.stdout);
   // A field it could not read is null.
   assert.equal(JSON.parse(acceptanceOutput(lookup({ history: [] }).result, { json: true }).stdout).integrated, null);
+});
+
+// The reviews of two builds and one repair round, as the ledger lists them: a build's first round is a review, a later one a recheck.
+const round = (run, type, commit, answers) => ({ type, subject: type === 'recheck' ? 'code' : undefined, run, head: commit.repeat(40),
+  ...(answers && { criteria: answers.map(([criterion, answer, place]) => ({ criterion, answer, place })) }) });
+const reviewed = (...rounds) => ({
+  history: [...rounds.map((r, i) => ({ task: 'DH-1', type: r.type, receipt: `r${i}`, subject: r.subject })), { task: 'DH-1', type: 'verify', receipt: VERIFY }],
+  receipts: Object.fromEntries(rounds.map((r, i) => [`r${i}`, r])),
+});
+
+test('the answers of the build review stand in the output, the open ones first', () => {
+  const acceptance = criteria('The page names the option.', '`node --test test/x.test.mjs` passes.', 'The page opens on Windows.', 'The list is short.',
+    'The colour stays.', 'after-landing: the next run holds a list.');
+  const builds = [
+    round('old', 'review', 'a', [[4, 'not met', 'docs/old.md:1']]),
+    round('new', 'review', 'b', [[1, 'not met', 'docs/a.md:1'], [2, 'met', 'ignored'], [3, 'cannot tell from here', 'no Windows here'], [9, 'not met', 'unknown']]),
+    round('new', 'recheck', 'c', [[1, 'met', 'docs/a.md:2']]),
+  ];
+  const { result } = lookup({ acceptance, ...reviewed(...builds) });
+  assert.deepEqual(result.reviewAnswers, [
+    { criterion: 3, answer: 'cannot tell from here', place: 'no Windows here', commit: 'b'.repeat(40) },
+    { criterion: 4, answer: 'no answer', place: null, commit: 'c'.repeat(40) },
+    { criterion: 5, answer: 'no answer', place: null, commit: 'c'.repeat(40) },
+    { criterion: 1, answer: 'met', place: 'docs/a.md:2', commit: 'c'.repeat(40) },
+  ]);
+  const out = acceptanceOutput(result);
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(out.stdout, 'npm test -- test/x.test.mjs\n');
+  assert.match(out.stderr, /#3 cannot tell from here: no Windows here \(reviewed b{12}\)\n.*#4 no answer \(reviewed c{12}\)\n.*#5 no answer .*\n.*#1 met: docs\/a\.md:2 \(reviewed c{12}\)\n/);
+
+  // No criterion names a test file: the list is there, and there is still no command to run.
+  const untested = acceptanceOutput(lookup({ acceptance: criteria('The page names the option.'), ...reviewed(round('new', 'review', 'b', [[1, 'met', 'docs/a.md:1']])) }).result);
+  assert.deepEqual([untested.code, untested.stdout], [1, '']);
+  assert.match(untested.stderr, /#1 met: docs\/a\.md:1/);
+  assert.match(untested.stderr, /name no test file/);
+
+  // The last review was not asked, or every criterion names a test file: no list, not a row of missing answers.
+  const unasked = lookup({ acceptance, ...reviewed(builds[1], round(undefined, 'review', 'd')) }).result;
+  assert.equal(unasked.reviewAnswers, null);
+  const tested = lookup({ acceptance: criteria('`node --test test/x.test.mjs` passes.'), ...reviewed(round('new', 'review', 'b', [])) }).result;
+  assert.deepEqual(tested.reviewAnswers, []);
+  for (const r of [unasked, tested]) assert.doesNotMatch(acceptanceOutput(r).stderr, /answer/);
+
+  // A review receipt that cannot be read takes the list away and nothing else.
+  const unreadable = lookup({ acceptance, history: reviewed(...builds).history }).result;
+  assert.equal(unreadable.reviewAnswers, null);
+  assert.deepEqual(unreadable.commands, result.commands);
 });
 
 test('it reads only the ledger, runs no test and works while a landing holds the delivery lock', () => {

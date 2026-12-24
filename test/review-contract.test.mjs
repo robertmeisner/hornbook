@@ -22,6 +22,10 @@ const saved = (o) => ({ n: 1, head: 'h', tree: 't', policy: o.policy, verdict: o
 test('the pinned workflow identifies the output contract', () => {
   assert.equal(reviewContract(expanded), 'defects-only-v1');
   assert.equal(reviewContract(expanded.replace('defects-only-v1', 'unknown')), null);
+  // A build that started before the reviewer was asked per criterion ran on the form without `criteria`.
+  const unasked = expanded.replace(/\n +criteria:\n[\s\S]*?(?=\n +required: \[policy)/g, '').replaceAll('coverage, criteria]', 'coverage]');
+  assert.notEqual(unasked, expanded, 'the form has the field');
+  assert.equal(reviewContract(unasked), 'defects-only-v1');
   const old = fs.readFileSync('test/fixtures/legacy-review-workflow.yaml', 'utf8');
   assert.equal(reviewContract(old), 'legacy');
   assert.equal(reviewContract(old.replace('    prompt:', '    maxBudgetUsd: 10\n    prompt:')), 'legacy');
@@ -75,6 +79,47 @@ test('coverage accepts the separate fields and an exact joined reference, and re
       assert.match(refused.stderr, /malformed coverage/);
       assert.equal(fs.existsSync(path.join(dir, 'art/reviews/01.json')), false, 'nothing is saved');
     }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('answers per criterion are saved, recorded and compared, and never stop a build', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'review-criteria-'));
+  try {
+    const git = (...args) => { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); };
+    git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid'); git('commit', '--allow-empty', '-qm', 'base');
+    const gate = path.resolve('components/workflows/.shared/gate.mjs');
+    const call = (cmd, payload) => {
+      const r = spawnSync(process.execPath, [gate, cmd, 'art', '1', ...(cmd === 'save-review' ? ['defects-only-v1'] : [])], {
+        cwd: dir, input: payload === undefined ? '' : JSON.stringify(payload), encoding: 'utf8', windowsHide: true,
+        env: { ...process.env, WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: (cmd === 'head' ? 'review-head' : cmd) + '-r1' }) },
+      });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    const receiptOf = (review) => buildBatch({ workflow: 'hornbook-task', run, provenance: { task: 'DH-1' }, nodes: {} },
+      { actor: 'claude:coord', artifacts: path.join(dir, 'art'), status: { batchBaseline: 'base' }, head: review.head, tree: review.tree }).batch.receipts[1];
+    const save = (o) => {
+      fs.rmSync(path.join(dir, 'art'), { recursive: true, force: true });
+      call('head'); call('save-review', o);
+      return JSON.parse(fs.readFileSync(path.join(dir, 'art/reviews/01.json')));
+    };
+    const unknown = { criterion: 99, answer: 'met', place: 'docs/a.md:3' };
+    for (const criteria of [[{ criterion: 1, answer: 'not met', place: 'src/a.mjs:1' }], [], [unknown, unknown]]) {
+      const o = { ...output, criteria };
+      const review = save(o);
+      assert.equal(review.verdict, 'approve');
+      assert.deepEqual(reviewProblems([node], [review], events(o), run, output.policy), []);
+      assert.deepEqual(receiptOf(review).criteria, criteria);
+      const changed = { ...review, criteria: [{ criterion: 1, answer: 'met', place: 'elsewhere' }] };
+      assert.match(reviewProblems([node], [changed], events(o), run, output.policy).join(), /saved review content differs/);
+    }
+    // Joined here, so that no home folder stands in this file.
+    const home = ['', 'home', 'someone', 'notes.md'].join('/');
+    const [answer] = receiptOf(save({ ...output, criteria: [{ criterion: 1, answer: 'met', place: `src/a.mjs:1 and ${home}` }] })).criteria;
+    assert.equal(answer.place, 'src/a.mjs:1 and <path>');
+    // A review that was not asked passes as before and records no list.
+    const review = save(output);
+    assert.deepEqual(reviewProblems([node], [review], events(output), run, output.policy), []);
+    assert.equal('criteria' in receiptOf(review), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

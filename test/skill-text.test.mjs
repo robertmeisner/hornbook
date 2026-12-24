@@ -146,7 +146,7 @@ test('DH-984: every built review round names its round and holds the round-3 par
     assert.ok(!/this is a re-review|On a first review/.test(rule), `${r}: the paragraph repeats neither phrase`);
   }
   // The review schema is unchanged: advice carries id and text only, no severity.
-  assert.match(workflows['hornbook-task'], /required: \[policy, blockers, advice, coverage\]/);
+  assert.match(workflows['hornbook-task'], /required: \[policy, blockers, advice, coverage, criteria\]/);
 });
 
 // DH-2825: a step sees which skills it holds already, so it does not try to load them.

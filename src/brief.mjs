@@ -3,7 +3,8 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
+import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, placeText, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
+import { waitOf } from '../components/backlog/lib/heavy-checks.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -241,6 +242,12 @@ export const activeRow = (r, now, client, finished = null, recording = null) => 
   currentStep: runStep(r), elapsed: elapsed(r.started_at, now),
   ...(staleRunOf(r, finished, now, recording) ?? decisionOf(r, client)),
 });
+
+// The place a check of a running run waits for, only while it waits, so any other row reads as before.
+const waitsOf = (r) => {
+  const waits = r.status === 'running' ? waitOf(r.id) : null;
+  return waits && { waits };
+};
 
 const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
   status: r.status, startedAt: r.started_at ?? null, completedAt: r.completed_at ?? null,
@@ -709,7 +716,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status) && !(r.status === 'paused' && retired.get(r.id)?.verdict === 'retired'))
-        .map((r) => ({ ...activeRow(r, now, client, finished, (id) => recordLockHolder(project, id)), ...(r.status === 'paused' && parks.has(r.id) && { park: parks.get(r.id) }) })),
+        .map((r) => ({ ...activeRow(r, now, client, finished, (id) => recordLockHolder(project, id)), ...waitsOf(r), ...(r.status === 'paused' && parks.has(r.id) && { park: parks.get(r.id) }) })),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished })),
   };
   const lane = part(() => laneWaiting(project));
@@ -857,7 +864,7 @@ function activeRows(active, now) {
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} recording: being recorded by ${r.recording.pid == null ? 'another process' : `process ${r.recording.pid} on ${r.recording.host}`}`
     : r.decision
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}${waiting(r.since, now)}`
-    : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`) + (r.park ? ` ${parkSuffix(r.park)}` : ''));
+    : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}${placeText(r.waits)}`) + (r.park ? ` ${parkSuffix(r.park)}` : ''));
 }
 
 function toRecordRows(toRecord, now) {

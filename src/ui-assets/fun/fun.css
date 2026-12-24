@@ -168,7 +168,7 @@ html:has(.fun-time){scroll-padding-bottom:180px}
 .fun-way.back{align-self:end;flex-direction:column-reverse}
 /* A way reaches under its stations, so the ring of the focus goes round its count. */
 .fun-stations .fun-way:focus-visible{outline:none;box-shadow:none}
-.fun-way:focus-visible .fun-count{outline:2px solid var(--accent);outline-offset:3px;border-radius:var(--radius-sm)}
+.fun-way:focus-visible .fun-count{outline:2px solid var(--accent);outline-offset:0;border-radius:var(--radius-sm)}
 .fun-way:not(.bridge) .fun-bed{flex:none;width:100%}
 .fun-way.bridge{--rim:var(--wide) solid var(--flow);grid-row:calc(var(--above) - var(--row))/calc(var(--above) + 1);align-self:stretch;height:auto;margin:14px var(--space-3) 0;padding:0;border:var(--rim);border-bottom:0;border-radius:14px 14px 0 0;pointer-events:none}
 .fun-way.back.bridge{grid-row:calc(var(--above) + 2)/calc(var(--above) + 3 + var(--row));margin:0 var(--space-3) 14px;border:var(--rim);border-top:0;border-radius:0 0 14px 14px}

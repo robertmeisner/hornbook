@@ -35,7 +35,7 @@ function assertRefused(p, args, as, field) {
 
 // Runs Node with a time limit from outside: a pattern that reads a long word again and again blocks its own process (DH-2781).
 function runLimited(args, options = {}) {
-  const res = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 180_000, windowsHide: true, ...options });
+  const res = spawnSync(process.execPath, args, { ...options, encoding: 'utf8', timeout: 180_000, windowsHide: true });
   assert.notEqual(res.error?.code, 'ETIMEDOUT', 'the child process did not end within three minutes');
   assert.equal(res.status, 0, res.stderr);
   return res.stdout;

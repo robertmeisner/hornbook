@@ -4,7 +4,7 @@ import { declinesOf } from '../lib/declines.mjs';
 import { fastLaneSettings } from '../lib/fast-lane.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { STATUSES, openQuestions, settleLine, shellArg, runBudget, taskCheckFinding } from '../lib/format.mjs';
+import { STATUSES, openQuestions, settleLine, shellArg, sizeWord, runBudget, taskAims, taskCheckFinding } from '../lib/format.mjs';
 import { git } from '../lib/ledger.mjs';
 import { byOrdinal, claimChecks, parallelSettings, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, readyPathCounts, startHoldText } from '../lib/groom.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
@@ -244,10 +244,11 @@ function briefDecisions(model, ordered, waits = new Map()) {
   const runsFile = call && statePath(call.project, 'runs.jsonl'); // briefOf called in-process has no project and no runs
   let runs;
   const read = () => (runs ??= fs.readFileSync(runsFile, 'utf8'));
-  // The lane's settings and the release's checks: none declaration, read once and only when a REFINING task asks; briefOf
+  // The lane's settings per word of taskSize and the release's checks: none declaration, read once and only when a REFINING task asks; briefOf
   // called in-process has no project, so it offers no fast lane.
-  let limits, checksNone;
-  const lane = () => (limits ??= fastLaneSettings(model.hb));
+  let checksNone;
+  const limits = {};
+  const laneOf = (t) => { const size = sizeWord(model.hb, t.meta); return (limits[size] ??= fastLaneSettings(model.hb, size)); };
   const declared = () => (checksNone ??= [checksNoneDeclaration()])[0];
   return ordered.flatMap((t) => {
     const d = model.derived(t.id);
@@ -255,7 +256,7 @@ function briefDecisions(model, ordered, waits = new Map()) {
       && lastGroomSplit(countedReceipts(model, t.id).valid, t.id, t.version, runsFile, read);
     const decisions = taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && (d.condition === 'PAUSED' || split)) && !(x.kind === 'acceptance' && waits.has(t.id)));
     // DH-2401: the pump grooms no task at REFINING with an eligible, unanswered fast-lane offer; it waits on the coordinator.
-    if (call && d.stage === 'REFINING' && fastLaneProposalOf(model, t, d, lane(), lane().enabled && declared())?.eligible) {
+    if (call && d.stage === 'REFINING' && fastLaneProposalOf(model, t, d, laneOf(t), laneOf(t).enabled && declared())?.eligible) {
       decisions.push({ task: t.id, kind: 'fast-lane', text: `inspect the fast-lane offer, then accept it with hb task fast-lane ${t.id} --attest observable --as <coordinator> or take the full route with hb task fast-lane ${t.id} --full --as <coordinator>` });
     }
     return split ? [...decisions, { task: t.id, kind: 'split', run: split.run, count: split.count,
@@ -272,7 +273,7 @@ function receiptsInOrder(model) {
 // The fast lane's state and caps, for hb brief and the start screen of whoever may select the lane.
 function fastLaneLine(model) {
   const f = fastLaneSettings(model.hb);
-  return f.enabled ? `fast lane: enabled; source maxFiles ${f.maxFiles}, maxLines ${f.maxLines}; support (tests and docs) maxSupportFiles ${f.maxSupportFiles}, maxSupportLines ${f.maxSupportLines}${f.auto ? '; auto selection on' : ''}`
+  return f.enabled ? `fast lane: enabled; task size ${sizeWord(model.hb)}, up to ${f.maxCriteria} criteria; source maxFiles ${f.maxFiles}, maxLines ${f.maxLines}; support (tests and docs) maxSupportFiles ${f.maxSupportFiles}, maxSupportLines ${f.maxSupportLines}${f.auto ? '; auto selection on' : ''}`
     : `fast lane: off (${f.reason})`;
 }
 
@@ -740,7 +741,7 @@ export default {
     const model = load(opts);
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
-    const size = sizeOf(t, model.hb);
+    const size = { ...sizeOf(t, model.hb), aims: taskAims(model.hb, t.meta) };
     const roles = effectiveRoles(model, t);
     // The counted landings of the verify its owner accepted (hb task landed), oldest first; `accepted` is that verify's ledger path.
     const accepted = decisionOf(model, t.id)?.verify;
@@ -760,7 +761,7 @@ export default {
     const priority = priorityOf(t);
     let proposal = null;
     if (opts.json) {
-      const limits = fastLaneSettings(model.hb);
+      const limits = fastLaneSettings(model.hb, sizeWord(model.hb, t.meta));
       proposal = fastLaneProposalOf(model, t, d, limits, limits.enabled && checksNoneDeclaration());
       if (proposal?.eligible) proposal.command = `hb task fast-lane ${shellArg(d.id)} --attest observable --as ${shellArg(d.roles.coordinator.holder)}`;
     }

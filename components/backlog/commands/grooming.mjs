@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { maskValue } from '../lib/private-email.mjs';
-import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, openQuestions, parseTask, runBudget, taskCheckFinding, taskVersion } from '../lib/format.mjs';
+import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, openQuestions, parseTask, runBudget, sizeWord, taskCheckFinding, taskVersion } from '../lib/format.mjs';
 import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
@@ -602,7 +602,8 @@ export default {
     let selectedStage;
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
-      const settings = fastLaneSettings(model.hb);
+      const size = sizeWord(model.hb, t.meta);
+      const settings = fastLaneSettings(model.hb, size);
       if (!settings.enabled && !opts.full) throw refuse(settings.reason);
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) throw refuse('only the coordinator or PO may select the fast lane');
       const status = model.derived(id);
@@ -625,12 +626,12 @@ export default {
         // Every problem in one line, so one pass fixes the card: a choice made before the fields are filled is dropped
         // when they are, since filling them makes a new task version (DH-2149).
         const empty = fastLaneEmptyFields(t);
-        const problems = [fastLaneCriteriaProblem(t), empty.length && `required fields are empty: ${empty.join(', ')}`, fastLaneHarnessProblem(t, call.project)].filter(Boolean);
+        const problems = [fastLaneCriteriaProblem(t, settings.maxCriteria), empty.length && `required fields are empty: ${empty.join(', ')}`, fastLaneHarnessProblem(t, call.project)].filter(Boolean);
         if (problems.length) throw refuse(problems.join('; ') + (empty.length ? `; fill them, save the task with hb task save ${id}, then run this command again` : ''));
       }
-      // Older task scripts recognize observable selections and tolerate an extra basis field.
+      // Older task scripts recognize observable selections and tolerate an extra field.
       return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, {
-        taskVersion: t.version, attestation: 'observable', ...(signs && { basis: 'signs' }),
+        taskVersion: t.version, attestation: 'observable', taskSize: size, ...(signs && { basis: 'signs' }),
       }, actor, 'coordinator')] };
     });
     // A paused run of the task puts off the groom this route needs, so its cancel comes first (DH-2382).
@@ -652,7 +653,7 @@ export default {
       if (d.stage !== 'VERIFY' || !d.reviewedHead || (d.reviewedHead !== d.inputs.taskBranch && d.inputs.refreshMerges?.[0] !== d.inputs.taskBranch)) throw refuse('the current task head needs independent review before diff attestation');
       // The derivation's base, the task's own patch (DH-1106); without a derived lane the settings give today's refusal.
       const base = d.fastLane?.base ?? d.batchBaseline;
-      const result = fastLaneDiff(call.project, base, d.reviewedHead, fastLaneSettings(model.hb));
+      const result = fastLaneDiff(call.project, base, d.reviewedHead, fastLaneSettings(model.hb, sizeWord({}, selection)));
       if (result.reason) throw refuse(`${result.reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} for the full route`);
       return { t, valid, selection, d, base, result };
     };

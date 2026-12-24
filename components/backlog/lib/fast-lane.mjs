@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
 import { relative, resolve, sep } from 'node:path';
-import { openQuestions } from './format.mjs';
+import { TASK_SIZES, openQuestions, sizeWord } from './format.mjs';
 import { git } from './ledger.mjs';
 import { LOCK_NAMES, STATE_DIRS } from './names.mjs';
 
-const LIMITS = { maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 };
+// The highest number `fastLane` itself may name, under both words of taskSize: an older release calls a higher one invalid
+// and switches the lane off.
+const { maxCriteria: _, ...LIMITS } = TASK_SIZES.small.lane;
 const HARNESS_DIRS = [...STATE_DIRS, '.agents', '.claude', '.archon'];
 const SENSITIVE_PATH = /schema|migration|auth|contract|security|safety|secret|credential|permission/i;
 
-export function fastLaneSettings(hb = {}) {
+// The lane's limits for one word of taskSize: the project's, unless the caller names the word of a card or a selection.
+export function fastLaneSettings(hb = {}, size = sizeWord(hb)) {
   const value = hb.fastLane;
   if (value === undefined) return { enabled: false, reason: 'fast lane is not configured' };
   if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -16,9 +19,10 @@ export function fastLaneSettings(hb = {}) {
     || typeof value.enabled !== 'boolean') return { enabled: false, reason: 'invalid fast lane settings' };
   const auto = Object.hasOwn(value, 'auto') ? value.auto : false;
   if (typeof auto !== 'boolean') return { enabled: false, reason: 'invalid fast lane settings' };
-  const limits = { ...LIMITS };
+  const limits = { ...TASK_SIZES[size].lane };
   for (const [key, max] of Object.entries(LIMITS)) {
-    const set = Object.hasOwn(value, key) ? value[key] : max;
+    if (!Object.hasOwn(value, key)) continue;
+    const set = value[key];
     if (!Number.isInteger(set) || set < 1 || set > max) return { enabled: false, reason: 'invalid fast lane limits' };
     limits[key] = set;
   }
@@ -37,10 +41,10 @@ export function fastLanePathClass(file, { planned = false } = {}) {
   return 'source';
 }
 
-export function fastLaneCriteriaProblem(task) {
+export function fastLaneCriteriaProblem(task, max) {
   const { description, scope, acceptance } = task.sections;
   if (!description.trim() || !scope.trim()) return 'description and scope are required';
-  if (acceptance.length < 1 || acceptance.length > 3 || acceptance.some((c) => !c.text.trim())) return 'one to three nonempty acceptance criteria are required';
+  if (acceptance.length < 1 || acceptance.length > max || acceptance.some((c) => !c.text.trim())) return `one to ${{ 3: 'three', 8: 'eight' }[max]} nonempty acceptance criteria are required`;
   const block = task.body.match(/<!-- AC:BEGIN -->([\s\S]*?)<!-- AC:END -->/)?.[1] ?? '';
   const lines = block.split('\n').filter((line) => /^- \[([ xX])\]/.test(line));
   if (lines.length !== acceptance.length || lines.some((line, i) => !new RegExp(`^- \\[([ xX])\\] #${i + 1} \\S`).test(line))) return 'acceptance criteria must be numbered consecutively';
@@ -80,7 +84,7 @@ export function fastLaneProposal(task, limits, { project, stage, condition, clai
   if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || parent || regrill || groomed || hasSelection) return null;
   const reasons = [];
   if (checksNone) reasons.push('the active release declares checks: none');
-  const criteria = fastLaneCriteriaProblem(task);
+  const criteria = fastLaneCriteriaProblem(task, limits.maxCriteria);
   if (criteria) reasons.push(criteria);
   const empty = fastLaneEmptyFields(task);
   const missing = empty.filter((key) => REQUIRED_META.includes(key));

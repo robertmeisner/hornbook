@@ -1,5 +1,5 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
-import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, settleLine, sha256, taskVersion } from './format.mjs';
+import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, settleLine, sha256, sizeWord, taskVersion } from './format.mjs';
 import { isId } from './cache.mjs';
 import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, SUMMARY_HANDOVER } from './handover.mjs';
 import { git, gitEnv } from './ledger.mjs';
@@ -1832,7 +1832,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const worked = list.some((r) => !['migrated', 'handover', 'role-change', 'groom-hold'].includes(r.type) && !(r.type === 'draft' && r.filed === true)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
-  const laneSettings = fastLaneSettings(model.hb);
+  // The selection's own word sets the limits, so a later change of the setting or the card never widens it; one without a
+  // word was made by an older release and is small.
+  const laneSettings = fastLaneSettings(model.hb, sizeWord({}, selected));
   if (!historical && selected?.attestation === 'observable' && laneSettings.enabled) {
     // The task's own patch, as lane prep compares it: from the merge base of the reviewed head with the integration branch,
     // so a refresh merge adds none of main's files (DH-1106). An eligible attestation's base stays while both still hold

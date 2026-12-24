@@ -15,11 +15,11 @@ Object.assign(process.env, { HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }
 
 test('fast lane requires explicit valid settings and defaults to conservative limits', () => {
   assert.equal(fastLaneSettings({}).enabled, false);
-  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, auto: true } }), { enabled: true, auto: true, maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 });
+  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, auto: true } }), { enabled: true, auto: true, maxCriteria: 3, maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 });
   assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, auto: 'yes' } }), { enabled: false, reason: 'invalid fast lane settings' });
-  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true } }), { enabled: true, auto: false, maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 });
-  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, maxFiles: 1, maxLines: 25 } }), { enabled: true, auto: false, maxFiles: 1, maxLines: 25, maxSupportFiles: 6, maxSupportLines: 600 });
-  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, maxSupportFiles: 2, maxSupportLines: 50 } }), { enabled: true, auto: false, maxFiles: 3, maxLines: 300, maxSupportFiles: 2, maxSupportLines: 50 });
+  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true } }), { enabled: true, auto: false, maxCriteria: 3, maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 });
+  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, maxFiles: 1, maxLines: 25 } }), { enabled: true, auto: false, maxCriteria: 3, maxFiles: 1, maxLines: 25, maxSupportFiles: 6, maxSupportLines: 600 });
+  assert.deepEqual(fastLaneSettings({ fastLane: { enabled: true, maxSupportFiles: 2, maxSupportLines: 50 } }), { enabled: true, auto: false, maxCriteria: 3, maxFiles: 3, maxLines: 300, maxSupportFiles: 2, maxSupportLines: 50 });
   for (const fastLane of [{ enabled: true, maxFiles: 4 }, { enabled: true, maxLines: 301 }, { enabled: true, maxSupportFiles: 7 }, { enabled: true, maxSupportLines: 601 }, { enabled: true, maxFiles: 0 }, { enabled: true, maxSupportLines: 1.5 }, { enabled: true, maxFiles: null }, { enabled: true, maxSupportLines: null }]) {
     assert.deepEqual(fastLaneSettings({ fastLane }), { enabled: false, reason: 'invalid fast lane limits' });
   }

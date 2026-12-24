@@ -18,7 +18,7 @@ const REF_LOCK = path.join(root, 'components/backlog/lib/ref-lock.mjs');
 // its ready file at once, so the lowered limit starts only when the check is running (HB_TEST_CHECK_READY).
 const TIERS = JSON.stringify({
   quick: { quick: 'node -e "process.exit(1)"' },
-  afterFix: { changed: `node -e "const fs=require('fs'),p=require('path');fs.writeFileSync(p.join(process.env.HB_TEST_CHECK_READY,'changed.ready'),'');if(fs.existsSync('.hornbook/hang'))setTimeout(()=>{},60000);else if(fs.existsSync('.hornbook/fail')){console.error('doc index is stale');process.exit(1)}"` },
+  afterFix: { changed: `node -e "const fs=require('fs'),p=require('path');fs.writeFileSync(p.join(process.env.HB_TEST_CHECK_READY,'changed.ready'),'');if(fs.existsSync('.hornbook/hang'))setTimeout(()=>{},60000);else if(fs.existsSync('.hornbook/fail')){console.error('doc index is stale, sign '+(process.env.HB_NO_FAILED_CHECK||'unset'));process.exit(1)}"` },
 });
 const LIMIT = JSON.stringify({ seconds: 0.5 });
 const hash = (bytes) => createHash('sha256').update(Buffer.from(bytes).toString('latin1').replace(/\r\n/g, '\n')).digest('hex');
@@ -78,7 +78,7 @@ function prepared() {
   fs.mkdirSync(ready);
   const head = gitIn(repo, 'rev-parse', 'HEAD');
   fs.writeFileSync(path.join(out, 'provenance.json'), JSON.stringify({ baseline: head, workflow: 'hornbook-conflict', task: 'DH-1' }));
-  const env = { ...process.env, HB_INTEGRATION_BRANCH: 'main', WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', HB_TEST_CHECK_READY: ready };
+  const env = { ...process.env, HB_INTEGRATION_BRANCH: 'main', WORKFLOW_ID: 'run', HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', HB_TEST_CHECK_READY: ready, HB_NO_FAILED_CHECK: '1' };
   for (const k of ['HB_WORKFLOW_REFS', 'HB_FULL_PASS_HEAD', 'HB_CHANGED_BASE', 'HB_QUICK_PASS_TREE', 'ARCHON_NODE_EXECUTION']) delete env[k];
   const gate = (...a) => spawnSync(process.execPath, [GATE, ...a], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
   const git = (...a) => gitIn(repo, ...a);
@@ -104,7 +104,7 @@ test('a clean merge whose check fails in time stays committed for a build, and t
   const build = r.json('conflict-build.json');
   assert.equal(build.check.name, 'changed');
   assert.match(build.reason, /check changed failed/);
-  assert.match(build.output, /doc index is stale/);
+  assert.match(build.output, /doc index is stale, sign unset/, 'the sign the caller set is removed (DH-2846)');
   assert.equal(build.merge, merge);
   assert.equal('earlier' in build, false, 'no repair ran, so there is no earlier failure');
   assert.match(build.next, /hb run hornbook-task --task DH-1/);

@@ -71,7 +71,7 @@ const edit = (from, before, after) => {
 // The runner's changed tier in the repository, without the settings the run of this file has.
 const runChanged = (extra) => {
   const env = { ...process.env, HB_TEST_TMP: path.join(TEST_TMP, 'runner'), HB_HEAVY_CHECKS: '0' };
-  for (const name of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'HB_TEST_RESULTS', 'HB_FULL_PASS_HEAD', 'HB_CHANGED_BASE', 'HB_QUICK_PASS_TREE', 'HB_CHANGED_WHOLE_SUITE']) delete env[name];
+  for (const name of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'HB_TEST_RESULTS', 'HB_FULL_PASS_HEAD', 'HB_CHANGED_BASE', 'HB_QUICK_PASS_TREE', 'HB_CHANGED_WHOLE_SUITE', 'HB_NO_FAILED_CHECK']) delete env[name];
   const r = spawnSync(process.execPath, [path.join(import.meta.dirname, 'run-suite.mjs'), '--changed'], { cwd: dir, encoding: 'utf8', env: { ...env, ...extra }, windowsHide: true });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   return r.stdout;
@@ -116,6 +116,18 @@ test('the run names the narrowed module and both numbers', () => {
   assert.match(idle, /src\/wide\.mjs: 1 of the 32 test files that import it run; 31 are left to the landing/);
   assert.match(idle, /no test is selected since .* and the quick tier already passed on this tree, so no test runs/);
   assert.doesNotMatch(idle, /nothing changed/);
+});
+
+// DH-2846: a chosen importer the closing check has no time for counts as left to the landing.
+test('the line for the module counts only the importers that run when one does not fit the budget', () => {
+  edit(base, 'helper(value) + 1', 'helper(value) + 2');
+  const table = 'test/test-seconds.json';
+  write(table, JSON.stringify({ [plainTests[0]]: 339, 'test/reader.test.mjs': 5, 'test/renamed.test.mjs': 6, 'test/whole.test.mjs': 50 }));
+  try {
+    const out = runChanged({ HB_CHANGED_BASE: base, HB_NO_FAILED_CHECK: '1' });
+    assert.deepEqual(out.split('\n').filter((line) => line.includes(WIDE)),
+      [`--changed: ${WIDE}: 2 of the 34 test files that import it run; 32 are left to the landing, which runs the whole suite`]);
+  } finally { fs.rmSync(path.join(dir, table)); }
 });
 
 test('a change that cannot be tied to names, or a module at the limit, keeps every importer', () => {

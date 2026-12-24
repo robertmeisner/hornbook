@@ -258,6 +258,50 @@ test('the afterFix commands at verify learn the quick tree that already passed',
   assert.equal(r.tree(), 'unset');
 });
 
+// DH-2846: the sign for the shorter check. A failed check of the run takes it away for good, also after a later pass.
+test('the sign that no check has failed is given at the first check and stays away after a failed one, although a later one passed', () => {
+  const r = tieredRepo();
+  r.pin();
+  r.commit('work.txt');
+  assert.equal(r.gate('implement').status, 0);
+  assert.equal(r.sign(), 'unset', 'the quick tier gets no sign');
+  r.failing(true);
+  assert.equal(r.gate('verify').status, 1);
+  assert.equal(r.sign(), '1');
+  r.failing(false);
+  r.commit('repair.txt');
+  assert.equal(r.gate('verify').status, 0);
+  assert.equal(r.sign(), 'unset', 'the check after the failed one');
+  r.commit('fix1.txt');
+  postFixAt(r, 1);
+  assert.equal(r.sign(), 'unset', 'the check after a passed one that follows a failed one');
+});
+
+test('the sign stays after a passed check, and is absent in a run that began past its claim baseline or whose records cannot prove it', () => {
+  const r = tieredRepo();
+  const claim = r.pin();
+  r.commit('work.txt');
+  assert.equal(r.gate('implement').status, 0);
+  assert.equal(r.gate('verify').status, 0);
+  assert.equal(r.sign(), '1');
+  r.commit('fix1.txt');
+  postFixAt(r, 1);
+  assert.equal(r.sign(), '1', 'the check after a passed one');
+  // The caller's own value is no evidence, at any step.
+  r.env.HB_NO_FAILED_CHECK = '1';
+  const signWith = (pin) => { r.pin({ base: claim, ...pin }); assert.equal(r.gate('verify').status, 0); return r.sign(); };
+  assert.equal(signWith({ start: r.git('rev-parse', 'HEAD') }), 'unset', 'the run began past the claim baseline');
+  assert.equal(signWith({ recorded: r.git('rev-parse', 'HEAD') }), 'unset', 'the launch record names another commit');
+  assert.equal(signWith({}), '1', 'the same run with its records in order');
+  const timing = path.join(r.out, 'timing.jsonl');
+  fs.appendFileSync(timing, '{"partial\n');
+  assert.equal(signWith({}), 'unset', 'an unreadable line in the record of checks');
+  fs.rmSync(timing);
+  assert.equal(signWith({}), 'unset', 'no record of checks');
+  assert.equal(r.gate('final-gate').status, 0);
+  assert.equal(r.sign(), 'unset', 'the full tier');
+});
+
 test('without an afterFix tier the stop check\'s verify phase and the first verify run the full tier and owe nothing (DH-969)', () => {
   const r = tieredRepo();
   const tiers = { ...r.tiers };

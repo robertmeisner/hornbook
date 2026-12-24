@@ -96,6 +96,7 @@ function run(dir, extra, ...args) {
   delete env.HB_FULL_PASS_HEAD;
   delete env.HB_CHANGED_BASE;
   delete env.HB_QUICK_PASS_TREE;
+  delete env.HB_NO_FAILED_CHECK;
   delete env.HB_CHANGED_WHOLE_SUITE;
   // A fixture run is not a heavy check: outside npm test (a plain node --test) it would otherwise wait for a slot of this
   // machine's heavy-check limit (DH-1241) behind real builds' checks.

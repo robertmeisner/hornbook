@@ -854,7 +854,7 @@ export function assertRemoteBranch(branch, source) {
 // The commands live in commands/<group>.mjs by what they do (DH-2298). The table keeps the order they had when they
 // lived here; a command a group adds later goes after them.
 const COMMAND_GROUPS = [setupCommands, editingCommands, groomingCommands, deliveryCommands, closingCommands, readingCommands, logCommands, rejoinCommands];
-const ORDER = `docs init role-default new split improvement intake lesson answer goal-fit fixes save record
+const ORDER = `docs init role-default new split improvement intake lesson answer goal-fit fixes save edit record
 record-batch findings jev-check adjudicate fast-lane fast-lane-diff interpret recheck-target
 confirm-recheck ready claim next brief start next-step set goals optimise decision heartbeat release
 refresh close reopen direct landed pause resume accept backfill-acceptance reject scope-change
@@ -963,10 +963,15 @@ const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--initial-prefix DH] [--adopt]
                                        create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating
-  new --batch FILE [--po A] [--owner A] [--coordinator A] [--implementer A] --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?, scope?, excluded?, plan?, acceptance?, dod?, environment?, permissions?, paths?, dependencies?} (priority: high, medium or low; acceptance, dod, paths and dependencies: arrays of one-line strings; dependencies: ids of tasks the backlog has), its roles set for every card by flags or project defaults
+  new --batch FILE [--po A] [--owner A] [--coordinator A] [--implementer A] --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?, scope?, excluded?, plan?, acceptance?, dod?, environment?, permissions?, paths?, dependencies?, alias?} (priority: high, medium or low; acceptance, dod, paths and dependencies: arrays of one-line strings; dependencies: ids of tasks the backlog has, or the alias of an entry before it; alias: a name used only in this file), its roles set for every card by flags or project defaults
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>;
                                        Open Questions and Implementation Notes are edited and saved without a new task version
+  edit <id> --file changes.json [--expect-version <version>] --as <actor>
+                                       change the parts of one card that a JSON object names, with no backlog/ folder needed: the keys
+                                       of a new --batch entry but alias; a key left out leaves its part, a list replaces the whole list,
+                                       an empty text or list empties the part; it counts as a save of the same edit; --expect-version
+                                       (hb task show <id> --json prints it) refuses when somebody changed the card since you read it
   split <parent> --run RUN --as <po-or-coordinator>
                                        create the child tasks of a settled groom run's last-round split drafts in one write
   role-default <role> <value> | <role> --clear  set or clear a default as a human
@@ -1159,6 +1164,7 @@ const EXAMPLES = {
   set: 'hb task set admission auto --channel "chat 2026-11-17: one delivery call builds and integrates" --as human:pat',
   new: 'hb task new "Rate-limit the export endpoint" --as claude:coordinator',
   save: 'hb task save APP-3 --as claude:coordinator',
+  edit: 'hb task edit APP-3 --file changes.json --expect-version <version> --as claude:coordinator (changes.json: {"scope": "- The new scope.", "acceptance": ["The page opens"]})',
   'goal-fit': 'hb task goal-fit APP-3 yes "G1: it removes a wait every build has" --as claude:coordinator',
   fixes: 'hb task fixes APP-9 APP-3 "the export button overlaps the menu on a phone" --as claude:coordinator',
   list: 'hb task list --json',

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import * as heavy from '../components/backlog/lib/heavy-checks.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { suiteArgs, testConcurrency } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -32,6 +33,30 @@ test('the worker budget counts the slot files of the lock folder; a folder it ca
   assert.equal(heavy.heavyWorkers({ cores: 20, limit: 3, dir: path.join(dir, 'missing') }), 6);
   // Without a folder it reads the machine's own lock folder.
   assert.equal(heavy.heavyWorkers({ cores: 20, limit: 0 }), null);
+});
+
+// DH-2695: a lone check in slot 1 beside one more slot file, within or above the project's own limit of 3.
+function workersBeside(t, n, record) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-left-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const slot = (number, owners) => fs.writeFileSync(path.join(dir, heavy.slotName(number)), JSON.stringify({ version: 1, slot: number, project: 'p', run: 'r', ...owners }));
+  slot(1, heavy.processIdentity(process.pid));
+  slot(n, record);
+  return heavy.heavyWorkers({ cores: 20, limit: 3, dir });
+}
+const ENDED = { pid: DEAD_PID, start: 1 };
+
+test('a slot left by a killed run does not make a lone check share the computer', (t) => {
+  for (const n of [3, 5]) assert.equal(workersBeside(t, n, { ...ENDED, supervisor: ENDED }), 12, `slot ${n}`);
+});
+
+test('a slot counts while its holder or its supervisor runs', (t) => {
+  const running = heavy.processIdentity(process.pid);
+  for (const n of [3, 5]) {
+    assert.equal(workersBeside(t, n, { ...running, supervisor: ENDED }), 6, `slot ${n}, holder`);
+    assert.equal(workersBeside(t, n, { ...ENDED, supervisor: running }), 6, `slot ${n}, supervisor`);
+    assert.equal(workersBeside(t, n, { ...ENDED, start: null }), 6, `slot ${n}, no start time`);
+  }
 });
 
 test('the suite takes the budget as its number of test files at once; any other value leaves the share (DH-1990)', () => {

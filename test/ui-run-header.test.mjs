@@ -191,8 +191,12 @@ test('the page of an ended run whose record is not here says so once and claims 
   const body = await runPage(32);
   assert.match(body, /<\/h1><a class="how-link"[^>]*>\?<\/a>\n<p class="run-elsewhere">The details of this run are not on this computer\.<\/p>/, 'below the heading');
   assert.equal(count(body, /not on this computer/g), 1, 'once');
-  for (const gone of ['panel graph-section', '<dt>Changed files</dt>', 'The run record is ', 'recorded no commits']) assert.ok(!body.includes(gone), `no ${gone}`);
+  for (const gone of ['panel graph-section', '<dt>Changed files</dt>', 'The run record is ', 'recorded no commits', 'No reason was recorded', 'Where the time went']) assert.ok(!body.includes(gone), `no ${gone}`);
   assert.ok(!(await runPage(9)).includes('class="run-elsewhere"'), 'a run whose record is read says nothing of it');
+  // Run 3's record is here, but in a folder the page refuses: its panel says why, and nothing says it is elsewhere.
+  const refused = await runPage(3);
+  assert.equal(count(refused, /Recorded sources are not read/g), 1);
+  for (const gone of ['class="run-elsewhere"', 'panel graph-section', 'Where the time went']) assert.ok(!refused.includes(gone), `a refused record: no ${gone}`);
 });
 
 test('a sentence made of a cut message starts and ends between words', async () => {

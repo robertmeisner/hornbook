@@ -19,7 +19,7 @@ import { bar, chip, dash, details, escapeHtml as esc, howLink, newTab, panel, si
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
-import { UNSUCCESSFUL, cancellation, namesTask, runReason, saysMore, stoppedStep, taskOfRun } from './ui-run-reason.mjs';
+import { NO_REASON, UNSUCCESSFUL, cancellation, namesTask, runReason, saysMore, stoppedStep, taskOfRun } from './ui-run-reason.mjs';
 import { settledFacts } from './ui-run-head.mjs';
 import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, chipGroup, counts, pagerLine, runCells, runHref, runList, settledRow, taskTitle, workflowName } from './ui-run-row.mjs';
 import { roundResults } from './ui-round-results.mjs';
@@ -946,8 +946,8 @@ function usualLine(spent, usualMs) {
 // in progress has only partial step times, so it leaves it out), and for a run in progress Now and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
 // and its time against the usual time (`usual`).
 // DH-2878: `why`: why a stopped run stopped (runReason); `newer`: the task's newer run, which a stopped one links in place
-// of its advice (DH-2897); `title`: the task's; `head`: the facts of what a settled run came to (settledFacts).
-function outcomeBlock(project, ctx, { id, first, found, inProgress, run, sources, state, summary, row, heading, usual, wallMs, now, items, quota, why, newer, title, head }) {
+// of its advice (DH-2897); `title`: the task's; `head`: the facts of what a settled run came to (settledFacts); `unread`: nothing is known of its steps.
+function outcomeBlock(project, ctx, { id, first, found, inProgress, run, sources, state, summary, row, heading, usual, wallMs, now, items, quota, why, newer, title, head, unread }) {
   const nodes = summary?.graph.nodes ?? [];
   const start = stamp(first?.record?.startedAt) ?? stamp(found?.started_at) ?? stamp(inProgress?.started_at) ?? stamp(run?.started_at);
   const end = stamp(run?.completed_at) ?? stamp(found?.completed_at);
@@ -966,12 +966,12 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, run, sources
   const pause = paused ? `<p class="outcome-paused">Paused since ${at(stamp(quota?.waitingSince) ?? waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
   const node = endNode(nodes);
   const stop = stopped || (paused && !quota) ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null, why?.messages) : null;
-  const facts = [stopped && ['Why it stopped', `${esc(why.sentence)}${stop.why && saysMore(why.full, why.sentence) ? `<details class="more"><summary>Full message</summary>${stop.why}</details>` : ''}`],
+  const facts = [stopped && !(unread && why.sentence === NO_REASON) && ['Why it stopped', `${esc(why.sentence)}${stop.why && saysMore(why.full, why.sentence) ? `<details class="more"><summary>Full message</summary>${stop.why}</details>` : ''}`],
     newer && ['Newer run', newer], !newer && stop?.next && ['What next', stop.next], ...head].filter(Boolean);
   return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Run"${state === 'cancelled' ? ' data-state="cancelled"' : ''}>
 <p class="run-summary">${runSummary(project, { workflow: heading, task, title, id, going, summary })}</p>${live ? stepsBar(summary) : ''}
 <p class="lead">${word(lead)}.</p>${live ? usualLine(ctx.now - start, usual?.durationMs) : ''}${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
-${going ? '' : renderTimeBlock(summary?.graph, { wallMs, stopped })}${now}</section>`;
+${going || unread ? '' : renderTimeBlock(summary?.graph, { wallMs, stopped })}${now}</section>`;
 }
 
 // The step a run ended at: the failed one, else the one that was stopped at work.
@@ -1040,14 +1040,15 @@ async function runView(project, ctx, id, q, query, titles) {
   // The header's wall time is the recorded run's elapsed time, else an active run's time since its start.
   const since = ACTIVE.has(found?.status) ? stamp(found.started_at) : null;
   const runState = runStateWord(first?.verdict, drawn.run?.status ?? found?.status ?? inProgress?.status, summary && !summary.unread ? summary.graph.nodes : []);
-  // DH-2897: an ended run with no readable record that Archon does not list was made elsewhere: one line says so.
-  const elsewhere = Boolean(first) && !inProgressState(runState) && !sources.record && !listed;
+  // DH-2897: nothing is known of the steps of an ended run with no readable record that Archon does not list. The panel of a
+  // refused record says why; without a record here, one line says so.
+  const unread = Boolean(first) && !inProgressState(runState) && !sources.record && !listed, elsewhere = unread && !first.record;
   const page = { detail: runDetail(project, id, { row: verdictRow(journal, id) ?? (artifacts ? withHome(journal, id, { artifacts }) : undefined), readRecord, q, full: query?.get('log') === 'full',
     only: String(query?.get('logstep') ?? '').slice(0, 200), working: !first && inProgressState(runState), elsewhere, now: ctx.now }),
     step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `#card-${encodeURIComponent(s)}`,
     wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
-  const graph = elsewhere ? '' : graphSection(project, drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
-  const card = !elsewhere && page.step && !summary.graph?.nodes?.some((n) => n.id === page.step) ? renderStepCard(summary.graph, page.step) : '';
+  const graph = unread ? '' : graphSection(project, drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
+  const card = !unread && page.step && !summary.graph?.nodes?.some((n) => n.id === page.step) ? renderStepCard(summary.graph, page.step) : '';
   const heading = workflow ?? 'Workflow run';
   const task = row?.task ?? first?.task;
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
@@ -1066,7 +1067,7 @@ async function runView(project, ctx, id, q, query, titles) {
   // A finishing run is still in motion, so its badge takes the running sign.
   const badge = runState === 'finishing' ? sign('running', 'Finishing') : runState ? sign(runState) : '';
   const header = `<h1>${esc(heading)}${badge ? ` ${badge}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
-${elsewhere ? '<p class="run-elsewhere">The details of this run are not on this computer.</p>\n' : ''}${outcomeBlock(project, ctx, { id, first, found, inProgress, run: drawn.run, sources: own, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota, why, newer, title: titles.get(task), head })}`;
+${elsewhere ? '<p class="run-elsewhere">The details of this run are not on this computer.</p>\n' : ''}${outcomeBlock(project, ctx, { id, first, found, inProgress, run: drawn.run, sources: own, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota, why, newer, title: titles.get(task), head, unread })}`;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(task ?? heading)}</p>
 ${now || awaitingVerdict ? `<div data-live="run-${summary.liveKey}"><div data-key="run-header" style="display:contents">${header}</div></div>` : header}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>

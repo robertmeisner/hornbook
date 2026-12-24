@@ -137,6 +137,8 @@ describe('the pages that show runs, drawn', { skip }, () => {
         const r = el.getBoundingClientRect();
         return `${r.left.toFixed(1)} to ${r.right.toFixed(1)}`;
       }));
+      const [left, right] = bars[0].split(' to ');
+      assert.ok(right - left >= 80, `at ${width} px a bar is wide enough to compare: ${bars[0]}`);
       assert.equal(bars.length, 3, 'one bar for each lane');
       assert.equal(new Set(bars).size, 1, `at ${width} px the bars run from ${bars.join(', ')}`);
       const chips = await inPage(browser, chosen, { width, scheme: 'light' }, () => [...document.querySelectorAll('.fchip[aria-current]')].map((el) => {

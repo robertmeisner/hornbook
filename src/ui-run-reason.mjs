@@ -120,6 +120,7 @@ function stepError(error) {
 }
 
 const GATE_SUMMARY = /^gate \S+ is \S+$/;
+export const NO_REASON = 'No reason was recorded.';
 const GONE = /^worktree .+ is gone/;
 const NOTE = /^(?:For each item of run |limit outcome: )/;
 const FAST_LANE = /^review not started: fast lane check failed/;
@@ -190,7 +191,7 @@ export function runReason({ row, record, dir = null, node = null }) {
     const unfinished = /^implement did not finish(?:: | )/;
     if (message && unfinished.test(message)) return say('The step implement did not finish', firstLine(message.replace(unfinished, '')));
     const said = message && !GONE.test(message) ? firstLine(message) : null;
-    if (!step || state === 'running') return said ? say('', said) : 'No reason was recorded.';
+    if (!step || state === 'running') return said ? say('', said) : NO_REASON;
     return said ? say(`The step ${step} ${words}`, said) : `The step ${step} ${words}, and no reason was recorded.`;
   };
   const asks = () => {

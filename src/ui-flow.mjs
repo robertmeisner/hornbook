@@ -683,8 +683,9 @@ body:has(.step-panel :target) :is(.flow-bar,.time-bar,.fl-step)[aria-current]{ou
 @media (max-width:760px){.pf-frame{padding:8px 8px 10px}}
 .run-figures{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;font-size:var(--text-md)}.run-figures div{display:flex;align-items:baseline;gap:8px;padding:6px 12px;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass-2)}.run-figures dt{color:var(--muted);font-size:var(--text-sm)}.run-figures dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
 .time-block{margin:0 0 16px}.time-block h3{margin:0 0 6px;font-size:var(--text-md)}.time-lead{margin:0 0 8px;font-size:var(--text-md)}
-.lane-times{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(90px,160px) 1fr auto auto;gap:6px 10px;font-size:var(--text-sm)}
+.lane-times{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:fit-content(160px) 1fr auto auto;gap:6px 10px;font-size:var(--text-sm)}
 .lane-times li{grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center}.lt-time,.lt-share{color:var(--muted);font-variant-numeric:tabular-nums}
+@media (max-width:760px){.lane-times{grid-template-columns:fit-content(96px) 1fr auto auto}}
 .lane-times .fill{background:linear-gradient(90deg,color-mix(in srgb,var(--lane) 35%,transparent),var(--lane))}
 .graph-body{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}.graph-body>.flow{flex:1 1 480px;min-width:0}
 .step-card{flex:0 1 300px;padding:14px 16px;border:1px solid transparent;border-radius:var(--radius-lg);background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--chroma) border-box}

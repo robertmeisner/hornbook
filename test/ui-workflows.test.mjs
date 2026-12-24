@@ -635,7 +635,7 @@ test('no console running: no console line, the recorded history stays, no warnin
   // The fixture's journal names an artifacts folder that is not this run's, so its record is refused and named, not read.
   // DH-2897: with neither a record nor a console nobody knows its steps, so no graph is drawn.
   assert.ok(!run.includes('panel graph-section'), 'no graph of steps nobody knows');
-  assert.equal(run.split('The details of this run are not on this computer.').length, 2, 'the page says so once');
+  assert.ok(!run.includes('class="run-elsewhere"'), 'the record is on this computer, so nothing says it is not');
   assert.match(run, /Recorded sources are not read: its artifacts folder is not this run&#39;s\./);
   assert.ok(!run.includes('step graph is unavailable') && !run.includes('Archon console is unavailable'), 'no console warning on the run page');
   assert.equal(s.stub.requests.length, 0);

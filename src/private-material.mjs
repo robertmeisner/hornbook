@@ -1,6 +1,6 @@
 // The rules that find private material in text, by category and never by value (DH-1955): a home-folder path, a private
 // e-mail address, a listed private term and the landing machine's host name (DH-2383). scripts/scan-private-material.mjs
-// scans files with them and a landing scans the lines it adds (src/landing-privacy.mjs).
+// scans files with them, and a landing scans the lines it adds and its commit messages (src/landing-privacy.mjs).
 import { emailMatches } from '../components/backlog/lib/private-email.mjs';
 
 const SEP = String.raw`(?:\\+|/)`;

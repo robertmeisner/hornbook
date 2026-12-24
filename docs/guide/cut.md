@@ -58,7 +58,7 @@ Each command runs without a prompt, as copied, in Bash and in PowerShell.
 
 ## Publish the accepted commit first
 
-`hb cut` takes a commit that is already on origin's integration branch. On a private workflow remote the owner brings it there by hand, after the checks in the next section, in one of two ways. hb runs neither. The commands are for a POSIX shell (on Windows, use Git Bash) and for an integration branch called `main`. `<commit>` is the full hash of the accepted private commit. They name origin's address because a push to `origin` by name is [off](origin-push.md) in such a clone.
+`hb cut` takes a commit that is already on origin's integration branch. On a private workflow remote the owner brings it there by hand, after all four steps of the [next section](#what-it-leaves-to-the-coordinator), in one of two ways. hb runs neither. The commands are for a POSIX shell (on Windows, use Git Bash) and for an integration branch called `main`. `<commit>` is the full hash of the accepted private commit. They name origin's address because a push to `origin` by name is [off](origin-push.md) in such a clone.
 
 **With its private history.** This publishes every private commit behind `<commit>`, with its message and files:
 
@@ -86,6 +86,6 @@ Then run `git fetch origin` and give `hb cut` the full hash that `git rev-parse 
 3. The update trial: an existing project updated to the commit to tag.
 4. The owner's current instruction to publish.
 
-The trials need no tag. On a private workflow remote, run them on the accepted commit before you publish it: a release commit has the same files.
+The trials need no tag. On a private workflow remote, all four steps come before you [publish the accepted commit](#publish-the-accepted-commit-first), because that push already makes it public. Run the trials on the accepted private commit: a release commit has the same files.
 
 The coordinator runs the printed commands only after all four.

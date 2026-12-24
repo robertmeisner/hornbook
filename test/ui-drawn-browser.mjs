@@ -17,8 +17,8 @@ process.on('exit', () => fs.rmSync(BROWSER_TMP, { recursive: true, force: true, 
 export const findBrowser = (env = process.env) => shared.findBrowser({ env, variable: 'HB_TEST_UI_BROWSER', home: env.HB_TEST_REAL_HOME || env.HOME || '' });
 
 // Starts the browser with a fresh profile in the test temp folder and returns { pid, profile, send, on, measure, close }.
-// `software3d` lets its pages draw 3D without a graphics card (DH-2892).
-export async function openBrowser(binary, { commandMs = 30000, software3d = false } = {}) {
+// `software3d` lets its pages draw 3D without a graphics card (DH-2892); `isolateSites` gives a frame from elsewhere a process of its own (DH-2899).
+export async function openBrowser(binary, { commandMs = 30000, software3d = false, isolateSites = false } = {}) {
   // The driver spawns synchronously. Restore the test environment before yielding.
   const tmp = fs.mkdtempSync(path.join(BROWSER_TMP, 'd-'));
   const cleanup = () => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10 });
@@ -26,7 +26,7 @@ export async function openBrowser(binary, { commandMs = 30000, software3d = fals
   let opening;
   try {
     process.env.TMPDIR = tmp;
-    opening = shared.openBrowser(binary, { profileIn: TEST_TMP, prefix: 'ui-drawn-profile-', commandMs, software3d });
+    opening = shared.openBrowser(binary, { profileIn: TEST_TMP, prefix: 'ui-drawn-profile-', commandMs, software3d, isolateSites });
   } finally {
     process.env.TMPDIR = previous;
   }

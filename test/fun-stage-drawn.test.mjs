@@ -12,7 +12,7 @@ const skip = lookup.reason ?? false;
 let browser = null, page = null;
 /** Opens the page and runs `fn(arg, tools)` in it. tools.drawn(n) waits until n more pictures came, tools.until(what) until something is true. */
 const SEEN = { width: 1440, scheme: 'dark', motion: 'no-preference' };
-const inWorld = (address, fn, arg = null) => inPage(browser, `${page.url}?calm=1&look=dark&${address}`, SEEN, `async (arg) => {
+const inWorld = (address, fn, arg = null) => inPage(browser, `${page.url}?direct=1&calm=1&look=dark&${address}`, SEEN, `async (arg) => {
   const until = async (what) => { while (!what()) await new Promise((r) => requestAnimationFrame(r)); };
   await until(() => window.fun.ready || window.fun.errors.length);
   const { stage } = window.fun, drawn = async (n) => { const from = stage.info().pictures; await until(() => stage.info().pictures >= from + n); };

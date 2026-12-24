@@ -5,8 +5,9 @@ import { isWish } from './messages.js';
 import { makeStage } from './stage.js';
 
 // A world draws and does nothing else. The policy of the frame closes the network, but calls from browser to browser do not ask it, so the ways to make one
-// go before any world is loaded. No world can open a frame within the frame to get them back: the policy (tools/policy.mjs) forbids what that takes.
-for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) delete globalThis[name];
+// go before any world is loaded. A page within the frame would have them again. The policy (tools/policy.mjs) forbids to make one from text, but it does not
+// see one that a style sheet for XML makes from nodes, so that goes too.
+for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport', 'XSLTProcessor']) delete globalThis[name];
 
 addEventListener('message', (e) => { if (e.source === parent && e.ports[0]) begin(e.ports[0]); }, { once: true });
 

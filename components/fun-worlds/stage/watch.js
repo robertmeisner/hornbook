@@ -9,11 +9,12 @@ export class Watch {
   /** It has all the time again: another world was asked for, or nobody could look. */
   begin(now) { this.#sign = this.#picture = now; }
   /**
-   * Asked again and again. 'silent': the frame does not answer; 'empty': it answers but draws nothing; null: all is well.
+   * Asked again and again. 'silent': the frame gives no sign; 'empty': it does but draws nothing; null: all is well.
    * seen: somebody can see the page; draws: there is something to draw.
    */
   check(now, { seen, draws }) {
     if (!seen || now - this.#last > this.#nap) this.begin(now); if (!draws) this.#picture = now; this.#last = now;
-    return now - this.#sign > this.#patience ? 'silent' : now - this.#picture > this.#patience ? 'empty' : null;
+    if (now - this.#sign > this.#patience) return 'silent';
+    return now - this.#picture > this.#patience && now - this.#sign <= this.#nap ? 'empty' : null;     // without a fresh sign it may be silent: wait
   }
 }

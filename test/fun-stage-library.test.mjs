@@ -35,13 +35,16 @@ const NEEDS = [
   [/\bfetch\s*\(|\b(?:XMLHttpRequest|WebSocket|EventSource|WebTransport|RTCPeerConnection|sendBeacon|importScripts)\b|\bnew\s+(?:Shared)?Worker\b/, 'a connection'],
   [/\b(?:Texture|File|Image|ImageBitmap|Object|Buffer(?:Geometry)?|Audio|Material|CubeTexture)Loader\b|\bnew\s+Image\b|\burl\(/, 'a connection'],
 ];
+// The one place that may name a connection: the inside of the frame takes these calls away before any world is loaded.
+const TAKES_AWAY = /^for \(const name of \[('\w+'(, )?)+\]\) delete globalThis\[name\];$/m;
+const read = (file) => fs.readFileSync(file, 'utf8').replace(path.basename(file) === 'frame.js' ? TAKES_AWAY : /$^/, '');
 const needs = (text) => NEEDS.filter(([sign]) => sign.test(text)).map(([, what]) => what);
 
 test('no file of the stage or of the example world names an outside address, reads storage or opens a connection', () => {
   const files = ['stage', 'worlds/start-here'].flatMap((dir) => fs.readdirSync(path.join(home, dir), { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)));
   assert.ok(files.length > 20, `the stage and the example world have files, found ${files.length}`);
-  const found = [...files, path.join(home, 'sample.js')].flatMap((file) => needs(fs.readFileSync(file, 'utf8')).map((what) => `${path.relative(home, file)}: ${what}`));
+  const found = [...files, path.join(home, 'sample.js')].flatMap((file) => needs(read(file)).map((what) => `${path.relative(home, file)}: ${what}`));
   assert.deepEqual(found, []);
 });
 

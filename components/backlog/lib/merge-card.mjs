@@ -1,6 +1,7 @@
 // Joins three texts of one task card: the card as a run or an editor loaded it, the card as the ledger holds it now, and
 // the proposed card (DH-2678). The caller has checked that the versioned text did not change in the meantime, so all of
-// that comes from the proposed card; what is outside the version is joined here. Pure text in and out.
+// that comes from the proposed card; what is outside the version is joined here. `joinEdit` below joins a person's edit,
+// where the ledger's versioned text may have changed too (DH-2679). Pure text in and out.
 import { CHECKLIST, NORMATIVE_FIELDS, SECTIONS, canonical, parseTask, stringifyYaml } from './format.mjs';
 
 // The text between one section's marker lines, exactly as the file holds it; null when the file has no such section.
@@ -78,6 +79,9 @@ function settleQuestions(lines, ledger) {
   });
 }
 
+const FRONT = /^(\uFEFF?---\n)[\s\S]*?(?=\n---)/;
+const withFront = (text, yaml) => text.replace(FRONT, (_, open) => open + yaml);
+
 export function mergeCard(loaded, ledger, proposed) {
   const [base, ours, theirs] = [loaded, ledger, proposed].map(parseTask);
   let text = proposed.replace(/\r\n?/g, '\n');
@@ -88,7 +92,7 @@ export function mergeCard(loaded, ledger, proposed) {
   }
   // The word taskSize belongs to the task's coordinator and PO, so a proposal never changes it.
   if (ours.meta.taskSize === undefined) delete meta.taskSize; else meta.taskSize = ours.meta.taskSize;
-  if (canonical(meta) !== canonical(theirs.meta)) text = text.replace(/^(\uFEFF?---\n)[\s\S]*?(?=\n---)/, (_, open) => open + stringifyYaml(meta));
+  if (canonical(meta) !== canonical(theirs.meta)) text = withFront(text, stringifyYaml(meta));
   const split = (value) => (value ? value.split('\n') : []);
   for (const key of ['questions', 'notes', 'summary']) {
     const sides = [base, ours, theirs].map((t) => split(t.sections[key]));
@@ -97,4 +101,66 @@ export function mergeCard(loaded, ledger, proposed) {
     if (lines.join('\n') !== theirs.sections[key]) text = setSection(text, key, `\n${lines.map((l) => `${l}\n`).join('')}`);
   }
   return text;
+}
+
+// Lines in blocks: a line at the margin with the indented and blank lines under it, so a note keeps its details.
+const blocksOf = (lines) => (lines.length ? lines.join('\n').split(/\n(?=\S)/) : []);
+const missingFrom = (have, blocks) => blocks.filter((b) => !have.some((h) => h.trimEnd() === b.trimEnd()));
+const openText = (line) => { const [, mark, text] = line.match(CHECKLIST) ?? []; return mark === ' ' ? text.trim() : null; };
+const answersTo = (lines, text) => lines.filter((l) => CHECKLIST.test(l) && openText(l) === null && isAsked([l], text));
+
+// Notes or questions of an edit: the lines of both sides stay, the ledger's first, and a block both added stands once.
+// `clash` says that both sides changed the same question in different ways.
+function joinEditLines(key, base, ledger, edit) {
+  const [ours, theirs] = [edits(base, ledger), edits(base, edit)];
+  const lines = [...base, null].flatMap((line, i) => {
+    const have = blocksOf(ours.added[i]);
+    return [...[...have, ...missingFrom(have, blocksOf(theirs.added[i]))].flatMap((block) => block.split('\n')), ...(i < base.length && ours.kept[i] && theirs.kept[i] ? [line] : [])];
+  });
+  if (key !== 'questions') return { lines, clash: false };
+  const [a, b] = [ours, theirs].map((side) => side.added.flat());
+  const clash = base.some((line, i) => {
+    if (ours.kept[i] || theirs.kept[i] || !line.trim()) return false;
+    const text = line.match(CHECKLIST)?.[2].trim();
+    const [x, y] = [a, b].map((added) => (text ? answersTo(added, text) : []));
+    // Without an answer that begins with the question, the sides agree when one holds all that the other added.
+    return x.length || y.length ? canonical(x) !== canonical(y) : missingFrom(a, b).length > 0 && missingFrom(b, a).length > 0;
+  });
+  // A question one side added is dropped where the other side added its answer.
+  const settled = (line) => { const text = openText(line); return text && [[a, b], [b, a]].some(([asks, answers]) => asks.includes(line) && !answers.includes(line) && answersTo(answers, text).length); };
+  return { lines: lines.filter((line) => !settled(line)), clash };
+}
+
+// Joins the edit of a card with the ledger's card, both made from the card `seen`, by parts: a section or a front matter
+// field that one side changed takes that side; the status is the ledger's; text outside the sections is the edit's.
+// Returns { text, taken: the parts from the ledger, clashes: the parts both sides changed }.
+export function joinEdit(seen, ledger, edit) {
+  if (edit === seen) return { text: ledger, taken: [], clashes: [] };
+  const taken = [], clashes = [];
+  const [base, ours, theirs] = [seen, ledger, edit].map((t) => parseTask(t).meta);
+  const meta = { ...theirs, status: ours.status };
+  for (const key of new Set([base, ours, theirs].flatMap(Object.keys))) {
+    const [b, o, t] = [base, ours, theirs].map((m) => canonical(m[key]));
+    if (key === 'status' || o === b || o === t) continue;
+    if (t === b) { meta[key] = ours[key]; taken.push(key); } else clashes.push(key);
+  }
+  let text = edit;
+  if (canonical(meta) !== canonical(theirs)) text = withFront(text, canonical(meta) === canonical(ours) ? ledger.match(FRONT)[0].replace(/^\uFEFF?---\n/, '') : stringifyYaml(meta));
+  const plain = (inner) => (inner ?? '').replace(/^\n+|\s+$/g, '');
+  for (const [key, { title }] of Object.entries(SECTIONS)) {
+    const inner = sectionInner(ledger, key);
+    const [b, o, t] = [sectionInner(seen, key), inner, sectionInner(edit, key)].map(plain);
+    if (o === b || o === t) continue;
+    let joined = o;
+    if (key === 'questions' || key === 'notes') {
+      const { lines, clash } = joinEditLines(key, ...[b, o, t].map((part) => (part ? part.split('\n') : [])));
+      if (clash) { clashes.push(title); continue; }
+      joined = plain(lines.join('\n'));
+      if (joined === t) continue;
+    } else if (t !== b) { clashes.push(title); continue; }
+    text = setSection(text, key, joined === o && inner ? inner : `\n${joined}${joined && '\n'}`);
+    // Markers the edit broke would make the joined part read back differently.
+    (plain(sectionInner(text, key)) === joined ? taken : clashes).push(title);
+  }
+  return { text, taken, clashes };
 }

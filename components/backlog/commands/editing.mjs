@@ -16,6 +16,7 @@ import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
 import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
+import { joinEdit } from '../lib/merge-card.mjs';
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
 // The value a split child takes for a role its parent handed over, or null when none is independently authorized.
@@ -601,24 +602,35 @@ export default {
     if (!opts.dryRun) { guardWorkflowWrite(call); guardWrite(); fetched = followRedaction(); }
     const rel = fs.readdirSync(path.join(dir, 'tasks')).map((f) => `tasks/${f}`).find((f) => f.endsWith('.md') && parseTask(fs.readFileSync(path.join(dir, f), 'utf8')).meta.id === id);
     if (!rel) throw new Error(`no task ${id} in backlog/`);
-    const content = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
-    for (const g of markerGaps(content)) out('stderr', `note: section ${g.title} lacks ${g.missing.join(' and ')} under its heading, so its text may not be read\n`);
-    const typed = parseTask(content);
+    const typedText = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
+    for (const g of markerGaps(typedText)) out('stderr', `note: section ${g.title} lacks ${g.missing.join(' and ')} under its heading, so its text may not be read\n`);
+    const typed = parseTask(typedText);
     for (const f of plainTextFindings(typed.meta.title, typed.sections.description)) {
       out('stderr', `note: ${id}: the ${f.where} holds ${f.holds.join(' and ')}; write it in plain words for a person and keep technical detail after the opening\n`);
     }
     const head = checkoutHead(call.project, dir);
     const snap = cache().snapshot(head);
-    const saved = new Map([[rel, content]]);
-    const res = write(opts, actor, (model) => {
+    const saved = new Map([[rel, typedText]]);
+    let taken = [];
+    const tellTaken = () => { if (taken.length) out('stderr', `note: ${id}: taken over from the ledger: ${taken.join(', ')}\n`); };
+    const prepare = (model) => {
       const current = model.tasks.get(id);
       // Compare with the checkout's copy of the file as the ledger knows it, so a rename still works. The cache gives
       // that copy when it holds the checkout's commit; a file missing there reads as empty.
       const copy = !current ? '' : snap ? snap.files.find(([p]) => p === current.file)?.[2] ?? ''
         : git(call.project, ['show', `${head}:${current.file}`], { allowFail: true }).out;
       const seen = copy.replace(/\r\n/g, '\n');
-      if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel, call.route)}`);
-      if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) {
+      const ledger = current?.raw.replace(/\r\n/g, '\n');
+      // Each attempt joins the text as typed with the ledger as it is then (DH-2679); `saved` keeps the typed text, which
+      // is what the checkout's file holds. Without the checkout's copy, as after a rename, there is nothing to join from.
+      let content = typedText;
+      taken = [];
+      if (current && ledger.trim() !== seen.trim()) {
+        const joined = seen ? joinEdit(seen, ledger, typedText) : { clashes: [] };
+        if (!seen || joined.clashes.length) throw new Error(`${id} changed on the ledger since your checkout${joined.clashes.length ? `, and both sides changed ${joined.clashes.join(', ')}` : ''}; to update: ${RECOVERY(rel, call.route)}`);
+        ({ text: content, taken } = joined);
+      }
+      if (current && ledger === content && current.file === rel) {
         // An unchanged file gets only the copies the ledger does not hold yet: its status, and its ticks and record where
         // the receipts differ (an older release may have left them). The view runs in write(), so a changed tick is noted.
         const stage = model.derived(id).stage;
@@ -704,7 +716,10 @@ export default {
         changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
       }
       return { message: `Save ${id}${words}`, changes, result: changed ? version : null, check(after) { parentGuard(model, after); } };
-    }, saved, fetched);
+    };
+    let res;
+    try { res = write(opts, actor, prepare, saved, fetched); } catch (e) { if (e.dryRun) tellTaken(); throw e; }
+    tellTaken();
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
     if (!res.unchanged) printNext(opts, [id], actor, res.after ?? undefined);

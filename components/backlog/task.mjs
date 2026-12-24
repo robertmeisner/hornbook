@@ -429,13 +429,20 @@ export function write(opts, actor, prepare, saved, fetched) {
   if (sync.state === 'behind') {
     const head = git(path.join(call.project, 'backlog'), ['rev-parse', 'HEAD']).out.slice(0, 12);
     out('stderr', `${sync.conflicts.length
-      ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map((file) => RECOVERY(file, call.route)).join('; ')}`
+      ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map(updateStep).join('; ')}`
       : `note: backlog/ stays at ${head} because it cannot fast-forward to the ledger tip`}\n`);
   }
   res.checkout = sync.state;
   res.after = last?.after ?? null;
   res.viewed = last?.viewed ?? new Set();
   return res;
+}
+
+// How an unsaved edit that also changed on the ledger is brought up to date: saving a task joins the two (DH-2679).
+function updateStep(file) {
+  let id;
+  try { if (file.startsWith('tasks/')) id = parseTask(fs.readFileSync(path.join(call.project, 'backlog', file), 'utf8')).meta.id; } catch { /* deleted or unreadable: the steps by hand */ }
+  return id ? `hb task save ${id} --as <who made the edit>, which joins the edit with the ledger` : RECOVERY(file, call.route);
 }
 
 // Refuses a write that adds a private e-mail address to the backlog (DH-2187), naming where it is but never the address.

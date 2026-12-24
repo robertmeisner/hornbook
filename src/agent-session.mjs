@@ -3,6 +3,7 @@ import path from 'node:path';
 import tty from 'node:tty';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { parseTaskArgs } from '../components/backlog/lib/task-args.mjs';
 import { git, sha256 } from './util.mjs';
 
 // HB_PROC_ROOT and HB_PROC_START point the process walk at a fake tree; they count only under the test runner.
@@ -22,33 +23,31 @@ export function workflowStep(project, env = process.env) {
   return url ? env.HB_READONLY === url || path.resolve(project, env.HB_READONLY) === path.resolve(project, url) : env.HB_READONLY === '1';
 }
 
-// A person's name on a command is the proof that a person decided, so a command from an agent session under a
-// Resolve task options as the pinned task parser does, including values that look like flags.
+// A person's name on a command is the proof that a person decided, so a command from an agent session under a person's
+// name is refused. The actor of a backlog command is read by the task script's own parser, in both readings: hb also
+// forwards to task scripts from before DH-2700, so a person named in either one counts.
 export function personNameRefusal({ actor, command, name, session, project, env = process.env }) {
   const task = name === 'task' ? command.indexOf('task') : -1;
-  let selected;
-  const args = task >= 0 ? command.slice(task + 1).filter((_, i, all) => all[i - 1] !== '--project' && all[i] !== '--project') : command;
+  let named;
   if (task >= 0) {
-    const boolean = new Set(['json', 'no-fetch', 'adopt', 'regrill', 'decline', 'dry-run', 'judge', 'short', 'help', 'full', 'no-push', 'clear', 'closed', 'all', 'drift']);
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i];
-      if (!a.startsWith('--') || boolean.has(a.slice(2))) continue;
-      const value = args[++i];
-      if (a === '--as') selected = value;
-      // The public CLI accepts this spelling even though the pinned task parser does not.
-      if (a.startsWith('--as=') && selected === undefined && !actor) selected = a.slice(5);
-    }
+    const args = command.slice(task + 1).filter((_, i, all) => all[i - 1] !== '--project' && all[i] !== '--project');
+    // A call the parser refuses writes nothing, so only HB_ACTOR counts there.
+    named = [false, true].map((older) => { try { return parseTaskArgs(args, older).as; } catch { return undefined; } });
   } else {
-    for (let i = 0; i < args.length; i++) {
-      if (args[i] === '--as') selected = args[++i];
-      else if (args[i].startsWith('--as=')) selected = args[i].slice(5);
+    let selected;
+    for (let i = 0; i < command.length; i++) {
+      if (command[i] === '--as') selected = command[++i];
+      else if (command[i].startsWith('--as=')) selected = command[i].slice(5);
     }
+    named = [selected];
   }
-  const effective = selected || actor;
-  const viaEnv = !selected && /^human:/.test(actor ?? '');
-  if (!/^human:/.test(effective ?? '') || !(session?.pid || session?.pseudo) || workflowStep(project, env)) return null;
+  const person = named.findIndex((as) => /^human:/.test(as || actor || ''));
+  if (person < 0 || !(session?.pid || session?.pseudo) || workflowStep(project, env)) return null;
+  const words = [...command];
+  // The actor from HB_ACTOR is added as an option, so before a separate --.
+  if (!named[person]) words.splice(words.includes('--') ? words.indexOf('--') : words.length, 0, '--as', actor);
   const arg = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
-  const line = ['hb', ...command, ...(viaEnv ? ['--as', actor] : [])].map(arg).join(' ');
+  const line = ['hb', ...words].map(arg).join(' ');
   return `hb: an agent session cannot act under a person's name; show the person this line to type: ${line}`;
 }
 

@@ -283,8 +283,9 @@ export function outsideRepository(root, value) {
 }
 
 // The claim rules that need no git, shared by claim, next and next --parallel; the first that fails throws a refusal.
-// A null actor is an agent from the pool. Returns the files shared with holders: [{ path, with }].
-export function claimChecks(model, t, actor, holders, exclusive) {
+// A null actor is an agent from the pool. `on` names the dependency a claim starts on, which does not hold it (DH-2850).
+// Returns the files shared with holders: [{ path, with }].
+export function claimChecks(model, t, actor, holders, exclusive, on = null) {
   const id = t.id;
   const kids = model.children.get(id);
   if (kids) throw refuse(`${id} is a parent task; claim one of its children: ${kids.join(', ')}`);
@@ -299,7 +300,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   if (d.stage === 'READY' && !t.sections.acceptance.length) throw refuse(`${id} is READY without acceptance criteria; send it back to grooming`);
   if (d.condition === 'PAUSED') throw refuse(`${id} is paused`);
   const implementing = d.gates.find((g) => g.into === 'IMPLEMENTING');
-  const depProblems = (implementing?.reasons ?? []).filter((r) => r.startsWith('dependency'));
+  const depProblems = (implementing?.reasons ?? []).filter((r) => r.startsWith('dependency') && !r.startsWith(`dependency ${on} `));
   if (depProblems.length) throw refuse(`${id}: ${depProblems.join('; ')}`);
   const current = d.claim;
   if (current && current.actor.id !== actor?.id) throw refuse(`${id} is claimed by ${current.actor.id} since ${current.at}`);

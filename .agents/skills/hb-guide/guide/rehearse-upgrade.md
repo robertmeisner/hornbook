@@ -4,7 +4,7 @@ To try an upgrade before doing it for real, run it in a throwaway clone of your 
 
 **The layout.** One new `hb-` folder under the system temporary folder holds three sibling folders: `clone` (a clone of the integrated commit, checked out detached), `archon-home` (the scratch `ARCHON_HOME`) and `hb-home` (the scratch `HB_HOME`, the parent of the scratch user store). `ARCHON_HOME` is the base every Archon engine home lives in, and `HB_HOME` is the parent hb puts the user store in; see [Engines and their homes](models.md#engines-and-their-homes) and [User store](overview.md#user-store).
 
-**The recipe.** Run it in a new shell and close that shell at the end, so the two variables do not outlive the rehearsal. `PROJECT` is your operating checkout and `origin/main` stands for your integration branch.
+**The recipe.** Run it in a new shell and close that shell at the end, so the two variables do not outlive the rehearsal. `PROJECT` is your operating checkout and `origin/main` stands for your integration branch; with a private workflow remote that is `hb-private/main`.
 
 ```bash
 PROJECT=/path/to/your/checkout
@@ -19,6 +19,9 @@ git clone --no-checkout "$PROJECT" "$S/clone"
 git -C "$S/clone" fetch --no-tags origin "$COMMIT"
 git -C "$S/clone" checkout --detach "$COMMIT"
 mkdir "$S/archon-home" "$S/hb-home"
+# Only for a project with a private workflow remote: give the clone that remote under the same name.
+ALIAS=hb-private                                # the workflowRemote of hornbook.json
+git -C "$S/clone" remote add "$ALIAS" "$(git -C "$PROJECT" remote get-url "$ALIAS")"
 # 2. Point both homes at the scratch folders.
 export ARCHON_HOME="$S/archon-home" HB_HOME="$S/hb-home"
 cd "$S/clone"
@@ -34,7 +37,11 @@ cd /
 rm -rf "$S"
 ```
 
-In a clone of Hornbook's own source checkout, use the clone's own `node bin/hb.mjs` in place of `hb` (`node bin/hb.mjs sync`, `node bin/hb.mjs upgrade <component>`, `node bin/hb.mjs doctor`): a shared hb refuses those commands in a source checkout. `hb sync` downloads the pinned tools into the scratch user store and registers the providers, so it needs the network once per rehearsal. Do not commit or push in the clone: its `origin` is your operating checkout.
+In a clone of Hornbook's own source checkout, use the clone's own `node bin/hb.mjs` in place of `hb` (`node bin/hb.mjs sync`, `node bin/hb.mjs upgrade <component>`, `node bin/hb.mjs doctor`): a shared hb refuses those commands in a source checkout. `hb sync` downloads the pinned tools into the scratch user store and registers the providers, so it needs the network once per rehearsal.
+
+**Nothing is pushed.** The recipe pushes nothing from the scratch clone, to your operating checkout, which is the clone's `origin`, or to a private remote. `hb upgrade` can end with a `git push` for you to run: leave it out here, and do not commit in the clone.
+
+**A private workflow remote.** When `hornbook.json` names a [private workflow remote](getting-started.md#a-private-workflow-remote), the clone has only `origin` at first, and without the private remote `hb sync` warns `workflowRemote routing refused` and the backlog cannot be read. The three marked lines of step 1 add it under the same name; leave them out in any other project. hb then reads the ledger and the integration branch from it.
 
 **The isolation check.** Step 5 lists every file in your Archon home and user store changed since the rehearsal started; an empty list shows the rehearsal stayed in its folder. Another project's run on this machine may write there at the same time, so run the rehearsal while your other hb work is idle, or check that each listed file belongs to that other work.
 

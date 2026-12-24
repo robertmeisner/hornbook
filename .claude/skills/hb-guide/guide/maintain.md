@@ -24,7 +24,7 @@ The `evidence` step writes `evidence.json` from read-only reads of the file syst
 | `disk` | free bytes, bytes lost per hour since the last maintenance run, hours until full, and `crisis` under 20 GB or 12 hours |
 | `topWriters` | the ten folders whose files grew most in the last 24 hours |
 | `worktrees` | the linked worktrees, with size, branch and whether git can prune them |
-| `checkTemp`, `agentTemp`, `gitTemp` | `hb lane check`, `hb integrate` and acceptance temporary folders; Claude Code session folders of this project; git temporary pack files older than an hour |
+| `checkTemp`, `agentTemp`, `gitTemp` | Temporary folders of `hb lane check`, of the merge of a single task and of acceptance; Claude Code session folders of this project; git temporary pack files older than an hour |
 | `gitLoose` | loose git objects, for context |
 | `releases` | releases that are neither active, previous nor used by a run in progress |
 | `runRecords` | the Archon run artifacts and logs, and the run journal |

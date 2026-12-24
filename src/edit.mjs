@@ -182,6 +182,8 @@ function addLocalRemote(dir) {
     const pushed = pushWorkflowRefs(dir, routeGit, ['-q', '-u'], [`${branch}:main`]);
     if (!pushed.ok) throw new Error(`git push -q -u origin ${branch}:main exited ${pushed.status}: ${pushed.err.slice(-800)}`);
     run('git', ['remote', 'set-head', 'origin', 'main'], { cwd: dir });
+  } else {
+    console.error(`nothing is published yet, because this project has no commit: make the first commit (git add -A, then git commit -m "first commit"), then publish it with git push -u origin ${branch === 'main' ? 'main' : `${branch}:main`}, which also sets the upstream branch`);
   }
   return bare;
 }

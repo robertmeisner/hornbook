@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { advance, fixtures, git, ledgerTip, makeReady, refine, setup, sharedSnapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, fixtures, git, ledgerTip, makeReady, refine, setup, sharedSnapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
@@ -562,5 +562,38 @@ describe('hb task refresh --drift', () => {
     assert.equal(originHead(p), head);
     assert.match(task(p.project, ['refresh', ID], { as: 'codex:w1' }), /--drift/);
     assert.equal(originHead(p), head);
+  });
+
+  test('a branch started on another task takes in nothing until that task has landed', () => {
+    const p = fixtures.claimed();
+    const { project } = p, second = 'DH-2', as = 'codex:w2';
+    writeRelease(project, 'rel-1');
+    commitAll(project, 'release rel-1');
+    git(project, 'push', '-q', 'origin', 'main', `main:refs/heads/${BRANCH}`);
+    advance(project, ID, 'VERIFY');
+    git(project, 'checkout', '-q', 'main');
+    task(project, ['new', 'Task 2'], { as: 'claude:coord' });
+    refine(project, second, 'claude:coord', { dependencies: `[${ID}]` });
+    makeReady(project, second);
+    task(project, ['claim', second, '--on', ID], { as });
+    const own = commitOnTaskBranch(project, second);
+    git(project, 'checkout', '-q', 'main');
+    writeRelease(project, 'rel-2');
+    commitAll(project, 'release rel-2');
+    git(project, 'push', '-q', 'origin', 'main');
+    setActive(project, 'rel-2');
+    const head = () => git(p.remote, 'rev-parse', `refs/heads/hb/task/${second}`);
+
+    const [refused] = task(project, ['refresh', second], { as, fail: true }).split('\n');
+    assert.match(refused, /DH-2 was started on DH-1, which is at VERIFY and has not landed; nothing was merged/);
+    assert.equal(head(), own);
+
+    advance(project, ID, 'ACCEPTANCE');
+    git(project, 'fetch', '-q', 'origin');
+    const out = task(project, ['refresh', second, '--json'], { as });
+    assert.equal(out.outcome, 'pushed');
+    assert.equal(git(project, 'merge-base', '--is-ancestor', 'origin/main', head()), '');
+    // The change of the second task now begins at the merge base again.
+    assert.equal(task(project, ['status', second, '--json']).startedOn.ownRange, false);
   });
 });

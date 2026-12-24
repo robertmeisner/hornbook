@@ -604,7 +604,11 @@ export default {
       const t = task(model, id);
       const size = sizeWord(model.hb, t.meta);
       const settings = fastLaneSettings(model.hb, size);
-      if (!settings.enabled && !opts.full) throw refuse(settings.reason);
+      if (!settings.enabled && !opts.full) {
+        // A lane that is only switched off keeps the limits its project chose.
+        const value = { ...(settings.reason === 'fast lane is disabled' && model.hb.fastLane), enabled: true };
+        throw refuse(`${settings.reason}; to turn it on: hb task set fastLane '${JSON.stringify(value)}' --as human:<name>, run by a person as themselves, the owner, or an agent to whom a person delegated a role for the whole ledger (an agent adds --channel "<why>")`);
+      }
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) throw refuse('only the coordinator or PO may select the fast lane');
       const status = model.derived(id);
       selectedStage = status.stage;

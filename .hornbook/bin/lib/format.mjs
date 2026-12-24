@@ -396,10 +396,12 @@ const runBlocks = (sections, meta = {}) => {
 
 // The message hb run hands a workflow for a backlog task: its normative content, the batch baseline and the review range
 // (origin/<integration>...HEAD, or the private workflow route's ref of the integration branch: the task's own change
-// since its merge base with the integration branch).
-export function runMessage({ id, version, title, sections, meta }, { batchBaseline, integration, notes, base = `origin/${integration}` } = {}) {
+// since its merge base with the integration branch). While the integration branch lacks the change of the task it was
+// started on (`startedOn`, hb task claim --on), the range begins at that start commit, and a line says so (DH-2850).
+export function runMessage({ id, version, title, sections, meta }, { batchBaseline, integration, notes, base = `origin/${integration}`, startedOn } = {}) {
+  const early = startedOn?.ownRange ? startedOn : null;
   return [`Backlog task ${id} (version ${version.slice(0, 12)}): ${title}`,
-    `Batch baseline: ${batchBaseline}\nReview range: ${base}...HEAD`,
+    `Batch baseline: ${batchBaseline}\nReview range: ${early?.commit ?? base}...HEAD${early ? `\nThis task was started on the reviewed branch of ${early.task}, which has not landed: the range above is this task's own change and replaces ${base}...HEAD in every step.` : ''}`,
     ...runBlocks(sections, meta).map((b) => b.text), notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
 }
 

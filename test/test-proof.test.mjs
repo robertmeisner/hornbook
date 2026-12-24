@@ -125,6 +125,45 @@ test('the command writes test-changes.json for the range since the integration b
   assert.equal(fs.existsSync(path.join(out, 'test-changes.json')), false);
 });
 
+test('a task started on the reviewed branch of another task lists only what it removed itself', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'test-proof-'));
+  const out = path.join(dir, 'artifacts');
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(out);
+  fs.mkdirSync(path.join(repo, 'test'), { recursive: true });
+  const git = (...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const body = (...names) => names.map((n) => `test('${n}', () => {\n  assert.equal('${n}', '${n}');\n});\n`).join('');
+  const commit = (message, files) => {
+    for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(repo, file), text);
+    git('add', '.');
+    git('commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  };
+  const listed = (start) => {
+    fs.writeFileSync(path.join(out, 'provenance.json'), JSON.stringify({ workflow: 'hornbook-task', claimBaseline: start }));
+    const r = spawnSync(process.execPath, [SCRIPT, out], { cwd: repo, encoding: 'utf8', env: { ...process.env, HB_INTEGRATION_BRANCH: 'main' }, windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    const { base, findings } = JSON.parse(fs.readFileSync(path.join(out, 'test-changes.json'), 'utf8'));
+    return [base, findings.filter((x) => x.kind === 'removed-test').map((x) => `${x.path} ${x.text}`)];
+  };
+  git('init', '-q', '-b', 'main');
+  const main = commit('base', { 'test/a.test.mjs': body('one', 'three'), 'test/f.test.mjs': body('stays', 'two'), 'test/m.test.mjs': body('kept', 'gone') });
+  git('update-ref', 'refs/remotes/origin/main', main);
+  git('checkout', '-q', '-b', 'second');
+  const start = commit('the first task removes a test', { 'test/f.test.mjs': body('stays') });
+  commit('the second task removes another', { 'test/a.test.mjs': body('one') });
+  assert.deepEqual(listed(start), [start, ["test/a.test.mjs test('three', () => {"]]);
+
+  // The first task lands squashed after a removal on the integration branch, which then comes into the second task.
+  git('checkout', '-q', 'main');
+  commit('main removes a test', { 'test/m.test.mjs': body('kept') });
+  const squashed = commit('the first task, squashed', { 'test/f.test.mjs': body('stays') });
+  git('update-ref', 'refs/remotes/origin/main', squashed);
+  git('checkout', '-q', 'second');
+  git('merge', '-q', '--no-edit', 'main');
+  assert.deepEqual(listed(start), [squashed, ["test/a.test.mjs test('three', () => {"]]);
+});
+
 test('gate.mjs test-changes passes when every entry is named in the review advice and refuses each one that is not', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'test-proof-gate-'));
   const gate = (out) => spawnSync(process.execPath, [path.join(ROOT, 'components/workflows/.shared/gate.mjs'), 'test-changes', out], { cwd: dir, encoding: 'utf8', windowsHide: true });

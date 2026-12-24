@@ -9,7 +9,7 @@ import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { bumpThenForce, forceTaken } from './doctor.mjs';
 import { planLines, projectPlan, releasePlan } from './diff.mjs';
 import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
-import { releaseOrder } from './changes.mjs';
+import { baseOf, releaseOrder } from './changes.mjs';
 import { localRemotePath } from './edit.mjs';
 import { readyIntegrations } from './integrate.mjs';
 import { ensureIntegrationAllow } from './manifest.mjs';
@@ -68,10 +68,11 @@ async function checkLedger(project, active, candidate) {
   const order = new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
   const expected = [...files.keys()].filter((p) => /^tasks\/[^/]+\.md$/.test(p));
   // The answers kept on disk, read only: a reader's own, or another version's (DH-2000, DH-2004), whose `o` and `v` answers
-  // (state.mjs, pointKey) are lent only by the same deciding code (DH-2333). Each reader keeps its own new answers.
+  // (state.mjs, pointKey) are lent only by the same deciding code (DH-2333), and its `d` answers by the same read mark
+  // (DH-2852). Each reader keeps its own new answers.
   const store = (dir) => {
     const own = new Map();
-    const kept = readAnswers(commonDir(project), hashOf(dir), route.key, markOf(answerMark, dir));
+    const kept = readAnswers(commonDir(project), hashOf(dir), route.key, markOf(answerMark, dir), markOf(readMark, dir));
     return { answer: (k) => (own.has(k) ? own.get(k) : kept.answer(k)), remember: (k, v) => own.set(k, v) };
   };
   const stages = (reader, kept = null, derive = true) => {
@@ -274,7 +275,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
             const ready = workTree(project) ? readiness(project, actor, { stage: stageSetup }) : null;
             return {
               release: active.release, lockDiff: diff, activated: true, previous: active.previous ?? null, written: result.written,
-              active: ui.active ?? active.release, pin: ui.pin, ui,
+              active: ui.active ?? active.release, pin: ui.pin, ui, base: baseOf(releasePath(project, active.release)),
               message: `${active.release} is active. Reconciled ownership for the moved project state folder.`,
               ...(ready && { setup: ready.setup, readiness: ready.lines }),
             };
@@ -283,7 +284,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
           if (activateNow) syncOriginPush(project);
           const ui = await observeUi(project, { health });
           return {
-            upToDate: true, active: ui.active ?? active.release, pin: ui.pin, ui,
+            upToDate: true, active: ui.active ?? active.release, pin: ui.pin, ui, base: baseOf(releasePath(project, active.release)),
             message: 'nothing newer: a release built now would match the active one',
             ...(activateNow && workTree(project) && { readiness: readiness(project, actor).lines }),
           };
@@ -301,7 +302,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       const ui = await observeUi(project, { health });
       // validationLines shows three failed checks. Relative, so a project folder with a space needs no quoting.
       const all = failed.length > 3 ? `\nTo list every failed check, run in the project folder: hb validate ${path.relative(project, built.dir).replaceAll('\\', '/')}` : '';
-      return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
+      return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui, base: baseOf(built.dir),
         message: `${replaced}${failure}; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built${all}` };
     };
     if (fetchTools) {
@@ -326,7 +327,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         const wrong = acceptReplay ? `the accepted fingerprint ${acceptReplay.fingerprint} is not the current one; ` : '';
         restore(new Error(`${built.id} replay differs: fingerprint ${report.fingerprint}`));
         const ui = await observeUi(project, { health });
-        return { release: built.id, lockDiff: diff, activated: false, replay: report, active: ui.active, pin: ui.pin, ui,
+        return { release: built.id, lockDiff: diff, activated: false, replay: report, active: ui.active, pin: ui.pin, ui, base: baseOf(built.dir),
           message: `${replaced}${wrong}${built.id} judges recent runs differently (replay fingerprint ${report.fingerprint}: ${report.changes.length} change(s) in ${runs} run(s)); nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built. If the difference is intended, run: hb upgrade --accept-replay ${report.fingerprint} --reason "<why>"` };
       }
     }
@@ -342,7 +343,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     const ui = await observeUi(project, { health });
     const out = {
       release: built.id, lockDiff: diff, activated: activateNow, previous: active.release ?? null, written: result.written ?? 0,
-      ...(releasePlanned && { plan: releasePlanned }),
+      ...(releasePlanned && { plan: releasePlanned }), base: baseOf(built.dir),
       active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
         ? `${replaced}${why ?? ''}${built.id} is active${accepted ? ` with the accepted replay difference ${accepted.fingerprint}, recorded in ${statePath(project, 'replay-accepted.jsonl')}` : ''}. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
@@ -397,6 +398,7 @@ export function formatUpgrade(result) {
   if (result.replay) lines.push(...replayText(result.replay).split('\n').map((line) => `  ${line}`));
   lines.push(...validationLines(result.failed));
   lines.push(...planLines(result.plan));
+  if (result.base) lines.push(result.base.line);
   lines.push(`active release: ${result.active ?? 'none'}`);
   lines.push(`pinned Archon CLI: ${result.pin ?? 'none'}`);
   if (result.planned) lines.push(`planned release: ${result.planned.release} with Archon ${result.planned.pin ?? 'none'} (installed, not active)`);

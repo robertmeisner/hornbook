@@ -741,10 +741,16 @@ export function ownerGone(run, { host = os.hostname(), isGone = gone } = {}) {
   const owner = run?.metadata?.execution_owner;
   return owner?.host === host && isGone(owner.pid);
 }
-// The one step that works for such a run (DH-1969): hb run --wait saves its commits and prints the release command.
+// What gives such a run up (DH-1969): hb run --wait saves its commits and prints the release command. Only a build can go
+// on instead (DH-2801), so every message about one names the resume first; for another workflow resumeFirst is empty.
 export const waitCommand = (runId, actor = '<you>') => `hb run --wait ${runId} --as ${actor}`;
-export const goneAnswer = (runId, workflow, actor = '<you>') =>
-  `run ${runId} (${workflow ?? 'unknown workflow'}) is shown as running but its process is gone; save its commits and get the release command with: ${waitCommand(runId, actor)}`;
+export const resumeFirst = (runId, workflow) => (currentWorkflow(workflow) === 'hornbook-task' ? `go on with it: hb run --resume ${runId} --as <claimant>; or ` : '');
+export const goneNext = (runId, workflow, actor) => {
+  const resume = resumeFirst(runId, workflow);
+  return `${resume}${resume && 'give the run up: '}${waitCommand(runId, actor)}`;
+};
+export const goneAnswer = (runId, workflow, actor = '<you>', task = null) =>
+  `run ${runId} (${workflow ?? 'unknown workflow'}${task ? `, ${task}` : ''}) is shown as running but its process is gone; ${resumeFirst(runId, workflow)}save its commits and get the release command with: ${waitCommand(runId, actor)}`;
 
 // The active release and its pinned Archon CLI, without throwing when there is no readable active release.
 // A console's observed version is compared with this pin, never with a candidate lock value.
@@ -3446,7 +3452,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     try { launchEnv(release, selection ? { ...plain, ...piChildVars(selection, plain) } : plain, unbound); } catch { launchReady = false; }
     if (staleBin && launchReady) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
       const { text } = abandonAdvice(staleBin, project, s.id, plain, queryTimeout);
-      console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: ${releaseCommand(staleBin, s.id, plain)}`, text));
+      console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; ${resumeFirst(s.id, s.workflow)}release it with: ${releaseCommand(staleBin, s.id, plain)}`, text));
     }
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
@@ -3864,6 +3870,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
 const RUN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const TERMINAL_RUN = ['completed', 'failed', 'cancelled'];
 const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
+// The end of every refusal of a resume of a run whose process is gone (DH-2801).
+export const giveUpInstead = (runId, actor) => `to save its work and give the run up instead: ${waitCommand(runId, actor)}`;
 
 // The environment a continued run's nodes get: the run's own release, its route's readonly value, the task's integration
 // branch and the release's pinned rtk and LFS setting. Recovery and the decision answer both continue a run this way, so
@@ -3891,7 +3899,17 @@ const poolArtifacts = (project, home) => {
 
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that
 // remains. The caller runs this again under the run lock, so a state that moved while it waited is refused there.
-export function prepareRecovery(project, { mode, runId, actor } = {}) {
+// A build Archon still shows as running although its process is gone is resumed as it is: Archon takes it over itself
+// (DH-2801). `before.goneOwner` holds that process, and every refusal of such a run also says how to give it up.
+export function prepareRecovery(project, options = {}) {
+  const cutOff = {};
+  try { return eligibleRecovery(project, options, cutOff); } catch (e) {
+    if (cutOff.owner) e.message = `${e.message}; run ${options.runId} is shown as running but its process is gone; ${giveUpInstead(options.runId, options.actor)}`;
+    throw e;
+  }
+}
+
+function eligibleRecovery(project, { mode, runId, actor }, cutOff) {
   try { readRunJournal(project); } catch (error) { throw recoveryRefused(error.message); }
   if (protectedLaunchOf(project, runId)) throw recoveryRefused('protected rechecks cannot be resumed or adopted; start a fresh recheck with --require-step-boundary');
   if (!RECOVERY_MODES.includes(mode)) throw new Error(`recovery mode must be resume or adopt, not ${mode}`);
@@ -3901,7 +3919,10 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   let detail;
   try { detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS, activeRelease(project)); }
   catch (e) { throw recoveryRefused(`run ${runId} cannot be read: ${e.message}; check the id with hb runs report or archon workflow runs`); }
-  if (detail.status === 'running' && ownerGone(detail)) throw recoveryRefused(goneAnswer(runId, detail.workflow_name, actor));
+  if (detail.status === 'running' && ownerGone(detail)) {
+    if (mode !== 'resume' || currentWorkflow(detail.workflow_name) !== 'hornbook-task') throw recoveryRefused(goneAnswer(runId, detail.workflow_name, actor));
+    cutOff.owner = detail.metadata.execution_owner.pid;
+  }
   if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') {
     throw recoveryRefused(`run ${runId} is ${detail.workflow_name ?? 'an unknown workflow'}, not hornbook-task; only a hornbook-task run can be continued`);
   }
@@ -3980,11 +4001,12 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   if (mode === 'resume') {
     // Archon resumes a run paused on a usage limit before its reset time too; while the limit holds, it pauses again.
-    if (detail.status !== 'failed' && !pausedOnQuota(detail)) {
-      const takes = '--resume continues only a failed run or one paused on a usage limit';
+    if (detail.status !== 'failed' && !pausedOnQuota(detail) && !cutOff.owner) {
+      const takes = '--resume continues only a failed run or one paused on a usage limit, and a running one whose process on this computer is gone';
+      const elsewhere = detail.status === 'running' && owner?.host && owner.host !== os.hostname() ? `, owned by process ${owner.pid} on ${owner.host}, which hb cannot check from here` : '';
       throw recoveryRefused(detail.status === 'paused'
         ? `run ${runId} is paused, not failed; ${decisionWaitOf(detail) ? `record each answer, then continue with hb run --answer ${runId} --as ${actor}` : `finish or abandon the pause, then check it with hb run --check ${runId} --as ${actor}, or start over`}; ${takes}`
-        : `run ${runId} is ${detail.status}; ${takes}; use --adopt for an ownerless terminal run, or start over`);
+        : `run ${runId} is ${detail.status}${elsewhere}; ${takes}; use --adopt for an ownerless terminal run, or start over`);
     }
     // The adopted run is the continuation of this source's work; resuming the source beside it would run two Archon runs
     // on one worktree, and its stale nodes would repeat work the adopted run already did.
@@ -4012,9 +4034,10 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   // The stop items this run left pending, read once for both routes.
   const items = readJson(path.join(artifacts, 'implement-stop.json'), null)?.coordinatorItems ?? readJson(path.join(artifacts, 'implement-diagnostic.json'), null)?.coordinatorItems;
   // A resume reruns only the failed gates, never the implement step, so a stop the PO answered with a criterion
-  // interpretation goes to a fresh run, which pins the answer for its implement step.
+  // interpretation goes to a fresh run, which pins the answer for its implement step. A run cut off after its answer has
+  // that answer pinned already, and the resume runs the step that was cut off again.
   if (mode === 'resume') {
-    const interpreted = Array.isArray(items) ? items.find((item) => (show.interpretations ?? []).some((d) => d.run === runId && d.taskVersion === show.version && d.question === item && Number.isInteger(d.criterion))) : undefined;
+    const interpreted = !cutOff.owner && Array.isArray(items) ? items.find((item) => (show.interpretations ?? []).some((d) => d.run === runId && d.taskVersion === show.version && d.question === item && Number.isInteger(d.criterion))) : undefined;
     if (interpreted) throw recoveryRefused(`run ${runId}'s coordinator item "${interpreted}" is answered by a criterion interpretation, which only the implement step applies, and --resume does not run it again; start a fresh run, which pins every recorded answer: hb run hornbook-task --task ${task} --as ${actor}`);
   } else {
     // An adoption repeats the implement step from the source's starting instructions, which pin no answer, so a stop
@@ -4100,7 +4123,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     envForRun: mode === 'adopt' ? withEffort(continued, runEffort(project, release, selected, detail.workflow_name, task, level)) : continued, gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
-      status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null, pauseId: detail.metadata?.wait?.pauseId ?? null,
+      status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null, pauseId: detail.metadata?.wait?.pauseId ?? null, goneOwner: cutOff.owner ?? null,
       nodes: (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(','),
     },
   };
@@ -4541,16 +4564,21 @@ export async function releaseStaleRun(project, runId, actor, { timeout = STATUS_
   }
 }
 
+// The numbers of the processes that have the run's folder as their working folder; null when hb cannot tell.
+export function leftoversIn(project, dir) {
+  if (typeof dir !== 'string' || !dir || process.platform !== 'linux' || path.resolve(dir) === path.resolve(project)) return null;
+  let root, names;
+  try { root = fs.realpathSync(dir); names = fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n) && Number(n) !== process.pid); } catch { return null; }
+  return names.filter((n) => { try { const c = fs.readlinkSync(`/proc/${n}/cwd`); return c === root || c.startsWith(root + path.sep); } catch { return false; } });
+}
+
 // hb's own read-only check, after a stop, for processes left in the run's working folder (Linux: /proc): the result a stop
 // prints instead of "process cleanup unconfirmed" when it can say. It ends nothing. A run that works in the project folder
 // itself is not checked, because every shell open there would count.
 export function cleanupResult(bin, project, id, env, timeout) {
   const dir = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.working_path;
-  const unconfirmed = unconfirmedCleanup(typeof dir === 'string' && dir ? dir : undefined);
-  if (typeof dir !== 'string' || !dir || process.platform !== 'linux' || path.resolve(dir) === path.resolve(project)) return unconfirmed;
-  let root, names;
-  try { root = fs.realpathSync(dir); names = fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n) && Number(n) !== process.pid); } catch { return unconfirmed; }
-  const left = names.filter((n) => { try { const c = fs.readlinkSync(`/proc/${n}/cwd`); return c === root || c.startsWith(root + path.sep); } catch { return false; } });
+  const left = leftoversIn(project, dir);
+  if (!left) return unconfirmedCleanup(typeof dir === 'string' && dir ? dir : undefined);
   return left.length ? `process cleanup incomplete: ${left.length} process(es) still have ${dir} as their working folder (pid ${left.join(', ')}); hb ended none of them`
     : `process cleanup confirmed: no process hb can read has ${dir} as its working folder`;
 }
@@ -5387,7 +5415,7 @@ export function staleReport(project, runId, detail, { bin, env, readMs = 30000 }
   }
   const owner = detail.metadata?.execution_owner;
   const { text } = abandonAdvice(bin, project, runId, env, readMs);
-  return appendAdvice(`run ${runId} (${detail.workflow_name}) is marked ${detail.status} but its owner, process ${owner.pid} on this machine, has gone; release it with: ${releaseCommand(bin, runId, env)}`, text);
+  return appendAdvice(`run ${runId} (${detail.workflow_name}) is marked ${detail.status} but its owner, process ${owner.pid} on this machine, has gone; ${resumeFirst(runId, detail.workflow_name)}release it with: ${releaseCommand(bin, runId, env)}`, text);
 }
 // The answer to a cancel no supervisor confirmed, for a run Archon reports paused (DH-2185): the reason, then the ways out
 // for the home that holds it (found by runHomeFor, else the selected route). It only reads and tells; nothing is abandoned.

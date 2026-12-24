@@ -65,6 +65,11 @@ test('a young launch or an incomplete list closes nothing', async () => {
     assert.equal(early.status, 1, said(early));
     assert.ok(early.stderr.includes(free), `${args[0]} names ${free}: ${said(early)}`);
     assert.match(early.stderr, /may still start/);
+    // Waiting is the whole next step of a delivery: a recovery now is refused for the same reason (DH-2852).
+    if (args[0] === 'deliver') {
+      assert.ok(JSON.parse(early.stdout).nextAction.includes(`after ${free}, run hb deliver DH-1`), said(early));
+      assert.doesNotMatch(said(early), /--recover-launch|fix what it reports/);
+    }
     kept(young);
   }
   assert.equal(originMain(p), main);
@@ -83,6 +88,9 @@ test('a young launch or an incomplete list closes nothing', async () => {
     assert.throws(() => recover(listing), { code: 'ambiguous-launch' }, JSON.stringify(listing));
     kept(old);
   }
+  const stopped = await deliver(p.project, 'DH-1', COORD, { admission: ADMISSION, recover: (project, launch, actor) => recoverLaunch(project, launch, actor, () => ({ runs: [], total: 0, scopeFallback: true })) });
+  assert.ok(stopped.reason.includes(`hb run --recover-launch ${old.launch} --as ${COORD}`), JSON.stringify(stopped));
+  kept(old);
   // Archon lists the newest runs first and only as many as asked for, so a match past the first page is still found.
   const rows = [...Array.from({ length: 1000 }, (_, i) => run(`new-${i}`, 'another task')), run('run-1')];
   const bound = recoverLaunch(p.project, old.launch, COORD, (limit) => ({ runs: rows.slice(0, limit), total: rows.length }));

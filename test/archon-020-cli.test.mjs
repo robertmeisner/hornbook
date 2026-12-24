@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
@@ -11,7 +12,7 @@ import { uncollected } from './uncollected.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
-import { writeFile, writeJson } from '../src/util.mjs';
+import { writeFile, writeJson, writeJsonAtomic } from '../src/util.mjs';
 import { archonEnv, archonProjects, cancelRun, gone } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
@@ -49,6 +50,8 @@ writeJson(path.join(project, '.harness/releases/demo/release.json'), { id: 'demo
   version: engine, bin: { [platform]: exe }, assets: { [platform]: { name: 'unused', sha256: 'x' } },
 } } });
 Object.assign(process.env, { HB_HOME: TEST_TMP, ARCHON_HOME: path.join(TEST_TMP, 'home'),
+  // An empty stand-in for /proc, so a kernel with session groups adds no call to the ones these cases compare.
+  HB_TEST_PROC_ROOT: path.join(TEST_TMP, 'proc'),
   NODE_OPTIONS: ((process.env.NODE_OPTIONS ?? '') + ' --require=' + JSON.stringify(shim)).trim() });
 
 async function launch(...args) {
@@ -127,6 +130,27 @@ test('an accepted start held past five minutes remains supervised until completi
   assert.deepEqual(commands().slice(1), [inspect, inspect, ['workflow', 'wait', id, '--timeout', '3600', '--json']]);
 });
 
+// DH-2852: the engine runs the workflow in a session of its own, not in the follower's; the run names that process once
+// it is no longer pending.
+test('the session of the process that executes the run gets the lowered niceness', { skip: process.platform === 'win32' && 'Windows has no session groups' }, async t => {
+  const proc = process.env.HB_TEST_PROC_ROOT;
+  const state = path.join(TEST_TMP, 'state.json');
+  const session = path.join(proc, '4242', 'autogroup');
+  t.after(() => { for (const file of [proc, state]) fs.rmSync(file, { recursive: true, force: true }); });
+  writeFile(path.join(proc, 'self', 'autogroup'), '');
+  for (const [host, want] of [[os.hostname(), String(Math.min(os.getPriority() + 10, 19))], ['another-host', '']]) {
+    writeFile(session, '');
+    writeFile(log, '');
+    writeJsonAtomic(state, { runs: [{ id, status: 'pending', metadata: {} }] });
+    let ended = false;
+    const run = launch('run', 'demo', 'hello world').finally(() => { ended = true; });
+    while (!ended && !fs.readFileSync(log, 'utf8').includes('"get"')) await delay(20);
+    writeJsonAtomic(state, { runs: [{ id, status: 'running', metadata: { execution_owner: { host, pid: 4242 } } }] });
+    const { code, output } = await run;
+    assert.equal(code, 0, output);
+    assert.equal(fs.readFileSync(session, 'utf8'), want, host);
+  }
+});
 test('stop cancels then abandons a still active run', () => {
   writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running' }] });
   writeFile(log, '');

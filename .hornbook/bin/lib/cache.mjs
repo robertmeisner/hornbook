@@ -297,11 +297,11 @@ const paced = (every, fn) => {
 
 // The answers openCache stores, for a read-only load: read from disk on first use, new ones kept in memory only. It
 // creates, touches and writes no file (DH-1340). `long` is openCache's.
-export function readAnswers(common, scriptHash, route, mark, long) {
+export function readAnswers(common, scriptHash, route, mark, readMark, long) {
   const root = cacheRoot(common, route);
   let answers = null;
   const pace = paced(SAVE_EVERY_MS, () => long?.(false));
-  const load = () => (answers ??= storedAnswers(common, root && path.join(root, scriptHash), mark));
+  const load = () => (answers ??= storedAnswers(common, root && path.join(root, scriptHash), mark, readMark));
   return {
     answer(key) { const v = load().get(key); return v !== undefined && validAnswer(key, v) ? v : undefined; },
     remember(key, value) { load().set(key, value); pace(); },

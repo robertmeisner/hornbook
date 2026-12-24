@@ -369,7 +369,10 @@ export function recoverLaunch(project, launchId, actor, listRuns) {
     const pending = `${matches.length} runs match launch ${launchId}; its journal remains pending`;
     const free = Date.parse(j.at) + NEVER_STARTED_MS;
     if (matches.length || Number.isNaN(free)) throw new Refusal('ambiguous-launch', pending);
-    if (Date.now() <= free) throw new Refusal('ambiguous-launch', `${pending}: its run may still start. After ${new Date(free).toISOString()} hb deliver ${j.task} --as ${j.actor} closes the launch and lands the task`);
+    if (Date.now() <= free) {
+      const retryAt = new Date(free).toISOString();
+      throw Object.assign(new Refusal('ambiguous-launch', `${pending}: its run may still start. After ${retryAt} hb deliver ${j.task} --as ${j.actor} closes the launch and lands the task`), { retryAt });
+    }
     if (listing.scopeFallback || listing.total !== listing.runs.length) throw new Refusal('ambiguous-launch', `${pending}: Archon's run list is not complete${why}`);
     git(project, 'branch', '-D', j.base);
     fs.rmSync(file, { force: true });

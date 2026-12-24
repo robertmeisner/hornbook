@@ -162,6 +162,10 @@ function sourceRun({ status = 'failed', proofOver = {}, omitProof = [], provenan
 const QUOTA_WAIT = { kind: 'quota', pauseId: 'pause-1', nodeId: 'implement', waitingSince: '2026-11-10T01:00:00Z', resumeAt: '2099-01-01T00:00:00Z' };
 const DECISION_WAIT = { kind: 'attention', pauseId: 'pause-1', nodeId: 'implement-decision-wait', form: 'message' };
 const pausedSource = (wait) => ({ status: 'paused', detailOver: { metadata: { wait } } });
+// A build cut off by a restart: Archon still shows it running, a step was going, and its owner process is gone.
+const cutOff = () => ({ status: 'running', detailOver: { metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } },
+  nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'implement', state: 'running' }] } });
+const giveUp = (run) => new RegExp(`hb run --wait ${run} --as codex:w1`);
 const recover = (mode, run, { actor = 'codex:w1', timing = FAST } = {}) => recoverRun(p, { mode, runId: run, actor, timing });
 const within = async (check, what, ms = 60000) => {
   const end = Date.now() + ms;
@@ -317,6 +321,123 @@ describe('continuing a stopped task run', () => {
   });
 });
 
+// The active release while `fn` runs: its record with `over` changed, under another id when `over` names one.
+async function withRelease(over, fn) {
+  const activeFile = path.join(p, '.harness/active.json');
+  const dir = path.join(p, '.harness/releases', over.id ?? 'test');
+  const file = path.join(dir, 'release.json');
+  const release = JSON.parse(fs.readFileSync(path.join(relDir, 'release.json'), 'utf8'));
+  const saved = [activeFile, path.join(relDir, 'release.json')].map((name) => [name, fs.readFileSync(name, 'utf8')]);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ...release, ...over }));
+  if (over.id) fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(saved[0][1]), release: over.id }));
+  try { return await fn(); } finally { for (const [name, text] of saved) fs.writeFileSync(name, text); }
+}
+// The same release on Archon 0.20, whose command line hb calls through its follower and which refuses with exit code 2.
+const onArchon020 = (fn) => {
+  const bin020 = path.join(home, '.dev-harness/tools/archon/0.20.2', path.basename(process.execPath));
+  if (!fs.existsSync(bin020)) { fs.mkdirSync(path.dirname(bin020), { recursive: true }); placeStandIn(bin020); }
+  return withRelease({ tools: { archon: { ...tools.archon, version: '0.20.2' } } }, fn);
+};
+
+// DH-2801: after a restart Archon still shows a build as running, and one command goes on with it.
+describe('continuing a build whose process is gone', () => {
+  test('--resume goes on with a run that is still marked running after its process is gone', async () => {
+    await fresh();
+    flag('resume.owner');
+    const r = sourceRun(cutOff());
+    const before = { ...uncommitted(r.wt), branch: git(r.wt, 'branch', '--show-current') };
+    const source = state().runs[0];
+    await onArchon020(async () => {
+      const result = await recover('resume', r.run);
+      assert.deepEqual([result.started?.run, result.started?.mode, result.started?.status], [r.run, 'resume', 'running'], result.error);
+      assert.deepEqual(calls('resume'), [['resume', '--run', r.run, '--json']]);
+      assert.deepEqual(calls('abandon'), []);
+      assert.deepEqual({ ...state().runs[0], metadata: null }, { ...source, metadata: null }, 'only the owner is new');
+    });
+    assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
+    assert.deepEqual({ ...uncommitted(r.wt), branch: git(r.wt, 'branch', '--show-current') }, before);
+  });
+
+  test('of two resumes of a cut-off run started together one starts and the other is refused', async () => {
+    await fresh();
+    flag('resume.owner');
+    const r = sourceRun(cutOff());
+    const settled = await Promise.allSettled([recover('resume', r.run), recover('resume', r.run)]);
+    const started = settled.filter((s) => s.value?.started);
+    const refused = settled.filter((s) => s.status === 'rejected').map((s) => s.reason.message);
+    assert.deepEqual([started.length, refused.length], [1, 1], JSON.stringify(settled.map((s) => s.value ?? String(s.reason))));
+    assert.match(refused[0], /still has a live owner process \(pid \d+\)/);
+    assert.equal(calls('resume').length, 1);
+    assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
+  });
+
+  test('a cut-off run is not resumed while a process still works in its folder', { skip: process.platform !== 'linux' && 'hb sees working folders on Linux only' }, async () => {
+    await fresh();
+    flag('resume.owner');
+    const r = sourceRun(cutOff());
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { cwd: r.wt, stdio: 'ignore', windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
+    try {
+      await once(child, 'spawn');
+      await assert.rejects(recover('resume', r.run), (e) => {
+        assert.match(e.message, new RegExp(`working folder \\(pid ${child.pid}\\)`));
+        assert.match(e.message, giveUp(r.run));
+        return true;
+      });
+    } finally { const ended = once(child, 'exit'); child.kill('SIGKILL'); await ended; }
+    assert.deepEqual([calls('resume').length, attempts(r.run).length], [0, 0]);
+  });
+
+  test('a cut-off run of another release is refused with both releases and the way to give it up', async () => {
+    await fresh();
+    const r = sourceRun(cutOff());
+    await withRelease({ id: 'other' }, () => assert.rejects(recover('resume', r.run), (e) => {
+      assert.match(e.message, /the active release is other, but run \S+ started on test/);
+      assert.match(e.message, /its process is gone/);
+      assert.match(e.message, giveUp(r.run));
+      return true;
+    }));
+    assert.equal(calls('resume').length, 0);
+  });
+
+  for (const [name, taker] of [['Archon refuses', ''], ['another process took first', String(process.pid)]]) {
+    test(`a cut-off run whose resume ${name} is reported as not accepted`, async () => {
+      await fresh();
+      fs.writeFileSync(path.join(STATE, 'resume.live-owner'), taker);
+      const r = sourceRun(cutOff());
+      const result = await onArchon020(() => recover('resume', r.run));
+      assert.equal(result.started, undefined);
+      assert.match(result.error, /live_owner/);
+      assert.match(result.error, /Archon did not accept the resume/);
+      assert.match(result.error, giveUp(r.run));
+      assert.deepEqual(attempts(r.run).map((x) => x.state), ['starting', 'failed']);
+    });
+  }
+
+  // The step that applies the answer was itself cut off, so the resume runs it again.
+  test('a cut-off run goes on although its question was answered by a criterion interpretation', async () => {
+    await fresh();
+    flag('resume.owner');
+    const r = sourceRun(cutOff());
+    answer(r, 'coordinator: which shape?', 'criterion');
+    const result = await recover('resume', r.run);
+    assert.equal(result.started?.run, r.run, result.error);
+  });
+});
+
+// DH-1122: a resume reruns the gates only, so a criterion interpretation of the pending item sends the stop to a fresh run.
+const stopItem = (r, item) => {
+  // The stop evidence hb task interpret reads: the recorded run, its pinned task version and its exact item.
+  fs.appendFileSync(journalFile, JSON.stringify({ run: r.run, workflow: 'hornbook-task', artifacts: r.art }) + '\n');
+  fs.writeFileSync(path.join(r.art, 'run-record.json'), JSON.stringify({ run: r.run, status: 'failed', verdict: 'blocked', completedAt: '2026-11-10T01:00:00.000Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } } }));
+  fs.writeFileSync(path.join(r.art, 'task-context.json'), JSON.stringify({ id: 'DH-1', version: show.version }));
+  fs.writeFileSync(path.join(r.art, 'implement-diagnostic.json'), JSON.stringify({ blocked: true, message: `coordinator-owned work stops retries; ${item}`, coordinatorItems: [item] }));
+};
+const answer = (r, item, kind, run = r.run) => {
+  stopItem(r, item);
+  task(p, ['interpret', 'DH-1', '--run', run, '--question', item, ...(kind === 'done' ? ['--done', 'Done in the named checkout.'] : ['--criterion', '1', '--answer', 'Keep the approved behaviour.', '--widen-scope', 'no'])], { as: 'human:robert' });
+};
+
 describe('refusals land before anything is written or started', () => {
   const refusal = (name, opts, expect) => test(`${name}`, async () => {
     await fresh();
@@ -363,18 +484,6 @@ describe('refusals land before anything is written or started', () => {
   refusal('a deleted worktree', { prepare: (r) => fs.rmSync(r.wt, { recursive: true, force: true }) }, /has no worktree at .*a deleted one is not recoverable/);
   refusal('a worktree on another branch', { prepare: (r) => git(r.wt, 'checkout', '-q', '--detach') }, /is on a detached HEAD, not its recorded branch/);
 
-  // DH-1122: a resume reruns the gates only, so a criterion interpretation of the pending item sends the stop to a fresh run.
-  const stopItem = (r, item) => {
-    // The stop evidence hb task interpret reads: the recorded run, its pinned task version and its exact item.
-    fs.appendFileSync(journalFile, JSON.stringify({ run: r.run, workflow: 'hornbook-task', artifacts: r.art }) + '\n');
-    fs.writeFileSync(path.join(r.art, 'run-record.json'), JSON.stringify({ run: r.run, status: 'failed', verdict: 'blocked', completedAt: '2026-11-10T01:00:00.000Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } } }));
-    fs.writeFileSync(path.join(r.art, 'task-context.json'), JSON.stringify({ id: 'DH-1', version: show.version }));
-    fs.writeFileSync(path.join(r.art, 'implement-diagnostic.json'), JSON.stringify({ blocked: true, message: `coordinator-owned work stops retries; ${item}`, coordinatorItems: [item] }));
-  };
-  const answer = (r, item, kind, run = r.run) => {
-    stopItem(r, item);
-    task(p, ['interpret', 'DH-1', '--run', run, '--question', item, ...(kind === 'done' ? ['--done', 'Done in the named checkout.'] : ['--criterion', '1', '--answer', 'Keep the approved behaviour.', '--widen-scope', 'no'])], { as: 'human:robert' });
-  };
   refusal('a pending item answered by a criterion interpretation', { prepare: (r) => answer(r, 'coordinator: which shape?', 'criterion') },
     /answered by a criterion interpretation.*--resume does not run it again.*hb run hornbook-task --task DH-1 --as codex:w1/);
   test('a pending item answered only by --done resumes as before', async () => {
@@ -411,20 +520,12 @@ describe('refusals land before anything is written or started', () => {
   test('a changed active release is refused rather than migrated', async () => {
     await fresh();
     const r = sourceRun();
-    const activeFile = path.join(p, '.harness/active.json');
-    const saved = fs.readFileSync(activeFile, 'utf8');
     // The other release is installed, so the run can be read through it; only its identity differs from the launch's.
-    const other = path.join(p, '.harness/releases/other');
-    fs.mkdirSync(other, { recursive: true });
-    fs.writeFileSync(path.join(other, 'release.json'), JSON.stringify({ id: 'other', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
-    fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(saved), release: 'other' }));
-    try {
+    await withRelease({ id: 'other' }, async () => {
       await assert.rejects(recover('resume', r.run), /the active release is other, but run .* started on test; activate that release .* recovery never migrates a run across releases/);
       // DH-2312: the refusal names the start-over command for both routes.
       for (const mode of ['resume', 'adopt']) await assert.rejects(recover(mode, r.run), /start over with hb run hornbook-task --task DH-1 --as /);
-    } finally {
-      fs.writeFileSync(activeFile, saved);
-    }
+    });
     assert.equal(attempts(r.run).length, 0);
     assert.equal(calls('resume').length, 0);
     assert.equal(fs.existsSync(path.join(r.wt, 'uncommitted.txt')), true);

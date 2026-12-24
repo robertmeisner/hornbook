@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ABANDON_EFFECT, ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonBin, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ABANDON_EFFECT, ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonBin, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, giveUpInstead, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, leftoversIn, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { retireRun } from './clean.mjs';
 import { INTEGRATE, bindLaunch, settleLaunch } from './integrate.mjs';
@@ -43,8 +43,8 @@ const proof = (token, challenge, status) => createHmac('sha256', token).update(`
 // an older caller checks it (DH-2165).
 const cancelProof = (token, challenge, status) => createHmac('sha256', token).update(`${challenge}:${status}:stopped-by-cancel`).digest('hex');
 
-// When no supervisor answers, a run Archon shows as running whose process is gone gets the one step that works
-// (DH-1969); a paused run keeps the reason and gains its ways out (DH-2185); any other run, or one that cannot be read,
+// When no supervisor answers, a run Archon shows as running whose process is gone gets the way on
+// (DH-1969, DH-2801); a paused run keeps the reason and gains its ways out (DH-2185); any other run, or one that cannot be read,
 // keeps the reason. A paused hornbook-task run of an older task version is cleared instead when nothing in it can be lost
 // (DH-2315): the answer is then the cancel outcome, not an Error; when hb does not clear it, the reason says why.
 function noSupervisor(project, run, actor, reason) {
@@ -515,11 +515,16 @@ async function recordLastTry(project, runId, actor) {
 // continued, and two recoveries of one run cannot both start. The worktree, its uncommitted files and the original
 // release, claim and provenance stay exactly as the launch recorded them.
 export async function recoverRun(project, { mode, runId, actor, timing: overrides = {} } = {}) {
-  prepareRecovery(project, { mode, runId, actor });
+  const first = prepareRecovery(project, { mode, runId, actor });
   const timing = { ...TIMING, ...overrides };
+  let locked = false;
   return withRecordLock(project, runId, async () => {
+    locked = true;
     await recordLastTry(project, runId, actor);
     const prep = prepareRecovery(project, { mode, runId, actor });
+    // What a restart or a kill left of a cut-off run may still write in its worktree (DH-2801).
+    const left = prep.before.goneOwner ? leftoversIn(project, prep.workingPath) : null;
+    if (left?.length) throw new Error(`run ${runId} is not resumed: its process is gone, but ${left.length} process(es) still have ${prep.workingPath} as their working folder (pid ${left.join(', ')}); hb ended none of them; end them and resume again, or ${giveUpInstead(runId, actor)}; nothing launched`);
     // DH-1524: the resumed run's home may keep its marks, so its saved listing must not answer for it later.
     if (mode === 'resume') forgetSavedListing(project);
     const workflow = prep.detail.workflow_name;
@@ -540,6 +545,9 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
       appendRunsLine(project, { ...row, state: 'failed', error: String(error?.message ?? error), at: new Date().toISOString() });
       throw error;
     }
+  }).catch((error) => {
+    if (!locked && first.before.goneOwner) error.message += `; run ${runId} is not resumed: its process is gone; resume it again when that recording has ended, or ${giveUpInstead(runId, actor)}`;
+    throw error;
   });
 }
 
@@ -625,7 +633,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   const fail = (reason, id = adopt ? launchLine(project, (r) => r.launch === launch)?.run ?? null : prep.runId) => {
     removeUnowned();
     return {
-      error: `${reason}; the worktree and its uncommitted files are kept; read the run again with: hb run --check ${id ?? prep.runId} --as ${prep.actor}`,
+      error: `${reason}; the worktree and its uncommitted files are kept; read the run again with: hb run --check ${id ?? prep.runId} --as ${prep.actor}${prep.before.goneOwner ? `; ${giveUpInstead(prep.runId, prep.actor)}` : ''}`,
       run: id, mode: prep.mode, attempt, log, supervisorPid: supervisorPidIn(log),
     };
   };
@@ -670,14 +678,24 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   const resumed = (detail) => !!detail && (detail.status !== prep.before.status || (detail.completed_at ?? null) !== prep.before.completedAt
     || (detail.started_at ?? null) !== prep.before.startedAt || (detail.metadata?.wait?.pauseId ?? null) !== prep.before.pauseId
     || (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(',') !== prep.before.nodes);
+  // A cut-off run goes from running to running, so its new live owner is the sign (DH-2801). Another process may have taken
+  // it a moment earlier, so nothing counts before Archon took this resume: from 0.20 on its follower then names the run,
+  // and an older Archon works in the resuming process itself.
+  const takenOver = (detail, state) => {
+    if (!prep.before.goneOwner) return resumed(detail);
+    const follows = operatorCli(prep.engine);
+    if (follows ? idInLog(log) !== prep.runId : state === 'starting') return false;
+    const owner = detail?.metadata?.execution_owner;
+    return resumed(detail) || ((follows || state === 'live') && owner?.host === os.hostname() && owner.pid !== prep.before.goneOwner && !gone(owner.pid));
+  };
   for (;;) {
     const readStatus = () => archonTry(prep.bin, project, ['workflow', 'get', prep.runId, '--verbose', '--json'], remaining(timing.readMs), prep.plain);
     let detail = readStatus();
     const state = supervisorState();
     // A status read taken before Archon writes the resumed state returns the old snapshot while the exit is already
     // observed; read the run's status once more before reporting the start as refused.
-    if (!resumed(detail) && state === 'exited') detail = readStatus();
-    if (resumed(detail)) {
+    if (!takenOver(detail, state) && state === 'exited') detail = readStatus();
+    if (takenOver(detail, state)) {
       // The recovered supervisor replaces the original one as the run's watcher; its line is what --cancel connects to.
       appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, billing: prep.billing, ...(prep.deepseek && { deepseek: true }), ...(prep.profile && { profile: prep.profile }), actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
@@ -685,7 +703,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     }
     if (state === 'exited') {
       const { refused, reason } = launchAnswer(prep.engine, log);
-      return fail(refused ?? `the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})${reason}`);
+      return fail(refused ? `${refused}${prep.before.goneOwner ? `; Archon did not accept the resume of run ${prep.runId}, so nothing was started` : ''}` : `the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})${reason}`);
     }
     if (state === 'failed') return fail('the supervisor did not start');
     if (performance.now() >= deadline) return fail(`run ${prep.runId} did not report a resumed state within 5 minutes; it may still be starting`);

@@ -197,7 +197,7 @@ function wrap(model, commit, opts, { memo = new Map(), refs: listed = refs(call.
   model.root = fs.realpathSync(call.project);
   model.refs = listed;
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
-  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark(), longRead) : cache());
+  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark(), ownReadMark(), longRead) : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
   // The memo derived() writes to, which the view of finished tasks (lib/brief-ended.mjs) layers its stored entries over (DH-2294).
   model.memo = memo;

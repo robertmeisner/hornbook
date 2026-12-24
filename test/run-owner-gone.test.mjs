@@ -1,6 +1,7 @@
 // DH-1969: a run Archon still shows as running whose owner process on this machine is gone (after a restart or a kill)
 // reads as stopped in hb brief, hb watch --all and hb report, and hb run --check, --cancel and --resume each answer with
-// the one command that works, hb run --wait. A live owner, or an owner on another machine, still reads as running.
+// the way on: for a build first hb run --resume, which goes on with it (DH-2801), and then hb run --wait, which saves its
+// work so that it can be given up. Any other workflow gets hb run --wait alone. A live owner, or an owner on another machine, still reads as running.
 // The display cases feed fixture Archon rows to the readers in-process; the command cases run bin/hb.mjs against the
 // stand-in Archon. The dead owner is DEAD_PID, which installDeadPid() (and the OS) answer as gone.
 import { after, test } from 'node:test';
@@ -33,6 +34,9 @@ const REMOTE = { host: `not-${os.hostname()}`, pid: DEAD_PID };
 const GONE = /its process is gone/;
 const waitFor = (id) => new RegExp(`hb run --wait ${id} --as `);
 
+// Both commands, the one that goes on with the build first.
+const waysOn = (id) => new RegExp(`hb run --resume ${id} --as .*hb run --wait ${id} --as `);
+
 const row = (id, owner, origin) => ({
   id, workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-7 (version 1): x', current_step_name: 'review-r1',
   started_at: STARTED, metadata: { execution_owner: owner, ...(origin && { workflow_source: { origin } }) },
@@ -58,12 +62,12 @@ function reportProject() {
 }
 const panel = (project, rows) => report(project, { now: NOW, runs: async () => ({ runs: rows }), env: { ...process.env, DEEPSEEK_API_KEY: '' }, ui: async () => null });
 
-test('the brief and the watch show a run whose process is gone as stopped, with the hb run --wait command', async () => {
+test('the brief and the watch show a build whose process is gone as stopped, with the command that goes on with it first', async () => {
   const dead = row(UUID, DEAD);
   const text = briefText(brief(briefProject(), { fetch: false, now: NOW, archon: client([dead]) }), NOW);
   const line = text.split('\n').find((l) => l.startsWith('  abcdef01 '));
   assert.match(line, GONE);
-  assert.match(line, waitFor(UUID));
+  assert.match(line, waysOn(UUID));
   assert.doesNotMatch(line, /elapsed/);
 
   const lines = await watched([dead]);
@@ -71,6 +75,7 @@ test('the brief and the watch show a run whose process is gone as stopped, with 
   assert.equal(pending.length, 1, lines.join('\n'));
   assert.match(pending[0], new RegExp(`^PENDING: run ${UUID} `));
   assert.match(pending[0], GONE);
+  assert.match(pending[0], waysOn(UUID));
   assert.match(pending[0], /hb run --wait abcdef01-2345-4789-abcd-ef0123456789 --as claude:coord/);
   assert.equal(lines.at(-1), `RESULT: needs-coordinator ${UUID}`);
 });
@@ -82,9 +87,23 @@ test('the report lists a run whose process is gone under Needs you and counts it
   const item = data.needsYou.find((i) => i.id === 'abcdef01');
   assert.ok(item, JSON.stringify(data.needsYou));
   assert.match(item.result, GONE);
-  assert.match(item.result, waitFor(UUID));
+  assert.match(item.result, waysOn(UUID));
   assert.ok(!data.running.some((i) => i.id === 'abcdef01'), JSON.stringify(data.running));
   assert.match(render(data).split('### Done')[0], /### Needs you\n(?:- .*\n)*- abcdef01 — Run stopped: .*hb run --wait abcdef01-/);
+});
+
+// Only a build can be resumed: a refinement run keeps the text it had.
+test('a refinement run whose process is gone is never offered a resume', async () => {
+  const project = reportProject();
+  const groom = { ...row(UUID, DEAD, checkoutOf(project)), workflow_name: 'hornbook-groom' };
+  const text = briefText(brief(briefProject(), { fetch: false, now: NOW, archon: client([groom]) }), NOW);
+  const said = [text.split('\n').find((l) => l.startsWith('  abcdef01 ')), (await watched([groom])).find((l) => l.startsWith('PENDING: ')),
+    (await panel(project, [groom])).needsYou.find((i) => i.id === 'abcdef01').result];
+  for (const line of said) {
+    assert.match(line, GONE);
+    assert.match(line, waitFor(UUID));
+    assert.doesNotMatch(line, /--resume/);
+  }
 });
 
 for (const [name, owner] of [['a live owner on this machine', LIVE], ['an owner on another machine', REMOTE]]) {
@@ -141,20 +160,21 @@ publishStandInState(fs, STATE, { runs: [{ ...row(UUID, DEAD, p), transcript_path
 const env = { ...process.env, HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
 const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
 
-for (const [name, args] of [['--check', ['--check', UUID, '--as', 'claude:coord']], ['--cancel', ['--cancel', UUID]], ['--resume', ['--resume', UUID, '--as', 'claude:coord']]]) {
+for (const [name, args] of [['--check', ['--check', UUID, '--as', 'claude:coord']], ['--cancel', ['--cancel', UUID]], ['--adopt', ['--adopt', UUID, '--as', 'claude:coord']], ['--resume', ['--resume', UUID, '--as', 'claude:coord']]]) {
   test(`hb run ${name} on a run whose process is gone names hb run --wait and exits 1`, () => {
     const cli = hb(...args);
     assert.equal(cli.status, 1, `${cli.stdout}\n${cli.stderr}`);
     assert.match(cli.stderr, GONE);
-    assert.match(cli.stderr, waitFor(UUID));
+    // The refused resume itself names only what is left.
+    assert.match(cli.stderr, name === '--resume' ? waitFor(UUID) : waysOn(UUID));
   });
 }
 
-test('hb run --check --json on such a run keeps one JSON result whose next action is the --wait command', () => {
+test('hb run --check --json on such a run keeps one JSON result whose next action names both commands', () => {
   const cli = hb('--check', UUID, '--as', 'claude:coord', '--json');
   assert.equal(cli.status, 1, cli.stderr);
   const result = JSON.parse(cli.stdout);
   assert.equal(result.verdict, 'running');
-  assert.equal(result.actionable.next_action, `hb run --wait ${UUID} --as claude:coord`);
+  assert.equal(result.actionable.next_action, `go on with it: hb run --resume ${UUID} --as <claimant>; or give the run up: hb run --wait ${UUID} --as claude:coord`);
   assert.match(cli.stderr, GONE);
 });

@@ -176,6 +176,8 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 }
 ```
 
+**Update hb before you move the base.** The base brings the policy, skills, workflows and task script of its Hornbook version, and the hb on your computer builds and runs them. Update hb first, then raise the version in `extends` or take a newer tag with `hb update`. An hb older than its base may not know a setting or a step the base uses. When the two versions differ, `hb upgrade` and `hb doctor` [say so in one line](updating.md#keeping-the-harness-up-to-date) and name the step that helps.
+
 **Steps.** Each step below was run in the checked example.
 
 1. **Lay out the repository.** Create the folder, run `git init`, and write `hornbook.json` by hand as above, with `name`, `version` and `extends` set to the builder reference.
@@ -254,6 +256,8 @@ Its `hornbook.json` extends the builder by a git reference, which [Making it you
 
    It runs the tracked `*.test.mjs` files of the folder and of the local components its `hornbook.json` ships, builds a release in a scratch project that extends the folder, and checks that release, as [Checking a domain harness before tagging](#checking-a-domain-harness-before-tagging) describes. Go on to step 5 only when it exits 0 and prints `"ok": true`.
 
+   The check needs Archon on this computer. When it says that Archon is not installed, run `hb tools --validation-only` in a clone of Hornbook, not in this folder, which has no active release to read the tools from. Or run `hb apply` in any project on this computer. Then run the check again. The [prerequisite](#checking-a-domain-harness-before-tagging) below says more.
+
 5. **Commit, tag and push.** Create an empty repository on your git host, such as `owner/2d-game`, and add it as `origin`; the example used a local bare repository (`git init --bare`) for the same steps. The tag is `v` plus the `version` in `hornbook.json`, and it names the commit that consumers pin:
 
    ```bash
@@ -304,7 +308,7 @@ It prints one JSON object, `{ "domain", "release", "bases", "builder", "ok", "re
 
 <a id="room-for-a-projects-rules"></a>**Room for a project's rules.** The rules a Claude session gets at its start share 8,500 bytes, and those of the harness come first, so a harness that nearly fills them pushes the rules of a project out. `startup rules` says how much the harness uses and how much is left, for example `8,047 of 8,500 bytes used; 453 left for the rules of a project that uses this harness`, or that none is left. Each `policy.append` rule of a project takes its own bytes plus two, and a line hb adds for a setting of the project, such as `designReferences`, counts too. The result only informs: it never fails the check, and it shows no text of a rule. A harness for Codex alone has no such start text and gets no such result.
 
-**Prerequisite.** The release check needs the base's pinned Archon binary in hb's store. It installs nothing. If the binary is missing, the check reports `Archon is not installed; run hb tools`. For an isolated check, start in a disposable clone with an active release that enables Archon and pins the same version as the domain base. Use a clean user environment without account credentials or sessions. In this Bash example, set `domain` to the absolute path of the domain checkout and use the same temporary store for both commands.
+**Prerequisite.** The release check needs the base's pinned Archon binary in hb's store. It installs nothing. If the binary is missing, the check says so with the Archon version it needs and names the two ways to install it: `hb tools --validation-only` in a clone of Hornbook, or `hb apply` in any project on this computer, each on that same Archon version. Then run the same check again. An agent session may run `hb tools --validation-only` before `hb start`, because it installs only into hb's own store; plain `hb tools` stays refused until then. For an isolated check, start in a disposable clone with an active release that enables Archon and pins the same version as the domain base. Use a clean user environment without account credentials or sessions. In this Bash example, set `domain` to the absolute path of the domain checkout and use the same temporary store for both commands.
 
 ```bash
 (
@@ -353,11 +357,11 @@ A `hornbook.json` that extends another file is a layer over it: a project over a
 
 | Key | How a layer's value combines with the one below | Read from | `hb diff` shows it as |
 | --- | --- | --- | --- |
-| `components` | Merged by id, one level deep: a field the layer sets replaces that field, so a `source` replaces the whole source; `null` removes the component | merged layers | `Components:` lines; security line `component: <id>` for a component added, removed, moved to another pin, or enabled or disabled |
+| `components` | Merged by id, one level deep: a field the layer sets replaces that field, so a `source` replaces the whole source; `null` removes the component | merged layers | `Components:` lines, `<id>: switched on` or `switched off` included; security line `component: <id>` for a component added, removed, moved to another pin, or enabled or disabled |
 | `checks` | Merged key by key; `"none"` replaces an inherited map, and a map, an empty one included, replaces an inherited `"none"` | merged layers | `Checks:` lines (of `checkTiers.full` instead when that is set); security lines `check: <name>` for a check removed or emptied, and `check: checks: none` |
 | `checkSetup` | Replaced whole | merged layers | not shown |
 | `checkTiers` | Replaced whole; with a merged `checks: "none"` it is refused | merged layers | `Checks:` lines, which compare its `full` tier |
-| `limits` | Merged key by key | merged layers | security line `limit: <name>` when `runUsd`, `runTokens`, `stepUsd`, `dayUsd` or `dayTokens` is raised or removed |
+| `limits` | Merged key by key | merged layers | `Limits:` lines with the old and new value; security line `limit: <name>` when `runUsd`, `runTokens`, `stepUsd`, `dayUsd` or `dayTokens` is raised or removed |
 | `testBudget` | Merged key by key | merged layers | not shown |
 | `archon` (with `workflowPlugins`) | Merged key by key, so a nested value such as `workflowPlugins` is replaced whole; an inherited `workflowPlugins`, when the layer sets none, drops the ids the layer removes with `null` | merged layers | `Archon:` lines for `provider`, `model` and `effort`; security line `provider: <id>` for a provider added (`workflowPlugins` not shown) |
 | `providers` | Merged by provider, then key by key under its `keys` | merged layers | not shown |

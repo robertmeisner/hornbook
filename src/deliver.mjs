@@ -993,6 +993,8 @@ export async function deliver(project, id, actor, {
       try {
         recovered = recover(project, j.launch, actor, (limit) => runs(project, ['workflow', 'runs', '--limit', String(limit)]));
       } catch (e) {
+        // Too young to be judged: a recovery now is refused for the same reason, so waiting is the one next step (DH-2852).
+        if (e.retryAt) return stop(`cannot bind the launch of ${id}: ${e.message}`, state, { source, nextAction: `after ${e.retryAt}, run hb deliver ${id} --as ${actor} again` });
         return stop(`cannot bind the launch of ${id}: ${e.message}; inspect ${stateRel(project, `integration/${j.launch}.json`)}, then run ${recoverCommand(j)}`, state, { source });
       }
       // A launch closed as never started leaves nothing to resume: the task lands as any new landing does.

@@ -106,10 +106,11 @@ export function nodeCore(policy, append = []) {
   return `${rules.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n${appended}\n${NODE_CLOSING}\n`;
 }
 
-// A policy with the heading stops the build over its size only when policy.overflow is stop (DH-2911): the plan beside the core drops whole appended lines that do not fit and
-// names the file that holds them, so a session always receives the head and the closing line whole (DH-1011). The build warns with the
-// count and never prints a rule's text (DH-2581). One without the heading, such as a base pinned before the heading existed, builds as before
-// with a warning, because its owner can only move the pin. A recovery rebuild never calls this. `stoppedBy` names the layer that set stop.
+// A policy with the heading stops the build over its size only when policy.overflow is stop (DH-2911): the plan beside the core drops
+// whole appended lines that do not fit and names the file that holds them, so a session always receives the head and the closing line whole
+// (DH-1011). The build warns with the count and never prints a rule's text (DH-2581). One without the heading, such as a base pinned before
+// the heading existed, warns too, and its owner can only move the pin. `stoppedBy` names the layer that set stop. A recovery rebuild never
+// calls this.
 function checkPolicyCore(core, { room, over, summary, leftOut }, added, stoppedBy) {
   if (!over) return;
   const n = (x) => x.toLocaleString('en-US');
@@ -940,7 +941,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   const { manifest, lock, diff } = resolved
     ? await lockManifest(dir, resolved, { write: !recovery && !dryRun })
     : await lockProject(dir, { write: !recovery && !dryRun });
-  // A trial's scratch rebuild hands in the layers of the original project (null: none) and the sources of its policy lines; its own copy holds every layer in a folder.
+  // A trial's scratch rebuild hands in the layers of the original project (null: none) and the sources of its policy lines;
+  // its own copy holds every layer in a folder.
   if (layers !== undefined) manifest.layers = layers;
   if (policySources) manifest.policySources = policySources;
   const limits = resolveLimits(manifest.limits, manifestName(dir));

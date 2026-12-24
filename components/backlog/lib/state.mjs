@@ -180,17 +180,22 @@ class Receipts extends Map {
     if (!list) super.set(task, (list = []));
     return list;
   }
-  defer(task, make) {
+  // `receipt` holds the file, order and hash of the entry its make() parses.
+  defer(task, receipt) {
     this.own(task);
     const later = this.#later.get(task);
-    if (later) later.push(make); else this.#later.set(task, [make]);
+    if (later) later.push(receipt); else this.#later.set(task, [receipt]);
+  }
+  // The file, hash and order of each receipt of `task`, in the order of its list, without parsing a deferred one (DH-2843).
+  marks(task) {
+    return [...(super.get(task) ?? []), ...(this.#later.get(task) ?? [])].sort(byOrder).map((r) => [r.file, r.hash, r.order]);
   }
   #fill(task) {
     const later = this.#later.get(task);
     if (!later) return;
     this.#later.delete(task);
     const list = super.get(task);
-    for (const make of later) list.push(make());
+    for (const receipt of later) list.push(receipt.make());
     list.sort(byOrder);
   }
   #fillAll() { for (const task of [...this.#later.keys()]) this.#fill(task); }
@@ -256,7 +261,7 @@ export function buildModel(files, order, store = null, blobs = null) {
         if (hit && TYPES.has(hit.y)) {
           if (hit.p.length) errors.push(`${name}: ${hit.p.join(', ')}`);
           const pos = order.get(name) ?? { index: seq++, commit: null };
-          receipts.defer(hit.t, () => receiptEntry(JSON.parse(text), name, pos, hit.h));
+          receipts.defer(hit.t, { file: name, order: pos.index, hash: hit.h, make: () => receiptEntry(JSON.parse(text), name, pos, hit.h) });
           continue;
         }
         const data = JSON.parse(text);
@@ -1355,6 +1360,10 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
   return { reasons, open, samePatch: same };
 }
 
+// Whether the task has a counted goal-fit record of its own, for hb task list, which reads it from the derived state
+// (DH-2843); not enumerable, so status output stays as it was.
+const noteGoalFit = (result, valid) => Object.defineProperty(result, 'ownGoalFit', { value: valid.some((r) => r.type === 'goal-fit') });
+
 // Returns { stage, condition, gates, claim, released, inputs } for one task.
 // `ledgerOnly` derives from receipts alone (release classification): dependencies are not checked, the task head is the
 // last run's head (or the last reviewed head without runs), and VERIFY does not compare that head with the reviewed one.
@@ -1372,11 +1381,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A parent's stage is its earliest child's; its own dependencies and receipts do not move it.
   if (kids) {
     const children = kids.map((c) => ({ id: c, stage: deriveTask(model, c, { repo, memo, stack, ledgerOnly, historical }).stage }));
-    const { ignored, paused, rejection } = countedReceipts(model, id);
+    const { valid, ignored, paused, rejection } = countedReceipts(model, id);
     // A closed child does not hold its parent back; a parent whose children are all closed is closed.
     const stage = children.every((c) => c.stage === CLOSED) ? CLOSED : children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
     const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: task.version, gates: [], claim: null, released: null, superseded: [], ignored,
       batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [], owed: [] }, parent, children, ...(rejection && { rejection }) };
+    noteGoalFit(result, valid);
     stack.delete(id);
     memo.set(id, result);
     return result;
@@ -1913,6 +1923,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   Object.defineProperty(result, 'settled', { value: settled });
   // The approval reads this for its note; not enumerable for the same reason.
   Object.defineProperty(result, 'unread', { value: unread });
+  noteGoalFit(result, valid);
   stack.delete(id);
   memo.set(id, result);
   return result;

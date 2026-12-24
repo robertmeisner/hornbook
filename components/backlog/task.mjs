@@ -190,7 +190,7 @@ function wrap(model, commit, opts, { memo = new Map(), refs: listed = refs(call.
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark()) : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
-  // The memo derived() writes to, which hb brief's view of finished tasks layers its stored entries over (DH-2294).
+  // The memo derived() writes to, which the view of finished tasks (lib/brief-ended.mjs) layers its stored entries over (DH-2294).
   model.memo = memo;
   // A task's file and config.yml at a ledger commit, read from that commit alone: no snapshot of it is built (DH-811).
   model.point = pointReader(call.project);
@@ -630,11 +630,11 @@ export const lessonPlan = (t, date, text) => ({ message: `Lesson for ${t.id}`, r
 // A child with no record of its own counts its parent's while both name the same coordinator, so a split needs no new
 // record per child; a link to a task that does not exist counts as no record.
 const ownGoalFit = (model, id) => countedReceipts(model, id).valid.some((r) => r.type === 'goal-fit');
-export const hasGoalFit = (model, id) => {
-  if (ownGoalFit(model, id)) return true;
+export const hasGoalFit = (model, id, own = ownGoalFit) => {
+  if (own(model, id)) return true;
   const meta = model.tasks.get(id)?.meta ?? {};
   const parent = model.tasks.get(String(meta.parent_task_id ?? '').trim());
-  return Boolean(parent) && (parent.meta.coordinator ?? '') === (meta.coordinator ?? '') && ownGoalFit(model, parent.meta.id);
+  return Boolean(parent) && (parent.meta.coordinator ?? '') === (meta.coordinator ?? '') && own(model, parent.meta.id);
 };
 export const goalFitHow = (id) => `hb task goal-fit ${id} yes|partly|no "<reason>" --as <coordinator>`;
 

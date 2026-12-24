@@ -601,11 +601,15 @@ export default {
   },
 
   list(opts) {
-    const model = load(opts);
+    const store = endedStore(cache(), { readOnly: !!opts.readOnly });
+    const model = store.view(load(opts));
+    const ownGoalFit = (m, id) => m.derived(id).ownGoalFit;
     const row = (t, depth) => {
       const d = model.derived(t.id);
+      // Read from the model: a stored task holds neither its parent nor its children.
+      const children = (model.children.get(t.id) ?? []).map((id) => ({ id, stage: model.derived(id).stage }));
       return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, priority: priorityOf(t), regrill: d.regrill ?? null, declined: d.declined ?? null, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null, coordinator: d.roles?.coordinator?.holder || null,
-        labels: [].concat(t.meta.labels ?? []), parent: d.parent, parent_task_id: String(t.meta.parent_task_id ?? '').trim() || null, dependencies: [].concat(t.meta.dependencies ?? []), references: [].concat(t.meta.references ?? []), children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), ...(d.historyFetch && { historyFetch: d.historyFetch }), groomHold: d.groomHold ?? null, startHold: d.startHold ?? null, depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
+        labels: [].concat(t.meta.labels ?? []), parent: model.parents.get(t.id) ?? null, parent_task_id: String(t.meta.parent_task_id ?? '').trim() || null, dependencies: [].concat(t.meta.dependencies ?? []), references: [].concat(t.meta.references ?? []), children: children.map((c) => c.id), goalFit: hasGoalFit(model, t.id, ownGoalFit), ...(d.historyFetch && { historyFetch: d.historyFetch }), groomHold: d.groomHold ?? null, startHold: d.startHold ?? null, depth, done: children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
@@ -618,7 +622,10 @@ export default {
     const rows = (stages ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && stages.has(r.stage))
       : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0))).filter(shown);
     const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}${r.route === 'direct' ? ' (direct)' : ''}`;
-    print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null, legacyRetiredHead: model.hb.legacyRetiredHead ?? null }, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
+    const mismatches = byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t));
+    // Every task was read by now: a save after only some would drop the others.
+    store.save();
+    print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null, legacyRetiredHead: model.hb.legacyRetiredHead ?? null }, mismatches, tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
   // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds. With

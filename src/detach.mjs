@@ -13,8 +13,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ABANDON_EFFECT, ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonBin, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, giveUpInstead, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, leftoversIn, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ABANDON_EFFECT, ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonBin, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, giveUpInstead, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, leftoversIn, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, recordedHere, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
+import { cleanFinished } from './clean-finished.mjs';
 import { retireRun } from './clean.mjs';
 import { INTEGRATE, bindLaunch, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
@@ -1077,7 +1078,10 @@ export async function supervise() {
     if (!boundary && runId && actor && currentWorkflow(detail?.workflow_name) !== INTEGRATE &&
         ['completed', 'failed', 'cancelled'].includes(detail?.status)) {
       if (recordedVerdict()) out(`hb: run ${runId} retirement skipped: verdict already recorded\n`);
-      else await recordDetached(project, runId, actor, currentAttempt, detail, out);
+      else {
+        await recordDetached(project, runId, actor, currentAttempt, detail, out);
+        if (recordedHere.has(runId)) cleanFinished(project, runId, { print: (line) => out(`hb: ${line}\n`) });
+      }
     }
     process.exit(code ?? 1);
   };

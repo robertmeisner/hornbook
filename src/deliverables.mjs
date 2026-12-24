@@ -258,3 +258,6 @@ export function listDeliverables(project, { task } = {}) {
   }
   return out;
 }
+
+// Where the copies hb keeps of deliverables and references lie (DH-2910). A committed one has no copy of its own.
+export const keptFiles = (project) => listDeliverables(project).filter((i) => i.path && (i.kind === 'reference' || i.status === 'preserved')).map((i) => path.join(mainCheckout(project), i.path));

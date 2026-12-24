@@ -63,7 +63,8 @@ function wait(s) {
   const res = spawnSync(process.execPath, [HB, 'run', '--wait', RUN, '--as', actor, '--project', s.p], {
     cwd: s.p, encoding: 'utf8', windowsHide: true,
     env: { ...process.env, ...env, NODE_OPTIONS: `--require="${counter.replaceAll('\\', '/')}" ${env.NODE_OPTIONS}`,
-      ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail, HB_TEST_ASKED: asked, HB_ACTOR: '' },
+      ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail, HB_TEST_ASKED: asked, HB_ACTOR: '',
+      HB_READONLY: undefined }, // set in a workflow step, where this test's own project is still cleaned up
   });
   assert.equal(res.status, 0, res.stderr);
   return { summary: JSON.parse(res.stdout.slice(0, res.stdout.lastIndexOf('}') + 1)), stderr: res.stderr, asked: read(asked).trim().split('\n') };

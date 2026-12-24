@@ -143,6 +143,19 @@ function citations(project, wanted) {
   return cited;
 }
 
+// The bytes of every object in the store, by its hex hash.
+export const objectSizes = (project) => {
+  const root = storeRoot(project);
+  return new Map(allObjects(root).map((hex) => [hex, fs.statSync(objectPath(root, hex)).size]));
+};
+
+// The hashes among hexes whose object is whole and named by a tracked file or a task, so that no prune removes it (DH-2910).
+export function citedObjects(project, hexes) {
+  const root = storeRoot(project);
+  const whole = new Set([...new Set(hexes)].filter((hex) => hashFile(objectPath(root, hex)) === hex));
+  return new Set(whole.size ? citations(project, whole).keys() : []);
+}
+
 // Lists every object as { hash, bytes, cited: '<ref>:<path>' | null, recent, removed } and prints one line per object:
 // `remove <hash> <bytes>`, `keep <hash> cited by <ref>:<path>` or `keep <hash> recent` (uncited, modified within 7 days).
 // Age only ever keeps. With yes it removes the `remove` objects, checking each one's age again first, printing `removed <hash>`.

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { clone, git, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { PRIVATE, privateRoute } from './private-route-fixture.mjs';
+import { cleanFinished } from '../src/clean-finished.mjs';
 import { cleanRemove, retireRun, worktreeRemoveCommand } from '../src/clean.mjs';
 import { fetchBranch } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
@@ -227,6 +228,16 @@ const CAUSES = {
     },
     says: () => 'it holds a Git repository of its own in "inner"',
   },
+  'an ignored render that nothing else holds, and no receipt': {
+    receipt: null,
+    change(s, l) {
+      fs.appendFileSync(path.join(s.project, '.git/info/exclude'), 'renders/\n');
+      fs.writeFileSync(path.join(s.project, '.git/info/attributes'), '*.mp4 filter=lfs\n');
+      fs.mkdirSync(path.join(l.wt, 'renders'));
+      fs.writeFileSync(path.join(l.wt, 'renders/film.mp4'), 'film');
+    },
+    says: () => '"renders/film.mp4"',
+  },
   'a locked folder': { change: (s, l) => git(s.project, 'worktree', 'lock', '--reason', 'kept by a person', l.wt), says: () => 'fatal: cannot remove a locked working tree, lock reason: kept by a person', failed: true },
   'a cancelled run': { change: (s, l) => { s.runs.find((r) => r.id === l.run).status = 'cancelled'; write(s); }, says: (l) => `the landing of run ${l.run} was cancelled` },
   'no landing record, with the commit on origin': {
@@ -343,4 +354,26 @@ test('a landing refused for good gives back its folder by both ways, without the
     way(s, l);
     onlyFolderRemoved(s, l, before);
   }
+});
+
+test('DH-2910: after another check a proven landing goes by itself; the folder of an ordinary finished run stays without a word', () => {
+  const s = setup();
+  const l = landing(s, { receipt: {} });
+  const run = id(++count);
+  git(s.project, 'worktree', 'add', '-q', '-b', `hb/hornbook-task-${count}`, path.join(TEST_TMP, `ordinary-${count}`), 'main');
+  const wt = registeredPaths(s.project).at(-1);
+  const artifacts = path.join(TEST_TMP, `ordinary-${count}-artifacts`);
+  fs.mkdirSync(artifacts);
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run, verdict: 'passed' }));
+  s.runs.push({ id: run, workflow_name: 'hornbook-task', status: 'completed', working_path: wt, user_message: 'Backlog task DH-2 v' });
+  s.lines.push({ run, verdict: 'passed', at: '2026-12-01T10:00:00Z', artifacts });
+  write(s);
+  const before = remoteRefs(s);
+  const printed = [];
+  let handed = 0;
+  cleanFinished(s.project, id(99), { print: (line) => printed.push(line), remove: (...args) => { handed++; return cleanRemove(...args); } });
+  assert.equal(handed, 1, 'only the landing is handed to the plan');
+  onlyFolderRemoved(s, l, before);
+  assert.ok(fs.existsSync(wt), 'the ordinary folder stays');
+  assert.deepEqual(printed, [`removed the folder of a finished run: ${l.wt}`]);
 });

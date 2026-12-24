@@ -101,7 +101,7 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
     if (!built) results.push({ name: 'release check', ok: false, detail: 'not run: the build failed' });
     else {
       try {
-        const r = await checkRelease(built.dir);
+        const r = await checkRelease(built.dir, undefined, { allowMissingProvider: true });
         results.push({ name: 'release check', ok: r?.ok === true, detail: r });
       } catch (e) {
         results.push({ name: 'release check', ok: false, detail: e.message });

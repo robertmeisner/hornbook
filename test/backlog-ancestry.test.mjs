@@ -74,7 +74,8 @@ describe('questions of a fresh copy (DH-2780)', () => {
     assert.ok(patches <= 16, `${patches} git patch-id processes`);
     forget();
     const one = gitCalls(() => printed(project, ['status', 'DH-1'])).calls;
-    assert.equal(one.length, 18, one.map((c) => c.args.join(' ')).join('\n'));
+    // A limit: hb reads the credential helpers from git config only on WSL.
+    assert.ok(one.length <= 18, `${one.length} git processes:\n${one.map((c) => c.args.join(' ')).join('\n')}`);
   });
 
   test('one list of all commits answers as git does', () => {

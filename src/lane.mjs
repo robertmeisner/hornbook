@@ -571,10 +571,10 @@ function ownTestFiles(project, steps, wt) {
 }
 
 // A lane check's line. It shows the suite's exit, so a check a rerun alone recovered still reads as failed, and a failed
-// one ends with the one-minute load it ran under (DH-1452).
+// one ends with the one-minute load it ran under (DH-1452). One ended at the check limit names that instead (DH-2693).
 export const checkLine = (name, r, tier) => {
   const exit = r.suiteExitCode ?? r.exitCode, load = exit !== 0 && atLoad(r.loadAverage);
-  return `${{ afterFix: 'changed tier ', quick: 'quick tier ' }[tier] ?? ''}${name}: exit ${exit} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${load ? `;${load}` : ''}`;
+  return `${{ afterFix: 'changed tier ', quick: 'quick tier ' }[tier] ?? ''}${name}: ${r.timedOut ? `timed out after ${r.execution.limitSeconds} s` : `exit ${exit} in ${Math.round(r.durationMs / 1000)} s`}; output ${r.output}${load ? `;${load}` : ''}`;
 };
 
 const reportLine = ({ lane, commit, release }, records) =>

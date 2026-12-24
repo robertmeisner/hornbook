@@ -2,15 +2,16 @@
 // so it leads the check's process group and the check and its descendants stay in that group; the supervisor identity
 // the slot records therefore also names the whole tree. If registration fails, a version-2 check runs unmarked without
 // the slot; a version-1 check is refused if its slot cannot be removed. The host reads
-// the load sample and any note from the handoff file.
-import { psGroupMembers } from './process-tree.mjs';
+// the load sample and any note from the handoff file. With a limit in seconds as its last argument it ends a check that
+// runs longer, with everything the check started, and marks the handoff timedOut (DH-2693).
+import { endTree, psGroupMembers, whenReady } from './process-tree.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, loadAverage, processIdentity, retryRefused, withSlotGuard, WORKERS_ENV, writeAtomic } from './heavy-checks.mjs';
 import { landingWorkers } from './landing-workers.mjs';
 
-const [lockFile, heldJson, handoff, command, watchJson] = process.argv.slice(2);
+const [lockFile, heldJson, handoff, command, watchJson, limitSeconds] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
 
 const held = (() => {
@@ -101,6 +102,23 @@ if (watchJson && !note && process.platform === 'linux') {
 const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true, env });
 let finishing = false;
 
+// The limit counts from the check's start, so a wait for the slot is not in it. The line names the setting and no file: a
+// lane names its suspects by the paths in a failing check's log.
+const limit = Number(limitSeconds);
+let limitTimer, clearReady = () => {};
+if (limit > 0) clearReady = whenReady(process.env.HB_TEST_READY_FILE, () => {
+  limitTimer = setTimeout(async () => {
+    if (finishing) return;
+    process.stderr.write(`heavy checks: the check timed out after ${limit} s, its limit (checkLimitSeconds), and was stopped\n`);
+    // Without this mark the exit code below still fails the check and keeps a rerun alone from recovering it.
+    try { fs.writeFileSync(handoff, JSON.stringify({ ...JSON.parse(fs.readFileSync(handoff, 'utf8')), timedOut: true })); } catch {}
+    // finish() ends a process group, which Windows does not have.
+    if (process.platform === 'win32') await endTree(child);
+    finish(143);
+  }, Math.max(1, Math.min(0x7fffffff, Math.ceil(limit * 1000))));
+});
+const clearLimit = () => { clearReady(); clearTimeout(limitTimer); };
+
 // The pids still in this process's group, other than this process; null when the platform cannot list them.
 function groupMembers() {
   if (process.platform === 'win32') return null;
@@ -174,8 +192,9 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
   if (!finishing) process.stderr.write(`heavy checks: received ${signal}; stopping the check: ${command}\n`);
   finish(128 + (os.constants.signals[signal] ?? 0));
 });
-child.on('error', () => finish(1));
+child.on('error', () => { clearLimit(); finish(1); });
 child.on('exit', async (code, signal) => {
+  clearLimit();
   if (!finishing && watch) {
     if (signal || code >= 128) watch.state.interrupted = true;
     else await watch.close();

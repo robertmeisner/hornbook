@@ -18,7 +18,7 @@ import { pumpLockAddress } from './local-socket.mjs';
 import path from 'node:path';
 import { BRANCH } from '../components/backlog/lib/ledger.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
-import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
+import { quotaWays, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { commonDir, isId } from '../components/backlog/lib/cache.mjs';
 import { openQuestions } from '../components/backlog/lib/format.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
@@ -26,7 +26,7 @@ import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
 import { runsElsewhere } from './run-elsewhere.mjs';
-import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, quotaCustodyRefusal, recordLockHolder, releaseStaleRun, resolveTaskLaunch, resumeFirst, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
+import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, pausedOnQuota, quotaCustodyRefusal, recordLockHolder, releaseStaleRun, resolveTaskLaunch, resumeFirst, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
@@ -482,7 +482,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         }
         continue;
       }
-      need(`paused:${r.id}`, `run ${r.id}${of(r)} is paused; open it in hb ui, then run hb run --check ${r.id} --as ${actor}`);
+      if (decision?.quotaPaused) need(`quota:${r.id}`, `run ${r.id}${of(r)} is paused on a provider usage limit; ${quotaWays(r.id, r.workflow)}`);
+      else need(`paused:${r.id}`, `run ${r.id}${of(r)} is paused; open it in hb ui, then run hb run --check ${r.id} --as ${actor}`);
       continue;
     }
     if (!['completed', 'failed'].includes(r.status) || recorded.has(r.id) || now - r.ended > RECENT_MS) continue;
@@ -2114,10 +2115,10 @@ export function projectIo(project, actor, economy) {
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // A paused hornbook-task run at the decision wait: its items from the artifacts, and which of them already have the
-    // PO's recorded answer for this run. Read only; the answer itself is hb run --answer.
+    // PO's recorded answer for this run. For any other pause it says whether a usage limit is the cause. Read only; the answer itself is hb run --answer.
     decision(id) {
       const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], 60000);
-      if (!decisionWaitOf(detail)) return { decision: false };
+      if (!decisionWaitOf(detail)) return { decision: false, ...(pausedOnQuota(detail) && { quotaPaused: true }) };
       const task = taskIdInRun(detail.user_message);
       let interpretations = [];
       if (task) { try { interpretations = taskScript(project, ['show', task, '--no-fetch', '--json']).interpretations ?? []; } catch { /* no answer is known */ } }

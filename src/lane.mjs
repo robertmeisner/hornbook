@@ -73,11 +73,13 @@ const suffixLine = (m) => `merge subject suffix: ${!m ? 'not saved (a lane from 
 // One lane command at a time in a project.
 const locked = (project, fn) => withLock(path.join(lockDir(project), 'lane.lock'), fn);
 
+// How a git call that printed nothing ended.
+const exitOf = (r) => (r.signal ? `ended by ${r.signal}` : `exit ${r.status}`);
 const out = (cwd, ...args) => outIn({}, cwd, ...args);
 // `extra` is added to the environment of this git call (DH-1137: GIT_LFS_SKIP_SMUDGE for a worktree add).
 const outIn = (extra, cwd, ...args) => {
   const r = run('git', args, { cwd, allowFail: true, env: { ...process.env, ...extra } });
-  if (!r.ok) throw new Error(`git ${args.slice(0, 2).join(' ')} failed: ${r.stderr.trim() || `exit ${r.status}`}`);
+  if (!r.ok) throw new Error(`git ${args.slice(0, 2).join(' ')} failed: ${r.stderr.trim() || exitOf(r)}`);
   return r.stdout.trim();
 };
 // A backlog read that is never answered from an earlier fetch.
@@ -381,7 +383,7 @@ function addTask(project, lane, task, lines, earlier = []) {
     if (!files.length) {
       gitLfs('merge', '--abort');
       // A fast-forward that stopped on a file leaves others behind, so the merge after it names only those (DH-2682).
-      const why = [forwarded, merged].map((r) => r && gitSaid(r)).filter(Boolean).join('; ') || `exit ${merged.status}`;
+      const why = [forwarded, merged].map((r) => r && gitSaid(r)).filter(Boolean).join('; ') || exitOf(merged);
       throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}: ${why}`);
     }
     const left = [];

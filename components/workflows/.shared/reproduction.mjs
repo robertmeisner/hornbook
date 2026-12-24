@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isTestPath, ownBase } from './test-changes.mjs';
 
-// `isTestPath` goes by folder or name, so it also matches texts and data such as specs/plan.md; these alone need no record.
-const TEXT = /\.(md|mdx|markdown|txt|rst|adoc|csv|tsv|json|jsonl|ya?ml|toml|xml)$/i;
+// `isTestPath` goes by folder or name, so it also matches texts, pictures and data such as specs/plan.md; these alone need no record.
+const TEXT = /\.(md|mdx|markdown|txt|rst|adoc|csv|tsv|json|jsonl|ya?ml|toml|xml|docx|tex|pdf|svg|png|jpe?g|gif|webp|bmp|tiff?)$/i;
 const NONE = /^(not a defect|no test can reach it):\s*\S/i;
 const WAY_OUT = 'Commit the test alone in a scratch worktree at the claim baseline, run it there and name that commit in the record, or write one field alone: {"none": "not a defect: <reason>"} or {"none": "no test can reach it: <reason>"}';
 

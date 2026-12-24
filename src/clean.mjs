@@ -19,6 +19,8 @@ import { startEnv } from './identity.mjs';
 import { withLongPaths } from './git-longpaths.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 import { REFUSALS } from './integrate.mjs';
+import { routeIntegration } from './app-worktrees.mjs';
+import { integrationBranch } from './session.mjs';
 import { repositoryOf, taskIdInRun } from './task-launch.mjs';
 import { RELEASE_KINDS, releaseChanged, releasePlan, releaseRemove, runNeeds } from './clean-releases.mjs';
 import { COPY_KIND, copyChanged, copyPlan, copyRemove } from './clean-workflow-copies.mjs';
@@ -417,6 +419,18 @@ function privateTarget(project, route, branch) {
   try { got = fetchBranch(project, branch, route); } catch (e) { return { problem: e.message.split('\n')[0] }; }
   if (got.ref) return got;
   return { problem: got.missing ? `integration target ${branch} is not on ${route.alias}` : got.error ? `cannot read ${branch} on ${route.alias}: ${route.detail(got.error)}` : `integration target ${branch} is not a branch name` };
+}
+
+// What a person runs to see whether the private integration branch holds every commit of a landing's folder; '' when the
+// route or that branch cannot be read. It fetches first: hb keeps a ref of its own, so the ordinary <remote>/<branch> is
+// often old (DH-2860).
+function landedCheck(project, dir) {
+  let route;
+  try { route = runRoute(project); } catch { return ''; }
+  const branch = routeIntegration(project, route) ?? integrationBranch(project);
+  if (!branch) return '';
+  const at = `git -C ${/\s/.test(dir) ? `"${dir}"` : dir}`;
+  return `; to check it yourself, run \`${at} fetch ${route.alias} ${branch}\`, then \`${at} log --oneline FETCH_HEAD..HEAD\`: no output of the second means that ${branch} on ${route.alias} holds every commit of this folder`;
 }
 
 const notOnPrivate = (project, route, branch, candidate, ref) => (git(project, 'merge-base', '--is-ancestor', candidate, ref).ok ? null
@@ -852,6 +866,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     if (landings && ['complete', 'abandon'].includes(mode)) {
       const r = used.find((u) => !journal(project, u.id) && currentWorkflow(u.workflow_name) === 'hornbook-integrate');
       reason = r ? `integration run ${r.id} has no landing record` : `the landing of run ${ids(used)} was cancelled, so nothing proves it`;
+      reason += landedCheck(project, wt.path);
     }
     const landed = used.length === 1 && evidence.get(used[0].id);
     if (landed?.landed && (!reason || reason === landed.problem)) reason = landedFolder(wt, landed);

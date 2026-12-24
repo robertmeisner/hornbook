@@ -959,7 +959,7 @@ export const decisionWaitOf = (detail) => {
   return wait && wait.kind === 'attention' && wait.nodeId === DECISION_WAIT_NODE && wait.form === 'message' ? wait : null;
 };
 // Whether the run waits now for a provider usage limit to reset; its recorded quota stops also name pauses that are over.
-const pausedOnQuota = (detail) => detail?.status === 'paused' && detail.metadata?.wait?.kind === 'quota';
+export const pausedOnQuota = (detail) => detail?.status === 'paused' && detail.metadata?.wait?.kind === 'quota';
 export function decisionItems(artifacts) {
   try {
     const stop = readJson(path.join(artifacts, 'implement-stop.json'));

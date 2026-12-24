@@ -207,8 +207,13 @@ function editedCard(t, entry) {
   const after = parseTask(text);
   // A section that lost its marker lines is damage too, even an empty one, which reads the same without them.
   const lost = (key) => sectionInner(raw, key) !== null && sectionInner(text, key) === null;
+  // Without its start marker a section reads as empty, and an edit of it puts a second copy at the end (DH-2860). An old
+  // card's heading without any marker line stops only an edit of that section.
+  const gaps = new Set(markerGaps(raw).map((gap) => gap.title));
+  const startless = (key) => !raw.includes(`<!-- ${SECTIONS[key].marker}:BEGIN -->`)
+    && (raw.includes(`<!-- ${SECTIONS[key].marker}:END -->`) || (entry[key] !== undefined && gaps.has(SECTIONS[key].title)));
   const wrong = [
-    ...Object.keys(SECTIONS).filter((key) => lost(key) || canonical(after.sections[key]) !== canonical(want.sections[key])).map((key) => SECTIONS[key].title),
+    ...Object.keys(SECTIONS).filter((key) => lost(key) || startless(key) || canonical(after.sections[key]) !== canonical(want.sections[key])).map((key) => SECTIONS[key].title),
     ...[...new Set([...Object.keys(want.meta), ...Object.keys(after.meta)])].filter((key) => canonical(after.meta[key]) !== canonical(want.meta[key])),
   ];
   if (wrong.length) {

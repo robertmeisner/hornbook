@@ -57,7 +57,7 @@ const roomAttr = (kinds) => (kinds?.size ? ` data-room="${roomBeside(kinds)}"` :
 // The nodes and edges `show` and `focus` keep, with the link targets that are not on the ledger named. `tasks` are list
 // rows; an edge runs from the task that records the link: child to parent, dependent to dependency, referrer to target.
 // DH-1394: with `finished`, `ended` holds the hidden tasks a selection could light and `endedEdges` the links they add.
-export function connections(tasks, { show = null, focus = null, finished = false } = {}) {
+export function connections(tasks, { show = null, focus = null, finished = false, selected = null } = {}) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const edges = [];
   const missing = [];
@@ -80,8 +80,9 @@ export function connections(tasks, { show = null, focus = null, finished = false
     shown = new Set([...near].filter((id) => shown.has(id) || id === focus));
   }
   // The tasks left out that a shown task links to either way, then onward over parent and dependency links among them.
-  const pool = new Set();
-  for (const todo = finished ? [...shown] : []; todo.length;) {
+  // DH-2879: the chosen task is one of them even when no shown task leads to it.
+  const pool = new Set(finished && byId.has(selected) && !shown.has(selected) ? [selected] : []);
+  for (const todo = finished ? [...shown, ...pool] : []; todo.length;) {
     const id = todo.pop();
     for (const e of edges) {
       const other = e.from === id ? e.to : e.to === id ? e.from : null;
@@ -194,7 +195,7 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
   for (const id of queue) { // the loop also visits the ids pushed while it runs
     if (byId.has(id)) {
       const near = (links.get(id) ?? []).filter((o) => !byId.has(o));
-      const want = Math.round(Math.max(HEAD, near.length ? near.reduce((sum, o) => sum + at.get(o).y, 0) / near.length : at.get(reached.get(id)).y));
+      const want = Math.round(Math.max(HEAD, near.length ? near.reduce((sum, o) => sum + at.get(o).y, 0) / near.length : at.get(reached.get(id))?.y ?? HEAD));
       const subs = stacks.get(byId.get(id).stage);
       let best = null;
       for (let c = 0; c <= subs.length && (!best || c * step < best.cost); c += 1) {
@@ -206,6 +207,8 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
       placedIds.push(id);
     }
     for (const other of links.get(id) ?? []) if (byId.has(other) && !reached.has(other)) { reached.set(other, id); queue.push(other); }
+    // DH-2879: the chosen task that no open card leads to comes after all the others, at the top.
+    if (id === queue.at(-1) && byId.has(selected) && !reached.has(selected)) { reached.set(selected, null); queue.push(selected); }
   }
   let next = ex;
   const xs = new Map(ends.map((s) => { const x = next; next += stacks.get(s).length * (W + GAP_X); return [s, x]; }));
@@ -474,7 +477,7 @@ const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.ma
 // lights by default; `allDone` draws every task. `selected` starts selected with its path lit; `href(over)` is the Tasks address with some values
 // replaced, which each card links; now: ms. runs: { states, unavailable } from the Workflows run read.
 export function linksDiagram(project, { tasks, runs, media, allDone = false, selected = null, href, now = Date.now() }) {
-  const graph = connections(tasks, { show: allDone ? null : 'open', finished: !allDone });
+  const graph = connections(tasks, { show: allDone ? null : 'open', finished: !allDone, selected });
   const left = allDone ? 0 : tasks.filter((t) => ENDED.has(t.stage)).length;
   // DH-2371: the run states come from hb's own run list, which needs no console; only an unreadable list leaves them out.
   const run = runs.unavailable.length ? null : runs.states;

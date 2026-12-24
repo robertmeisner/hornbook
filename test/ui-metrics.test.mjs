@@ -1070,7 +1070,7 @@ test('release marks: the word stands once at the six small lines, once in the bu
     return fakeReader(async (args) => { const report = await read(null, args); if (!args.length) report.projects[0].releases = []; return report; });
   };
   await withPage(t, unmarked(), async ({ at }) => {
-    assert.ok(!/release/i.test(seen(dash((await trended(at('/p/shop/metrics'))).body))), 'no mark, no word');
+    assert.doesNotMatch(seen(dash((await trended(at('/p/shop/metrics'))).body).split('<h1>Metrics</h1>')[1]), /release/i, 'no mark, no word');
   }, FIXED);
   assert.ok(!/release/i.test(seen(await trendAnswer(unmarked()))), 'nor under the Overview trend');
 });

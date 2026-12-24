@@ -17,7 +17,7 @@ const BUILD = 'hornbook-task';
 // Run records as hb writes them: a pass in the given review round, or a build stopped for one reason.
 const passed = (round) => ({ verdict: 'passed', nodes: Object.fromEntries(Array.from({ length: round }, (_, i) => [`review-r${i + 1}`, 'completed'])) });
 const checks = { verdict: 'blocked', failedChecks: ['test'], nodes: {} };
-const question = { verdict: 'blocked', problems: ['review not started: a question is open'], nodes: {} };
+const question = { verdict: 'blocked', problems: ['review not started: a question is open'], nodes: { 'implement-result': 'failed' } };
 const limit = { verdict: 'blocked', stopped: { reason: 'cost' }, nodes: {} };
 const unclear = { verdict: 'blocked', nodes: {} };
 
@@ -83,7 +83,7 @@ test('four reasons: the fold names the three most frequent with their numbers an
   assert.deepEqual(runs, misses.map((m) => m.id).sort(), 'every build that did not pass at first links its run, and no other');
   const order = ['Passed after a repair round', 'repair-1', 'Checks failed', 'checks-1', 'Stopped at a question', 'question-1', 'Reached a limit', 'limit-1'].map((part) => body.indexOf(part));
   assert.ok(order.every((at, i) => at >= 0 && at > (order[i - 1] ?? -1)), `by reason, the most frequent first: ${order}`);
-  assert.match(text(body), /\b1 more build has no readable run record\b/, 'the build the rate counts and no record shows is named');
+  assert.match(text(body), /\b1 more build cannot be listed\b/, 'the build the rate counts and no record shows is named');
 });
 
 test('no reason recorded: the fold gives the number and the links and guesses nothing', async () => {
@@ -109,5 +109,5 @@ test('a project without run records or a journal shows the numbers and leaves th
   fs.rmSync(statePath(of.project.dir, 'runs.jsonl'));
   const html = await settled(of);
   assert.match(html, /<span class="tile-value">33%<\/span>/);
-  assert.ok(!html.includes('did not pass at first'), 'no fold without a build to list');
+  assert.match(html, /<p class="missed-line">2 builds did not pass at first<\/p>/, 'a plain line, no fold without a build to list');
 });

@@ -65,7 +65,8 @@ async function render(read, tail = '', search = '') {
   throw new Error(`/p/shop/metrics/${tail} still has a read pending`);
 }
 const tile = (html, label) => {
-  const at = html.indexOf(`<span class="label">${label}</span>`);
+  // DH-2884: two labels also say whose they are.
+  const at = html.search(new RegExp(`<span class="label">${label}(?: of this cohort)?</span>`));
   assert.ok(at >= 0, `the dashboard has the ${label} tile`);
   return html.slice(html.lastIndexOf('<div class="tile"', at), html.indexOf('</div>', at));
 };

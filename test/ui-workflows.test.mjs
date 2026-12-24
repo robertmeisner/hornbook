@@ -18,7 +18,7 @@ import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { startUi } from './ui-page-helpers.mjs';
 import {
-  EventEmitter, MIN, PLATFORM, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
+  EventEmitter, MIN, PLATFORM, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, until, writeJournal,
 } from './ui-workflow-helpers.mjs';
 
 
@@ -47,6 +47,9 @@ async function start(t, { binary, pin = '0.17.1', version = '0.17.1', stub: spec
   if (up && pin !== null) await openConsole(url);
   return { b, dir, checkout, stub, cb, url, out, signals, promise, add: (run, events = [], defs) => { stub.runs.set(run.id, { run, events }); if (defs) stub.definitions.push(defs); } };
 }
+
+// DH-2897: no page waits for the task lists its titles come from, so a case about titles waits for them itself.
+const listsRead = (s) => until(() => s.out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 60000);
 
 const buildDef = definition('hornbook-task', [
   ['provenance', [], { kind: 'exec' }],
@@ -387,6 +390,7 @@ test('run summary: a failed, a waiting, an unknown workflow and a journal-only r
   assert.ok(!summaryLine(waiting).text.includes('synthesis-r3'), 'the summary does not name the waiting step');
   assert.match(waiting, /<p class="outcome-paused">[^]*?waiting for an answer at synthesis-r3<\/p>/, 'the paused line names the step that waits');
   assert.ok((await text(ID(8))).startsWith(`fixture-flow of ${ID(8).slice(0, 8)}`), 'an unknown workflow keeps its name, a run with no task its short id');
+  await listsRead(s);
   assert.equal(await text(ID(9)), 'Build of DH-1 Task 1', 'a run Archon does not list shows its noun and its task with the title only (its verdict is the title badge)');
 });
 
@@ -1317,6 +1321,7 @@ test('today: runs settled today, pass rate and medians with their counts; earlie
 test('links: page 2 rows link their tasks, and a task\'s "All workflow runs" opens the list filtered to it', async (t) => {
   const s = await start(t);
   writeJournal(s.dir, s.b, Array.from({ length: 30 }, (_, i) => ({ run: ID(600 + i), task: i % 2 ? 'DH-9' : 'DH-1', verdict: 'passed', at: iso((40 - i) * MIN), cost: 1, usd: 1 })));
+  await listsRead(s);
   const body = await page(s.url, '/p/shop/workflows?page=2');
   const ids = runIds(body);
   assert.deepEqual(ids, Array.from({ length: 5 }, (_, i) => ID(625 + i)));

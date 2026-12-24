@@ -122,6 +122,27 @@ test('cards: one card per arm with exactly the card fields, graded, with each ar
   assert.deepEqual(d, { task: 'DH-1', arm: 'direct', sizeClass: 'M', kind: 'code', model: 'claude/replay-model', effort: 'high', setup: null, solved: false, regressed: false, costUsd: 0.25, reviewRounds: 0, grader: 'tests', score: null });
 });
 
+test('wall time: a clock set back during an attempt does not change the time either arm records', () => {
+  // Every look at the time of day in the benchmark's own process finds it one minute further back; the stand-ins keep theirs.
+  const preload = path.join(tmp(), 'clock-back.cjs');
+  fs.writeFileSync(preload, `if (process.argv[2] === 'bench-replay') {
+  const now = Date.now;
+  let looks = 0;
+  Date.now = () => now() - 60000 * ++looks;
+}
+`);
+  const env = replayEnv();
+  const work = workDir();
+  const started = performance.now();
+  const res = hb(['--set', fixture().two, '--work', work, '--model', 'claude/replay-model', '--batch', '1'], { env: { ...env, ...runtimeFakes.preloadEnv(preload, env) } });
+  const whole = (performance.now() - started) / 1000;
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+  for (const arm of ['harness', 'direct']) {
+    const { wallSeconds } = card(work, 'DH-1', arm);
+    assert.ok(wallSeconds > 0 && wallSeconds < whole, `${arm}: wallSeconds ${wallSeconds} of a command that took ${whole} s`);
+  }
+});
+
 test('same cohort: both arms run one model and effort; another provider or no resolvable model is refused before any stand-in', () => {
   const { work, calls } = firstRun();
   const claude = calls.find((c) => c.prog === 'claude').argv;

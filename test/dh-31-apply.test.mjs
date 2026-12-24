@@ -86,9 +86,16 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   // A person who sets the harness up is product owner and owner, and names the coordinator.
   assert.deepEqual(first.roles.recorded, { po: 'human:test', owner: 'human:test', implementer: 'pool:agents' });
   assert.match(first.restartWarning, /3090/);
-  // hb apply ends with its next steps: the setup to save when there is some, then hb doctor.
-  assert.deepEqual(applyNext(first), [...(first.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []), 'next: hb doctor']);
-  assert.deepEqual(applyNext({ setup: { commands: ['git add -f -- x'] } }), ['next: save the setup: run the commands listed under "Setup files to save", in order', 'next: hb doctor']);
+  // hb apply ends with its next steps: the setup to save, commit and push when there is some, then hb doctor.
+  const save = 'next: save the setup: run the commands listed under "Setup files to save", in order';
+  assert.ok(first.setup.commands.length);
+  assert.deepEqual(applyNext(first), [save, 'next: commit the setup and push it: runs start from what is pushed', 'next: hb doctor']);
+  assert.deepEqual(applyNext({ setup: { commands: [] } }), ['next: hb doctor']);
+  // A private route keeps its own commit and push line and gets no second one.
+  const routed = applyNext({ setup: { commands: ['git add -f -- x'] }, privatePush: { alias: 'hb-private', branch: 'main' } });
+  assert.equal(routed.length, 3);
+  assert.equal(routed[0], save);
+  assert.match(routed[1], /^next: commit the setup and push it to the private route only: /);
   // An apply never stages the setup: `staged` is an activated upgrade's report, so its section keeps the commands.
   assert.equal('staged' in first.setup, false);
   assert.ok(!setupLines(first.setup).some((line) => line.includes('is staged')));

@@ -1084,6 +1084,19 @@ test('DH-2879: a chosen finished task that no open task leads to is in the pictu
   for (const id of ['DH-1', 'DH-2', 'DH-8']) assert.deepEqual(card(render(tasks, { selected: id }).body, id), card(others, id), `${id}, which open work leads to, keeps its place`);
 });
 
+// DH-2879 criteria 3 and 7: a project whose work is all done has no stage column to size the picture or start its cards.
+test('DH-2879: with every task finished, the chosen one is in the picture with the finished tasks on its path', () => {
+  const tasks = HISTORY_8.filter((t) => ['DONE', 'CLOSED'].includes(t.stage));
+  const rect = { left: 10, top: 20, width: 1400, height: 600 };
+  assert.ok(!/No tasks to show/.test(render(tasks, { selected: 'DH-1' }).body), 'the picture is drawn');
+  const page = live(tasks, { selected: 'DH-1' }, rect), { svg, node, edge } = page;
+  assert.ok(node('DH-1')?.classList.contains('selected'), 'its card is drawn and chosen');
+  assert.ok(size(svg).every((n) => Number(n) > 0 && Number.isFinite(Number(n))), `the picture has a size, not ${size(svg)}`);
+  for (const pair of ['DH-1>DH-2', 'DH-8>DH-1']) assert.ok(!edge(pair).classList.contains('faded'), `${pair} is lit`);
+  framesLit(page, rect, svg.getBoundingClientRect().width / page.box()[2], 'DH-1 with the finished tasks it links to');
+  assert.match(render(tasks).body, /No tasks to show/, 'with none chosen there is still nothing to draw');
+});
+
 // DH-1466: the Links diagram of `tasks` drawn in a worker, so a placement that never ends fails at the test's timeout
 // instead of blocking the file; the worker ends with the test.
 async function linksInWorker(t, tasks) {

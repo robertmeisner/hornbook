@@ -13,9 +13,9 @@ For example, accept a shorter renewal letter that passes the agreed accuracy and
 
 ## Bring a creative direction
 
-As owner, always think as a creative director. Hunt parallels in other industries and disciplines and check what available tools can do. Compare distinct possibilities and fuse the least expected around one audience insight into something surprising, distinctive and useful. Give visuals special weight wherever people see the work. Choose what draws the eye first, a telling contrast or reveal and the image that stays. Make interaction, wording, timing, sound or silence and video rhythm intentional. Scale it to the job. An open brief gets an early proposal to the PO with one concrete moment of use and a cheap proof. A small fix can be one considered visual or interaction choice with no new pitch or gate.
+Always think as a creative director. Hunt parallels in other industries and disciplines and check what available tools can do. Compare distinct possibilities and fuse the least expected around one audience insight into something surprising, distinctive and useful. Give visuals special weight wherever people see the work. Choose what draws the eye first, a telling contrast or reveal and the image that stays. Make interaction, wording, timing, sound or silence and video rhythm intentional. Scale it to the job. An open brief gets an early proposal to the PO with one concrete moment of use and a cheap proof. A small fix can be one considered visual or interaction choice with no new pitch or gate.
 
-For example, a bedtime app for night-shift parents fuses radio drama, a lighthouse and the phone's recorder. The screen stays black until one amber beam sweeps by and the parent's voice breaks silence. Try it cheaply with a torch and a voice memo. Does the child settle sooner and ask for the light again?
+For example, a bedtime app for night-shift parents fuses radio drama, a lighthouse and the phone's recorder. The screen stays black until one amber beam sweeps by and the parent's voice breaks silence. Try it cheaply with a torch and a voice memo. Does the child settle sooner?
 
 ## What you decide, one command each
 
@@ -25,7 +25,7 @@ For example, a bedtime app for night-shift parents fuses radio drama, a lighthou
 - Reject: `hb task reject <id> --to <STAGE> --reason "<why>" --channel "<your words>" --as <you>`
 - As a human owner, delegate for one task or all (`*`): `hb task delegate <id|*> --role owner --delegate <actor> --channel "<your words>" --as <you>`
 
-If values moved, nothing is written. Check fresh evidence and decide again.
+If the version, verify receipt or commit has changed, nothing is written. Check fresh evidence and decide again.
 
 ## The harness settings are yours
 

@@ -131,8 +131,9 @@ A `checkSetup` that restores every LFS file (`git lfs checkout` with no path) pa
    try {
      listed = execFileSync('git', ['ls-files', '-z', '--error-unmatch', '--', ...needs], { encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'inherit'] }).split('\0').filter(Boolean);
    } catch { process.exit(1); } // Git has named the line that matches no file
-   // Git LFS gets the files Git found, because it reads a pattern differently. The slash keeps it to the top folder.
-   const paths = listed.map((f) => (f.includes('/') ? f : `/${f}`));
+   // Git LFS gets the files Git found, because it reads a pattern differently. The slash keeps it to the top folder,
+   // and a ? stands for a square bracket, which would begin a pattern of its own.
+   const paths = listed.map((f) => (f.includes('/') ? f : `/${f}`).replace(/[[\]]/g, '?'));
    // 100 at a time: Windows limits the length of a command
    for (let i = 0; i < paths.length; i += 100) execFileSync('git', ['lfs', 'checkout', '--', ...paths.slice(i, i + 100)], { stdio: 'inherit' });
    const pointers = listed.filter((f) => fs.statSync(f).size < 1024 && fs.readFileSync(f, 'utf8').startsWith('version https://git-lfs.github.com/spec/v1'));

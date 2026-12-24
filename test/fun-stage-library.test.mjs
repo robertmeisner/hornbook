@@ -40,11 +40,12 @@ const TAKES_AWAY = /^for \(const name of \[('\w+'(, )?)+\]\) delete globalThis\[
 const read = (file) => fs.readFileSync(file, 'utf8').replace(path.basename(file) === 'frame.js' ? TAKES_AWAY : /$^/, '');
 const needs = (text) => NEEDS.filter(([sign]) => sign.test(text)).map(([, what]) => what);
 
-test('no file of the stage or of the example world names an outside address, reads storage or opens a connection', () => {
+test('no file of the stage, the frame or the example world names an outside address, reads storage or opens a connection', () => {
   const files = ['stage', 'worlds/_template'].flatMap((dir) => fs.readdirSync(path.join(home, dir), { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)));
   assert.ok(files.length > 20, `the stage and the example world have files, found ${files.length}`);
-  const found = [...files, path.join(home, 'sample.js')].flatMap((file) => needs(read(file)).map((what) => `${path.relative(home, file)}: ${what}`));
+  files.push(path.join(home, 'sample.js'), path.join(home, 'frame.html'));
+  const found = files.flatMap((file) => needs(read(file)).map((what) => `${path.relative(home, file)}: ${what}`));
   assert.deepEqual(found, []);
 });
 

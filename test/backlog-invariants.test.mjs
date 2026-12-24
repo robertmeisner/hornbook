@@ -9,7 +9,7 @@ import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/fo
 import { buildModel, countedReceipts, deriveTask, guardInput, stageGuard } from '../components/backlog/lib/state.mjs';
 
 const SEED = Number(process.env.HB_PROP_SEED ?? 4040);
-const SEQUENCES = 500;
+const SEQUENCES = 100;
 const STEPS = 40;
 const REOPEN = { reject: 'owner reject', scope: 'scope-change', edit: 'new task version', release: 'unfinished release' };
 

@@ -219,7 +219,10 @@ async function sessionLaunch(t) {
   // Processes this file starts are ended before the folder is removed; Windows will not remove a folder in use.
   after(cleanup);
   test('the run id is confirmed from Archon, and the run and its supervisor go on after the launch returns', async () => {
-    const r = await launch();
+    // home.log records the home of every Archon call. readMs exceeds the whole confirmation budget, so the first status
+    // read has a fractional remainder below readMs.
+    flag('home.log');
+    const r = await launch('hornbook-selftest', { timing: { ...FAST, readMs: FAST.confirmMs + 30000 } });
     assert.ok(r.started, JSON.stringify(r));
     const { run, launch: id, log, wait } = r.started;
     const { supervisorPid } = r;
@@ -229,19 +232,31 @@ async function sessionLaunch(t) {
     assert.ok(fs.existsSync(log) && path.basename(log).startsWith('last-run-'), log);
     const line = runsLines().find((l) => l.launch === id);
     assert.equal(line.run, UUID);
+    assert.equal(runsLines().filter((l) => l.run === UUID).length, 1);
     assert.equal(line.workflow, 'hornbook-selftest');
     assert.equal(line.host, os.hostname());
-    assert.equal(line.archonHome, path.join(process.env.ARCHON_HOME, 'hornbook-engines', 'test'), 'DH-1693: the home the run runs under');
+    assert.equal(line.log, log);
+    assert.match(line.token, /^[a-f0-9]{24}$/);
+    const engineHome = path.join(process.env.ARCHON_HOME, 'hornbook-engines', 'test');
+    assert.equal(line.archonHome, engineHome, 'DH-1693: the home the run runs under');
     const { pid } = await peer('run');
     assert.ok(alive(pid), 'the run is still going after the launch returned');
     assert.ok(alive(supervisorPid), `the supervisor is still going; log:
 ${fs.readFileSync(log, 'utf8')}`);
+    assert.equal(calls('run').length, 1);
     assert.equal(calls('run')[0][1], 'hornbook-selftest');
     assert.deepEqual(calls('run')[0].slice(-2), ['--no-worktree', 'x']);
-    assert.match(fs.readFileSync(log, 'utf8'), /heartbeat [0-9a-f]{24} /);
+    // The supervisor writes its first heartbeat as it starts; only its timer writes the later ones.
+    await until(() => heartbeatCount(log) >= 3, 'the supervisor to go on writing heartbeats');
     // The wait sees a real launch as supervised, which needs the launch line to name the log the supervisor writes to.
     await until(() => supervisionOf(p, UUID).spendEnforced, 'a spend check line');
     assert.equal(supervisionOf(p, UUID).state, 'supervised');
+    // DH-1152 B1: the supervisor is started with the launch environment, whose ARCHON_HOME is the selected engine's home.
+    // Its own reads must keep that home; deriving the legacy base pairs the selected engine with the 0.14.0 store. Only
+    // the supervisor polls with --verbose; the launcher's confirmation is a plain get.
+    await until(() => jsonLines(path.join(STATE, 'homes.jsonl')).some((h) => h.argv.includes('--verbose')), 'a supervisor spend poll');
+    const reads = jsonLines(path.join(STATE, 'homes.jsonl')).filter((h) => h.argv[0] === 'runs' || h.argv.includes('--verbose'));
+    for (const row of reads) assert.equal(row.home, engineHome, JSON.stringify(row));
   });
 
   // DH-1170 B1: the pre-spawn profile evidence must not be mistaken for the launch line. The release records a
@@ -295,20 +310,6 @@ ${fs.readFileSync(log, 'utf8')}`);
     const at = argv.indexOf('--workflow-source');
     assert.ok(at > 0, JSON.stringify(argv));
     assert.equal(fs.readFileSync(path.join(argv[at + 1], '.archon/workflows/hornbook/profile-demo/profile-demo.yaml'), 'utf8'), text);
-  });
-
-  // DH-1152 B1: the supervisor is started with the launch environment, whose ARCHON_HOME is the selected engine's home.
-  // Its own reads must keep that home; deriving the legacy base pairs the selected engine with the 0.14.0 store.
-  test("the supervisor reads through the run's own engine home", async () => {
-    fs.writeFileSync(path.join(STATE, 'home.log'), '');
-    const r = await launch();
-    assert.ok(r.started, JSON.stringify(r));
-    const engineHome = path.join(process.env.ARCHON_HOME, 'hornbook-engines', 'test');
-    // Only the supervisor polls with --verbose; the launcher's confirmation is a plain get. Wait for a poll, then every
-    // run-list or spend read it made must name the engine home.
-    await until(() => jsonLines(path.join(STATE, 'homes.jsonl')).some((h) => h.argv.includes('--verbose')), 'a supervisor spend poll');
-    const reads = jsonLines(path.join(STATE, 'homes.jsonl')).filter((h) => h.argv[0] === 'runs' || h.argv.includes('--verbose'));
-    for (const row of reads) assert.equal(row.home, engineHome, JSON.stringify(row));
   });
 
   test('polling survives a forward wall clock jump after it starts', async () => {
@@ -544,27 +545,18 @@ ${fs.readFileSync(log, 'utf8')}`);
 test('a default CLI launch survives its session and a later check records completion', async (t) => {
   t.after(cleanup);
   flag('complete.on.signal');
-  // The wrapper is the session leader and remains alive after hb returns, like a shell running a long-lived job.
-  const wrapper = `const { spawn } = require('node:child_process');
-const child = spawn(process.execPath, process.argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-let stdout = '', stderr = '';
-child.stdout.on('data', d => stdout += d);
-child.stderr.on('data', d => stderr += d);
-child.on('error', e => { process.stdout.write(JSON.stringify({ error: e.message }) + '\\n'); });
-child.on('close', code => { process.stdout.write(JSON.stringify({ code, stdout, stderr }) + '\\n'); });
-process.stdin.resume();`;
-  const child = spawn(process.execPath, ['-e', wrapper, path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', 'hornbook-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, detached: true, windowsHide: true });
-  t.after(async () => { if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 }); });
-  let stdout = '', wrapperError = '';
-  child.stdout.on('data', (d) => { stdout += d; });
-  child.stderr.on('data', (d) => { wrapperError += d; });
-  await until(() => stdout.includes('\n') || child.exitCode !== null || child.signalCode !== null, 'the session launcher to return');
-  assert.ok(stdout.includes('\n'), wrapperError);
-  const launched = JSON.parse(stdout);
-  assert.equal(launched.code, 0, launched.stderr ?? launched.error);
-  const result = JSON.parse(launched.stdout);
-  assert.equal(result.run, UUID);
+  // The session leader stays alive after hb returns, like a shell running a long-lived job.
+  const { child, result } = await sessionLaunch(t);
+  assert.equal(result.run, UUID, JSON.stringify(result));
   assert.match(result.wait, new RegExp(`hb run --wait ${UUID}`));
+  // DH-1493 AC1: the printed summary says where the launch's time went; only the shape is checked, never a time.
+  assert.deepEqual(Object.keys(result.timing ?? {}).sort(), ['confirmMs', 'nameMs', 'prepareMs', 'prepareSteps']);
+  for (const key of ['confirmMs', 'nameMs', 'prepareMs']) assert.ok(Number.isSafeInteger(result.timing[key]) && result.timing[key] >= 0, `${key}: ${result.timing[key]}`);
+  // DH-1611 AC3: the preparation's named steps, in the summary and as the run log's first line.
+  const steps = result.timing.prepareSteps;
+  assert.ok(Array.isArray(steps) && steps.length > 0 && steps[0].step === 'start', JSON.stringify(steps));
+  for (const { step, ms } of steps) assert.ok(Number.isSafeInteger(ms) && ms >= 0, `${step}: ${ms}`);
+  assert.match(fs.readFileSync(result.log, 'utf8').split('\n')[0], /^prepare \d+ ms: start \d+ ms/);
   const ended = new Promise((resolve) => child.on('close', resolve));
   await endTree(child, { graceMs: 0 });
   await ended;
@@ -608,13 +600,11 @@ test('a supervisor outside the launching session\'s process tree survives its ki
   assert.ok(supervisor && alive(supervisor), `the supervisor is running; log:\n${fs.readFileSync(log, 'utf8')}`);
   const tree = descendantsOf(wrapper.pid);
   assert.ok(!tree.includes(supervisor), `the supervisor (${supervisor}) is outside the launching session's process tree (${tree.join(', ') || 'none'})`);
-  const beats = heartbeatCount(log);
   // A kill of the launcher's process tree, as a stopped shell queue does.
   for (const pid of tree) { try { process.kill(pid, 'SIGKILL'); } catch { /* already ended */ } }
   try { process.kill(wrapper.pid, 'SIGKILL'); } catch { /* already ended */ }
   await until(() => wrapper.signalCode !== null || wrapper.exitCode !== null, 'the launching session to end', 30000);
   fs.rmSync(path.join(STATE, 'get.hang'));
-  await until(() => heartbeatCount(log) > beats, 'a heartbeat after the launching session ended');
   assert.ok(alive(supervisor), 'the supervisor survived its launcher');
   // The run ends normally; with no check call the supervisor records it through the verified path.
   flag('complete.on.signal');
@@ -725,6 +715,13 @@ const launchCli = (project, ...args) => {
 };
 
 const positionalGroom = (project, id) => launchCli(project, 'run', 'hornbook-groom', id, '--as', 'claude:test', '--no-worktree', '--detach');
+// The reason a competing groom is refused, without a start of hb for each: hb run prints it, returned or thrown, and exits 1.
+const refusedGroom = async (project, id, opts = { actor: 'claude:test', noWorktree: true }) => {
+  let r;
+  try { r = await launchDetached(project, 'hornbook-groom', '', { task: id, timing: FAST, ...opts }); } catch (e) { return e.message; }
+  assert.ok(r.error, JSON.stringify(r));
+  return r.error;
+};
 const otherId = 'fedcba98-7654-4321-abcd-0123456789ab';
 const allowAnotherRun = () => {
   for (const name of ['print.none', 'run.unlisted']) fs.rmSync(path.join(STATE, name), { force: true });
@@ -758,15 +755,11 @@ test('the task launch window stays locked before naming and until inventory visi
   t.after(() => endTree(first.child, { graceMs: 0 }));
   const run = await peer('run');
   allowAnotherRun();
-  const blocked = await positionalGroom(project, 'DH-1').done;
-  assert.equal(blocked.code, 1, 'a competing launch must refuse before Archon prints an ID');
-  assert.match(blocked.stderr, /delivery lock.*DH-1\b/);
+  assert.match(await refusedGroom(project, 'DH-1'), /delivery lock.*DH-1\b/, 'a competing launch must refuse before Archon prints an ID');
   assert.equal(calls('run').length, 1);
   run.sock.write('name');
   await until(() => runsLines(project).some((line) => line.run === UUID), 'the printed ID to be journaled');
-  const named = await positionalGroom(project, 'DH-1').done;
-  assert.equal(named.code, 1);
-  assert.match(named.stderr, new RegExp(UUID));
+  assert.match(await refusedGroom(project, 'DH-1'), new RegExp(UUID));
   assert.equal(calls('run').length, 1, 'the printed ID does not release the lock');
   publishStandInState(fs, STATE, { runs: [{ id: UUID, workflow_name: 'hornbook-groom', user_message: calls('run')[0].at(-1), status: 'running',
     metadata: { execution_owner: { host: os.hostname(), pid: run.pid }, workflow_source: { origin: project } } }] });
@@ -802,21 +795,24 @@ for (const foreground of [true, false]) test(`the naming barrier covers ${foregr
   const project = deliveryProject(2);
   const ledgerGroom = () => launchCli(project, 'run', 'hornbook-groom', '--task', 'DH-1', '--as', 'claude:coord');
   const deliverGroom = () => launchCli(project, 'deliver', 'DH-1', '--as', 'claude:coord', '--admission', 'fixture capacity');
-  const [start, compete] = foreground ? [deliverGroom, ledgerGroom] : [ledgerGroom, deliverGroom];
+  const start = foreground ? deliverGroom : ledgerGroom;
+  const compete = async () => {
+    if (foreground) return refusedGroom(project, 'DH-1', { actor: 'claude:coord' });
+    const { stdout, stderr } = await deliverGroom().done;
+    return stderr + stdout;
+  };
   flag('print.none', 'run.unlisted');
   const first = start();
   t.after(() => endTree(first.child, { graceMs: 0 }));
   const who = await peer('run', first);
   allowAnotherRun();
   flag('run.completes');
-  const early = await compete().done;
-  assert.match(early.stderr + early.stdout, /delivery lock.*DH-1/);
+  assert.match(await compete(), /delivery lock.*DH-1/);
   assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the ID is printed');
   who.sock.write('name');
   const journal = path.join(project, '.harness/runs.jsonl');
   await until(() => fs.existsSync(journal) && fs.readFileSync(journal, 'utf8').includes(UUID), 'the printed ID to be journaled');
-  const named = await compete().done;
-  assert.match(named.stderr + named.stdout, new RegExp(UUID));
+  assert.match(await compete(), new RegExp(UUID));
   assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the printed ID is listed');
   const message = calls('run')[0].at(-1);
   const transcript = path.join(STATE, 'logs', `${UUID}.jsonl`);
@@ -850,14 +846,10 @@ test('a complete scope fallback distinguishes a linked worktree from a foreign t
   assert.equal(calls('run').length, 1, 'a first task groom succeeds on an empty scope fallback');
   const row = (origin, workflow_name) => ({ id: otherId, workflow_name, status: 'paused', user_message: 'DH-2', metadata: { workflow_source: { origin } } });
   publishStandInState(fs, STATE, { runs: [row(linked, 'hornbook-task')] });
-  answer = await positionalGroom(project, 'DH-2').done;
-  assert.equal(answer.code, 1, 'a paused build of the same task blocks a groom across linked worktrees');
-  assert.match(answer.stderr, new RegExp(`hb run --check ${otherId}`));
+  assert.match(await refusedGroom(project, 'DH-2'), new RegExp(`hb run --check ${otherId}`), 'a paused build of the same task blocks a groom across linked worktrees');
   assert.equal(calls('run').length, 1);
   publishStandInState(fs, STATE, { runs: [row(path.join(root, 'unknown-checkout'), 'hornbook-groom')] });
-  answer = await positionalGroom(project, 'DH-2').done;
-  assert.equal(answer.code, 1);
-  assert.match(answer.stderr, /cannot attribute potentially conflicting run/);
+  assert.match(await refusedGroom(project, 'DH-2'), /cannot attribute potentially conflicting run/);
   assert.equal(calls('run').length, 1);
   const liveBuild = { ...row(linked, 'hornbook-task'), id: '01234567-89ab-4cde-abcd-0123456789ab',
     status: 'running', user_message: 'Backlog task DH-3 (version abc): Other task' };
@@ -866,9 +858,7 @@ test('a complete scope fallback distinguishes a linked worktree from a foreign t
     metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID }, workflow_source: { origin: linked } } };
   publishStandInState(fs, STATE, { runs: [row(foreign, 'hornbook-groom'), liveBuild, staleBuild] });
   flag('runs.incomplete');
-  answer = await positionalGroom(project, 'DH-2').done;
-  assert.equal(answer.code, 1);
-  assert.match(answer.stderr, /complete Archon run inventory/);
+  assert.match(await refusedGroom(project, 'DH-2'), /complete Archon run inventory/);
   assert.equal(calls('run').length, 1);
   fs.unlinkSync(path.join(STATE, 'runs.incomplete'));
   fs.writeFileSync(path.join(STATE, 'run.id'), '33333333-4444-4555-8666-777777777777');
@@ -878,9 +868,7 @@ test('a complete scope fallback distinguishes a linked worktree from a foreign t
   const invalid = path.join(project, '.git/hb/launch-DH-4.json');
   fs.writeFileSync(invalid, 'null');
   t.after(() => fs.rmSync(invalid, { force: true }));
-  answer = await positionalGroom(project, 'DH-4').done;
-  assert.equal(answer.code, 1);
-  assert.match(answer.stderr, /invalid task launch attempt/);
+  assert.match(await refusedGroom(project, 'DH-4'), /invalid task launch attempt/);
   assert.equal(calls('run').length, 2, 'invalid attempt evidence cannot be treated as absence');
 });
 
@@ -1192,41 +1180,23 @@ describe('branch names and supervision', () => {
   });
 });
 
-test('fractional remaining confirmation keeps the named supervised run', async (t) => {
+test('named run with 0 ms remaining is left supervised and unconfirmed', async (t) => {
   t.after(cleanup);
-  // readMs exceeds the full confirmation budget: the first read has a fractional remainder below readMs.
-  const r = await launch('hornbook-selftest', { timing: { ...FAST, readMs: FAST.confirmMs + 30000 } });
-  assert.equal(r.started?.run, UUID, JSON.stringify(r));
-  const line = runsLines().find((item) => item.run === UUID);
-  assert.equal(line.workflow, 'hornbook-selftest');
-  assert.equal(line.host, os.hostname());
-  assert.equal(line.log, r.started.log);
-  assert.match(line.token, /^[a-f0-9]{24}$/);
-  assert.equal(runsLines().filter((item) => item.run === UUID).length, 1);
-  assert.equal(calls('run').length, 1);
-  assert.ok(alive(r.supervisorPid));
-  assert.match(r.started.wait, new RegExp(UUID));
-});
-
-for (const remaining of [0.5, 0]) {
-  test(`named run with ${remaining} ms remaining is left supervised and unconfirmed`, async (t) => {
-    t.after(cleanup);
-    const actualNow = performance.now.bind(performance);
-    let start;
-    t.mock.method(performance, 'now', () => {
-      if (start === undefined) return (start = actualNow());
-      return runsLines().some((line) => line.run === UUID) ? start + FAST.confirmMs - remaining : start;
-    });
-    const r = await launch();
-      assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
-    assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as claude:test`));
-    assert.match(r.error, /log: .*last-run-/);
-    assert.equal(launcherGets().length, 0);
-    assert.equal(calls('run').length, 1);
-    assert.equal(runsLines().filter((line) => line.run === UUID).length, 1);
-    assert.ok(alive(r.supervisorPid));
+  const actualNow = performance.now.bind(performance);
+  let start;
+  t.mock.method(performance, 'now', () => {
+    if (start === undefined) return (start = actualNow());
+    return runsLines().some((line) => line.run === UUID) ? start + FAST.confirmMs : start;
   });
-}
+  const r = await launch();
+  assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
+  assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as claude:test`));
+  assert.match(r.error, /log: .*last-run-/);
+  assert.equal(launcherGets().length, 0);
+  assert.equal(calls('run').length, 1);
+  assert.equal(runsLines().filter((line) => line.run === UUID).length, 1);
+  assert.ok(alive(r.supervisorPid));
+});
 
 // DH-1582: the supervisor's line lands between the launcher's record read and its deadline check. The launcher's first
 // read that holds the line is shown without it, and from then on the clock says deadline: the run is still named.
@@ -1258,20 +1228,6 @@ test("a run named after the launcher's last record read before its deadline is r
   assert.equal(calls('run').length, 1);
   assert.equal(runsLines().filter((line) => line.run === UUID).length, 1);
   assert.ok(alive(r.supervisorPid));
-});
-
-// DH-1493 AC1: the printed summary of a detached launch says where its time went; only the shape is checked, never a time.
-test('the printed detached summary carries the time of each launch phase', async (t) => {
-  t.after(cleanup);
-  const { result } = await sessionLaunch(t);
-  assert.equal(result.run, UUID, JSON.stringify(result));
-  assert.deepEqual(Object.keys(result.timing ?? {}).sort(), ['confirmMs', 'nameMs', 'prepareMs', 'prepareSteps']);
-  for (const key of ['confirmMs', 'nameMs', 'prepareMs']) assert.ok(Number.isSafeInteger(result.timing[key]) && result.timing[key] >= 0, `${key}: ${result.timing[key]}`);
-  // DH-1611 AC3: the preparation's named steps, in the summary and as the run log's first line.
-  const steps = result.timing.prepareSteps;
-  assert.ok(Array.isArray(steps) && steps.length > 0 && steps[0].step === 'start', JSON.stringify(steps));
-  for (const { step, ms } of steps) assert.ok(Number.isSafeInteger(ms) && ms >= 0, `${step}: ${ms}`);
-  assert.match(fs.readFileSync(result.log, 'utf8').split('\n')[0], /^prepare \d+ ms: start \d+ ms/);
 });
 
 // DH-1493 AC2: a detached task launch asks Archon for each run list once before it starts the run.

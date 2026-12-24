@@ -417,24 +417,20 @@ test('a commit pin resolves to its commit, records 12 characters, and stays put 
   assert.deepEqual(await resolveComponent('up', c, first), first);
 });
 
+// The case on checkShippedPins above proves every faulty shape. Here each command starts once and is refused, two with a
+// release pin and two with a git pin, so a check that skips one kind of source shows too.
 const refusals = [
-  ['a range', (p) => { p.components.archon.source.constraint = '0.13'; }, /archon: constraint "0\.13" is not one exact version/],
-  ['a missing pin', (p) => { delete p.components.example.source.commit; }, /example: has no pin/],
-  ['a malformed commit', (p) => { p.components.example.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /example: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
-  ['a version and a commit', (p) => { p.components.example.source.constraint = '1.0.0'; }, /example: constraint "1\.0\.0" and commit .* both pin this source/],
-  ['a commit on a release', (p) => { p.components.archon.source.commit = 'b8d01782fac602231a95685dabf42cc0edb0f1c1'; }, /archon: commit "b8d01782fac602231a95685dabf42cc0edb0f1c1" is for a git source/],
+  ['a range on a release', [['build'], ['update']], (c) => { c.archon.source.constraint = '0.13'; }, /archon: constraint "0\.13" is not one exact version/],
+  ['a missing pin on a git source', [['build', '--bump', 'patch'], ['upgrade']], (c) => { c.example = structuredClone(examplePin); delete c.example.source.commit; }, /example: has no pin/],
 ];
 
-test('hb build, build --bump, update and upgrade refuse each bad shipped pin, name it, and change no file', () => {
-  refusals.forEach(([label, edit, pattern], i) => {
-    const copy = builderCopy(`refuse-${i}`, (profile) => {
-      profile.components.example = structuredClone(examplePin);
-      edit(profile);
-    });
+test('hb build, build --bump, update and upgrade refuse a bad shipped pin, name it, and change no file', () => {
+  refusals.forEach(([label, commands, edit, pattern], i) => {
+    const copy = builderCopy(`refuse-${i}`, (profile) => edit(profile.components));
     const dir = project(`refuse-${i}`, {}, { extends: 'hb:default' });
     writeFile(path.join(dir, 'harness.lock.json'), 'sentinel\n');
     const before = bytes(dir);
-    for (const args of [['build'], ['build', '--bump', 'patch'], ['update'], ['upgrade']]) {
+    for (const args of commands) {
       const r = run(copy, dir, args);
       assert.notEqual(r.status, 0, `${args.join(' ')} with ${label}`);
       assert.match(r.stderr, pattern, `${args.join(' ')} with ${label}`);

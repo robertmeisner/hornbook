@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
+import { uncollected } from '../components/backlog/lib/heavy-checks.mjs';
 import { runRows, taskRuns } from '../components/backlog/lib/groom.mjs';
 import { fetchLedger, fetchRouteBranches, git as routeGit, routeBranches, staleRefs, tip as routeLedgerTip } from '../components/backlog/lib/ledger.mjs';
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
@@ -708,11 +709,12 @@ function tryAnswer(r, args) {
   try { return JSON.parse(r.stdout); } catch { return null; }
 }
 
-// True only when this machine reports that no process has the pid (ESRCH); EPERM or success means alive.
-// pid 0 or below would address a process group, so it never counts as gone.
+// True only when this machine reports that no process has the pid (ESRCH), or on Linux that it has ended and nobody has
+// collected it (DH-2695); any other answer means alive. pid 0 or below would address a process group, so it never counts as gone.
 export function gone(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; }
+  try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') return true; }
+  return uncollected(pid);
 }
 
 // A run whose recorded owner process is on this machine and gone, as after a restart or a kill; callers test its status.

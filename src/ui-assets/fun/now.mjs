@@ -64,6 +64,9 @@ export function stations({ tasks, landing }) {
 }
 export const stationOf = (project, task) => stations(project).find((s) => s.tasks?.some((t) => t.id === task))?.name ?? null;
 
+// A landing that held no task brought nothing and gave nothing up, so nothing tells of it (DH-2908).
+export const worthTelling = (event) => event.tasks?.length !== 0;
+
 const LANDED = { failed: ['landing-failed', 'failed its check'], 'given up': ['landing-given-up', 'was given up'], 'landed in part': ['landing-passed', 'landed in part'], landed: ['landing-passed', 'landed'] };
 // What a thing that lately ended or moved is called: { kind, key (where it happens), text }.
 export function told(event, project) {
@@ -93,6 +96,6 @@ export function moments(before, after) {
     const joined = (now.landing?.tasks ?? []).filter((id) => old.landing?.id !== now.landing.id || !old.landing.tasks.includes(id));
     if (joined.length && !old.unknown.length) out.push({ kind: 'landing-tasks', key: `landing:${now.key}`, text: `${list(joined)} ${joined.length === 1 ? 'goes' : 'go'} into a landing` });
     const seen = new Set(old.lately.map((e) => JSON.stringify(e)));
-    return [...out, ...now.lately.filter((e) => !seen.has(JSON.stringify(e))).map((e) => told(e, now))].map((m) => ({ project: now.key, ...m }));
+    return [...out, ...now.lately.filter((e) => worthTelling(e) && !seen.has(JSON.stringify(e))).map((e) => told(e, now))].map((m) => ({ project: now.key, ...m }));
   });
 }

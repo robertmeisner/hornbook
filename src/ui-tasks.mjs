@@ -25,6 +25,7 @@ import { waitingFor } from './ui-shell.mjs';
 import { runRecordReader } from './runs.mjs';
 import { FOCUS_SCRIPT, LINKS_FOCUS_SCRIPT } from './ui-task-focus.mjs';
 import { settledRow, taskRunsTable } from './ui-run-row.mjs';
+import { cancellation } from './ui-run-reason.mjs';
 import { LIMITS, readActive, readJournal, recordedRow, taskRunStates } from './ui-workflows.mjs';
 
 // DH-1749: the Find results the page lists, and the longest Find text it reads.
@@ -228,6 +229,17 @@ export function runsCard(project, taskId, history, ctx, journal = readJournal(pr
   return `<section><h2>Workflow runs</h2>${taskRunsTable(project, all.map((r) => settledRow(r)), ctx?.now ?? Date.now())}<p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
+// DH-2908: whether the build a `run` receipt tells of was cancelled, as the run journal of this computer knows it. A run
+// taken up again has a journal row for each try; the one nearest in time is the receipt's.
+function cancelledBuild(project, journal) {
+  const readRecord = runRecordReader(project.dir);
+  return (receipt) => {
+    const apart = (v) => Math.abs(Date.parse(v.at) - Date.parse(receipt.at));
+    const [row] = journal.verdicts.filter((v) => v.run === receipt.actor.session).sort((a, b) => apart(a) - apart(b));
+    return receipt.outcome !== 'passed' && Boolean(row && cancellation(row, readRecord(row.artifacts).record));
+  };
+}
+
 // A condition's chip; none for a pause, which the line on what comes next says with its time and reason (DH-2879).
 const conditionChip = (condition) => (condition && String(condition).toUpperCase() !== 'PAUSED' ? chip(condition, 'cond-chip') : '');
 
@@ -238,7 +250,7 @@ const conditionChip = (condition) => (condition && String(condition).toUpperCase
 // with values replaced. DH-1567: a code-findings read still running leaves out its advice section and its empty-line
 // name, a history read still running shows a loading line, and the pane then reloads itself. DH-1841: live: each task's
 // run in progress (runsByTask), shown as the card's live line under the chips; close: the Close action of the board and Links (DH-2345).
-function taskPane(project, id, read, ctx, href, { live, journal, media, tasks = [], close = false } = {}) {
+function taskPane(project, id, read, ctx, href, { live, journal = readJournal(project.dir), media, tasks = [], close = false } = {}) {
   const args = paneArgs(project, id);
   const [show, code, history] = args.map(read);
   const now = ctx?.now ?? Date.now();
@@ -289,7 +301,7 @@ ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<sec
 ${emptyLine}
 ${loading || ctx?.loading ? '' : featured(project, journal, show.id, null, media)}
 ${history && !code ? waitingFor('Loading the code-review advice', { since: codeSince, now, cls: 'muted pane-loading' }) : ''}
-<section id="task-history"><h2>History</h2>${how('history')}${history ? historyCard(history.history, now, key) : waitingFor('Loading the history', { since: historySince, now, cls: 'muted pane-loading' })}</section>
+<section id="task-history"><h2>History</h2>${how('history')}${history ? historyCard(history.history, now, key, cancelledBuild(project, journal)) : waitingFor('Loading the history', { since: historySince, now, cls: 'muted pane-loading' })}</section>
 ${runsCard(project, show.id, history?.history, ctx, journal)}
 </div>`;
 }

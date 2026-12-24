@@ -57,12 +57,13 @@ async function finished(runs) {
 }
 
 test('the Overview counts a run cancelled without a name as cancelled, and says that no name was recorded', async () => {
-  for (const [what, run] of [['no name in the journal', { recordExtra: { status: 'cancelled' } }], ['a caller that gave none', NO_NAME], ['a verdict that says so', { ...NO_NAME, rowExtra: {}, verdict: 'cancelled' }]]) {
+  for (const [what, run] of [['no name in the journal', { recordExtra: { status: 'cancelled' } }], ['a caller that gave none', NO_NAME], ['a verdict that says so', { verdict: 'cancelled', recordExtra: { status: 'cancelled' } }],
+    ['a verdict that says so after a step had failed', { verdict: 'cancelled', recordExtra: { status: 'cancelled', nodes: { implement: 'failed' } } }]]) {
     const { heading, row } = await finished([run]);
     assert.equal(heading, 'Done, last 24 hours 0 1 cancelled', `${what}: one cancelled run and no failed or open one`);
     assert.match(row(1), /^<tr[^>]* data-settled/, what);
     assert.match(row(1), /<span class="sign sign-stopped">[\s\S]*?Cancelled<\/span>/, what);
-    assert.match(text(row(1)), /who did it was not recorded/, what);
+    assert.match(text(row(1)), /Cancelled · no name recorded /, what);
     assert.doesNotMatch(row(1), /sign-failed|<strong>Open<|name not supplied/, what);
   }
 });

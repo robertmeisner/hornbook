@@ -2,7 +2,7 @@
 // that fills with the tasks standing there; a way between two stations is a bed as wide as what went it in the last day,
 // with dots that run closer and faster the more went it in the last hour. The page is given `view`: the history, the
 // time shown (null is now), the way whose tasks are listed and whether the replay plays.
-import { STATIONS, stations, working } from './now.mjs';
+import { STATIONS, stations, working, worthTelling } from './now.mjs';
 import { escape, folded, landingPage, minutes, page, part, several, taskPage, thing, unbroken } from './draw.mjs';
 import { DAY, HOUR, PLACES, amount, ways } from './past.mjs';
 
@@ -85,7 +85,7 @@ function lastDay(history, now) {
   const slot = Math.floor(now / 600000), had = kept.get(history.projects);
   if (had?.slot === slot) return had;
   const bars = Array.from({ length: 48 }, (_, i) => amount(history, now - DAY + ((i + 1) * HOUR) / 2)), seen = new Set();
-  const marks = history.projects.flatMap((p) => p.events.flatMap((e) => {
+  const marks = history.projects.flatMap((p) => p.events.filter(worthTelling).flatMap((e) => {
     if (e.kind === 'version') return [{ kind: 'version', at: e.at }];
     if (e.kind === 'landing-ended') return [{ kind: e.outcome === 'given up' ? 'failure' : 'landing', at: e.at }];
     if (e.kind !== 'run-ended' || seen.has(e.id)) return [];

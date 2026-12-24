@@ -37,11 +37,27 @@ export function writeFile(file, content) {
 
 export const writeJson = (file, data) => writeFile(file, JSON.stringify(data, null, 2) + '\n');
 
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// Puts a finished temporary file in the place of a record. Windows refuses that while another program has the record open,
+// so it tries again for ten seconds (DH-2793). Never for a file that is the only copy: a failure removes `tmp`.
+// Tests pass a clock that moves only when the code sleeps; the real one is monotonic.
+export function replaceFile(tmp, file, clock = { now: () => performance.now(), sleep: pause }) {
+  const until = clock.now() + 10000;
+  for (;;) {
+    try { return fs.renameSync(tmp, file); } catch (e) {
+      const held = ['EPERM', 'EACCES', 'EBUSY'].includes(e.code);
+      if (held && clock.now() < until) { clock.sleep(50); continue; }
+      try { fs.rmSync(tmp, { force: true }); } catch { /* the refusal below says more */ }
+      throw held ? new Error(`hb: cannot replace ${file} (${e.code}); close the program that has it open, then run again`, { cause: e }) : e;
+    }
+  }
+}
+
 // Written to a temporary file of its own and renamed over the target, so a reader never sees half of it.
-export function writeJsonAtomic(file, data) {
+export function writeJsonAtomic(file, data, clock) {
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   writeJson(tmp, data);
-  fs.renameSync(tmp, file);
+  replaceFile(tmp, file, clock);
 }
 
 export function copyFile(from, to) {

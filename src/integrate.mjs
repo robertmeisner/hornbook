@@ -21,7 +21,7 @@ import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
-import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
+import { exists, git, markTempOwner, readJson, replaceFile, run, sha256, writeJsonAtomic } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
@@ -62,13 +62,6 @@ const dir = (project) => statePath(project, 'integration');
 const fileOf = (project, name) => path.join(dir(project), `${name}.json`);
 const now = () => new Date().toISOString();
 
-function save(file, j) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(j, null, 2)}\n`);
-  fs.renameSync(tmp, file);
-}
-
 // Journals are <launch>.json until Archon names the run, then <run>.json; batch files and temporaries are skipped.
 // Every journal file is reported, the unreadable and unknown-version ones with their error, so readiness can name one.
 export function journalFiles(project, read = readJson) {
@@ -95,7 +88,7 @@ export const openIntegration = (project, task) => journals(project).find((x) => 
 // Records a refusal in the journal with the phase it was refused at, unless the code leaves the journal as it is.
 // Callers mark only a journal they have read under the lock, so no stale copy is written.
 function mark(code, message, { file, j }) {
-  if (!KEEP.has(code)) save(file, { ...j, phase: 'refused', refusal: { code, message, kind: REFUSALS[code], from: j.phase === 'refused' ? j.refusal.from : j.phase, at: now() } });
+  if (!KEEP.has(code)) writeJsonAtomic(file, { ...j, phase: 'refused', refusal: { code, message, kind: REFUSALS[code], from: j.phase === 'refused' ? j.refusal.from : j.phase, at: now() } });
 }
 function refuse(code, message, at) {
   mark(code, message, at);
@@ -316,7 +309,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
     };
     const file = fileOf(project, launch);
-    save(file, j);
+    writeJsonAtomic(file, j);
     const branched = git(project, 'branch', j.base, target);
     if (!branched.ok) {
       fs.rmSync(file, { force: true });
@@ -338,7 +331,7 @@ export function bindLaunch(project, launch, runId) {
   }
   if (exists(to)) throw new Refusal('ambiguous-launch', `run ${runId} already has a journal`);
   const j = readJson(from);
-  save(from, { ...j, run: runId, phase: 'running' });
+  writeJsonAtomic(from, { ...j, run: runId, phase: 'running' });
   fs.renameSync(from, to);
   return to;
 }
@@ -446,7 +439,7 @@ function writeEvidence(project, at, record, candidate) {
   const file = evidenceFile(project, j.run);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, text);
-  fs.renameSync(`${file}.tmp`, file);
+  replaceFile(`${file}.tmp`, file);
   return sha256(text);
 }
 // The evidence the journal pins, or null when the file is missing, changed, or names another run or candidate.
@@ -765,7 +758,7 @@ function hostChecks(project, at, candidate) {
       j.hostSetup = integrationProgress('setup', () =>
         keptHostSetup(project, j.run, { command: j.checkSetup, cwd: wt, candidate, execution, env }));
       cleanupConfirmed = j.hostSetup.cleanupConfirmed;
-      save(at.file, j);
+      writeJsonAtomic(at.file, j);
       if (!cleanupConfirmed || j.hostSetup.exitCode !== 0 || j.hostSetup.timedOut) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
     }
     // Each check gets its own results file under host-checks/<run>; a failed one whose failed test files all pass alone
@@ -933,7 +926,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const candidate = acceptCandidate(project, at, record.workingPath);
     const evidence = j.candidate ? j.evidence : writeEvidence(project, at, record, candidate);
     // The phase never moves back, so a re-check keeps the evidence of an intent or a push.
-    const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); save(at.file, j); };
+    const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); writeJsonAtomic(at.file, j); };
     const tipNow = () => targetTip(project, j.integration, route);
     const remote = route.alias;
     progress('prepared', { candidate, evidence });

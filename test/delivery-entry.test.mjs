@@ -439,16 +439,25 @@ test('a fast lane that is over names the full-route recovery', async () => {
     'a check that still fails after the last try': ended({ implement: 'failed', 'implement-result': 'failed', verify: 'failed' }, { implement: OUT_OF_TRIES, 'implement-result': `Bash node 'implement-result' failed [exit 1]: ${CUT}` }),
     'a check that still fails after an answered question': ended({ 'implement-continue': 'completed', 'implement-continue-check': 'failed', 'implement-result': 'failed', verify: 'failed' }, { 'implement-continue-check': `Bash node 'implement-continue-check' failed [exit 1]: ${CUT}` }),
   };
+  // The check the change did not break left its log, as Node prints a missing script.
+  const artifacts = fs.mkdtempSync(path.join(TEST_TMP, 'red-check-'));
+  const log = path.join(artifacts, 'check-test.log');
+  fs.writeFileSync(log, "node:internal/modules/cjs/loader:1228\r\n  throw err;\r\n  ^\r\n\r\nError: Cannot find module '/app/check.mjs'\r\n    at node:internal/main\r\n}\r\n\r\nNode.js v22.0.0\r\n");
+  fs.writeFileSync(path.join(artifacts, 'checks.json'), JSON.stringify([{ name: 'lint', exitCode: 0, log: 'check-lint.log' }, { name: 'test', exitCode: 1, log }]));
+  sources['a check the change did not break'].artifacts = artifacts;
   const recovery = '; use hb task fast-lane DH-1 --full --as <coordinator-or-po>, then hb deliver DH-1 --as codex:worker for repair, independent re-review and fresh checks';
   for (const [end, source] of Object.entries(sources)) {
-    // Only the check the change did not break can pass on the same commit, so only that end names the resume too (DH-2739).
-    const repeat = end === 'a check the change did not break'
-      ? '; when the cause lies outside the change, fix it and run hb run --resume run-1 --as codex:worker first: it runs the checks again and does not build again' : '';
+    // Only the check the change did not break names what the check said and a step for each other cause (DH-2739, DH-2875):
+    // a resume helps only against a fault of the computer, since it checks the same commit.
+    const red = end === 'a check the change did not break';
+    const said = red ? `; test says: Error: Cannot find module '/app/check.mjs'; full output: ${log}` : '';
+    const repeat = red ? '; when this computer caused it, fix that and run hb run --resume run-1 --as codex:worker instead: it runs the checks again and does not build again'
+      + '; when the project had the fault before this change, repair it on main, then run hb task refresh DH-1 --drift --as codex:worker and hb run hornbook-task --task DH-1 --as codex:worker instead: that builds anew on the repaired main' : '';
     const { launched, 'a later call': later } = meetings(source);
     const built = await deliver(launched.project, 'DH-1', 'codex:worker', launched.deps);
-    assert.deepEqual([built.outcome, built.reason], ['blocked', `source run did not produce a reviewed task ready for integration${recovery}${repeat}`], end);
+    assert.deepEqual([built.outcome, built.reason], ['blocked', `source run did not produce a reviewed task ready for integration${said}${recovery}${repeat}`], end);
     const again = await deliver(later.project, 'DH-1', 'codex:worker', later.deps);
-    assert.deepEqual([again.outcome, again.reason], ['blocked', `resumed source run run-1 did not produce a reviewed task ready for integration; read its evidence, fix the cause, then run hb deliver DH-1 again${recovery}${repeat}`], end);
+    assert.deepEqual([again.outcome, again.reason], ['blocked', `resumed source run run-1 did not produce a reviewed task ready for integration${red ? said : '; read its evidence, fix the cause, then run hb deliver DH-1 again'}${recovery}${repeat}`], end);
     assert.deepEqual([launched.calls, later.calls], [['hornbook-task'], []], end);
   }
 });
@@ -863,6 +872,44 @@ test('a refused retryable integration is resumed once, and its refusal names the
   assert.match(result.reason, /journal/);
   assert.deepEqual(f.resumed, ['int-3']);
   assert.deepEqual(f.calls, []);
+});
+
+// DH-2875: the repair of the main branch moved the target of the refused landing.
+test('a landing whose target moved is started again in the same call', async () => {
+  const moved = () => { throw Object.assign(new Error('integrate refused [target-moved]: origin\'s main is at b, not the pinned a; journal int-3.json'), { code: 'target-moved' }); };
+  const refused = (extra) => {
+    const f = fixture({ stage: 'VERIFY', resume: moved, ...extra,
+      journals: [{ j: { task: 'DH-1', phase: 'refused', run: 'int-3', launch: 'l3', integration: 'main', refusal: { code: 'check-failed', kind: 'retry', from: 'checked' } } }] });
+    f.said = [];
+    f.deps.saySource = (line) => f.said.push(line);
+    return f;
+  };
+  // One call lands under a typed admission as under the automatic one.
+  for (const extra of [{}, { admission: null, status: { admission: 'auto', parallelMax: 2 } }]) {
+    const f = refused(extra);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'acceptance-required', result.reason);
+    assert.deepEqual([f.resumed, f.calls], [['int-3'], ['hornbook-integrate']]);
+    assert.deepEqual(f.said, ['hb: main moved since landing int-3 started, so that landing is over; starting a fresh landing of DH-1']);
+  }
+  // A declared admission that is missing ends the call with the request for one, as for any new landing.
+  const asks = refused({ admission: null });
+  const asked = await deliver(asks.project, 'DH-1', 'codex:worker', asks.deps);
+  assert.equal(asked.outcome, 'blocked');
+  assert.match(asked.reason, /new hornbook-integrate launch needs --admission/);
+  assert.deepEqual(asks.calls, []);
+  // A target that moves again ends the call: one fresh landing, not a loop.
+  const twice = refused();
+  let launches = 0;
+  twice.deps.launch = async () => { launches++; return moved(); };
+  await assert.rejects(deliver(twice.project, 'DH-1', 'codex:worker', twice.deps), { code: 'target-moved' });
+  assert.deepEqual([launches, twice.resumed], [1, ['int-3']]);
+  // Every other refusal still stops: a landing that started on an older release starts nothing here.
+  const older = refused({ resume: () => { throw Object.assign(new Error('integrate refused [release-changed]: r2, not r1; journal int-3.json'), { code: 'release-changed' }); } });
+  const stopped = await deliver(older.project, 'DH-1', 'codex:worker', older.deps);
+  assert.equal(stopped.outcome, 'blocked');
+  assert.match(stopped.reason, /release-changed/);
+  assert.deepEqual(older.calls, []);
 });
 
 test('a finally refused integration does not block the next launch', async () => {

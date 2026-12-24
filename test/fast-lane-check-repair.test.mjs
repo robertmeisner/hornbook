@@ -66,6 +66,8 @@ const evaluate = (status, ids = [], attempt) => {
 const labels = () => JSON.parse(fs.readFileSync(path.join(dir, 'classification/results.json'), 'utf8')).evidence.map((x) => [x.id, x.classification]);
 const FULL_ROUTE = /^fast lane check failed; use hb task fast-lane DH-1 --full/;
 const RESUME = /hb run --resume run-1 --as <claimant>/;
+// DH-2875: the stop is short and sends the reader to hb deliver, which names the step for each cause.
+const DELIVER = /or, when the change did not cause it, hb deliver DH-1 --as <claimant>, which says what the check reported and names the step for a fault of this computer and for one the project had before/;
 
 test('a fast-lane failure caused by the change goes to the next try', () => {
   const r = evaluate({ complete: true, remaining: [] }, ['reg']);
@@ -87,7 +89,8 @@ test('a fast-lane failure not caused by the change still stops', () => {
     assert.equal(r.diagnostic.blocked, true);
     assert.equal(r.diagnostic.checks, 'failed');
     assert.match(r.diagnostic.message, FULL_ROUTE);
-    assert.match(r.diagnostic.message, RESUME);
+    assert.match(r.diagnostic.message, DELIVER);
+    assert.doesNotMatch(r.diagnostic.message, RESUME);
   }
 });
 
@@ -169,7 +172,7 @@ test('a resume repeats the checks of a stopped build and goes on when they pass'
     assert.equal(resumed.status, 0, `${cause}: ${resumed.stderr}`);
     assert.deepEqual([verdict().ok, verdict().checks], [true, 'passed'], cause);
     assert.match(verdict().message, /verify: the Windows suite/, cause);
-    assert.match(end.stderr, RESUME, cause);
+    assert.match(end.stderr, cause === 'a failed check' ? DELIVER : RESUME, cause);
   }
 }));
 
@@ -184,7 +187,7 @@ test('a resume that still fails stops again and runs the checks once', () => dur
     for (const end of [first, second]) {
       assert.notEqual(end.status, 0);
       assert.match(end.stderr, /GATE FAILED: fast lane check failed; use hb task fast-lane DH-1 --full/);
-      assert.match(end.stderr, RESUME);
+      assert.match(end.stderr, DELIVER);
     }
   }
   assert.equal(spent().checks, 0, 'a call without a resume runs none after a resume either');

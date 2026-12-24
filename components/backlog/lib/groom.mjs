@@ -7,6 +7,7 @@ import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole,
 import { git } from './ledger.mjs';
 import { workflowRef } from './remotes.mjs';
 import { SETTINGS_FILES, prospectiveRealpath, statePath, within } from './names.mjs';
+import { sequencesOf } from './sequences.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
@@ -87,11 +88,13 @@ export const BUILTIN = [
     });
   } },
   // Unclaimed tasks up to READY should name the files they change, not whole folders.
-  { id: 'coarse-paths', check: (t, b) => {
+  { id: 'coarse-paths', check: (t, b, c) => {
     const d = b.derived(t.id);
     if (d.claim || STAGE[d.stage] > STAGE.READY) return [];
+    const numbered = sequenceFolders(parallelSettings(c).exclusive);
     return (t.meta.paths ?? []).filter((raw) => {
       const { s, key, star } = entry(raw);
+      if (!star && numbered.has(key)) return false;
       return key === '' || star || /^[^/]+\/+$/.test(s) || /^[a-z][^/.]*$/.test(key);
     }).map((raw) => `${raw} covers a whole folder; list the files the task changes and adds`);
   } },
@@ -167,12 +170,14 @@ export function parallelSettings(hb = {}) {
   const bad = Array.isArray(additive) ? additive.find((x) => typeof x !== 'string' || /[?\[\]]/.test(x) || /^([\\/]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)/.test(x)
     || (x.includes('*') ? !NAME_PATTERN.test(entry(x).s) : !entry(x).key || !(x.endsWith('/') || entry(x).file))) : additive;
   if (bad !== undefined) throw new Error(`hb.json parallel.additive must be an array of exact file paths, or folder paths ending in /, below the repository root, or name patterns with * in the last segment and a literal extension (src/locales/*.json), with no ? [ or ]; not ${JSON.stringify(bad)}`);
-  return { max, exclusive: withAdditive([...exclusive], additive) };
+  return { max, exclusive: withAdditive([...exclusive], additive, sequencesOf(p.sequences).map((x) => x.folder)) };
 }
 
 // The additive shared files (DH-657) travel with the exclusive list as a property that is not listed among its items, so
-// every overlap check that is handed the exclusive list applies both lists and no caller passes a second one.
-export const withAdditive = (exclusive, additive) => Object.defineProperty(exclusive, 'additive', { value: additive });
+// every overlap check that is handed the exclusive list applies both lists and no caller passes a second one. The folders
+// of numbered files (parallel.sequences, DH-2869) travel the same way.
+export const withAdditive = (exclusive, additive, sequences = []) => Object.defineProperties(exclusive, { additive: { value: additive }, sequences: { value: sequences } });
+const sequenceFolders = (exclusive) => new Set((exclusive.sequences ?? []).map((x) => entry(x).key));
 
 // An additive name pattern: a folder part without `*`, then a last segment with `*` that ends in a literal extension.
 const NAME_PATTERN = /^[^*]*[^*/]\/[^/]*\*[^/]*\.[^./*]+$/;
@@ -201,12 +206,15 @@ const isDocumentation = (key) => /\.(md|mdx|txt)$/i.test(key);
 // An overlap that lies wholly inside an additive entry of hb.json parallel.additive (a file many tasks add lines to, or
 // a folder of such files) is shared too, whatever shape the two entries have; the exclusive list wins over it. A name
 // pattern entry (DH-1404) shares only an overlap whose narrower side is one concrete file that the pattern matches.
+// A task that names the folder of a numbered sequence adds the next file there, so that entry is shared (DH-2869); two
+// tasks that name one existing file in the folder still block.
 // Returns { blocking: [[x, y]...], shared: [x...] } with the entries as `a` writes them.
 export function pathOverlap(a = [], b = [], exclusive = PARALLEL_DEFAULTS.exclusive) {
   const only = new Set(exclusive.map((x) => entry(x).key));
   const listed = (exclusive.additive ?? []).map(entry);
   const additive = listed.filter((e) => !e.star).map((e) => e.key);
   const patterns = listed.filter((e) => e.star).map((e) => patternRegex(e.s));
+  const numbered = sequenceFolders(exclusive);
   const blocking = [], shared = [];
   for (const x of a) for (const y of b) {
     const [p, q] = [entry(x), entry(y)];
@@ -215,7 +223,8 @@ export function pathOverlap(a = [], b = [], exclusive = PARALLEL_DEFAULTS.exclus
     const common = p.key.length >= q.key.length ? p.key : q.key;
     const narrow = p.key.length > q.key.length ? p.file : q.key.length > p.key.length ? q.file : p.file && q.file;
     if (p.key && p.key === q.key && p.file && q.file && !only.has(p.key) && isDocumentation(p.key)) shared.push(x);
-    else if (!only.has(common) && (additive.some((k) => common === k || common.startsWith(`${k}/`)) || (narrow && patterns.some((r) => r.test(common))))) shared.push(x);
+    else if (!only.has(common) && (additive.some((k) => common === k || common.startsWith(`${k}/`)) || (narrow && patterns.some((r) => r.test(common)))
+      || [p, q].some((e) => !e.star && numbered.has(e.key)))) shared.push(x);
     else blocking.push([x, y]);
   }
   return { blocking, shared };

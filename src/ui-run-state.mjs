@@ -2,7 +2,7 @@
 // <id> --verbose --json` from the run's own Archon home (runHomeFor in src/archon.mjs), read in a child of the page server
 // (src/ui-run-state-child.mjs) so the page's thread never waits on Archon, as Archon's run list is read (src/ui-own-runs.mjs).
 import path from 'node:path';
-import { runArtifactsOf } from './archon.mjs';
+import { listedArtifactsOf } from './archon.mjs';
 import { builderRoot } from './identity.mjs';
 import { archonLogFile } from './metrics-tools.mjs';
 import { logReader } from './ui-fun-watch.mjs';
@@ -36,7 +36,7 @@ export function runLogs() {
   return (run) => {
     try {
       if (!logs.has(run.id)) {
-        const { file } = archonLogFile(runArtifactsOf(run, run.id), run.id);
+        const { file } = archonLogFile(listedArtifactsOf(run), run.id);
         if (!file) return null;
         logs.set(run.id, logReader(file));
       }

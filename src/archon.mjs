@@ -963,6 +963,11 @@ export function runArtifactsOf(detail, runId) {
   return typeof detail?.transcript_path === 'string' && path.isAbsolute(detail.transcript_path) ? runArtifacts(detail, runId) : null;
 }
 
+// The same folder for a row of Archon's run list, which names no transcript_path but its workspace, `output_root`.
+export function listedArtifactsOf(run) {
+  return runArtifactsOf(run, run.id) ?? (typeof run.output_root === 'string' && path.isAbsolute(run.output_root) ? path.join(run.output_root, 'artifacts', 'runs', run.id) : null);
+}
+
 // The wait node a hornbook-task run pauses at for a coordinator decision, and the exact items its stop check left. Both
 // hb's answer route and its surfaces read the same two facts, so they cannot disagree about which pause this is.
 export const DECISION_WAIT_NODE = 'implement-decision-wait';

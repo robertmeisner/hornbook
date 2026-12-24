@@ -399,17 +399,18 @@ test('a pending run that never started does not have the list read every 15 seco
   assert.equal(w.calls, 1);
 });
 
-for (const [what, change, options] of [
-  ['the database', (w) => fs.appendFileSync(w.db, 'more')],
-  ['the log beside the database', (w) => fs.appendFileSync(`${w.db}-wal`, 'more')],
-  // Windows tells nothing about a log that holds something.
-  ['marks that prove nothing', (w) => fs.appendFileSync(`${w.db}-wal`, 'more'), { marks: (homes) => archon.runListMarks(homes, 'win32') }],
+// Windows tells nothing about a log that holds something, so each case names its platform and holds on every computer.
+for (const [what, change, platform] of [
+  ['the database', (w) => fs.appendFileSync(w.db, 'more'), 'linux'],
+  ['the log beside the database', (w) => fs.appendFileSync(`${w.db}-wal`, 'more'), 'linux'],
+  ['marks that prove nothing', (w) => fs.appendFileSync(`${w.db}-wal`, 'more'), 'win32'],
 ]) {
+  const proves = platform !== 'win32';
   test(`a change without a journal line is read after two minutes: ${what}`, async () => {
-    const w = quiet(options);
-    if (options) change(w);
+    const w = quiet({ marks: (homes) => archon.runListMarks(homes, platform) });
+    if (!proves) change(w);
     await w.look();
-    if (!options) change(w);
+    if (proves) change(w);
     const seen = await w.open(118);
     assert.equal(w.calls, 1, 'not before two minutes');
     assert.ok(seen.every((answer) => !answer.error && answer.ageMs === undefined), 'and the list is not called old meanwhile');
@@ -418,7 +419,7 @@ for (const [what, change, options] of [
     await w.open(118);
     assert.equal(w.calls, 2);
     await w.look(2000);
-    assert.equal(w.calls, options ? 3 : 2, options ? 'what proves nothing is read every two minutes' : 'then it is quiet again');
+    assert.equal(w.calls, proves ? 2 : 3, proves ? 'then it is quiet again' : 'what proves nothing is read every two minutes');
   });
 }
 

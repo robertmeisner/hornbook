@@ -7,7 +7,7 @@ import { fixtures, gate, ledgerTip, run, stageOf, task, tmp, writeJsonFile } fro
 // Every read follows a write of this file at once, so none may reuse a fetch.
 process.env.HB_FETCH_WINDOW = '0';
 
-const COORD = { as: 'claude:coord' };
+const COORD = { as: 'claude:coord', env: { HB_SESSION: 's-coord' } };
 const history = (project) => task(project, ['history', '--task', 'DH-1', '--json']).history;
 const show = (project) => task(project, ['show', 'DH-1', '--json']);
 const version = (project) => task(project, ['status', 'DH-1', '--json']).version;
@@ -32,7 +32,7 @@ const applied = (project, refs) => { const res = apply(project, refs); assert.eq
 const edit = (project, data) => task(project, ['edit', 'DH-1', '--file', file(data)], COORD);
 const approve = (project) => run(project, ['ready', 'DH-1', '--channel', 'chat: approved'], { as: 'human:robert' });
 const approved = (project) => { const res = approve(project); assert.equal(res.status, 0, res.stderr); assert.equal(stageOf(project, 'DH-1'), 'READY'); return res; };
-const unchecked = (project, label) => { const res = approve(project); assert.notEqual(res.status, 0, label); assert.match(res.stderr, /has no recheck/, label); return res; };
+const unchecked = (project, label) => { const res = approve(project); assert.notEqual(res.status, 0, label); assert.match(res.stderr, /has no recheck; unadjudicated material findings: \S+#F1/, label); };
 
 test('a version that differs only by the words of the reviewer needs no second check', () => {
   const { project } = fixtures.tasks(1);
@@ -53,22 +53,24 @@ test('any other word asks for the second check again', () => {
   const { project } = fixtures.tasks(1);
   applied(project, grill(project, more()));
   edit(project, { scope: 'The change. And more. Even this.' });
-  assert.match(unchecked(project).stderr, /unadjudicated material findings: \S+#F1/);
+  unchecked(project);
   assert.deepEqual(offered(project), []);
 });
 
 test('a record is believed only when the words give the text again', () => {
   const right = { scope: 'The change. And more.' };
   // The first row is the control: the same record beside the right text counts, whoever wrote it.
-  for (const [label, changes, findings, believed] of [
+  for (const [label, changes, findings, believed, before] of [
     ['the right sentence', right, (ref) => [ref], true],
     ['another sentence', { scope: 'The change. And less.' }, (ref) => [ref]],
     ['a changed path beside it', { ...right, paths: ['src/other'] }, (ref) => [ref]],
     ['an empty list', right, () => []],
     ['the finding twice in one record', { scope: 'The change. And more. And more.' }, (ref) => [ref, ref]],
+    ['a check of an earlier text', right, (ref) => [ref], false, { description: 'Do DH-1 now.' }],
   ]) {
     const { project } = fixtures.tasks(1);
     const ref = grill(project, more());
+    if (before) edit(project, before);
     const from = version(project);
     edit(project, changes);
     assert.equal(record(project, 'draft', { exactWords: { from, findings: findings(ref) } }, COORD).status, 0, label);

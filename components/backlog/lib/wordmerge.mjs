@@ -26,7 +26,7 @@ const IMPORT = /^import[\s{*][^'"`;]*\bfrom\s*(["'])[^'"]+\1;?$/;
 
 const git = (cwd, args, input) => {
   const r = spawnSync('git', args, { cwd, input, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28 });
-  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? r.error?.message ?? '' };
+  return { status: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? r.error?.message ?? '' };
 };
 
 // One token per line, whitespace runs kept as tokens, so joining the merged tokens gives the exact text back.
@@ -80,7 +80,7 @@ export function wordMergeFile(cwd, file) {
     : { status: -1, stderr: `${file} lacks one side in the index` };
   // A git that broke off has no status (a signal) or an error status with no conflict block; its output is no merge (DH-2771).
   const shown = marked.status === 0 || (marked.status > 0 && marked.status < 128 && /^<{7} ours/m.test(marked.stdout));
-  if (!shown) return { merged: 0, left: 1, note: `git cannot show the conflict with its base: ${marked.stderr.trim() || `git merge-file broke off (exit status ${marked.status ?? 'none'})`}` };
+  if (!shown) return { merged: 0, left: 1, note: `git cannot show the conflict with its base: ${marked.stderr.trim() || `git merge-file broke off (${marked.signal ? `ended by ${marked.signal}` : `exit status ${marked.status}`})`}` };
   if (code && marked.stdout.includes('\uFFFD')) return { merged: 0, left: 1, note: 'the file is not UTF-8 text, so it stays as git left it' };
   const full = path.join(cwd, file);
   fs.writeFileSync(full, marked.stdout);

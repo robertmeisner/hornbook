@@ -107,9 +107,9 @@ export function run(cmd, args, opts = {}) {
   const res = spawnOpts.timeout === undefined ? spawnSync(cmd, args, { ...DEFAULTS, ...spawnOpts, windowsHide: true }) : runTimed(cmd, args, options);
   if (res.error && !allowFail) throw new Error(`${cmd}: ${res.error.message}`);
   if (res.status !== 0 && !allowFail) {
-    throw new Error(`${cmd} ${args.join(' ')} exited ${res.status}: ${(res.stderr ?? '').trim().slice(-800)}`);
+    throw new Error(`${cmd} ${args.join(' ')} ${res.signal ? `ended by ${res.signal}` : `exited ${res.status}`}: ${(res.stderr ?? '').trim().slice(-800)}`);
   }
-  return { ok: res.status === 0, status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', error: res.error };
+  return { ok: res.status === 0, status: res.status, signal: res.signal, stdout: res.stdout ?? '', stderr: res.stderr ?? '', error: res.error };
 }
 
 // run, without blocking the event loop: for commands that run beside others (hb lane recheck, hb pump --land).

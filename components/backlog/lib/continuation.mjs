@@ -37,6 +37,10 @@ export function unjudgedBuild(record) {
   return `${setup ? `the setup of its checks failed (log: ${setup}): ` : ''}${failed}`;
 }
 
+// How a run that waits for a usage limit goes on before the reset time; only a build can be resumed. The run check, the
+// pump and the task's next step all print this one sentence (DH-2860).
+export const quotaWays = (run, workflow, claimant = '<claimant>') => `${currentWorkflow(workflow) === 'hornbook-task' ? `go on as soon as the account is free again: hb run --resume ${run} --as ${claimant}; or ` : ''}give the run up: hb run --cancel ${run} --as <you>`;
+
 // A hornbook-task run recorded interrupted (by its record or a journal line) whose implement step wrote neither
 // implement-diagnostic.json nor implement-stop.json was stopped before it did any work: nothing is left to continue (DH-1718).
 export function nothingToContinue(rows, run) {
@@ -96,7 +100,13 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   // A later successful build supersedes an older stop; a failed attempt never silently settles another failed one.
   if (record.status === 'completed' && record.verdict === 'passed') return null;
   const attempt = rows.findLastIndex((r) => r.run === run && r.recovery && ['starting', 'started'].includes(r.state));
-  if (attempt >= 0 && !rows.slice(attempt + 1).some((r) => r.run === run && (r.verdict || r.state === 'failed'))) return blocked('a continuation attempt is already recorded; wait or check it before another continuation', run, `hb run --wait ${run} --as ${actor}`);
+  const since = rows.slice(attempt + 1).filter((r) => r.run === run);
+  // A record paused on a usage limit counts until the run ends or, resumed, pauses again; the check that writes it also adds
+  // a journal line with the verdict `paused`. Stop files beside it are of an earlier pause (DH-2860).
+  if (record.quotaPaused && !since.some((r) => (r.verdict && r.verdict !== 'paused') || r.retired) && (attempt < 0 || since.some((r) => r.quotaStop?.state === 'paused'))) {
+    return blocked('the build is paused on a provider usage limit', run, quotaWays(run, 'hornbook-task', actor));
+  }
+  if (attempt >= 0 && !since.some((r) => r.verdict || r.state === 'failed')) return blocked('a continuation attempt is already recorded; wait or check it before another continuation', run, `hb run --wait ${run} --as ${actor}`);
   // A refused source is never retried by delivery itself: the coordinator picks a route (DH-1721).
   const refusal = refusalOf(record.nodeErrors);
   if (refusal) return blocked(`the source run stopped on a provider refusal at ${refusal.step}: "${refusal.message}"; ${refusalRoutes({ task: id, actor })}`, run, `hb run hornbook-task --task ${id} --as ${actor}`);

@@ -52,7 +52,7 @@ export function personNameRefusal({ actor, command, name, session, project, env 
 }
 
 // Programs between the agent and hb that do not end the walk: shells and wrappers an agent runs commands through.
-const PASS = /^(?:bash|sh|dash|zsh|fish|env|timeout|rtk|sudo|nohup|xargs|script|pwsh|powershell)(?:\.exe)?$/;
+const PASS = /^(?:bash|sh|dash|zsh|fish|env|timeout|rtk|sudo|nohup|flock|setsid|xargs|script|pwsh|powershell)(?:\.exe)?$/;
 const NPM = /^(?:npx|npm|npm-cli\.js|npx-cli\.js)$/;
 const base = (p) => String(p ?? '').split(/[\\/]/).pop();
 // The program a process runs: argv[0], or the script node runs. Only that is matched, never the rest of the command

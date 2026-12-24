@@ -10,6 +10,8 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { checkRun, observeQuotaStop, quotaStopsFor, quotaWatcher, withRecordLock } from '../src/archon.mjs';
+import { projectIo } from '../src/pump.mjs';
+import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { quotaObservation, quotaStopsOf } from '../src/quota-stop.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -152,6 +154,34 @@ test('a check of a paused run names how it goes on', async () => {
   launch(null);
   runs([{ ...build, workflow_name: 'hornbook-groom' }]);
   assert.deepEqual(check(), ['--cancel'], 'a groom paused on the limit');
+});
+
+// DH-2860: one next step for a pause on the usage limit; any other pause keeps its own.
+test('a run paused on the limit is not sent to hb ui as well, and hb pump reads which pause it is', () => {
+  const check = () => {
+    const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    return `${res.stdout}${res.stderr}`;
+  };
+  const HB_UI = 'paused: open the run in hb ui';
+  const { decision } = projectIo(p, 'claude:wait');
+  launch(null);
+  provenance(null);
+  const build = { ...pausedRun(), workflow_name: 'hornbook-task', user_message: 'implement the change' };
+  runs([{ ...build, metadata: { ...build.metadata, ...wait('pause-2', 'review', 'attention') } }]);
+  assert.ok(check().includes(HB_UI), 'another pause');
+  assert.ok(!decision(UUID).quotaPaused, 'another pause');
+  runs([build]);
+  fs.appendFileSync(JOURNAL, `${JSON.stringify({ run: UUID, workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-2' } })}\n`);
+  const file = path.join(artifacts, 'provenance.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), criteriaSnapshot: { id: 'DH-2' } }));
+  const text = check();
+  assert.ok(text.includes(`hb run --resume ${UUID}`), text);
+  assert.ok(!text.includes(HB_UI), text);
+  assert.deepEqual(decision(UUID), { decision: false, quotaPaused: true });
+  // The task's next step reads the record and the journal line this check wrote.
+  const next = stoppedContinuation(p, { id: 'DH-2', claim: { actor: { id: 'claude:wait' } } });
+  assert.ok(next?.nextAction.includes(`hb run --resume ${UUID} --as claude:wait`), JSON.stringify(next));
 });
 
 test('quota failed record', async () => {

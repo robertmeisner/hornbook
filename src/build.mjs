@@ -1252,6 +1252,8 @@ export async function dryRunBuild(dir) {
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 
+// Puts a missing active release folder back: true when it was rebuilt, 'history' when the project's own Git history gave
+// it, false when nothing was missing.
 export async function recoverRelease(project) {
   const active = readJson(statePath(project, 'active.json'), {});
   if (!active.release || exists(statePath(project, 'releases', active.release))) return false;
@@ -1278,7 +1280,7 @@ export async function recoverRelease(project) {
     try { result = await rebuild({}); } catch (e) { failed = e; }
     if (!result) {
       const history = restoreActiveRelease(project, active);
-      if (history.restored) return true;
+      if (history.restored) return 'history';
       if (!failed) {
         try { result = (await rebuild({ originalPluginSkills: true })) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true })); } catch (e) { failed = e; }
       }

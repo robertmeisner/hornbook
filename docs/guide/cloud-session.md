@@ -68,20 +68,20 @@ A project that keeps its backlog on a private remote needs that remote in the ne
 
 | hb prints | What to do |
 |---|---|
-| `git could not merge ... and reports no conflicted file`, with `Please tell me who you are` | Git has no name or address here. Do step 3, then `lane prep` again. |
-| The same line, with `refusing to merge unrelated histories` | The project's clone has a short history. Run `git fetch --unshallow`, then `lane prep` again. |
+| `git could not merge ... and reports no conflicted file`, with `Please tell me who you are` | Git has no name or address here. Do step 3, then run `node ../hornbook/bin/hb.mjs lane prep <task>` again. |
+| The same line, with `refusing to merge unrelated histories` | The project's clone has a short history. Run `git fetch --unshallow`, then `node ../hornbook/bin/hb.mjs lane prep <task>` again. |
 | `recorded revision ... is unavailable in ...` | hb's clone has a short history, and your project's release was built by an earlier hb. Run `git -C ../hornbook fetch --unshallow`. |
 | `this agent session has not read how the harness works at ...` | Run `node ../hornbook/bin/hb.mjs start --as <who>` and read what it lists. |
 | `tools cannot be verified from its pinned lock (archon executable for ... is missing or unreadable)` | The engine is not here yet. Run `node ../hornbook/bin/hb.mjs tools --validation-only`; before a workflow run, `node ../hornbook/bin/hb.mjs tools`. |
 | `could not download archon ... nothing of archon was installed` | The network blocks a host. Ask the person to allow the hosts below, then run the same command again. |
-| `the checks failed on the lane head ...; nothing is pushed` | Read the lines above it. If a package is missing, do step 4, then `lane check` again. |
+| `the checks failed on the lane head ...; nothing is pushed` | Read the lines above it. If a package is missing, do step 4, then run `node ../hornbook/bin/hb.mjs lane check` again. |
 | `... is not the coordinator (...) or PO (...) of <task>` or `integration.allow does not name ... for main` | Nothing was pushed. Ask the person which name may land here. |
 | `providers: the Archon home ... holds no ... provider for ...` | A workflow run needs more than `--validation-only`. Run `node ../hornbook/bin/hb.mjs tools`. |
 | `Claude login is missing; run claude auth login` | Only a person can sign in. Ask them, and ask whether this session may use their account. |
 | `its Claude account folder ... does not exist` (for Codex: `its Codex home ... does not exist`) | The project's [provider profile](models.md) names a login folder that this container lacks. Ask the person to sign in to that folder here, or to name another profile for `--profile`. |
-| `Workflow plugins are not ready: ...` | Claude Code does not trust this folder yet. The person starts `claude` in the project's folder and accepts the trust question once. |
+| `Workflow plugins are not ready: ...` | The rest of the line names what hb found. `is missing, disabled or reports errors` for a plugin: often Claude Code does not trust this folder yet, so the person starts `claude` in the project's folder and accepts the trust question once. If the person trusts it already, the plugin is switched off or broken: `claude plugin list` shows it. `claude plugin list --json is unreadable` means that Claude Code is missing or gave no usable answer; if the line says that it only timed out, run the same command again. `has no readable files on ...` means that the named folder under `.claude/skills/` is not on the project's main branch: commit and push it there. |
 
-**Hosts the network must allow.** Git and hb's downloads use `github.com` and `release-assets.githubusercontent.com`. Plain `hb tools` also uses `raw.githubusercontent.com`. Add the host of your project's repository, the package registry it installs from and, for a run with a model, the hosts of the AI service.
+**Hosts the network must allow.** Git and hb's downloads use `github.com` and `release-assets.githubusercontent.com`. `node ../hornbook/bin/hb.mjs tools` without `--validation-only` also uses `raw.githubusercontent.com`. Add the host of your project's repository, the package registry it installs from and, for a run with a model, the hosts of the AI service.
 
 ## What goes with the container, and what stays
 

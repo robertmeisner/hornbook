@@ -115,12 +115,13 @@ test('a git that breaks off while it shows the conflict leaves the file as git l
   assert.throws(() => git(wt, 'merge', '--no-ff', '-m', 'merge', 'task'));
   const before = fs.readFileSync(path.join(wt, 'doc.md'), 'utf8');
   const { PATH } = process.env;
-  for (const end of ['kill -KILL $$', 'exit 3']) {
+  for (const [end, named] of [['kill -KILL $$', /ended by SIGKILL/], ['exit 3', /exit status 3/]]) {
     process.env.PATH = gitStandIn(`case " $* " in *" merge-file --object-id "*) ${end} ;; esac`);
     let r;
     try { r = wordMergeFile(wt, 'doc.md'); } finally { process.env.PATH = PATH; }
     assert.equal(r.left, 1);
     assert.equal(r.merged, 0, end);
+    assert.match(r.note, named);
     assert.equal(fs.readFileSync(path.join(wt, 'doc.md'), 'utf8'), before, end);
   }
 });

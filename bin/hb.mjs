@@ -266,10 +266,14 @@ const USAGE = `hb <command> [--project dir] [--help]
     docs/workflows.md for the recovery
   lane prep <task>... | check [--detach] | land --as host:name | status [--json] | drop
     integrate several VERIFY tasks as one batch: prep merges them in order on a
-    temporary worktree (long prose lines word by word), check runs the release's
-    checks once on the batch head, land pushes it and records one verify receipt
-    per task. Only the coordinator or PO of every task may land; no task is accepted
-    and no recheck is recorded: a reviewer records the recheck of a changed merge
+    temporary worktree, check runs the release's checks once on the batch head,
+    land pushes it and records one verify receipt per task. Where two tasks changed
+    the same line, prep merges Markdown, YAML, JavaScript (.js, .mjs, .cjs) and
+    JSON files word by word (no lock file, and no code or JSON of hb's own state
+    folder), and hb's own lock file entry by entry; in every other file, or where
+    both changed the same words, the task goes back to its builder.
+    Only the coordinator or PO of every task may land; no task is accepted and no
+    recheck is recorded: a reviewer records the recheck of a changed merge
   lane prep <task> --bootstrap-merge-suffix <text>
     start a one-task lane whose merge subject ends with <text>, only where the
     manifest at its start sets no integration.mergeMessageSuffix; a set value

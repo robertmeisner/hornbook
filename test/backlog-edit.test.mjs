@@ -131,6 +131,28 @@ test('an edit of a card with damaged marker lines is refused', () => {
   }
 });
 
+// DH-2860: without its start marker a section reads as empty, and an edit put a second copy of it at the end of the card.
+test('an edit of a card whose section lost its start marker is refused and names the section', () => {
+  const { project, remote } = fixtures.tasks(3);
+  const marker = (name, side) => `<!-- SECTION:${name}:${side} -->\n`;
+  byHand(project, [[marker('HB_SCOPE', 'BEGIN'), '']], 'DH-1');
+  byHand(project, [[marker('HB_SCOPE', 'BEGIN'), ''], [marker('HB_SCOPE', 'END'), '']], 'DH-2');
+  for (const [id, key] of [['DH-1', 'scope'], ['DH-1', 'excluded'], ['DH-2', 'scope']]) {
+    if (key === 'scope') task(project, ['save', id], { as: CO });
+    const tip = ledgerTip(remote);
+    const res = edit(project, { [key]: 'New text.' }, { id });
+    assert.equal(res.status, 1, `${id} ${key}: ${res.stdout}`);
+    assert.match(res.stderr, new RegExp(`Scope[^;]*; nothing was written.*To repair it: .*hb task save ${id}`), `${id} ${key}`);
+    assert.equal(ledgerTip(remote), tip, `${id} ${key}`);
+  }
+  // A card that never had the section, not even its heading, still takes it.
+  const file = taskPath(project, 'DH-3');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/## Scope\n[\s\S]*?<!-- SECTION:HB_SCOPE:END -->\n/, ''));
+  task(project, ['save', 'DH-3'], { as: CO });
+  passed(edit(project, { scope: 'New text.' }, { id: 'DH-3' }));
+  assert.equal(onLedger(remote, 'DH-3').split('## Scope').length, 2);
+});
+
 test("a reviewer's words put in by the PO with one command need no second check", () => {
   const { project } = fixtures.tasks(2);
   for (const [id, as] of [['DH-1', PO], ['DH-2', CO]]) {

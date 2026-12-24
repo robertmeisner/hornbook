@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { laneDrop, lanePrep } from '../src/lane.mjs';
 import { git } from './backlog-helpers.mjs';
+import { gitStandIn } from './git-stand-in.mjs';
 import { fixture, message } from './lane-fixture.mjs';
 
 process.env.LC_ALL = 'C';
@@ -52,4 +53,13 @@ test('a long text of Git keeps its last words on the line', () => {
   assert.match(refusal, /^DH-1: git could not merge .*the lane stays at .*the reason comes last.*$/);
   assert.ok(refusal.length < 1000, `${refusal.length} characters`);
   assert.equal(laneDrop(p.project).ok, true);
+});
+
+// DH-2860: a git ended by a signal prints nothing and has no exit status.
+test('a git that a signal ended is named by the signal', { skip: process.platform === 'win32' }, () => {
+  for (const [call, line] of [['*" merge --no-ff "*', /^DH-1: git could not merge .*: ended by SIGKILL$/m], ['*" worktree add "*', /^git worktree add failed: ended by SIGKILL$/m]]) {
+    const p = fixture();
+    const PATH = gitStandIn(`case " $* " in ${call}) kill -KILL $$ ;; esac`);
+    assert.match(withEnv({ PATH }, () => message(() => lanePrep(p.project, ['DH-1']))), line);
+  }
 });

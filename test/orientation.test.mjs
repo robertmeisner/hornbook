@@ -71,6 +71,13 @@ test('an agent behind a relay: the walk passes only shells and ends at the WSL r
   assert.equal(session(fakeProc([[300, 250, ['bash'], 9], [250, 100, ['node', 'run.mjs'], 8], ...WSL])), null);
 });
 
+// DH-2860
+test('the agent is found behind flock and setsid, as behind timeout', () => {
+  for (const argv of [['timeout', '60', 'hb', 'x'], ['flock', '/tmp/hb.lock', 'hb', 'x'], ['/usr/bin/setsid', '--wait', 'hb', 'x']]) {
+    assert.deepEqual(session(fakeProc([[300, 250, argv, 9], [250, 200, ['bash'], 8], [200, 1, ['claude'], 777]])), { pid: 200, start: '777' }, argv[0]);
+  }
+});
+
 test('no session at the top of the tree or at an unlisted program: a background command, docker exec, a service', () => {
   // nohup hb ... & whose shell exited: adopted by pid 1 (or 0 under docker exec); or a walk that reaches it.
   assert.equal(session(fakeProc([[300, 1, ['bash'], 9]])), null);

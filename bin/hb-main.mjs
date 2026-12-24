@@ -23,6 +23,7 @@ import { watch, watchAll } from '../src/waiting.mjs';
 import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { monitorStatus, monitorStatusText, probePump, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
+import { quotaWays } from '../components/backlog/lib/continuation.mjs';
 import { clearNote, noteLines, saveNote } from '../src/coordinator-note.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
 import { agentSession, coordinatorOf, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
@@ -485,10 +486,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
   const quotaNote = (r) => {
     if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1)));
-    if (r.quotaPaused) console.error(quotaWays(r));
+    if (r.quotaPaused) console.error(quotaWays(r.run, r.workflow));
   };
-  // How a run that waits for a usage limit goes on before the reset time; only a build can be resumed.
-  const quotaWays = (r) => `${currentWorkflow(r.workflow) === 'hornbook-task' ? `go on as soon as the account is free again: hb run --resume ${r.run} --as <claimant>; or ` : ''}give the run up: hb run --cancel ${r.run} --as <you>`;
   const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
   // An inspected adjudication a receipt already names (DH-1632): a set-aside receipt cannot be confirmed again by --digest.
   const adjudicatedLine = (a) => `already recorded in ${a.receipt}${a.counted ? '' : `; a later reject or reopen set it aside, so a new --digest is refused as stale: groom ${a.task} again with hb run hornbook-groom --task ${a.task} --as <coordinator>`}`;
@@ -777,7 +776,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (opts.pointer) return console.log(POINTER_LINES.join('\n'));
       const { checkForceTaken, doctor, printDoctor } = await import('../src/doctor.mjs');
       let recovery;
-      try { if (await recoverRelease(project)) recovery = 'active release rebuilt successfully'; }
+      try {
+        const recovered = await recoverRelease(project);
+        if (recovered) recovery = recovered === 'history' ? "active release put back from the project's Git history" : 'active release rebuilt successfully';
+      }
       catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
       // DH-2355: the pump lock's holder, so the priority warning names only the pump that holds the lock, as hb brief does.
       const r = doctor(project, { records: true, external: { pumpHolder: await probePump(project) } });
@@ -1334,7 +1336,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const next_action = r.ownerGone ? goneNext(r.run, r.workflow, actor ?? '<you>')
           : r.verdict === 'running' ? `Check again later: ${check}`
           : r.verdict === 'paused' && r.decisionWait ? `Answer the paused decision once every item is recorded: hb run --answer ${r.run} --as ${actor ?? '<you>'}`
-          : r.quotaPaused ? quotaWays(r)
+          : r.quotaPaused ? quotaWays(r.run, r.workflow)
           : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
             : r.recorded?.refused ? `Fix the recording refusal and retry: ${check}`
             : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
@@ -1451,7 +1453,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const task = String(r.provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
         console.log(`paused for a coordinator decision${r.decisionWait.items?.length ? `: ${r.decisionWait.items.join('; ')}` : ''}; record each answer with hb task interpret ${task ?? '<ID>'} --run ${r.run} --question '<item>' --as <po> (then --criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>'), then continue with: hb run --answer ${r.run} --as ${actor ?? '<you>'}`);
       }
-      else if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
+      // A pause on a usage limit has its next step from quotaNote already (DH-2860).
+      else if (r.verdict === 'paused') { if (!r.quotaPaused) console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`); }
       else if (r.verdict !== 'passed') process.exitCode = 1;
       // The recorded task's next step for this actor, as every write words it; on stderr, so stdout keeps the run's JSON.
       groomNext(r, actor);

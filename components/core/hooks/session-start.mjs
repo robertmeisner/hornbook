@@ -90,7 +90,7 @@ function forgetOrientation() {
       rmSync(join(storePath(home), 'sessions', `${pid}-${fields[19]}.json`), { force: true });
       return;
     }
-    if (!/^(?:bash|sh|dash|zsh|fish|env|timeout|rtk|sudo|nohup|xargs|script|pwsh|powershell)(?:\.exe)?$/.test(base(argv[0]))) return;
+    if (!/^(?:bash|sh|dash|zsh|fish|env|timeout|rtk|sudo|nohup|flock|setsid|xargs|script|pwsh|powershell)(?:\.exe)?$/.test(base(argv[0]))) return;
     pid = Number(fields[1]);
   }
 }

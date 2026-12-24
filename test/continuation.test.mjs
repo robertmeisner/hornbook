@@ -133,6 +133,39 @@ test('an answer for another run, item or version cannot answer the stop; notes c
   assert.equal(f.select().action, 'blocked');
 });
 
+// DH-2860: hb run --check writes the record of such a pause and a journal line with the verdict `paused` together. Stop files
+// beside them belong to an earlier pause of the same run.
+test('a build paused on a usage limit names the commands that resume it or give it up, with or without earlier stop files', () => {
+  const checked = { run, workflow: 'hornbook-task', verdict: 'paused' };
+  const paused = (f) => {
+    f.write('artifacts/run-record.json', { ...f.record, status: 'paused', verdict: 'paused', quotaPaused: true });
+    f.rows.push({ run, quotaStop: { state: 'paused' } }, checked);
+    f.journal();
+    return f;
+  };
+  const answered = paused(fixture()), open = paused(fixture()), none = paused(fixture());
+  open.input.decisions = [];
+  for (const file of ['implement-stop.json', 'implement-diagnostic.json']) fs.rmSync(path.join(none.artifacts, file));
+  const again = paused(fixture());
+  again.rows.push({ run, recovery: 'resume', state: 'started' });
+  again.journal();
+  assert.match(again.select().reason, /attempt is already recorded/, 'a resumed run that has not paused again');
+  again.rows.push({ run, quotaStop: { state: 'paused' } }, checked);
+  again.journal();
+  for (const [name, f] of Object.entries({ answered, open, none, again })) {
+    const continuation = f.select();
+    assert.equal(continuation?.action, 'blocked', name);
+    assert.match(continuation.reason, /paused on a provider usage limit/, name);
+    const { lines } = nextStep({ id: 'APP-1', stage: 'IMPLEMENTING', actor: claim.actor.id, claimant: claim.actor.id, roles: new Set(['claimant']), continuation });
+    const text = lines.join('\n');
+    assert.match(text, new RegExp(`hb run --resume ${run} --as codex:builder; or .*hb run --cancel ${run} --as `), name);
+    assert.doesNotMatch(text, /hb ui|coordinator:/, name);
+  }
+  none.rows.push({ run, verdict: 'interrupted' });
+  none.journal();
+  assert.equal(none.select(), null, 'a run given up since then');
+});
+
 test('a changed task version names the fresh route without resuming the old run', () => {
   const f = fixture();
   f.input.version = 'c'.repeat(64);

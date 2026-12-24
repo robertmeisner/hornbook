@@ -103,6 +103,24 @@ test('a retired paused run raises nothing', async () => {
   assert.deepEqual(needs(p.lines), [`NEEDS COORDINATOR: run run-paused of DH-2 is paused; open it in hb ui, then run hb run --check run-paused --as ${ACTOR}`]);
 });
 
+// DH-2860
+test('a run paused on a usage limit names the commands that resume it or give it up', async () => {
+  const { dir } = project([]);
+  const p = pump({
+    dir,
+    runs: [['run-build', 'hornbook-task'], ['run-groom', 'hornbook-groom']].map(([id, workflow]) => ({ ...ended(id, workflow, 'DH-2', 'paused'), ended: undefined })),
+    decision: () => ({ decision: false, quotaPaused: true }),
+  });
+  await p.cycle();
+  await p.cycle();
+  const [build, groom, ...more] = needs(p.lines);
+  assert.deepEqual(more, []);
+  assert.match(build, /run run-build of DH-2 is paused on a provider usage limit; .*hb run --resume run-build --as <claimant>; or .*hb run --cancel run-build --as /);
+  assert.match(groom, /run run-groom of DH-2 is paused on a provider usage limit; .*hb run --cancel run-groom --as /);
+  assert.doesNotMatch(groom, /--resume/);
+  assert.doesNotMatch(build + groom, /hb ui/);
+});
+
 test('a retired groom names a new groom', async () => {
   const { dir } = project([retirement('run-groom', { workflow: 'hornbook-groom' })]);
   const p = pump({ dir, runs: [ended('run-groom', 'hornbook-groom', 'DH-5', 'completed')], refining: ['DH-5'] });

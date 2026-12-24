@@ -265,6 +265,23 @@ test('each folder that lacks a proof stays with its own reason, right after the 
   onlyFolderRemoved(s, proven, before);
 });
 
+// DH-2860: the project's ordinary copy of the private branch is often old, so the printed commands must fetch first.
+for (const [cause, proves] of [['no landing record, with the commit on origin', true], ['a cancelled run', false]]) {
+  test(`${cause}: the line names two commands that show whether the private branch holds the folder's commits`, () => {
+    const s = setup();
+    const l = landing(s, { onTarget: proves, receipt: {} });
+    CAUSES[cause].change(s, l);
+    git(s.project, 'update-ref', `refs/remotes/${PRIVATE}/main`, l.target);
+    const line = worktreeLine(retireRun(s.project, l.run, l.wt), l.wt);
+    assert.ok(line.includes(CAUSES[cause].says(l)), line);
+    const commands = [...line.matchAll(/`(git [^`]+)`/g)].map((m) => m[1]);
+    assert.deepEqual(commands, [`git -C ${l.wt} fetch ${PRIVATE} main`, `git -C ${l.wt} log --oneline FETCH_HEAD..HEAD`], line);
+    const [fetched, log] = commands.map((command) => spawnSync('git', command.split(' ').slice(1), { cwd: s.project, encoding: 'utf8', windowsHide: true }));
+    assert.deepEqual([fetched.status, log.status], [0, 0], fetched.stderr + log.stderr);
+    assert.equal(log.stdout === '', proves, log.stdout);
+  });
+}
+
 for (const [cause, change, says] of [
   ['a private repository that is gone', (s) => fs.renameSync(s.privateRepo, `${s.privateRepo}.gone`), `workflowRemote routing refused: a local Git endpoint for ${PRIVATE} could not be resolved`],
   ['a private remote that was removed from Git', (s) => git(s.project, 'remote', 'remove', PRIVATE), `workflowRemote routing refused: configure the ${PRIVATE} remote`],

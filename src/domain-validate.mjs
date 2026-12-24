@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SESSION_CONTEXT_BUDGET, buildRelease, builderIdentity, builderRoot } from './build.mjs';
-import { checkLimitSeconds, loadManifest, parseGitRef } from './manifest.mjs';
+import { checkLimitSeconds, gitManifestPaths, loadManifest, parseGitRef } from './manifest.mjs';
 import { baseManifestPath, lockPath } from './names.mjs';
 import { compareVersions, pinRemote, snapshotGit } from './resolve.mjs';
 import { git, readJson, run, writeJson } from './util.mjs';
@@ -90,7 +90,7 @@ function pinBases(file) {
         const { url, constraint, path: sub } = parseGitRef(ref.slice(4));
         const { version, tag, commit } = bases[ref] ?? pinRemote(ref, { url, constraint });
         bases[ref] = { version, tag, commit };
-        dir = path.join(snapshotGit({ url }, commit), sub ?? '');
+        dir = path.join(snapshotGit({ url }, commit, gitManifestPaths(sub)), sub ?? '');
       } else dir = ref.startsWith('hb:') ? path.join(builderRoot, 'profiles', ref.slice(3)) : path.resolve(path.dirname(file), ref);
       file = baseManifestPath(dir) ?? dir;
     }

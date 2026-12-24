@@ -5,8 +5,8 @@ import { PROVIDER_TABLE, modelSets } from './models.mjs';
 import { modelClassesProblem } from './model-classes.mjs';
 import { ALLOWED } from './retrospect.mjs';
 import { landers } from '../components/backlog/lib/landing-gap.mjs';
-import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
-import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
+import { COMMIT, EXACT, pinRemote, snapshotGit, storedSnapshot } from './resolve.mjs';
+import { MANIFEST_NAMES, baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
 import { bareFileName, exists, readJson, writeJson } from './util.mjs';
 import { builderRoot } from './identity.mjs';
 import { toolBinPath } from './tools.mjs';
@@ -281,6 +281,24 @@ export function parseGitRef(text, MANIFEST = 'the manifest') {
   return { url, constraint, path: subpath };
 }
 
+// The manifest of a shared harness, under both of its names, relative to its repository's root. `sub` is the reference's folder.
+export const gitManifestPaths = (sub) => MANIFEST_NAMES.map((f) => path.join(sub ?? '', f).split(path.sep).join('/'));
+
+// Every path a build reads from a shared harness: its manifest and the folders of its own local components. A new manifest
+// field that names a file of a shared harness must be added here, or a smaller copy lacks that file.
+// An absolute path or one outside the repository is left to the build's own check. undefined: the whole repository.
+function gitNeededPaths(root, file, sub) {
+  const needed = gitManifestPaths(sub);
+  for (const c of Object.values(readJson(file)?.components ?? {})) {
+    const from = c?.source?.type === 'local' ? c.source.path : null;
+    if (typeof from !== 'string' || path.isAbsolute(from)) continue;
+    const rel = path.relative(root, path.resolve(path.dirname(file), from));
+    if (!rel) return undefined;
+    if (rel.split(path.sep)[0] !== '..') needed.push(rel.split(path.sep).join('/'));
+  }
+  return [...new Set(needed)];
+}
+
 // The checks each layer passes before the merge; `name` prefixes the message and names the layer.
 function checkLayer(raw, name) {
   const fail = (msg) => { throw new Error(`${name}: ${msg}`); };
@@ -332,9 +350,15 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       const pin = !pins[ref] ? pinRemote(ref, { url, constraint }) : pins[ref];
       if (!SHA.test(pin.commit ?? '') || typeof pin.version !== 'string') throw new Error('the pinned commit is not a 40-character SHA; run hb update');
       bases[ref] = { version: pin.version, tag: pin.tag ?? null, commit: pin.commit };
-      if (offline && !snapshotComplete(pin.commit)) throw new Error(`${ref} is not in the store; run hb build or hb update`);
-      file = baseManifestPath(path.join(offline ? snapshotDir(pin.commit) : snapshotGit({ url }, pin.commit), sub ?? ''));
+      const copyOf = (paths) => {
+        const dir = offline ? storedSnapshot(pin.commit, paths) : snapshotGit({ url }, pin.commit, paths);
+        if (!dir) throw new Error(`${ref} is not in the store; run hb build or hb update`);
+        return dir;
+      };
+      const first = copyOf(gitManifestPaths(sub));
+      file = baseManifestPath(path.join(first, sub ?? ''));
       if (!file) throw new Error(`no ${MANIFEST} at ${sub ?? 'the repository root'}`);
+      file = path.join(copyOf(gitNeededPaths(first, file, sub)), path.relative(first, file));
     } catch (err) {
       throw new Error(`${MANIFEST}: ${ref}: ${err.message}`);
     }

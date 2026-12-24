@@ -911,6 +911,16 @@ export function assertCheckoutRoute(repo, route) {
   }
 }
 
+// Refuses the checkout that Git would refuse, because another worktree of the project has the backlog/ folder, and says
+// where the task files are and how to use them from here (DH-2679). Nothing happens when none has it or its folder is gone.
+export function assertNotElsewhere(repo, route = originRoute) {
+  const { ok, out } = git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true });
+  const lines = ok ? out.split(/\r?\n/) : [];
+  const dir = lines.map((line, i) => (line === `branch refs/heads/${route.branch}` ? lines.slice(0, i).findLast((l) => l.startsWith('worktree '))?.slice(9) : null))
+    .find((d) => d && path.basename(d) === 'backlog' && fs.existsSync(path.join(d, '.git')));
+  if (dir) throw new Error(`no backlog/ checkout here: this project's task files are in "${dir}", because only one of its worktrees can hold them; edit them there, and from here add --project "${path.dirname(dir)}" to the hb command`);
+}
+
 export function assertCheckoutFree(repo, route = originRoute) {
   const dir = path.join(repo, 'backlog');
   if (fs.existsSync(path.join(dir, '.git'))) return assertCheckoutRoute(repo, route);
@@ -922,6 +932,7 @@ export function ensureCheckout(repo, route = originRoute) {
   setExclude(repo, '/backlog/');
   assertCheckoutFree(repo, route);
   if (fs.existsSync(path.join(dir, '.git'))) return syncCheckout(repo, undefined, { route }).state;
+  assertNotElsewhere(repo, route);
   if (!git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${route.branch}`], { allowFail: true }).ok) { git(repo, ['branch', '-q', route.branch, route.ref(BRANCH)]); staleRefs(repo); }
   git(repo, ['worktree', 'add', '-q', dir, route.branch]);
   forgetRemoteMemo();

@@ -7,7 +7,7 @@ import { plainTextFindings } from '../lib/plain-text.mjs';
 import { privateEmails } from '../lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from '../lib/fixes.mjs';
 import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normativeValues, parseTask, renderSkeleton, setField, taskFileName, taskVersion } from '../lib/format.mjs';
-import { RECOVERY, assertCheckoutRoute, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
+import { RECOVERY, assertCheckoutRoute, assertNotElsewhere, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
 import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, refuse, withAdditive } from '../lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from '../lib/split.mjs';
 import { CLOSED, ROLE_FIELDS, STAGE, countedReceipts, effectiveRoles, makeActor, matchesResponsibility, ownerOf, roleDefaults, snapshotFile, versionSnapshot, withOwner } from '../lib/state.mjs';
@@ -612,13 +612,16 @@ export default {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
     const dir = path.join(call.project, 'backlog');
-    if (!fs.existsSync(path.join(dir, '.git'))) throw new Error('no backlog/ checkout; run hb task init');
+    if (!fs.existsSync(path.join(dir, '.git'))) {
+      assertNotElsewhere(call.project, call.route);
+      throw new Error('no backlog/ checkout; run hb task init');
+    }
     assertCheckoutRoute(call.project, call.route);
     // The checkout follows a redaction, or refuses its unsaved edits, before the card is read (DH-2192).
     let fetched;
     if (!opts.dryRun) { guardWorkflowWrite(call); guardWrite(); fetched = followRedaction(); }
     const rel = fs.readdirSync(path.join(dir, 'tasks')).map((f) => `tasks/${f}`).find((f) => f.endsWith('.md') && parseTask(fs.readFileSync(path.join(dir, f), 'utf8')).meta.id === id);
-    if (!rel) throw new Error(`no task ${id} in backlog/`);
+    if (!rel) throw new Error(`no task ${id} in backlog/; if it was filed from another folder, hb task init brings backlog/ up to date`);
     const typedText = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
     for (const g of markerGaps(typedText)) out('stderr', `note: section ${g.title} lacks ${g.missing.join(' and ')} under its heading, so its text may not be read\n`);
     const typed = parseTask(typedText);

@@ -87,6 +87,15 @@ export function checksNotApplicable(project, releaseId) {
 // The codex lookup takes over a second on Windows, and the daily spend check makes one Archon call per run of the day,
 // so it is done once per process.
 let codexBin;
+
+// Archon 0.20.2 starts no run without a user name, and lets only that user cancel it: so it is the account's, the same
+// for every agent, never the --as name (DH-2696). A container may run under a number that has no account.
+// shortcut: the compiled hb gets "unknown" here (Bun reads USER), look the account up if it must match hb on Node.
+function accountName() {
+  try { const name = os.userInfo().username.trim(); if (name) return name; } catch { /* a number without an account */ }
+  return `uid-${process.getuid?.() ?? 'unknown'}`;
+}
+
 // The environment an Archon call gets. `engine` is a release or a pinned version: the selected engine's home is set,
 // unless a run's owning route is bound (withArchonHome), which wins. The legacy 0.14.0 keeps the effective base.
 export function archonEnv(engine) {
@@ -100,10 +109,11 @@ export function archonEnv(engine) {
   // With no engine named the environment's own home stands: a supervisor or step started on another engine keeps that
   // engine's store, which deriving the base here would replace with the legacy one (DH-1152).
   const home = boundHome(env) ?? (version ? engineHome(version, env) : env.ARCHON_HOME || archonBase(env));
+  const named = [env.ARCHON_USER_ID, env.USER, env.USERNAME].some((name) => name?.trim());
   // Archon's server binds HOST and defaults to every interface; hb's servers stay local unless HOST says otherwise (DH-1672).
   // Archon gives a Claude step 60 s to print its first output; two groom reviewers starting at once on a busy machine
   // miss it, so hb gives three minutes unless the person set the limit (DH-2203).
-  return { HOST: '127.0.0.1', ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS: '180000', ...env, ARCHON_HOME: home, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
+  return { HOST: '127.0.0.1', ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS: '180000', ...env, ...(named ? {} : { ARCHON_USER_ID: accountName() }), ARCHON_HOME: home, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
 }
 
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.

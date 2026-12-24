@@ -562,6 +562,33 @@ test('a new run\'s implement try replaces a pending stop', () => {
   assert.match(final.stderr, /implement incomplete after 5 tries: run: finish the parser/);
 });
 
+// DH-2801: a build cut off by a restart is resumed in its implement step, so the attempt has a builder as a first run has.
+test('an implement try inside a resumed run replaces a stop from before the cut and records its own question', () => {
+  const item = 'coordinator: approve the new locale file';
+  const { r, onLedger, env, result, answer, runs, needed, verdict } = stoppedRun('resumed-try', [item]);
+  const stopFile = path.join(r.out, 'implement-stop.json');
+  const attempt = (n, report) => {
+    fs.writeFileSync(path.join(r.out, 'implement-status.json'), JSON.stringify(report));
+    return r.gate(['implement-complete', r.out], { env: env(n) });
+  };
+  fs.writeFileSync(needed, '');
+  onLedger('Split decision: one task.', { interpretations: [answer(item)] });
+  const finished = attempt(1, { complete: true, remaining: [] });
+  assert.equal(finished.status, 0, finished.stdout + finished.stderr);
+  assert.equal(fs.existsSync(stopFile), false, 'the answered stop is gone');
+  assert.equal(result(1).status, 0);
+  assert.deepEqual([verdict().ok, runs()], [true, 1], 'the result reads the new try and runs no check again');
+
+  const asked = 'coordinator: which shape?';
+  assert.equal(attempt(2, { complete: false, remaining: [asked] }).status, 0, 'a question ends the tries');
+  assert.deepEqual(JSON.parse(fs.readFileSync(stopFile, 'utf8')).coordinatorItems, [asked]);
+  const stopped = result(2);
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /GATE FAILED: coordinator-owned work stops retries;.*coordinator: which shape\?/);
+  assert.doesNotMatch(stopped.stderr, /no answer to this item/, 'a new question is not judged as an old stop');
+  assert.equal(runs(), 1);
+});
+
 test('resume after a coordinator stop: a missing pinned task, a malformed answer list and a missing run id are named as such', () => {
   const item = 'coordinator: approve the new locale file';
   const { r, onLedger, env, result, answer } = stoppedRun('unknowns', [item]);

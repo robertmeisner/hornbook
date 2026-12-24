@@ -613,7 +613,7 @@ describe('the messages that give the abandon command', () => {
     const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), readMs: 30000, lineMs: 50, say: () => {} });
     assert.equal(r.verdict, 'stale');
     assert.equal(r.exitCode, 1);
-    assert.equal(r.message, `hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${delivered(commitLine(head(wt)))} ${listed(wt, ['notes.txt'])} ${EFFECT}`);
+    assert.equal(r.message, `hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; go on with it: hb run --resume ${UUID} --as <claimant>; or release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${delivered(commitLine(head(wt)))} ${listed(wt, ['notes.txt'])} ${EFFECT}`);
     assert.ok(!subs().includes('abandon'), 'a wait releases nothing');
   });
 
@@ -644,7 +644,7 @@ describe('the messages that give the abandon command', () => {
     const log = console.error;
     console.error = (m) => said.push(String(m));
     try { prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true }); } finally { console.error = log; }
-    assert.deepEqual(said.filter((m) => /marked running/.test(m)), [`hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${delivered(commitLine(head(wt)))} ${EFFECT}`]);
+    assert.deepEqual(said.filter((m) => /marked running/.test(m)), [`hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; go on with it: hb run --resume ${UUID} --as <claimant>; or release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${delivered(commitLine(head(wt)))} ${EFFECT}`]);
   });
 });
 

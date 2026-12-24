@@ -331,7 +331,8 @@ export default {
       const files = git(dir, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U'], { allowFail: true }).out.split('\n').filter(Boolean);
       drop();
       // hb pump matches the words "conflicts in" to skip this one task: keep them.
-      if (files.length) throw new Error(`merging ${routeName()}/${integration} into ${branch} conflicts in ${files.join(', ')}; nothing was pushed and ${branch} is unchanged. Resolve it by hand:\n${refreshRoute(id, integration, dir)}`);
+      const repair = mayPush ? `Let the conflict workflow resolve it on the task branch:\nhb run hornbook-conflict --task ${id} --as ${actor.id}\nOr resolve it by hand:` : 'Resolve it by hand:';
+      if (files.length) throw new Error(`merging ${routeName()}/${integration} into ${branch} conflicts in ${files.join(', ')}; nothing was pushed and ${branch} is unchanged. ${repair}\n${refreshRoute(id, integration, dir)}`);
       throw new Error(`merging ${routeName()}/${integration} into ${branch} failed: ${merged.err || `git exited ${merged.status}`}; nothing was pushed and ${branch} is unchanged.`);
     }
     const to = git(dir, ['rev-parse', 'HEAD']).out;

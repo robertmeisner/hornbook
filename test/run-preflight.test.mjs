@@ -343,9 +343,9 @@ test('a task branch built on a settings-only release is refreshed before its run
   assert.deepEqual(recorded, [{ HB_INTEGRATION_BRANCH: 'main' }]);
 });
 
-test('a conflicting refresh stops the run, names the files and leaves the branch alone', () => {
-  const fx = setup();
-  // The task branch and origin/main change the same line, so the refresh's merge conflicts.
+// The task branch and origin/main change the same line, so the refresh's merge conflicts.
+function conflicting(opts) {
+  const fx = setup(opts);
   git(fx.other, 'checkout', '-q', BRANCH);
   fs.writeFileSync(path.join(fx.other, 'README.md'), 'task side\n');
   commit(fx.other, 'task change');
@@ -356,16 +356,36 @@ test('a conflicting refresh stops the run, names the files and leaves the branch
   emptyRuns(fx.project);
   stubRefresh(fx.project, { id: ID, from: 'rel-A', to: 'rel-B' });
   git(fx.project, 'fetch', '-q', 'origin');
-  const before = git(fx.project, 'rev-parse', `origin/${BRANCH}`);
-  const msg = refusal(() => stale(fx.project));
-  assert.match(msg, /holds harness rel-A, but this project's active harness is rel-B/);
-  assert.match(msg, /README\.md/);
+  return fx.project;
+}
+
+test('a conflicting refresh stops the run, names the files and leaves the branch alone', () => {
+  const project = conflicting({ conflictYaml: CONFLICT_MARKER, names: NAMES });
+  const before = git(project, 'rev-parse', `origin/${BRANCH}`);
+  const command = `hb run hornbook-conflict --task ${ID} --as ${ACTOR}`;
+  for (const [profile, expected] of [[undefined, command], ['claude-subscription', `${command} --profile claude-subscription`]]) {
+    const msg = refusal(() => preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR, profile, profileResolved: true }));
+    assert.match(msg, /holds harness rel-A, but this project's active harness is rel-B/);
+    assert.match(msg, /conflicts in README\.md/);
+    // The one command is the repair workflow: neither the refresh that just failed nor the steps by hand.
+    assert.deepEqual(commands(msg), [expected]);
+    assert.doesNotMatch(msg, /hb task refresh|git worktree|by hand|manual/);
+    assert.match(msg.slice(msg.indexOf(expected)), /start the build again once that run has passed/);
+  }
+  assert.equal(refreshCalls(project), 2);
+  git(project, 'fetch', '-q', 'origin');
+  assert.equal(git(project, 'rev-parse', `origin/${BRANCH}`), before);
+  assert.equal(fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'), '');
+});
+
+test('a conflicting refresh of a branch the conflict workflow cannot take keeps the steps by hand', () => {
+  const project = conflicting();
+  const before = git(project, 'rev-parse', `origin/${BRANCH}`);
+  const msg = refusal(() => stale(project));
   assert.match(msg, /The automatic refresh conflicts in README\.md/);
-  // The manual route still prints, and the branch did not move.
   assert.deepEqual(commands(msg), [REFRESH, ...MERGE]);
-  assert.equal(refreshCalls(fx.project), 1);
-  assert.equal(git(fx.project, 'rev-parse', `origin/${BRANCH}`), before);
-  assert.equal(fs.readFileSync(path.join(fx.project, '.harness/runs.jsonl'), 'utf8'), '');
+  assert.equal(refreshCalls(project), 1);
+  assert.equal(git(project, 'rev-parse', `origin/${BRANCH}`), before);
 });
 
 // The line a kept stale refusal adds just above the brief pointer: why the automatic refresh did not run.

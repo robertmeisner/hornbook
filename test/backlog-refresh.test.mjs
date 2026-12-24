@@ -346,10 +346,14 @@ describe('hb task refresh', () => {
 
     assert.match(err, /conflicts in app\.txt/);
     assert.match(err, /nothing was pushed and hb\/task\/DH-1 is unchanged/);
-    assert.match(err, /git worktree add --detach/);
+    assert.match(err, /hb run hornbook-conflict --task DH-1 --as codex:w1\n[\s\S]*git worktree add --detach/);
     assert.match(err, /merge --no-edit origin\/main/);
     assert.match(err, /resolve the conflicting files/);
     assert.match(err, /push origin HEAD:refs\/heads\/hb\/task\/DH-1/);
+    // Who may not push the branch and only looks gets the steps by hand alone.
+    const looked = task(p.project, ['refresh', ID, '--no-push'], { as: 'claude:other', fail: true });
+    assert.match(looked, /conflicts in app\.txt[\s\S]*git worktree add --detach/);
+    assert.doesNotMatch(looked, /hornbook-conflict/);
     assert.deepEqual(branches(p), before);
     assert.deepEqual(refreshDirs(), []);
   });
@@ -531,6 +535,7 @@ describe('hb task refresh --drift', () => {
     const err = task(p.project, ['refresh', ID, '--drift'], { as: 'codex:w1', fail: true });
 
     assert.match(err, /conflicts in app\.txt/);
+    assert.match(err, /hb run hornbook-conflict --task DH-1 --as codex:w1\n[\s\S]*git worktree add --detach/);
     assert.match(err, /resolve the conflicting files/);
     assert.equal(originHead(p), head);
     assert.deepEqual(branches(p), before);

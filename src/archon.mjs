@@ -249,6 +249,20 @@ function runAtHome(project, runId, home, version, timeout) {
   return detail?.id === runId ? { home, bin, version, detail } : null;
 }
 
+// The runs the project's own run log names. A linked worktree has no log of its own, so the main checkout's counts too.
+function recordedRuns(project) {
+  const recorded = new Set();
+  const common = commonDir(project);
+  for (const dir of new Set([project, ...(common ? [path.dirname(common)] : [])])) {
+    let text = '';
+    try { text = fs.readFileSync(statePath(dir, 'runs.jsonl'), 'utf8'); } catch { /* no run log */ }
+    for (const line of text.split('\n')) {
+      try { const row = JSON.parse(line); if (typeof row?.run === 'string') recorded.add(row.run); } catch { /* blank or partial */ }
+    }
+  }
+  return recorded;
+}
+
 // Whether a project has used another engine's home: a row it started there, or an installed (active or historical)
 // release pinned to that engine. Without that evidence the home is unused by this project and adds no rows.
 function engineUsed(project, home, version, listing) {
@@ -258,12 +272,7 @@ function engineUsed(project, home, version, listing) {
   const fromHere = (r) => typeof r?.metadata?.workflow_source?.origin === 'string' && realPath(r.metadata.workflow_source.origin) === checkout;
   if (Array.isArray(listing?.runs) && listing.runs.some(fromHere)) return true;
   // A run the project recorded in its own run log is evidence even when Archon's row carries no origin.
-  const recorded = new Set();
-  try {
-    for (const line of fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n')) {
-      try { const row = JSON.parse(line); if (typeof row?.run === 'string') recorded.add(row.run); } catch { /* blank or partial */ }
-    }
-  } catch { /* no run log */ }
+  const recorded = recordedRuns(project);
   if (Array.isArray(listing?.runs) && listing.runs.some((r) => recorded.has(r.id))) return true;
   const ids = new Set();
   try {
@@ -556,7 +565,7 @@ function ownEntry(project, entry, whole, limit) {
   const refuse = (why, known) => ({ ...entry, listing: null, refused: `older Archon home ${entry.home} ${why}`, known });
   const used = () => entry.named || engineUsed(project, entry.home, entry.version, { runs: whole.runs });
   if (whole.problem) return used() ? refuse(`${whole.problem}; try again`) : null;
-  const { runs, registered, unplaced } = ownRuns({ ...whole, own: repositoryOf(path.resolve(project)) });
+  const { runs, registered, unplaced } = ownRuns({ ...whole, own: repositoryOf(path.resolve(project)), recorded: recordedRuns(project) });
   if (!registered && !runs.length && !used()) return null;
   if (!unplaced) return { ...entry, listing: { runs: runs.slice(0, limit), total: runs.length } };
   return refuse(`holds the unfinished run ${unplaced.id} (${unplaced.status}), and no project registered there tells whose it is: `
@@ -2288,9 +2297,10 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
 // The task branch check for a run cut from that branch. A branch one release behind no longer needs a hand merge: when hb's
 // own run records are readable and show no live or paused run of the task (runs of other tasks, or with no recorded task,
 // do not count), the project's own `hb task refresh` merges the integration branch into it once, and the strict check runs
-// again on the pushed result. A kept refusal adds one line saying why there was no refresh, or how the refresh failed (a
-// conflict names its files). `{ checked }`, plus a warning when the branch moved.
-function checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh }) {
+// again on the pushed result. A kept refusal adds one line saying why there was no refresh, or how the refresh failed. A
+// conflict names its files and, where hornbook-conflict can take the branch, that run as the only command. `{ checked }`,
+// plus a warning when the branch moved.
+function checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh, profile }) {
   try {
     return { checked: checkTaskBranch(project, task, { integration, actor, route }) };
   } catch (err) {
@@ -2309,6 +2319,16 @@ function checkTaskBranchForRun(project, task, { integration, actor, route, reser
     try { refreshed = taskScript(project, ['refresh', task, '--as', actor, '--json'], { timeout: 5 * 60000 }); }
     catch (e) {
       const files = String(e.message).match(/conflicts in ([^;]+);/)?.[1];
+      if (files) {
+        let taken = false;
+        try { checkTaskBranch(project, task, { integration, actor, route, behind: 'allow' }); taken = true; } catch { /* the conflict workflow cannot take this branch */ }
+        if (taken) {
+          err.message = [err.message.split('\n')[0], `The automatic refresh conflicts in ${files}. This workflow resolves the conflict on the task branch:`,
+            `hb run ${CONFLICT} --task ${task} --as ${actor}${profile ? ` --profile ${profile}` : ''}`,
+            'Then start the build again once that run has passed.'].join('\n');
+          throw err;
+        }
+      }
       throw kept(files ? `The automatic refresh conflicts in ${files}. The manual route above resolves it.`
         : `The automatic refresh failed: ${String(e.message).split('\n')[0]}`);
     } finally { release?.(); }
@@ -2553,7 +2573,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     else {
       if (!branch) readRunJournal(project, task);
       const result = !branch && refreshStale
-        ? checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh })
+        ? checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh, profile })
         : { checked: checkTaskBranch(project, task, { integration, actor, route }) };
       const { checked } = result;
       if (result.warning) warnings.push(result.warning);
@@ -6330,10 +6350,11 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
 // harness's folders are left out, because a run may not change them, and a run that changed a harness surface is not
 // committed at all. A checkpoint is delivered to origin, so it holds only what the task's claim covers: every change
 // (added, changed, deleted, or either side of a move) inside the task's declared paths and outside backlog/, the state folder
-// and .archon/. Every other change stays uncommitted in the worktree, unstaged when the run had staged it, and is named
-// in the commit message, which is pushed with the branch and so never names the worktree's folder, a path in someone's
-// home. Returns null when nothing is uncommitted, { commit, files } after a checkpoint (with path and
-// left when changes stayed behind), or { path, files, reason } when no commit was made: the work is still in that folder.
+// and .archon/. Every other change stays uncommitted in the worktree, unstaged when the run had staged it. The commit
+// message names the first twenty of them and counts the rest, because Git gets it as one argument, whose size is limited;
+// it is pushed with the branch and so never names the worktree's folder, a path in someone's home. Returns null when
+// nothing is uncommitted, { commit, files } after a checkpoint (with path and left when changes stayed behind), or
+// { path, files, reason } when no commit was made: the work is still in that folder.
 export const CHECKPOINT = 'hb checkpoint:';
 
 // Whether a claim's paths entry, as written, names a file (a relative path with `/`): the root `.` covers everything, a
@@ -6376,7 +6397,7 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
   const unstaged = out.length ? git(wt, 'reset', '-q', '--', ...literal(out)) : staged;
   if (!unstaged.ok) return failed('git reset', unstaged);
   if (git(wt, 'diff', '--cached', '--quiet').ok) return other.length ? left('only changes outside the task\'s paths are there') : null;
-  const leftNote = other.length ? `\n\nLeft out of this commit and still uncommitted only in the run's worktree, on branch ${branch} (outside the task's paths, or in backlog/, ${STATE_DIRS.join('/, ')}/ or .archon/):\n${other.map((f) => `- ${f}`).join('\n')}\n\nOn the computer where the run ran, \`git worktree list\` shows that worktree's folder.` : '';
+  const leftNote = other.length ? `\n\nLeft out of this commit and still uncommitted only in the run's worktree, on branch ${branch} (outside the task's paths, or in backlog/, ${STATE_DIRS.join('/, ')}/ or .archon/):\n${other.slice(0, 20).map((f) => `- ${f}`).join('\n')}${other.length > 20 ? `\nand ${other.length - 20} more` : ''}\n\nOn the computer where the run ran, \`git worktree list\` shows that worktree's folder.` : '';
   const committed = git(wt, 'commit', '-q', '-m', `${CHECKPOINT} uncommitted work of run ${runId}\n\nThe run ended without passing and left these edits uncommitted. They are unfinished and unreviewed; the next run continues from them.${leftNote}`);
   if (!committed.ok) return failed('git commit', committed);
   return { commit: git(wt, 'rev-parse', 'HEAD').stdout.trim(), files: files.slice(0, 20), ...(other.length && { path: wt, left: other.slice(0, 20) }) };
@@ -6446,7 +6467,7 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
   let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
   if (!head && reviews.length) ({ head, tree } = readReview(path.join(record.artifacts, 'reviews', reviews.at(-1))) ?? {});
-  let delivery, checkpoint;
+  let delivery, checkpoint, earlierText;
   if (currentWorkflow(record.workflow) === 'hornbook-task' && (trustedId || record.verdict === 'passed')) {
     const runBranch = record.provenance.branch;
     let proof = null;
@@ -6460,6 +6481,10 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
     // with no launch proof (unmanaged) keeps its existing refusal of delivery.
     const changed = proof && routeChange(route, proof);
     if (changed) return { task: id, refused: `${changed}; nothing was delivered or recorded. Restore the workflow remote the run was launched on, then check it again: hb run --check ${record.run} --as <actor>` };
+    // A build that started before its task was corrected and claimed again judged the earlier text (DH-2660). A version
+    // that differs in paths or roles alone is still the same text.
+    if (proof?.version && proof.claimReceipt && status.claim && proof.version !== status.version && proof.claimReceipt !== status.claim.receipt
+      && !(taskScript(project, ['show', id, '--json']).continuesFrom ?? []).some((v) => proof.version.startsWith(v))) earlierText = proof.version;
     // Before the run head is read, so the delivered head holds the checkpoint.
     recovery?.verify();
     if (trustedId && record.verdict !== 'passed') checkpoint = checkpointWork(wt, record.run, runBranch, { problems: record.problems, paths: status.claim?.paths ?? [] });
@@ -6481,6 +6506,10 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   const deferred = [];
   if (delivery) batch.receipts = batch.receipts.filter((receipt) => {
     if (receipt.type === 'run') return true;
+    if (earlierText) {
+      deferred.push(`review ${receipt.node} judged an earlier text of ${id} (version ${earlierText.slice(0, 12)}, now ${status.version.slice(0, 12)}), which was corrected and claimed again, so it does not count`);
+      return false;
+    }
     if (delivery.outcome !== 'refused' && receipt.head && ancestor(project, receipt.head, delivery.to) === true) return true;
     deferred.push(`review ${receipt.node} head ${receipt.head ?? '(missing)'} is not contained in the delivered task branch`);
     return false;

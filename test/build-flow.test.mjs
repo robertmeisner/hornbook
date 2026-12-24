@@ -309,6 +309,28 @@ test('a checkpoint never commits the far side of a move: a deletion outside the 
   assert.equal(r.git('status', '--porcelain'), 'D backlog/tasks/x.md\n D outside.txt');
 });
 
+test('a checkpoint is made although the run left thousands of other files, and names twenty of them', () => {
+  const r = mkRepo('checkpoint-many');
+  r.git('config', 'user.name', 't');
+  r.git('config', 'user.email', 't@t');
+  r.write('src.txt', 'one');
+  r.git('add', '.');
+  r.git('commit', '-qm', 'work');
+  r.git('checkout', '-q', '-b', 'hb/hornbook-task-11');
+  r.write('src.txt', 'two');
+  // Packages a project does not ignore: their names alone pass the 131,072 bytes Linux takes in one argument.
+  const other = Array.from({ length: 2500 }, (_, i) => `node_modules/an-installed-package-with-a-long-name/file-${String(i).padStart(4, '0')}.js`);
+  assert.ok(other.join('\n').length > 131072);
+  r.write(other[0], '');
+  for (const file of other.slice(1)) fs.writeFileSync(path.join(r.repo, file), '');
+  const made = checkpointWork(r.repo, 'run-5', 'hb/hornbook-task-11', { paths: ['src.txt'] });
+  assert.ok(made?.commit, made?.reason);
+  assert.equal(r.git('show', '--name-only', '--format=', 'HEAD'), 'src.txt');
+  const body = r.git('log', '-1', '--format=%b');
+  assert.deepEqual(body.split('\n').filter((l) => l.startsWith('- ')), other.slice(0, 20).map((f) => `- ${f}`));
+  assert.match(body, /2480 more/);
+});
+
 // A git that fails `git reset -q -- <paths>` and passes everything else to the real one (a POSIX shell script).
 test('a checkpoint whose staged harness files cannot be unstaged commits nothing and keeps every file', { skip: process.platform === 'win32' }, () => {
   const r = mkRepo('checkpoint-unstage');

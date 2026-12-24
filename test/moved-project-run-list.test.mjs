@@ -189,6 +189,49 @@ test('cost record: it keeps the earlier runs and gains the new one', () => {
   assert.ok(!text.includes('run-theirs'.slice(0, 8)), text);
 });
 
+test('a folder renamed without a link: the runs the project\'s own journal names keep their place and their costs', () => {
+  const journal = path.join(state, 'runs.jsonl');
+  const record = path.join(project, 'docs/costs.md');
+  writeFile(record, '# Costs\n\n<!-- hb:costs:begin -->\n<!-- hb:costs:end -->\n');
+  writeFile(journal, `${JSON.stringify({ run: 'run-early', workflow: 'hornbook-task' })}\n`);
+  oldHome({ runs: [run('run-early', 'cb-before'), run('run-unnamed', 'cb-before'), theirs('run-theirs')] });
+  // A linked worktree has the project's state but no journal of its own.
+  const linked = path.join(root, 'linked-checkout');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: project, windowsHide: true, stdio: 'ignore' });
+  git('commit', '-q', '--allow-empty', '-m', 'first');
+  git('worktree', 'add', '-q', '--detach', linked);
+  fs.cpSync(state, path.join(linked, '.harness'), { recursive: true, filter: (file) => file !== journal });
+  fs.unlinkSync(before);
+  try {
+    assert.deepEqual(ids(allRunsListing(linked).runs), ['run-early', 'run-now'], 'the main checkout\'s journal counts in a linked worktree');
+    assert.deepEqual(ids(allRunsListing(project).runs), ['run-early', 'run-now']);
+    assert.deepEqual(updateCostRecord(project), { updated: 2 });
+    assert.ok(fs.readFileSync(record, 'utf8').includes('run-early'.slice(0, 8)));
+  } finally {
+    fs.symlinkSync(project, before, 'junction');
+    fs.rmSync(journal);
+  }
+});
+
+test('an abandoned folder at the old place: its unfinished run stops the list, naming the home and the run', () => {
+  const stateOnly = path.join(root, 'state-only');
+  const brokenGit = path.join(root, 'broken-git');
+  fs.mkdirSync(path.join(stateOnly, '.harness'), { recursive: true });
+  writeFile(path.join(brokenGit, '.git'), `gitdir: ${path.join(root, 'nowhere')}\n`);
+  // hb's own files under .git, written by a monitor that kept running, make no repository.
+  const husk = path.join(root, 'husk');
+  fs.mkdirSync(path.join(husk, '.git/hb/agent-pool'), { recursive: true });
+  for (const folder of [stateOnly, brokenGit, husk]) {
+    nothingSaved();
+    oldHome({
+      runs: [run('run-early', 'cb-before'), run('run-stuck', 'cb-abandoned', { status: 'running' })],
+      projects: [...PROJECTS, { id: 'cb-abandoned', name: 'mine', default_cwd: folder }],
+    });
+    const message = messageOf(deliveryRuns);
+    for (const part of [INVENTORY_REFUSAL, base, 'run-stuck', 'workflow abandon run-stuck']) assert.ok(message.includes(part), `${folder}: ${part} is missing from: ${message}`);
+  }
+});
+
 // The placing rule in process: registration -> folder -> repository, looked up on disk at each call.
 test('a run is placed by the folder its project is registered under, never by a name or its own recorded folder', () => {
   const plain = path.join(root, 'plain-folder');

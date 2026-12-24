@@ -7,6 +7,10 @@ import { statePath, stateRel, currentWorkflow } from './names.mjs';
 import { creditsLine, creditsOf } from './provider-credits.mjs';
 import { refusalOf, refusalRoutes } from './provider-refusal.mjs';
 
+// The error of a failed step without Archon's beginning: "Bash node 'x' failed [exit 1]: ..." or, since Archon 0.20.2,
+// "Bash node 'x' failed [exit 1] running 'bash': ..." (DH-2739).
+export const stepCause = (error) => String(error ?? '').replace(/^(?:\w+ )?node '[^']*' failed(?: \[exit -?\d+\])?(?: running '[^']*')?: /i, '');
+
 // A hornbook-task run recorded interrupted (by its record or a journal line) whose implement step wrote neither
 // implement-diagnostic.json nor implement-stop.json was stopped before it did any work: nothing is left to continue (DH-1718).
 export function nothingToContinue(rows, run) {

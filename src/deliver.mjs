@@ -5,7 +5,7 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
-import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
+import { nothingToContinue, stepCause, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
@@ -610,7 +610,7 @@ export async function deliver(project, id, actor, {
     const failedStep = (res) => {
       const step = Object.keys(res.nodes ?? {}).find((n) => res.nodes[n] === 'failed');
       const check = ['verify', 'final-gate'].includes(step) && res.failedChecks?.find((c) => c.startsWith('check '));
-      const error = check || res.nodeErrors?.[step]?.replace(/^(?:\w+ )?node '[^']*' failed(?: \[exit -?\d+\])?: /i, '').replace(/[\s.]+$/, '');
+      const error = check || stepCause(res.nodeErrors?.[step]).replace(/[\s.]+$/, '');
       return step ? `${step} failed${error ? `: ${error}` : ''}` : '';
     };
     const failure = (res) => { const failed = failedStep(res); return failed && `: ${failed}`; };

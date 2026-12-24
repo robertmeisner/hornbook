@@ -23,7 +23,7 @@ import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
-import { importCommits, refine, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
+import { git as importedGit, importCommits, refine, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
@@ -441,12 +441,53 @@ test('a fast lane that is over names the full-route recovery', async () => {
   };
   const recovery = '; use hb task fast-lane DH-1 --full --as <coordinator-or-po>, then hb deliver DH-1 --as codex:worker for repair, independent re-review and fresh checks';
   for (const [end, source] of Object.entries(sources)) {
+    // Only the check the change did not break can pass on the same commit, so only that end names the resume too (DH-2739).
+    const repeat = end === 'a check the change did not break'
+      ? '; when the cause lies outside the change, fix it and run hb run --resume run-1 --as codex:worker first: it runs the checks again and does not build again' : '';
     const { launched, 'a later call': later } = meetings(source);
     const built = await deliver(launched.project, 'DH-1', 'codex:worker', launched.deps);
-    assert.deepEqual([built.outcome, built.reason], ['blocked', `source run did not produce a reviewed task ready for integration${recovery}`], end);
+    assert.deepEqual([built.outcome, built.reason], ['blocked', `source run did not produce a reviewed task ready for integration${recovery}${repeat}`], end);
     const again = await deliver(later.project, 'DH-1', 'codex:worker', later.deps);
-    assert.deepEqual([again.outcome, again.reason], ['blocked', `resumed source run run-1 did not produce a reviewed task ready for integration; read its evidence, fix the cause, then run hb deliver DH-1 again${recovery}`], end);
+    assert.deepEqual([again.outcome, again.reason], ['blocked', `resumed source run run-1 did not produce a reviewed task ready for integration; read its evidence, fix the cause, then run hb deliver DH-1 again${recovery}${repeat}`], end);
     assert.deepEqual([launched.calls, later.calls], [['hornbook-task'], []], end);
+  }
+});
+
+// DH-2739: a run whose review step could not run has its result on record, so no source attempt is left open. The later
+// call reads the real run files and goes on with that run while the task branch ends at the run's last commit.
+test('a later call at REVIEW goes on with a recorded run that nothing could judge, and builds anew once the task branch moved', async () => {
+  for (const source of [REVIEW_NOT_RUN, withSetup(secondReview(LONG_SETUP), 'post-fix/1', 1)]) {
+    for (const moved of [false, true]) {
+      const receipt = 'receipts/DH-1/run/run-1.json';
+      const status = reviewStatus();
+      const f = fixture({ stage: 'REVIEW', status, history: [{ task: 'DH-1', type: 'run', receipt }],
+        receipts: { [receipt]: { task: 'DH-1', type: 'run', run: 'run-1', verdict: 'blocked', release: 'r2', delivery: { outcome: 'pushed' } } },
+        resume: { run: 'run-1', status: 'completed', verdict: 'passed', recorded: { delivery: { outcome: 'unchanged' } } } });
+      const git = (...args) => importedGit(f.project, ...args);
+      git('init', '-q');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'the build');
+      const head = git('rev-parse', 'HEAD'), worktree = path.join(f.project, 'run-worktree');
+      git('worktree', 'add', '-q', '-b', 'hb/run-1', worktree, head);
+      status.claim = { actor: { id: 'codex:worker' }, receipt: 'claim.json', baseline: head };
+      status.inputs = { taskBranch: moved ? 'c'.repeat(40) : head };
+      const artifacts = source.artifacts ?? fs.mkdtempSync(path.join(TEST_TMP, 'review-not-run-'));
+      const proof = { task: 'DH-1', version: 'v', actor: 'codex:worker', claimReceipt: 'claim.json', claimBaseline: head, baseline: head, release: 'r2', branch: 'hb/run-1' };
+      const provenance = { ...proof, run: 'run-1', workflow: 'hornbook-task', criteriaSnapshot: { id: 'DH-1', version: 'v' } };
+      const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(data)); };
+      write(path.join(artifacts, 'provenance.json'), provenance);
+      write(path.join(artifacts, 'implement-diagnostic.json'), { ok: true, blocked: false, checks: 'passed', message: 'complete' });
+      write(path.join(artifacts, 'run-record.json'), { ...source, artifacts, provenance, workingPath: worktree, completedAt: '2026-01-01T00:00:00Z' });
+      write(path.join(f.project, '.harness/active.json'), { release: 'r2' });
+      writeDeliveryLine(f.project, { run: 'run-1', workflow: 'hornbook-task', deliveryLaunch: proof });
+      writeDeliveryLine(f.project, { run: 'run-1', workflow: 'hornbook-task', artifacts, verdict: 'blocked' });
+      f.deps.deliveryRuns = deliveryLines;
+      const continued = [];
+      f.deps.continueRun = async (_project, opts) => { continued.push(opts); return { started: { run: opts.runId } }; };
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'admission-required', result.reason);
+      assert.deepEqual([f.calls, continued, f.resumed], moved ? [['hornbook-task'], [], []]
+        : [[], [{ mode: 'resume', runId: 'run-1', actor: 'codex:worker' }], ['run-1']], result.reason);
+    }
   }
 });
 
@@ -454,7 +495,7 @@ test('any other end names the failed step with its error, and neither the full r
   const sources = {
     'the build did not finish': [NOT_BUILT, 'implement failed: provider reported unknown: not logged in'],
     'a check red before the review': [red(ended({ verify: 'failed' }, { verify: "Bash node 'verify' failed [exit 1]: no diagnostic output" })), 'verify failed: check test failed (log: check-test.log): failing test: adds'],
-    'checks that cannot start': [ended({ 'implement-result': 'failed', verify: 'failed' }, { 'implement-result': "Bash node 'implement-result' failed [exit 1]: GATE FAILED: checks cannot start (test): the database is down" }), 'implement-result failed: GATE FAILED: checks cannot start (test): the database is down'],
+    'checks that cannot start': [ended({ 'implement-result': 'failed', verify: 'failed' }, { 'implement-result': "Bash node 'implement-result' failed [exit 1] running 'bash': GATE FAILED: checks cannot start (test): the database is down" }), 'implement-result failed: GATE FAILED: checks cannot start (test): the database is down'],
     'the repair did not finish': [red(ended({ ...REVIEWED, 'fix-r1': 'failed' }, { 'fix-r1': "Node 'fix-r1' failed: provider reported unknown: not logged in" })), 'fix-r1 failed: provider reported unknown: not logged in'],
     'the repair may not be reviewed': [ended({ ...REPAIRED, 'review-head-r2': 'failed' }, { 'review-head-r2': "Bash node 'review-head-r2' failed [exit 1]: GATE FAILED: this branch holds a merge" }), 'review-head-r2 failed: GATE FAILED: this branch holds a merge'],
     'an approved build failed its last gate': [lastGate('connection reset'), 'final-gate failed: connection reset'],

@@ -602,20 +602,22 @@ test('a failed attempt names the failed step, the failed check or the outside st
     run(1, 'DH-1864', 'blocked', { workflow: 'hornbook-groom', recordExtra: { status: 'cancelled', stopped: null, failedChecks: [],
       problems: ['gate final-gate is failed', gone, 'limit outcome: the run is cancelled, not failed'],
       nodes: { 'refine-cycle-check-r3': 'completed', 'refine-cycle': 'failed', integrity: 'completed', 'final-gate': 'failed' },
-      nodeErrors: { 'refine-cycle': "Bash node 'refine-cycle' failed [exit 1]: refine-cycle reached its limit of 3 rounds without settling", 'final-gate': "Bash node 'final-gate' failed [exit 1]: no diagnostic output" } } }),
+      nodeErrors: { 'refine-cycle': "Bash node 'refine-cycle' failed [exit 1] running 'bash': refine-cycle reached its limit of 3 rounds without settling", 'final-gate': "Bash node 'final-gate' failed [exit 1]: no diagnostic output" } } }),
     run(2, 'DH-1853', 'blocked', { recordExtra: { status: 'cancelled', stopped: null, failedChecks: [], problems: ['gate final-gate is failed', gone],
       nodes: { 'review-r1': 'completed', 'save-review-r1': 'failed', 'review-cycle': 'failed', 'final-gate': 'failed' },
       nodeErrors: { 'save-review-r1': `Bash node 'save-review-r1' failed [exit 1]: ${REVIEW}`, 'review-cycle': "Bash node 'review-cycle' failed [exit 1]: [stderr] other text", 'final-gate': "Bash node 'final-gate' failed [exit 1]: [stderr] other text" } } }),
     run(3, 'DH-3', 'blocked', { recordExtra: { problems: ['gate verify is failed', 'checks failed'], nodes: { implement: 'completed', verify: 'failed' },
-      nodeErrors: { verify: "Bash node 'verify' failed [exit 1]: verify stopped" }, failedChecks: ['check test failed (log: test.log): failing test: x'] } }),
+      nodeErrors: { verify: "Bash node 'verify' failed [exit 1] running 'bash': verify stopped" }, failedChecks: ['check test failed (log: test.log): failing test: x'] } }),
     run(4, 'DH-4', 'interrupted', { recordExtra: { cause: 'archon process exited', signal: 'SIGTERM' }, rowExtra: { by: 'claude:dh-coordinator' } }),
+    run(5, 'DH-5', 'blocked', { recordExtra: { problems: ['gate final-gate is failed', 'worktree left'], nodes: { 'final-gate': 'failed' },
+      nodeErrors: { 'final-gate': "Bash node 'final-gate' failed [exit 1] running 'bash': no diagnostic output" } } }),
   ]);
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
   const read = async () => ({ tasks: [] });
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 }, projects: [project], read, metrics: noMetrics });
   const failed = [...section(body, 'ov-done').matchAll(/<tr class="ov-failed"[^>]*>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
-  assert.equal(failed.length, 4);
-  const [groom, build, checked, stopped] = failed;
+  assert.equal(failed.length, 5);
+  const [groom, build, checked, stopped, silent] = failed;
   assert.equal(text(groom[3]), 'refine-cycle', 'the Step column is unchanged');
   assert.equal(text(groom[5]), 'refine-cycle reached its limit of 3 rounds without settling (run cancelled)', 'the failed step\'s error, without Archon\'s prefix');
   assert.equal(text(build[3]), 'save-review-r1');
@@ -624,6 +626,7 @@ test('a failed attempt names the failed step, the failed check or the outside st
   assert.equal(unescape(fold[1]), `${REVIEW} (run cancelled)`, 'the failed step\'s error, then the cancelled note');
   assert.equal(text(checked[5]), 'check test failed (log: test.log): failing test: x', 'the failed check comes before the step error');
   assert.equal(text(stopped[5]), 'stopped from outside (SIGTERM): archon process exited, recorded by claude:dh-coordinator');
+  assert.equal(text(silent[5]), 'worktree left', 'a step that left no output is no reason, so the next problem is');
 });
 
 // ---- DH-1438: the trend, in the Quality and cost section opened by ?quality=1 (DH-1603), from an injected metrics reader---------------------------------------------------

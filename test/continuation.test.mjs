@@ -237,3 +237,53 @@ test('a fast-lane build its check ended, still under its own claim, names the mo
   assert.match(result.reason, /fast lane check failed/);
   assert.equal(result.nextAction, 'hb task fast-lane APP-1 --full --as <coordinator-or-po>');
 });
+
+// DH-2739: a build that finished and that its review step, or the setup of the checks after an approving review, could not judge.
+function unjudged() {
+  const f = fixture();
+  const tree = path.join(f.project, 'run-worktree');
+  fs.mkdirSync(tree);
+  git(tree, 'init', '-q', '-b', 'task-run');
+  git(tree, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'the build');
+  Object.assign(f.record, { workingPath: tree, problems: ['gate final-gate is failed'],
+    nodes: { 'implement-result': 'completed', verify: 'completed', 'review-r1': 'failed', 'review-cycle': 'failed', 'final-gate': 'failed' },
+    nodeErrors: { 'review-r1': "Node 'review-r1' failed: provider reported unknown: not logged in.", 'review-cycle': "Bash node 'review-cycle' failed [exit 1] running 'bash': round 1 failed" } });
+  fs.unlinkSync(path.join(f.artifacts, 'implement-stop.json'));
+  f.write('artifacts/implement-diagnostic.json', { ok: true, blocked: false, checks: 'passed', message: 'complete' });
+  Object.assign(f.input, { decisions: [], stage: 'REVIEW', taskHead: git(tree, 'rev-parse', 'HEAD') });
+  return { ...f, select: () => { f.write('artifacts/run-record.json', f.record); f.journal(); return f.select(); } };
+}
+
+test('at REVIEW a finished build that nothing could judge is continued in the same run, and only while hb run --resume would accept it', () => {
+  const chosen = unjudged().select();
+  assert.deepEqual([chosen?.action, chosen?.run], ['resume', run]);
+  assert.match(chosen.reason, /review-r1 failed: provider reported unknown: not logged in/);
+  // The setup of the checks after an approving second review; the same step with a setup that passed was a red check.
+  for (const [exitCode, action] of [[1, 'resume'], [0, undefined]]) {
+    const f = unjudged();
+    f.record.nodes = { 'review-r2': 'completed', 'save-review-r2': 'failed' };
+    f.record.nodeErrors = { 'save-review-r2': "Bash node 'save-review-r2' failed [exit 1] running 'bash': review 2: approve, 0 finding(s)" };
+    fs.mkdirSync(path.join(f.artifacts, 'post-fix/1'), { recursive: true });
+    f.write('artifacts/post-fix/1/check-setup.json', { exitCode });
+    assert.equal(f.select()?.action, action, `setup exit code ${exitCode}`);
+  }
+  const cases = {
+    'another release': (f) => f.write('.harness/active.json', { release: 'new' }),
+    'another claim': (f) => { f.input.claim = { ...claim, receipt: 'reclaimed.json' }; },
+    'another task version': (f) => { f.input.version = 'c'.repeat(64); },
+    'a worktree that is gone': (f) => { f.record.workingPath = path.join(f.project, 'gone'); },
+    'a task branch with a newer commit': (f) => { f.input.taskHead = 'c'.repeat(40); },
+    'an unknown task branch': (f) => { f.input.taskHead = null; },
+    'a spend stop': (f) => { f.record.stopped = 'review-r1 reached its cap'; },
+    'an adopted run': (f) => f.rows.push({ run: 'other', deliveryLaunch: { continuation: { mode: 'adopt', sourceRun: run } } }),
+    'a cancelled run': (f) => { f.record.status = 'cancelled'; },
+    'a red check': (f) => { f.record.nodes = { verify: 'failed' }; f.record.failedChecks = ['check test failed']; },
+    'a task back at IMPLEMENTING': (f) => { f.input.stage = 'IMPLEMENTING'; },
+    'a caller that gives no stage': (f) => { delete f.input.stage; },
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    const f = unjudged();
+    change(f);
+    assert.equal(f.select(), null, name);
+  }
+});

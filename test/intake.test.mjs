@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { ledgerTip, makeProject, run, snapshot, task, tmp } from './backlog-helpers.mjs';
+import { parseTask, renderTask } from '../components/backlog/lib/format.mjs';
+import { ledgerTip, makeProject, run, snapshot, task, taskPath, tmp } from './backlog-helpers.mjs';
 import { intakeGithub } from '../src/intake.mjs';
 
 const AS = 'claude:coord';
@@ -78,6 +79,44 @@ test('intake: one task per source', () => {
   const res = intake(project, [71, 7, 9].map((n) => ({ source: issue(n), title: `Issue ${n}`, body: '' })));
   assert.deepEqual(res.duplicates, [{ task: first, source: issue(71) }]);
   assert.deepEqual(res.filed.map((f) => f.source), [issue(7), issue(9)]);
+});
+
+// DH-2679: the card's text as a groom leaves it (its Description written anew) or without a field, saved.
+const rewrite = (project, id, change) => {
+  const file = taskPath(project, id);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.notEqual(change(text), text);
+  fs.writeFileSync(file, change(text));
+  task(project, ['save', id], { as: AS });
+};
+const newText = (text) => {
+  const loaded = parseTask(text);
+  return renderTask(loaded.meta, { ...loaded.sections, description: 'People lose their work when they save. This repairs it.' });
+};
+const noField = (text) => text.replace(/^source:.*\n/m, '');
+
+test('an issue is filed once, also after a groom rewrote its task', () => {
+  const { project } = base();
+  const event = { source: issue(380), title: 'Crash on save', body: 'It fails.' };
+  assert.equal(intake(project, [event]).filed[0].task, 'DH-1');
+  rewrite(project, 'DH-1', newText);
+  const again = intake(project, [event]);
+  assert.deepEqual([again.filed, again.duplicates], [[], [{ task: 'DH-1', source: issue(380) }]]);
+});
+
+test('a source counts by its field or its line, and by neither once both are gone', () => {
+  const { project } = base();
+  const event = (n) => ({ source: issue(n), title: `Issue ${n}`, body: 'text' });
+  intake(project, [event(1), event(2)]);
+  const version = () => task(project, ['status', 'DH-2', '--json']).version;
+  // DH-1 as an earlier release filed it: only the line. DH-2 after a groom: only the field.
+  rewrite(project, 'DH-1', noField);
+  rewrite(project, 'DH-2', newText);
+  assert.deepEqual(intake(project, [event(1), event(2)]), { filed: [], duplicates: [{ task: 'DH-1', source: issue(1) }, { task: 'DH-2', source: issue(2) }], invalid: [], left: 0 });
+  const before = version();
+  rewrite(project, 'DH-2', noField);
+  assert.equal(version(), before);
+  assert.deepEqual(intake(project, [event(2)]).filed, [{ task: 'DH-3', source: issue(2) }]);
 });
 
 test('intake: at most 5 per call', () => {

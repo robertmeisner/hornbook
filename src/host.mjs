@@ -62,22 +62,28 @@ function revisionFiles(repo, builder) {
   });
 }
 
-export function verifyHost(root, builder) {
+function searchImports(root, files) {
+  for (const file of files.filter((f) => f.endsWith('.mjs'))) {
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    const imports = text.matchAll(/^\s*(?:import|export)\s+(?:[^'\"\n]*?\s+from\s*)?['\"](\.{1,2}\/[^'\"]+)['\"]/gm);
+    for (const [, specifier] of imports) {
+      const target = path.relative(root, path.resolve(root, path.dirname(file), specifier)).split(path.sep).join('/');
+      if (!files.includes(target)) throw new Error(`missing host import ${target}`);
+    }
+  }
+}
+
+// The fingerprint covers every file the search for imports reads, so a copy that was searched when it entered the store
+// and still has its fingerprint is not searched again. One that differs is, so that the message names a lost file.
+export function verifyHost(root, builder, { entering = false } = {}) {
   if (!fullHash(builder) && !revision(builder)) throw new Error(`release has no complete host fingerprint or recorded revision; ${recovery}`);
   try {
     const files = hostFiles(root);
     if (required.some((f) => !files.includes(f)) || files.some((f) => !fs.lstatSync(path.join(root, f)).isFile())) throw new Error('missing or non-regular host file');
-    for (const file of files.filter((f) => f.endsWith('.mjs'))) {
-      const text = fs.readFileSync(path.join(root, file), 'utf8');
-      const imports = text.matchAll(/^\s*(?:import|export)\s+(?:[^'\"\n]*?\s+from\s*)?['\"](\.{1,2}\/[^'\"]+)['\"]/gm);
-      for (const [, specifier] of imports) {
-        const target = path.relative(root, path.resolve(root, path.dirname(file), specifier)).split(path.sep).join('/');
-        if (!files.includes(target)) throw new Error(`missing host import ${target}`);
-      }
-    }
-    if (fullHash(builder)) {
-      if (treeHash(root, files) !== builder.hostFingerprint) throw new Error('host fingerprint differs');
-    } else {
+    const differs = fullHash(builder) && treeHash(root, files) !== builder.hostFingerprint;
+    if (entering || differs || !fullHash(builder)) searchImports(root, files);
+    if (differs) throw new Error('host fingerprint differs');
+    if (!fullHash(builder)) {
       withRepository(path.join(root, '.git'), (repo) => {
         const entries = revisionFiles(repo, builder);
         if (JSON.stringify(entries.map((e) => e.file).sort()) !== JSON.stringify(files)) throw new Error('recorded revision host files differ');
@@ -129,7 +135,7 @@ export function importHost(source, builder, env = process.env) {
         if (repo !== store) fs.rmSync(repo, { recursive: true, force: true });
       }
     }
-    verifyHost(temp, builder);
+    verifyHost(temp, builder, { entering: true });
     try { fs.renameSync(temp, dest); } catch (e) { if (!fs.existsSync(dest)) throw e; }
     verifyHost(dest, builder);
     if (process.platform !== 'win32') for (const file of hostFiles(dest)) fs.chmodSync(path.join(dest, file), 0o444);

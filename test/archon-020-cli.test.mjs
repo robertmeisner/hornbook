@@ -6,11 +6,12 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
+import { uncollected } from './uncollected.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { writeFile, writeJson } from '../src/util.mjs';
-import { archonEnv, archonProjects, cancelRun } from '../src/archon.mjs';
+import { archonEnv, archonProjects, cancelRun, gone } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
 
@@ -122,6 +123,11 @@ test('stop cancels then abandons a still active run', () => {
   assert.deepEqual(commands().filter(([, verb]) => verb !== 'get'), [
     ['workflow', 'cancel', '--run', id, '--json'], ['workflow', 'abandon', '--run', id, '--json'],
   ]);
+});
+test('an ended process that nobody collected counts as gone', { skip: process.platform !== 'linux' }, async t => {
+  const { pid, parent } = await uncollected(t);
+  assert.equal(gone(pid), true);
+  assert.equal(gone(parent), false);
 });
 test('a failed terminal answer exits 1 even though wait succeeded', t => {
   const flag = path.join(TEST_TMP, 'failed');

@@ -149,7 +149,7 @@ It depends only on the cycle node and uses `trigger_rule: all_done`.
 
 ## Gate rules
 
-`src/build.mjs` lines 65-92:
+`src/models.mjs` lines 167-194:
 
 ```js
 // A skipped ancestor would let a run complete without its gate executing.

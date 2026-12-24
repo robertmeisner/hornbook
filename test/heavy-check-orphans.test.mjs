@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { acquireHeavyCheckSync, lockDirectory, slotName } from '../components/backlog/lib/heavy-checks.mjs';
+import { acquireHeavyCheckSync, groupGone, identityGone, lockDirectory, processStart, slotName } from '../components/backlog/lib/heavy-checks.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { uncollected } from './uncollected.mjs';
 
 const linux = { skip: process.platform !== 'linux' };
 const term = [10000, 103, 'SIGTERM'];
@@ -108,4 +110,68 @@ test('host reports cleanup of slot 2 even when slot 1 opens first', linux, () =>
 
 test('a helper born during grace receives SIGTERM alongside the original helper', linux, () => {
   assert.deepEqual(observe('new helper'), [term, [10000, 105, 'SIGTERM'], kill, [15000, 105, 'SIGKILL']]);
+});
+
+// DH-2695: newer kernels answer ESRCH for the environment of a kernel thread (S) and of an ended, uncollected process (Z).
+test('a process without memory of its own does not keep the slot of a finished check', linux, async (t) => {
+  for (const state of ['S', 'Z']) await t.test(state, () => {
+    const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-no-memory-'));
+    const proc = path.join(home, 'proc'), environ = path.join(proc, '103', 'environ');
+    fs.mkdirSync(path.dirname(environ), { recursive: true });
+    fs.writeFileSync(path.join(proc, '103', 'stat'), `103 (kthreadd) ${state} 1 ${'0 '.repeat(17)}3`);
+    const lines = [];
+    const env = { HB_HOME: home, HB_TEST_PROC_ROOT: proc, HB_HEAVY_CHECKS: '1', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '2000' };
+    const holder = acquireHeavyCheckSync({ env, log: (line) => lines.push(line) });
+    assert.equal(holder.supervise({ pid: DEAD_PID, start: 1 }), true);
+    const { readFileSync } = fs;
+    fs.readFileSync = (name, ...args) => {
+      if (name === environ) throw Object.assign(new Error('no memory'), { code: 'ESRCH' });
+      return readFileSync(name, ...args);
+    };
+    try { assert.equal(holder.releaseSync(), true, lines.join('\n')); } finally { fs.readFileSync = readFileSync; }
+  });
+});
+
+for (const who of ['holder', 'supervisor']) {
+  test(`an ended ${who} that nobody collected does not keep the slot`, linux, async (t) => {
+    const { pid } = await uncollected(t);
+    const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-uncollected-'));
+    const env = { HB_HOME: home, HB_TEST_PROC_ROOT: path.join(home, 'proc'), HB_HEAVY_CHECKS: '1' };
+    fs.mkdirSync(env.HB_TEST_PROC_ROOT);
+    fs.mkdirSync(lockDirectory(env), { recursive: true });
+    const ended = { pid, start: processStart(pid) }, gone = { pid: DEAD_PID, start: 1 };
+    const [holder, supervisor] = who === 'holder' ? [ended, gone] : [gone, ended];
+    fs.writeFileSync(path.join(lockDirectory(env), slotName(1)), JSON.stringify({ version: 2, slot: 1, custody: randomBytes(16).toString('hex'), project: 'p', run: 'old', ...holder, supervisor }));
+    let reports = 0;
+    const log = (line) => { if (line.startsWith('still waiting') && ++reports === 10) throw new Error(line); };
+    assert.equal(acquireHeavyCheckSync({ env, log, waitLimitMs: 500, pollMs: 50 }).slot, 1);
+  });
+}
+
+test('a process whose state cannot be read counts as alive', linux, async (t) => {
+  const { pid } = await uncollected(t);
+  const { readFileSync } = fs;
+  fs.readFileSync = (name, ...args) => {
+    if (name === `/proc/${pid}/stat`) throw Object.assign(new Error('not allowed'), { code: 'EACCES' });
+    return readFileSync(name, ...args);
+  };
+  try {
+    assert.equal(identityGone({ pid, start: 1 }), false);
+    assert.equal(groupGone(pid), false);
+  } finally { fs.readFileSync = readFileSync; }
+});
+
+test('a group counts as gone only when every member has ended, also one that started during the look', linux, () => {
+  const { readFileSync, readdirSync } = fs, { kill } = process;
+  for (const [late, gone] of [['S', false], ['Z', true]]) {
+    let lists = 0;
+    fs.readdirSync = (name, ...args) => (name === '/proc' ? (lists++ ? ['700', '701'] : ['700']) : readdirSync(name, ...args));
+    fs.readFileSync = (name, ...args) => {
+      if (name === '/proc/700/stat') return `700 (sh) Z 1 700 ${'0 '.repeat(16)}1`;
+      if (name === '/proc/701/stat') return `701 (sh) ${late} 1 700 ${'0 '.repeat(16)}2`;
+      return readFileSync(name, ...args);
+    };
+    process.kill = () => true;
+    try { assert.equal(groupGone(700), gone); } finally { Object.assign(fs, { readFileSync, readdirSync }); process.kill = kill; }
+  }
 });

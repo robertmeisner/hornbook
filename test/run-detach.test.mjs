@@ -1287,7 +1287,8 @@ test('a detached task launch reads no identical run list twice before the run st
     if (start === undefined) return (start = realNow());
     return calls('run').length ? start + FAST.confirmMs - 0.5 : start;
   });
-  await launchDetached(project, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1', timing: FAST });
+  // The supervisor's timed look for its run is no read of the launch: its interval outlasts this case.
+  await launchDetached(project, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1', timing: { ...FAST, spendMs: 3600000 } });
   const all = calls();
   const first = all.findIndex((a) => a[0] === 'run');
   assert.ok(first > 0, JSON.stringify(all));

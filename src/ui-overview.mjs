@@ -7,6 +7,7 @@
 // rate and cost and the six-week trend of DH-1438) is read only on `?quality=1`, from the Metrics view's kept reads.
 import fs from 'node:fs';
 import path from 'node:path';
+import { stepCause } from '../components/backlog/lib/continuation.mjs';
 import { errorView, listArgs } from './ui-backlog.mjs';
 import { readPreview } from './clean-preview.mjs';
 import { ago, MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
@@ -189,7 +190,7 @@ function attemptReason(record, row, step, dir, cancelledBy) {
   const outside = row.verdict === 'interrupted' && (cause || signal || by)
     ? `stopped from outside${signal ? ` (${signal})` : ''}${cause ? `: ${cause}` : ''}${by ? `, recorded by ${by}` : ''}` : null;
   const check = firstText(record?.failedChecks?.filter?.((x) => !/evidence unavailable/.test(x)));
-  const error = told(String(record?.nodeErrors?.[step] ?? '').replace(/^\w+ node '[^']*' failed(?: \[exit -?\d+\])?: /, ''));
+  const error = told(stepCause(record?.nodeErrors?.[step]));
   const stepError = error && error !== 'no diagnostic output' ? error : null;
   const passed = stepError && passedOnly(stepError);
   const reason = (GATE_SUMMARY.test(problems[0]?.trim()) ? null : problems[0]) ?? outside ?? check

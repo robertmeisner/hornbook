@@ -864,8 +864,8 @@ export function laneCheck(project, request = null) {
             if (reason) withheld = `quick tier ${name}: ${reason}`;
           }
           if (list) lists[tier]?.set(name, list);
-          // A failed record keeps the mark too, for the verdict's line; reuse and landing take no failed record (DH-2891).
-          return (list || r.exitCode !== 0) && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
+          // A failed afterFix record keeps the mark too, for the verdict's line; reuse and landing take no failed record (DH-2891).
+          return (list || (tier === 'afterFix' && r.exitCode !== 0)) && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
         };
         // A passed quick or afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone,
         // except that a passed record marked wholeSuite stands in its full check's place, which does not run (DH-1455); a

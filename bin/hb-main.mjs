@@ -39,6 +39,7 @@ import { promote } from '../src/promote.mjs';
 import { soak, soakLines } from '../src/soak.mjs';
 import { cut } from '../src/cut.mjs';
 import { stepTable } from '../src/costs.mjs';
+import { buildReceipts } from '../src/run-receipts.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
 import { ablationItems, ablationListText, ablationPlanText, ablationReport, ablationText, writeVariants } from '../src/ablation.mjs';
@@ -618,7 +619,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         return;
       }
       if (args.length !== 1 || args[0] !== 'report') throw new Error('usage: hb runs report [--days <n>] [--end <date>] [--json]');
-      const result = report(project, { days: opts.days, end: opts.end });
+      const result = report(project, { days: opts.days, end: opts.end, readReceipts: (first) => buildReceipts(project, first) });
       if (opts.json) show(result); else console.log(formatReport(result));
     },
     replay: () => {

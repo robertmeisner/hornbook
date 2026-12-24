@@ -25,7 +25,7 @@ import { oneLine, timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { capsLine, capStop, chargeMode, dailyListing, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
-import { runAttribution } from './runs.mjs';
+import { isFastLaneStop, runAttribution, stopCause } from './runs.mjs';
 import { listedRow, ownRuns } from './own-runs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { fillResumedSteps, transcriptFolderOf } from './transcript-usage.mjs';
@@ -1266,6 +1266,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // failed review attempts. Archon's own node output and the gates stay in the record as evidence. A run paused at the
   // decision wait instead names its items and the command that records their answers.
   const decisionWait = kind === 'hornbook-task' && detail.status === 'paused' ? decisionWaitOf(detail) : null;
+  let implementChecks = null;
   if (kind === 'hornbook-task') {
     let diagnostic = null;
     try { diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null); } catch { /* no or unreadable diagnostic */ }
@@ -1277,6 +1278,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
       const items = diagnostic.coordinatorItems ?? [];
       problems.push(`For each item of run ${runId}, the PO can use hb task interpret <id> --run ${runId} --question '<item>' with --criterion and --answer for a question or --done for a completed action. hb run --resume keeps the run's worktree; a new run starts a fresh one, so actions done only in the old worktree are lost.${items.some((item) => /main checkout/i.test(item)) ? ' Do the action in the main checkout; other worktrees may need to drain first.' : ''}`);
     }
+    if (diagnostic?.checks === 'failed' && ['implement', 'implement-result'].some((n) => states[n] === 'failed')) implementChecks = 'failed';
     const stoppedChecks = checksBlockedProblem(artifacts);
     if (stoppedChecks) problems.push(stoppedChecks);
   }
@@ -1454,7 +1456,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     ...(outcome && { outcome, limit }),
     ...(repaired && { outcome: 'refusal-repaired', archonStatus: detail.status, refusals: refused }),
     artifacts: exists(artifacts) ? artifacts : null,
-    problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
+    problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), ...(implementChecks && { implementChecks }), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
     ...(decisionWait && { decisionWait: { node: decisionWait.nodeId, form: decisionWait.form ?? null, items: decisionItems(artifacts) } }),
     ...(bindings && { bindings }),
@@ -1514,6 +1516,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     const cancelledBy = cancellationCaller(journalLines(project).filter(row => row.run === runId));
     if (cancelledBy) verdictRow.cancelledBy = cancelledBy;
   }
+  const why = kind === 'hornbook-task' ? stopCause(record, record.verdict) : null;
+  if (why) verdictRow.stopCause = why;
   // A caller that writes the receipts after this read hands the line back and writes it once they are in, so a recording
   // killed partway leaves no verdict line that makes the run look recorded.
   if (deferVerdict) { deferVerdict.row = verdictRow; deferVerdict.unfinishedBefore = unfinishedBefore; } else appendRunsLine(project, verdictRow);
@@ -4744,8 +4748,11 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     const writeVerdict = () => {
       const row = deferred.row;
       if (!row) return;
-      const duplicate = !reverify && !deferred.unfinishedBefore && journalLines(project).some((r) => r?.run === row.run && (Number(r.attempt) || 0) === (Number(row.attempt) || 0) && r.verdict === row.verdict);
-      if (duplicate) return;
+      const earlier = journalLines(project).filter((r) => r?.run === row.run && (Number(r.attempt) || 0) === (Number(row.attempt) || 0) && r.verdict === row.verdict);
+      if (earlier.length && !reverify && !deferred.unfinishedBefore) return;
+      // The reason written first for the attempt stays, as in its receipt.
+      const why = earlier.find((r) => r.stopCause)?.stopCause;
+      if (why) row.stopCause = why;
       appendRunsLine(project, row);
       return row;
     };
@@ -6316,6 +6323,15 @@ export function withQuestions(content, questions) {
   return notes >= 0 ? `${content.slice(0, notes)}${section}${content.slice(notes)}` : `${content.replace(/\n*$/, '\n\n')}${section.trimEnd()}\n`;
 }
 
+// What a run receipt says of the build's start and, for one that did not pass, why it stopped: one fixed word, never a text
+// from the run. Not named `cause`: an interrupted run's record and journal line keep Archon's own text under that name.
+function stopFields(record) {
+  const why = stopCause(record, record.verdict);
+  const started = Date.parse(record.startedAt);
+  return { ...(Number.isFinite(started) && { startedAt: new Date(started).toISOString() }), ...(why && { stopCause: why }),
+    ...(isFastLaneStop(record, record.verdict) && { fastLaneStop: true }), ...(record.checksNotApplicable?.state === 'not-applicable' && { checksNotApplicable: true }) };
+}
+
 export function buildBatch(record, { actor, artifacts, status, head, tree, delivery, id = String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0] }) {
   const provenance = record.provenance;
   if (!id) return { id: null, batch: null };
@@ -6330,7 +6346,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       ...(attempt > 0 && record.continuation?.mode && { recovery: record.continuation.mode }),
       ...(delivery ? { delivery } : {}), tokens: record.tokens,
       ...(readJson(path.join(artifacts, 'task-context.json'), null)?.interpretations?.length ? { interpretations: readJson(path.join(artifacts, 'task-context.json')).interpretations } : {}),
-      ...(record.spend && { spend: { usd: record.spend.usd, tokens: record.spend.tokens } }), stopped: record.stopped ?? null });
+      ...(record.spend && { spend: { usd: record.spend.usd, tokens: record.spend.tokens } }), stopped: record.stopped ?? null, ...stopFields(record) });
     if (record.problems?.some((p) => p.startsWith('review mismatch:') || p.startsWith('review unconfirmed:'))) return { id, batch };
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     // In attempt 1 or later the reviewer's attempt-less reference to its own earlier round means this attempt's round (DH-1630).
@@ -6609,6 +6625,13 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
       const same = fields.every((k) => prior[k] === undefined || runReceipt[k] === undefined
         || canonical(prior[k]) === canonical(runReceipt[k]));
       if (same && !retry) batch.receipts = batch.receipts.filter((r) => r !== runReceipt);
+      // The start and the reason written first stay (DH-2863): a later look can find the worktree gone, and the ledger
+      // refuses a receipt that differs from the earlier one.
+      if (prior.startedAt) runReceipt.startedAt = prior.startedAt;
+      if (prior.stopCause && runReceipt.verdict !== 'passed') {
+        runReceipt.stopCause = prior.stopCause;
+        if (prior.fastLaneStop) runReceipt.fastLaneStop = true; else delete runReceipt.fastLaneStop;
+      }
     }
   }
   const file = path.join(record.artifacts, 'receipts-batch.json');

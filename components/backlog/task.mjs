@@ -34,6 +34,8 @@ export { handedOverRoleValue, ownershipOverlap } from './commands/editing.mjs';
 // The review records workflow runs write: a private e-mail address in their text is masked, not refused (DH-2187).
 export const MASKED_TYPES = new Set(['draft', 'grill', 'review', 'recheck', 'adjudication', 'run', 'verify']);
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
+// Says that this script can be loaded at once and answers hb's reads in hb's own process (src/task-reads.mjs, DH-2829).
+export const IN_PROCESS_READS = 1;
 
 // The state of the call in progress, set by runSync() or run() and null between calls:
 // { project, env, cwd, stdout: [text], stderr: [text], writers: { stdout, stderr }, status, store, cmd }.
@@ -165,6 +167,8 @@ function built(commit, keep = keepsModel()) {
 // Its other reads (true) share the model alone, so a task's page is derived when it is asked for.
 const KEPT_READS = new Set(['list', 'report', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show', 'who', 'verify', 'brief', 'start', 'goals show']);
 let kept = null;
+// Lets the kept model go, for a process that lives on after its reads.
+export function dropModel() { kept = null; batchCommit = null; }
 const keepsModel = () => !!call.keepModel && (KEPT_READS.has(call.cmd) || KEPT_READS.has(`${call.cmd} ${call.sub}`));
 function keptModel(commit) {
   if (!keepsModel() || kept?.commit !== commit || kept.project !== call.project || kept.route !== (call.route.key ?? null)) return null;
@@ -1294,9 +1298,10 @@ const main = () => { try { return pathToFileURL(fs.realpathSync(process.argv[1])
 if (main()) {
   // A reader that closes early (hb task list | head) ends the script quietly, not with a stack trace.
   process.stdout.on('error', (e) => { if (e.code === 'EPIPE') process.exit(0); throw e; });
-  const res = await run(process.argv.slice(2), {
+  // No top-level await, which would keep hb from loading this file at once. A command that never settles exits 1.
+  process.exitCode = 1;
+  run(process.argv.slice(2), {
     project: process.env.HB_PROJECT ?? path.resolve(HERE, '../..'), env: process.env, cwd: process.cwd(),
     stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s),
-  });
-  process.exitCode = res.status;
+  }).then((res) => { process.exitCode = res.status; });
 }

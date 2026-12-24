@@ -13,6 +13,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
+import { statePath } from '../src/names.mjs';
 import { METRICS_VIEW, overviewHeadline, overviewTrend, readMetrics } from '../src/ui-metrics.mjs';
 
 const fixture = () => snapshot('ui-metrics', () => setup(1));
@@ -731,22 +732,54 @@ test('dashboard: a period without any run says once that nothing ran', async (t)
     const { body } = await settled(at('/p/shop/metrics'));
     assert.match(body, /<p class="empty">Nothing ran in this period<\/p>/);
     assert.equal(body.match(/\bran in\b/g)?.length, 1, 'once');
+    assert.ok(!body.includes('cannot be read on this computer'), 'counts of 0 are no unreadable records');
     for (const part of ['class="tile"', 'class="line-chart"', 'dash-cohort"', '<section class="cohort"']) assert.ok(!body.includes(part), `no ${part}`);
   });
 });
 
-// DH-2897: a count nobody could work out (null) comes from runs that are recorded, so the page does not say nothing ran.
-test('dashboard: runs whose records cannot be read here are named as such, with the way to them and no comparison of models', async (t) => {
-  await withPage(t, groupsReader([['unknown', null]]), async ({ at }) => {
-    const { body } = await settled(at('/p/shop/metrics'));
-    assert.match(body, /<p class="empty">Runs of this period are recorded, but their records cannot be read on this computer\. <a href="\/p\/shop\/workflows">See them on Workflows<\/a><\/p>/);
-    for (const part of ['Nothing ran in this period', 'id="metrics-compare"', 'Model comparison', 'class="tile"']) assert.ok(!body.includes(part), `no ${part}`);
-  });
-  await withPage(t, groupsReader([['none', 0], ['unknown', 0]]), async ({ at }) => {
-    const { body } = await settled(at('/p/shop/metrics'));
-    assert.match(body, /<p class="empty">Nothing ran in this period<\/p>/);
-    assert.ok(!body.includes('cannot be read on this computer'));
-  });
+// DH-2897: the count is null for every group as soon as any run record or journal row has a gap, whenever that was, so only
+// the journal tells whether a run of the shown period is recorded. The reports are the real reader's.
+test('dashboard: a period whose runs have no readable record is named as such, and a gap at another time leaves an idle period idle', async () => {
+  const [since, until] = WINDOW.current;
+  const drawnFrom = async (name, rows, record) => {
+    const dir = install(fixture(), { name: 'shop' });
+    fs.writeFileSync(statePath(dir, 'runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+    if (record) {
+      fs.mkdirSync(path.join(dir, 'artifacts'));
+      fs.writeFileSync(path.join(dir, 'artifacts', 'run-record.json'), JSON.stringify(record));
+    }
+    const report = await readMetrics({ dir }, ['--since', since.slice(0, 10), '--until', until.slice(0, 10)]);
+    const counts = report.projects[0].current.rows.filter((r) => r.measureId === 'runs.count').map((r) => r.value);
+    assert.ok(counts.length && counts.every((v) => v === null), `${name}: every count is null, not ${counts}`);
+    const metrics = async (_, args) => (args.includes('--view') ? providerReport() : report);
+    for (let i = 0; i < 1000; i++) {
+      const html = await METRICS_VIEW.route({ project: { key: 'shop', dir }, parts: ['p', 'shop', 'metrics'], query: new URLSearchParams(), ctx: { now: Date.parse(until) }, metrics });
+      if (!html.includes('being computed') && !html.includes('waits its turn')) return html;
+      await new Promise((r) => setImmediate(r));
+    }
+    throw new Error(`${name}: the page is still being computed`);
+  };
+  const run = (at, more) => ({ run: 'r-1', workflow: 'hornbook-task', verdict: 'passed', at, artifacts: 'artifacts', ...more });
+  const launch = (at) => ({ run: 'r-1', workflow: 'hornbook-task', launch: true, at });
+  const damaged = { run: 5 };
+  for (const [name, rows, record] of [
+    ['a run of the period', [run('2026-11-27T10:00:00.000Z')]],
+    ['a run started in the period and ended after it', [launch('2026-11-30T23:00:00.000Z'), run('2026-12-01T01:00:00.000Z')]],
+  ]) {
+    const body = await drawnFrom(name, rows, record);
+    assert.match(body, /<p class="empty">Runs of this period are recorded, but their records cannot be read on this computer\. <a href="\/p\/shop\/workflows">See them on Workflows<\/a><\/p>/, name);
+    for (const part of ['Nothing ran in this period', 'id="metrics-compare"', 'Model comparison', 'class="tile"']) assert.ok(!body.includes(part), `${name}: no ${part}`);
+  }
+  for (const [name, rows, record] of [
+    ['a run of the previous period only', [run('2026-11-20T10:00:00.000Z')]],
+    ['an old run and a damaged row', [run('2026-10-20T10:00:00.000Z'), damaged]],
+    ['a readable run started before the period and a damaged row', [run('2026-11-24T01:00:00.000Z'), damaged],
+      { run: 'r-1', workflow: 'hornbook-task', verdict: 'passed', startedAt: '2026-11-23T23:00:00.000Z', completedAt: '2026-11-24T01:00:00.000Z' }],
+  ]) {
+    const body = await drawnFrom(name, rows, record);
+    assert.match(body, /<p class="empty">Nothing ran in this period<\/p>/, name);
+    assert.ok(!body.includes('cannot be read on this computer'), name);
+  }
 });
 
 // DH-2897: a project without a run journal has null counts too, and there nothing is recorded that could be unreadable.

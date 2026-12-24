@@ -75,9 +75,10 @@ test('one read serves 15 seconds; a list slower than the bound is an error now a
   await read(p);
   assert.equal(calls, 1, 'reused within 15 seconds of its answer');
   clock += 1;
-  const fresh = read(p);
+  assert.deepEqual((await read(p)).runs.map((x) => x.id), [ID(1)], 'the last list answers while the new one is read');
   answer({ runs: [] });
-  assert.deepEqual(await fresh, { runs: [] });
+  await new Promise(setImmediate);
+  assert.deepEqual(await read(p), { runs: [] });
   assert.equal(calls, 2, 'read again after 15 seconds');
 });
 
@@ -211,6 +212,15 @@ test('the running counter separates one open landing and ignores unreadable lane
   assert.deepEqual(await count(runs), { count: 2, paused: 0 });
 });
 
+// DH-2877: `soon` is what `read` gives without any timer or list answer. The mocked clock stands still meanwhile, so `ms`
+// of real time only leaves a busy computer room for its file reads.
+const soon = async (read, ms = 50) => {
+  let given = 'still waiting';
+  read.then((value) => { given = value; });
+  for (const end = performance.now() + ms; performance.now() < end && given === 'still waiting';) await new Promise(setImmediate);
+  return given;
+};
+
 for (const seconds of [20, 180]) {
   test(`Overview and its counter during a ten-second refresh of a ${seconds}-second-old list`, async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 });
@@ -228,26 +238,62 @@ for (const seconds of [20, 180]) {
     assert.ok((await load()).includes(runHref(p, ID(1))));
     t.mock.timers.tick(seconds * 1000);
     const pending = load();
+    if (seconds === 20) {
+      const first = await soon(pending, 10000);
+      assert.ok(first.includes(runHref(p, ID(1))), 'the page answers with the previous row and waits for nothing');
+      assert.doesNotMatch(first, /Run list read/, 'the line comes only once the new list is late');
+    }
     t.mock.timers.tick(3000);
-    const page = await pending;
+    const page = seconds === 20 ? await load() : await pending;
     if (seconds === 20) {
       assert.ok(page.includes(runHref(p, ID(1))), 'Running now keeps the previous row');
       assert.match(page, /Run list read 23 s ago/);
-      assert.match(page, />1 run stale<\/span>/);
+      assert.match(page, />1 run<\/span>/);
     } else {
       assert.ok(!page.includes(runHref(p, ID(1))));
       assert.match(page, /Not shown.*run list is unavailable/);
-      assert.match(page, /—<\/span> runs/);
+      assert.match(page, />1 run, list 3 min old<\/span>/, 'the counter keeps the last known count with its age');
     }
     t.mock.timers.tick(7000);
     await new Promise(setImmediate);
     const refreshed = await load();
     assert.ok(refreshed.includes(runHref(p, ID(2))));
     assert.doesNotMatch(refreshed, /Run list read/);
-    assert.doesNotMatch(refreshed, /run stale/);
+    assert.doesNotMatch(refreshed, /run stale|list \d/);
     assert.equal(calls, 2);
   });
 }
+
+test('a page answers at once with a last list of two minutes or less while the new one takes ten seconds, and the next look shows the new one', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 });
+  const p = project();
+  const listed = (n) => ({ runs: [at(p.dir, ID(n), 'running')] });
+  const slow = () => { let calls = 0; return () => ++calls === 1 ? listed(1) : new Promise((resolve) => setTimeout(resolve, 10000, listed(2))); };
+  const page = ownRunsReader({ list: slow() });
+  const checker = ownRunsReader({ list: slow(), fallback: false, timeoutMs: 30000 });
+  const ids = (answer) => answer.runs?.map((x) => x.id) ?? answer;
+  assert.deepEqual([ids(await page(p)), ids(await checker(p))], [[ID(1)], [ID(1)]]);
+  t.mock.timers.tick(119000);
+  assert.deepEqual(ids(await soon(page(p))), [ID(1)], 'the page needs no timer');
+  const waits = checker(p);
+  assert.equal(await soon(waits), 'still waiting', 'the update checker takes no earlier list');
+  t.mock.timers.tick(10000);
+  assert.deepEqual(ids(await waits), [ID(2)], 'and gets the new one');
+  assert.deepEqual(await soon(page(p)), listed(2), 'the next look shows the new list');
+});
+
+test('a list older than two minutes is still waited for up to three seconds', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 });
+  const p = project();
+  let calls = 0;
+  const read = ownRunsReader({ list: () => ++calls === 1 ? { runs: [] } : new Promise(() => {}) });
+  await read(p);
+  t.mock.timers.tick(121000);
+  const next = read(p);
+  assert.equal(await soon(next), 'still waiting');
+  t.mock.timers.tick(3000);
+  assert.match((await next).error, /no answer within 3 seconds/);
+});
 
 test('failed refreshes preserve only this project’s last success through two minutes', async () => {
   const p = project();
@@ -259,9 +305,12 @@ test('failed refreshes preserve only this project’s last success through two m
   await read(p);
   clock += 120000;
   assert.deepEqual(await read(project()), { error: 'offline' });
+  assert.deepEqual(await read(p), { runs: [] }, 'the page does not wait to learn that the refresh fails');
+  await new Promise(setImmediate);
   assert.deepEqual(await read(p), { runs: [], staleAt: T0, ageMs: 120000 });
+  await new Promise(setImmediate);
   clock++;
-  assert.deepEqual(await read(p), { error: 'offline' });
+  assert.deepEqual(await read(p), { error: 'offline', last: { runs: [], ageMs: 120001 } }, 'older than two minutes it is an error, with the last list for the counter');
 });
 
 test('a known landing survives an unavailable run list alone and in a partial total', async () => {

@@ -5,7 +5,7 @@ This manual explains the pages of hb: what each part shows, where its numbers co
 ## What this is
 
 - The manual ships with hb, so it always describes the release you are running.
-- A view or panel that has a section here carries a small round "?" beside its title, named "How this works"; it opens that section.
+- A view or panel that has a section here carries a small round "?" beside its title, named "How this works" and what it explains, such as "How this works: needs you"; it opens that section.
 - The [glossary](glossary.md) defines the words the page and the manual use, such as [stage](glossary.md#stage), [gate](glossary.md#gate) and [lane](glossary.md#lane).
 
 ## How to read a section

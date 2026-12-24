@@ -67,7 +67,7 @@ test('the glossary defines each named concept, and every relative manual link re
 });
 
 test('howLink points at a manual section, and every registered view has a manual page', () => {
-  assert.equal(howLink('shop', 'index', 'what-this-is'), '<a class="how-link" href="/p/shop/manual/index#what-this-is" aria-label="How this works" title="How this works">?</a>');
+  assert.equal(howLink('shop', 'index', 'what-this-is'), '<a class="how-link" href="/p/shop/manual/index#what-this-is" aria-label="How this works: what this is" title="How this works: what this is">?</a>');
   assert.ok(ids('index.md').has('what-this-is'), 'the helper example names a heading of the index');
   for (const view of REGISTERED) {
     assert.equal(typeof view.manual, 'string', `${view.id} declares its manual page`);

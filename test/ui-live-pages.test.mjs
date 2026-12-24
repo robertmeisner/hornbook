@@ -91,6 +91,22 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
     }
 
   });
+  // DH-2877: a counter and a question mark outside every keyed item keep the keyboard too, and stay the same link.
+  await t.test('an update keeps the focus on a counter and on a question mark of the Overview', { skip: binary ? false : reason }, async (t) => {
+    const browser = await openBrowser(binary);
+    t.after(() => browser.close());
+    const preload = `window.setInterval = (fn, ms) => { if (ms === 15000) window.refresh = fn; };`;
+    for (const width of [1440, 390]) await withPage(browser, new URL('/p/shop/overview', url).href, { width, preload }, async ({ evaluate }) => {
+      const kept = (selector) => evaluate(`(async () => {
+        const before = document.querySelector(${JSON.stringify(selector)}), at = [...document.querySelectorAll(before.classList.contains('how-link') ? '.how-link' : '.counter-link')].indexOf(before);
+        before.focus();
+        await window.refresh();
+        const now = document.activeElement;
+        return { replaced: !before.isConnected, same: now.getAttribute('href') === before.getAttribute('href') && [...document.querySelectorAll('.' + now.classList[0])].indexOf(now) === at };
+      })()`);
+      for (const selector of ['.counters a[href$="#running-now"]', '.counters a[href$="#needs-you"]', 'main .how-link', 'main .panel .how-link']) assert.deepEqual(await kept(selector), { replaced: true, same: true }, `${width}: ${selector}`);
+    });
+  });
   now += MIN;
   run.current_step_name = 'review-r1';
   assert.deepEqual(parts(await page(url, address)), ['run-review-r1-0']);

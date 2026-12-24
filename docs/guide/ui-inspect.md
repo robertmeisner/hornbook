@@ -28,7 +28,7 @@ Each shot's row names its width, its theme, the `data-theme` the page set (so yo
 
 ## Rules
 
-A finding names its shot, its rule, the element and a short detail. Only visible elements count: a box larger than 2 x 2 px that is not hidden, transparent or inside a closed fold. The picture shows the window, but the rules judge the whole page: a panel further down that fades in only as you scroll to it is judged as it looks once you are there.
+A finding names its shot, its rule, the element and a short detail. Only visible elements count: a box larger than 2 x 2 px that is not hidden, transparent or inside a closed fold. The picture shows the window, but the rules judge the whole page: a panel further down that rises into place only as you scroll to it is judged as it looks once you are there.
 
 - `sideways-scroll`: the page is wider than the window.
 - `cut-off`: text ends past the window's edge outside a box that scrolls sideways, or overflows its own box where that box hides the overflow without an ellipsis. hb ui shortens some text with an ellipsis on purpose, so that is not a finding, and a decoration the box clips, such as a glow, is not text. A table wider than the box it stands in counts too, with both widths, because its last columns are out of view: on a desktop window also when the box scrolls sideways, at phone width only when the box hides the rest, since a person can swipe a box that scrolls. A table inside a written document, such as a page of the Documents view, does not count: it is as wide as its author made it.

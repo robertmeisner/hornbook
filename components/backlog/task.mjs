@@ -600,14 +600,14 @@ export const mismatchText = (m) => `${m.task} ${m.field} is ${m.actual}; configu
 
 // A new IDEA task with the next id and ordinal: { id, change: [file, content] }. Its four roles are the project's role
 // defaults, as `new` gives them, because hb pump acts only on a task whose coordinator or PO is its actor.
-export function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask }) {
+export function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask, source }) {
   const prefix = model.config.task_prefix ?? 'TASK';
   const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
   const id = `${prefix}-${Math.max(0, ...ids) + 1}`;
   const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
   const { po = '', owner = '', coordinator = '', implementer = '' } = model.defaults;
   const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels, dependencies: [],
-    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po, owner, coordinator, implementer, ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '' };
+    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po, owner, coordinator, implementer, ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '', source };
   return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
 }
 

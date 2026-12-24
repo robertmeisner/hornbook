@@ -419,9 +419,10 @@ export default {
       throw new Error(`intake: the events file must hold a JSON array of at most ${INTAKE_READ} objects with source, title and body; nothing was written`);
     }
     const sourceLine = (source) => `Source: ${source}`;
-    // Only a whole line of an intake task's file counts, so a quoted link (> ...) or a longer link never matches.
+    // The field at the top outlives a rewrite of the text (DH-2679); tasks of earlier releases have only the line. Only
+    // a whole line of an intake task's file counts, so a quoted link (> ...) or a longer link never matches.
     const duplicate = (model, source) => byOrdinal(model).find((t) => [].concat(t.meta.labels ?? []).includes('intake')
-      && t.raw.replace(/\r\n?/g, '\n').split('\n').includes(sourceLine(source)));
+      && (t.meta.source === source || t.raw.replace(/\r\n?/g, '\n').split('\n').includes(sourceLine(source))));
     const result = { filed: [], duplicates: [], invalid: [], left: 0 };
     const model = load(opts);
     for (const [index, e] of events.entries()) {
@@ -439,7 +440,7 @@ export default {
         const res = write(opts, actor, (m) => {
           dup = duplicate(m, source);
           if (dup) return null;
-          const { id, change } = newIdea(m, { title, description, labels: ['intake'] });
+          const { id, change } = newIdea(m, { title, description, labels: ['intake'], source });
           return { message: `Intake ${id}: ${source}`, result: id, changes: [change] };
         });
         if (!dup) { result.filed.push({ task: res.result, source }); continue; }

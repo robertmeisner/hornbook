@@ -12,7 +12,7 @@ import { activeRelease, archonBin, runWorkflow, workflowSteps } from './archon.m
 import { callJev, JEV_MODEL, MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
 import { parseNodes } from './models.mjs';
 import { assertStoreSeparate, lockPath, manifestPath, statePath } from './names.mjs';
-import { copyTree, exists, readJson, storeDir, userHome, writeJson } from './util.mjs';
+import { copyTree, exists, readJson, storeDir, unlockFolders, userHome, writeJson } from './util.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
 
 export const HISTORY_FILE = 'probe-history.jsonl';
@@ -238,6 +238,15 @@ const check = (id, ok, observed) => ({ finding: id, ok, expected: finding(id).ex
 // One attempt, exactly one history line: the record keeps time, probe, service, version, result, detail, request
 // count and, for DeepSeek, the balance before, after and difference. The findings' checks are returned for printing.
 export async function runProbe(probe, ctx) {
+  try {
+    return await observe(probe, ctx);
+  } finally {
+    // Archon 0.20.2 keeps a run's workflow files in read-only folders, which nobody can delete a file from.
+    try { if (ctx.runDir && exists(ctx.runDir)) unlockFolders(ctx.runDir); } catch (e) { ctx.print(`probe: ${ctx.runDir} may keep read-only folders: ${e.message}`); }
+  }
+}
+
+async function observe(probe, ctx) {
   const time = ctx.now().toISOString();
   const base = { time, probe: probe.id, service: probe.service };
   const balanceFields = (source) => {
@@ -859,6 +868,7 @@ export async function probeAfterUpgrade(project, { noProbe = false, noActivate =
   if (last?.version === locked) return [];
   const ctx = context ?? createContext(project, { env, now, print });
   try {
+    print(`Checking that Archon ${locked} behaves as hb expects; this can take a minute, and the new version is already active.`);
     return await runProbes(PROBES.filter((p) => p.service === 'archon'), ctx);
   } catch (e) {
     print(`probe: the Archon probes did not run after the upgrade: ${String(e?.message ?? e).split('\n')[0]}`);

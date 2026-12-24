@@ -70,11 +70,11 @@ function serve(routes) {
 const toolRoutes = ({ checksum = A, metadata }) => ({ [SUMS_URL]: `${checksum}  tool.tar.gz\n`, [API_URL]: metadata });
 const metadata = (digest) => JSON.stringify({ tag_name: 'v1.0.0', assets: [{ name: 'tool.tar.gz', digest }] });
 
-function project() {
+function project(assets = { 'linux-x64': 'tool.tar.gz' }) {
   const dir = path.join(TEST_TMP, `project-${++n}`);
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0',
-    components: { tool: { kind: 'tool', source: { type: 'github-release', repo: 'hb-test/tool', constraint: '1.0.0' }, assets: { 'linux-x64': 'tool.tar.gz' } } },
+    components: { tool: { kind: 'tool', source: { type: 'github-release', repo: 'hb-test/tool', constraint: '1.0.0' }, assets } },
   });
   return dir;
 }
@@ -167,9 +167,31 @@ test('AC2: an unreadable release metadata keeps the checksum-file result with on
       const { lock } = await lockProject(dir);
       assert.equal(lock.components.tool.assets['linux-x64'].sha256, A);
       assert.equal(errors.lines.length, 1);
-      assert.match(errors.lines[0], new RegExp(`the release metadata could not be read \\(tool: ${API_URL}: HTTP ${status}\\); using the checksum file`));
+      assert.match(errors.lines[0], status === 403 ? /hourly limit.*the checksum file/ : new RegExp(`the release metadata could not be read \\(tool: ${API_URL}: HTTP ${status}\\); using the checksum file`));
       assert.deepEqual(calls, [SUMS_URL, API_URL], `a ${status} is not retried`);
     } finally { errors.restore(); }
+  }
+});
+
+test('a tool with several platforms gets one line: GitHub\'s hourly limit for a 403 or 429, its own reason for another failure', async () => {
+  const names = { 'linux-x64': 'tool.tar.gz', 'darwin-arm64': 'tool-mac.tar.gz', 'win32-x64': 'tool.zip' };
+  for (const status of [403, 429, 500]) {
+    serve({ [SUMS_URL]: Object.values(names).map((name) => `${A}  ${name}\n`).join(''), [API_URL]: status });
+    const dir = project(names);
+    const clock = fakeClock();
+    const errors = captureErrors();
+    try {
+      const { lock } = await clock.run(() => lockProject(dir));
+      assert.deepEqual(Object.keys(lock.components.tool.assets), Object.keys(names));
+      assert.equal(errors.lines.length, 1, errors.lines.join('\n'));
+      assert.match(errors.lines[0], /^hb: tool 1\.0\.0: /);
+      if (status === 500) {
+        assert.match(errors.lines[0], /the release metadata could not be read .*HTTP 500/);
+        assert.doesNotMatch(errors.lines[0], /hourly limit/);
+      } else {
+        for (const part of [/hourly limit for requests without a sign-in/, new RegExp(`HTTP ${status}`), /checksum file and the committed lock still hold/, /nothing .*to do/]) assert.match(errors.lines[0], part);
+      }
+    } finally { clock.restore(); errors.restore(); }
   }
 });
 

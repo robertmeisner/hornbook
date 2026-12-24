@@ -109,6 +109,33 @@ test('a repository with no commit yet still gets a main bare origin and has its 
   assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('claude:setup'));
 });
 
+test('without a commit init says nothing is published and names the commit and the push that make a plain git push work', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  identify(dir);
+  const r = setup(dir, 'init', '--local-remote', '--as', 'claude:setup');
+  assert.equal(r.status, 0, r.stderr);
+  const note = r.stderr.split('\n').filter((l) => /nothing is published yet/.test(l));
+  assert.equal(note.length, 1, r.stderr);
+  assert.match(note[0], /first commit.*git commit/);
+  const push = note[0].match(/git (push -u origin main)\b/)?.[1];
+  assert.ok(push, note[0]);
+  commit(dir);
+  sh(dir, ...push.split(' '));
+  fs.appendFileSync(path.join(dir, 'README.md'), 'more\n');
+  sh(dir, 'commit', '-qam', 'second');
+  sh(dir, 'push', '-q');
+  assert.equal(sh(dir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0], sh(dir, 'rev-parse', 'HEAD'));
+
+  const other = project();
+  sh(other, 'init', '-q', '-b', 'main');
+  identify(other);
+  commit(other);
+  const published = setup(other, 'init', '--local-remote', '--as', 'claude:setup');
+  assert.equal(published.status, 0, published.stderr);
+  assert.doesNotMatch(published.stderr, /published yet|push -u origin/);
+});
+
 test('AC 1: an existing origin is neither re-created nor pushed to, and the created manifest still records the main entry', () => {
   const dir = project();
   sh(dir, 'init', '-q', '-b', 'main');

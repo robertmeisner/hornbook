@@ -144,6 +144,13 @@ export function git(cwd, ...args) {
   return run('git', args, { cwd, allowFail: true });
 }
 
+// Archon 0.20.2 keeps a run's workflow files in read-only folders, which nothing can be deleted from (DH-2721). Gives the
+// owner access to each real folder; a link or a Windows junction is not a directory here, so what it points at stays as it is.
+export function unlockFolders(dir) {
+  if ((fs.lstatSync(dir).mode & 0o700) !== 0o700) fs.chmodSync(dir, 0o700);
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) unlockFolders(path.join(dir, e.name));
+}
+
 // A temporary folder holding a worktree records the process that made it, so hb clean keeps that worktree while the
 // process lives and removes it once a kill left it behind (DH-1499). Returns dir.
 export function markTempOwner(dir) {

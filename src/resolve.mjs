@@ -375,8 +375,8 @@ async function fetchText(id, url, what = 'checksum download') {
     try {
       return await fetchOnce(url);
     } catch (err) {
-      if (err instanceof HttpStatusError && !RETRY_STATUS.has(err.status)) throw new Error(`${id}: ${url}: ${requestFailure(err)}`);
-      if (attempt === RETRY_DELAYS_MS.length) throw new Error(`${id}: ${url}: ${what} failed after ${attempt + 1} attempts: ${requestFailure(err)}`);
+      if (err instanceof HttpStatusError && !RETRY_STATUS.has(err.status)) throw new Error(`${id}: ${url}: ${requestFailure(err)}`, { cause: err });
+      if (attempt === RETRY_DELAYS_MS.length) throw new Error(`${id}: ${url}: ${what} failed after ${attempt + 1} attempts: ${requestFailure(err)}`, { cause: err });
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
     }
   }
@@ -405,6 +405,7 @@ async function resolveTool(id, c, pinned, locked) {
   // release; a failed read keeps the checksum-file result instead of blocking a refresh that works today.
   const digests = await releaseDigests(id, c.source, stable.tag).catch((err) => err);
   const assets = {};
+  const unconfirmed = [];
   for (const [platform, name] of Object.entries(c.assets)) {
     const sum = sums.split('\n').map((l) => l.trim().split(/\s+\*?/)).find((p) => p[1] === name)?.[0];
     if (!sum) throw new Error(`${c.source.repo} ${stable.tag}: no checksum for ${name}`);
@@ -413,12 +414,16 @@ async function resolveTool(id, c, pinned, locked) {
     const digest = (digests instanceof Map ? digests.get(name) : null)?.match(/^sha256:([0-9a-f]{64})$/)?.[1];
     if (digest !== undefined) {
       if (digest !== sum) throw new Error(`${id} ${stable.version}: ${name} sha256 is ${sum} in the checksum file and ${digest} in the GitHub asset digest; refusing the changed asset`);
-    } else {
-      const why = digests instanceof Error ? `the release metadata could not be read (${digests.message})`
-        : digests === undefined ? 'the source is not a github.com repository' : 'the release metadata reports no digest';
-      console.error(`hb: ${id} ${stable.version}: ${name}: ${why}; using the checksum file, with the committed lock as the trust anchor`);
-    }
+    } else unconfirmed.push(name);
     assets[platform] = { name, sha256: sum };
+  }
+  if (unconfirmed.length) {
+    const status = digests instanceof Error ? digests.cause?.status : undefined;
+    const why = digests instanceof Error ? `the release metadata could not be read (${digests.message})`
+      : `${unconfirmed.join(', ')}: ${digests === undefined ? 'the source is not a github.com repository' : 'the release metadata reports no digest'}`;
+    console.error(`hb: ${id} ${stable.version}: ${status === 403 || status === 429
+      ? `GitHub did not give the release metadata (HTTP ${status}): this is its hourly limit for requests without a sign-in; the checksum file and the committed lock still hold, and there is nothing for you to do`
+      : `${why}; using the checksum file, with the committed lock as the trust anchor`}`);
   }
   return {
     source: sourceKey(c.source),

@@ -91,7 +91,7 @@ export const LIVE_SCRIPT = `(() => {
     const mode = part.getAttribute('data-live') === 'runs' && part.querySelector('.flow-mode:checked');
     const track = mode && (mode.classList.contains('fm-time') ? '.time-scroll' : '.flow-scroll');
     const offset = track && part.querySelector(track).scrollLeft;
-    // The details panel scrolls in itself beside a long list (DH-2917); the same run's keeps its place.
+    // The details panel scrolls in itself beside a long list; the same run's keeps its place.
     const pane = part.querySelector('.run-panel'), down = pane?.scrollTop;
     part.replaceChildren(...fresh(next));
     const details = down ? part.querySelector('.run-panel') : null;

@@ -1125,6 +1125,9 @@ async function runArtifact(project, ctx, id, rel, q) {
 // carry the chroma; a run in progress has a slow light streak (the keyframes are in FLOW_STYLE), which reduced motion leaves out.
 // DH-1936: a table row cannot clip, so the running row's streak moves its light across a 300%-wide background inside a
 // fixed box instead of moving the box, which widened the runs table; the band keeps its 40% of the row and its path.
+// DH-2917: the opened row and a strip hold running signs too, but the streak belongs to the run's own row. The opened graph
+// and a strip never widen the list's columns; where the table is wider than the list's box, the graph keeps the visible
+// width (the box's borders and the cell's padding are the 30px) and stays in sight.
 const WORKFLOW_STYLE = `
 .notes{margin:0 0 16px;padding:0;list-style:none}
 .unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:var(--radius);font-size:var(--text-md)}
@@ -1145,7 +1148,6 @@ table.runs td.num{font-variant-numeric:tabular-nums}
 table.runs tr.selected{background:var(--chroma-soft)}
 table.runs tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 table.runs tbody tr:has(.sign-running){position:relative}
-/* DH-2917: the opened row and a strip hold running signs too, but the streak below belongs to the run's own row. */
 table.runs tbody tr:is(.run-open,[data-key^="track:"]){position:static}
 .run-link{font-weight:600}.sub{margin-top:2px;color:var(--muted);font-size:var(--text-xs)}
 details.run-id{margin:2px 0 var(--space-2);color:var(--muted);font-size:var(--text-xs)}details.run-id>summary{cursor:pointer}details.run-id code{overflow-wrap:anywhere}
@@ -1169,8 +1171,6 @@ details.fold{margin:8px 0 0}
 .run-pick[aria-expanded=true]{background:var(--accent-soft);border-color:var(--accent)}
 .run-pick[aria-expanded]::after{content:"";display:inline-block;width:5px;height:5px;margin:0 1px 2px 6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:45deg}
 .run-pick[aria-expanded=true]::after{margin-bottom:-1px;rotate:225deg}
-/* DH-2917: the opened run's graph, and a strip, never widen the list's columns; where the table is wider than the window's
-   list, the graph keeps the visible width (the list's borders and the cell's padding are the 30px) and stays in sight. */
 .runs-main{container-type:inline-size}.runs-main:has(tr[data-key^="track:"] details[open]){position:relative;z-index:1}
 table.runs tr.selected:has(+.run-open)>td{border-bottom-color:transparent}
 table.runs tr.run-open>td{padding:14px 14px 16px;white-space:normal;box-shadow:inset 3px 0 0 var(--accent)}

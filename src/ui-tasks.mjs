@@ -23,6 +23,7 @@ import { cut, nextStep, nextSteps, showRow, waitText } from './ui-next.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { runRecordReader } from './runs.mjs';
+import { FOCUS_SCRIPT, LINKS_FOCUS_SCRIPT } from './ui-task-focus.mjs';
 import { settledRow, taskRunsTable } from './ui-run-row.mjs';
 import { LIMITS, readActive, readJournal, recordedRow, taskRunStates } from './ui-workflows.mjs';
 
@@ -411,11 +412,11 @@ export function tasksBoard(project, { read, selected, ctx, allDone = false, href
 // another script handled, a failed fetch or a page that is neither a pane nor the board is an ordinary navigation. DH-1841:
 // a plain click on the board pane's Close loads the board address the same way, which unwraps the pane, and one on the
 // pane's Copy link copies the full stable address and reads Copied (Copy failed when refused). It uses only single-class
-// selectors.
+// selectors. DH-2879: a card's title is such a link too, and the focus follows the task (src/ui-task-focus.mjs).
 export const PANE_SCRIPT = `(() => {
-  ${PREVIEW_SCRIPT}
-  const here = () => location.pathname + location.search;
-  let shown = here(), asked = 0;
+  ${PREVIEW_SCRIPT}${FOCUS_SCRIPT}
+  const here = address;
+  let shown = here(), asked = 0, opener = null;
   const items = (d) => [...d.querySelectorAll('.stage-card'), ...d.querySelectorAll('.task-row')];
   // The board's nodes, from the one after the switch and Find bar (or the first) to its scroll box, move into the fetched
   // tasks view's board column, in place of the fetched board.
@@ -469,7 +470,9 @@ export const PANE_SCRIPT = `(() => {
       if (n !== asked) return;
       if (!swap(html)) throw new Error('no pane');
       if (push) history.pushState(null, '', url);
+      const before = taskOf(shown);
       shown = here();
+      if (taskOf(shown)) focusTitle(); else focusCard(before, opener);
       if (!push && !document.querySelector('.pane-close')) focus = '.find-results';
       if (focus) document.querySelector(focus)?.scrollIntoView();
     } catch {
@@ -478,8 +481,10 @@ export const PANE_SCRIPT = `(() => {
   };
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey) return;
-    const a = e.target.closest('.task-link'), close = e.target.closest('.pane-close');
+    const a = e.target.closest('.task-link') || e.target.closest('.card-title'), close = e.target.closest('.pane-close');
     const match = a && a.closest('.find-results');
+    // The keyboard stops at a card's id, not at its title, so closing the task goes back there.
+    if (a) opener = a.closest('.stage-card')?.querySelector('.task-link') ?? a;
     if (close || match || (a && (a.closest('.stage-board') || a.closest('.task-list')))) {
       e.preventDefault();
       return void load((close || a).getAttribute('href'), true, match ? '.task-pane' : close && '.find-results');
@@ -570,7 +575,7 @@ export const TASKS_VIEW = {
     }
     const options = { journal, media: taskMedia(project, journal), read: memory, selected: id, ctx, find, allDone, href, runs, loading, live, atAddress: links && path !== null, lane: links || loading ? null : openLane(project) };
     const bar = `<div class="tasks-bar">${layoutSwitch(href, layout)}${findForm(project.key, text, at)}</div>\n${found && !exact ? findResults(text, found, href, page) : ''}`;
-    const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}${list ? '' : `<script id="pane-esc">${links ? PREVIEW_SCRIPT : ''}${ESC_SCRIPT}</script>`}${list || links ? '' : `<script id="stage-pick">${PICK_SCRIPT}</script>`}`;
+    const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}${list ? '' : `<script id="pane-esc">${links ? `${PREVIEW_SCRIPT}${LINKS_FOCUS_SCRIPT}` : ''}${ESC_SCRIPT}</script>`}${list || links ? '' : `<script id="stage-pick">${PICK_SCRIPT}</script>`}`;
     try {
       return render();
     } catch (e) {

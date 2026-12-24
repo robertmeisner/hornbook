@@ -12,7 +12,7 @@ import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
 import { ensureIntegrationAllow, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
-import { forcedLines, install, neverActivated, readActive, readLedger, readRelease, shellArg, skipAdvice, syncLocal, verify } from './project.mjs';
+import { forcedLines, install, neverActivated, readActive, readLedger, printedArg, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -108,10 +108,8 @@ function stagingCommands(project, paths, ignored, release, older = [], version =
     else if (release) gitArgs.push(['add', '-f', '--', literal(release)]);
     if (older.length) gitArgs.push(fromFile(['rm', '-r', '--cached'], older, 'hb-setup-removals'));
   }
-  // Double quotes on Windows, which PowerShell, Command Prompt and Git Bash all accept for these paths; POSIX quotes elsewhere.
-  const quote = platform === 'win32' ? (arg) => (/^[A-Za-z0-9_./-]+$/.test(arg) ? arg : `"${arg}"`) : shellArg;
   // An option's value is quoted on its own, so `--pathspec-from-file=` reads as before.
-  const print = (arg) => { const [, option, value] = /^(--[a-z-]+=)(.*)$/s.exec(arg) ?? [null, '', arg]; return option + quote(value); };
+  const print = (arg) => { const [, option, value] = /^(--[a-z-]+=)(.*)$/s.exec(arg) ?? [null, '', arg]; return option + printedArg(value, platform); };
   return { commands: gitArgs.map((args) => ['git', ...args.map(print)].join(' ')), gitArgs };
 }
 
@@ -397,8 +395,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const noop = Boolean(activation.noop && allow.status !== 'written' && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || Boolean(held) || !exists(script)));
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;
-  const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
-  const privatePush = route.key ? { alias: route.alias, branch: branch.ok ? branch.stdout.trim() : null } : null;
+  const privatePush = privatePushOf(route, setup);
   return { ...activation, noop, replaced, ...(plan && { plan }), remotes: remoteRoles(route), ...(privatePush && { privatePush }), tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, setup };
 }
 
@@ -418,17 +415,29 @@ function firstRoles(project, script, name) {
     : [`Roles for new tasks: coordinator and product owner ${name}, implementer pool:agents. The owner is a person, still to be named: ask "Under what name do you accept the work?" and record the answer: hb task role-default owner=human:<name> --channel "<their words and where>" --as ${name}.`, `Then ${change}.`] };
 }
 
-export function setupLines(setup) {
+// Where a private route's saved setup is pushed; null when the project's work goes to origin.
+const privatePushOf = (route, setup) => (route.key ? { alias: route.alias, branch: setup.branch } : null);
+
+// What hb rollback and hb activate end with (DH-2853): the setup files to save, their Git commands, and to commit and push them.
+// They name no hb apply for the full list, because it would activate the release the person has just left.
+export function switchSetupLines(project) {
+  if (!git(project, 'rev-parse', '--git-dir').ok) return [];
+  const setup = applySetup(project);
+  const route = resolveWorkflowRoute(project, workflowConfig(project, routeGit), routeGit);
+  return [...setupLines(setup, 'git status lists them once they are staged'), ...applyNext({ setup, privatePush: privatePushOf(route, setup) })];
+}
+
+export function setupLines(setup, listedBy = 'hb apply --json lists them') {
   const where = setup.detached ? 'detached HEAD' : `branch ${setup.branch}`;
   const older = setup.olderReleases ?? [];
   if (!setup.paths.length && !setup.release && !older.length) return [`Setup files to save (${where}): none.`];
-  // The counts here; every path in hb apply --json, which can run to hundreds.
+  // The counts here; every path, which can run to hundreds, where `listedBy` says.
   const removals = setup.removals.length ? `, ${setup.removals.length} of them removals` : '';
   const ignored = setup.ignored?.length ? `, ${setup.ignored.length} the project's .gitignore hides (forced)` : '';
   const release = setup.release ? `, and the release folder ${setup.release} (forced)` : '';
   const past = older.length ? `, and ${older.length} older release folder(s) to remove from Git (their files stay on disk)` : '';
   const names = setup.untracked ?? [];
-  const first = `Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${release}${past}; hb apply --json lists them.`;
+  const first = `Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${release}${past}; ${listedBy}.`;
   const staged = setup.staged;
   if (staged?.ok) {
     return [first, `The setup is staged: ${setup.paths.length} path(s), ${names.length} release file(s) new to Git; a plain \`git commit\` now includes it.`];

@@ -49,6 +49,10 @@ export function neverActivated(project, id) {
 
 export { shellArg };
 
+// An argument of a command a person copies: double quotes on Windows, which PowerShell, Command Prompt and Git Bash all accept
+// for paths; POSIX quotes elsewhere.
+export const printedArg = (arg, platform = process.platform) => (platform !== 'win32' ? shellArg(arg) : /^[A-Za-z0-9_./-]+$/.test(arg) ? arg : `"${arg}"`);
+
 // The files the active ledger names, wherever the release put them (state folder, .archon/, .claude/skills/, .agents/skills/),
 // that a Git tree (a commit, or the index as ':0') lacks, sorted. The workflow gate checks every ledger file, and a run executes
 // these, so a worktree cut from a tree without one fails late (DH-829, DH-898). Presence only; an unreadable ref lacks nothing.

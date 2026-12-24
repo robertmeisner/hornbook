@@ -223,11 +223,24 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // on the release they started on (nothing when none, or when Archon's run list cannot be read), and which runs in
   // progress take a raised money cap or keep the higher old value when one is lowered (DH-1180).
   function afterActivation(write) {
-    try { for (const line of changesText(releaseChanges(project)).split('\n')) write(line); }
+    try {
+      const changes = releaseChanges(project);
+      // Nothing to compare with, so every rule and skill would be listed (DH-2853).
+      if (changes.previousMissing) write(`release ${changes.release}: the project's history holds no earlier release to compare with. hb start --as <host>:<name> gives an agent its reading list; hb changes prints every rule and skill`);
+      else for (const line of changesText(changes).split('\n')) write(line);
+    }
     catch (e) { write(`hb: what this release changed cannot be listed (${e.message.split('\n')[0]}); run hb changes`); }
     const n = runsInProgress(project);
     if (n > 0) write(finishingLine(n, readActive(project).release));
     limitsAfterActivation(write);
+  }
+
+  // After hb rollback and hb activate: the setup files to save. A list that fails never fails the switch, which is done.
+  async function saveAfterSwitch() {
+    try {
+      const { switchSetupLines } = await import('../src/apply.mjs');
+      for (const line of switchSetupLines(project)) toStderr(line);
+    } catch (e) { toStderr(`hb: the setup files to save cannot be listed (${e.message.split('\n')[0]}); git status shows what changed`); }
   }
 
   // One line when a limit changed: the runs whose supervisor records its charge mode take a raise at their next spend
@@ -743,8 +756,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     },
     // Each activation says, on stderr after its JSON, what the release changed for agents.
     install: () => { show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })); if (!opts['no-activate']) afterActivation(toStderr); },
-    activate: () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
-    rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${stateRel(project, '.gitignore')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); afterActivation(toStderr); },
+    activate: async () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); await saveAfterSwitch(); afterActivation(toStderr); },
+    rollback: async () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${stateRel(project, '.gitignore')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); await saveAfterSwitch(); afterActivation(toStderr); },
     async uninstall() {
       if (opts.yes && !opts.all) throw new Error('--yes goes with --all: hb uninstall --all lists what it would remove, hb uninstall --all --yes removes it; nothing was changed');
       if (opts.all) {

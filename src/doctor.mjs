@@ -23,7 +23,7 @@ import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
 import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
 import { keyWarning, warningLines } from './doctor-warnings.mjs';
-import { trackedReleasesWarning } from './doctor-tracked-releases.mjs';
+import { trackedReleasesWarning, untrackedActiveWarning } from './doctor-tracked-releases.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
@@ -938,6 +938,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (identity) report.warnings.push(identity);
   const tracked = trackedReleasesWarning(project, active.release);
   if (tracked) keyWarning(report, tracked, 'tracked inactive releases');
+  const unheld = untrackedActiveWarning(project, active.release);
+  if (unheld) keyWarning(report, unheld, 'active release not in Git');
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;

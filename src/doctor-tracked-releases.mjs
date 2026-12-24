@@ -1,8 +1,13 @@
+import fs from 'node:fs';
 import { stateRel } from './names.mjs';
-import { run } from './util.mjs';
+import { printedArg, releasePath } from './project.mjs';
+import { git, run } from './util.mjs';
+
+const folderName = (active) => typeof active === 'string' && active.trim() && !/[/\\\0]|^\.{1,2}$/.test(active);
+const literal = (rel) => printedArg(`:(literal)${rel}`);
 
 export function trackedReleasesWarning(project, active) {
-  if (typeof active !== 'string' || !active.trim() || /[/\\\0]|^\.{1,2}$/.test(active)) return null;
+  if (!folderName(active)) return null;
   const dir = stateRel(project, 'releases');
   // Keep distinct Git path bytes even when filenames are not valid UTF-8.
   const activeBytes = Buffer.from(active).toString('latin1');
@@ -23,5 +28,18 @@ export function trackedReleasesWarning(project, active) {
     files++;
   }
   if (!files) return null;
-  return `Git tracks ${files} file${files === 1 ? '' : 's'} in ${folders.size} inactive release folder${folders.size === 1 ? '' : 's'}. Review the setup instructions printed by hb apply. Untracking keeps local rollback copies on disk.`;
+  const named = [...folders].sort().map((folder) => literal(`${dir}/${Buffer.from(folder, 'latin1').toString('utf8')}`));
+  return `Git tracks ${files} file${files === 1 ? '' : 's'} in ${folders.size} inactive release folder${folders.size === 1 ? '' : 's'}. Stop tracking them with: git rm -r --cached -- ${named.join(' ')} and commit; their files stay on disk for a rollback.`;
+}
+
+// Git's active.json names the active release while Git lacks its folder, as after hb rollback and `git commit -a` (DH-2853).
+// Judged by the index, so a project that keeps the state folder out of Git, and a switch not yet saved, get no line.
+export function untrackedActiveWarning(project, active) {
+  if (!folderName(active) || !fs.existsSync(releasePath(project, active))) return null;
+  const saved = git(project, 'show', `:./${stateRel(project, 'active.json')}`);
+  try { if (!saved.ok || JSON.parse(saved.stdout).release !== active) return null; } catch { return null; }
+  const folder = stateRel(project, `releases/${active}`);
+  const listed = git(project, 'ls-files', '--', `:(literal)${folder}/release.json`);
+  if (!listed.ok || listed.stdout) return null;
+  return `Git holds active.json but not the active release folder ${folder} it names, so another copy of the project cannot be set up. Save it with: git add -f -- ${literal(folder)} then git commit, and push the commit.`;
 }

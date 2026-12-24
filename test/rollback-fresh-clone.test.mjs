@@ -140,6 +140,14 @@ test('a clone with a short history says how to get the rest, and that way works'
   assert.equal(again.status, 0, again.stderr);
 });
 
+test('the hb apply that a stuck clone names takes the release of the manifest', () => {
+  const dir = cloneOf(stuckRemote, 'shallow-apply', '--depth', '1');
+  const [, command] = /run (hb apply .*?) to take/.exec(hb(dir, 'sync').stderr);
+  const apply = hb(dir, ...command.replace('<host>:<name>', 'claude:test').split(' ').slice(1));
+  assert.equal(apply.status, 0, apply.stderr);
+  assert.equal(readJson(statePath(dir, 'active.json')).release, R2);
+});
+
 for (const [name, args] of [['rollback', ['rollback']], ['activate', ['activate', R1]]]) {
   test(`hb ${name} lists the files to save, and saving just these is enough`, () => {
     const dir = copyOf(saved, savedRemote, `lists-${name}`);

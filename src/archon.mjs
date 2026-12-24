@@ -6436,7 +6436,7 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
   let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
   if (!head && reviews.length) ({ head, tree } = readReview(path.join(record.artifacts, 'reviews', reviews.at(-1))) ?? {});
-  let delivery, checkpoint;
+  let delivery, checkpoint, earlierText;
   if (currentWorkflow(record.workflow) === 'hornbook-task' && (trustedId || record.verdict === 'passed')) {
     const runBranch = record.provenance.branch;
     let proof = null;
@@ -6469,6 +6469,10 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   const claimedBy = String(message ?? '').match(new RegExp(`^${CLAIMED_LINE} (\\S+)$`, 'm'))?.[1];
   if (batch.proposal && claimedBy) batch.proposal.claimedBy = claimedBy;
   const deferred = [];
+    // A build that started before its task was corrected and claimed again judged the earlier text (DH-2660). A version
+    // that differs in paths or roles alone is still the same text.
+    if (proof?.version && proof.claimReceipt && status.claim && proof.version !== status.version && proof.claimReceipt !== status.claim.receipt
+      && !(taskScript(project, ['show', id, '--json']).continuesFrom ?? []).some((v) => proof.version.startsWith(v))) earlierText = proof.version;
   if (delivery) batch.receipts = batch.receipts.filter((receipt) => {
     if (receipt.type === 'run') return true;
     if (delivery.outcome !== 'refused' && receipt.head && ancestor(project, receipt.head, delivery.to) === true) return true;
@@ -6490,6 +6494,10 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
     }
     if (prior) {
       const retry = ['pushed', 'unchanged'].includes(runReceipt.delivery?.outcome)
+    if (earlierText) {
+      deferred.push(`review ${receipt.node} judged an earlier text of ${id} (version ${earlierText.slice(0, 12)}, now ${status.version.slice(0, 12)}), which was corrected and claimed again, so it does not count`);
+      return false;
+    }
         && (prior.delivery?.outcome === 'refused' || (!prior.delivery && prior.verdict !== 'passed'));
       const fields = ['release', 'checkout_baseline', 'head', 'tree', 'verdict', 'claimant', 'implementers', 'stopped', 'originalActor', 'recovery'];
       const same = fields.every((k) => prior[k] === undefined || runReceipt[k] === undefined

@@ -10,7 +10,7 @@ import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { CLOSED, STAGE, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, continuingVersions, versionContinues } from '../lib/state.mjs';
+import { CLOSED, SEVERITIES, STAGE, adviceText, approvingVerdict, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
@@ -244,6 +244,17 @@ const RECORD_EXAMPLES = {
 
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 
+// Why a hand-recorded grill, recheck or review would be lost on every gate, or null (DH-2701). It is checked here and not in
+// validateReceipt, which also decides whether an old receipt counts. A missing or malformed field is left to that check.
+function lostReview({ findings, verdict, coverage }) {
+  const list = Array.isArray(findings) ? findings.filter(Boolean) : [];
+  const unknown = list.filter((f) => f.severity && unknownSeverity(f));
+  const words = `${SEVERITIES.slice(0, -1).join(', ')} or ${SEVERITIES.at(-1)}`;
+  if (unknown.length) return `${unknown.map((f) => `finding ${f.id} has severity ${JSON.stringify(f.severity)}`).join('; ')}; no gate counts any word but ${words}: write one of these`;
+  if (approvingVerdict(verdict) || list.some((f) => f.severity === 'blocker') || (Array.isArray(coverage) && coverage.some((c) => c?.result === 'unresolved'))) return null;
+  return `the verdict ${JSON.stringify(verdict)} would hold nothing back, because no finding is a blocker; mark what must change as a blocker, or write the verdict approve`;
+}
+
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
 const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', 'handover', 'handover-summary', 'landing', 'groom-hold', 'start-hold', 'evidence'];
 
@@ -260,6 +271,8 @@ export default {
     if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>', evidence: `: hb task evidence ${id} --file <path> --as <the coordinator, PO, owner or a delegate they recorded>`, 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
+    const lost = ['grill', 'recheck', 'review'].includes(type) ? lostReview(fields) : null;
+    if (lost) throw refuse(`${id} ${type}: ${lost}; nothing recorded`);
     let note = '';
     let filled = false;
     const res = write(opts, actor, (model) => {
@@ -435,12 +448,12 @@ export default {
     const d = model.derived(t.id);
     const subject = selectSubject(d.stage, opts.subject);
     const findings = selectionOf(d, subject).map(({ deferred, ...f }) => f);
-    // Code advice: a counted code receipt's advice and its should and nit findings, which never block (DH-1282); a
+    // Code advice: a counted code receipt's advice and every finding but its blockers, which never block (DH-1282); a
     // finding already listed (an accepted one owed repair) is not repeated.
     const listed = new Set(findings.map((f) => `${f.receipt}#${f.finding}`));
     const advice = subject === 'code'
       ? countedReceipts(model, t.id).valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
-        .flatMap((r) => [...(r.advice ?? []), ...(r.findings ?? []).filter((f) => f.severity === 'should' || f.severity === 'nit')].map((f) => ({ receipt: r.file, id: f.id, text: f.text })))
+        .flatMap((r) => [...(r.advice ?? []), ...(r.findings ?? []).filter((f) => f.severity !== 'blocker').map((f) => ({ ...f, text: adviceText(f) }))].map((f) => ({ receipt: r.file, id: f.id, text: f.text })))
         .filter((f) => !listed.has(`${f.receipt}#${f.id}`))
       : (d.advice ?? []).map(({ severity, ...f }) => f);
     // Observations are listed with the task findings as information: they are not findings and need no disposition.

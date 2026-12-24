@@ -1,6 +1,6 @@
 # Hornbook guide: checks
 
-This page covers check tiers, check setup, Git LFS content in run worktrees, projects graded outside the harness and the searches the read guard refuses.
+This page covers check tiers, check setup, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
 
 ## Check tiers
 
@@ -166,21 +166,84 @@ On Windows, hb starts the Archon process of every run, new or resumed, and the w
 
 A test that creates nested repositories should still prefer a folder under `os.tmpdir()` over one inside the worktree: the path stays short, and the test does not depend on where the checkout sits.
 
+## A link check for texts
+
+A project of texts needs a check, not a test suite. This one names each link in your Markdown pages that leads to a file that is not there. It needs only Node and Git, installs nothing and does not go online.
+
+1. Save this as `scripts/check-links.mjs`:
+
+```js
+// check-links.mjs: names every link in the Markdown pages to a file that is missing.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+const LINK = /\]\(\s*(?:<([^>]+)>|((?:[^\s()]|\([^\s()]*\))+))/g;
+const decode = (link) => { try { return decodeURIComponent(link); } catch { return link; } };
+const pages = execFileSync('git', ['ls-files', '-z', '--', '*.md'], { encoding: 'utf8', maxBuffer: 1e8 }).split('\0')
+  .filter((page) => page && !/(^|\/)\./.test(page) && existsSync(page));
+
+for (const page of pages) {
+  let fence = '';
+  readFileSync(page, 'utf8').split('\n').forEach((line, i) => {
+    // Examples in code are not links.
+    const mark = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1] ?? '';
+    if (fence || mark) { fence = !fence ? mark : mark.startsWith(fence) ? '' : fence; return; }
+    for (const [, angled, plain] of line.replace(/(`+)[^`]+\1/g, '').matchAll(LINK)) {
+      const link = angled ?? plain;
+      if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(link)) continue;
+      if (existsSync(join(dirname(page), decode(link.split('#')[0])))) continue;
+      console.log(`${page}:${i + 1}: ${link}`);
+      process.exitCode = 1;
+    }
+  });
+}
+```
+
+2. Name it in `hornbook.json`:
+
+   ```json
+   "checks": { "links": "node scripts/check-links.mjs" }
+   ```
+
+3. Run `node scripts/check-links.mjs` once yourself and repair what it names. The first run on old texts often finds broken links, and until they are repaired no work can land. It prints nothing when every link is good.
+4. Save the script in Git, because a run sees only what is committed and pushed: `git add -- scripts/check-links.mjs`, then `git commit -m "Add the check script" -- scripts/check-links.mjs`.
+5. In a new project, go on with `hb apply`. In a project that has run `hb apply` before, run `hb build --bump patch` and then `hb apply`. Save and push the setup as `hb apply` prints.
+
+It reads the pages Git holds, except those in folders whose name starts with a dot, where hb and other tools keep their own files. It does not check:
+
+- links to web pages;
+- the heading a link points to, only the file;
+- links from the top folder, which start with `/`;
+- reference-style links, such as `[text][name]`;
+- on Windows, a difference between upper and lower case in a file name, which breaks the link on Linux and on most websites.
+
+`hb apply` helps with any check: it names the checks that are new or changed, so you can run each once on the project as it is, and a script they start that Git does not hold yet, with the command that saves it. It does not name a script that Git ignores, one that Git holds in an older version, or one behind another command, such as `npm test`.
+
 ## Checks judged outside the harness
 
-Some projects are graded by a benchmark runner or an outside evaluator rather than by tests the harness can run. A project that is not code, such as one of texts or designs, is often better served by a check: `checks` may name any command that fails when the work is wrong, such as a link or spelling check. A project without one declares that no internal check runs with the exact string:
+Some projects are graded by a benchmark runner or an outside evaluator rather than by tests the harness can run. A project that is not code, such as one of texts or designs, is better served by a check: `checks` may name any command that fails when the work is wrong, and for texts [a link check](#a-link-check-for-texts) is enough. A project that is judged elsewhere declares that no internal check runs with the exact string:
 
 ```json
 "checks": "none"
 ```
 
+**Finished work cannot land without a check.** In such a project hb builds and reviews a task, and there the task stops: `hb integrate`, the lane and the pump merge nothing without a check, and the fast lane, the short route for small changes, is closed. hb says so, always with the same next step, which is to add a check:
+
+- `hb doctor`, each time;
+- one warning line before each paid refinement or build (`hornbook-groom` and `hornbook-task`), in `--preflight` too; the run starts all the same;
+- the refusal of a landing and of the fast lane, and the `fast lane:` line of `hb start` and `hb brief`;
+- the next step of a finished task, in place of a landing command that would be refused.
+
+The finished build is kept. Once the setup with a check is saved and pushed, the task goes on to its landing, where the new check runs.
+
 Only that exact string is the declaration. A map of checks is a normal project, and an empty map `{}` is not a declaration: no check was found, so `hb apply` refuses with the `no checks were found` message and each check gate still fails with `set checks in <manifest>`. `"checks": "none"` cannot be combined with `checkTiers`, and any other string is refused with a message naming the two accepted forms. A project's own `none` overrides a `checks` map inherited through `extends`, and its own check map overrides an inherited `none`.
 
-`hb build` accepts the declaration: the release ships an empty `.shared/checks.json` and a `.shared/checks-declaration.json` naming the manifest file and the `checks: none` line that carried it, and `release.json` records `"checks": "none"`. `hb apply` activates such a release. `hb doctor` prints one line naming the declaration and no `set checks` warning.
+`hb build` accepts the declaration: the release ships an empty `.shared/checks.json` and a `.shared/checks-declaration.json` naming the manifest file and the `checks: none` line that carried it, and `release.json` records `"checks": "none"`. `hb apply` activates such a release. `hb doctor` prints one line naming the declaration and the next step, and no `set checks` warning.
 
 On such a release every check gate records itself `not-applicable` with that declaration and runs nothing: no check command, no `checkSetup` and no heavy-check slot. The implement stop check records `checks: not-applicable` in `implement-diagnostic.json`, `verify`, `post-fix` and `final-gate` write `checks-not-applicable.json`, and `hornbook-selftest`'s `required-check` records the same. No `checks.json` and no check log is written, so the run record keeps `checks: null` and records the declaration in its own `checksNotApplicable` field, taken from the release rather than from a run artifact. `hb runs report` counts a passing build on such a release in the Builds table's Not applicable column, apart from passed, paused and blocked.
 
-The declaration never turns a skipped check into a passed one. A task cannot record or claim check evidence on such a release: `hb task direct --checks`, a `verify` receipt and a `hb task fast-lane --attest` selection are refused with a reason naming the declaration, and only the full route is offered. Integration and the lane keep their `no-checks` refusal, because the release's check map is empty. What the outside evaluator does with the code is the project's own responsibility; the harness records only that its own check did not apply.
+The declaration never turns a skipped check into a passed one. A task cannot record or claim check evidence on such a release: `hb task direct --checks`, a `verify` receipt and a `hb task fast-lane --attest` selection are refused with a reason naming the declaration, and only the full route is offered. Integration and the lane keep their `no-checks` refusal, because the release's check map is empty. Each of these refusals ends with the next step above. What the outside evaluator does with the code is the project's own responsibility; the harness records only that its own check did not apply.
 
 ## Searches the read guard refuses
 

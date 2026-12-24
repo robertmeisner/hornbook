@@ -11,6 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { checkRun, observeQuotaStop, quotaStopsFor, quotaWatcher, withRecordLock } from '../src/archon.mjs';
 import { projectIo } from '../src/pump.mjs';
+import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { quotaObservation, quotaStopsOf } from '../src/quota-stop.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -171,10 +172,16 @@ test('a run paused on the limit is not sent to hb ui as well, and hb pump reads 
   assert.ok(check().includes(HB_UI), 'another pause');
   assert.ok(!decision(UUID).quotaPaused, 'another pause');
   runs([build]);
+  fs.appendFileSync(JOURNAL, `${JSON.stringify({ run: UUID, workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-2' } })}\n`);
+  const file = path.join(artifacts, 'provenance.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), criteriaSnapshot: { id: 'DH-2' } }));
   const text = check();
   assert.ok(text.includes(`hb run --resume ${UUID}`), text);
   assert.ok(!text.includes(HB_UI), text);
   assert.deepEqual(decision(UUID), { decision: false, quotaPaused: true });
+  // The task's next step reads the record and the journal line this check wrote.
+  const next = stoppedContinuation(p, { id: 'DH-2', claim: { actor: { id: 'claude:wait' } } });
+  assert.ok(next?.nextAction.includes(`hb run --resume ${UUID} --as claude:wait`), JSON.stringify(next));
 });
 
 test('quota failed record', async () => {

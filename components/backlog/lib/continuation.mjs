@@ -101,9 +101,9 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   if (record.status === 'completed' && record.verdict === 'passed') return null;
   const attempt = rows.findLastIndex((r) => r.run === run && r.recovery && ['starting', 'started'].includes(r.state));
   const since = rows.slice(attempt + 1).filter((r) => r.run === run);
-  // A record paused on a usage limit counts until the run ends or, resumed, pauses again. Stop files beside it are of an
-  // earlier pause (DH-2860).
-  if (record.quotaPaused && !since.some((r) => r.verdict || r.retired) && (attempt < 0 || since.some((r) => r.quotaStop?.state === 'paused'))) {
+  // A record paused on a usage limit counts until the run ends or, resumed, pauses again; the check that writes it also adds
+  // a journal line with the verdict `paused`. Stop files beside it are of an earlier pause (DH-2860).
+  if (record.quotaPaused && !since.some((r) => (r.verdict && r.verdict !== 'paused') || r.retired) && (attempt < 0 || since.some((r) => r.quotaStop?.state === 'paused'))) {
     return blocked('the build is paused on a provider usage limit', run, quotaWays(run, 'hornbook-task', actor));
   }
   if (attempt >= 0 && !since.some((r) => r.verdict || r.state === 'failed')) return blocked('a continuation attempt is already recorded; wait or check it before another continuation', run, `hb run --wait ${run} --as ${actor}`);

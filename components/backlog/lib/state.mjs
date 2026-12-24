@@ -2023,7 +2023,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   // Changing role holders, or holding the groom, is administrative and does not start refinement of an idea; nor does
   // the draft receipt that filing a complete card writes (`filed`), or hb pump would groom it before its goal fit.
-  const worked = list.some((r) => !['migrated', 'handover', 'role-change', 'groom-hold'].includes(r.type) && !(r.type === 'draft' && r.filed === true)) || (legacy && legacy.legacyStage !== 'IDEA');
+  const firstWork = list.find((r) => !['migrated', 'handover', 'role-change', 'groom-hold'].includes(r.type) && !(r.type === 'draft' && r.filed === true));
+  const imported = !!legacy && legacy.legacyStage !== 'IDEA';
+  const worked = !!firstWork || imported;
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
   const laneSettings = selectedLane(model.hb, selected);
@@ -2082,7 +2084,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // The early start for its readers: ownRange says that the task's own change begins at the start commit now.
   const startedOn = early && { ...early, ownRange: !!repo && !!taskHead && !!integrationTip && beforeStart(ask(), early.commit, ask().mergeBase(taskHead, integrationTip)) };
   // DH-2879: since when the task is in this stage, and the pause in force with its reason; a closed task has neither.
-  const inStage = closed ? null : stageSince(valid, stage, task.meta.created_date);
+  // A task imported past IDEA was refined before its first receipt here, so none shows when that began.
+  const inStage = closed ? null : stageSince(valid, stage, task.meta.created_date, imported ? null : firstWork);
   const pause = closed ? null : pauseOf(valid, paused);
   const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.

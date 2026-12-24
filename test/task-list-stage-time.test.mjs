@@ -2,6 +2,8 @@
 // the receipt that opened it) and, for a paused task, when and why it was paused (`paused`), so the views of hb ui can
 // show one age on every card. Expected times are read from the receipts themselves, never from the clock.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { advance, fixtures, git, makeReady, setup, link, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
@@ -59,6 +61,31 @@ test('an idea counts from its creation, refinement from its first draft or grill
   link(project, 'DH-3', 'DH-2');
   assert.equal(rowOf(project, 'DH-2').stageSince ?? null, null, 'a parent has no stage of its own');
   assert.ok('stageSince' in rowOf(project, 'DH-2'), 'and the row says so');
+});
+
+test('a card filed complete stays an idea, and its refinement counts from the goal fit that began it, not from the filing', () => {
+  const { project } = setup(1);
+  const card = { title: 'Complete card', description: 'Does it.', scope: 'The change.', excluded: 'Rest.', acceptance: ['It works'], dod: ['Tests pass'], paths: ['src/zz'], environment: 'local', permissions: 'none' };
+  task(project, ['new', '--batch', writeJsonFile(tmp(), 'b.json', [card]), '--po', ROBERT, '--owner', ROBERT, '--coordinator', COORD], { as: COORD });
+  const filed = timeOf(project, 'draft', { id: 'DH-2' });
+  assert.equal(rowOf(project, 'DH-2').stage, 'IDEA');
+  task(project, ['goal-fit', 'DH-2', 'yes', 'G1: builders wait less'], { as: COORD });
+  const fit = timeOf(project, 'goal-fit', { id: 'DH-2' });
+  assert.notEqual(fit, filed, 'the two receipts have times of their own');
+  const refining = () => { const { stage, stageSince } = rowOf(project, 'DH-2'); return { stage, stageSince }; };
+  assert.deepEqual(refining(), { stage: 'REFINING', stageSince: fit });
+  task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer' });
+  assert.deepEqual(refining(), { stage: 'REFINING', stageSince: fit }, 'a later grill does not set it back');
+});
+
+test('a task imported in refinement has no time, as no receipt shows when that began', () => {
+  const { project } = fixtures.tasks(0);
+  const md = path.join(tmp(), 'b.md');
+  fs.writeFileSync(md, '# B\n\n## DH-1: Old\n\n- **Outcome:** x.\n');
+  task(project, ['migrate', md, '--stage', 'DH-1=REFINING', '--po', ROBERT, '--coordinator', COORD], { as: COORD });
+  task(project, ['goal-fit', 'DH-1', 'yes', 'G1: builders wait less'], { as: COORD });
+  const { stage, stageSince } = rowOf(project);
+  assert.deepEqual({ stage, stageSince }, { stage: 'REFINING', stageSince: null });
 });
 
 test('a pause and a handover leave the time alone, and the row gives when and why the task was paused', () => {

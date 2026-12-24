@@ -15,12 +15,13 @@ const OPENED_BY = {
   DONE: newest((r) => r.type === 'owner-decision' && r.outcome === 'accept'),
 };
 
-// valid: the counted receipts in ledger order; stage: the derived stage; created: the task's `created_date`, a UTC minute.
-export function stageSince(valid, stage, created) {
+// valid: the counted receipts in ledger order; stage: the derived stage; created: the task's `created_date`, a UTC minute;
+// firstWork: the receipt that ended the idea stage by the stage rule itself (state.mjs, deriveTask), if one did.
+export function stageSince(valid, stage, created, firstWork) {
   if (stage === 'IDEA') return createdAt(created);
   const at = valid.findLastIndex(isReturn);
   const back = at < 0 ? null : valid[at];
-  if (stage === 'REFINING') return (back ?? valid.find((r) => r.type === 'draft' || r.type === 'grill'))?.at ?? null;
+  if (stage === 'REFINING') return (back ?? firstWork)?.at ?? null;
   // A task sent back to REVIEW keeps its runs, so a later run does not open that stage again.
   if (stage === 'REVIEW' && back?.returnTo === stage) return back.at ?? null;
   const opened = OPENED_BY[stage]?.(valid.slice(at + 1));

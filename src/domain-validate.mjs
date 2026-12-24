@@ -6,8 +6,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildRelease } from './build.mjs';
-import { checkLimitSeconds } from './manifest.mjs';
+import { buildRelease, builderIdentity } from './build.mjs';
+import { checkLimitSeconds, loadManifest } from './manifest.mjs';
+import { lockPath } from './names.mjs';
 import { compareVersions } from './resolve.mjs';
 import { git, readJson, run, writeJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
@@ -77,6 +78,8 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
 
   const results = [domainTests(domain, manifest)];
   let release = null;
+  let bases = {};
+  const { version, revision } = builderIdentity();
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-domain-'));
   try {
     const project = path.join(scratch, 'project');
@@ -86,6 +89,9 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
     writeJson(path.join(project, 'hornbook.json'), { extends: domain });
     let built;
     try {
+      // Read once and pinned, so the build takes exactly the commits the result names, also when it fails.
+      bases = loadManifest(project).bases;
+      writeJson(lockPath(project), { components: {}, bases });
       built = await buildRelease(project);
       release = built.id;
       results.push({ name: 'build', ok: true, detail: built.id });
@@ -105,5 +111,5 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10 });
   }
   results.push(versionTag(domain, manifest));
-  return { domain, release, ok: results.every((r) => r.ok), results };
+  return { domain, release, bases, builder: { version, revision }, ok: results.every((r) => r.ok), results };
 }

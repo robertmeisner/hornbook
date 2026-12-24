@@ -205,7 +205,7 @@ test('a policy with no Further rules line reaches every step whole, with no clos
 });
 
 test('the step rules leave out a session rule with the lines under it, on either side of the heading, and keep everything else in its order', () => {
-  const policy = '# Fixture policy\n\nIntro.\n\n- Guide: for a session.\n  - its detail\n\n  its second paragraph\n- One: first.\n  - kept detail\n\nWords between.\n\n## Further rules\n\n- Friction: for a session.\n- Backlog hygiene: another name.\n- Two: second.\n';
+  const policy = '# Fixture policy\n\nIntro.\n\n- Guide: for a session.\n  - its detail\n\n  its second paragraph\n- One: first.\n  - kept detail\n- Reporting: for a session.\n\nWords between.\n\n## Further rules\n\n- Friction: for a session.\n- Backlog hygiene: another name.\n- Two: second.\n';
   const text = nodeCore(policy, ['- Backlog: appended by the project.']);
   assert.equal(text, `# Fixture policy\n\nIntro.\n\n- One: first.\n  - kept detail\n\nWords between.\n\n- Backlog hygiene: another name.\n- Two: second.\n\n- Backlog: appended by the project.\n\n${closingOf(NODE_CORE)}\n`);
 });

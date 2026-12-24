@@ -20,7 +20,7 @@ const worlds = [
   ...['made', 'told', 'drawn', 'again'].map((when) => ({ id: `breaks-${when}`, name: `Test: breaks when ${when}`, about: '',
     ...from(`/worlds/breaks.js?when=${when}`) })),
   { id: 'hangs', name: 'Test: a world that hangs', about: '', ...from('/worlds/hangs.js') },
-  ...['tries', 'goes', 'refreshes', 'sends', 'clicks'].map((what) => ({ id: `hostile-${what}`, name: `Test: a hostile world that ${what}`, about: '',
+  ...['tries', 'links', 'goes', 'refreshes', 'sends', 'clicks'].map((what) => ({ id: `hostile-${what}`, name: `Test: a hostile world that ${what}`, about: '',
     ...from(`/worlds/hostile.js?what=${what}&to=${asked.get('to') ?? ''}`) })),
 ];
 const books = new Map();

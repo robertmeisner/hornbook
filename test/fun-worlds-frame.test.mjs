@@ -56,22 +56,26 @@ describe('the frame of the 3D worlds, drawn', { skip }, () => {
     assert.deepEqual([seen.world, seen.none, seen.worlds, seen.errors, seen.failed, seen.inside], ['_template', null, ['_template'], [], [], null]);
   });
 
-  // The second row is a browser that does not know the header: what stage/frame.js takes away holds alone there.
-  for (const [name, lacking] of [['', []], [' and without the list of connections', ['connection-allowlist']]]) {
-    test(`a hostile world reads nothing of the page and reaches nobody, not even from a frame within the frame${name}`, async (t) => {
-      if (!full) t.diagnostic('Only a headless shell was found: what a full Chrome opens ahead for a link was not tried.');
-      const host = await servePage({ lacking });
-      try {
-        const { legend, failed } = await inFrame({ world: 'hostile-tries', to: outside.ports }, async (arg, { until }) => {
-          const { stage } = fun; await until(() => fun.failed.length || stage.current?.legend.some((l) => l.sign === 'end'));
-          return { legend: stage.current?.legend, failed: fun.failed };
-        }, { host });
-        const tries = legend.flatMap((l) => l.means.split('; ')).filter(Boolean); assert.ok(tries.length > 30, `${tries.length} tries`);
-        assert.deepEqual(tries.filter((line) => !/^[^:]+: no: /.test(line)), []); assert.deepEqual(failed, [], 'it goes on drawing');
-        assert.deepEqual([outside.heard, outside.packets], [[], []], 'nothing arrived');
-      } finally { await host.close(); }
-    });
-  }
+  const shellOnly = 'Only a headless shell was found. It opens nothing ahead of time for a link, as a full Chrome does, so that part was not tried.';
+  /** Runs a hostile world to its end and answers with what it told as its legend. */
+  const toItsEnd = (what, host) => inFrame({ world: `hostile-${what}`, to: outside.ports }, async (arg, { until }) => {
+    const { stage } = fun; await until(() => fun.failed.length || stage.current?.legend.some((l) => l.sign === 'end'));
+    return { legend: stage.current?.legend, failed: fun.failed };
+  }, { host });
+
+  test('a hostile world reads nothing of the page and reaches nobody, not even from a frame within the frame', async (t) => {
+    if (!full) t.diagnostic(shellOnly);
+    const { legend, failed } = await toItsEnd('tries');
+    const tries = legend.flatMap((l) => l.means.split('; ')).filter(Boolean); assert.ok(tries.length > 30, `${tries.length} tries`);
+    assert.deepEqual(tries.filter((line) => !/^[^:]+: no: /.test(line)), []); assert.deepEqual(failed, [], 'it goes on drawing');
+    assert.deepEqual([outside.heard, outside.packets], [[], []], 'nothing arrived');
+  });
+
+  test('a link that opens something early reaches nobody in a browser either that does not know the list of connections', async (t) => {
+    if (!full) t.diagnostic(shellOnly);
+    const host = await servePage({ lacking: ['connection-allowlist'] });
+    try { assert.deepEqual((await toItsEnd('links', host)).failed, []); assert.deepEqual(outside.heard, []); } finally { await host.close(); }
+  });
 
   for (const [what, words] of [['goes', 'by its address'], ['refreshes', 'by a refresh in its head'], ['sends', 'with a form'], ['clicks', 'with a link']]) {
     test(`a world that leads its frame away ${words} gets nowhere, and the frame is taken away`, async () => {

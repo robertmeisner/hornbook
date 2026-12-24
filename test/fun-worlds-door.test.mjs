@@ -204,6 +204,9 @@ test('the policy of the frame names full addresses, lets it load its own scripts
   const scripts = parts.find((p) => p.startsWith('script-src ')).split(' ').slice(1); assert.match(scripts.pop(), /^'sha256-[\w+/]+=*'$/);
   assert.deepEqual(scripts, ['stage/', 'worlds/', 'three/build/'].map((f) => `http://127.0.0.1:1/fun-worlds/${f}`).concat('http://127.0.0.1:1/more/'));
   assert.ok(!parts.join().includes('*') && !parts.join().includes("'self'"));
+  // what a browser opens ahead of time does not ask the policy but this list
+  const { 'connection-allowlist': reach, 'x-dns-prefetch-control': names } = headersOf('/fun-worlds/frame.html', place, html);
+  assert.deepEqual([reach, names], ['(response-origin)', 'off']);
 });
 test('the page around it lets a frame lead to the one page and not to the host', () => {
   assert.equal(policy('/fun').split('; ')[0], 'frame-src http://127.0.0.1:1/fun-worlds/frame.html');

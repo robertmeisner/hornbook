@@ -27,7 +27,10 @@ function framePolicy(html, folders) {
  */
 export function headersOf(path, { origin, base, page, worlds = [] }, html = '') {
   const folders = [`${base}stage/`, `${base}worlds/`, `${base}three/build/`, ...worlds];
-  if (path === `${base}frame.html`) return { 'content-security-policy': framePolicy(html, folders.map((f) => origin + f)), 'x-dns-prefetch-control': 'off' };
+  // The policy is not asked about a connection that a browser opens ahead of time, for a link or for an address the frame is led to. The list of connections
+  // is: only the server that answered may be reached.
+  if (path === `${base}frame.html`) return { 'content-security-policy': framePolicy(html, folders.map((f) => origin + f)),
+    'connection-allowlist': '(response-origin)', 'x-dns-prefetch-control': 'off' };
   // whatever a world tries, its frame leads to this one page and to no other of the same server
   if (path === page) return { 'content-security-policy': `frame-src ${origin}${base}frame.html; object-src 'none'; base-uri 'none'` };
   return /\.(js|jpg|png)$/.test(path) && folders.some((f) => path.startsWith(f)) ? { 'access-control-allow-origin': '*' } : {};

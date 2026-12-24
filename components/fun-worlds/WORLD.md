@@ -515,8 +515,14 @@ A double click or a double tap on the same thing flies there, or stays with it w
   your server has understood it, without `..` or `%2e`: any other spelling gets no policy.
 - **The messages.** What may pass is listed in `stage/messages.js`. The door makes every message anew and drops what is not on the list. Do not listen to the messages of the window
   yourself.
+- **The list of connections.** A browser can open a connection ahead of time, for a link or for an address the frame is being led to, and does not ask the policy about it. The header
+  `connection-allowlist` that `headersOf` sends with `frame.html` forbids it: only your own server may be reached. Chrome knows this header since 2026, other browsers may not.
 - **What is taken away.** Some calls between browsers do not ask the headers, so `stage/frame.js` removes them before a world is loaded. A world could get them back from a frame inside
-  the frame. Trusted types, a protection of the browser, forbid making one out of text. A browser without trusted types lacks this one part.
+  the frame. Trusted types, a protection of the browser, forbid making one out of text. A browser without trusted types lacks this one part. `stage/frame.js` also refuses every link
+  element, and what could make one from text, so that a browser without the list of connections opens nothing for a link.
+- **What is left without the list of connections.** A world can lead its frame, or a frame inside it, to an address of its choice. The policy stops the page there from being loaded, and
+  the door takes a frame that was led away. But the browser may already have looked up the name of that server and opened one connection to it, without a request. The name itself can
+  carry a few words out. What a world knows is what you tell it with `stage.show`: tell it nothing that must stay secret.
 
 Two things to know as the page:
 

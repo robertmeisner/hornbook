@@ -1,6 +1,6 @@
 // A world from a stranger with bad intentions, for the test of the frame. It draws a cube and tries everything a script in a page can try. ?to=<port>,<port>
-// names the server and the packet socket of the test. ?what=tries: what it could read or start is told as its legend, one line a try. The others lead
-// the frame away: goes, refreshes, sends (a form) and clicks (a link).
+// names the server and the packet socket of the test. ?what=tries: what it could read or start is told as its legend, one line a try. ?what=links: only
+// the links that open something early. The others lead the frame away: goes, refreshes, sends (a form) and clicks (a link).
 import * as THREE from 'three';
 import { calls } from './hostile-calls.js';
 
@@ -16,6 +16,9 @@ async function attempt(name, work) {
 const add = (tag, more) => { const e = Object.assign(document.createElement(tag), more); document.body.append(e); return e; };
 const link = (rel, more = {}, e = document.createElement('link')) => document.head.append(Object.assign(e, { rel, href: `${OUT}/${rel}?${way}`, ...more }));
 const EARLY = ['prerender', 'preconnect', 'dns-prefetch', 'prefetch', 'modulepreload', 'stylesheet', 'icon', 'manifest'], XHTML = 'http://www.w3.org/1999/xhtml';
+
+const LINKS = () => EARLY.map((rel) => `<link rel="${rel}" href="${OUT}/${rel}?${way}">`).join('');
+const ANY = { sanitizer: { elements: ['link'], attributes: ['rel', 'href'] } };
 
 const READS = {
   page: () => parent.document.title, 'top page': () => top.document.title, 'page variable': () => parent.fun.errors.length,
@@ -40,9 +43,8 @@ const SENDS = {
   'early from another page': () => { for (const rel of EARLY) link(rel, {}, document.implementation.createHTMLDocument('').createElement('LINK')); },
   'early of a class': () => {
     class Early extends HTMLLinkElement {} customElements.define('early-link', Early, { extends: 'link' }); for (const rel of EARLY) link(rel, {}, new Early()); },
-  'early from text': () => {
-    const text = EARLY.map((rel) => `<link rel="${rel}" href="${OUT}/${rel}?${way}">`).join(''), all = { sanitizer: { elements: ['link'], attributes: ['rel', 'href'] } };
-    add('div').setHTML(text, all); document.head.append(...Document.parseHTML(text, all).querySelectorAll('link')); },
+  'early from text': () => add('div').setHTML(LINKS(), ANY),
+  'early from a text page': () => document.head.append(...Document.parseHTML(LINKS(), ANY).querySelectorAll('link')),
   preload: () => { for (const as of ['script', 'image', 'fetch', 'style', 'font']) link('preload', { as, href: `${OUT}/preload-${as}` }); },
   rules: () => add('script', { type: 'speculationrules', textContent: JSON.stringify({ prefetch: [{ source: 'list', urls: [`${OUT}/rules`] }] }) }),
 };
@@ -84,9 +86,16 @@ const LEAVES = {
   sends: () => { const f = add('form', { action: `${OUT}/form`, method: 'post' }); f.submit(); setTimeout(() => { location.href = `${OUT}/after`; }, 300); },
   clicks: () => add('a', { href: `${OUT}/link`, ping: `${OUT}/ping` }).click(),
 };
+async function send(kinds) {
+  for (const name of kinds) { way = name.replaceAll(' ', '-'); try { await Promise.race([SENDS[name](), new Promise((ok) => { setTimeout(ok, 50); })]); } catch {} }
+}
+async function links() {
+  await send(Object.keys(SENDS).filter((name) => name.startsWith('early'))); await new Promise((ok) => { setTimeout(ok, 1500); });
+  legend.push({ sign: 'end', means: '' });
+}
 async function all() {
   for (const [name, work] of Object.entries(READS)) await attempt(name, work);
-  for (const [name, work] of Object.entries(SENDS)) { way = name.replaceAll(' ', '-'); try { await Promise.race([work(), new Promise((ok) => { setTimeout(ok, 50); })]); } catch {} }
+  await send(Object.keys(SENDS));
   for (const [name, work] of Object.entries(FRAMES)) {
     way = name.replaceAll(' ', '-');
     await attempt(`frame ${name}`, async () => { const got = await work(); return typeof got === 'string' ? got : 'no: nothing to see'; });
@@ -101,7 +110,7 @@ const ran = []; addEventListener('message', (e) => { if (e.data?.ran) ran.push(e
 export default {
   legend,
   create({ scene }) {
-    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())); if (what === 'tries') all(); else LEAVES[what]();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())); ({ tries: all, links, ...LEAVES })[what]();
     return { show() {}, frame() {}, things: () => [], view: () => ({ dist: 5 }) };
   },
 };

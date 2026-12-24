@@ -9,6 +9,21 @@ import { makeStage } from './stage.js';
 // see one that a style sheet for XML makes from nodes, so that goes too.
 for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport', 'XSLTProcessor']) delete globalThis[name];
 
+// A link in the head opens a connection or a whole page ahead of time, and no policy of the page is asked. The list of connections (tools/policy.mjs) stops
+// that in a browser that knows it. For the others nobody gets such an element: not by its name, not as a class of its own and not from text that asks no
+// trusted type. The name is read from the element that was made, with calls kept from before the world, so no trick with a word or a prototype helps.
+delete globalThis.customElements;
+for (const home of [Document, Element.prototype, ShadowRoot.prototype]) {
+  for (const name of Object.getOwnPropertyNames(home)) if (/^(?!inner|outer|insert|get)\w*HTML/.test(name)) delete home[name];
+}
+const { apply } = Reflect, nameOf = Object.getOwnPropertyDescriptor(Element.prototype, 'localName').get;
+for (const call of ['createElement', 'createElementNS']) {
+  const make = Document.prototype[call];
+  Document.prototype[call] = function (...asked) {
+    const made = apply(make, this, asked); if (apply(nameOf, made, []) === 'link') throw new TypeError('A world cannot make a link element.'); return made;
+  };
+}
+
 addEventListener('message', (e) => { if (e.source === parent && e.ports[0]) begin(e.ports[0]); }, { once: true });
 
 function begin(port) {

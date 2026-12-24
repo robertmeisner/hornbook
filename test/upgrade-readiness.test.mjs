@@ -27,16 +27,17 @@ let n = 0;
 
 // One committed project with a local policy component. A local origin is exactly the bare repository hb init
 // --local-remote makes; `other` is any other bare, and null leaves the project without an origin.
-function fixture({ origin = 'local', integration } = {}) {
+function fixture({ origin = 'local', integration, branch = 'main', backlog = false } = {}) {
   const dir = path.join(TEST_TMP, `upgrade-readiness-${++n}`);
   fs.mkdirSync(dir, { recursive: true });
-  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'init', '-q', '-b', branch);
   git(dir, 'config', 'user.name', 'Test');
   git(dir, 'config', 'user.email', 'test@example.com');
   writeJson(manifestPath(dir), {
     name: 'ready', version: '1.0.0', agents: ['claude'], checks: { test: 'true' },
     ...(integration && { integration }),
-    components: { policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } } },
+    components: { policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } },
+      ...(backlog && { backlog: { kind: 'backlog', source: { type: 'local', path: path.join(root, 'components/backlog') } } }) },
   });
   if (origin) {
     const bare = origin === 'local' ? localRemotePath(dir) : path.join(TEST_TMP, `upgrade-readiness-origin-${n}.git`);
@@ -46,7 +47,7 @@ function fixture({ origin = 'local', integration } = {}) {
   }
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'fixture');
-  if (origin) git(dir, 'push', '-q', '-u', 'origin', 'main');
+  if (origin) git(dir, 'push', '-q', '-u', 'origin', branch);
   return dir;
 }
 
@@ -57,7 +58,7 @@ const saveSetup = (dir, setup) => {
   git(dir, 'commit', '-qm', 'setup');
 };
 
-const entry = (actor) => ({ allow: [{ target: 'main', actors: [actor] }] });
+const entry = (actor, target = 'main') => ({ allow: [{ target, actors: [actor] }] });
 
 // The local-origin project the tests below take through allow, push and journal repair in order.
 let local;
@@ -201,6 +202,39 @@ test('AC 1: without an actor the manifest is unchanged and the line prints --as;
   console.log = (line) => lines.push(line);
   try { printApply(applied); } finally { console.log = saved; }
   assert.ok(lines.includes(applied.integrationAllow));
+});
+
+// DH-2723: the entry and the line follow the branch the backlog records, here trunk.
+const applyTrunk = (dir) => applyProject(dir, { actor: 'claude:apply', installTools: async () => ({}), doctor: () => ({ manual: [] }) });
+const setIntegration = (dir, integration) => writeJson(manifestPath(dir), { ...readJson(manifestPath(dir)), integration });
+
+test('trunk: hb apply and hb upgrade add the entry for the branch the backlog names', async () => {
+  const dir = fixture({ origin: 'other', branch: 'trunk', backlog: true });
+  const applied = await applyTrunk(dir);
+  assert.equal(applied.integration, 'trunk');
+  assert.deepEqual(readJson(manifestPath(dir)).integration, entry('claude:apply', 'trunk'));
+  assert.equal(applied.integrationAllow, 'integration.allow now names claude:apply for trunk; save hornbook.json with the setup files.');
+  setIntegration(dir, undefined);
+  const unnamed = await upgrade(dir, pass);
+  assert.equal(unnamed.readiness[0], 'integration.allow is missing from hornbook.json; run hb upgrade --as <host:name> so that actor may integrate into trunk.');
+  await upgrade(dir, { ...pass, actor: 'claude:ready' });
+  assert.deepEqual(readJson(manifestPath(dir)).integration, entry('claude:ready', 'trunk'));
+});
+
+test('trunk: hb apply and hb upgrade warn when the entry names another branch', async () => {
+  const dir = fixture({ origin: 'other', branch: 'trunk', backlog: true, integration: entry('claude:ready') });
+  const before = fs.readFileSync(manifestPath(dir), 'utf8');
+  const applied = await applyTrunk(dir);
+  const upgraded = await upgrade(dir, { ...pass, actor: 'claude:ready' });
+  for (const line of [applied.integrationAllow, upgraded.readiness[0]]) {
+    for (const part of ['warn: ', 'nobody land on trunk', 'hornbook.json', '{ "target": "trunk", "actors": ["<host>:<name>"] }', 'hb task set integration <branch>']) assert.ok(line.includes(part), `${part} missing from: ${line}`);
+    assert.doesNotMatch(line, /left unchanged/);
+  }
+  assert.equal(formatUpgrade(upgraded).split('\n').filter((line) => line.includes('nobody land on')).length, 1);
+  assert.equal(fs.readFileSync(manifestPath(dir), 'utf8'), before, 'an entry that exists is the person\'s to change');
+  setIntegration(dir, entry('claude:ready', 'trunk'));
+  const right = await upgrade(dir, { ...pass, actor: 'claude:ready' });
+  assert.equal(right.readiness[0], 'integration.allow: hornbook.json already has an integration entry; left unchanged.');
 });
 
 test('an upgrade of a folder that is not a Git work tree adds no readiness', async () => {

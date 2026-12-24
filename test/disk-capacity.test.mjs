@@ -16,7 +16,8 @@ test('10 GB free below disk.runGB 15 refuses, naming the free space, the need, t
   const d = diskDecision({ free: 10 * GB, needGB: 15, path: WHERE });
   assert.equal(d.ok, false);
   assert.match(d.line, /^disk: /);
-  for (const part of ['10.0 GB free', '15.0 GB', WHERE, 'disk.runGB']) assert.ok(d.line.includes(part), `${part} in ${d.line}`);
+  // A run reads the limit from the active release, so a lower one counts only once it is built, applied and committed.
+  for (const part of ['10.0 GB free', '15.0 GB', WHERE, 'lower disk.runGB in hornbook.json', 'hb build --bump patch', 'hb apply', 'commit what hb apply lists']) assert.ok(d.line.includes(part), `${part} in ${d.line}`);
 });
 
 test('40 GB free admits disk.runGB 15 with 25 GB left; no setting and an unreadable reading admit and say so', () => {

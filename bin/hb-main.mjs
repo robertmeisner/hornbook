@@ -629,7 +629,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       let route = null, routeWarning = null;
       try { const config = workflowConfig(project, routeGit); route = config.alias === 'origin' ? null : resolveWorkflowRoute(project, config, routeGit); }
       catch (e) { routeWarning = `warn: ${e.message}; fix the remote or workflowRemote before hb apply`; route = false; }
-      const own = initNextSteps({ manifest: result.manifest, route, manifestFile: manifestName(project) });
+      const own = initNextSteps({ manifest: result.manifest, checks: result.checks, route, manifestFile: manifestName(project) });
       show({ ...result, nextSteps: [...items, ...own], nextStepsNote: note });
       if (routeWarning) toStderr(routeWarning);
       const printStep = (i) => toStderr(`next: ${i.step}`);

@@ -11,8 +11,8 @@ const HB = path.resolve(import.meta.dirname, '..', 'bin', 'hb.mjs');
 const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-init-steps-'));
 spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, windowsHide: true });
 
-function init() {
-  const r = spawnSync(process.execPath, [HB, 'init', '--as', 'claude:setup', '--project', dir], { encoding: 'utf8', env: { ...process.env, HB_HOME: path.join(dir, '.home') }, windowsHide: true });
+function init(at = dir) {
+  const r = spawnSync(process.execPath, [HB, 'init', '--as', 'claude:setup', '--project', at], { encoding: 'utf8', env: { ...process.env, HB_HOME: path.join(at, '.home') }, windowsHide: true });
   assert.equal(r.status, 0, `status ${r.status}\nstdout: ${r.stdout}\nstderr: ${r.stderr}`);
   let json;
   try { json = JSON.parse(r.stdout); } catch { assert.fail(`stdout is not JSON (status ${r.status})\nstdout: ${r.stdout}\nstderr: ${r.stderr}`); }
@@ -32,6 +32,16 @@ const again = init();
 test('new project: printed next steps are in nextSteps', () => {
   assert.equal(created.json.manifest, 'created');
   assertPrintedInJson(created);
+});
+
+test('no checks found: the first step says what hb apply needs', () => {
+  assert.deepEqual(created.json.checks, {});
+  assert.equal(created.next[0], 'hb init found no checks: before hb apply, add a command that checks this project to hornbook.json, for example "checks": { "test": "<command>" }, or write "checks": "none" when there is none: hb then runs no check and does not land the work itself');
+  // A project with a found check keeps the step that asks to check it.
+  const found = fs.mkdtempSync(path.join(TEST_TMP, 'hb-init-found-'));
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: found, windowsHide: true });
+  fs.writeFileSync(path.join(found, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }));
+  assert.equal(init(found).next[0], 'check the checks hb init wrote into hornbook.json: the commands that test this project');
 });
 
 test('existing manifest: no step about what init wrote or picked', () => {

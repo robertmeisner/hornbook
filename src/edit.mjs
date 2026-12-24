@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { pushWorkflowRefs, sameDirectory } from '../components/backlog/lib/remotes.mjs';
+import { originRoute, projectBranch, pushWorkflowRefs, resolveWorkflowRoute, sameDirectory, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { codexAccount } from './agent-pool-continue.mjs';
 import { agentAuth } from './doctor.mjs';
 import { builderRoot } from './identity.mjs';
@@ -233,6 +233,15 @@ export function newProjectLimitsLine(dir) {
 // A person is human:<name> and an agent <host>:<name>; the same shape integration.allow accepts.
 const ACTOR = /^[a-z]+:\S+$/;
 
+// Where the setup actor may land: the branch the new backlog will record. Without an origin it is main, because the next
+// step there is --local-remote, which makes main (DH-2723).
+function landingBranch(dir) {
+  if (!git(dir, 'remote', 'get-url', 'origin').ok) return 'main';
+  let route = originRoute;
+  try { route = resolveWorkflowRoute(dir, workflowConfig(dir, routeGit), routeGit); } catch { /* hb init warns about an unusable route */ }
+  return projectBranch(dir, route, routeGit);
+}
+
 export function initProject(dir, { localRemote, platform = hostPlatform(), probe = agentAuth, as } = {}) {
   assertStoreSeparate(dir, userHome());
   // An --as that is not <host>:<name> is refused before anything is written (DH-1050).
@@ -251,7 +260,7 @@ export function initProject(dir, { localRemote, platform = hostPlatform(), probe
     name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS,
     ...(models.set && { modelSet: models.set }),
     // The setup actor may integrate the project's branches, so the first merge does not refuse (DH-1050).
-    ...(as && { integration: { allow: [{ target: 'main', actors: [as] }] } }),
+    ...(as && { integration: { allow: [{ target: landingBranch(dir), actors: [as] }] } }),
   });
   return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), platforms, models };
 }

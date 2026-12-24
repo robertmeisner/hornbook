@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { retireRun } from './clean.mjs';
 import { INTEGRATE, bindLaunch, settleLaunch } from './integrate.mjs';
@@ -122,6 +122,8 @@ export function cancelOutcome(run, status, result, text, stopped = false) {
   }
   throw new Error(appendAdvice(`Archon reports ${status ?? 'no status'}; ${cleanup}; check run ${run}`, text));
 }
+// The verdicts that settle one try of a run in runs.jsonl.
+const RECORDED = ['passed', 'blocked', 'cancelled', 'continued'];
 // The timing of the supervisor and the confirmation; the tests shorten them.
 const TIMING = { confirmMs: CONFIRM_MS, pollMs: 250, heartbeatMs: 30000, spendMs: 15000, readMs: 60000 };
 
@@ -452,6 +454,20 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
   }
 }
 
+// Records the run's last try, the original one included, when it has no verdict yet: its supervisor may still be waiting
+// for this recovery's lock, and a recording after the next try got its number would be filed under that number. The whole
+// check, with the follow-ups it files, runs while the lock is held, so other commands on this run wait for it. A resume
+// Archon refused never touched the run and stays unrecorded, as its supervisor leaves it. A failure never stops the recovery.
+async function recordLastTry(project, runId, actor) {
+  const attempt = lastAttemptOf(project, runId);
+  const rows = journalLines(project).filter((row) => row.run === runId && (Number(row.attempt) || 0) === attempt);
+  if (rows.some((row) => RECORDED.includes(row.verdict) || (row.state === 'failed' && row.error?.startsWith('Archon refused:')))) return;
+  let why;
+  try { const { recorded } = await checkRun(project, runId, actor); why = recorded?.refused ?? recorded?.held; }
+  catch (e) { why = String(e?.message ?? e); }
+  if (why) console.error(`hb: the last try of run ${runId} could not be recorded, and the recovery goes on: ${why.replace(/\s+/g, ' ').trim()}`);
+}
+
 // Continues an eligible hornbook-task run: --resume re-executes the same Archon run, --adopt starts a new run from its
 // ownerless terminal one. Eligibility is read once to refuse fast, then again under the run's record lock, where the
 // attempt is allocated and recorded and the launch is confirmed: a check cannot record the run while it is being
@@ -461,6 +477,7 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
   prepareRecovery(project, { mode, runId, actor });
   const timing = { ...TIMING, ...overrides };
   return withRecordLock(project, runId, async () => {
+    await recordLastTry(project, runId, actor);
     const prep = prepareRecovery(project, { mode, runId, actor });
     // DH-1524: the resumed run's home may keep its marks, so its saved listing must not answer for it later.
     if (mode === 'resume') forgetSavedListing(project);
@@ -996,7 +1013,7 @@ export async function supervise() {
       return fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').some((line) => {
         try {
           const row = JSON.parse(line);
-          return row.run === runId && (Number(row.attempt) || 0) === currentAttempt && ['passed', 'blocked', 'cancelled', 'continued'].includes(row.verdict);
+          return row.run === runId && (Number(row.attempt) || 0) === currentAttempt && RECORDED.includes(row.verdict);
         } catch { return false; }
       });
     } catch { return false; }

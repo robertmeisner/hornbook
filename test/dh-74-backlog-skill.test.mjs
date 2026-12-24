@@ -21,8 +21,7 @@ const BACKLOG = 'components/delivery/skills/hb-delivery/backlog.md';
 const BOARD = 'components/delivery/skills/hb-delivery/board.md';
 const PLAYBOOK = 'components/delivery/skills/hb-delivery/coordinator-playbook.md';
 const EXAMPLES = 'components/delivery/skills/hb-delivery/receipt-examples.md';
-const COVERAGE = 'components/delivery/skills/hb-delivery/coverage-map.md';
-const NEW_REFERENCES = [BACKLOG, BOARD, COVERAGE];
+const NEW_REFERENCES = [BACKLOG, BOARD];
 
 // The one complete task file the backlog reference teaches; captured without its closing fence.
 function completeExample() {
@@ -68,8 +67,9 @@ test('AC1: both hosts ship hb-delivery with every reference unchanged', async ()
     },
   });
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  const names = ['SKILL.md', 'backlog.md', 'board.md', 'coordinator-playbook.md', 'receipt-examples.md', 'coverage-map.md'];
+  const names = ['SKILL.md', 'backlog.md', 'board.md', 'coordinator-playbook.md', 'receipt-examples.md'];
   for (const surface of ['claude/hb-delivery/skills/hb-delivery', 'skills/hb-delivery']) {
+    assertNoCoverageMap(path.join(built.dir, surface));
     for (const name of names) {
       const shipped = readFileSync(path.join(built.dir, surface, name), 'utf8');
       assert.equal(shipped, read(`components/delivery/skills/hb-delivery/${name}`), `${surface}/${name}`);
@@ -90,6 +90,11 @@ test('AC1: both hosts ship hb-delivery with every reference unchanged', async ()
   }
 });
 
+
+// The list of where a former file's lines went is no authority, so no project receives it (DH-2826).
+function assertNoCoverageMap(root) {
+  assert.ok(!existsSync(path.join(root, 'coverage-map.md')), `${root} holds coverage-map.md`);
+}
 
 // Walk actual installed references/fragments; a release-copy check alone misses adoption/upgrade drift.
 function checkDeliveryLinks(root, visited = new Set()) {
@@ -115,10 +120,10 @@ function checkDeliveryLinks(root, visited = new Set()) {
   };
   visit(entry);
   assert.ok(Buffer.byteLength(readFileSync(entry, 'utf8')) <= 8000, 'complete installed entry UTF-8 cap');
-  assert.ok(visited.has(path.join(root, 'coverage-map.md')), 'map is actually reachable');
+  assertNoCoverageMap(root);
 }
 
-test('router has an eager bounded-assignment guard, complete recovery routes and a full source coverage map', () => {
+test('router has an eager bounded-assignment guard and complete recovery routes', () => {
   const text = read(SKILL);
   assert.ok(Buffer.byteLength(text, 'utf8') <= 8000, 'complete entry including front matter is at most 8000 UTF-8 bytes');
   assert.ok(text.indexOf('**Bounded assignments first.**') < text.indexOf('`hb brief`'));
@@ -128,17 +133,6 @@ test('router has an eager bounded-assignment guard, complete recovery routes and
     assert.ok(text.includes(phrase), phrase);
   }
   checkDeliveryLinks(path.join(repo, 'components/delivery/skills/hb-delivery'));
-  const map = read(COVERAGE);
-  assert.ok(map.includes('00b133639907c6143454f158c0ff3b424f030df0'));
-  const spans = [...map.matchAll(/^\| ([\d,-]+) \|/gm)].flatMap(([, span]) => span.split(',').flatMap((part) => {
-    const [start, end = start] = part.split('-').map(Number);
-    return Array.from({ length: end - start + 1 }, (_, i) => start + i);
-  }));
-  for (const line of [8, 21, 23, 27, 29, 31, 35, 39, 43, 45, 49, 51, 55, 56, 57, 58, 59, 70, 71, 72,
-    76, 78, 82, 84, 90, 91, 92, 94, 96, 99, 106, 108, 116, 118, 122, 124, 126, 127, 131, 132, 133,
-    134, 135, 136, 137, 138, 140, 142, 144, 145, 146, 147, 148, 152, 154, 155, 156, 157, 158, 159,
-    161, 163, 165, 169, 170, 171, 172, 173, 174, 175, 176, 177, 181, 185, 186, 187, 188, 190, 192,
-    196, 198, 200, 201, 202, 203, 204, 206, 210, 212]) assert.ok(spans.includes(line), 'source line ' + line);
   const playbook = read(PLAYBOOK);
   for (const phrase of ['Untrusted folder', 'Integration lacks active release', 'Missing shell log',
     'Spend-stopped runs cannot resume/adopt', 'claim receipt/baseline/version', 'host launch proof',
@@ -155,7 +149,7 @@ test('fresh adoption and upgrade install the router and reachable references on 
     cpSync(path.join(repo, 'components/delivery'), legacyDelivery, { recursive: true });
     const legacySkill = path.join(legacyDelivery, 'skills/hb-delivery');
     writeFileSync(path.join(legacySkill, 'SKILL.md'), '---\nname: hb-delivery\ndescription: Previous delivery layout\n---\n# Previous delivery entry\n');
-    rmSync(path.join(legacySkill, 'coverage-map.md'));
+    writeFileSync(path.join(legacySkill, 'coverage-map.md'), 'Previous coverage map\n');
     rmSync(path.join(legacySkill, 'dependency-review.md'), { force: true });
     writeFileSync(path.join(legacySkill, 'obsolete-layout.md'), 'Previous layout only\n');
     const manifest = (delivery, version) => ({
@@ -177,6 +171,7 @@ test('fresh adoption and upgrade install the router and reachable references on 
     for (const surface of ['.agents/skills/hb-delivery', '.claude/skills/hb-delivery/skills/hb-delivery']) {
       assert.match(readFileSync(path.join(project, surface, 'SKILL.md'), 'utf8'), /Previous delivery entry/);
       assert.ok(!existsSync(path.join(project, surface, 'dependency-review.md')));
+      assert.ok(existsSync(path.join(project, surface, 'coverage-map.md')), 'the older release had the map');
     }
     writeJson(path.join(project, 'harness.json'), manifest(path.join(repo, 'components/delivery'), '0.9.0'));
     // This packaging fixture has no executable Archon tool. Validate its actual reference graph
@@ -194,7 +189,7 @@ test('fresh adoption and upgrade install the router and reachable references on 
         const root = path.join(installed, surface);
         checkDeliveryLinks(root);
         assert.match(readFileSync(path.join(root, 'SKILL.md'), 'utf8'), /\[[^\]]+\]\(dependency-review\.md\)/, surface + ' missing dependency review route');
-        for (const name of ['SKILL.md', 'backlog.md', 'board.md', 'coordinator-playbook.md', 'receipt-examples.md', 'coverage-map.md', 'dependency-review.md']) {
+        for (const name of ['SKILL.md', 'backlog.md', 'board.md', 'coordinator-playbook.md', 'receipt-examples.md', 'dependency-review.md']) {
           assert.equal(readFileSync(path.join(root, name), 'utf8'), read('components/delivery/skills/hb-delivery/' + name), surface + '/' + name);
         }
         assert.ok(!existsSync(path.join(root, 'obsolete-layout.md')), 'obsolete owned guidance removed');

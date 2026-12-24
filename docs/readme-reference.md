@@ -915,7 +915,7 @@ The same report shows the tokens and the USD the provider reported, except a Dee
 
 This reference also covers [requirements](#requirements), [setup](#add-it-to-a-project), [extensions](#extend-it), [everyday commands](#everyday-commands), [backlog](#backlog), [workflows](#run-workflows), and [shared prerequisites](#shared-prerequisites). See also the [guide](guide.md), [choosing a workflow](guide/runs.md#which-workflow-for-which-job), [workflow reference](workflows.md), [capabilities](capabilities.md), and [testing guide](testing.md).
 
-Delivery guidance uses a concise `hb-delivery` router: read its direct situation link before acting, including refused gates, blocked runs and stale branches. Its installed playbook retains complete rules and a coverage map; see [workflow routing](guide/runs.md#which-workflow-for-which-job). Authorized direct delivery recognizes `approve` verdicts in any letter case and counts independent coverage that explicitly resolves earlier code findings for the exact delivery range. See [direct delivery](guide/landing.md#delivered-outside-the-workflows).
+Delivery guidance uses a concise `hb-delivery` router: read its direct situation link before acting, including refused gates, blocked runs and stale branches. Its installed playbook retains complete rules; see [workflow routing](guide/runs.md#which-workflow-for-which-job). Authorized direct delivery recognizes `approve` verdicts in any letter case and counts independent coverage that explicitly resolves earlier code findings for the exact delivery range. See [direct delivery](guide/landing.md#delivered-outside-the-workflows).
 
 ### Operating notes
 

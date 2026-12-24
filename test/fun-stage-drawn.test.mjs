@@ -31,14 +31,15 @@ describe('the 3D stage, drawn', { skip }, () => {
       const seen = await inWorld(`world=start-here&moment=${moment}&size=900x560`, async (moment, { stage, drawn }) => {
         await drawn(4); const canvas = document.querySelector('canvas'), { state } = fun.moments[moment], small = document.createElement('canvas');
         small.width = 90; small.height = 56;
-        // the picture is only there until the browser has shown it, so it is read in the same turn in which it was drawn
+        // The picture is only there until the browser has shown it, so it is read in the same turn in which it was drawn, after the stage. Asked for
+        // from outside a turn, the reading comes after the stage in every turn; from inside one it may come before it, and then never sees a picture.
         const pen = small.getContext('2d', { willReadFrequently: true }), colours = await new Promise((done) => {
           const read = () => {
             pen.drawImage(canvas, 0, 0, 90, 56); const d = pen.getImageData(0, 0, 90, 56).data, set = new Set();
             for (let i = 0; i < d.length; i += 4) if (d[i + 3]) set.add([d[i], d[i + 1], d[i + 2]].map((x) => x >> 4).join());
             if (set.size > 1) done(set.size); else requestAnimationFrame(read);
           };
-          requestAnimationFrame(read);
+          setTimeout(() => requestAnimationFrame(read));
         });
         canvas.setPointerCapture = () => {}; let time = 1000;
         const send = (type, { x, y }) => {
@@ -70,6 +71,14 @@ describe('the 3D stage, drawn', { skip }, () => {
     });
     assert.deepEqual(errors, []); assert.deepEqual(Object.keys(rows).sort(), ['second', 'start-here']);
     for (const [world, counts] of Object.entries(rows)) { assert.equal(counts.length, 6); assert.deepEqual([...new Set(counts)], [counts[0]], world); }
+  });
+
+  test('the last word of a world on the eye may read what belongs to the world', async () => {
+    const seen = await inWorld('world=guards&moment=quiet&size=320x200&still=1', async (arg, { stage, drawn }) => {
+      await drawn(3); const { eye } = await import('/worlds/guards.js');
+      return { height: eye.height, world: stage.current?.id, failed: fun.failed, errors: fun.errors };
+    });
+    assert.deepEqual(seen, { height: 7, world: 'guards', failed: [], errors: [] });
   });
 
   test('a world that breaks is told once with its name and its reason, and the world shown before comes back', async () => {

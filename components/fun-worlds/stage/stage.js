@@ -82,7 +82,8 @@ export class Stage {
     const live = this.#live = def.create({ THREE, renderer: r, scene, camera, kit, ...about });
     for (const call of ['show', 'frame', 'things', 'view']) if (typeof live?.[call] !== 'function') throw new Error(`create() answers without ${call}()`);
     this.#spots.use(live, this.#book); this.#size(); this.#labels.clear(); this.#pace.wake(3); this.#following = null; kit.chosen = chosen ?? null;
-    this.#rig.use({ home: () => this.#home(), stops: () => this.#stops(), limits: live.limits, guard: live.guard, breathe: live.breathe });
+    this.#rig.use({ home: () => this.#home(), stops: () => this.#stops(),
+      limits: live.limits, guard: (pose) => live.guard?.(pose), breathe: live.breathe });
     if (this.#told) this.#tell({ ...this.#told, moments: [], instant: true });
   }
   /** Everything of a world goes, also of one that was only half made. One that breaks while it goes is not on show any more: only the console hears. */

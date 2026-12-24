@@ -10,6 +10,7 @@ const worlds = [
   ...(await (await fetch('/worlds.json')).json()).map((id) => ({ id, name: id.replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase()),
     about: '', load: () => import(`/components/fun-worlds/worlds/${id}/index.js`) })),
   { id: 'second', name: 'Test: a second world', about: '', load: () => import('/worlds/second.js') },
+  { id: 'guards', name: 'Test: a world that guards the eye', about: '', load: () => import('/worlds/guards.js') },
   ...['made', 'told', 'drawn', 'again'].map((when) => ({ id: `breaks-${when}`, name: `Test: breaks when ${when}`, about: '',
     load: () => import(`/worlds/breaks.js?when=${when}`) })),
 ];

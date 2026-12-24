@@ -6,10 +6,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SESSION_CONTEXT_BUDGET, buildRelease, builderIdentity } from './build.mjs';
-import { checkLimitSeconds, loadManifest } from './manifest.mjs';
-import { lockPath } from './names.mjs';
-import { compareVersions } from './resolve.mjs';
+import { SESSION_CONTEXT_BUDGET, buildRelease, builderIdentity, builderRoot } from './build.mjs';
+import { checkLimitSeconds, loadManifest, parseGitRef } from './manifest.mjs';
+import { baseManifestPath, lockPath } from './names.mjs';
+import { compareVersions, pinRemote, snapshotGit } from './resolve.mjs';
 import { git, readJson, run, writeJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 
@@ -75,6 +75,29 @@ function startupRules(releaseDir) {
   return [{ name: 'startup rules', ok: true, detail: `${n(used)} of ${n(SESSION_CONTEXT_BUDGET)} bytes used; ${left > 0 ? n(left) : 'none'} left for the rules of a project that uses this harness` }];
 }
 
+// The pins of the git bases a manifest extends, read before the manifest is checked, because loadManifest gives none for
+// one it refuses. It stops without a word at a step it cannot follow: loadManifest then refuses that step with its cause.
+function pinBases(file) {
+  const bases = {};
+  const seen = new Set();
+  try {
+    while (!seen.has(file)) {
+      seen.add(file);
+      const ref = readJson(file).extends;
+      if (!ref) break;
+      let dir;
+      if (ref.startsWith('git:')) {
+        const { url, constraint, path: sub } = parseGitRef(ref.slice(4));
+        const { version, tag, commit } = bases[ref] ?? pinRemote(ref, { url, constraint });
+        bases[ref] = { version, tag, commit };
+        dir = path.join(snapshotGit({ url }, commit), sub ?? '');
+      } else dir = ref.startsWith('hb:') ? path.join(builderRoot, 'profiles', ref.slice(3)) : path.resolve(path.dirname(file), ref);
+      file = baseManifestPath(dir) ?? dir;
+    }
+  } catch { /* see above */ }
+  return bases;
+}
+
 export async function validateDomain(folder, { checkRelease = validateRelease } = {}) {
   const domain = path.resolve(folder);
   let manifest;
@@ -100,9 +123,10 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
     writeJson(path.join(project, 'hornbook.json'), { extends: domain });
     let built;
     try {
-      // Read once and pinned, so the build takes exactly the commits the result names, also when it fails.
-      bases = loadManifest(project).bases;
-      writeJson(lockPath(project), { components: {}, bases });
+      // Resolved once and pinned, so the build takes exactly the commits the result names, also when it fails.
+      const pin = (pins) => { bases = pins; writeJson(lockPath(project), { components: {}, bases }); };
+      pin(pinBases(path.join(project, 'hornbook.json')));
+      pin(loadManifest(project).bases);
       built = await buildRelease(project);
       release = built.id;
       results.push({ name: 'build', ok: true, detail: built.id }, ...startupRules(built.dir));

@@ -169,6 +169,23 @@ test('the result names the resolved base and the hb that ran the check, also whe
   assert.equal(failed.results.find((x) => x.name === 'build').ok, false);
   assert.deepEqual([failed.bases, failed.builder], [bases, builder]);
 
+  // A manifest the build refuses, the harness's own or the newest version of its base, still names the versions taken.
+  const own = await checked(domain((d, m) => { m.extends = ref; m.components.art = { kind: 'nosuch', source: { type: 'local', path: 'skills' } }; }), stub().check);
+  assert.match(own.results.find((x) => x.name === 'build').detail, /art: unknown kind nosuch/);
+  assert.deepEqual([own.bases, own.builder], [bases, builder]);
+  const upper = path.join(TEST_TMP, 'git-upper');
+  git(TEST_TMP, 'init', '-q', '-b', 'main', upper);
+  for (const [version, extra] of [['2.0.0', {}], ['2.0.1', { modelSet: 'nosuch' }]]) {
+    write(path.join(upper, 'hornbook.json'), json({ name: 'git-upper', version, extends: ref, ...extra }));
+    git(upper, 'add', '-A');
+    git(upper, 'commit', '-q', '-m', version);
+    git(upper, 'tag', `v${version}`);
+  }
+  const upperRef = `git:${upper}@2.0`;
+  const refused = await checked(domain((d, m) => { m.extends = upperRef; }), stub().check);
+  assert.match(refused.results.find((x) => x.name === 'build').detail, /modelSet nosuch is not a model set/);
+  assert.deepEqual(refused.bases, { [upperRef]: { version: '2.0.1', tag: 'v2.0.1', commit: git(upper, 'rev-parse', 'v2.0.1').trim() }, ...bases });
+
   // A base that cannot be resolved leaves bases empty, and the build step says why.
   const gone = await checked(domain((d, m) => { m.extends = `git:${base}@9.9`; }), stub().check);
   assert.deepEqual([gone.bases, gone.builder], [{}, builder]);

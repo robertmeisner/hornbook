@@ -6,6 +6,7 @@
 // DH-1455: --changed writes HB_CHANGED_WHOLE_SUITE when it runs the whole suite, as ranWholeSuite decides.
 // DH-1782: a set HB_CHANGED_WHOLE_SUITE (only a lane check sets it) makes --changed run the whole suite and write that file.
 // DH-1784: every *.test.mjs file directly in test/scan/ joins the quick tier, and so the changed tier, with no list entry.
+// DH-2846: the time budget of --changed has its cases in test/changed-tier-budget.test.mjs.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

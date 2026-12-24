@@ -200,6 +200,13 @@ function addStep(project, lane, { task, base, reviewedHead, branchHead, how, fil
     throw new Error(`${task}: the lane head ${short(merge)} is not a merge of the lane at ${short(base)} and the task branch head ${short(branchHead)}; remove the lane with hb lane drop and build it again`);
   }
   const range = fresh(project, ['integration-check', task, '--base', base, '--head', merge, '--json']);
+  // The reviewed code of another open task would land unnoticed inside this one, so the merge is taken back (DH-2836).
+  if (range.carried?.length) {
+    outIn(runGitEnv(project, readActive(project).release), lane.worktree, 'reset', '-q', '--hard', base);
+    save(project, lane);
+    lines.push(`${task}: left out: ${range.carried.map((c) => c.reason).join('; ')}`);
+    return { task, carries: range.carried };
+  }
   const step = { task, base, merge, reviewedHead, branchHead, samePatch: range.samePatch === true, how, files };
   lane.steps.push(step);
   lane.result = null;
@@ -403,7 +410,7 @@ function addTask(project, lane, task, lines, earlier = []) {
     ].filter(Boolean).join('; ');
   }
   lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
-  addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how, files }, lines);
+  return addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how, files }, lines);
 }
 
 // A task whose reviewed head the lane's start commit already holds (DH-2199): its range is the oldest first-parent commit
@@ -484,6 +491,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
   const added = tasks.map((task) => addTask(project, lane, task, lines, earlier));
   const left = added.filter((c) => c?.record);
   const waiting = added.flatMap((c) => c?.waiting ?? []);
+  const carrying = added.filter((c) => c?.carries).map((c) => ({ task: c.task, from: c.carries }));
   // DH-1619: with no task on the lane nothing lands, so the conflicts this prep recorded take the empty-lane route.
   if (!holdsTask(lane)) for (const c of left) {
     handOff(project, lane, { ...c, empty: true });
@@ -495,7 +503,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
   const merged = lane.steps.map((s) => s.task).join(' ');
   if (holdsTask(lane)) lines.push(forecast(project, lane, read.tip));
   lines.push(`lane head ${short(head(lane))}: ${merged || (contained.length ? 'no merge' : 'no task')}${contained.length ? `; contained ${contained.map((c) => c.task).join(' ')}` : ''}${holdsTask(lane) ? '; next: hb lane check' : ''}`);
-  return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, lines };
+  return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, lines };
 }
 
 // The line saying which checks hb lane check will run on the lane head and why (DH-2615), decided at the integration tip prep

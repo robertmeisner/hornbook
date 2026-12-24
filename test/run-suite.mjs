@@ -444,9 +444,8 @@ export const REFUSAL = `npm test did not run: this is a model step of a workflow
 export const shortRun = (args) => args.length > 0 && args.length <= MAX_NAMED && !args.includes(QUICK_OPTION) && !args.includes(CHANGED_OPTION);
 
 // A run of 1 to MAX_SMALL named files takes a small place instead of a slot (DH-2808): one place per four processor threads.
-// The places are a slot folder of their own in the user's store, so waiting, release and taking back a killed run's place are the slots' code.
+// smallPlaces in the admission module names them, for this runner and for `hb slot --short`, so both stand in one line (DH-2867).
 const MAX_SMALL = 4;
-const smallPlaces = (cores) => ({ ...process.env, HB_HOME: path.join(storeDir(), 'named-tests'), HB_HEAVY_CHECKS: String(Math.max(1, Math.floor(cores / 4))) });
 
 // Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
 // an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
@@ -670,7 +669,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (!admitted && limit > 0) {
       const small = shortRun(args) && args.length <= MAX_SMALL;
       if (small) workers = 1;
-      try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: small ? smallPlaces(cores) : process.env, kind: 'test-command', short: shortRun(args) }); }
+      try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: small ? admission.smallPlaces(process.env, cores) : process.env, kind: 'test-command', short: shortRun(args) }); }
       catch (e) { console.error(`heavy checks: cannot use the slot store: ${e.message}; running without a slot`); }
     }
   }

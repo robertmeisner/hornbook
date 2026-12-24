@@ -18,6 +18,8 @@ const DELIVER_PROFILE = 1;
 
 // The agent pool's wrapper (DH-2142) passes Claude Code's and Codex's own arguments on, so it runs before hb parses any.
 if (process.argv[2] === '__agent-pool') await (await import('../src/agent-pool.mjs')).agentPoolMain(process.argv.slice(3));
+// So does hb slot (DH-2867), with the arguments of the command it runs.
+if (process.argv[2] === 'slot') await (await import('../src/slot.mjs')).slotMain(process.argv.slice(3));
 
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
@@ -369,6 +371,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     run the AI judge on accepted tasks whose outcome people know and report how often it agrees; within the day limit
   acceptance <id> [--json]              print one test command per file a delivered task's acceptance criteria name;
     exits 1 with the reason and no command when there is none; read only, takes no lock and runs no test
+  slot [--short] -- <command> [args]
+    waits for a free check slot, runs the command there with exactly these arguments and ends with its exit code, so test
+    runs started by hand take turns with hb's checks; --short is for a few named test files: it takes a small place and
+    does not wait for long checks. Inside an hb check, or with the limit off, the command starts at once
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;

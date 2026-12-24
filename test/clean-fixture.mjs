@@ -17,11 +17,20 @@ placeStandIn(path.join(HOME, '.dev-harness/tools/archon/test', EXE));
 // run's worktree like Archon does, leaving the branch, or refuses when <fixture>/abandon-refuses exists, or exits 0
 // without releasing anything when <fixture>/abandon-retains exists. `complete <branch>` records its arguments, then
 // removes that branch's worktree and the branch, or refuses when <fixture>/complete-refuses exists.
+// With <fixture>/probe.json ({ lock, wait }) each call appends { call, locked, end } to <fixture>/probe.jsonl as it ends:
+// whether the file lock existed when it started, and when it ended. A complete first waits `wait` ms.
 const SHIM = path.join(TEST_TMP, 'archon-shim.cjs');
 fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
   const root = process.env.CLEAN_FIXTURE;
   const args = [path.basename(process.argv[1]), ...process.argv.slice(2)];
+  const probe = root && path.join(root, 'probe.json');
+  if (probe && fs.existsSync(probe)) {
+    const { lock, wait } = JSON.parse(fs.readFileSync(probe, 'utf8'));
+    const locked = fs.existsSync(lock);
+    process.on('exit', () => fs.appendFileSync(path.join(root, 'probe.jsonl'), JSON.stringify({ call: args.slice(0, 2).join(' '), locked, end: Date.now() }) + '\\n'));
+    if (args[0] === 'complete' && wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+  }
   const key = (x) => (process.platform === 'win32' ? path.resolve(x).toLowerCase() : path.resolve(x));
   const blocks = () => execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true }).split(/\\n\\n/).filter(Boolean);
   if (args[0] === 'workflow' && args[1] === 'runs') {

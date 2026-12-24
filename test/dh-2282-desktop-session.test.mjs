@@ -28,8 +28,8 @@ const session = (root) => agentSession({ env: seam(root), isTty: () => false });
 
 // As measured on WSL: the chat's program, started by the app's server, under the WSL relay.
 const CCD = '/home/u/.claude/remote/ccd-cli/2.1.347-9e92439a59d6';
-const desktopTree = (program = CCD, argv = [program]) => fakeProc([
-  [300, 200, ['bash', '-c', 'hb x'], 9],
+const desktopTree = (program = CCD, argv = [program], command = ['bash', '-c', 'hb x']) => fakeProc([
+  [300, 200, command, 9],
   [200, 150, argv, 777, '2.1.347-9e92439'],
   [150, 100, ['/home/u/.claude/remote/srv/0a1b2c/server'], 7, 'server'],
   [100, 50, ['/init'], 5, 'Relay(150)'], [50, 2, ['/init'], 4, 'SessionLeader'], [2, 1, ['/init'], 2, 'init-systemd(Ub'],
@@ -45,13 +45,16 @@ test('only a program directly in remote/ccd-cli counts, never a path in its argu
   assert.equal(session(desktopTree('node', ['node', '/home/u/script.js', CCD])), null);
 });
 
-test('the session-start hook with --forget clears a desktop chat\'s mark', () => {
-  const home = tmp('home');
-  const mark = path.join(home, '.hornbook/sessions/200-777.json');
-  fs.mkdirSync(path.dirname(mark), { recursive: true });
-  fs.writeFileSync(mark, '{}\n');
-  const env = { PATH: process.env.PATH, ...seam(desktopTree()), HB_HOME: home, CLAUDE_PROJECT_DIR: tmp('project') };
-  const forget = spawnSync(process.execPath, [HOOK, '--forget'], { encoding: 'utf8', env, windowsHide: true, timeout: 10000 });
-  assert.deepEqual([forget.status, forget.stdout, forget.stderr], [0, '', '']);
-  assert.equal(fs.existsSync(mark), false);
-});
+// flock and setsid: DH-2860.
+for (const command of [['bash', '-c', 'hb x'], ['flock', '/tmp/hb.lock', 'hb', 'x'], ['setsid', '--wait', 'hb', 'x']]) {
+  test(`the session-start hook with --forget clears a desktop chat's mark behind ${command[0]}`, () => {
+    const home = tmp('home');
+    const mark = path.join(home, '.hornbook/sessions/200-777.json');
+    fs.mkdirSync(path.dirname(mark), { recursive: true });
+    fs.writeFileSync(mark, '{}\n');
+    const env = { PATH: process.env.PATH, ...seam(desktopTree(CCD, [CCD], command)), HB_HOME: home, CLAUDE_PROJECT_DIR: tmp('project') };
+    const forget = spawnSync(process.execPath, [HOOK, '--forget'], { encoding: 'utf8', env, windowsHide: true, timeout: 10000 });
+    assert.deepEqual([forget.status, forget.stdout, forget.stderr], [0, '', '']);
+    assert.equal(fs.existsSync(mark), false);
+  });
+}

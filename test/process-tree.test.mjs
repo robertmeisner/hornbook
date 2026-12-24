@@ -250,6 +250,15 @@ test('output over maxBuffer is an ENOBUFS error with no status, as spawnSync rep
   assert.equal(r.stdout, '');
 });
 
+// DH-2860
+test('run names the signal that ended a command, and returns it', { skip: WINDOWS }, () => {
+  const args = ['-c', 'kill -KILL $$'];
+  assert.throws(() => run('sh', args), (e) => /ended by SIGKILL/.test(e.message) && !/null/.test(e.message));
+  assert.throws(() => run('sh', ['-c', 'exit 3']), /exited 3/);
+  const { ok, status, signal } = run('sh', args, { allowFail: true });
+  assert.deepEqual([ok, status, signal], [false, null, 'SIGKILL']);
+});
+
 test('the backlog and workflow copies of process-tree.mjs are byte-identical', () => {
   const copies = ['components/backlog/lib/process-tree.mjs', 'components/workflows/.shared/process-tree.mjs']
     .map((f) => fs.readFileSync(path.resolve(import.meta.dirname, '..', f)));

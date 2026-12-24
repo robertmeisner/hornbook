@@ -129,6 +129,7 @@ test('a right record passes, and so does a change that needs none', () => {
     ['a defect no test can reach, in other letter case', { none: 'No test can reach it: only the real printer shows it' }],
     ['a change without test code', undefined, { head: commit(claim, 'src/a.mjs') }],
     ['a change of texts in test-like places', undefined, { head: commit(claim, 'specs/plan.md', 'docs/product-spec.md') }],
+    ['a change of documents and pictures in test-like places', undefined, { head: commit(claim, 'specs/plan.docx', 'specs/plan.pdf', 'specs/paper.tex', 'specs/flow.svg', 'test/screen.PNG', 'specs/photo.jpeg') }],
     ['test files that came in with the integration branch', undefined, { head: commit(merged, 'src/a.mjs'), base: merged, main: integration }],
     ['a range base that Git cannot resolve', {}, { main: unrelated }],
     ['the try after a coordinator answer', {}, { files: { 'implement-stop.json': { coordinatorItems: ['coordinator: decide'], remaining: ['coordinator: decide'] } } }],

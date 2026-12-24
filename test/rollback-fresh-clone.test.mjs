@@ -82,11 +82,17 @@ test('hb sync sets up a fresh clone after a rollback that was committed the ordi
   assert.doesNotMatch(hb(dir, 'doctor').stdout, new RegExp(`active release (${R1} is missing|rebuild failed)`));
 });
 
+test('hb doctor says that the folder came back from the history, not from a rebuild', () => {
+  const { stdout } = hb(cloneOf(stuckRemote, 'doctor'), 'doctor');
+  assert.match(stdout, /active release put back from the project's Git history/);
+  assert.doesNotMatch(stdout, /active release rebuilt/);
+});
+
 test('a linked worktree takes the folder from the same history', async () => {
   const main = cloneOf(stuckRemote, 'main-checkout');
   const linked = fresh('linked');
   git(main, 'worktree', 'add', '-q', '-b', 'side', linked);
-  assert.equal(await recoverRelease(linked), true);
+  assert.equal(await recoverRelease(linked), 'history');
   assert.equal(readRelease(linked, R1).release?.content, recorded);
 });
 
@@ -96,7 +102,7 @@ test('on a private workflow remote the history of that remote is read, and never
   git(TEST_TMP, 'init', '-q', '--bare', '-b', 'main', publicRemote);
   git(dir, 'remote', 'add', 'origin', publicRemote);
   writeJson(path.join(dir, 'hornbook.json'), { ...readJson(path.join(dir, 'hornbook.json')), workflowRemote: 'hb-private' });
-  assert.equal(await recoverRelease(dir), true);
+  assert.equal(await recoverRelease(dir), 'history');
   assert.equal(readRelease(dir, R1).release?.content, recorded);
 
   fs.rmSync(statePath(dir, 'releases', R1), { recursive: true });

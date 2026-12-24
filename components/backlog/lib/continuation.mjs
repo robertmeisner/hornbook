@@ -19,7 +19,8 @@ export function nothingToContinue(rows, run) {
     && missing('implement-diagnostic.json') && missing('implement-stop.json');
 }
 
-// skip: runs that never began, left out as if they had not been launched (DH-2646).
+// Runs that never began are left out as if they had not been launched: those the caller names in skip (DH-2646), and those
+// hb run --check recorded as launch-failed that wrote no provenance (DH-2765).
 export function stoppedContinuation(project, { id, version, claim, decisions = [], inspectProofless, skip } = {}) {
   const actor = claim?.actor?.id ?? '<claimant>';
   const inspect = `inspect ${stateRel(project, 'runs.jsonl')} and hb ui; hb task status ${id}`;
@@ -33,6 +34,9 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   let rows;
   try { rows = readRunJournal(project, id).filter((r) => !skip?.has(r.run)); }
   catch (error) { return blocked(error.message, null, 'ask the coordinator to inspect the original host records privately'); }
+  const unstarted = new Set(rows.filter((r) => r.verdict === 'launch-failed').map((r) => r.run)
+    .filter((run) => !rows.some((r) => r.run === run && r.artifacts && fs.existsSync(path.join(r.artifacts, 'provenance.json')))));
+  rows = rows.filter((r) => !unstarted.has(r.run));
   const launches = new Map();
   for (const row of rows) {
     if (row.run && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch?.task === id) launches.set(row.run, row.deliveryLaunch);
@@ -57,7 +61,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     catch { return { run, proof, artifacts }; }
   });
   const source = sources.at(-1), { run, proof, artifacts, record } = source;
-  if (!record || record.run !== run || record.provenance?.criteriaSnapshot?.id !== id) return blocked('the latest source has no usable run record; no older run is selected', run);
+  if (!record || record.run !== run || record.provenance?.criteriaSnapshot?.id !== id) return blocked('the latest source has no usable run record; no older run is selected', run, `hb run --check ${run} --as ${actor}`);
   // A later successful build supersedes an older stop; a failed attempt never silently settles another failed one.
   if (record.status === 'completed' && record.verdict === 'passed') return null;
   const attempt = rows.findLastIndex((r) => r.run === run && r.recovery && ['starting', 'started'].includes(r.state));

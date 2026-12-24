@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { ledgerTip, task, writeJsonFile } from './backlog-helpers.mjs';
+import { ledgerTip, startedOnly, task, writeJsonFile } from './backlog-helpers.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
 import { pathToFileURL } from 'node:url';
 import { fixture as installed, hb, useArchon } from './integrate-helpers.mjs';
@@ -36,11 +36,11 @@ test('17 tasks start one detached range reader with one fresh ledger load', asyn
   const trace = path.join(p.root, 'trace.mjs');
   fs.writeFileSync(trace, `
     import { registerHooks } from 'node:module';
-    if (process.argv[2] === 'integration-check') registerHooks({
+    registerHooks({
       load(url, context, next) {
         const module = next(url, context);
         if (url.endsWith('/task.mjs')) module.source = String(module.source).replace('export function load(opts) {',
-          '$& fs.appendFileSync(process.env.LOADS, process.pid + "," );');
+          '$& if (call.cmd === "integration-check") fs.appendFileSync(process.env.LOADS, process.pid + "," );');
         return module;
       }
     });
@@ -90,6 +90,7 @@ test('one and mixed ranges match singles and malformed requests fail as a whole'
 
 test('legacy scripts receive ordered singles, invalid batch replies refuse even reuse without fallback', () => {
   const { project, remote, script, ranges } = prepare(1);
+  startedOnly(project); // the replies of the program are replaced where it is started
   const source = fs.readFileSync(script, 'utf8');
   const results = ranges.map(range => ({ ...range, ...task(project, single(range)) }));
   const proof = { ledger: results[0].ledger, results };

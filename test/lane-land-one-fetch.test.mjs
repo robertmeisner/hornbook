@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, git, startedOnly, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { laneLand } from '../src/lane.mjs';
 import { COORD, fixture, message, originMain, prepared } from './lane-fixture.mjs';
 
@@ -18,6 +18,7 @@ const LEDGER_FETCH = (l) => l.args[0] === 'fetch' && l.args.some((a) => a.includ
 
 // Runs fn with every task-script process counting its git processes; returns the ledger fetches in order.
 function countingFetches(p, fn) {
+  startedOnly(p.project); // the preload counts the git starts of the processes started here, not of this one
   const log = path.join(p.root, 'git.log');
   const saved = { NODE_OPTIONS: process.env.NODE_OPTIONS, HB_TEST_GIT_LOG: process.env.HB_TEST_GIT_LOG };
   Object.assign(process.env, { NODE_OPTIONS: `${saved.NODE_OPTIONS ?? ''} ${COUNTER}`.trim(), HB_TEST_GIT_LOG: log });
@@ -36,6 +37,7 @@ const landToPush = (p) => {
 // Before the first task-script read of DH-2 starts, another writer moves origin's ledger (a new idea, as the pump's
 // records do), once.
 function ledgerMovesBeforeDh2(p, fn) {
+  startedOnly(p.project); // the start of the program is the moment the ledger moves
   const original = cp.spawnSync;
   let moved = false;
   cp.spawnSync = function spawnSync(command, args, options) {

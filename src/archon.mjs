@@ -36,6 +36,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
+import { readInProcess } from './task-reads.mjs';
 import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
@@ -2059,7 +2060,8 @@ export const taskScript = (project, args, { exec = run, script, ...opts } = {}) 
   if (taskWritesWorkflowRefs(args)) guardWorkflowWrite(workflowConfig(project, routeGit));
   stillWorking(`task ${args[0]}`);
   const env = script ? { ...(opts.env ?? process.env), HB_PROJECT: project } : opts.env;
-  const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], {
+  const file = script ?? statePath(project, 'bin/task.mjs');
+  const res = (exec === run && readInProcess(file, args, { cwd: project, ...opts, env })) || exec(process.execPath, [file, ...args], {
     cwd: project, allowFail: true, ...opts, ...(script && { env }), ...startEnv(env),
   });
   const result = (res) => {

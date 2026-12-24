@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
-import { clone } from './backlog-helpers.mjs';
+import { clone, startedOnly } from './backlog-helpers.mjs';
 import { laneLand } from '../src/lane.mjs';
 import { COORD, fixture, originMain, receipts, prepared } from './lane-fixture.mjs';
 import { ledgerPush, rivalWrite } from './lock-race.mjs';
@@ -16,6 +16,7 @@ process.env.HB_TEST_LEDGER_WAIT_MS = '1';
 // Lands the lane while a rival writes `file` to origin's ledger before each process start `when` picks, at most `limit`
 // times. Returns the landing's result or error and the rival's commits.
 function landRacing(p, { file, when, limit = Infinity }) {
+  startedOnly(p.project); // the starts of the program are the moments the rival writes
   const other = clone(p.root, p.remote, 'rival');
   const original = cp.spawnSync, moved = [];
   cp.spawnSync = function spawnSync(command, args, options) {

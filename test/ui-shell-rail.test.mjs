@@ -24,7 +24,7 @@ test('the fold button sits by the logo, named Fold the menu, and the head applie
   const row = /<div class="brand-row">(<span class="brand">[\s\S]*?<\/span>)(<button [^>]*>[\s\S]*?<\/button>)<\/div>/.exec(html);
   assert.ok(row, 'the brand row holds the logo and then the fold button');
   for (const attr of ['class="fold-button"', 'type="button"', 'aria-expanded="true"', 'aria-label="Fold the menu"', 'title="Fold the menu"']) assert.ok(row[2].includes(attr), `the button has ${attr}: ${row[2]}`);
-  const head = html.slice(0, html.indexOf('<body>'));
+  const head = html.slice(0, html.indexOf('<body'));
   const script = /<script id="theme-switch">([\s\S]*?)<\/script>/.exec(head)?.[1] ?? '';
   assert.match(script, /localStorage\.getItem\(K\)==='folded'\)r\.setAttribute\('data-menu','folded'\)/, 'the head script marks the root from the stored choice');
   assert.match(script, /K='hb-menu'/, 'the choice is kept under one key');

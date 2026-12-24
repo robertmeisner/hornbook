@@ -259,7 +259,7 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 .foot-link.on{background:var(--accent-soft);color:var(--accent)}
 .content{display:flex;flex-direction:column;min-width:0}
 /* Out of sight until the keyboard reaches it; the line of a page being left lies over everything. */
-.skip-link{position:fixed;z-index:5;top:var(--space-2);left:var(--space-2);padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);background:var(--panel);box-shadow:var(--shadow);font-weight:var(--weight-strong)}
+.skip-link{position:fixed;z-index:5;top:var(--space-2);left:var(--space-2);padding:var(--space-2) var(--space-3);border:0;border-radius:var(--radius-sm);background:var(--panel);color:var(--accent);box-shadow:var(--shadow);font:inherit;font-weight:var(--weight-strong)}
 .skip-link:not(:focus){transform:translateY(-200%)}
 .main:focus{outline:none;box-shadow:none}
 .page-loading{position:fixed;z-index:6;top:0;left:0;right:0;border-radius:0}
@@ -499,7 +499,7 @@ function nav(views, view, key, all, name, cues = {}, reported = false) {
   const entries = [...NAV_ORDER.map((id) => byId.get(id)).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
   const ownPage = (v) => (all && v.id === 'overview' ? '/overview' : all && reported && v.id === 'workflows' ? ALL_RUNS.href : null);
   const first = all && entries.find((v) => !ownPage(v));
-  return entries.map((v) => `${v === first ? `<p class="nav-scope">The views below open ${escape(name)}</p>\n` : ''}<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${ownPage(v) ?? `/p/${key}/${encodeURIComponent(v.id)}`}"${ownPage(v) ? '' : opens(all, name)}>${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
+  return entries.map((v) => `${v === first ? `<p class="nav-scope">The views below open ${escape(name)}</p>\n` : ''}<a class="section-link${isOn(v, view) ? ' on' : ''}"${ownPage(v) ? '' : opens(all, name)} href="${ownPage(v) ?? `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
 }
 const opens = (all, name) => (all ? ` title="Opens ${escape(name)}"` : '');
 
@@ -595,15 +595,11 @@ const reloadAfter = (seconds) => `<script id="waiting-reload">(() => {
 })();</script>\n`;
 
 // DH-2877: a thin line from the moment the browser leaves the page, so a click answered in place or in a new tab shows none.
-// An address that answers no page (a download) keeps this one, so the line ends by itself, as it does when Back returns.
+// An address that answers no page (a download) keeps this one, so the line ends by itself, as when Back returns.
 // shortcut: Safari on iOS sends no beforeunload, so it shows no line.
-const LOADING_LINE = `<span id="page-loading" class="waiting-bar page-loading" aria-hidden="true" hidden></span><script id="page-leaving">(() => {
-  const line = document.getElementById('page-loading'), hide = () => { line.hidden = true; };
-  let timer;
-  addEventListener('beforeunload', () => { line.hidden = false; clearTimeout(timer); timer = setTimeout(hide, 30000); });
-  addEventListener('pagehide', hide);
-})();</script>\n`;
-const SKIP_LINK = `<a class="skip-link" href="#content" onclick="var m=document.querySelector('main');m.tabIndex=-1;m.focus();return false">Skip to content</a>`;
+const LINE = "document.getElementById('page-loading').hidden";
+const LEAVING = `onbeforeunload="${LINE}=false;setTimeout(function(){${LINE}=true},30000)" onpagehide="${LINE}=true"`;
+const SKIP = `<button type="button" class="skip-link" onclick="var m=document.querySelector('main');m.tabIndex=-1;m.focus()">Skip to content</button>`;
 // DH-2877: on a phone the project's name stands under the header row; a tap opens the menu at the project list.
 const phonePlace = (name) => `<button type="button" class="phone-place" title="${name}" onclick="var b=document.querySelector('.menu-button'),s=document.getElementById('project-switcher');if(!b.parentNode.classList.contains('open'))b.click();s.scrollIntoView({block:'nearest'});s.focus()"><span class="phone-name">${name}</span><span aria-hidden="true">▾</span><span class="sr-only">Open the project list</span></button>`;
 
@@ -659,8 +655,9 @@ ${NOTICE}
 ${THEME_SCRIPT}
 ${REST_SCRIPT}
 <style>${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}</style></head>
-<body>
-${SKIP_LINK}
+<body ${LEAVING}>
+${SKIP}
+<span id="page-loading" class="waiting-bar page-loading" aria-hidden="true" hidden></span>
 <div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
 <div class="app">
 <aside class="sidebar">
@@ -673,8 +670,8 @@ ${nav(views, view, key, all, current.name, all ? {} : navCues(current, running, 
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 ${load}<footer class="side-foot">
-<a class="foot-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help"${opens(all, current.name)}>${HELP_VIEW.icon} Help</a>
-<a class="foot-link${view === 'manual' ? ' on' : ''}" href="/p/${key}/manual"${opens(all, current.name)}>${MANUAL_VIEW.icon} Manual</a>
+<a class="foot-link${view === 'help' ? ' on' : ''}"${opens(all, current.name)} href="/p/${key}/help">${HELP_VIEW.icon} Help</a>
+<a class="foot-link${view === 'manual' ? ' on' : ''}"${opens(all, current.name)} href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
 ${outwardLink('console', 'Archon console')}
 ${outwardLink('board', 'Backlog.md')}
 ${starLink(REPOSITORY)}
@@ -690,5 +687,5 @@ ${phonePlace(place)}
 ${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content.replace(REFRESH_TAG, '<noscript>$&</noscript>')}</main>
 </div>
 </div>
-${LOADING_LINE}${refresh ? reloadAfter(refresh[1]) : ''}${TICKING.test(content) || live || load ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
+${refresh ? reloadAfter(refresh[1]) : ''}${TICKING.test(content) || live || load ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
 }

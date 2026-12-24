@@ -195,6 +195,8 @@ describe('the frame, drawn', { skip: lookup.reason ?? false }, () => {
     for (const [width, motion] of [[1440, 'reduce'], [390, 'no-preference']]) {
       await withPage(browser, `${base}/page`, { width, features: features('light', motion) }, async ({ evaluate }) => {
         const line = () => evaluate(LINE);
+        // A question that meets the change of page gets no answer; the next one does.
+        const arrived = (there, what) => until(() => evaluate(there).catch(() => false), what);
         // Read inside the page: the browser answers no question from outside while the next page is awaited.
         const after = (act) => evaluate(`new Promise((done) => { ${act}; setTimeout(() => done(${LINE}), 60); })`);
         const click = (id) => after(`document.getElementById('${id}').click()`);
@@ -204,15 +206,15 @@ describe('the frame, drawn', { skip: lookup.reason ?? false }, () => {
         assert.deepEqual(await click('next'), drawn, 'the line shows while the next page is awaited');
         await until(() => held.length, 'the next page is asked for');
         held.shift()();
-        await until(() => evaluate(`location.pathname === '/slow' && document.readyState === 'complete'`), 'the next page comes');
+        await arrived(`location.pathname === '/slow' && document.readyState === 'complete'`, 'the next page comes');
         assert.equal(await line(), null, 'the next page has no line');
         await evaluate(`history.back()`);
-        await until(() => evaluate(`location.pathname === '/page' && document.readyState === 'complete'`), 'Back returns');
+        await arrived(`location.pathname === '/page' && document.readyState === 'complete'`, 'Back returns');
         assert.equal(await line(), null, 'Back returns to a page without the line');
         assert.deepEqual(await after(`const s = document.getElementById('project-switcher'); s.value = [...s.options].find((o) => o.text === 'lab').value; s.dispatchEvent(new Event('change'))`), drawn, 'choosing another project shows the line');
         await until(() => held.length, 'the project is asked for');
         held.shift()();
-        await until(() => evaluate(`location.pathname.startsWith('/p/lab/') && document.readyState === 'complete'`), 'the project comes');
+        await arrived(`location.pathname.startsWith('/p/lab/') && document.readyState === 'complete'`, 'the project comes');
       });
     }
     // An address that answers no page leaves this one on the screen: its line goes by its own timer, here made short.

@@ -36,7 +36,7 @@ A review is an independent check of a built change against its task's acceptance
 
 ## Recheck
 
-A recheck is a second look after a finding was repaired: a reviewer checks whether the repair settles the finding. A task recheck follows a [grill](#grill) repair and a code recheck follows a [review](#review) repair.
+A recheck is a second look after a finding was repaired: a reviewer checks whether the repair settles the finding. A task recheck follows a [grill](#grill) repair and a code recheck follows a [review](#review) repair. A task text saved by its product owner, or by a delegate they recorded, needs no new recheck while no blocker is open; see [the guide page on tasks](https://github.com/robertmeisner/hornbook/blob/main/docs/guide/tasks.md#a-task-from-idea-to-done).
 
 ## Lane
 

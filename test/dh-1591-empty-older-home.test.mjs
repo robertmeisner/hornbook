@@ -194,6 +194,20 @@ test('a project that did use that older home still reads its fallback live, so a
   } finally { f.restore(); }
 });
 
+// DH-2794: with a database file, its size and time and those of its log show any change of a run, a resume included.
+test('a home with a database that this project used and that no longer knows it is asked once, until its log changes', () => {
+  const f = fixture(OTHERS_ONLY);
+  try {
+    writeFile(path.join(f.base, 'archon.db'), 'data');
+    const read = (limit) => engineListings(f.project, { limit }).find((e) => e.version === OLD).listing.runs.map((r) => r.id);
+    for (const limit of [1000, 100000, 1000, 100000]) assert.deepEqual(read(limit), ['a-1']);
+    assert.equal(f.argv(OLD).length, 2, 'one read for this project and one with --all, for four lists');
+    writeFile(path.join(f.base, 'archon.db-wal'), 'log');
+    assert.deepEqual(read(1000), ['a-1']);
+    assert.equal(f.argv(OLD).length, 4, 'a changed log reads the home again');
+  } finally { f.restore(); }
+});
+
 test('only an intact release on the older engine proves its use, and a release on another engine is not hashed', (t) => {
   const f = fixture(OTHERS_ONLY);
   try {
@@ -205,5 +219,27 @@ test('only an intact release on the older engine proves its use, and a release o
     assert.deepEqual(hashed, []);
     change(OLD);
     assert.deepEqual(homes(f), [NEW], 'a release whose files do not match its hash proves nothing');
+  } finally { f.restore(); }
+});
+
+test('an older home read live again with the same answer does not rewrite the saved listings file', () => {
+  const f = fixture({});
+  try {
+    const answers = (...ids) => writeFile(path.join(path.dirname(f.base), `runs-${OLD}.json`), JSON.stringify({ runs: ids.map((id) => row(id, 'completed', f.project)), total: ids.length }));
+    const read = () => engineListings(f.project, { limit: 100000, fresh: true });
+    const file = path.join(f.project, '.harness/engine-listings.json');
+    answers('a-1');
+    read();
+    const content = fs.readFileSync(file, 'utf8');
+    const past = new Date('2026-01-01T00:00:00Z');
+    fs.utimesSync(file, past, past);
+    read();
+    assert.equal(f.argv(OLD).length, 2, 'the older engine is asked a second time');
+    assert.equal(fs.statSync(file).mtimeMs, past.getTime(), 'the same answer is not written again');
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+    answers('a-2', 'a-1');
+    read();
+    assert.notEqual(fs.statSync(file).mtimeMs, past.getTime(), 'a changed answer is written');
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8'))[f.base].listing.runs.map((r) => r.id), ['a-2', 'a-1']);
   } finally { f.restore(); }
 });

@@ -356,9 +356,10 @@ test('pairs: the expanded row shows the newest evidence line\'s day and up to tw
   const all = rows(section(rowView(t), 'Optimisation log'));
   const pairs = (id) => [...all[id].body.matchAll(/<span class="opt-pair">([^<]*)<\/span>/g)].map((m) => m[1]);
   const latest = (id) => all[id].body.match(/<span class="imp-why opt-pairs">([\s\S]*?)<\/span><\/dd>/)?.[1];
-  assert.deepEqual(pairs('O1'), ['first-time pass 82% → 97%'], 'the newest line, with "to"');
-  assert.match(latest('O1'), /^<span class="opt-when">2026-11-30<\/span> /, 'with its day');
   // DH-2880: a pair that Measured shows from the newest line is not said a second time.
+  assert.deepEqual(pairs('O1'), [], 'its numbers stand under Measured');
+  assert.equal(plain(fact(all.O1.body, 'Measured')), 'first-time pass 82% → 97%', 'the newest line, with "to"');
+  assert.match(latest('O1'), /^<span class="opt-when">2026-11-30<\/span> /, 'with its day');
   assert.deepEqual(pairs('O4'), [], 'its numbers stand under Measured');
   assert.equal(plain(fact(all.O4.body, 'Measured')), 'grill time 5 min → 7 min', 'the from before the numbers is dropped and the first unit taken from the second');
   assert.equal(plain(latest('O4')), '2026-10-01 Numbers under Measured');
@@ -395,7 +396,7 @@ test('open: a row opens to the full card with its option, id, facts and evidence
   const all = rows(section(rowView(t), 'Optimisation log'));
   const card = all.O1.body;
   assert.match(card, /^<article class="opt-entry" id="entry-O1"><header><h3 class="opt-title">DH-12: Cache the suite between builds<\/h3> <small class="opt-id">O1<\/small><\/header>/, 'the full option stays the card title');
-  assert.match(card, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster<\/dd>[\s\S]*?<dt>Measured<\/dt><dd><ul class="ba"><li>Pass rate 10% → 20%<\/li>/, 'the card keeps its own Measured output');
+  assert.match(card, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster<\/dd>[\s\S]*?<dt>Measured<\/dt><dd><ul class="ba"><li>first-time pass 82% → 97%<\/li>/, 'the card keeps its own Measured output');
   assert.match(card, /<details class="more"><summary>Evidence<\/summary>[\s\S]*<a class="task-link" href="\/p\/shop\/task\/DH-12">DH-12<\/a>/, 'the evidence fold keeps its task links');
 });
 
@@ -710,4 +711,19 @@ test('measured: a before and after in the general form shows, a single number le
   for (const id of ['O3', 'O5']) assert.equal(plain(fact(cards[id], 'Measured')), 'No before/after numbers recorded yet', `${id}: a date, a task id or a name is no measurement`);
   assert.equal(plain(fact(cards.O4, 'Measured')), 'grill time 7 min → 5 min');
   assert.equal(plain(fact(cards.O4, 'Latest')), '2026-12-02 kept for heavy tasks', 'Latest shows the line without repeating its numbers');
+});
+
+test('measured: the newest line with a before and after decides, whichever form it or an older line has', (t) => {
+  const entry = (id, ...lines) => ({ id, option: `Option ${id}`, status: 'works', evidence: lines.map((text, i) => ({ date: `2026-12-0${i + 1}`, actor: 'a', text })) });
+  const cards = logCards(viewOf([
+    entry('O1', 'pass rate 80% -> 90%', 'check time 27 min -> 19 min', 'Still fine'),
+    entry('O2', 'median build wall time 25.1 min -> 17.8 min; build pass rate 95.6% -> 92.5%'),
+    entry('O3', 'check time 27 min -> 19 min', 'pass rate 80% -> 90%'),
+    entry('O4', 'pass rate 80% -> 90%', 'median wall time from 49 to 41 min'),
+  ], t));
+  const measured = (id) => [...fact(cards[id], 'Measured').matchAll(/<li>(.*?)<\/li>/g)].map((m) => plain(m[1]));
+  assert.deepEqual(measured('O1'), ['check time 27 min → 19 min'], 'an older pass rate does not hide a newer pair');
+  assert.deepEqual(measured('O2'), ['median build wall time 25.1 min → 17.8 min', 'build pass rate 95.6% → 92.5%'], 'both numbers of the line, and no dash for one of them');
+  assert.deepEqual(measured('O3'), ['Pass rate 80% → 90%', 'Median wall time —'], 'a newer pass rate goes before an older pair');
+  assert.deepEqual(measured('O4'), ['Pass rate 80% → 90%', 'Median wall time 49 min → 41 min'], 'a measure in a looser wording is no dash');
 });

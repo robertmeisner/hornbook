@@ -24,7 +24,7 @@ On a row, **Expected** shows the intended benefit, **Tasks** links each known ta
 - The result is the status in the optimisation log (`hb task optimise list`): works, fails or unclear.
 - The tasks are the IDs named in the option or rule, read at the same ledger revision as the log. Tasks mentioned only in evidence stay linked there.
 - An entry's weight halves each half-life after confirmation. Below 0.25 it becomes overdue for a re-test or archiving.
-- **Measured** shows the pass rate and the median wall time where a line states them as `pass rate a% -> b%` or `median wall time a min -> b min`. Otherwise it shows the before and after of the newest line that holds one, such as `check time 27 min -> 19 min`.
+- **Measured** shows the before and after of the newest line that holds one, such as `check time 27 min -> 19 min`. Where that line states only the pass rate or the median wall time, both stand, the other one from an older line.
 - Where lines hold numbers but no before and after, Measured is left out. Only an entry without any number says that none are recorded.
 
 ### How to use it

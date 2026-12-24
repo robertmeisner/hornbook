@@ -127,14 +127,14 @@ function evidenceLine(ctx, e, known) {
   return `<li><span class="when">${ctx.text(e?.date)}</span> <span class="who">${ctx.text(e?.actor)}</span> ${linkIds(ctx, shownText(e), known)}</li>`;
 }
 
-// Before → after of the two known measures as recorded text: for each pair, the newest evidence line that states it; nothing is computed.
+// Before → after of the two known measures: for each, the newest evidence line whose pairs state it; nothing is computed.
 const PAIRS = [
   ['Pass rate', /pass rate (\d+(?:\.\d+)?)\s*%\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*%/i, '%', 'pass rate a% -> b%'],
   ['Median wall time', /median wall time (\d+(?:\.\d+)?)\s*min\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*min/i, ' min', 'median wall time a min -> b min'],
 ];
-function knownMeasures(evidence) {
-  const found = PAIRS.map(([name, re, unit, form]) => [name, evidence.map((x) => String(x?.text ?? '').match(re)).filter(Boolean).at(-1), unit, form]);
-  return found.some(([, m]) => m) && `<ul class="ba">${found.map(([name, m, unit, form]) => `<li>${name} ${m ? esc(`${m[1]}${unit} → ${m[2]}${unit}`) : dash(`No evidence line states ${form}`)}</li>`).join('')}</ul>`;
+function knownMeasures(lines) {
+  const found = PAIRS.map(([name, re, unit, form]) => [name, lines.map((pairs) => pairs.join('; ').match(re)).filter(Boolean).at(-1), unit, form]);
+  return `<ul class="ba">${found.map(([name, m, unit, form]) => `<li>${name} ${m ? esc(`${m[1]}${unit} → ${m[2]}${unit}`) : dash(`No evidence line states ${form}`)}</li>`).join('')}</ul>`;
 }
 
 // The log's status word -> the result a person reads (DH-2880), in the order of the filters and groups.
@@ -177,12 +177,12 @@ function shortTitle(option) {
   return cut70(stripped.slice(0, at.length ? Math.min(...at) : undefined).trimEnd()) || cut70(full);
 }
 
-// DH-1392: a line's before-after pairs, at most two, as `label a → b`.
+// DH-1392: a line's before-after pairs, at most two unless `most` says otherwise, as `label a → b`.
 // A label is up to four words of letters and hyphens; the first unit may be left out when the second states it.
 const PAIR = /(?<![A-Za-z-])(?:([A-Za-z-]+(?: [A-Za-z-]+){0,3}) )?(?<![\w.])(\d+(?:\.\d+)?)\s*(%|min|s|h)?\s*(?:->|→|to)\s*(\d+(?:\.\d+)?)\s*(%|min|s|h)(?![A-Za-z])/g;
 const withUnit = (n, unit) => (unit === '%' ? `${n}%` : `${n} ${unit}`);
-function linePairs(text) {
-  return [...text.matchAll(PAIR)].slice(0, 2).map(([, label, a, unitA, b, unitB]) => {
+function linePairs(text, most = 2) {
+  return [...text.matchAll(PAIR)].slice(0, most).map(([, label, a, unitA, b, unitB]) => {
     const words = (label ?? '').split(' ').filter((w, i, all) => w && !(w.toLowerCase() === 'from' && (i === 0 || i === all.length - 1)));
     return `${words.length ? `${words.join(' ')} ` : ''}${withUnit(a, unitA ?? unitB)} → ${withUnit(b, unitB)}`;
   });
@@ -214,15 +214,18 @@ function rowLatest(evidence, measured) {
   return `${day}<span class="opt-said">${esc(sentence)}${sentence.length < text.length ? ' …' : ''}</span>`;
 }
 
-// DH-2880: an entry's measured numbers: the two known measures, or else the before and after of the newest line that holds
-// a pair. Lines with other numbers leave the part out ('html' is ''), and only an entry without any says that it has none.
+// DH-2880: an entry's measured numbers: the before and after of the newest line that holds a pair. Where that line states
+// only known measures, the list of the two stands, the other one read from an older line. Lines with other numbers leave
+// the part out ('html' is ''), and only an entry without any says that it has none.
 // `stated` holds the numbers shown, so Latest does not repeat them.
 const NOT_A_NUMBER = /\b\d{4}-\d\d-\d\d(?:T[\d:.]+Z?)?|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*(?: \d{4})?\b|\b[A-Za-z]\w*-\d[\w.]*/g;
 function measure(evidence) {
   const lines = evidence.map((x) => String(shownText(x) ?? ''));
-  const known = knownMeasures(evidence);
-  if (known) return { html: known, stated: [...known.matchAll(/\d[\d.]*(?:%| min) → \d[\d.]*(?:%| min)/g)].map(([pair]) => pair) };
-  const pairs = lines.map(linePairs).filter((found) => found.length).at(-1);
+  const pairs = lines.map((line) => linePairs(line)).filter((found) => found.length).at(-1);
+  if (pairs?.every((pair) => PAIRS.some(([, re]) => pair.match(re)?.index === 0))) {
+    const known = knownMeasures(lines.map((line) => linePairs(line, Infinity)));
+    return { html: known, stated: [...known.matchAll(/\d[\d.]*(?:%| min) → \d[\d.]*(?:%| min)/g)].map(([pair]) => pair) };
+  }
   if (pairs) return { html: `<ul class="ba">${pairs.map((pair) => `<li>${esc(pair)}</li>`).join('')}</ul>`, stated: pairs };
   return { html: lines.some((line) => /(?<!\w)\d/.test(line.replace(NOT_A_NUMBER, ''))) ? '' : '<span class="none">No before/after numbers recorded yet</span>', stated: [] };
 }

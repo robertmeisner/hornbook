@@ -413,7 +413,7 @@ function startOf(loaded, actor, store) {
   const settings = parallelSettings(model.hb);
   const holders = pathHolders(model);
   const rank = new Map(proposalOrder(model).map((p, i) => [p.task.id, i]));
-  // A READY task is yours only when a claim would pass now; another claim's paths can hold it.
+  // A READY task is yours only when a claim would pass now; another claim's paths can hold it. A held one asks for no claim.
   const claimable = (v) => {
     if (v.stage !== 'READY') return true;
     try { claimChecks(model, model.tasks.get(v.id), actor, holders, settings.exclusive); return true; } catch (e) { if (e.refusal) return false; throw e; }
@@ -422,7 +422,7 @@ function startOf(loaded, actor, store) {
   // nobody's next step, and its stored state lacks what stepView reads.
   const paused = byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !model.children.has(t.id) && d.condition === 'PAUSED' && !ended(d.stage); })
     .map((t) => stepView(model, t.id, actor)).map((v) => ({ v, step: nextStep(v) })).filter(({ step }) => step.mine);
-  const mine = [...paused, ...views.map((v) => ({ v, step: nextStep(v) })).filter(({ v, step }) => step.mine && claimable(v))]
+  const mine = [...paused, ...views.map((v) => ({ v, step: nextStep(v) })).filter(({ v, step }) => step.mine && (step.held || claimable(v)))]
     .sort((a, b) => START_ORDER.indexOf(a.v.stage) - START_ORDER.indexOf(b.v.stage) || (rank.get(a.v.id) ?? 1e9) - (rank.get(b.v.id) ?? 1e9));
   // A role by the task's own field; one held by a delegation is listed with the person who made it.
   const count = (role) => views.filter((v) => v.roles.has(role) && !v.via.has(role)).length;

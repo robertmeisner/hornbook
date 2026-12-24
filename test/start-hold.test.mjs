@@ -70,7 +70,7 @@ test('the next step and the brief name the hold, and the start screen offers the
   const { project } = readyPair();
   makeReady(project, 'DH-2');
   const step = (as = COORD) => task(project, ['next-step', 'DH-1'], { as });
-  const start = () => task(project, ['start'], { as: COORD });
+  const start = (as = COORD) => task(project, ['start'], { as });
   const hold = 'DH-1 is held: waits for the release; clear with hb task start-hold DH-1 --clear --reason "<why>"';
   task(project, ['start-hold', 'DH-1', '--reason', 'waits for the release'], { as: COORD });
   const claims = /task claim DH-1\b|deliver DH-1\b/;
@@ -84,7 +84,8 @@ test('the next step and the brief name the hold, and the start screen offers the
   assert.match(start(), /^next, for DH-2 at READY:$/m);
   assert.doesNotMatch(start(), /DH-1/);
   task(project, ['start-hold', 'DH-2', '--reason', 'R2'], { as: COORD });
-  assert.ok(start().includes(`next, for DH-1 at READY:\n  ${hold}`), start());
+  // The product owner, a person who may not claim a task for agents, reads the hold too.
+  for (const as of [COORD, 'human:robert']) assert.ok(start(as).includes(`next, for DH-1 at READY:\n  ${hold}`), start(as));
   // The hold is advice: its end brings the claim back, and a claim made by hand all the same is built.
   task(project, ['start-hold', 'DH-1', '--clear', '--reason', 'C'], { as: COORD });
   assert.match(step(), /hb task claim DH-1 --as claude:coord/);

@@ -1315,7 +1315,7 @@ function stateOf(lane, clock = Date.now()) {
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
         : !holdsTask(lane) ? (conflicts.length ? `nothing lands, as no task joined the lane: hb lane drop (it keeps each hand-off in the lane's record), then against the unchanged ${on(lane)}: ${conflicts.map((c) => `hb run hornbook-conflict --task ${c.task} --as <actor> (hand-off ${c.record})`).join('; ')}` : 'hb lane prep <task>...')
-          : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, started ${c.at}; it records its result itself (hb lane status shows it)`
+          : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, started ${c.at}, with hb watch --as <you>; it records its result itself (hb lane status shows it)`
           : checks === 'interrupted' ? `hb lane check (the check pid ${c.pid} on ${short(c.head)}, started ${c.at}, stopped without a result)`
           : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' && !lane.steps.length ? `${on(lane)} itself fails its checks at the lane start ${short(lane.base)}, as the lane holds contained tasks only: hb lane drop, and a repair task for ${lane.integration}`

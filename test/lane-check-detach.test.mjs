@@ -103,7 +103,7 @@ test('disconnect and custody: racing launchers close before one check finishes, 
 test('the command the start names ends when the check does', async t => {
   const p = prepare(), calls = path.join(process.env.FAKE_ARCHON_STATE, 'argv.jsonl');
   // Each read of the watch asks the stand-in Archon for its runs once, so the second asks after the first has ended.
-  const reads = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').split('\n').filter(l => l.startsWith('["workflow","runs"')).length : 0);
+  const reads = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').split('\n').filter(l => l.startsWith('["runs"')).length : 0);
   let ended, out = '', early = null;
   try {
     const start = json(t, await launch(p));
@@ -116,7 +116,7 @@ test('the command the start names ends when the check does', async t => {
     for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', chunk => { out += chunk; });
     ended = new Promise(resolve => child.once('close', code => { early ??= code; resolve(code); }));
     for (const end = performance.now() + 60000; reads() < before + 2 && early === null && performance.now() < end;) await new Promise(done => setTimeout(done, 50));
-    assert.ok(reads() >= before + 2, out);
+    assert.ok(reads() >= before + 2, 'the watch read no second time: ' + out);
     assert.equal(early, null, out);
   } finally {
     fs.writeFileSync(p.release, '');

@@ -902,7 +902,7 @@ test('component signs case: a tool on another version than the pinned one and a 
   const doctor = async () => signedInDoctor({ nextSteps: [TOOL_STEP('claude-rtk-version', version, 'person', 'hb tools --global')], rtk: { codexHook: 'project hook (needs /hooks trust)', hookVersion: '1.3.0', pin: '1.3.0' } });
   await withPage(t, [shop], async ({ at }) => {
     const body = main((await settled(at('/p/shop/setup'))).body);
-    const signs = (id) => [...rowOf(partOf(body, 'components'), `<strong>${id}</strong>`).matchAll(/<span class="sign">([\s\S]*?)<\/span>/g)].map((m) => text(m[1]));
+    const signs = (id) => [...rowOf(partOf(body, 'components'), `<strong>${id}</strong>`).matchAll(/<span class="to-repair">([\s\S]*?)<\/span>/g)].map((m) => text(m[1]));
     assert.deepEqual(signs('rtk'), [`T${version.slice(1)}`, "The project's Codex hook for RTK waits for a person's trust"]);
     const { line, entries } = topOf(body);
     assert.match(line, /^2 things need repair /);

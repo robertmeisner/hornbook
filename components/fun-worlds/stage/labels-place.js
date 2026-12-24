@@ -1,6 +1,7 @@
 // labels-place.js: where labels stand. Pure: rectangles in pixels as [left, top, right, bottom], no page, no three.js.
 //
-// The rules, in this order: a label never covers a part of the page, another label or the edge; the more important one stays;
+// The rules, in this order: a label never covers a part of the page, another label or the edge; what must be seen comes
+// first and stands farther away rather than nowhere; then the more important one stays;
 // one that stands well is left alone; a new place is near its thing, off other things and off other labels' lines.
 
 export const touches = (a, b, gap = 0) => a[0] < b[2] + gap && a[2] > b[0] - gap && a[1] < b[3] + gap && a[3] > b[1] - gap;
@@ -29,7 +30,7 @@ const SIDES = [
   ['right', 1, 0], ['left', -1, 0], ['above', 0, -1], ['below', 0, 1], ['', 0.8, -0.8], ['', -0.8, -0.8], ['', 0.8, 0.8], ['', -0.8, 0.8],
   ['', 0.95, -0.4], ['', -0.95, -0.4], ['', 0.95, 0.4], ['', -0.95, 0.4],
 ];
-const RINGS = [0, 20, 46, 78, 116, 160];
+const RINGS = [0, 20, 46, 78, 116, 160];                            // pixels away from the thing
 
 /** The box of a label of size w × h that stands on one side of a thing with radius r. */
 function boxOn(it, sx, sy, off) {
@@ -68,19 +69,29 @@ export function findPlace(it, { taken, things = [], lines = [], frame, gap = 6, 
   return best;
 }
 
+/** For a label that must be seen when nothing near its thing is free: the nearest free place of the whole window, or null. */
+function anyPlace(it, { taken, frame, gap = 6, step = 12 }) {
+  let best = null, least = Infinity;
+  for (let y = frame[1]; y + it.h <= frame[3]; y += step) for (let x = frame[0]; x + it.w <= frame[2]; x += step) {
+    const box = [x, y, x + it.w, y + it.h], [ex, ey] = doorOf(box, it.x, it.y), far = Math.hypot(ex - it.x, ey - it.y);
+    if (far < least && !taken.some((t) => touches(box, t, gap))) { least = far; best = box; }
+  }
+  return best;
+}
+
 /**
  * All labels at once. labels: [{ id, x, y, r, w, h, rank, must?, side?, box? }], `box` = where it stands now, if it stands.
  * Answers a Map id → box; who is not in it has no room now. `most`: how many may stand together.
  */
 export function placeAll(labels, { walls, frame, things = [], most = 24, reach = 160 }) {
   const out = new Map(), taken = [...walls], lines = [];
-  const order = [...labels].sort((a, b) => b.rank - a.rank || (a.id < b.id ? -1 : 1));
+  const order = [...labels].sort((a, b) => (b.must ? 1 : 0) - (a.must ? 1 : 0) || b.rank - a.rank || (a.id < b.id ? -1 : 1));
   for (const it of order) {
     if (out.size >= most && !it.must) continue;
     const old = it.box && stands(it.box, taken, frame) ? it.box : null;
     // things that belong to the label itself are no reason to go away from it
     const others = old ? null : things.filter((t) => t[3] !== it.id);
-    const box = old ?? findPlace(it, { taken, things: others, lines, frame, reach: it.must ? 160 : reach });
+    const box = old ?? findPlace(it, { taken, things: others, lines, frame, reach }) ?? (it.must ? anyPlace(it, { taken, frame }) : null);
     if (!box) continue;
     out.set(it.id, box); taken.push(box);
     const [ex, ey] = doorOf(box, it.x, it.y);

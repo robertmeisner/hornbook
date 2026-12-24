@@ -20,7 +20,6 @@ export class Rig {
   fly(goal, { mode = 'go', seconds = 3 } = {}) {
     this.goal = goal; this.mode = mode; this.idle = 0;
     this.flight = this.still || this.fresh ? null : { from: pose(this.now), k: 0, seconds };
-    if (this.still) this.fresh = true;
   }
   goHome(seconds = 2.6) { this.fly(this.home, { mode: 'home', seconds }); this.stay = 20; }
 
@@ -56,7 +55,7 @@ export class Rig {
     } else {
       if (!this.calm && free && this.idle > this.stay && !this.flight) this.#next();
       const goal = this.goal?.() ?? (this.goHome(), this.home());
-      if (this.fresh) { Object.assign(n, pose(goal)); this.fresh = false; }
+      if (this.fresh || this.still) { Object.assign(n, pose(goal)); this.fresh = false; }          // reduced motion: there at once, never on the way
       else if (this.flight) { const f = this.flight; f.k += dt / f.seconds; Object.assign(n, between(f.from, pose(goal), f.k));
         if (f.k >= 1) this.flight = null; }
       else {

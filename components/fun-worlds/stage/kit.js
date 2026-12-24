@@ -1,4 +1,5 @@
 // kit.js: what a world is given besides the scene: colours, clocks, light, crowds, journeys, streams, letters. Each helper has a file of its own in kit/.
+// WORLD.md names every call a world may use. What only the stage calls stands in `stageOnly` of its class; a test compares both.
 import * as THREE from 'three';
 import { Cast } from './kit/cast.js';
 import * as ease from './kit/ease.js';
@@ -19,10 +20,11 @@ const LAID = { transparent: true, depthWrite: false, toneMapped: false, blending
   blendDst: THREE.OneMinusSrcAlphaFactor };
 
 export class Kit {
-  #owned = new Set(); #tone = new THREE.Color(); #lights = null; #sparks = null; #letters = null;
+  static stageOnly = ['hover', 'chosen', 'setLook', 'tick', 'flush', 'dispose'];
+  #scene; #owned = new Set(); #tone = new THREE.Color(); #lights = null; #sparks = null; #letters = null;
 
   constructor({ scene, look, still, tall, finished }) {
-    Object.assign(this, ease, { THREE, scene, still, tall, finished, melt, travellers, path: makePath });
+    this.#scene = scene; Object.assign(this, ease, { still, tall, finished, melt, travellers, path: makePath });
     this.ink = new Ink(); this.random = ease.dice(7);
     this.t = 0;                                                     // seconds for calm motion that goes on by itself; stands still in reduced motion
     this.now = 0;                                                   // seconds for shows that were started; always runs
@@ -35,8 +37,8 @@ export class Kit {
   }
   setLook(look) { this.look = look; this.dark = look !== 'light'; this.ink.set(look); this.uniforms.uDay.value = this.dark ? 0 : 1; }
 
-  /** Is this thing pointed at or chosen? */
-  marked(id) { return this.hover === id || this.chosen === id; }
+  /** Is this thing pointed at or chosen? Nothing is never marked, also while nothing is pointed at. */
+  marked(id) { return Boolean(id) && (this.hover === id || this.chosen === id); }
   /** A colour as it is seen on the screen, for own shaders. The answer is used again by the next call: copy it to keep it. */
   seen(colour) { this.#tone.copy(colour); return THREE.ColorManagement.enabled ? this.#tone.convertLinearToSRGB() : this.#tone; }
   /** Whatever has dispose() and is not in the scene (or was taken out of it): the stage disposes it with the world. Answers the same thing. */
@@ -57,27 +59,27 @@ export class Kit {
   screen(f, own = {}) {
     const v = 'varying vec2 vAt; void main() { vAt = position.xy; gl_Position = vec4(position.xy, 1., 1.); }',
       material = this.#material({ v, f: `varying vec2 vAt; ${f}` }, own, { depthTest: false, depthWrite: false, toneMapped: false });
-    const m = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2, 2)), material); m.frustumCulled = false; m.renderOrder = -100; this.scene.add(m); return m;
+    const m = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2, 2)), material); m.frustumCulled = false; m.renderOrder = -100; this.#scene.add(m); return m;
   }
 
   // ----- many things -----
   /** Equal solid shapes in one call (pools.js). It is in the scene at once. */
-  crowd(shape, material, max, options) { const c = this.own(new Crowd(shape, material, max, options)); this.scene.add(c.mesh); return c; }
+  crowd(shape, material, max, options) { const c = this.own(new Crowd(shape, material, max, options)); this.#scene.add(c.mesh); return c; }
   /** Equal shapes whose shader gets plain numbers. */
-  pool(shape, layout, max, material, options) { const p = this.own(new Pool(shape, layout, max, material, options)); this.scene.add(p.mesh); return p; }
+  pool(shape, layout, max, material, options) { const p = this.own(new Pool(shape, layout, max, material, options)); this.#scene.add(p.mesh); return p; }
   /** Things that come, travel and leave (cast.js). */
   cast(options) { return new Cast({ still: this.still, ...options }); }
   /** The ways between the stations as lines of light (streams.js). */
-  streams(paths, options) { const s = new Streams(this, paths, options); this.scene.add(s.root); return s; }
+  streams(paths, options) { const s = new Streams(this, paths, options); this.#scene.add(s.root); return s; }
   /** Which finished tasks are lit (lamps.js). */
   lamps(options) { return new Lamps(this.finished, options); }
 
   // ----- one of each, made when it is first used -----
-  get lights() { if (!this.#lights) { this.#lights = new Lights(this); this.scene.add(this.#lights.root); } return this.#lights; }
-  get sparks() { if (!this.#sparks) { this.#sparks = new Sparks(this); this.scene.add(this.#sparks.root); } return this.#sparks; }
-  get letters() { if (!this.#letters) { this.#letters = new Letters(this); this.scene.add(this.#letters.root); } return this.#letters; }
+  get lights() { if (!this.#lights) { this.#lights = new Lights(this); this.#scene.add(this.#lights.root); } return this.#lights; }
+  get sparks() { if (!this.#sparks) { this.#sparks = new Sparks(this); this.#scene.add(this.#sparks.root); } return this.#sparks; }
+  get letters() { if (!this.#letters) { this.#letters = new Letters(this); this.#scene.add(this.#letters.root); } return this.#letters; }
 
-  // ----- called by the stage -----
+  // ----- called by the stage only -----
   /** Before the world draws its picture. px: pixels of the canvas for one unit at distance one. */
   tick(dt, { px, work, pace }) {
     this.dt = dt; this.now += dt; if (!this.still) this.t += dt; this.pace = pace; this.work = ease.near(this.work, work, 0.9 * pace, dt);

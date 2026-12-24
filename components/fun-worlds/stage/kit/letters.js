@@ -6,6 +6,7 @@ const FONT = `650 ${Math.floor(CELL * TALL)}px "Inter Tight", Inter, "Segoe UI",
 const M = new THREE.Matrix4(), N = new THREE.Matrix4();
 
 export class Letters {
+  static stageOnly = ['frame'];
   constructor(kit, { most = 600, order = 3 } = {}) {
     this.most = most; this.kit = kit; this.signs = new Map(); this.glyphs = new Map(); this.dirty = false;
     const c = this.canvas = document.createElement('canvas'); c.width = COLUMNS * CELL; c.height = ROWS * CELL;

@@ -43,8 +43,8 @@ export class Cast {
     for (const a of this.actors.values()) {
       if (!(a.leaving && !a.trip)) this.place(a.data, this.home, a);
       if (a.trip) this.#travel(a, dt * pace);
-      // softly: a home moves when its neighbours come and go
-      else if (!a.leaving) for (const c of ['x', 'y', 'z']) a.at[c] = near(a.at[c], this.home[c], 9, dt);
+      // softly: a home moves when its neighbours come and go; in reduced motion it is simply there
+      else if (!a.leaving) for (const c of ['x', 'y', 'z']) a.at[c] = this.still ? this.home[c] : near(a.at[c], this.home[c], 9, dt);
       const stays = !a.leaving || a.trip; a.show = near(a.show, stays ? 1 : 0, (stays ? 4 : 6) * pace, dt);
       if (!stays && a.show < 0.02) this.actors.delete(a.id);
     }
@@ -59,5 +59,5 @@ export class Cast {
     if (t.k >= 1) { a.trip = null; if (t.last) a.show = 0; }
   }
   /** 0 when it rests, up to 1 in the middle of a journey. */
-  static moving(a) { return a.trip ? Math.sin(clamp(a.trip.k) * Math.PI) : 0; }
+  moving(a) { return a.trip ? Math.sin(clamp(a.trip.k) * Math.PI) : 0; }
 }

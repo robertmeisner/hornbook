@@ -1,4 +1,4 @@
-// label-words.js: the short words of a label, the same in every world. Pure. The long words of the card are describe.js.
+// label-words.js: the short words of a label, the same in every world. Pure. The long words about a thing are the page's.
 import { number } from './words.js';
 
 const minutes = (m) => (Number.isFinite(m) ? (m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h${m % 60 >= 1 ? ` ${Math.round(m % 60)}` : ''}`)

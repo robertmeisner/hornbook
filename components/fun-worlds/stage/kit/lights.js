@@ -41,6 +41,7 @@ const BEAMS = { flow: 0, pillar: 1, line: 2 };
 
 /** Everything here is written anew in every picture; what plays by itself (stamp) is remembered until it is over. */
 export class Lights {
+  static stageOnly = ['frame'];
   constructor(kit, { glows = 420, beams = 220, order = 7 } = {}) {
     const quad = new THREE.PlaneGeometry(1, 1); this.kit = kit; this.playing = [];
     this.glows = kit.own(new Pool(quad, { aPos: 4, aCol: 4, aArg: 4 }, glows, kit.light(GLOW), { order }));
@@ -69,7 +70,9 @@ export class Lights {
   frame() {
     this.playing = this.playing.filter((s) => {
       const p = (this.kit.now - s.start) / s.seconds; if (p >= 1) return false;
-      this.glow(s.at, s.size, s.colour, 1, s.kind, p, s.turn); return true;
+      // reduced motion: the mark stands half open and fades
+      if (this.kit.still) this.glow(s.at, s.size, s.colour, 1 - p, s.kind, 0.4, s.turn); else this.glow(s.at, s.size, s.colour, 1, s.kind, p, s.turn);
+      return true;
     });
     this.glows.end(); this.beams.end(); this.glows.begin(); this.beams.begin();
   }

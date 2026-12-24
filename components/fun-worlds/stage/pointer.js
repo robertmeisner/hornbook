@@ -1,9 +1,17 @@
-// pointer.js: mouse, finger and wheel on the canvas, told as intentions: point, tap, turn, slide, zoom.
+// pointer.js: mouse, finger and wheel on the canvas, told as intentions: point, tap, turn, slide, zoom; and which two taps are one double tap.
 const SLIP = { mouse: 4, touch: 9 };                                // pixels a tap may move before it is a drag
 const TWICE = 320;                                                  // milliseconds between two taps that mean one
 
+/** Two quick taps on the same thing are a double tap. On two things they are two taps, however quick. Pure: the time is handed in. */
+export class Taps {
+  #id = null; #time = -Infinity;
+  twice(id, time) {
+    const yes = id !== null && id === this.#id && time - this.#time < TWICE; this.#id = yes ? null : id; this.#time = time; return yes;
+  }
+}
+
 export class Pointer {
-  #down = new Map(); #moved = false; #gap = 0; #middle = null; #last = 0; #off = new AbortController();
+  #down = new Map(); #moved = false; #gap = 0; #middle = null; #off = new AbortController();
 
   constructor(canvas, on) {
     this.canvas = canvas; this.on = on; canvas.style.touchAction = 'none';
@@ -36,7 +44,7 @@ export class Pointer {
   }
   #release = (e) => {
     const p = this.#down.get(e.pointerId); this.#down.delete(e.pointerId); this.#gap = 0; if (!p || this.#moved || p.slide) return;
-    const twice = e.timeStamp - this.#last < TWICE; this.#last = twice ? 0 : e.timeStamp; this.on.tap(p.x0, p.y0, e.pointerType !== 'mouse', twice);
+    this.on.tap(p.x0, p.y0, e.pointerType !== 'mouse', e.timeStamp);
   };
   #cancel = (e) => { this.#down.delete(e.pointerId); this.#gap = 0; };
   #wheel = (e) => {

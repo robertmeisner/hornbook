@@ -28,6 +28,21 @@ test('where only one label fits, the more important one gets it', () => {
   assert.deepEqual([...got.keys()], ['high']);
 });
 
+test('in a crowd the important labels stay, on a wide and on a narrow window, also behind a part of the page', () => {
+  const chance = dice(5), wide = [[0, 0, 450, 340], [880, 10, 1420, 70], [20, 805, 1420, 890]], windows = [[1440, 900, wide],
+    [390, 844, [[0, 0, 390, 120], [0, 560, 390, 844]]]];
+  for (const [w, h, walls] of windows) for (let round = 0; round < 30; round++) {
+    const spots = Array.from({ length: 70 }, (_, i) => label(`task:X-${i}`, chance() * w, chance() * h, { w: 50 + chance() * 60, rank: 150 }));
+    const must = ['agent:failed', 'needs', 'landing', 'station:pointed'].map((id, i) => label(id, 30 + chance() * (w - 60), 30 + chance() * (h - 60),
+      { w: 130 + i * 15, rank: 800 + i * 50, must: true })), all = [...spots, ...must], edge = [8, 8, w - 8, h - 8];
+    const first = placeAll(all, { walls, frame: edge, most: roomFor(w, h) });
+    for (const m of must) assert.ok(first.has(m.id), `${m.id} lost its label at ${w}`);
+    const list = [...first.values()]; list.forEach((a, i) => { for (const b of [...walls, ...list.slice(i + 1)]) assert.ok(!touches(a, b)); });
+    const again = placeAll(all.map((l) => ({ ...l, box: first.get(l.id) })), { walls, frame: edge, most: roomFor(w, h) });
+    for (const [id, box] of first) assert.equal(again.get(id), box, `${id} moved although it stood well`);
+  }
+});
+
 test('a label that stands well stays although a better place is free', () => {
   const box = [300, 300, 420, 326], got = placeAll([label('a', 600, 600, { box })], { walls: [], frame });
   assert.equal(got.get('a'), box);
@@ -38,10 +53,10 @@ test('a label gives way when a part of the page opens over it', () => {
   assert.ok(got.get('a') !== box && !touches(got.get('a'), [290, 200, 500, 400]));
 });
 
-test('no more labels than asked for, but one that must be seen comes on top', () => {
+test('no more labels than asked for, and one that must be seen comes first', () => {
   const many = [1, 2, 3, 4].map((i) => label(`l${i}`, i * 250, 300, { rank: 100 - i })),
     got = placeAll([...many, label('must', 700, 700, { rank: 0, must: true })], { walls: [], frame, most: 2 });
-  assert.deepEqual([...got.keys()], ['l1', 'l2', 'must']);
+  assert.deepEqual([...got.keys()], ['must', 'l1']);
 });
 
 test('the line of a label begins at the side that looks at the thing', () => {
@@ -67,6 +82,11 @@ test('what is wrong comes before everything but what one points at', () => {
   const got = labelItems([spot('landing'), spot('agent:b'), spot('agent:a'), spot('station:build')], about,
     { hover: 'station:build' }).sort((a, b) => b.rank - a.rank);
   assert.deepEqual(got.map((x) => x.id), ['station:build', 'agent:a', 'landing', 'agent:b']); assert.equal(got[1].words.tone, 'bad'); assert.ok(got[1].must);
+});
+
+test('an agent whose label hangs on an anchor keeps it', () => {
+  const about = { state: state({ agents: [agent('agent:a', 'X-1')] }) }, ids = (more) => labelItems([spot('agent:a', more)], about).map((i) => i.id);
+  assert.deepEqual(ids({ r: 4, big: 20 }), ['agent:a']); assert.deepEqual(ids({ r: 4, big: 4 }), []);
 });
 
 test('a small screen gets few labels', () => { assert.ok(roomFor(390, 844) <= 9); assert.ok(roomFor(1440, 900) >= 20); });

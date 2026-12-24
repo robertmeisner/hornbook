@@ -8,7 +8,7 @@ const PLAIN = new Set(['station', 'way', 'day', 'version', 'done']);
 const NEAR = 26;                                                    // an open task tells its number once it is this many pixels big
 export const kindOf = (id) => { const i = id.indexOf(':'); return i < 0 ? id : id.slice(0, i); };
 
-/** Agents on one task share one label: "DH-1 Review 1, Review 3", or "DH-1 3 agents". */
+/** Agents on one task share one label: "BK-1 Review 1, Review 3", or "BK-1 3 agents". */
 function together(group, narrow) {
   const first = group.find((g) => g.words.tone === 'bad') ?? group[0]; if (group.length === 1 || first.words.tone === 'bad') return first;
   const steps = [...new Set(group.map((g) => g.words.brief))],
@@ -20,7 +20,8 @@ function together(group, narrow) {
 export const roomFor = (w, h) => Math.round(Math.min(26, Math.max(7, w * h / 44000)));
 
 /**
- * spots: [{ id, x, y, r, seen, label?, rank?, side?, words? }]; about: { state, flows, finished }; marks: { hover, chosen, follow } ids, lit a Set.
+ * spots: [{ id, x, y, r, big, seen, label?, rank?, side?, words? }], big: the size of the thing itself, also when its label hangs on an anchor;
+ * about: { state, flows, finished }; marks: { hover, chosen, follow } ids, lit a Set.
  * fast: the replay runs, agents come and go too quickly to be read.
  */
 export function labelItems(spots, about, { hover = null, chosen = null, follow = null, lit = new Set() } = {}, { narrow = false, fast = false } = {}) {
@@ -28,10 +29,10 @@ export function labelItems(spots, about, { hover = null, chosen = null, follow =
   const taken = new Set(fast ? [] : about.state.agents.map((a) => `task:${a.task}`));        // the label of the agent names its task already
   for (const s of spots) {
     if (!s.seen) continue;
-    const kind = kindOf(s.id), marked = s.id === hover || s.id === chosen, must = alarmed.has(s.id) || kind === 'landing' || marked;
+    const big = s.big ?? s.r, kind = kindOf(s.id), marked = s.id === hover || s.id === chosen, must = alarmed.has(s.id) || kind === 'landing' || marked;
     const wanted = marked || s.id === follow || lit.has(s.id) || alarmed.has(s.id)
-      || (s.label ?? (ALWAYS.has(kind) || (kind === 'task' && s.r > NEAR && !taken.has(s.id))));
-    if (!wanted || (kind === 'agent' && !must && (fast || s.r < (narrow ? 4 : 8)))) continue;     // from far away a crowd of agents is one crowd
+      || (s.label ?? (ALWAYS.has(kind) || (kind === 'task' && big > NEAR && !taken.has(s.id))));
+    if (!wanted || (kind === 'agent' && !must && (fast || big < (narrow ? 4 : 8)))) continue;     // from far away a crowd of agents is one crowd
     const words = s.words ?? labelWords(s.id, about, narrow); if (!words) continue;
     const base = s.rank ?? RANK[kind] ?? 100, empty = kind === 'station' && !(Number.parseInt(words.text, 10) > 0) ? 80 : 0;
     const rank = s.id === hover ? 1000 : s.id === chosen ? 990 : alarmed.has(s.id) ? 900 : s.id === follow ? 860 : lit.has(s.id) ? 600 : base - empty;

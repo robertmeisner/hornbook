@@ -1,4 +1,4 @@
-// The pure helpers: ways, travellers, journeys, pointing, poses and the clock of the stage.
+// The helpers of the stage on a set clock and without a browser: ways, travellers, journeys, pointing, taps, poses, pace and reduced motion.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { eye, fit, freeArea, axes, between, turnTo } from '../components/fun-worlds/stage/camera-pose.js';
@@ -8,6 +8,10 @@ import { makePath, travellers } from '../components/fun-worlds/stage/kit/path.js
 import { around, farFromLine } from '../components/fun-worlds/stage/pointing.js';
 import { sameScene } from '../components/fun-worlds/stage/same-scene.js';
 import { Pace } from '../components/fun-worlds/stage/stage-pace.js';
+import './fixtures/fun-stage/three.mjs';
+
+const { Kit } = await import('../components/fun-worlds/stage/kit.js'), { Rig } = await import('../components/fun-worlds/stage/camera.js');
+const { Taps } = await import('../components/fun-worlds/stage/pointer.js'), THREE = await import('three');
 
 const close = (a, b, by = 1e-3) => assert.ok(Math.abs(a - b) < by, `${a} is not ${b}`);
 
@@ -44,8 +48,12 @@ test('a thing that is gone leaves: along its last way, at once after a jump, and
   const d = cast(); d.sync([task('t', 'a')], true); d.sync([]); d.frame(1 / 60); d.sync([task('t', 'a')]); for (let i = 0; i < 120; i++) d.frame(1 / 60);
   close(d.get('t').show, 1, 0.01);
 });
-test('reduced motion: nothing travels', () => { const c = cast({ still: true }); c.sync([task('t', 'a')], true); c.sync([task('t', 'b')]);
-  assert.equal(c.get('t').trip, null); });
+test('reduced motion: nothing travels, and everything is where it belongs', () => {
+  let right = 10; const c = cast({ still: true, place: (d, out) => { out.x = d.station === 'a' ? 0 : right; out.y = out.z = 0; } });
+  c.sync([task('t', 'a')], true); c.sync([task('t', 'b'), task('new', 'b')]); assert.equal(c.get('t').trip, null);
+  c.frame(1 / 60); assert.equal(c.get('t').at.x, 10); assert.ok(c.get('new'));
+  right = 12; c.sync([task('t', 'b')]); c.frame(1 / 60); assert.equal(c.get('t').at.x, 12);
+});
 
 test('pointing: the small thing in front of the big one, a line, nothing out of reach', () => {
   const spots = [{ id: 'big', x: 100, y: 100, r: 80 }, { id: 'small', x: 120, y: 100, r: 8 }, { id: 'line', x: 0, y: 0, r: 2, line: [300, 0, 300, 200] }];
@@ -69,13 +77,63 @@ test('the free part of the page: a strip below, two parts above, a small card do
   assert.deepEqual(freeArea([[1000, 80, 1430, 780]], 1440, 900), [0, 0, 1000, 900]);
 });
 
-test('a slow computer gets coarser pictures, a fast one keeps the fine ones', () => {
-  const run = (gap) => { const p = new Pace(); for (let t = 1; t < 12000; t += gap) p.next(t); return p; }; assert.equal(run(16.7).quality, 1);
-  assert.ok(run(40).quality < 1); assert.ok(run(16.7).fps > 55);
+/** The stage's clock on a screen of so many pictures a second. late: milliseconds a drawn picture holds up the next call. Answers with the times. */
+function watch(hz, { seconds = 12, late = 0, still = false, ask = () => ({}) } = {}) {
+  const pace = new Pace(still), step = 1000 / hz, drawn = [], fine = []; let t = 1;
+  for (let i = 0; t < seconds * 1000; i++) {
+    const jitter = ((i * 7) % 5 - 2) * 0.12, due = pace.next(t + jitter, ask(t)); if (due) { drawn.push(t); fine.push(pace.quality); }
+    t += due && late ? Math.ceil(late / step) * step : step;                              // a screen waits for its next turn
+  }
+  return { pace, drawn, fine, in: (from, to) => drawn.filter((x) => x >= from && x < to).length };
+}
+const SCREENS = [60, 75, 90, 120, 144, 165, 240];
+
+test('on every screen 30 to 60 pictures come each second, evenly and at full resolution', () => {
+  for (const hz of SCREENS) {
+    const w = watch(hz);
+    for (let s = 1; s < 11; s++) { const n = w.in(s * 1000, s * 1000 + 1000); assert.ok(n >= 30 && n <= 60, `${n} pictures at ${hz} Hz`); }
+    const gaps = w.drawn.slice(20).map((x, i, all) => x - (all[i - 1] ?? x)).slice(1); close(Math.max(...gaps), Math.min(...gaps), 1);
+    assert.ok(w.fine.every((q) => q === 1), `coarser pictures at ${hz} Hz although none is late`); close(w.pace.fps, w.in(5000, 6000), 1.5);
+  }
 });
-test('reduced motion rests, but wakes when something happens', () => {
-  const p = new Pace(true), count = (from, to) => { let n = 0; for (let t = from; t < to; t += 16.7) if (p.next(t)) n++; return n; }; count(1, 200);
-  const calm = count(200, 1200); p.wake(1); const awake = count(1200, 2200); assert.ok(calm < 16 && awake > 50);
+test('a hidden page gets no picture, and goes on when it is seen again', () => {
+  for (const hz of SCREENS) {
+    const w = watch(hz, { ask: (t) => ({ hidden: t > 3000 && t < 6000 }) }); assert.equal(w.in(3010, 6000), 0); assert.ok(w.in(7000, 8000) >= 30);
+  }
+});
+test('pictures that come late get coarser, on slow and on fast screens', () => {
+  for (const hz of SCREENS) { const w = watch(hz, { late: 45, seconds: 20 }); assert.ok(w.pace.quality < 1, `still fine at ${hz} Hz`); }
+});
+test('reduced motion rests, but wakes when something happens or a hand moves the eye', () => {
+  const rest = watch(60, { still: true }); assert.ok(rest.in(2000, 3000) < 16 && rest.in(2000, 3000) > 5);
+  assert.ok(watch(60, { still: true, ask: () => ({ moving: true }) }).in(2000, 3000) > 50);
+  const p = new Pace(true); let n = 0; for (let t = 1; t < 1000; t += 16.7) p.next(t); p.wake(1); for (let t = 1001; t < 2000; t += 16.7) if (p.next(t)) n++;
+  assert.ok(n > 50);
+});
+
+test('two quick taps are a double tap on one thing, and two taps on two things', () => {
+  const t = new Taps(); assert.equal(t.twice('agent:a', 1000), false); assert.equal(t.twice('agent:b', 1100), false);
+  assert.equal(t.twice('agent:b', 1200), true);
+  assert.equal(t.twice('agent:b', 1300), false, 'a third tap begins anew'); assert.equal(t.twice('agent:b', 1900), false, 'too late');
+  assert.equal(t.twice(null, 2000), false); assert.equal(t.twice(null, 2050), false, 'nothing is never tapped twice');
+});
+
+const kit = (still = false) => new Kit({ scene: new THREE.Scene(), look: 'dark', still, tall: false, finished: { list: [], days: [] } });
+const tick = (k, dt = 1 / 60) => k.tick(dt, { px: 500, work: 0.5, pace: 1 });
+test('nothing is never marked', () => {
+  const k = kit(); assert.equal(k.marked(null), false); assert.equal(k.marked(undefined), false); assert.equal(k.marked('task:A'), false);
+  k.hover = 'task:A'; assert.equal(k.marked('task:A'), true); k.hover = null; k.chosen = 'task:A'; assert.equal(k.marked('task:A'), true);
+});
+test('reduced motion: calm motion stands still, shows that were started still run', () => {
+  const k = kit(true), n = kit(); for (let i = 0; i < 60; i++) { tick(k); tick(n); } assert.equal(k.t, 0); close(k.now, 1); close(n.t, 1);
+});
+test('reduced motion: the eye is there at once and does not sway', () => {
+  const area = { w: 800, h: 600, free: [0, 0, 800, 600] }, camera = new THREE.PerspectiveCamera(),
+    home = () => ({ at: [0, 0, 0], az: 0, el: 0.4, dist: 30 });
+  const rig = new Rig({ still: true }); rig.use({ home, stops: () => [{ goal: home }] }); const seen = new Set();
+  const look = () => { rig.frame(1 / 60, camera, area); return camera.position.toArray().map((x) => x.toFixed(4)).join(); };
+  for (let i = 0; i < 9000; i++) seen.add(look()); assert.equal(seen.size, 1, 'the eye moved although nobody asked');
+  rig.fly(() => ({ at: [9, 0, 0], az: 1, el: 0.4, dist: 8 })); const first = look(); for (let i = 0; i < 200; i++) assert.equal(look(), first);
 });
 test('a state a little later is the same scene, another hour is not', () => {
   const s = (time, stations, more = {}) => ({ time, past: false, project: { key: 'p' }, done: { count: 5 },

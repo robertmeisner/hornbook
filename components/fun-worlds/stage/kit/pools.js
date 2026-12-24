@@ -9,6 +9,7 @@ const attribute = (max, width, still) => new THREE.InstancedBufferAttribute(new 
 const send = (a, n) => { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; };
 
 export class Crowd {
+  static stageOnly = ['dispose'];
   /** data: own numbers of each one, { aMood: 4 }. colour: put() takes a colour. */
   constructor(geometry, material, max, { data = {}, colour = false, order = 0, cast = false, receive = false } = {}) {
     this.max = max; this.own = geometry.clone(); this.data = {};                          // a copy, because the numbers hang on the shape
@@ -39,6 +40,7 @@ export class Crowd {
 }
 
 export class Pool {
+  static stageOnly = ['dispose'];
   constructor(shape, layout, max, material, { order = 0 } = {}) {
     const g = this.geometry = new THREE.InstancedBufferGeometry(); this.max = max; this.n = 0; this.data = {};
     g.index = shape.index; for (const k in shape.attributes) g.setAttribute(k, shape.attributes[k]);

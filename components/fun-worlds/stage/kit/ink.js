@@ -21,6 +21,7 @@ const PRIORITIES = { high: 'magenta', medium: 'violet', low: 'cyan' };
  * ink.seen.mint: the same as it is seen on the screen, for own shaders that write straight to it.
  */
 export class Ink {
+  static stageOnly = ['set'];
   constructor() { this.seen = {}; for (const k in INKS.dark) { this[k] = new THREE.Color(); this.seen[k] = new THREE.Color(); } this.set('dark'); }
   set(look) {
     this.look = look; this.light = look === 'light';

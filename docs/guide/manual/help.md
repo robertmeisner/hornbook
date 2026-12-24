@@ -1,16 +1,21 @@
 # Help
 
-Help at `/p/<project>/help` is the short guide to the page, reached from the sidebar footer. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+Help is the short guide to the page. It says in one sentence what each view is for and what to do when something looks wrong.
+
+- The page: `/p/<project>/help`, reached from the sidebar footer
 
 ## The Help view
 
 ### What it shows
 
-One sentence per view, how project selection and stable links work, how to read the backlog's [stages](glossary.md#stage), who decides what, what to do when something looks stale, and the commands to run from a project checkout.
+- One card per view: a sentence on what the view is for, then its help text. A long help text stands under More.
+- How project selection and stable links work.
+- How to read the backlog's [stages](glossary.md#stage) and who decides what.
+- What to do when something looks stale, and the commands to run from a project checkout.
 
 ### The rule
 
-Help is written from the views the page has: each view gives its own sentence, so the list always matches the page you run. The page only reads: it reads each project's ledger revision in the background and answers from memory, and decisions happen in the chat, never on the page.
+Help is written from the views the page has: each view gives its own help text, so the cards always match the page you run. The page only reads: it reads each project's ledger revision in the background and answers from memory, and decisions happen in the chat, never on the page.
 
 ### How to use it
 

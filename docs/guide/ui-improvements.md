@@ -2,24 +2,26 @@
 
 This page describes the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
 
-Open `/p/<project>/improvements` to follow a change from its expected benefit to its measured result. Select a delivery count to show that group, or **All** to return. You can tab to the controls and use the arrow keys to switch groups. The filters leave suggestions, lessons and the retrospective in place.
+Open `/p/<project>/improvements` to follow a change from its expected benefit to its measured result. The filters at the top say how many changes **Worked**, **Failed** or are **Unclear**. Select one to see every entry with that result, none behind a further fold, or **All** to return to the short lists. You can tab to the controls and use the arrow keys to switch between them. The filters leave suggestions, lessons and the retrospective in place.
 
 ## The optimisation log
 
-Each change appears once. Its task links come from IDs in the option and rule at the same ledger revision. Repeated IDs count once. A task mentioned only in evidence stays linked there and has no bearing on delivery.
+Each change appears once, under its result:
 
-- **In progress** comes first. At least one task is actively being implemented, reviewed, verified or awaiting acceptance, or some are done and others are planned.
-- **Planned** covers ideas, refinement and ready work awaiting implementation.
-- **Done** means every linked task is done. A change can still be measuring after delivery.
-- **Paused** means a task is paused and none is actively advancing. Each paused task keeps its stage and pause label.
-- **Closed** means all tasks have ended and at least one was closed without delivery.
-- **Unmapped** covers changes without a task ID, a missing task, an unknown stage or an unavailable task list. Known links remain available.
+- **Worked** means the evidence shows that the change helps.
+- **Failed** means it made things worse.
+- **Unclear** means the evidence does not settle it yet.
+- **No result recorded** holds entries with another status or none. It stands last, and only when there are such entries.
 
-Overdue checks lead each group and always show. Within each set the newest confirmation comes first, with later log entries first on ties. **Show more** reveals entries beyond the first five and any overdue ones. **Log and run totals** holds decision and overdue counts, the latest evidence day, suggestions and open improvement or intake counts.
+Worked, Failed and Unclear are works, fails and unclear in the optimisation log, and kept, dropped and still measuring in the [optimisation review](optimise-review.md).
 
-**Expected** shows the recorded effect. **Result** shows the current decision. Keep means the change works, drop means it failed and still measuring means the evidence is unclear. Open a row for the full option, rule if present, latest evidence summary, measurements and next check. A check falls due two half-lives after the last confirmation. A weight below 0.25 flags a re-test or archive. A dash gives the reason a reading is missing on hover.
+Each row links its tasks with their stage, and a paused task keeps its pause label. The links come from IDs in the option and rule at the same ledger revision. Repeated IDs count once. A task mentioned only in evidence stays linked there.
 
-Open **Evidence** for every dated line, author and linked example. A day repeated at the start of its own line appears once. The latest summary shows up to two recorded comparisons or the first sentence. Measured shows the pass rate and the median wall time only as an evidence line states them, in the form `pass rate a% -> b%` and `median wall time a min -> b min` (`→` is accepted for `->`): each pair comes from the newest line that states it, a pair no line states is a dash whose title gives the reason, and an entry with neither says `No before/after numbers recorded yet`; nothing is computed. Any empty value is a dash whose hover text gives the reason, such as the evidence form that would fill it.
+Under **All**, overdue checks lead each group and always show. Within each set the newest confirmation comes first, with later log entries first on ties. **Show more** reveals entries beyond the first five and any overdue ones. **Log and run totals** holds the overdue count, the latest evidence day, suggestions and open improvement or intake counts.
+
+**Expected** shows the recorded effect. **Result** names the result the row stands under. Open a row for the full option, rule if present, latest evidence summary, measurements and next check. A check falls due two half-lives after the last confirmation. A weight below 0.25 flags a re-test or archive. A dash gives the reason a reading is missing on hover.
+
+Open **Evidence** for every dated line, author and linked example. A day repeated at the start of its own line appears once. The latest summary shows up to two recorded comparisons or the first sentence, and leaves out the numbers that already stand under Measured. Measured shows the pass rate and the median wall time only as an evidence line states them, in the form `pass rate a% -> b%` and `median wall time a min -> b min` (`→` is accepted for `->`): each pair comes from the newest line that states it, a pair no line states is a dash whose title gives the reason. An entry with neither shows the before and after of the newest line that holds one, such as `check time 27 min -> 19 min`. Where lines hold only other numbers, Measured is left out, and `No before/after numbers recorded yet` stands only where no line holds a number other than a date or a task ID. Nothing is computed. Any empty value is a dash whose hover text gives the reason, such as the evidence form that would fill it.
 
 Suggestions from runs lists up to 8 suggestions that the runs among the latest 50 rows of the project's `.hornbook/runs.jsonl` left, newest run first (the change in bold, wrapped to at most two lines and ended with `…` past them, its evidence under it on one line cut with `…`, and the run's task and the run's page at `/p/<project>/improvements/run/<run id>` linked beside it, the full text on the run's page), with one muted, closed `N other runs` fold linking every other run that left suggestions or a retrospective. A run's link is named by the run's workflow, such as `hornbook-task`, with the run id as its hover text, or by the run id when its journal rows name no workflow. A run whose recorded files cannot be read is no suggestion: such runs make one muted `N runs could not be read` line that unfolds to each run's reasons. Lessons on tasks lists the first 4 open tasks labelled `improvement` or `intake`, each with its title, the newest dated lesson line of its Implementation Notes (not a goal-fit or PO-answer line), read with `show` at the page's ledger revision and kept for that revision, or `No lesson recorded yet`, and its task link, and folds the other open ones, title and task link only, behind one closed `N more open improvement or intake tasks`. A task title wraps to at most two lines, ended with `…` past them. A lesson over 160 characters shows its start, cut on a word and ended with `…`, and that start opens a closed fold holding its full text, receipt paths included. On a phone the next check and task links move below the title. It never changes a record; the sources and limits are in the [operating reference](../readme-reference.md).
 

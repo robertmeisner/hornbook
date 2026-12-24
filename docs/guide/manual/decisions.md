@@ -1,16 +1,28 @@
 # Decisions
 
-The Decisions view shows what waits for a decision and lists the project's recorded decisions, and each decision has a page of its own. The list is at `/p/<project>/decisions` and one decision at `/p/<project>/decision/<id>`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+Here you see what waits for a decision and what the project has already decided. The newest decision stands first. Each one has a page of its own that says why it was made.
+
+- The list: `/p/<project>/decisions`
+- One decision: `/p/<project>/decision/<id>`
 
 ## Project decisions
 
 ### What it shows
 
-What waits for a decision, then what the project has decided; decisions are made in chat, not on this page. First, Waiting for a decision: one line per task with an open question, with the task link, the question's first sentence and who decides; when nothing waits it is one line, with no heading. Then one row per decision in force: its date, its title and its task, and its status only when it is not accepted. The title says what was decided, so the decision's text shows once, in its record. The first 8 show and the rest fold behind Show N more. A click on a row unfolds its record, formatted like the rest of hb ui: the decision, its consequences, the decisions it replaces or is replaced by, the context in a fold and a link to its page. Decisions that a later one superseded in whole fold under Earlier decisions.
+What waits for a decision, then what the project has decided; decisions are made in chat, not on this page.
+
+- **Waiting for a decision** has one line per task with an open question: the task link, the question's first sentence and who decides. When nothing waits it is one line, with no heading.
+- **Project decisions** has one row per decision in force, newest first: its date, its title and its task, and its status only when it is not accepted. The first 8 show and the rest fold behind Show N more.
+- **Earlier decisions** folds those that a later one superseded in whole, newest first too.
+
+A click on a row unfolds its record: the decision, its consequences, the decisions it replaces or is replaced by, the context in a fold and a link to its page.
 
 ### The rule
 
-A project decision is a record on the backlog ledger, written with `hb task decision record`, with a title, its context, what was decided and its consequences. A later decision can supersede an earlier one, in whole or in part; the earlier one's row names the decision that replaced it, and a decision superseded only in part stays in force. Decisions about a single task, such as a PO's [READY](glossary.md#ready) approval or an owner's [acceptance](glossary.md#acceptance), are not listed here: they are on that task's page, in its History.
+- A project decision is a record on the backlog ledger, written with `hb task decision record`: a title, its context, what was decided and its consequences.
+- The record does not say who decided, so the page says that hb does not record it. A decision without a readable date stands last.
+- A later decision can supersede an earlier one, in whole or in part. The earlier one's row names the decision that replaced it, and one superseded only in part stays in force.
+- Decisions about a single task, such as a PO's [READY](glossary.md#ready) approval or an owner's [acceptance](glossary.md#acceptance), are on that task's page, in its History.
 
 ### How to use it
 

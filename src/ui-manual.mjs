@@ -3,7 +3,7 @@
 // rendered with the Documents view's renderer, its relative links pointed at the manual's own addresses.
 import fs from 'node:fs';
 import path from 'node:path';
-import { NAV_ORDER, escapeHtml as escape } from './ui-components.mjs';
+import { NAV_ORDER, badge, escapeHtml as escape } from './ui-components.mjs';
 import { renderMarkdown } from './ui-documents.mjs';
 
 export const MANUAL_DIR = path.join(import.meta.dirname, '..', 'docs', 'guide', 'manual');
@@ -25,7 +25,8 @@ function manualPage(key, page) {
   const texts = new Map(files.map((f) => [f, fs.readFileSync(path.join(MANUAL_DIR, f), 'utf8')]));
   const title = (f) => /^# +(.+)$/m.exec(texts.get(f))?.[1].trim() ?? f.slice(0, -3);
   const order = [...files].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
-  const nav = `<nav class="doc-nav" aria-label="Manual"><ul>${order.map((f) => `<li><a href="${escape(addressOf(key, f))}"${f === file ? ' aria-current="page"' : ''}>${escape(title(f))}</a></li>`).join('')}</ul></nav>`;
+  // DH-2880: folded like the Documents reader's list, so a phone shows the chapter first; a wide window unfolds it (DOCS_STYLE).
+  const nav = `<nav class="doc-nav" aria-label="Manual"><details class="doc-nav-fold"><summary>Chapters ${badge(order.length)}</summary><ul>${order.map((f) => `<li><a href="${escape(addressOf(key, f))}"${f === file ? ' aria-current="page"' : ''}>${escape(title(f))}</a></li>`).join('')}</ul></details></nav>`;
   const docs = { files: new Map(files.map((f) => [f, {}])) };
   return `<p class="crumb"><a href="/p/${encodeURIComponent(key)}/manual">Manual</a> / ${escape(title(file))}</p>
 <div class="reader">${nav}

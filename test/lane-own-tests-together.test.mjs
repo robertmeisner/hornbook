@@ -173,7 +173,8 @@ test('a stopped landing ends its own test files', async (t) => {
 
 test('a file at its time limit is unknown, nothing it or another file started is left, and the landing goes on', () => {
   const p = lane(FOUR, { a: 'late', b: 'leaves' });
-  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: 1 }));
+  // The limit holds for the lane's whole check too (DH-2693), so it leaves that one time to start and pass.
+  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: 10 }));
   const checked = checkWith(p, { HB_TEST_READY_FILE: path.join(p.root, 'ready') });
   const text = checked.lines.join('\n');
   assert.ok(checked.lines.some((l) => l.startsWith(`own test file ${file('a')} (DH-1): unknown, exit none `)), text);

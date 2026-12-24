@@ -117,6 +117,7 @@ test('a live check on the lane head shows checking', { skip }, async () => {
   assert.deepEqual({ head: s.checking.head, pid: s.checking.pid }, { head: s.head, pid: live.child.pid });
   assert.match(s.next, new RegExp(`\\bpid ${live.child.pid}\\b`));
   assert.doesNotMatch(s.next, /^hb lane check/);
+  assert.ok(s.next.includes('hb watch --as <you>'), s.next);
   assert.deepEqual(laneWaiting(live.p.project).lane, { id: s.lane, stage: 'checking', since: s.checking.at, next: s.next });
 });
 

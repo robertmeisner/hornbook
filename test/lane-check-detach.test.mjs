@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { preloadEnv } from './runtime-fakes.cjs';
-import { fixture, hb, originMain, ROOT, useArchon } from './integrate-helpers.mjs';
+import { COORD, fixture, hb, originMain, ROOT, useArchon } from './integrate-helpers.mjs';
 import { git } from './backlog-helpers.mjs';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
 import { startLaneCheck } from '../src/lane-check-detach.mjs';
@@ -98,6 +98,32 @@ test('disconnect and custody: racing launchers close before one check finishes, 
   assert.ok(!reuse.started);
   assert.equal(fs.readFileSync(p.count, 'utf8'), 'x');
   assert.equal(originMain(p), before);
+});
+
+test('the command the start names ends when the check does', async t => {
+  const p = prepare(), calls = path.join(process.env.FAKE_ARCHON_STATE, 'argv.jsonl');
+  // Each read of the watch asks the stand-in Archon for its runs once, so the second asks after the first has ended.
+  const reads = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').split('\n').filter(l => l.startsWith('["workflow","runs"')).length : 0);
+  let ended, out = '', early = null;
+  try {
+    const start = json(t, await launch(p));
+    const command = start.lines.join('\n').match(/hb (watch --as <you>)/)?.[1];
+    assert.ok(command, 'the start names no hb watch --as <you>: ' + start.lines.join('\n'));
+    await wait(p.count, true);
+    const before = reads();
+    const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...command.replace('<you>', COORD).split(' '), '--every', '1', '--project', p.project],
+      { timeout: 120000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', chunk => { out += chunk; });
+    ended = new Promise(resolve => child.once('close', code => { early ??= code; resolve(code); }));
+    for (const end = performance.now() + 60000; reads() < before + 2 && early === null && performance.now() < end;) await new Promise(done => setTimeout(done, 50));
+    assert.ok(reads() >= before + 2, out);
+    assert.equal(early, null, out);
+  } finally {
+    fs.writeFileSync(p.release, '');
+    await wait(p.lock, false);
+  }
+  assert.equal(await ended, 0, out);
+  assert.match(out, /checks passed/);
 });
 
 // Holds the background process before it runs, until the resume file exists or its launcher has gone.

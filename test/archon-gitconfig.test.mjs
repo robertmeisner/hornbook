@@ -79,6 +79,30 @@ describe('the harness file', () => {
     assert.equal(git(repo, env, 'log', '-1', '--format=%an|%ae'), 'Person Name|person@example.invalid');
   });
 
+  test('a name, an address or a hooks folder that one run sets does not reach the next run', () => {
+    const c = setup({ 'home/.gitconfig': '[user]\n\tname = Person Name\n\temail = person@example.invalid\n' });
+    const personal = hash(c.gitconfig);
+    const first = withHarness(c.env);
+    const set = (...args) => git(c.dir, first, 'config', '--global', ...args);
+    set('--add', 'safe.directory', 'C:/entry/before');
+    set('user.name', 'Invented Name');
+    set('user.email', 'invented@example.invalid');
+    set('core.hooksPath', slash(path.join(c.dir, 'invented-hooks')));
+    set('safe.bareRepository', 'explicit');
+    set('--add', 'safe.directory', 'C:/entry/after');
+
+    const next = withHarness(c.env);
+    const repo = path.join(c.dir, 'repo');
+    fs.mkdirSync(repo);
+    git(repo, next, 'init', '-q');
+    git(repo, next, 'commit', '-q', '--allow-empty', '-m', 'probe');
+    assert.equal(git(repo, next, 'log', '-1', '--format=%an|%ae|%cn|%ce'), 'Person Name|person@example.invalid|Person Name|person@example.invalid');
+    for (const key of ['core.hooksPath', 'safe.bareRepository']) assert.equal(git(repo, next, 'config', '--default', 'unset', '--get', key), 'unset', key);
+    assert.deepEqual(harnessValues(next.GIT_CONFIG_GLOBAL), ['C:/entry/before', 'C:/entry/after']);
+    assert.ok(fs.readFileSync(next.GIT_CONFIG_GLOBAL, 'utf8').endsWith('\n'));
+    assert.equal(hash(c.gitconfig), personal);
+  });
+
   test('git config --global writes a worktree entry to the harness and leaves the personal files byte-identical', () => {
     const c = setup({ 'xdg/git/config': '[core]\n\teditor = x\n', 'home/.gitconfig': '[user]\n\tname = A\n' });
     const before = [c.xdgConfig, c.gitconfig].map(hash);

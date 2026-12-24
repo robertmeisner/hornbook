@@ -1,0 +1,60 @@
+// label-words.js: the short words of a label, the same in every world. Pure. The long words of the card are describe.js.
+import { number } from './words.js';
+
+const minutes = (m) => (Number.isFinite(m) ? (m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h${m % 60 >= 1 ? ` ${Math.round(m % 60)}` : ''}`)
+  : '');
+const list = (...parts) => parts.filter(Boolean).join(', ');
+const DOING = { draft: 'Writing', question: 'Questions', settle: 'Settling', build: 'Build', repair: 'Repair', review: 'Review', check: 'Check',
+  merge: 'Merge' };
+
+function agent(a, narrow) {
+  const step = a.stepName ?? DOING[a.kind] ?? 'At work', head = a.task ?? 'A run';
+  if (a.stopped) return { head, text: `stopped at ${step}`, tone: 'bad' };
+  return { head, text: narrow ? step : list(step, minutes(a.stepMinutes ?? a.minutes)), brief: step,
+    tone: a.life !== null && a.life < 0.35 ? 'still' : null };
+}
+
+function landing(l, narrow) {
+  if (!l) return null;
+  const tasks = `${l.tasks.length} ${l.tasks.length === 1 ? 'task' : 'tasks'}`;
+  if (l.failed.length) return { head: l.failed.length === 1 ? 'A test failed' : `${l.failed.length} tests failed`,
+    text: narrow ? '' : `in a landing of ${tasks}`, tone: 'bad' };
+  const left = Number.isFinite(l.minutesLeft) ? `${minutes(l.minutesLeft)} left` : '';
+  if (l.share === null || !l.tests) return { head: 'Landing', text: list(tasks, left) };
+  return { head: `Landing ${Math.floor(l.share * 100)} %`,
+    text: narrow ? left : list(`${number(l.tests.done)} of ${number(l.tests.total)} test files`, left), share: l.share };
+}
+
+function station(s, narrow) {
+  if (!s) return null;
+  if (s.key === 'version') return { head: 'Versions', text: '' };
+  return { head: narrow && s.key === 'waiting' ? 'To land' : s.name, text: s.known ? number(s.count ?? 0) : '' };
+}
+
+/** { head, text, tone, share?, brief? } or null when there is nothing to say. tone: 'bad' failed, 'wait' for the person, 'still' long quiet, null. */
+export function labelWords(id, { state, finished, flows = [] }, narrow = false) {
+  const [kind, key] = [id.slice(0, (id.indexOf(':') + 1 || id.length + 1) - 1), id.slice(id.indexOf(':') + 1)];
+  if (kind === 'agent') { const a = state.agents.find((x) => x.id === id); return a ? agent(a, narrow) : null; }
+  if (kind === 'landing') return landing(state.landing, narrow);
+  if (kind === 'station') return station(state.stations.find((x) => x.id === id), narrow);
+  if (kind === 'needs') return state.project.needsYou ? { head: `${number(state.project.needsYou)} for you`, text: '', tone: 'wait' } : null;
+  if (kind === 'task') {
+    const open = state.tasks.find((t) => t.id === id), done = finished?.get(key);
+    if (open) return { head: key, text: '', tone: open.stopped ? 'bad' : null };
+    return done ? { head: key, text: 'done' } : null;
+  }
+  if (kind === 'way') { const w = flows.find((x) => x.id === id);
+    return { head: w ? number(w.count) : '0', text: 'in the last hour', tone: w?.back ? 'still' : null }; }
+  if (kind === 'day') { const d = finished?.days.find((x) => x.id === id);
+    return d ? { head: d.name.replace(/^\w+day /, ''), text: `${number(d.count)} done` } : null; }
+  if (kind === 'version') return { head: `Version ${key}`, text: '' };
+  if (kind === 'done') return { head: number(state.done.count), text: 'done' };
+  if (kind === 'project') {
+    const p = state.others.find((x) => x.key === key);
+    if (!p) return null;
+    const bad = p.failed + p.stopped;
+    return { head: p.name, text: list(bad && 'needs a look', p.needsYou && `${p.needsYou} for you`, p.agents ? `${p.agents} at work` : 'quiet'),
+      tone: bad ? 'bad' : p.needsYou ? 'wait' : null };
+  }
+  return null;
+}

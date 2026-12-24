@@ -31,7 +31,7 @@ If the version, verify receipt or commit has changed, nothing is written. Check 
 
 A human or agent owner or ledger-wide owner delegate can change settings and role defaults. Agents use their own words for `--channel`. The commit names their role or delegation.
 
-- `hb task set parallel.max|parallel.additive|parallel.exclusive|integration|fastLane|taskSize|goalFit|maxRunChars|pumpConfirm|keepQuotes|admission <value> --channel "<why and where>" --as <you>`
+- `hb task set parallel.max|parallel.additive|parallel.exclusive|integration|fastLane|taskSize|taskLimits|goalFit|maxRunChars|pumpConfirm|keepQuotes|admission <val> --channel "<why>" --as <you>`
 - `hb task role-default <role>=<value> --channel "<why>" --as <you>` for `po`, `coordinator` or `implementer`.
 
 `admission` is `auto` when unset: `hb deliver` admits launches below `parallel.max` and rechecks capacity for integration. `declared` requires a typed declaration per launch. Coordinator and product owner defaults may also set shared-file lists `parallel.additive` and `parallel.exclusive` (replaces the defaults). `keepQuotes` is `true` when unset; `false` makes handovers and role defaults store a summary, not the words. Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings.

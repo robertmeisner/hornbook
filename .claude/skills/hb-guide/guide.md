@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.752.
+Applies to builder 0.12.753.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -55,6 +55,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
     - [Python and Go fixture checks](guide/getting-started.md#python-and-go-fixture-checks)
     - [Commit and push](guide/getting-started.md#commit-and-push)
     - [A private workflow remote](guide/getting-started.md#a-private-workflow-remote)
+      - [Working as a guest without the private remote](guide/getting-started.md#working-as-a-guest-without-the-private-remote)
     - [Reading hb doctor](guide/getting-started.md#reading-hb-doctor)
     - [Workflow coverage](guide/getting-started.md#workflow-coverage)
     - [Your first task](guide/getting-started.md#your-first-task)
@@ -498,12 +499,13 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [From an empty folder to a landed task](guide/cloud-session.md#from-an-empty-folder-to-a-landed-task)
   - [What hb refuses, and the way out](guide/cloud-session.md#what-hb-refuses-and-the-way-out)
   - [What goes with the container, and what stays](guide/cloud-session.md#what-goes-with-the-container-and-what-stays)
-- [`guide/task-size.md`](guide/task-size.md): One word, `taskSize`, says whether a project's tasks are small or large; it sets how many criteria hb aims at when it refines a task and how much the fast lane lets through.
+- [`guide/task-size.md`](guide/task-size.md): One word, `taskSize`, says whether a project's tasks are small or large; it sets how much work hb puts into one task and how much the fast lane lets through, and a project can change every number.
   - [What each word sets](guide/task-size.md#what-each-word-sets)
+  - [Where the size comes from](guide/task-size.md#where-the-size-comes-from)
   - [Setting it for the project](guide/task-size.md#setting-it-for-the-project)
   - [Setting it for one task](guide/task-size.md#setting-it-for-one-task)
   - [When a task is already in the fast lane](guide/task-size.md#when-a-task-is-already-in-the-fast-lane)
-  - [With the project's own limits](guide/task-size.md#with-the-projects-own-limits)
+  - [With the project's older limits](guide/task-size.md#with-the-projects-older-limits)
   - [In a project that also runs an older release](guide/task-size.md#in-a-project-that-also-runs-an-older-release)
 - [`guide/shallow-clone.md`](guide/shallow-clone.md): In a clone that holds only the newest commits of a project, hb cannot confirm that older work has landed, so it names the one command that brings the missing history back.
   - [What it does to the stages](guide/shallow-clone.md#what-it-does-to-the-stages)

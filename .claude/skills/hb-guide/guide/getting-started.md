@@ -323,7 +323,8 @@ git push -u hb-private <branch>
 - Push the setup commit, and every later activation commit, to the private integration branch only.
 - `hb apply` also turns off pushes to `origin` by name in this clone, and says so in one line, so a hasty `git push` publishes nothing. [Pushing to origin on a private route](origin-push.md) says what it sets, how the owner publishes and how to undo it.
 - In another clone, add the same remote (`git remote add hb-private <URL>`), fetch it (`git fetch hb-private`), check out the integration branch so that it tracks the private remote (`git switch -c <branch> --track hb-private/<branch>`; when the branch is already there, as after an ordinary `git clone`, run `git switch <branch>`, `git branch -u hb-private/<branch>` and `git pull --ff-only`, which brings it to the private commits) and run `hb sync`; it adopts the private ledger and turns off pushes to `origin` there too. If the pull stops because the public branch has a history of its own, rename the local branch (`git branch -m <branch> public-<branch>`) and use the `git switch -c` form. Do not run setup again.
-- In a clone without the private remote, `hb guide`, `hb changes` and the project's own files and tests work; the backlog does not, because it is kept on that remote. `hb start` exits 1 there, does not mark the session, and its last line names the remote by its alias and the commands for somebody with access: `git remote add hb-private <URL>`, then `hb sync`, then `hb start` again. `--no-fetch` does not help here or when there is no backlog yet, so `hb start` offers it only for other failures, such as being offline.
+- A clone that never had the private remote, such as a contributor's or a cloud session's, starts as a guest's: see [Working as a guest](#working-as-a-guest-without-the-private-remote).
+- A clone that has read the private backlog and then lost the remote, or has it under another name, is no guest's. `hb start` exits 1 there, does not mark the session, and its last line names the remote by its alias and the commands that bring it back: `git remote add hb-private <URL>`, then `hb sync`, then `hb start` again. `hb start` also fails where the private remote is there but wrong or unreadable. `--no-fetch` does not help with a missing remote or when there is no backlog yet, so `hb start` offers it only for other failures, such as being offline.
 
 **Upgrades.** `hb upgrade` activates a new release as usual, stages the setup files itself, and ends with `private push: commit the activation and run: git push hb-private <branch>; origin is not pushed`; a plain `git commit` then saves them, and push the commit to the private remote. Before a release is activated, and before the task script or a retained host runs, hb checks that it carries the split-routing marker; a release or host built before it is refused with `lacks the split-routing marker`, because it could write to `origin`. Build or select a release from a current builder instead.
 
@@ -334,6 +335,40 @@ git push -u hb-private <branch>
 **Publishing and landing.** After the owner publishes, a coordinator or PO records where an accepted task landed with `hb task landed <id> --on <public branch> --commit <commit> --channel "<the owner's words>" --as <you>`: hb fetches the public branch, and the named commit must be on it and contain the task's accepted private integration commit. For a release commit, squashed or otherwise without that history, add `--same-tree`: its whole tree must then equal that of the accepted integration commit or of a later private integration commit that contains it, such as the private head a batch release was made from. The receipt goes to the private ledger and names its test (`contains` or `same-tree`) and the private commit compared; a repeat writes nothing. See [Landing on a private workflow remote](landing.md#landing-on-a-private-workflow-remote).
 
 **Recovery.** A refusal names the remote and the cause and leaves both remotes as they were. Fix the remote (`git remote get-url --all hb-private`, `git remote get-url --push --all hb-private`; keep credentials out of shared logs) and run the command again. To go back to the default route, remove `workflowRemote` from the manifest in a clone whose `origin` may hold Hornbook refs and run `hb sync`, which makes a push to `origin` by name [work again](origin-push.md); moving a live ledger between remotes needs a separate migration. A pump that stopped because the route changed names the affected tasks; put the remote back and start the same pump again, as [its page](pump-private-route.md) says. The remote and worktree requirements are in [Private workflow remote](tasks.md#private-workflow-remote).
+
+#### Working as a guest without the private remote
+
+Whoever copies only the public repository can work on the project, but cannot reach its backlog. `hb start --as <host>:<name>` says so, exits 0 and marks the session, so the other commands stop asking for it. The guest has no role and claims, approves and records nothing. `hb start --json` gives the same with `"backlog": { "reachable": false, "remote": "hb-private" }`.
+
+- **What works.** `hb guide`, `hb changes`, `hb doctor`, and the project's own files, tools and tests.
+- **What does not.** `hb task` and everything else that needs the backlog refuses with `workflowRemote routing refused`. Workflows do not run in this clone either, not even after `hb tools`, so spare yourself that large download.
+- **The task.** Ask for its text. Somebody with access prints it with `hb task show <id>` and decides whether you may have it.
+- **The work.** Commit on a branch of your own and run the project's own checks. Then hand back the commits, as patch files (`git format-patch origin/main`, with the project's branch for `main`) or as a branch, together with the checks you ran and their results.
+- **What to leave alone.** Never change `workflowRemote` or create a backlog to get past a refusal: that could put the private backlog on the public remote. Push or publish only what the person asked you to.
+
+If you do have access, run `git remote add hb-private <URL>`, then `hb sync`, then `hb start` again. A new clone cannot tell the two cases apart, so you see the same screen until then.
+
+**Bringing a guest's work in.** This is for somebody with access, in a clone that has the private remote. `APP-1` stands for the task.
+
+1. Before you hand anything out, read the output of `hb task show APP-1` and decide which of it may leave the private backlog.
+2. Claim the task: `hb task claim APP-1 --as <you>`. Do not start the `hb deliver` it names yet.
+3. Put the guest's commits on the task's branch one by one. Do not merge the guest's branch, because the public history may be a different one.
+
+   ```bash
+   git fetch hb-private
+   git switch -c hb/task/APP-1 --track hb-private/hb/task/APP-1
+   git am <folder of the patches>/*.patch   # for a branch: git cherry-pick origin/main..<guest's branch>
+   ```
+
+4. If `hornbook.json` lists `integration.commitEmails`, make the commits again under a listed address, since a landing stops on any other ([Landing privacy](landing-privacy.md)). The guest is then no longer named as their author.
+
+   ```bash
+   git config user.email "<a listed address>"
+   git rebase --exec "git commit --amend --no-edit --reset-author" hb-private/hb/task/APP-1
+   ```
+
+5. Read the commits, then push them to the private remote only: `git push hb-private hb/task/APP-1`.
+6. Switch back to the integration branch (`git switch <branch>`) and let the workflow check and review them: `hb run hornbook-task --task APP-1 --as <you>`. From there the task goes on like any other.
 
 ### Reading hb doctor
 

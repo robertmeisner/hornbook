@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.752 2751f86ddc4f3e13d145f4fd88ba8cb7b688bac8dcbdd9a10728959ecef1b644
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.753 2375e22acae0aceb00a67c32645cfe11543d3474aeb62e034391db640c1ce9cc
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs jev-ready "$ARTIFACTS_DIR"
@@ -185,7 +185,7 @@ nodes:
         - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
         - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
         - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-        - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+        - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
         The `hb-project-shape` skill follows, complete: do not load it again.
         # Project shape
@@ -379,7 +379,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       The `hb-project-shape` skill follows, complete: do not load it again.
       # Project shape
@@ -639,7 +639,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       The `hb-project-shape` skill follows, complete: do not load it again.
       # Project shape
@@ -831,7 +831,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       The `hb-project-shape` skill follows, complete: do not load it again.
       # Project shape
@@ -1084,7 +1084,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       The `hb-project-shape` skill follows, complete: do not load it again.
       # Project shape
@@ -1276,7 +1276,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       The `hb-project-shape` skill follows, complete: do not load it again.
       # Project shape
@@ -1530,7 +1530,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       The `hb-project-shape` skill follows, complete: do not load it again.
       # Project shape
@@ -1722,7 +1722,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       The `hb-project-shape` skill follows, complete: do not load it again.
       # Project shape
@@ -1790,7 +1790,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.752 2751f86ddc4f3e13d145f4fd88ba8cb7b688bac8dcbdd9a10728959ecef1b644
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.753 2375e22acae0aceb00a67c32645cfe11543d3474aeb62e034391db640c1ce9cc
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

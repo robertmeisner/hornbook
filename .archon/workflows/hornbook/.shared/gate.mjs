@@ -2843,7 +2843,7 @@ async function roundSizes(outDir, n) {
   const files = [['proposal.md', 'proposal'], ...draftNames(path.join(dir, 'split')).map((f) => [`split/${f}`, `split ${parseInt(f, 10)}`])];
   return files.map(([name, label]) => {
     const p = parseTask(fs.readFileSync(path.join(dir, name), 'utf8'));
-    return { name, label, checks: taskCheckFinding(p).checks, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, meta: p.meta, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, { maxRunChars }) };
+    return { name, label, checks: taskCheckFinding(p).checks, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, meta: p.meta, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, { maxRunChars }, maxRunChars) };
   });
 }
 
@@ -3072,10 +3072,16 @@ async function saveSynthesis(outDir, raw) {
     const route = state.fixed ? 'Tighten or replace text, or move text that does not fit to Excluded; a fixed task is never split.' : 'Tighten or replace text, or split the task.';
     data.findings.push({ id: 'SIZE', severity: 'blocker', text: `${files.join('. ')}. ${route}` });
   }
-  // Nits: the proposal is XL by the size classes, or it grew past 1.5 times the size the task started from. Round 1
+  // Nits: the proposal is above a number of the task's size (aims.advice; a small task without its own numbers has none and
+  // keeps the advice for XL by the size classes), or it grew past 1.5 times the size the task started from. Round 1
   // of a stub has no growth, because its baseline is its own proposal. A fixed task never gets the SPLIT nit.
-  const { size: proposal } = sizes[0];
-  if (proposal.class === 'XL' && !state.fixed) {
+  const { size: proposal, checks } = sizes[0];
+  const advice = task.aims?.advice;
+  if (advice && !state.fixed) {
+    const above = [['criteria', proposal.criteria, advice.criteria], ['checks', checks, advice.checks], ['plan steps', proposal.steps, advice.planSteps], ['characters', proposal.chars, advice.characters]]
+      .filter(([, n, max]) => max !== null && n > max).map(([name, n, max]) => `${n} ${name} (advice above ${max})`);
+    if (above.length) data.findings.push({ id: 'SPLIT', severity: 'nit', text: `proposal.md is more than a ${task.aims.taskSize} task advises: ${above.join(', ')}; consider splitting or shortening it` });
+  } else if (proposal.class === 'XL' && !state.fixed) {
     data.findings.push({ id: 'SPLIT', severity: 'nit', text: `proposal.md is XL: ${proposal.chars} characters, ${proposal.criteria} criteria, ${proposal.steps} plan steps, ${proposal.paths} paths; consider splitting` });
   }
   const drafts = draftNames(path.join(outDir, 'rounds', String(round.n), 'split'));

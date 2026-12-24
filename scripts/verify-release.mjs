@@ -1,21 +1,26 @@
+// Says whether a tested commit of main may be published, writes its release notes and prints the two commands left to run.
+// It only reads GitHub: it tags, pushes and releases nothing. The steps around it: docs/guide/maintainers.md, "Publishing a version".
 import { execFileSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { versionNotes } from '../src/version-notes.mjs';
 
 const repo = 'robertmeisner/hornbook';
-const branch = 'codex/hornbook-delivery';
+const site = `https://github.com/${repo}`;
 const sha = /^[a-f0-9]{40}$/;
 const positive = n => Number.isSafeInteger(n) && n > 0;
 
 function inputs(args) {
   const string = { type: 'string' };
   try {
-    const { values } = parseArgs({ args, options: { run: string, delivery: string, main: string } });
-    if (args.length === 6 && /^[1-9]\d*$/.test(values.run) && positive(Number(values.run))
-        && sha.test(values.delivery) && sha.test(values.main)) return values;
+    const { values } = parseArgs({ args, options: { run: string, commit: string } });
+    if (args.length === 4 && /^[1-9]\d*$/.test(values.run) && positive(Number(values.run))
+        && sha.test(values.commit)) return values;
   } catch { /* Never echo unrecognized arguments. */ }
-  throw Error('usage: node scripts/verify-release.mjs --run <positive-id> --delivery <full-sha> --main <full-sha>');
+  throw Error('usage: node scripts/verify-release.mjs --run <positive-id> --commit <full-sha>');
 }
 
 function successful(item, label) {
@@ -23,7 +28,7 @@ function successful(item, label) {
 }
 
 export function verify(args, execute = execFileSync) {
-  const { run, delivery, main } = inputs(args);
+  const { run, commit } = inputs(args);
   function read(endpoint, ...flags) {
     try {
       return JSON.parse(execute('gh', ['api', '--hostname', 'github.com', '--method', 'GET', `repos/${repo}/${endpoint}`, ...flags],
@@ -32,11 +37,16 @@ export function verify(args, execute = execFileSync) {
       throw Error(`cannot read ${endpoint} with authenticated gh on github.com`);
     }
   }
-  function tips() {
-    for (const [name, expected] of [['main', main], [branch, delivery]]) {
-      if (read(`branches/${name}`)?.commit?.sha !== expected) throw Error(`${name} tip differs from expected SHA`);
-    }
+  function tip() {
+    if (read('branches/main')?.commit?.sha !== commit) throw Error('main on GitHub does not stand at the expected SHA');
   }
+  function text(name) {
+    const file = read(`contents/${name}?ref=${commit}`);
+    if (file?.encoding !== 'base64') throw Error(`cannot read ${name} at ${commit}`);
+    return Buffer.from(file.content, 'base64').toString('utf8');
+  }
+  // GitHub answers with every tag that starts with the prefix.
+  const tags = prefix => read(`git/matching-refs/tags/${prefix}`, '--paginate', '--slurp').flat().map(t => t.ref.slice('refs/tags/'.length));
   const endpoint = `actions/runs/${run}`;
   function currentAttempt() {
     const r = read(endpoint);
@@ -44,20 +54,14 @@ export function verify(args, execute = execFileSync) {
     if (r.repository?.full_name !== repo) throw Error('wrong repository');
     if (r.path !== '.github/workflows/ci.yml') throw Error('wrong workflow');
     if (r.event !== 'workflow_dispatch') throw Error('expected workflow_dispatch');
-    if (r.head_branch !== branch) throw Error('wrong delivery branch');
-    if (r.head_sha !== delivery) throw Error('wrong run SHA');
+    if (r.head_branch !== 'main') throw Error('wrong branch: expected a run of main');
+    if (r.head_sha !== commit) throw Error('wrong run SHA');
     if (!positive(r.run_attempt)) throw Error('invalid run attempt');
     successful(r, 'run');
     return r;
   }
 
-  tips();
-  // The first page includes file patches even with per_page=1. Filter before buffering.
-  const comparison = read(`compare/${main}...${delivery}?per_page=1`,
-    '--jq', '{status: .status, merge_base_commit: {sha: .merge_base_commit.sha}}');
-  if (comparison?.status !== 'ahead' || comparison.merge_base_commit?.sha !== main) {
-    throw Error('main must be an ancestor of a newer delivery commit');
-  }
+  tip();
   const { run_attempt: attempt, run_started_at: startedAt } = currentAttempt();
   const started = Date.parse(startedAt);
   if (Number.isNaN(started)) throw Error('invalid run start time');
@@ -77,7 +81,7 @@ export function verify(args, execute = execFileSync) {
     ids.add(job.id);
     if (!expected.delete(job.name)) throw Error('unexpected or duplicate platform part');
     if (job.run_id !== Number(run) || job.run_attempt !== attempt) throw Error('wrong job run or attempt');
-    if (job.head_sha !== delivery) throw Error('wrong job SHA');
+    if (job.head_sha !== commit) throw Error('wrong job SHA');
     // Repeating only the failed jobs lists the others again under the new attempt number; their start time stays older.
     const jobStarted = Date.parse(job.started_at);
     if (Number.isNaN(jobStarted)) throw Error(`${job.name} has no readable start time`);
@@ -89,9 +93,34 @@ export function verify(args, execute = execFileSync) {
       successful(steps[0], `${job.name} ${name}`);
     }
   }
+
+  const { version } = JSON.parse(text('package.json'));
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error(`package.json at ${commit} has no usable version`);
+  const entry = versionNotes(text('CHANGELOG.md'), version, repo);
+  if (!entry) throw Error(`CHANGELOG.md at ${commit} has no entry for ${version}`);
+  const tag = `v${version}`;
+  const published = tags('v');
+  const existing = [...published, ...tags(version)];
+  for (const name of [tag, version]) if (existing.includes(name)) throw Error(`tag ${name} already exists on GitHub`);
+  const previous = published.filter(name => /^v\d+\.\d+\.\d+$/.test(name)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
   if (currentAttempt().run_attempt !== attempt) throw Error('run attempt changed');
-  tips();
-  return `eligible delivery=${delivery} main=${main} run=${run} attempt=${attempt}`;
+  tip();
+
+  const notes = [
+    `New here? Hornbook lets a team hand work to AI coding agents and require independent review and project checks before changes land; [the README](${site}#readme) shows how to start.`,
+    entry,
+    `[Tested in full on Linux, Windows and macOS](${site}/actions/runs/${run})${previous ? ` · [All changes since ${previous}](${site}/compare/${previous}...${tag})` : ''}`,
+  ].join('\n\n');
+  // Forward slashes work in Bash and in PowerShell.
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'hb-release-')), 'notes.md').split(path.sep).join('/');
+  writeFileSync(file, `${notes}\n`);
+  return [
+    `eligible commit=${commit} version=${version} run=${run} attempt=${attempt}`,
+    `Nothing was tagged, pushed or released. Read the notes in ${file}`,
+    "With the owner's word for this publication, run these two commands in the public copy, one after the other:",
+    `git push --atomic ${site}.git ${commit}:refs/tags/${tag} ${commit}:refs/tags/${version}`,
+    `gh release create ${tag} --repo ${repo} --verify-tag --title ${tag} --notes-file ${file.includes("'") ? `"${file}"` : `'${file}'`}`,
+  ].join('\n');
 }
 
 // Node resolves links in import.meta.url but not in argv[1], so compare resolved paths; one that does not resolve is no direct start.

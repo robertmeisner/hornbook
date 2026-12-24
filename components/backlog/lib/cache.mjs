@@ -285,7 +285,7 @@ const storedAnswers = (common, dir, mark, readMark) => {
 const SAVE_EVERY_MS = 10_000;
 // Reading this many texts from git takes about as long, and comes before the first answer.
 const MANY_TEXTS = 5000;
-const paced = (every, fn) => {
+export const paced = (every, fn) => {
   let since = null;
   return () => {
     since ??= Date.now();
@@ -349,8 +349,10 @@ export function historyAnswers(common, saveEvery = 2000) {
   };
 }
 
-// Keep shared references and native replay values without building a single JSON string.
+// Keep shared references and native replay values without building a single JSON string. A save also removes the half-written
+// file of a process that was stopped while it saved, once that is an hour old (DH-2885).
 const REPLAY_FORMAT = 2;
+const HALF_WRITTEN_MS = 3_600_000;
 export function keptReplay(common) {
   const file = common && !fs.existsSync(path.join(common, 'shallow')) ? path.join(common, `hb/cache/history-replay-${REPLAY_FORMAT}.bin`) : null;
   return {
@@ -361,6 +363,11 @@ export function keptReplay(common) {
     keep: (replay) => file && attempt(() => {
       writeFile(file, serialize({ format: REPLAY_FORMAT, replay }));
       if (fs.existsSync(file)) fs.rmSync(path.join(common, 'hb/cache/history-replay-1.json'), { force: true });
+      const dir = path.dirname(file);
+      for (const name of fs.readdirSync(dir)) {
+        const half = path.join(dir, name);
+        if (name.startsWith(`${path.basename(file)}.`) && name.endsWith('.tmp') && Date.now() - mtime(half) > HALF_WRITTEN_MS) fs.rmSync(half, { force: true });
+      }
     }),
   };
 }
@@ -369,16 +376,29 @@ export function keptReplay(common) {
 // by run id, the key of the inputs it was read with, the size and modification time of every file it looked at (null for
 // one that was missing) and its value. get returns the value only while the key and every file are unchanged. track(paths)
 // is the callback that stats each path into the map before the caller reads it, so a file that changes during the read is
-// read again next time. save writes the runs in `keep`, only after a put or when it drops a run. An unreadable or
-// other-format file is an empty one.
+// read again next time. While readings are put they are saved every SAVE_EVERY_MS, so a stopped report keeps them (DH-2885).
+// save joins them to what the file holds by then, as another worktree's report may have written it, and drops a run only
+// when `keep` lacks it and none of its files is left: a checkout that does not know a run may share the file with one that
+// does. An unreadable or other-format file is an empty one.
 const RUN_READS_FORMAT = 1;
 const fileStat = (file) => attempt(() => { const s = fs.statSync(file); return [s.size, s.mtimeMs]; });
 const sameStat = (a, b) => (a === null ? b === null : Array.isArray(a) && b !== null && a[0] === b[0] && a[1] === b[1]);
 export function runReads(common) {
   const file = common && path.join(common, `hb/cache/metrics-runs-${RUN_READS_FORMAT}.json`);
-  const d = file && readJson(file);
-  const stored = d?.format === RUN_READS_FORMAT && d.runs && typeof d.runs === 'object' && !Array.isArray(d.runs) ? d.runs : {};
+  const load = () => { const d = file && readJson(file); return d?.format === RUN_READS_FORMAT && d.runs && typeof d.runs === 'object' && !Array.isArray(d.runs) ? d.runs : {}; };
+  const stored = load();
   const fresh = {};
+  let unsaved = false;
+  const gone = (e) => !Array.isArray(e?.files) || !e.files.some((f) => fs.existsSync(String(f?.[0])));
+  const save = (keep) => {
+    if (!file) return;
+    const now = load(), runs = { ...now, ...fresh };
+    if (keep) for (const run of Object.keys(runs)) if (!keep.has(run) && gone(runs[run])) delete runs[run];
+    if (!unsaved && Object.keys(runs).length === Object.keys(now).length) return;
+    writeFile(file, JSON.stringify({ format: RUN_READS_FORMAT, runs }));
+    unsaved = false;
+  };
+  const saveNow = paced(SAVE_EVERY_MS, () => save());
   return {
     get(run, key) {
       const e = stored[run];
@@ -386,12 +406,8 @@ export function runReads(common) {
         ? e.value : undefined;
     },
     track: (paths) => (p) => { if (!paths.has(p)) paths.set(p, fileStat(p)); },
-    put(run, key, paths, value) { fresh[run] = { key, files: [...paths], value }; },
-    save(keep) {
-      const runs = Object.fromEntries(Object.entries({ ...stored, ...fresh }).filter(([run]) => keep.has(run)));
-      if (!file || (!Object.keys(fresh).length && Object.keys(runs).length === Object.keys(stored).length)) return;
-      writeFile(file, JSON.stringify({ format: RUN_READS_FORMAT, runs }));
-    },
+    put(run, key, paths, value) { fresh[run] = { key, files: [...paths], value }; unsaved = true; saveNow(); },
+    save,
   };
 }
 

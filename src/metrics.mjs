@@ -129,8 +129,9 @@ export const evidenceCodeHash = (sources) => {
 };
 
 // `since` (a nanosecond BigInt) skips, unopened, a run whose final verdict is dated before it unless a kept run names its task or a completion needs its build mapping.
-// `progress(read, total)` is called once before the first run is read and after each one.
-export function readMetricSources(project, activation = readMetricActivations(project), { home, since, until, progress } = {}) {
+// `progress(read, total)` is called once before the first run is read and after each one; `ledgerProgress(read, total)`
+// likewise for the ledger commits still to replay.
+export function readMetricSources(project, activation = readMetricActivations(project), { home, since, until, progress, ledgerProgress } = {}) {
   const journal = { status: 'readable', invalid: 0, unknownTimes: 0 };
   const runRecords = { missing: 0, invalid: 0, mismatched: 0 };
   let content;
@@ -193,7 +194,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   const finals = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed');
   const tasksOf = entry => (launchTasksByRun.get(entry.run) ?? []).map(launch => launch.task);
   const ended = entry => { const at = since === undefined ? null : timestamp(entry.at); return at !== null && at < since; };
-  const ledger = readLedgerHistory(project);
+  const ledger = readLedgerHistory(project, { progress: ledgerProgress });
   const receipts = receiptLinks(project, ledger);
   const keptTasks = new Set(finals.filter(entry => !ended(entry)).flatMap(tasksOf));
   const olderBuilds = [];

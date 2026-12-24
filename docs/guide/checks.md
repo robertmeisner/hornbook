@@ -218,6 +218,8 @@ It reads the pages Git holds, except those in folders whose name starts with a d
 - reference-style links, such as `[text][name]`;
 - on Windows, a difference between upper and lower case in a file name, which breaks the link on Linux and on most websites.
 
+It can also name a link that is no real one: in an HTML comment, in a code example that is indented or inside a quote, or after an escaped bracket (`\[`). A link with a question mark after the file name is named too.
+
 `hb apply` helps with any check: it names the checks that are new or changed, so you can run each once on the project as it is, and a script they start that Git does not hold yet, with the command that saves it. It does not name a script that Git ignores, one that Git holds in an older version, or one behind another command, such as `npm test`.
 
 ## Checks judged outside the harness

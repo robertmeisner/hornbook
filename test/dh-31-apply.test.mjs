@@ -261,6 +261,8 @@ test('apply names a new check to try and an unsaved check script', async () => {
     assert.ok(first[i + 1].includes(`git commit -m "Add the check script" -- ${file}`), first[i + 1]);
   }
   assert.doesNotMatch(first.slice(1).join('\n'), /held\.mjs|\.env|settings\.json|git add -f/);
+  // Applied again with the scripts still unsaved: they are named again, and the known checks are not.
+  assert.deepEqual(about(await next()), first.slice(1));
   // Saved, with the same checks in a new release: nothing is left to say. A changed check is named alone.
   git(dir, 'add', '--', 'scripts'); git(dir, 'commit', '-qm', 'scripts');
   manifest('1.0.1', checks);
@@ -270,6 +272,13 @@ test('apply names a new check to try and an unsaved check script', async () => {
   assert.equal(changed.length, 1, changed.join('\n'));
   assert.match(changed[0], /held: node scripts\/held\.mjs --all/);
   assert.doesNotMatch(changed[0], /links|spell/);
+  // A download that fails after activation: the retry knows the check already, so the failed apply names it.
+  manifest('1.0.3', { ...checks, held: 'node scripts/held.mjs --again' });
+  const said = [];
+  const { error } = console;
+  console.error = (...a) => said.push(a.join(' '));
+  try { await assert.rejects(applyProject(dir, { installTools: async () => { throw new Error('no network'); }, doctor: fakeDoctor, actor: 'human:test' }), /no network/); } finally { console.error = error; }
+  assert.deepEqual(about(said), [changed[0].replace('--all', '--again')]);
 });
 
 test('apply refuses a bare repository even when it has an origin and checks', async () => {

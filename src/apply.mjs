@@ -212,13 +212,13 @@ function noChecks(project) {
 // The checks of a release; none where it has none or its copy is not readable here.
 const releaseChecks = (project, id) => { try { return readJson(sharedWorkflowFile(releasePath(project, id), 'checks.json'), {}); } catch { return {}; } };
 
-// The checks this apply brought or changed, as [name, command], and the scripts they name that Git neither holds nor
-// ignores (DH-2874). Only a word with a script's ending is named, never a settings or a secret file.
+// The checks this apply brought or changed, as [name, command], and the scripts any check names that Git neither holds nor
+// ignores (DH-2874): those stay named until they are saved. Only a word with a script's ending is named, never a settings or a secret file.
 const SCRIPT = /\.(?:[cm]?[jt]s|sh|bash|py|rb|pl|php|ps1|cmd|bat|lua|r)$/i;
 function checksToTry(project, before, after) {
   const changed = Object.entries(after).filter(([name, command]) => before[name] !== command);
   const files = changedPaths(project);
-  const words = changed.flatMap(([, command]) => command.match(/"[^"]*"|'[^']*'|[^\s"']+/g) ?? []).map((w) => path.posix.normalize(w.replace(/^["']|["']$/g, '').replaceAll('\\', '/')));
+  const words = Object.values(after).flatMap((command) => command.match(/"[^"]*"|'[^']*'|[^\s"']+/g) ?? []).map((w) => path.posix.normalize(w.replace(/^["']|["']$/g, '').replaceAll('\\', '/')));
   return { changed, scripts: [...new Set(words)].filter((w) => SCRIPT.test(w) && files.get(w) === '??') };
 }
 
@@ -381,6 +381,8 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   try { tools = await installTools(project, { onProvider }); }
   catch (err) {
     if (warning()) console.error(warning());
+    // The release is active, so the next apply no longer sees these checks as new.
+    for (const line of checkLines(checks)) console.error(line);
     // The same error goes on: a failed download names only hb tools, which an agent session may not run yet (DH-2703).
     const as = actor ?? process.env.HB_ACTOR;
     err.message += `; once that cause is gone, running hb apply${as ? ` --as ${as}` : ''} again is enough to finish the setup (hb tools is refused to an agent session before hb start)`;
@@ -470,10 +472,14 @@ export function setupLines(setup, listedBy = 'hb apply --json lists them') {
 
 const printSetup = (setup) => { for (const line of setupLines(setup)) console.log(line); };
 
+const checkLines = (checks) => [
+  ...(checks?.changed.length ? [`next: run ${checks.changed.length === 1 ? 'the new or changed check' : 'the new or changed checks'} once now, on the project as it is, and repair what fails: old texts and code often have faults already, and a red check stops every landing: ${checks.changed.map(([name, command]) => `${name}: ${command}`).join('; ')}`] : []),
+  ...(checks?.scripts ?? []).map((file) => `next: Git does not hold the check script ${printedArg(file)} yet, so a run would not find it: git add -- ${printedArg(file)}, then git commit -m "Add the check script" -- ${printedArg(file)}, and push it with the setup`),
+];
+
 // The lines hb apply ends with: try new checks and save their scripts, then save, commit and push the setup when there is some, then check the project.
 export const applyNext = (result) => [
-  ...(result.checks?.changed.length ? [`next: run ${result.checks.changed.length === 1 ? 'the new or changed check' : 'the new or changed checks'} once now, on the project as it is, and repair what fails: old texts and code often have faults already, and a red check stops every landing: ${result.checks.changed.map(([name, command]) => `${name}: ${command}`).join('; ')}`] : []),
-  ...(result.checks?.scripts ?? []).map((file) => `next: Git does not hold the check script ${printedArg(file)} yet, so a run would not find it: git add -- ${printedArg(file)}, then git commit -m "Add the check script" -- ${printedArg(file)}, and push it with the setup`),
+  ...checkLines(result.checks),
   ...(result.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []),
   // On a private route the saved setup goes to the private integration branch only (DH-1076); only the owner publishes to origin (DH-2230).
   ...(result.privatePush ? [`next: commit the setup and push it to the private route only: git push ${result.privatePush.alias} ${result.privatePush.branch ?? '<branch>'}; hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)`]

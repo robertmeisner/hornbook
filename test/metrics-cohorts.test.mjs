@@ -72,7 +72,7 @@ test('every model a shipped set names has a class in the one list', () => {
 });
 
 test('model classes: one example of each class, and a project modelClasses wins', () => {
-  for (const [model, cls] of [['opus', 'frontier'], ['sonnet', 'mid'], ['haiku', 'light']]) assert.equal(modelClassOf(model), cls, model);
+  for (const [model, cls] of [['opus', 'frontier'], ['claude-opus-5-6', 'frontier'], ['sonnet', 'mid'], ['haiku', 'light']]) assert.equal(modelClassOf(model), cls, model);
   assert.equal(modelClassOf('google/gemini-4-neon'), 'frontier');
   assert.equal(modelClassOf('toString'), 'unknown');
   assert.equal(modelClassOf('some-new-model'), 'unknown');

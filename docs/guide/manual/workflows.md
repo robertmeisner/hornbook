@@ -66,13 +66,13 @@ For a stopped run, read `Why it stopped` first, open `Full message` when you nee
 
 ### What it shows
 
-Under the graph, Steps lists each model step with its provider, model and effort, its tool calls, failed calls and tool time, then the run's totals. Each step unfolds to its tools, its calls and the hooks, skills and plugins it used, with the artifacts it wrote. Log holds the run's entries in time order, with a search, also while the run is at work; before the engine has made the run's folder, one line says so. Artifacts lists the run's files with their size, time and step: reviews first, then checks, then transcripts and summaries, then the rest, the engine's own files last.
+Under the graph, Steps lists each model step with its provider, model, effort and instruction, its tool calls, failed calls and tool time, then the run's totals. Each step unfolds to its tools, its calls and the hooks, skills and plugins it used, with the artifacts it wrote. Log holds the run's entries in time order, with a search, also while the run is at work; before the engine has made the run's folder, one line says so. Artifacts lists the run's files with their size, time and step: reviews first, then checks, then transcripts and summaries, then the rest, the engine's own files last.
 
 ### The rule
 
 Featured results opens selected images and plays audio or video from the main checkout's preserved files. These results remain available after temporary artifacts are cleaned up.
 
-Steps, Log and Artifacts use the run's own recorded sources including the artifacts folder the run journal names, the run's Archon log and the Claude sessions its run record names. Provider, model and effort are what the run record says the step was started with; the exact model in brackets is the one Archon recorded for the requested name, shown when the two differ. `differs` marks two recorded values that disagree. A source that cannot be read is named, never counted as zero.
+Steps, Log and Artifacts use the run's own recorded sources including the artifacts folder the run journal names, the run's Archon log and the Claude sessions its run record names. Provider, model and effort are what the run record says the step was started with; the exact model in brackets is the one Archon recorded for the requested name, shown when the two differ. Instruction says which text of its rules the step got: `short` is the shorter version a project can turn on for its strongest models, `full` is the normal one, and a dash means the run record does not say. `differs` marks two recorded values that disagree. A source that cannot be read is named, never counted as zero.
 
 ### How to use it
 

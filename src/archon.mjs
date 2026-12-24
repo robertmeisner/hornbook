@@ -1328,11 +1328,14 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // a profiled run is checked against the selected variant's binding, which is what it was expected to run.
   let bindings;
   if (release?.archon?.models) {
+    // The steps that got the short text; a release built before hb recorded them gives no value (DH-2827).
+    const short = (runProfile ? release.shortSteps?.profiles?.[runProfile.id] : release.shortSteps?.default)?.[workflow];
     bindings = Object.fromEntries((detail.nodes ?? []).filter((n) => n.execution?.binding?.provider).map((n) => {
       const b = n.execution.binding;
       return [n.nodeId, {
         provider: b.provider, requestedModel: b.model?.requested ?? null, resolvedModel: b.model?.resolved?.value ?? null,
         effort: b.effort ?? null, tokens: n.execution.spend?.tokens?.value ?? null, sessions: n.sessionIds ?? [],
+        ...(short && { instruction: short.includes(n.nodeId.replace(/-r\d+$/, '').replace(/-fresh$/, '')) ? 'short' : 'full' }),
       }];
     }));
     const mapped = runProfile?.models?.[workflow] ?? release.archon.models[workflow] ?? {};

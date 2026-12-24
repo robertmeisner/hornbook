@@ -5,7 +5,7 @@ import { baseManifestPath } from './names.mjs';
 
 export const MODEL_CLASSES = ['frontier', 'mid', 'light'];
 export const SHIPPED_CLASSES = Object.freeze({
-  'claude-opus-5-5': 'frontier', opus: 'frontier', 'gpt-6.2-sol': 'frontier', 'openai/gpt-6.2-sol': 'frontier',
+  'claude-opus-5-6': 'frontier', 'claude-opus-5-5': 'frontier', opus: 'frontier', 'gpt-6.2-sol': 'frontier', 'openai/gpt-6.2-sol': 'frontier',
   'gpt-6.3-astra': 'frontier', 'gpt-6.1-sol': 'frontier', 'google/gemini-4-neon': 'frontier',
   'claude-sonnet-5-5': 'mid', sonnet: 'mid',
   'claude-haiku-5-5': 'light', haiku: 'light', 'gpt-6.1-terra': 'light', 'openai/gpt-6.1-terra': 'light', 'deepseek-flash': 'light',

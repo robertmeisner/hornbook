@@ -9,8 +9,7 @@ const recheck = (await builtNodes('hornbook-recheck')).review;
 test('compatibility with skill-only builds and rechecks without Ponytail', () => {
   assert.match(full.implement, /You are a lazy senior developer/);
   assert.doesNotMatch(recheck, /You are a lazy senior developer|skill:ponytail|\$ponytail/);
-  assert.match(lean['review-r1'], /Tool-call budget: 40/);
-  assert.doesNotMatch(full['review-r1'], /Tool-call budget: 40/);
+  for (const nodes of [full, lean]) assert.doesNotMatch(nodes['review-r1'], /Tool-call budget/);
 });
 
 test('builders keep one design example with task evidence through continuation and repairs', () => {

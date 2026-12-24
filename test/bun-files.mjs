@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isolatedEnv, testConcurrency } from './run-suite.mjs';
 import { fixturesFolder, prepareTestRoot } from './test-root.mjs';
+import { isMain } from '../src/util.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const DH1753 = path.join(here, '..', 'docs', 'investigations', 'dh-1753-bun-suite.md');
@@ -174,4 +175,4 @@ function refuse(message) {
   process.exitCode = 2;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (isMain(import.meta.url)) await main();

@@ -2,7 +2,7 @@
 // Write the table again from the durations file of a passed whole-suite run: node test/test-seconds.mjs <durations file>
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain } from '../src/util.mjs';
 
 const TABLE = 'test/test-seconds.json';
 // A file below this is not in the table, so it always runs.
@@ -37,7 +37,7 @@ function tableText(rows) {
   return `${JSON.stringify(Object.fromEntries(slow.map((file) => [file, Math.round(ms[file] / 100) / 10])), null, 2)}\n`;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const [source] = process.argv.slice(2);
   try {
     if (!source) throw new Error('usage: node test/test-seconds.mjs <durations file of a whole-suite run>');

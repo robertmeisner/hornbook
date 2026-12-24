@@ -29,6 +29,7 @@ import { interruptedOf } from './run-interrupted.mjs';
 import { boundaryCommand, boundaryExec, boundaryRunEnv, boundaryStartArgs, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 import { KEY_VAR, startKeyHelper } from './step-boundary-claude.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
+import { isMain } from './util.mjs';
 
 import { admitBuild } from './launch-reservations.mjs';
 import { beginTaskAttempt, deferredLaunch, handoffTaskAttempt, launchTaskId, matchingTaskRun, printedRun as idInLog, spawnTaskArchon, takeTaskLaunchLock, taskLaunchInventory } from './task-launch.mjs';
@@ -1098,6 +1099,6 @@ export async function supervise() {
   child.on(boundary || operatorCli(spec.engine) ? 'close' : 'exit', (code) => setTimeout(async () => { await findRun().catch(() => {}); finish(code); }, 200));
 }
 
-if (process.argv[2] === '--supervise' && path.resolve(process.argv[1] ?? '') === HERE) {
+if (!compiled && process.argv[2] === '--supervise' && isMain(import.meta.url)) {
   supervise();
 }

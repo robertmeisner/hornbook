@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../../src/util.mjs';
 import { selectTasks } from './analysis.mjs';
 import { datasetName, validateStagedInputs } from './dataset.mjs';
 import { inspectRelease, previewSubscription, subscriptionModel } from './model.mjs';
@@ -53,7 +53,7 @@ export function makePlan(project, config, env = process.env) {
   return plan;
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   try {
     const [, , project, config] = process.argv;
     if (!project || !config || process.argv.length !== 4) {

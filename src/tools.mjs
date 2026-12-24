@@ -5,6 +5,7 @@ import { bareFileName, exists, git, readJson, run, sha256, storeDir } from './ut
 import { boundHome, engineHome, engineTag, matchesProviderReceipt, planProviderRegistration, providerReceipts } from './archon-home.mjs';
 import { providerProfileFacts } from './models.mjs';
 import { builderRoot, compareVersions } from './identity.mjs';
+import { proxyFetch, requestFailure } from './proxy.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
 export const hostPlatform = platform;
@@ -70,7 +71,7 @@ export function toolDownload(name, tool) {
 // The expected size is asked of the source with HEAD. A failed or size-less answer is unknown, never a guess.
 export async function toolSize(url) {
   try {
-    const res = await fetch(url, { method: 'HEAD' });
+    const res = await proxyFetch(url, { method: 'HEAD' });
     const length = res.ok ? Number(res.headers?.get?.('content-length')) : NaN;
     return Number.isInteger(length) && length > 0 ? length : null;
   } catch { return null; }
@@ -196,21 +197,26 @@ export async function installMissing(release) {
   }
 }
 
-// The asset's bytes. A fetch that throws (a dropped or refused connection) is tried once more after a second; an HTTP
-// error answer is not. A failure names the tool, version, URL and cause, and `again` says what finishes the job.
+// The asset's bytes. An attempt that throws (a dropped or refused connection, or one that breaks off while the bytes
+// arrive) is made once more after a second; an HTTP error answer is not. A failure names the tool, version, URL and
+// cause, and `again` says what finishes the job.
 async function download(name, tool, url, again) {
-  const failed = (cause) => new Error(`could not download ${name} ${tool.version} from ${url}: ${cause}; nothing of ${name} was installed${again}`);
-  let res;
+  const attempt = async () => {
+    const res = await proxyFetch(url);
+    return res.ok ? { bytes: Buffer.from(await res.arrayBuffer()) } : { refused: new Error(`HTTP ${res.status}`) };
+  };
+  const failed = (err) => new Error(`could not download ${name} ${tool.version} from ${url}: ${requestFailure(err)}; nothing of ${name} was installed${again}`);
+  let got;
   try {
-    res = await fetch(url).catch(async () => {
+    got = await attempt().catch(async () => {
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      return fetch(url);
+      return attempt();
     });
   } catch (err) {
-    throw failed(err.cause?.code ?? err.cause?.message ?? err.message);
+    throw failed(err);
   }
-  if (!res.ok) throw failed(`HTTP ${res.status}`);
-  return Buffer.from(await res.arrayBuffer());
+  if (got.refused) throw failed(got.refused);
+  return got.bytes;
 }
 
 // Downloads go to a shared versioned store; PATH and global tools are left alone. The version folder is made only once

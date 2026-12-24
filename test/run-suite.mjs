@@ -235,6 +235,8 @@ const TEXT_READERS = [
     'backlog-ready backlog-record-example backlog-split-parent fast-lane-auto run-answer-criteria'],
   ['components/workflows/.shared/gate.mjs', 'adjudicate-task-file-citation dh-358-status-failure-not-clean gate-leak-owner ' +
     'gate-machine-snapshot groom-split-state review-contract split-drafts-reach-steps test-proof'],
+  // DH-2803: the refusal cases start the check supervisor by path; the queue file they import selects them itself.
+  ['components/backlog/lib/heavy-check-run.mjs', 'heavy-check-refusals'],
   [/^components\/(?:workflows\/\.shared|backlog\/lib)\/leak-owners\.mjs$/, 'gate-leak-owner'],
   [/^components\/(?:workflows\/\.shared|backlog\/lib)\/wordmerge\.mjs$/, 'wordmerge'],
   ['components/workflows/.shared/context-pack.mjs', 'groom-context-pack'],

@@ -25,6 +25,7 @@ import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, chipGroup, counts, pagerLine, run
 import { roundResults } from './ui-round-results.mjs';
 import { archonLogFile } from './metrics-tools.mjs';
 import { nowNext } from './ui-run-now.mjs';
+import { TRACK_SCRIPT, definitionsOf, drawnSteps, trackRow } from './ui-overview-tracks.mjs';
 import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { closedLanes } from './lane.mjs';
 import { landingPump } from './ui-pump.mjs';
@@ -39,7 +40,7 @@ import { variantFile, variantText } from './provider-profiles.mjs';
 import { currentWorkflow } from './names.mjs';
 import { withMergeRefusal } from './ui-merge-refusal.mjs';
 import { percent, tokens as tokenCount, unitsJoined } from './ui-numbers.mjs';
-import { FLOW_STYLE, SCRIPT, duration, lastRound, money, renderFlow, renderPlan, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
+import { FLOW_SCRIPT, FLOW_STYLE, SCRIPT, duration, lastRound, money, renderFlow, renderPlan, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
 
 
 export const LIMITS = { recent: 25, drawn: 5, list: 100, requests: 24, redirects: 3, timeoutMs: 4000, bytes: 16 << 20, taskRuns: 100, measured: 9 };
@@ -460,25 +461,26 @@ export function activeRows(project, ctx, active, drawnById, journal) {
 }
 const settledRows = (rows, liveById) => rows.map((r) => (r.landing ? r : settledRow(r, liveById.get(r.run)?.status ?? null)));
 
-// The first 8 rows, the rest hidden in the same table behind a "Show N more" toggle that is open when it holds the selected
+// The first 8 rows, the rest hidden in the same table behind a "Show N more" toggle that is open when it holds the opened
 // run (DH-1837, src/ui-run-row.mjs runList). DH-1472: one line per run. DH-1766: the shared run row's six cells, then
-// Tokens, Cost and Inspect.
+// Tokens, Cost and the Steps button. DH-2917: `opened` is the row the person opened, or null; `under(r)` is the table row
+// that follows a run's row: its graph when open, else the strip of a run in progress, else ''.
+const LIST_HEADERS = [...RUN_HEADERS, 'Tokens', 'Cost', 'Action'];
 const rowKey = r => (r.landing ? `landing:${r.landing}` : `run:${r.run}:${r.attempt ?? 0}${r.superseded ? ':live' : ''}`);
-function runsTable(project, journal, rows, selected, now) {
+function runsTable(project, journal, rows, opened, now, under) {
   if (!rows.length) return '<p class="empty">No recorded runs and no active runs.</p>';
   // `html` answers the cell's markup (DH-1836: the token form carries its exact count on hover).
   const cell = (v, r, why, html) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : html(v));
-  const headers = [...RUN_HEADERS, 'Tokens', 'Cost', 'Action'];
   // DH-2275: a landing's row is not selected beside the list: its Inspect opens its landing page.
   const landing = (r) => `<tr data-landing="${esc(r.landing)}" data-key="${esc(rowKey(r))}">${landingCells(project, r, now).join('')}
 <td class="num">${dash('a landing records no tokens')}</td><td class="num">${dash('a landing records no cost')}</td>
 <td><a class="run-pick" href="${landingHref(project, r.landing)}" aria-label="Inspect landing ${esc(r.landing)}">Inspect</a></td></tr>`;
   const results = runMedia(project, journal, rows.slice(0, FOLD_AT));
-  const tr = (r, index) => r.landing ? landing(r) : `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
+  const tr = (r, index) => r.landing ? landing(r) : `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === opened ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
 <td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td>
-<td><button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button>${index < FOLD_AT ? runResults(project, r.run, results.get(r.run)) : ''}</td></tr>`;
+<td><button type="button" class="run-pick" aria-expanded="${r === opened}" aria-label="Steps of run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Steps</button>${index < FOLD_AT ? runResults(project, r.run, results.get(r.run)) : ''}</td></tr>${under(r)}`;
   // DH-1372: the table scrolls sideways in its own box on a wide window; on a phone its rows are two lines (DH-1837).
-  return runList('runs', headers, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.indexOf(selected) >= FOLD_AT });
+  return runList('runs', LIST_HEADERS, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.indexOf(opened) >= FOLD_AT });
 }
 
 // The panel beside the table for the selected run, with one timing bar per step (width proportional to its duration).
@@ -643,9 +645,15 @@ function liveNote(ctx, live, own) {
   return `${list}${live.unavailable.some((u) => !u.idle) && !live.runs.length ? '<p class="unavailable">Live runs are unavailable; see the notes above.</p>' : ''}`;
 }
 
-// The table with one run selected, the panel beside it and the run's step graph under both (the Workflows list page).
-function split(table, panel, graph) {
-  return `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>${graph}`;
+// The table and the details panel beside it (the Workflows list page).
+const split = (table, panel) => `<div class="runs-split"><div class="runs-main">${table}</div>${panel}</div>`;
+// DH-2917: the step graph of the opened run, or why there is none, in a row of its own under the run's row.
+const openRow = (r, body) => `<tr class="run-open" data-key="${esc(`open:${rowKey(r)}`)}"><td colspan="${LIST_HEADERS.length}"><div class="run-open-in">${body}</div></td></tr>`;
+// The strip of a run in progress, drawn as the Overview draws it (src/ui-overview-tracks.mjs) and from what is known
+// already: the console's steps, the states the details panel just read (`chosen`), else the Overview's last reading.
+function runStrip(project, ctx, run, { drawn, chosen, definition }) {
+  const read = chosen?.run?.id === run.id && chosen.run.nodes?.length ? Object.fromEntries(chosen.run.nodes.map((n) => [n?.nodeId, n?.state])) : null;
+  return trackRow(project.key, run, drawn, definition(run.workflow_name), LIST_HEADERS.length, drawnSteps(drawn) ? null : read ?? ctx.stepStates?.known?.(project, run.id, run) ?? null);
 }
 // The run's step graph as the lane chart (DH-1424), its bookkeeping steps small marks in place (DH-1793). On a run
 // page (`page`) a bar opens its step's card in the pinned panel on the same page (DH-1794); its run facts are the header
@@ -775,11 +783,12 @@ export function catalogue(project, defs, figures) {
   return `<section class="catalogue"><h2>Available workflows</h2>${howLink(project.key, 'workflows', 'available-workflows')}${body}</section>`;
 }
 
-// A recorded attempt can share its directory with a later resume. Never substitute the latest run for it.
+// A recorded attempt can share its directory with a later resume. Never substitute the latest run for it. DH-2917: a run
+// that cannot be read answers `{ refused }`, the reason the page says.
 async function inspectRun(project, ctx, data, row) {
   const { journal, readRecord, active, drawnById, liveById, live, cache } = data;
   const { run: id, workflow } = row;
-  if (!ID.test(id)) return null;
+  if (!ID.test(id)) return { refused: 'its id is not a run id' };
   const run = row.active && active.find(r => r.id === id);
   const verdict = !run && journal.verdicts.find(v => v.run === id && (v.attempt ?? 0) === (row.attempt ?? 0));
   let drawn = run && drawnById.get(id);
@@ -787,15 +796,16 @@ async function inspectRun(project, ctx, data, row) {
   if (run && liveById.has(id) && live.reader) drawn = withDefinition(project, await drawRun(live, liveById.get(id), cache), workflow);
   const state = run && !drawn ? await (ctx.inspectState ?? ctx.runState)?.(project, id) : null;
   const detail = state?.detail;
-  if (detail && (detail.id !== id || runOwner(detail, checkoutOf(project.dir), journal.launched) === 'other')) return null;
+  if (detail && (detail.id !== id || runOwner(detail, checkoutOf(project.dir), journal.launched) === 'other')) return { refused: "Archon's run state belongs to another checkout" };
   const artifacts = run && (runArtifactsOf(drawn?.run ?? detail, id) ?? runArtifactsOf(run, id));
   const sources = runSources(project, id, withHome(journal, id, verdict || { artifacts }), readRecord);
   const evidence = run ? currentSources(sources, journal, run) : sources;
   const record = evidence.record;
   // DH-2358: a settled run whose sources are refused hands back why, for the panel to say.
   if (!run && sources.refused) return { refused: sources.refused };
-  if (!run && (!record || (record.attempt ?? 0) !== (row.attempt ?? 0))) return null;
-  if (!drawn && !detail && !record) return null;
+  if (!run && !record) return { refused: `its run record is ${evidence.recordStatus ?? 'missing'}` };
+  if (!run && (record.attempt ?? 0) !== (row.attempt ?? 0)) return { refused: 'its run record is of another attempt' };
+  if (!drawn && !detail && !record) return { refused: state?.error ? `Archon's run state is unavailable: ${state.error}` : 'neither Archon nor a run record names its steps yet' };
   drawn ||= withDefinition(project, { run: detail ?? (run || { id, workflow_name: workflow, status: record.status }),
     events: [], errors: [], definition: null }, workflow);
   drawn.definition = launchPlan(project, journal, id, workflow, evidence, new Map(), verdict?.release) ?? drawn.definition;
@@ -836,8 +846,8 @@ async function workflowsView(project, ctx, query, titles) {
     // If the cached list still contains a finished attempt, its journal row takes the stable key.
     row.superseded = settledKeys.has(rowKey(row));
   }
-  const openRow = open && landingMatches(list.f, open) ? [open] : [];
-  const rows = [...(list.f.page === 1 ? openRow : []), ...running, ...settledRows(recorded, liveById)];
+  const openLane = open && landingMatches(list.f, open) ? [open] : [];
+  const rows = [...(list.f.page === 1 ? openLane : []), ...running, ...settledRows(recorded, liveById)];
   for (const r of rows) if (!r.landing) r.title = titles.get(r.task);
   const sources = [problem ? `The open landing's state cannot be read: ${problem}` : null, journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null].filter(Boolean);
   const damage = journalNotes(project.dir, journal).map((n) => `<p class="unavailable">${esc(n.text)}${n.guide ? ` ${esc(n.guide.text)}: hb guide ${path.basename(n.guide.file, '.md')}#${n.guide.anchor}` : ''}</p>`).join('');
@@ -861,20 +871,26 @@ async function workflowsView(project, ctx, query, titles) {
   const facts = !row ? '' : !row.active && !chosen
     ? `<p class="unavailable">Details unavailable for run ${esc(row.run)}${because}.</p>`
     : runPanel(project, { title, row, summary: summary?.unread ? null : summary });
-  const graph = !row ? '' : summary?.graph.nodes.length && !summary.unread
+  // DH-2917: only a run the person opened has its graph drawn, in the list under its row.
+  const opened = row && row === explicit ? row : null;
+  const errors = (chosen?.errors ?? []).map(e => ` ${esc(e.source)} is unavailable: ${esc(e.reason)}.`).join('');
+  const steps = !opened ? '' : summary?.graph.nodes.length && !summary.unread
     ? graphSection(project, chosen, summary, ctx, row.run)
-    : `<p class="unavailable">Step graph unavailable for run ${esc(row.run)}${because}. ${(chosen?.errors ?? []).map(e => `${esc(e.source)} is unavailable: ${esc(e.reason)}.`).join(' ')}</p>`;
+    : `<p class="unavailable">Step graph unavailable for run ${esc(row.run)}${because || (errors ? '' : ': no step was recorded')}.${errors} <a href="${runHref(project, row.run)}">Open the run's page</a></p>`;
+  const definition = definitionsOf(project.dir), activeById = new Map(active.map((run) => [run.id, run]));
+  const under = (r) => (r === opened ? openRow(r, steps)
+    : r.active && activeById.has(r.run) ? runStrip(project, ctx, activeById.get(r.run), { drawn: drawnById.get(r.run), chosen, definition }) : '');
   const counts = [live.reader && shownActive.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${shownActive.length - drawn.length} show a dash, open them in Archon.` : null].filter(Boolean);
   const outOfRange = list.f.page > 1 && !list.shown.length;
-  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, journal, rows, row, ctx.now);
+  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, journal, rows, opened, ctx.now, under);
   // DH-1687: today's strip and the run list update themselves; the filter form between them stays as the person set it.
-  const table = `<div data-live="today">${todayStrip(project, journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + landings.length + active.length + (open ? 1 : 0), list.f.page === 1 ? rows.length - recorded.length : matching.length + openRow.length)}${outOfRange ? '' : empty}</div>`;
+  const table = `<div data-live="today">${todayStrip(project, journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + landings.length + active.length + (open ? 1 : 0), list.f.page === 1 ? rows.length - recorded.length : matching.length + openLane.length)}${outOfRange ? '' : empty}</div>`;
   const archon = archonLink(ctx);
   const region = (key, body) => `<div data-live="${key}"><div data-key="${key}" style="display:contents">${body}</div></div>`;
   return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}
-${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${damage}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => d !== chosen).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
-${split(table, region('run-panel', facts), region('run-graph', graph))}
-${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}`;
+${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${damage}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => !opened || d !== chosen).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
+${split(table, region('run-panel', facts))}
+${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}<script id="ov-tips">${TRACK_SCRIPT}${FLOW_SCRIPT}</script>`;
 }
 
 // DH-1426, DH-1688: one installed definition drawn as its plan, one column of step cards that say what each step does. It
@@ -1124,11 +1140,11 @@ const WORKFLOW_STYLE = `
 table.runs td{white-space:nowrap}
 :is(table.runs,table.workflows) tr:last-child td{border-bottom:0}
 :is(table.runs,table.workflows) tbody tr{transition:background .2s}
-:is(table.runs,table.workflows) tbody tr:not(.selected):hover{background:var(--glass-2)}
+:is(table.runs,table.workflows) tbody tr:not(.selected,.run-open,.ov-track):hover{background:var(--glass-2)}
 table.runs td.num{font-variant-numeric:tabular-nums}
 table.runs tr.selected{background:var(--chroma-soft)}
 table.runs tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
-table.runs tbody tr:has(.sign-running){position:relative}
+table.runs tbody tr[data-key^="run:"]:has(.sign-running){position:relative}
 .run-link{font-weight:600}.sub{margin-top:2px;color:var(--muted);font-size:var(--text-xs)}
 details.run-id{margin:2px 0 var(--space-2);color:var(--muted);font-size:var(--text-xs)}details.run-id>summary{cursor:pointer}details.run-id code{overflow-wrap:anywhere}
 details.fold{margin:8px 0 0}
@@ -1140,7 +1156,7 @@ details.fold{margin:8px 0 0}
 @media (min-width:761px){
 .runs-main table.runs :is(th,td){padding-inline:4px;vertical-align:middle}
 .runs-main table.runs{font-size:var(--text-sm)}
-.runs-main table.runs td:last-child{width:1%;padding-right:8px}
+.runs-main table.runs td:last-child:not([colspan]){width:1%;padding-right:8px}
 .runs-main .ov-over{max-width:10ch;white-space:normal}
 .runs-main table.runs td:nth-child(2){white-space:normal}
 .runs-main .ov-usual{display:grid;grid-template-columns:minmax(4em,max-content)}
@@ -1148,8 +1164,19 @@ details.fold{margin:8px 0 0}
 .runs a.run-results{display:inline-block;white-space:nowrap;padding:3px 7px;border-radius:var(--radius-pill);background:var(--accent-soft);color:var(--text);font-weight:700;text-decoration:underline}
 .runs a.run-results:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 .run-pick{padding:3px 8px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);font:inherit;font-size:var(--text-xs);background:var(--glass-2);color:var(--text);cursor:pointer}
-.run-pick[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}
-@media (scripting:none){.runs-main table.runs :is(th,td):last-child{display:none}.runs-main tr[data-run]{cursor:auto}}
+.run-pick[aria-expanded=true]{background:var(--accent-soft);border-color:var(--accent)}
+.run-pick[aria-expanded]::after{content:"";display:inline-block;width:5px;height:5px;margin:0 1px 2px 6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:45deg}
+.run-pick[aria-expanded=true]::after{margin-bottom:-1px;rotate:225deg}
+/* DH-2917: the opened run's graph, and a strip, take the list's width and never widen its columns. */
+table.runs tr.selected:has(+.run-open)>td{border-bottom-color:transparent}
+table.runs tr.run-open>td{padding:14px 14px 16px;white-space:normal;box-shadow:inset 3px 0 0 var(--accent)}
+table.run-list tr.run-open.live-changed{outline:0;animation:none}
+:is(.run-open-in,.runs-main .ov-steps){contain:inline-size}
+.run-open-in>.graph-section{margin:0;padding:0;border:0;background:none;box-shadow:none;animation:none}
+.run-open-in>p{margin:8px 0}
+@media (max-width:760px){table.run-list tr.run-open{padding:14px;border-top:0;box-shadow:inset 3px 0 0 var(--accent)}table.run-list tr.run-open>td{display:block;padding:0;font-size:var(--text-md);color:var(--text);box-shadow:none}}
+@media (min-width:1200px){.runs-split>[data-live] .run-panel{position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto}}
+@media (scripting:none){.runs-main table.runs :is(th,td):last-child:not([colspan]){display:none}.runs-main tr[data-run]{cursor:auto}}
 @media (max-width:760px){.run-panel{max-width:100%;flex-basis:100%}}
 .run-panel h3{margin:16px 0 10px;padding-top:14px;border-top:1px solid var(--glass-line)}
 .panel-facts{display:grid;gap:6px;margin:0;font-size:var(--text-md)}.panel-facts div{display:grid;grid-template-columns:110px minmax(0,1fr)}.panel-facts dt{color:var(--muted)}.panel-facts dd{margin:0}
@@ -1201,7 +1228,7 @@ table.workflows td:nth-child(2){min-width:260px}.wf-link{font-weight:600}
 .run-outcome-box .time-block{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--glass-line)}
 @keyframes hb-wf-row-streak{0%{background-position:100% 0}60%,100%{background-position:0 0}}
 @media (prefers-reduced-motion: no-preference){
-table.runs tbody tr:has(.sign-running)::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0.2;background:linear-gradient(100deg,transparent 43.33%,var(--ca-2) 48.33%,var(--sheen) 50%,var(--ca-1) 51.67%,transparent 56.67%);background-size:300% 100%;animation:hb-wf-row-streak 4.5s steps(18) infinite}
+table.runs tbody tr[data-key^="run:"]:has(.sign-running)::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0.2;background:linear-gradient(100deg,transparent 43.33%,var(--ca-2) 48.33%,var(--sheen) 50%,var(--ca-1) 51.67%,transparent 56.67%);background-size:300% 100%;animation:hb-wf-row-streak 4.5s steps(18) infinite}
 .bar .fill.sign-running::after,.run-steps>span::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,var(--ca-2) 45%,var(--sheen) 50%,var(--ca-1) 55%,transparent 70%);animation:hb-wf-streak 4.5s steps(18) infinite}
 :is(.timings,.lane-times) .fill{transform-origin:0 50%;animation:hb-wf-grow 1s var(--ease) both}
 }

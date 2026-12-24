@@ -10,7 +10,7 @@ import { setEnv } from './archon-homes-fixture.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { startUi } from './ui-page-helpers.mjs';
-import { EventEmitter, MIN, T0, box, install, iso, optionsFor, output, page, pageUrl, runObject, until, writeJournal } from './ui-workflow-helpers.mjs';
+import { EventEmitter, MIN, T0, box, install, iso, optionsFor, output, page, pageUrl, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 
 const id = (n) => 'run-' + String(n).padStart(8, '0');
 const LIST = '/p/shop/workflows';
@@ -55,6 +55,11 @@ async function shop(t, name) {
   };
 }
 
+// Repeats `step` until it answers something true.
+async function eventually(step, what) {
+  for (let i = 0; i < 400; i++) { if (await step()) return; await new Promise((done) => setTimeout(done, 25)); }
+  assert.fail(`never came: ${what}`);
+}
 const graphs = (html) => html.match(/<section class="panel graph-section"/g)?.length ?? 0;
 // The list's rows in page order as [key, markup]; no table stands inside a row.
 const rowsOf = (html) => [.../<table class="runs run-list">([\s\S]*?)<\/table>/.exec(html)[1].matchAll(/<tr[^>]*data-key="([^"]+)"[^>]*>[\s\S]*?<\/tr>/g)].map(([row, key]) => [key, row]);
@@ -68,12 +73,12 @@ test('the graph stands in the row right under the opened run and nowhere else, a
     assert.equal(graphs(html), 1, `${what}: one graph on the page`);
     assert.equal(graphs(under(html, key)), 1, `${what}: the graph is in the row under it`);
     assert.match(rowsOf(html).find(([k]) => k === key)[1], /<button [^>]*aria-expanded="true"/, `${what}: its button says it is open`);
-    assert.equal(html.match(/aria-expanded="true"/g).length, 1, `${what}: the only open row`);
+    assert.equal(html.match(/class="run-pick" aria-expanded="true"/g).length, 1, `${what}: the only open row`);
     assert.ok(html.includes(`data-panel="${key.split(':')[1]}"`), `${what}: the details panel shows it`);
   }
   const html = await page(f.url, LIST);
   assert.equal(graphs(html), 0, 'no graph without a choice');
-  assert.ok(!html.includes('aria-expanded="true"') && !html.includes('aria-selected="true"'), 'no row is open or marked');
+  assert.ok(!html.includes('class="run-pick" aria-expanded="true"') && !html.includes('aria-selected="true"'), 'no row is open or marked');
   assert.ok(html.includes(`data-panel="${id(1)}"`), 'the details panel shows the newest run in progress');
 });
 
@@ -90,8 +95,7 @@ test('every run in progress has the strip of the Overview under its row, and the
   let html = await page(f.url, LIST);
   for (const n of [1, 2, 3]) assert.ok(strip(html, id(n)), `run ${n} has a strip`);
   assert.deepEqual(f.reads, [id(1)], 'only the run in the details panel is read');
-  const overview = () => page(f.url, '/p/shop/overview');
-  await until(async () => [1, 2, 3].every((n) => strip(html, id(n))?.includes('2 of 24 steps done')) || void (html = await overview()), 'the strips of the Overview');
+  await eventually(async () => { html = await page(f.url, '/p/shop/overview'); return [1, 2, 3].every((n) => strip(html, id(n))?.includes('2 of 24 steps done')); }, 'the strips of the Overview');
   f.reads.length = 0;
   const list = await page(f.url, LIST);
   for (const n of [1, 2, 3]) {
@@ -115,7 +119,7 @@ const preload = `
   window.inspect = () => new URL(location.href).searchParams.get('inspect');
   // The heading and the first three drawn steps, all inside the window and under the bars at its top.
   window.graphSeen = () => {
-    const steps = [...document.querySelectorAll('.graph-section [data-node]')].filter((s) => s.getClientRects().length).slice(0, 3);
+    const steps = [...document.querySelectorAll('.graph-section :is([data-node], .flow-list > li)')].filter((s) => s.getClientRects().length).slice(0, 3);
     return [document.querySelector('.graph-section h2'), ...steps].every((e) => { const r = e.getBoundingClientRect(); return r.top >= 52 && r.bottom <= innerHeight; }) && steps.length === 3;
   };
 `;
@@ -171,7 +175,7 @@ test('a click opens the graph where the person clicked, a second one closes it, 
     const edge = await evaluate(`top_('${id(13)}')`);
     await click(stepOf(13) + '~td');
     assert.equal(await evaluate(shown(13)), true);
-    const [after, seen, room] = await evaluate(`[top_('${id(13)}'), graphSeen(), innerHeight - Math.max(...[...document.querySelectorAll('.graph-section [data-node]')].filter((s) => s.getClientRects().length).slice(0, 3).map((s) => s.getBoundingClientRect().bottom))]`);
+    const [after, seen, room] = await evaluate(`[top_('${id(13)}'), graphSeen(), innerHeight - Math.max(...[...document.querySelectorAll('.graph-section :is([data-node], .flow-list > li)')].filter((s) => s.getClientRects().length).slice(0, 3).map((s) => s.getBoundingClientRect().bottom))]`);
     assert.ok(after < edge && after >= 52 && seen, `the lower edge: the row went from ${edge} to ${after}, the graph in sight: ${seen} ${at}`);
     assert.ok(room < 40, `and no further than needed: ${room} px left under the first steps ${at}`);
   });
@@ -196,10 +200,8 @@ test('two refreshes keep the open row, the scroll, the view, the folds and the f
     // The person picks Time, and the run ends: its recorded row takes its place in the list, still open.
     await evaluate(`(() => { const time = document.querySelector('.fm-time'); time.click(); time.focus({ preventScroll: true }); })()`);
     f.end(2);
-    f.wait(16000);
-    await evaluate('tick()');
-    await until(async () => await evaluate(`!rowOf('${id(2)}').querySelector('.live-dot')`) || void (f.wait(16000), await evaluate('tick()')), 'the recorded row');
-    assert.deepEqual(await evaluate(`[openRuns(), graphs(), inspect(), !!below('${id(2)}').querySelector('.graph-section'), document.querySelector('.fm-time').checked, document.activeElement === document.querySelector('.fm-time'), rowOf('${id(2)}').querySelector('.sign-icon').className.includes('sign-done')]`),
+    await eventually(async () => { f.wait(16000); await evaluate('tick()'); return evaluate(`!rowOf('${id(2)}').querySelector('.live-dot')`); }, 'the recorded row');
+    assert.deepEqual(await evaluate(`[openRuns(), graphs(), inspect(), !!below('${id(2)}').querySelector('.graph-section'), document.querySelector('.fm-time').checked, document.activeElement === document.querySelector('.fm-time'), !!rowOf('${id(2)}').querySelector('.sign-done')]`),
       [[id(2)], 1, `run:${id(2)}:0`, true, true, true, true], 'the ended run stays open under its recorded row, in the Time view');
   });
 });

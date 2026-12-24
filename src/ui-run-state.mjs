@@ -51,7 +51,8 @@ export function runLogs() {
 // ended less than 15 seconds ago. DH-2896: while the log of `run`, its row of the run list, names no step that began or
 // ended since the last reading, the run is read only after two minutes. A failed reading keeps what was known and is
 // tried again after 15 seconds. An aborted `signal` starts nothing more, and `settled()` waits for the readings under
-// way, as the run-list reader's does.
+// way, as the run-list reader's does. DH-2917: `known()` answers what the last reading said and starts none, null once it
+// is older than two minutes and the log has moved on since.
 const MOST = 2;
 export function stepStatesReader({ read = readInChild, signal, now = () => Date.now(), logs = runLogs() } = {}) {
   // shortcut: one small entry per run seen stays until the page stops, drop ended runs if a page must stay up for months.
@@ -88,6 +89,12 @@ export function stepStatesReader({ read = readInChild, signal, now = () => Date.
       pump();
     }
     return entry.states;
+  };
+  reader.known = ({ dir }, runId, run) => {
+    const entry = kept.get(`${dir}\n${runId}`);
+    if (!entry?.states) return null;
+    const moves = (run && logs(run)?.moves) ?? null;
+    return now() - entry.at < UNNAMED_MS || (moves !== null && moves === entry.moves) ? entry.states : null;
   };
   reader.settled = () => Promise.allSettled([...jobs]);
   return reader;

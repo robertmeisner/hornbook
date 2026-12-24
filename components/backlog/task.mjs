@@ -845,6 +845,7 @@ function defaultBuilder() {
 // The active release's declaration that no internal check runs, from the release copy in the state folder; null when it
 // has none. On such a release a receipt can neither record nor claim check evidence.
 export function checksNoneDeclaration() {
+  if (!call) return null; // briefOf called in-process has no project to read
   const { id, release, declaration } = checksNoneSources();
   if (!id) return null;
   try {

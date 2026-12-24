@@ -49,9 +49,9 @@ function moveMain(project, file) {
   git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
   return git(project, 'rev-parse', 'HEAD');
 }
-const answersFile = (project) => {
+const cacheFile = (project, name) => {
   const root = path.join(commonDir(project), 'hb/cache');
-  return path.join(root, fs.readdirSync(root)[0], 'answers.json');
+  return path.join(root, fs.readdirSync(root)[0], name);
 };
 
 describe('ancestry questions about a new tip of main', () => {
@@ -60,14 +60,25 @@ describe('ancestry questions about a new tip of main', () => {
     const before = list(project);
     assert.equal(Object.values(before).filter((s) => s === 'DONE').length, DONE);
     const tip = moveMain(project, 'landing.txt');
+    // Without the store of finished tasks (DH-2843) the list works out every one of them.
+    fs.rmSync(cacheFile(project, 'brief-ended.json'));
     const { result: after, calls } = gitCalls(() => list(project));
     assert.deepEqual(after, before);
     const about = calls.filter((c) => c.args.includes(tip));
     const single = about.filter((c) => c.args[0] === 'merge-base' && c.args[1] === '--is-ancestor');
     assert.ok(single.length <= 5, `${single.length} merge-base --is-ancestor for the new tip`);
     assert.equal(about.filter((c) => c.args[0] === 'rev-list').length, 1, JSON.stringify(about));
-    const kept = Object.keys(JSON.parse(fs.readFileSync(answersFile(project), 'utf8'))).filter((k) => k.startsWith('a:') && k.endsWith(`:${tip}`));
+    const kept = Object.keys(JSON.parse(fs.readFileSync(cacheFile(project, 'answers.json'), 'utf8'))).filter((k) => k.startsWith('a:') && k.endsWith(`:${tip}`));
     assert.ok(kept.length <= 5, `${kept.length} ancestry answers kept for the new tip`);
+  });
+
+  test('a list with the finished tasks in its store asks one question about a new tip and never reads its history', () => {
+    const { project } = finished();
+    const before = list(project);
+    const tip = moveMain(project, 'stored.txt');
+    const { result: after, calls } = gitCalls(() => list(project));
+    assert.deepEqual(after, before);
+    assert.deepEqual(calls.filter((c) => c.args.includes(tip)).map((c) => c.args.slice(0, 2)), [['merge-base', '--is-ancestor']]);
   });
 
   test('fresh readers share the ancestry limit for a new tip', () => {

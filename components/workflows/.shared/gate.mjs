@@ -3828,7 +3828,7 @@ async function taskNotes(outDir) {
 // Resume after a coordinator stop. `hb run --resume` runs the failed implement-result node again, not the implement
 // step, so the saved verdict it would read belongs to the stopped attempt. The stop is judged again from the state now,
 // from implement-stop.json (the pending stop, kept apart from the verdict, which an evaluation overwrites while it runs).
-// A resume never runs the implement step, so it takes no new report: a coordinator item is answered only by the PO's
+// It judges a stop from before this resume, whose implement step does not run again, so it takes no new report: a coordinator item is answered only by the PO's
 // recorded answer to that exact item of this run (hb task interpret), and a line in the task's notes or a status file
 // never answers it. When the answers cannot be read the run stops again and names why. An unanswered item keeps the run
 // stopped, no check runs, and the message names it. With every item answered, the rest of the stopped attempt's report
@@ -3859,7 +3859,7 @@ async function resumedStop(outDir, file, stop) {
   if (open.length) return stopped(open, `no answer to ${open.length === 1 ? 'this item' : 'these items'} of run ${run} is recorded, so the resumed run stops again: the PO answers each item with hb task interpret <id> --run ${run} --question '<item>' (a line in the task's notes does not answer it), then resume again`);
   const rest = stop.remaining.filter((x) => !/^coordinator:/i.test(x));
   writeJson(file, { complete: rest.every((x) => /^verify:/i.test(x)), remaining: rest });
-  const again = spawnHidden(process.execPath, [process.argv[1], 'implement-complete', outDir], { encoding: 'utf8' });
+  const again = spawnHidden(process.execPath, [process.argv[1], 'implement-complete', outDir, 'judge'], { encoding: 'utf8' });
   console.log(`resumed after a coordinator stop: the stop was judged again from the current state\n${`${again.stdout ?? ''}${again.stderr ?? ''}`.trim()}`);
   const result = diagnostic(outDir);
   if (result.ok || result.blocked) return result;
@@ -3899,7 +3899,7 @@ function ownRegressions(file, earlier) {
 }
 
 // The fault of the build's reproduction.json (DH-2694), or null. Only the implement loop of hornbook-task can send a builder
-// back: the try after a coordinator's answer, which still has its stop pending, runs once and a resumed run has no builder,
+// back: the try after a coordinator's answer, which still has its stop pending, runs once, and a resumed run may have no builder,
 // so there the reviewer judges the record. The commits gate has already read the provenance and the integration branch.
 function unprovenBuild(outDir, resumed) {
   if (resumed || pendingStop(outDir)) return null;
@@ -3914,16 +3914,16 @@ async function implementComplete(outDir, mode = '', maxTries = '5') {
   const saved = path.join(outDir, 'implement-diagnostic.json');
   // A coordinator stop still waiting for its answer. It is kept apart from the verdict, which an evaluation overwrites
   // while it runs, so an evaluation cut short (cancel, reboot, node timeout) never loses it. Only a resumed judgement that
-  // found every item answered and passed removes it, or the next implement try, which only a new run starts.
+  // found every item answered and passed removes it, or the next implement try.
   const stopFile = path.join(outDir, STOP_FILE);
   const resumed = /^[1-9][0-9]*$/.test(process.env.HB_RESUME_ATTEMPT ?? '');
+  const judged = path.join(outDir, 'implement-resume-judged.json');
   if (mode === 'final') {
     let result = diagnostic(outDir);
     let stop = pendingStop(outDir);
     // A resume is known only from hb run --resume, which hands the run its attempt number (src/detach.mjs). The stop is
     // judged again once per attempt: a node that Archon retries, or a later node of the same attempt, reads that verdict.
     const attempt = process.env.HB_RESUME_ATTEMPT;
-    const judged = path.join(outDir, 'implement-resume-judged.json');
     if (stop && resumed) {
       let last = null;
       try { last = readJson(judged).attempt; } catch { /* no resumed attempt has judged this stop yet */ }
@@ -4054,11 +4054,14 @@ async function implementComplete(outDir, mode = '', maxTries = '5') {
     evaluation = randomUUID();
     fs.appendFileSync(sequence, `${JSON.stringify({ run, n, id: evaluation, valid: !error, status, result })}\n`);
   }
-  // An implement try (only a new run starts one) replaces any earlier stop with its own. Inside a resume the only
-  // evaluation is of the stopped report's rest, which the resumed judgement wrote; it never changes the stop.
-  if (!resumed) {
-    if (decisions.length) writeJson(stopFile, { coordinatorItems: decisions, remaining: reported, message });
-    else fs.rmSync(stopFile, { force: true });
+  // An implement try replaces any earlier stop with its own, in a new run and in a resume whose build step was cut off or
+  // had failed (DH-2801). That verdict is the attempt's own, so the final node reads it and does not judge the new stop as
+  // an old one. A judgement of the last report, which a resume makes without a builder, never changes the stop.
+  if (mode !== 'judge' && !repeating) {
+    if (decisions.length) {
+      writeJson(stopFile, { coordinatorItems: decisions, remaining: reported, message });
+      if (resumed) writeJson(judged, { attempt: process.env.HB_RESUME_ATTEMPT });
+    } else fs.rmSync(stopFile, { force: true });
   }
   if (rule || stop) return console.log(message);
   if (!ok) {

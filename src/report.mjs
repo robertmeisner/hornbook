@@ -214,7 +214,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
     for (const x of inFlight) {
       const first = String(x.user_message ?? '').trim().split(/\s+/)[0];
       const id = TASK_ID.test(first) ? first : String(x.id ?? '').slice(0, 8);
-      // Shown as running with its process gone: it waits on a person, who saves it with hb run --wait (DH-1969).
+      // Shown as running with its process gone: it waits on a person, who goes on with it or gives it up (DH-1969, DH-2801).
       if (x.status === 'running' && ownerGone(x)) { needsYou.push({ id, outcome: 'Run stopped', result: goneAnswer(x.id, currentWorkflow(x.workflow_name)) }); continue; }
       running.push({
         id,

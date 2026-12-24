@@ -223,8 +223,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --clear-route-hold <route> --as host:name
     clear a stored hold on a provider route (missing credits, or a usage limit the provider lifted
     early), so launches that use it start again
-  run --resume <run-id> --as host:name  continue a failed hornbook-task run in place through
-    Archon's resume, keeping its worktree, uncommitted files, release and claim
+  run --resume <run-id> --as host:name  continue a hornbook-task run in place through Archon's
+    resume, keeping its worktree, uncommitted files, release and claim: a failed run, or one still
+    shown as running after a restart ended its process
   run --adopt <run-id> --as host:name   adopt an ownerless terminal hornbook-task run into a new
     Archon run on the same worktree; the original run stays as it was
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts

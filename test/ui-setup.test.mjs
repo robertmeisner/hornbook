@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { setup, snapshot, task } from './backlog-helpers.mjs';
+import { importCommits, setup, snapshot, task } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi, until } from './ui-page-helpers.mjs';
 import { lockPath, statePath } from '../src/names.mjs';
 import { dateText } from '../src/ui-components.mjs';
@@ -42,6 +42,9 @@ const fixture = () => snapshot('ui-setup', () => {
   }
   git(p.project, 'add', 'docs');
   git(p.project, 'commit', '-qm', 'guide');
+  const hb = JSON.parse(git(p.remote, 'show', 'hb/backlog:hb.json'));
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': JSON.stringify({ ...hb, taskLimits: { large: { supportFiles: 60 } } }) } }]);
+  git(p.project, 'fetch', '-q', 'origin');
   return p;
 });
 
@@ -66,6 +69,7 @@ const RELEASES = {
     tools: { rtk: { version: '1.3.0' } },
     components: { archon: component('tool', '0.14.0'), rtk: { ...component('tool', '1.3.0'), ...RTK_INFO }, ponytail: component('plugin', '5.3.3'), egm: component('plugin', '0.1.1'),
       'read-guard': component('plugin', 'local-aa11'), policy: component('policy', 'local-po11'), authoring: component('skills', 'local-sk11') },
+    buildModels: { default: { model: 'opus', class: 'frontier' } },
     archon: { provider: 'claude', model: 'opus', effort: 'high', modelSource: 'set:mixed', models: {
       'hornbook-task': { implement: { provider: 'claude', model: 'opus', effort: 'high' }, review: { provider: 'codex', model: 'gpt-6.2-sol', effort: 'medium' } },
     } },
@@ -239,7 +243,9 @@ test('settings case: the step mapping, efforts, profiles and each setting match 
     assert.equal(setting('Spend limit dayUsd'), `Spend limit dayUsd 40 ${manifest}`);
     assert.equal(setting('Checks'), `Checks test: npm test ${manifest}`);
     assert.equal(setting('LFS in runs'), `LFS in runs pointers ${manifest}`);
-    assert.match(setting('Fast lane'), /^Fast lane on; task size small, up to 3 criteria; maxFiles 2, maxLines 120, maxSupportFiles 6, maxSupportLines 600; auto selection off /);
+    assert.match(setting('Fast lane'), /^Fast lane on; auto selection off /);
+    // The release's record of the model that builds gives the word, and the project's own numbers are marked.
+    assert.ok(setting('Task size').startsWith('Task size large (from opus, the model that builds, class frontier); criteria 8, checks 40, planSteps 12, sourceFiles 2 (fastLane), sourceLines 120 (fastLane), supportFiles 60 (own), supportLines 1800, characters 80000 (advice above 40000) '), setting('Task size'));
     assert.match(setting('Fast lane'), ledger);
     assert.match(setting('Parallel places'), /^Parallel places 5 /);
     assert.match(setting('Parallel places'), ledger);

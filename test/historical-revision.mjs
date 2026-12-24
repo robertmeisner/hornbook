@@ -35,6 +35,16 @@ export const fastLane = {
   },
 };
 
+// The last task script that knows the word taskSize but neither the setting taskLimits nor a selection's own numbers.
+export const beforeTaskLimits = {
+  original: '08a22020ab17db05b3da9c8cf7c94581343de321',
+  timestamp: 1798105771,
+  subject: 'Activate Hornbook 0.12.750 for two reviewed repairs',
+  pins: {
+    '.hornbook/bin': 'e4267d3cef6b358d6ab005e7eceed2cc2b8487b9',
+  },
+};
+
 export const retainedHost = {
   original: 'cd9b31de06c87ee1fa6d298940bd2ea3bf4fe6d1',
   timestamp: 1794528881,

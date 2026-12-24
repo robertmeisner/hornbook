@@ -76,8 +76,8 @@ test('selection refuses missing or excessive criteria and missing scope', () => 
   const original = fs.readFileSync(file, 'utf8');
   const select = () => task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'human:robert', fail: true });
   for (const [content, reason] of [
-    ['', /one to three/],
-    ['- [ ] #1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four', /one to three/],
+    ['', /one to 3 /],
+    ['- [ ] #1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four', /one to 3 /],
     ['- [ ] One', /numbered/],
   ]) {
     fs.writeFileSync(file, original.replace(/(<!-- AC:BEGIN -->)[\s\S]*?(<!-- AC:END -->)/, `$1\n${content}\n$2`));

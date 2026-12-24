@@ -193,9 +193,9 @@ const decisions = (project) => task(project, ['history', '--task', 'DH-1', '--js
 const sizeOf = (project) => task(project, ['show', 'DH-1', '--json']).size;
 const CHANNEL = ['--channel', 'chat: "Publish READY"'];
 
-test('init writes the budget and show reports the task size', () => {
+test('init writes no budget and show reports the task size', () => {
   const { project } = fixtures.tasks(1);
-  assert.equal(JSON.parse(git(project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 40000);
+  assert.equal(JSON.parse(git(project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, undefined);
   const show = task(project, ['show', 'DH-1', '--json']);
   assert.deepEqual(show.size, taskSize({ ...show, title: show.meta.title }, {}));
 });
@@ -303,6 +303,69 @@ test('groom advises tightening above 20000 characters and only the configured bu
   task(done.project, ['claim', 'DH-1'], { as: 'codex:w1' });
   advance(done.project, 'DH-1', 'DONE');
   assert.deepEqual(findings(done.project, 'long-run-text'), []);
+});
+
+// DH-1 with `criteria` criteria, `steps` plan steps, `paths` paths and a run text of `chars` characters, under the word `size`.
+function shaped({ size, criteria = 1, steps = 1, paths = 1, chars }) {
+  const p = fixtures.tasks(1);
+  task(p.project, ['set', 'taskSize', size], { as: 'human:robert' });
+  const file = taskPath(p.project, 'DH-1');
+  const numbered = (n, line) => Array.from({ length: n }, (_, i) => line(i + 1)).join('\n');
+  const write = (description) => {
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8')
+      .replace(/(<!-- AC:BEGIN -->\n)[^]*?(\n<!-- AC:END -->)/, (_, a, b) => `${a}${numbered(criteria, (n) => `- [ ] #${n} Part ${n} works`)}${b}`)
+      .replace(/(<!-- SECTION:PLAN:BEGIN -->\n)[^]*?(\n<!-- SECTION:PLAN:END -->)/, (_, a, b) => `${a}${numbered(steps, (n) => `${n}. Step`)}${b}`)
+      .replace(/(<!-- SECTION:DESCRIPTION:BEGIN -->\n)[^]*?(\n<!-- SECTION:DESCRIPTION:END -->)/, (_, a, b) => `${a}${description}${b}`)
+      .replace(/^paths:(.*\n(  - .*\n)*)/m, `paths:\n${numbered(paths, (n) => `  - src/part-${n}.mjs`)}\n`));
+    task(p.project, ['save', 'DH-1'], { as: 'claude:coord' });
+  };
+  write('x');
+  if (chars) write('x'.repeat(chars - sizeOf(p.project).chars + 1));
+  if (chars) assert.equal(sizeOf(p.project).chars, chars);
+  return p;
+}
+const SIZE_RULES = ['oversized', 'task-checks', 'long-run-text', 'over-budget'];
+const advice = ({ project }) => task(project, ['groom', '--json']).findings.filter((f) => SIZE_RULES.includes(f.rule));
+const ready = ({ project }) => run(project, ['ready', 'DH-1', ...CHANNEL, '--dry-run'], { as: 'human:robert' }).stderr;
+
+test('groom and ready compare a task with the numbers of its own size', () => {
+  const full = { criteria: 8, steps: 12, paths: 50, chars: 39000 };
+  for (const [shape, rules, said] of [
+    [{ size: 'large', ...full }, []],
+    [{ size: 'large', ...full, paths: 60 }, []],
+    [{ size: 'large', ...full, steps: 13 }, ['oversized'], /13 plan steps, .*12.*consider splitting/],
+    [{ size: 'large', chars: 40000 }, []],
+    [{ size: 'large', chars: 40001 }, ['long-run-text'], /40001 characters, over the 40000-character .* budget of 80000/],
+    [{ size: 'small', criteria: 5, steps: 20, paths: 15, chars: 20000 }, []],
+    [{ size: 'small', steps: 21 }, ['oversized'], /^size XL: .* 21 plan steps, 1 paths; consider splitting$/],
+    [{ size: 'small', paths: 16 }, ['oversized'], /^size XL: /],
+    [{ size: 'small', criteria: 6 }, ['task-checks'], /^6 criteria, /],
+    [{ size: 'small', chars: 20001 }, ['long-run-text', 'oversized'], /./],
+  ]) {
+    const findings = advice(shaped(shape));
+    assert.deepEqual(findings.map((f) => f.rule).sort(), rules, JSON.stringify(shape));
+    if (said) assert.match(findings[0].message, said);
+  }
+  for (const [size, limit] of [['large', 80000], ['small', 40000]]) {
+    assert.doesNotMatch(ready(shaped({ size, chars: limit })), /over the budget/);
+    const over = shaped({ size, chars: limit + 1 });
+    assert.match(ready(over), new RegExp(`run text is ${limit + 1} characters, over the budget of ${limit};`));
+    assert.ok(advice(over).some((f) => f.rule === 'over-budget'));
+  }
+});
+
+test('a small task keeps the size class advice until the project sets criteria, planSteps or characters for small', () => {
+  const p = shaped({ size: 'small', steps: 7, paths: 16 });
+  const rules = () => advice(p).map((f) => f.message);
+  const own = (small) => task(p.project, ['set', 'taskLimits', JSON.stringify({ small })], { as: 'human:robert' });
+  const xl = /^size XL: .* 7 plan steps, 16 paths; consider splitting$/;
+  assert.match(rules().join(), xl);
+  own({ sourceFiles: 30, supportLines: 900 });
+  assert.match(rules().join(), xl, 'numbers of files and lines change no advice');
+  own({ planSteps: 7 });
+  assert.deepEqual(rules(), []);
+  own({ characters: 50000 });
+  assert.match(rules().join(), /^7 plan steps, .*6.*consider splitting$/);
 });
 
 test('maxRunChars is set by a person as a positive integer and persists in the ledger', () => {

@@ -436,3 +436,45 @@ test('profile validation: each variant sees its own bytes while other validation
   assert.equal(new Set(variants.map((c) => c.cwd).concat(calls[0].cwd)).size, variants.length + 1, 'each variant runs in its own copy of the project');
   assert.deepEqual(results(result, 'archon validate ').map((r) => r.name), expected.map((e) => `archon validate ${e.label}`));
 });
+
+// DH-2821: the record beside the hashed bundle, of the model that builds, for each profile and for a run without one.
+const HORNBOOK_TASK = `name: hornbook-task
+description: Fixture with its own building step.
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: start # hb:gate
+    bash: echo start
+
+  - id: implement
+    depends_on: [start]
+    context: fresh
+    prompt: |
+      Build it with {{skill:x}}.
+`;
+const withTaskFlow = (dir) => {
+  fs.mkdirSync(path.join(dir, 'workflows/hornbook-task'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'workflows/hornbook-task/hornbook-task.yaml'), HORNBOOK_TASK);
+};
+test('the release records the class of the model that builds, not the label of the profile', async () => {
+  const labelled = {
+    'label-strong': { mapping: { default: 'claude/sonnet high' }, modelClass: 'frontier', accounts: { claude: { claudeConfigDir: path.join(ACCOUNTS, 'claude-a') } } },
+    'label-mid': { mapping: { default: 'claude/opus high' }, modelClass: 'mid', accounts: { claude: { claudeConfigDir: path.join(ACCOUNTS, 'claude-b') } } },
+  };
+  const recordOf = async (options) => readJson(path.join((await build(project({ edit: withTaskFlow, ...options }))).dir, 'release.json')).buildModels;
+  assert.deepEqual(await recordOf({ providerProfiles: { profiles: labelled, allowed: ['label-strong', 'label-mid'] } }), {
+    default: { model: 'sonnet', class: 'mid' },
+    profiles: { 'label-strong': { model: 'sonnet', class: 'mid' }, 'label-mid': { model: 'opus', class: 'frontier' } },
+  });
+  assert.deepEqual(await recordOf({}), { default: { model: 'opus', class: 'frontier' } });
+});
+
+test('a rebuild of the same version with other modelClasses asks for a new version and keeps the record', async () => {
+  const dir = project({ edit: withTaskFlow });
+  const first = await build(dir);
+  assert.equal((await build(dir)).unchanged, true);
+  writeJson(path.join(dir, 'harness.json'), { ...readJson(path.join(dir, 'harness.json')), modelClasses: { opus: 'mid' } });
+  await assert.rejects(build(dir), /already exists with a different modelClasses setting; bump the version/);
+  assert.equal(readJson(path.join(first.dir, 'release.json')).buildModels.default.class, 'frontier');
+});

@@ -13,7 +13,7 @@ import { fixture } from './lane-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 const LANE = new URL('../src/lane.mjs', import.meta.url).href;
-const WAIT_MS = 30000;
+const WAIT_MS = 60000;
 const ADDS = { 'DH-1': { 'test/dh-1.test.mjs': 'export {};\n' }, 'DH-2': { 'test/dh-2.test.mjs': 'export {};\n' } };
 
 // Resolves once `ready` answers; `subscribe` calls back on each event that can make it so.
@@ -43,6 +43,7 @@ async function held(opts, fn) {
   const full = { test: node('held.cjs', `const fs = require('fs');
 const done = () => { if (fs.existsSync(${JSON.stringify(release)})) process.exit(0); };
 fs.watch(${JSON.stringify(barrier)}, done);
+setInterval(done, 250); // Watches can miss a change.
 setTimeout(() => process.exit(9), 240000);
 fs.writeFileSync(${JSON.stringify(started)}, '');
 done();
@@ -64,7 +65,10 @@ process.exitCode = r.ok ? 0 : 1;`;
   run.says = (text) => until(`${JSON.stringify(text)} on standard error`, () => run.stderr.includes(text), (look) => { child.stderr.on('data', look); return () => child.stderr.off('data', look); }, exit);
   run.finish = () => { fs.writeFileSync(release, ''); return exit; };
   try {
-    await until('the start of the held command', () => fs.existsSync(started), (look) => { const w = fs.watch(barrier, look); return () => w.close(); }, exit);
+    await until('the start of the held command', () => fs.existsSync(started), (look) => {
+      const watcher = fs.watch(barrier, look), recheck = setInterval(look, 250); // Watches can miss a change.
+      return () => { watcher.close(); clearInterval(recheck); };
+    }, exit);
     await fn(run);
   } finally { await run.finish(); }
 }

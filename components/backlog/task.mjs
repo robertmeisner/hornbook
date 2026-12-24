@@ -740,7 +740,8 @@ export function stepView(model, id, actor) {
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, batchBaseline: d.batchBaseline, taskHead: d.inputs.taskBranch ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
     verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, pausedRuns: pausedRunIds, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
-      ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
+      ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation'),
+        stage: d.stage, taskHead: d.inputs.taskBranch }) : null,
   };
 }
 

@@ -134,6 +134,26 @@ test('quota pause record', async () => {
   assert.deepEqual(record().quotaStops, [entry]);
 });
 
+test('a check of a paused run names how it goes on', async () => {
+  const check = () => {
+    const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /quota: paused on a provider usage limit/);
+    return ['--resume', '--cancel'].filter((way) => res.stderr.includes(`hb run ${way} ${UUID}`));
+  };
+  launch(null);
+  provenance(null);
+  const build = { ...pausedRun(), workflow_name: 'hornbook-task', user_message: 'implement the change' };
+  runs([build]);
+  assert.deepEqual(check(), ['--resume', '--cancel'], 'a build paused on the limit');
+  // The recorded usage-limit stop is history once the same run waits for a decision.
+  runs([{ ...build, metadata: { wait: { pauseId: 'pause-2', kind: 'attention', nodeId: 'implement-decision-wait', form: 'message' } } }]);
+  assert.deepEqual(check(), [], 'a build paused for a decision');
+  launch(null);
+  runs([{ ...build, workflow_name: 'hornbook-groom' }]);
+  assert.deepEqual(check(), ['--cancel'], 'a groom paused on the limit');
+});
+
 test('quota failed record', async () => {
   launch(null);
   provenance(null);

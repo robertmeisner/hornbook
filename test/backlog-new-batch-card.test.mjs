@@ -87,6 +87,17 @@ test('a bad second entry refuses the whole batch, naming the entry and the key, 
   assert.equal(task(p.project, ['list', '--json']).tasks.length, count);
 });
 
+test('a batch file that is not valid JSON is named in the refusal', () => {
+  const before = ledgerTip(p.remote);
+  const file = path.join(tmp(), 'broken.json');
+  fs.writeFileSync(file, '{,');
+  const res = run(p.project, ['new', '--batch', file], { as: CO });
+  assert.equal(res.status, 1, res.stdout);
+  assert.ok(res.stderr.includes(`--batch ${file} `), res.stderr);
+  assert.match(res.stderr, /Expected property name or '}' in JSON at position 1/);
+  assert.equal(ledgerTip(p.remote), before);
+});
+
 test('a batch card names what it depends on and who works on it', () => {
   const [known] = create([FIX]);
   const before = ledgerTip(p.remote);

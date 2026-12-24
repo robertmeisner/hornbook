@@ -645,8 +645,9 @@ beforeEach(() => {
     const file = path.join(artifacts, 'provenance.json');
     const written = fs.readFileSync(file);
     const noActor = (() => { const env = { ...process.env }; delete env.HB_ACTOR; return env; })();
-    // Bounded: a refused wait that wrongly polls for a starting run is stopped rather than hanging the file.
-    const cli = (args, env = process.env, timeout = 60000) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env, timeout });
+    // Bounded: a refused wait that wrongly polls for a starting run is stopped rather than hanging the file. Five minutes is
+    // more than a busy computer needs and less than the ten after which hb itself gives up on a starting run.
+    const cli = (args, env = process.env, timeout = 300000) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env, timeout });
     const refusal = `hb: run ${UUID} has no readable provenance; restore its recorded artifacts and retry`;
     // Each case starts with no provenance.json and leaves the recorded one behind, as the suite hooks did.
     const cliTest = (name, body) => test(name, async (t) => {

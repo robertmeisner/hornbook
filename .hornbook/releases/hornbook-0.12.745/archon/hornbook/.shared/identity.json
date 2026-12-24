@@ -1,8 +1,0 @@
-{
-  "release": "hornbook-0.12.745",
-  "lockFingerprint": "5fda081ad14b108cb88aaa77efcfba908a822bf0a08c578061fa87226920a690",
-  "provider": "codex",
-  "model": "gpt-6.2-sol",
-  "effort": "high",
-  "modelSource": "workflow-models.yaml"
-}

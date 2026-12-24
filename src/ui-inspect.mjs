@@ -37,7 +37,8 @@ export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', hom
 
 // Starts the browser with a fresh profile folder made under `profileIn` and returns { pid, profile, send, on, close,
 // commandMs }. Every command fails at its deadline or when the browser exits, so a hung browser fails instead of hanging.
-export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000 } = {}) {
+// close waits `helperMs` for the browser's helpers after the browser itself has ended.
+export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000, helperMs = 5000 } = {}) {
   const profile = fs.mkdtempSync(path.join(profileIn, prefix));
   // --disable-gpu alone still starts Chrome's software 3D renderer, which loads the system's graphics drivers before the
   // first frame; --disable-software-rasterizer leaves it out (DH-2753).
@@ -53,6 +54,8 @@ export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'h
   let exited = null;
   const failAll = (e) => { for (const { reject } of pending.values()) reject(e); pending.clear(); };
   const closed = new Promise(resolve => child.once('close', resolve));
+  // A browser that could not start has no process id and sends no exit event, only its error.
+  const ended = new Promise(resolve => child.once(child.pid === undefined ? 'error' : 'exit', resolve));
   child.on('exit', (code, signal) => {
     exited = new Error(`the browser exited (${signal ?? code}) ${stderr.trim().split('\n').at(-1) ?? ''}`.trim());
     failAll(exited);
@@ -87,23 +90,25 @@ export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'h
   });
   const on = (listen) => { listeners.add(listen); return () => listeners.delete(listen); };
   const close = async () => {
-    // Chrome helpers can still hold the pipes after the main process exits.
     if (!exited) send('Browser.close').catch(() => { if (!exited) child.kill(); });
     const kill = setTimeout(() => child.kill('SIGKILL'), 5000);
-    let deadline;
+    let deadline, helpers;
     try {
-      await Promise.race([closed, new Promise((_, reject) => {
+      await Promise.race([ended, new Promise((_, reject) => {
         deadline = setTimeout(() => {
           const error = new Error('browser shutdown timed out');
           failAll(error);
-          for (const pipe of child.stdio) pipe?.destroy();
-          child.unref();
           reject(error);
-        }, 6000);
+        }, 60000);
       })]);
+      // Chrome helpers can still hold the pipes, and write into the profile, after the main process exits.
+      await Promise.race([closed, new Promise(resolve => { helpers = setTimeout(resolve, helperMs); })]);
     } finally {
       clearTimeout(kill);
       clearTimeout(deadline);
+      clearTimeout(helpers);
+      for (const pipe of child.stdio) pipe?.destroy();
+      child.unref();
       process.off('exit', onExit);
       // rm retries busy entries, but cannot detect a late write after success.
       for (let attempt = 0; attempt < 3; attempt++) {

@@ -1,16 +1,26 @@
-// DH-2359: an unticked after-landing line that names a waiting period ("seven days", "a seven-day window", "48 hours")
-// holds a task's accept step until that period has passed since the task reached ACCEPTANCE. Pure: it reads only the
-// items and times it is given (stepView in task.mjs passes the counted verify receipt's time and model.now).
+// DH-2359: an unticked after-landing line that sets a time after the landing ("after 24 hours", "two days later", "the
+// first seven-day window") holds a task's accept step until that time has passed since the task reached ACCEPTANCE. Any
+// other length of time in the line ("two minutes shorter", "in under an hour") is no wait (DH-2848). Pure: it reads only
+// the items and times it is given (stepView in task.mjs passes the counted verify receipt's time and model.now).
 
 const WORDS = ['a', 'an', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen'];
 const UNIT_MS = { minute: 60e3, hour: 3600e3, day: 86400e3, week: 7 * 86400e3 };
-const PERIOD = new RegExp(`\\b(\\d+|${WORDS.join('|')})[ -](minute|hour|day|week)s?\\b`, 'gi');
+const NUM = `(\\d+|${WORDS.join('|')})`;
+const UNIT = '(minute|hour|day|week)s?\\b';
+// The wordings that set a time after the landing, each giving a number and a unit.
+const WAITS = [
+  `\\bafter (?:at least )?${NUM}[ -]${UNIT}`,
+  // "the first week" and "the next day" give no number and mean one.
+  `\\b(?:first|next) (?:${NUM}[ -])?${UNIT}`,
+  // Not the "5 hours" of "1.5 hours later", and not a limit such as "within 4 minutes after the landing".
+  `(?<!\\d[.,/]|\\bwithin )\\b${NUM}[ -]${UNIT} (?:later|after (?:the |its )?landing)\\b`,
+].map((source) => new RegExp(source, 'gi'));
 const count = (n) => (/^\d+$/.test(n) ? Number(n) : Math.max(1, WORDS.indexOf(n) - 1));
 
-// The longest period one line names, as { period, ms }, or null.
+// The longest wait one line names, as { period, ms }, or null.
 export function periodOf(text) {
   let best = null;
-  for (const [, num, unit] of String(text).matchAll(PERIOD)) {
+  for (const [, num = 'one', unit] of WAITS.flatMap((wait) => [...String(text).matchAll(wait)])) {
     const n = count(num.toLowerCase());
     const u = unit.toLowerCase();
     const ms = n * UNIT_MS[u];

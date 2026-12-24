@@ -67,7 +67,7 @@ function newest(dir, top = true) {
 // or { mode: 'archive', tips } for one --archive saves and then removes.
 const RETIRE = new WeakMap();
 
-const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+export const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 const heldStops = (project) => [...operatorStops(project).values()].filter((row) => !row.operatorStopResolution);
 // The unresolved operator stops: hb's own records and the runs Archon lists as stopped.
 const holdsOf = (project, runs) => [...heldStops(project), ...runs.filter(isOperatorStop).map((run) => ({
@@ -361,7 +361,7 @@ export function leftovers(project) {
 // A finished integration's own journal in this checkout: null when there is none, { problem } when it cannot prove a
 // finished integration, else { j }, or { j, refused: true } for one refused for good, by its stored kind and by the
 // refusal table, before it chose a candidate (DH-1575). Rechecked before removal, because the file is ordinary project state.
-function journal(project, id) {
+export function journal(project, id) {
   if (!/^[A-Za-z0-9._-]+$/.test(id)) return { problem: `run ${id} cannot name an integration journal` };
   const file = statePath(project, 'integration', `${id}.json`);
   const rel = path.relative(project, file);
@@ -636,14 +636,15 @@ function stageBarAt(stages, ids) {
   return open === undefined ? null : stages.has(open) ? `task ${open} is ${stages.get(open)}` : `task ${open} is not on the backlog`;
 }
 
-// Each task's stage on the freshly fetched backlog, read as the plan reads it; throws when there is no backlog or it
-// cannot be read (hb clean --records, DH-1651).
-export function fetchedStages(project) {
+// The freshly fetched backlog, read as the plan reads it; throws when there is none or it cannot be read.
+export function fetchedBacklog(project) {
   must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
   const tasks = backlog(project, refs(project).origin.get('hb/backlog'));
   if (!tasks) throw new Error('origin has no hb/backlog: the task stages cannot be read');
-  return tasks.stages;
+  return tasks;
 }
+// Each task's stage on it (hb clean --records, DH-1651).
+export const fetchedStages = (project) => fetchedBacklog(project).stages;
 
 // Folder size in bytes from lstat alone, without the worktree's top-level .git file.
 function size(dir, top = true) {

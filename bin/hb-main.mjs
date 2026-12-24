@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, goneNext, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, goneNext, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, recordedHere, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { readHostLoad } from '../src/host-load.mjs';
@@ -53,6 +53,7 @@ import { installRefTools, platformLine } from '../src/tools.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { modelPlanLines } from '../src/start-models.mjs';
 import { savePreview } from '../src/clean-preview.mjs';
+import { cleanFinished } from '../src/clean-finished.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
 import { noteWarnings } from '../src/doctor-warnings.mjs';
@@ -1874,6 +1875,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
     } finally {
       closeCommittedMemo();
+      // DH-2910: after any verdict this call recorded, a refused landing's too, whether or not the run gave back its own folder.
+      const checked = cmd === 'run' && (opts.check ?? opts.wait);
+      if (recordedHere.has(checked)) timed('retire', () => cleanFinished(project, checked));
       const line = checkTiming && checkTimingLine(checkTiming);
       if (line) console.error(line);
     }

@@ -1544,8 +1544,11 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
 }
 
 const RUNS = (project) => statePath(project, 'runs.jsonl');
+// The runs whose verdict this process wrote down: a landing that is then refused has one too (DH-2910).
+export const recordedHere = new Set();
 export function appendRunsLine(project, line) {
   appendJournal(RUNS(project), line);
+  if (settledRunLine(line)) recordedHere.add(line.run);
   shareSpendLine(project, line);
 }
 // Intent and identity must survive a crash in the order in which they were observed.

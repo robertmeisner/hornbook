@@ -75,7 +75,7 @@ describe('the pages that show runs, drawn', { skip }, () => {
         cut: [...table.querySelectorAll('td, td *')].filter((el) => el.checkVisibility() && hides(el)).map((el) => el.textContent) };
     });
     assert.equal(list.columns, 6);
-    assert.ok(list.text.includes('Stopped on purpose · claude:shop-coordinator') && list.text.includes('Cancelled by claude:shop-coordinator after the step implement had failed: '), `the added attempt is drawn: ${list.text}`);
+    assert.ok(list.text.includes('Cancelled · claude:shop-coordinator') && list.text.includes('Cancelled by claude:shop-coordinator after the step implement had failed: '), `the added attempt is drawn: ${list.text}`);
     assert.ok(list.needs <= list.has, `the failed attempts need ${list.needs} px in a panel of ${list.has} px`);
     assert.deepEqual(list.cut, [], 'every cell shows its whole text');
   });

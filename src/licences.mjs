@@ -91,7 +91,15 @@ export function photoNotices(root = builderRoot) {
     ...[...byPhoto.values()].map((ps) => `- **${ps.map((p) => p.file).join(', ')}**: photo by ${ps[0].photographer} (${ps[0].profile}), source ${ps[0].photo}`), ''];
 }
 
-export const renderCommittedNotices = (root = builderRoot) => renderNotices(loadManifest(root, { offline: true }), readJson(lockPath(root)), photoNotices(root));
+// DH-2892: the 3D library the worlds of Fun mode are drawn with (components/fun-worlds/three/version.json); none when the file is absent.
+export function libraryNotices(root = builderRoot) {
+  const l = readJson(path.join(root, 'components', 'fun-worlds', 'three', 'version.json'), null);
+  if (!l) return [];
+  return ['## 3D library of the worlds of Fun mode', '', 'Copied unchanged into the package with `components/fun-worlds/three/`, its licence text beside it.', '',
+    `- **${l.name}** ${l.version}, licence ${l.licence}, source ${l.source}`, ''];
+}
+
+export const renderCommittedNotices = (root = builderRoot) => renderNotices(loadManifest(root, { offline: true }), readJson(lockPath(root)), [...photoNotices(root), ...libraryNotices(root)]);
 
 if (!compiled && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   fs.writeFileSync(path.join(builderRoot, NOTICES), renderCommittedNotices());

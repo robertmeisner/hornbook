@@ -24,7 +24,7 @@ import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { monitorStatus, monitorStatusText, probePump, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { quotaWays } from '../components/backlog/lib/continuation.mjs';
-import { clearNote, noteLines, saveNote } from '../src/coordinator-note.mjs';
+import { clearNote, markNoteRead, noteLines, noteList, saveNote } from '../src/coordinator-note.mjs';
 import { CAP, OUTPUT_LIMIT, changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
 import { agentSession, coordinatorOf, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
@@ -1526,15 +1526,23 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (harness) for (const line of noteLines(project)) console.log(line);
       }
     },
-    // The coordinator's one local note (DH-2614); hb start and hb brief show it, so there is no command to print it.
+    // The coordinator's one local note (DH-2614), its read mark and the notes before it (DH-2914).
     note() {
       const [sub, ...rest] = args;
-      if (!(sub === 'save' ? rest.length === 1 : sub === 'clear' && !rest.length) || Object.keys(opts).some((k) => !['project', 'as'].includes(k))) throw new Error(`usage: ${HELP.note}`);
-      const by = { as: opts.as, roles: (id) => taskScript(project, ['start', '--as', id, '--json', '--no-fetch']).roles };
+      if (!['save', 'read', 'list', 'clear'].includes(sub) || rest.length !== (sub === 'save' ? 1 : 0) || (opts.all && sub !== 'clear') || Object.keys(opts).some((k) => !['project', 'as', 'all'].includes(k))) throw new Error(`usage: ${HELP.note}`);
+      if (sub === 'list') return console.log(noteList(project).join('\n'));
+      const by = { as: opts.as, all: opts.all, roles: (id) => taskScript(project, ['start', '--as', id, '--json', '--no-fetch']).roles };
       if (sub === 'save') {
-        saveNote(project, rest[0], by);
-        console.log('coordinator note saved on this computer; hb start and hb brief show it in every worktree of this repository');
-      } else console.log(clearNote(project, by) ? 'coordinator note cleared' : 'there is no coordinator note to clear');
+        const reset = saveNote(project, rest[0], by);
+        console.log(`coordinator note saved on this computer; hb start and hb brief show it in every worktree of this repository${reset ? '; the earlier notes could not be used and are no longer listed' : ''}`);
+      } else if (sub === 'read') {
+        const read = markNoteRead(project, by);
+        console.log(!read ? 'there is no coordinator note to mark as read' : read.already ? `coordinator note already read by ${read.actor} at ${read.at}` : 'coordinator note marked as read; hb note list shows it again');
+      } else {
+        const { removed, unsure } = clearNote(project, by);
+        console.log(!removed ? 'there is no coordinator note to clear' : opts.all ? 'coordinator note and its history cleared'
+          : `coordinator note cleared${unsure ? '; the history of earlier notes cannot be read and may still hold its text: hb note clear --all removes it' : ''}`);
+      }
     },
     // Read only: waits for the next thing that needs the coordinator and exits, so a host waking on a finished command wakes it.
     async watch() {

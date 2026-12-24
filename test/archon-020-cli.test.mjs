@@ -66,6 +66,24 @@ test('resume names the full run', async () => {
 const log = path.join(TEST_TMP, 'operator.jsonl');
 const commands = () => fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
 
+test('a new run stops at a flagged request instead of changing its model, and a resumed run keeps its own config', async () => {
+  for (const args of [['run', 'demo', 'hello world'], ['run', 'demo', '--workflow-source', 'local', 'hello world'],
+    ['run', 'demo', 'hello world', '--adopt', id]]) {
+    writeFile(log, '');
+    const { code, output } = await launch(...args);
+    assert.equal(code, 0, output);
+    const [start] = commands();
+    assert.ok(start.includes('--config'), JSON.stringify(start));
+    assert.match(fs.readFileSync(start[start.indexOf('--config') + 1], 'utf8'), /^env:\r?\n  CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1"$/m);
+    assert.equal(start[start.indexOf('--message') + 1], 'hello world');
+    if (args.includes('--adopt')) assert.equal(start[start.indexOf('--adopt') + 1], id);
+  }
+  writeFile(log, '');
+  const { code, output } = await launch('resume', id);
+  assert.equal(code, 0, output);
+  assert.equal(commands()[0].includes('--config'), false);
+});
+
 for (const flag of ['pending', 'stall', 'deadline']) {
   test('follows a ' + flag + ' response through completion', async t => {
     const file = path.join(TEST_TMP, flag);

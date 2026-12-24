@@ -167,14 +167,14 @@ for (const provider of ['claude', 'codex']) {
 
   // The cap keeps a reserve of about 1,000 characters above the prompt, so a change adding a few sentences leaves this test alone;
   // a change that uses the reserve up raises the cap by about 1,000 (the history stays in git and the tasks).
-  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 34,000 characters`, (t) => {
+  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 35,000 characters`, (t) => {
     const yaml = builds[provider].workflows['hornbook-task'];
     const lines = yaml.split('\n');
     const start = lines.findIndex((l) => /^ {6}prompt: \|$/.test(l));
     const end = lines.findIndex((l, i) => i > start && l.trim() && !l.startsWith(' '.repeat(8)));
     const size = lines.slice(start + 1, end).join('\n').length;
-    t.diagnostic(`the implement prompt is ${size} characters of 34,000`);
-    assert.ok(size > 10000 && size <= 34000, `the implement prompt is ${size} characters`);
+    t.diagnostic(`the implement prompt is ${size} characters of 35,000`);
+    assert.ok(size > 10000 && size <= 35000, `the implement prompt is ${size} characters`);
   });
 }
 

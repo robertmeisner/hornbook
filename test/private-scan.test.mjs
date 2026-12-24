@@ -105,3 +105,15 @@ test('a missing path or an unknown option stops with exit 2 and names no value',
 test('scanText keeps each category per line', () => {
   assert.deepEqual(scanText(`x\n${HOME} ${ADDRESS}`), [{ line: 2, category: 'home-path' }, { line: 2, category: 'email' }]);
 });
+
+test('a line of a million characters does not hold up the scan', () => {
+  const rules = new URL('../src/private-material.mjs', import.meta.url).href;
+  const code = `import { scanText } from ${JSON.stringify(rules)};
+    const word = 'a'.repeat(1_000_000);
+    console.log(JSON.stringify(scanText([word, word + ' ' + ${JSON.stringify(ADDRESS)}, 'x@a.' + word + '1'].join('\\n'))));`;
+  // The limit comes from outside, because a pattern that reads the word again and again blocks its own process.
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 180_000, windowsHide: true });
+  assert.notEqual(r.error?.code, 'ETIMEDOUT', 'the scan did not end within three minutes');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), [{ line: 2, category: 'email' }]);
+});

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import * as heavy from '../components/backlog/lib/heavy-checks.mjs';
+import { landingWorkers } from '../components/backlog/lib/landing-workers.mjs';
 import { ownTestsTogether } from '../src/own-tests.mjs';
 import { suiteArgs, testConcurrency } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -48,6 +49,19 @@ test('the suite takes the budget as its number of test files at once; any other 
   assert.equal(testConcurrency({ cores: 20, active: 1, workers: '4' }), 4);
   assert.equal(testConcurrency({ cores: 20, limit: 0, workers: '4' }), 4);
   assert.deepEqual(suiteArgs({ cores: 20, limit: 2, workers: '12' }), ['--test', '--test-timeout=1800000', '--test-concurrency=12', 'test/**/*.test.mjs']);
+});
+
+test('a landing gets max(floor(cores / limit), floor(cores * 0.9)), and three fifths on Windows, where builds are not lowered (DH-2832)', () => {
+  for (const platform of ['linux', 'darwin']) {
+    assert.equal(landingWorkers({ cores: 20, limit: 3, platform }), 18);
+    assert.equal(landingWorkers({ cores: 20, limit: 2, platform }), 18);
+    assert.equal(landingWorkers({ cores: 20, limit: 1, platform }), 20);
+    assert.equal(landingWorkers({ cores: 4, limit: 2, platform }), 3);
+    assert.equal(landingWorkers({ cores: 1, limit: 2, platform }), 1);
+    assert.equal(landingWorkers({ cores: 20, limit: 0, platform }), null);
+  }
+  assert.equal(landingWorkers({ cores: 20, limit: 3, platform: 'win32' }), 12);
+  assert.equal(landingWorkers({ cores: 20, limit: 0, platform: 'win32' }), null);
 });
 
 test('the own test files of a landing share the landing\'s number of workers (DH-2832)', (t) => {

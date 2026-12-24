@@ -9,13 +9,16 @@ import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { runsHolding } from './activation.mjs';
-import { archonProjects } from './archon.mjs';
+import { activeRelease, archonBin, archonProjects } from './archon.mjs';
+import { operatorCli } from './archon-cli.mjs';
+import { archonBase, ENGINE_DIR, engineHome } from './archon-home.mjs';
 import { forgetProject, listedProjects, projectsFile } from './changes.mjs';
 import { dirty, innerRepository, removeWorktree, worktrees } from './clean.mjs';
 import { deliverablesHeld } from './deliverables.mjs';
+import { quotePs } from './doctor.mjs';
 import { localRemotePath } from './edit.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
-import { exists, git, storeDir, walk } from './util.mjs';
+import { exists, git, storeDir, unlockFolders, walk } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { key, real, sizeText, workspaceFolders } from './run-records.mjs';
 
@@ -250,24 +253,31 @@ export function format(p) {
   return lines.join('\n');
 }
 
-// The registration Archon keeps of this project (its id and folder), read before the records step removes .harness/active.json,
-// which is how hb finds the active release's Archon. Archon 0.14.0 has no command to remove it.
+// The registration Archon keeps of this project (its id and folder) and the engine that can remove it, read before the
+// records step removes .harness/active.json, which is how hb finds the active release's Archon.
 function registration(project) {
   try {
     const here = real(project);
-    return { found: archonProjects(project).filter((a) => typeof a?.default_cwd === 'string' && real(a.default_cwd) === here) };
+    const { version } = activeRelease(project).tools.archon;
+    return { engine: operatorCli(version) ? { bin: archonBin(project), home: engineHome(version) } : null,
+      found: archonProjects(project).filter((a) => typeof a?.default_cwd === 'string' && real(a.default_cwd) === here) };
   } catch (e) { return { unavailable: e.message.split('\n')[0].trim() }; }
 }
 
+// The command that removes a registration, for the shell of this computer.
+const removalCommand = ({ bin, home }, id) => (process.platform === 'win32'
+  ? `$env:ARCHON_HOME=${quotePs(home)}; & ${quotePs(bin)} project remove --project ${quotePs(id)}`
+  : `ARCHON_HOME=${shellArg(home)} ${shellArg(bin)} project remove --project ${shellArg(id)}`);
+
 // What hb leaves, printed after a complete --yes: the registration, the folders other projects share, the person's own hooks.
 function remainder(project, reg) {
-  const web = 'open the Archon Web UI, find the project there and delete it (Archon 0.14.0 has no command to remove a project)';
-  const shared = SHARED.map((name) => path.join(storeDir(), name)).filter((dir) => exists(dir));
+  const web = 'open the Archon Web UI, find the project there and delete it';
+  const shared = [...SHARED.map((name) => path.join(storeDir(), name)), path.join(archonBase(), ENGINE_DIR)].filter((dir) => exists(dir));
   return ['hb left in place:',
     ...(reg.unavailable ? [`  Archon's registration of this project: Archon cannot be run from here (${reg.unavailable}), so its list of projects was not read; if the Archon Web UI lists this project, ${web}`]
-      : reg.found.length ? reg.found.map((a) => `  Archon's registration of this project: id ${a.id}, folder ${a.default_cwd}; to remove it, ${web}`)
+      : reg.found.length ? reg.found.map((a) => `  Archon's registration of this project: id ${a.id}, folder ${a.default_cwd}; to remove it, ${reg.engine ? `run: ${removalCommand(reg.engine, a.id)}` : web}`)
         : [`  Archon's registration of this project: Archon lists no project with the folder ${path.resolve(project)}; if the Archon Web UI lists it under another folder, delete it there`]),
-    ...shared.map((dir) => `  ${dir}, ${sizeOf(dir)}: other projects on this machine use it, so hb does not remove it`),
+    ...shared.map((dir) => `  ${dir}, ${sizeOf(dir)}: other projects on this machine may use it, so hb does not remove it`),
     '  your own hooks, such as the RTK hook in your Claude settings: hb never wrote them, so it does not touch them'];
 }
 
@@ -306,13 +316,6 @@ function batches(branches, budget) {
   return out;
 }
 const leaseArg = (b) => `--force-with-lease=refs/heads/${b.name}:${b.sha}`;
-
-// Archon 0.20.2 keeps a run's workflow files in read-only folders, which nothing can be deleted from (DH-2721). Gives the
-// owner access to each real folder; a link or a Windows junction is not a directory here, so what it points at stays as it is.
-function unlockFolders(dir) {
-  if ((fs.lstatSync(dir).mode & 0o700) !== 0o700) fs.chmodSync(dir, 0o700);
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) unlockFolders(path.join(dir, e.name));
-}
 
 // Runs the steps in order; one that fails stops the run and names itself, and the later ones are left undone. A step whose
 // work is already done has a skip reason (a function, when what it finds depends on the steps before it) and is not run.

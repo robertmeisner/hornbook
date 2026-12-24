@@ -482,7 +482,7 @@ export function remoteKey(url) {
   return s.toLowerCase() || null;
 }
 
-const quotePs = (s) => `'${String(s).replaceAll("'", "''")}'`;
+export const quotePs = (s) => `'${String(s).replaceAll("'", "''")}'`;
 // The command that moves a registration to `checkout`; Archon's /update-project keeps the project's id.
 // shortcut: Windows PowerShell 5.1 strips the inner double quotes of a native argument, so a name or folder with spaces
 // needs PowerShell 7.3 or later there.
@@ -536,7 +536,7 @@ export function gitConfigWarnings(counts, platform = process.platform) {
 export function gitTooOldWarnings(version) {
   const [major, minor] = (version ?? '').split('.').map(Number);
   if (!version || major > 2 || (major === 2 && minor >= 38)) return [];
-  return [`Git ${version} is too old for hb: with a Git older than Git 2.38, hb integrate cannot land a finished task, and its message speaks of a conflict that does not exist; install Git 2.38 or newer`];
+  return [`Git ${version} is too old for hb: with a Git older than Git 2.38, hb deliver cannot land a finished task, and its message speaks of a conflict that does not exist; install Git 2.38 or newer`];
 }
 
 // Only the releases below were observed repairing a copied backlog fixture worktree; this is evidence, not a minimum.

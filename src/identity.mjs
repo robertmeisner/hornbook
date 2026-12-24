@@ -65,14 +65,18 @@ function headOf(root) {
 function compute({ writeCache, files }) {
   // No optional lock: a status stopped mid-way would leave .git/index.lock in a shared hb clone and refuse its update.
   const statusCommand = writeCache ? ['--no-optional-locks', 'status'] : ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status'];
-  const head = git(builderRoot, 'rev-parse', 'HEAD');
-  const status = head.ok ? git(builderRoot, ...statusCommand, '--porcelain', '--untracked-files=no', '--', ...SOURCE) : null;
+  // Inside another project's checkout, such as its node_modules, HEAD names that project's commit and not hb's: only the
+  // top of a checkout has an empty prefix, and only there is the commit hb's own.
+  const head = git(builderRoot, 'rev-parse', 'HEAD', '--show-prefix');
+  const [commit, prefix] = head.stdout.split(/\r?\n/);
+  const own = head.ok && prefix === '';
+  const status = own ? git(builderRoot, ...statusCommand, '--porcelain', '--untracked-files=no', '--', ...SOURCE) : null;
   const tracked = !!status?.ok && status.stdout.trim() === '';
-  const clean = head.ok && git(builderRoot, ...statusCommand, '--porcelain', '--', ...CODE).stdout.trim() === '';
+  const clean = own && git(builderRoot, ...statusCommand, '--porcelain', '--', ...CODE).stdout.trim() === '';
   // Only the SOURCE paths this checkout holds: a builder without docs/guide/ has no HEAD:docs/guide id to ask for.
   const ids = tracked ? git(builderRoot, 'rev-parse', ...SOURCE.filter((p) => fs.existsSync(path.join(builderRoot, p))).map((p) => `HEAD:${p}`)) : null;
   // Finish Git synchronously inside the caller's local Git context. Only the probe awaits file I/O.
-  const revision = clean ? head.stdout.trim() : null;
+  const revision = clean ? commit : null;
   const source = ids?.ok ? `git:${sha256(ids.stdout)}` : null;
   if (files && !writeCache) return probeDigests(files).then(digests => assemble(files, revision, source, digests));
   return assemble(files, revision, source, new Map());

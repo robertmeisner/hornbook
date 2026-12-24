@@ -43,11 +43,13 @@ function end(status) {
 function when(what, ready, then) {
   const deadline = setTimeout(() => { console.log('never came: ' + what); say('end'); process.exit(2); }, 60000);
   const watcher = fs.watch(path.dirname(log), look);
+  const recheck = setInterval(look, 250); // Watches can miss a change.
   let done = false;
   function look() {
     if (done || !ready()) return;
     done = true;
     clearTimeout(deadline);
+    clearInterval(recheck);
     watcher.close();
     then();
   }

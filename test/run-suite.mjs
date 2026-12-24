@@ -141,12 +141,9 @@ const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick t
 const TEXT_READERS = [
   // guideText reads the index and every linked topic and checks for missing or unlinked topics. dh-29-guide also checks installed copies.
   // DH-1854: guide-index checks each topic page's opening summary.
-  [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton deepseek dh-29-guide ' +
-    'dh-509-workflow-skill-component dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning ' +
-    'guide-architecture guide-index guide-links guide-text model-sets models no-harness-guidance platform-support suggestions uninstall-records ' +
+  [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'deepseek dh-29-guide dh-776-node-policy dh-996-backlog-thinning ' +
+    'guide-architecture guide-index guide-links guide-text model-sets models uninstall-records ' +
     'archon-gitconfig archon-gitconfig-stale dh-74-backlog-skill groom-split-state hb-archon run-reused-skills'],
-  // DH-1703: backlog-documents refuses lines in the documents components/backlog/lib/documents.mjs copies.
-  [/^(?:README\.md|docs\/(?:guide|workflows|backlog|testing|capabilities|evidence|agent-guide|decision-record)\.md|docs\/guide\/[a-z0-9-]+\.md)$/, 'backlog-documents'],
   // guide-architecture also compares the diagram with the component and workflow directory names.
   [/^components\/(?!\.)(?!workflows\/\.)[^/]+\//, 'guide-architecture'],
   // guide-links reads the README and top-level Markdown and checks every entry in the guide directory.
@@ -166,16 +163,15 @@ const TEXT_READERS = [
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
   [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-about workflow-about-shipped workflow-schema-validation archon-workflows-020 dh-29-guide effort-hint'],
-  ['README.md', 'model-sets platform-support readme-quickstart readme-shape site step-cap trial-fixture uninstall-records'],
+  ['README.md', 'model-sets readme-quickstart readme-shape site step-cap trial-fixture uninstall-records'],
   // DH-1536: the README's former feature list, whose hb ui item two tests read, and whose links readme-shape checks.
   [/^docs\/guide(?:\.md|\/features\.md)$/, 'readme-shape'],
   ['docs/guide/features.md', 'dh-1293-doc-lines ui-connections'],
-  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component ' +
-    'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning ' +
-    'model-sets models no-harness-guidance step-cap suggestions uninstall-records ' +
+  ['docs/readme-reference.md', 'deepseek dh-1293-doc-lines dh-29-guide dh-776-node-policy dh-965-personal-instructions ' +
+    'dh-996-backlog-thinning model-sets models step-cap uninstall-records ' +
     'archon-gitconfig archon-gitconfig-stale dh-74-backlog-skill groom-split-state hb-archon run-reused-skills'],
-  ['docs/workflows.md', 'dh-787-required-fields dh-996-backlog-thinning groom-split-state integrate-runs model-sets models run-reused-skills step-cap suggestions'],
-  ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support step-cap'],
+  ['docs/workflows.md', 'dh-996-backlog-thinning groom-split-state integrate-runs model-sets models run-reused-skills step-cap'],
+  ['docs/capabilities.md', 'dh-776-node-policy dh-965-personal-instructions step-cap'],
   ['docs/agent-guide.md', 'dh-29-guide hb-archon outdated'],
   ['docs/testing.md', 'archon-gitconfig'],
   // DH-2402: skill-condition reads every shipped SKILL.md description through a folder walk, importing none.
@@ -205,16 +201,20 @@ const TEXT_READERS = [
   // import no command module; each caused a landing send-back (DH-2291, DH-2298). Solo 7.5 s and 41 s at load 27 to 30 on 2026-12-18.
   [/^components\/backlog\/(?:task|commands\/[^/]+)\.mjs$/, 'backlog-invariants backlog-landed backlog-result-cache backlog-run ' +
     'backlog-settings-owner next-step'],
+  // DH-2840: the programs these files run by path. Their cases about pages sit in test/scan/, so no page names them above.
+  ['components/backlog/commands/editing.mjs', 'backlog-skeleton'],
+  ['components/backlog/commands/grooming.mjs', 'dh-787-required-fields'],
+  ['components/backlog/commands/setup.mjs', 'backlog-documents'],
+  [/^(?:bin\/hb(?:-main|-project)?|src\/brief)\.mjs$/, 'no-harness-guidance'],
+  ['src/edit.mjs', 'dh-509-workflow-skill-component'],
   ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
-  ['components/delivery/skills/hb-batch/SKILL.md', 'backlog-settings-owner'],
-  ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning start-changes'],
-  ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse'],
-  ['components/delivery/skills/hb-delivery/backlog.md', 'backlog-settings-owner dh-996-backlog-thinning'],
-  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks backlog-skeleton check-reuse dh-1293-doc-lines dh-996-backlog-thinning outdated'],
+  ['components/delivery/skills/hb-coordinator/SKILL.md', 'dh-996-backlog-thinning start-changes'],
+  ['components/delivery/skills/hb-delivery/SKILL.md', 'check-reuse'],
+  ['components/delivery/skills/hb-delivery/backlog.md', 'dh-996-backlog-thinning'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks check-reuse dh-1293-doc-lines dh-996-backlog-thinning outdated'],
   [/^components\/delivery\/skills\/hb-delivery\//, 'dh-74-backlog-skill groom-split-state'],
   ['components/delivery/.claude-plugin/plugin.json', 'dh-74-backlog-skill'],
-  ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],
   ['components/workflows/.shared/task-fields.md', 'groom-rounds groom-split-state run-suggestions'],
   ['components/workflows/.shared/test-writes.cjs', 'dh-1244-check-writes'],
@@ -308,8 +308,9 @@ export function importersOf(cwd) {
 // its direct importers, because their text still names it.
 // DH-2746: of a module that more than WIDE_MODULE test files import, only the importers that use what changed since the
 // base commit, or all of them when names cannot settle it. `narrowed` holds each such module with all its importers.
+// DH-2840 lowered the limit from 100 to 30: replayed on 217 finished tasks, it took another 9 percent off this tier's work.
 // src/ui.mjs is never narrowed: the rule for views adds it without a change of its own.
-const WIDE_MODULE = 100;
+const WIDE_MODULE = 30;
 function directTests(cwd, roots, graph, base) {
   const blob = (commit, file) => spawnSync('git', ['cat-file', 'blob', `${commit}:${file}`], { cwd, encoding: 'utf8', maxBuffer: 2 ** 28, windowsHide: true });
   const tests = new Set();

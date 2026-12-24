@@ -1,4 +1,4 @@
-// DH-2746: for a changed module that more than 100 test files import, the changed tier selects the importers that import a
+// DH-2746: for a changed module that more than 30 (DH-2840) test files import, the changed tier selects the importers that import a
 // changed name, or a name of the same module that uses one, and every importer when names cannot settle it.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,7 +15,7 @@ const git = (...args) => {
   return r.stdout.trim();
 };
 
-// One repository for the file: the wide module, 101 test files that import its unrelated name and three special importers.
+// One repository for the file: the wide module, 31 test files that import its unrelated name and three special importers.
 const dir = fs.mkdtempSync(path.join(TEST_TMP, 'wide-module-'));
 const write = (name, text) => {
   fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
@@ -39,7 +39,7 @@ export const plain = 1;
 export const lonely = () => 1;
 `;
 const PLAIN = "import { plain } from '../src/wide.mjs';\n";
-const plainTests = Array.from({ length: 101 }, (_, i) => `test/plain-${String(i).padStart(3, '0')}.test.mjs`);
+const plainTests = Array.from({ length: 31 }, (_, i) => `test/plain-${String(i).padStart(3, '0')}.test.mjs`);
 const special = {
   'test/reader.test.mjs': `${PLAIN}import fs from 'node:fs';\nfs.readFileSync(new URL('../src/wide.mjs', import.meta.url), 'utf8');\n`,
   'test/renamed.test.mjs': "import {\n  plain,\n  uses as renamed,\n} from '../src/wide.mjs';\n",
@@ -84,11 +84,26 @@ test('a module over the limit selects the tests that import what changed', () =>
   assert.deepEqual(changedSelection(first, dir).files, SPECIAL);
 });
 
+test('with 31 importing files the two that use the changed name run, with 30 every one', () => {
+  git('checkout', '-q', '--detach', base);
+  for (const file of ['test/reader.test.mjs', 'test/whole.test.mjs', ...plainTests.slice(0, 2)]) fs.rmSync(path.join(dir, file));
+  write('test/direct.test.mjs', "import { uses } from '../src/wide.mjs';\n");
+  const over = commit('31 importers');
+  edit(over, 'helper(value) + 1', 'helper(value) + 2');
+  assert.deepEqual(changedSelection(over, dir).files, ['test/direct.test.mjs', 'test/renamed.test.mjs']);
+
+  git('checkout', '-q', '--detach', over);
+  fs.rmSync(path.join(dir, plainTests[2]));
+  const at = commit('30 importers');
+  edit(at, 'helper(value) + 1', 'helper(value) + 2');
+  assert.deepEqual(changedSelection(at, dir).files, ['test/direct.test.mjs', ...plainTests.slice(3), 'test/renamed.test.mjs']);
+});
+
 test('the run names the narrowed module and both numbers', () => {
   edit(base, 'helper(value) + 1', 'helper(value) + 2');
   const out = runChanged({ HB_CHANGED_BASE: base });
   assert.deepEqual(out.split('\n').filter((line) => line.includes(WIDE)),
-    [`--changed: ${WIDE}: 3 of the 104 test files that import it run; 101 are left to the landing, which runs the whole suite`]);
+    [`--changed: ${WIDE}: 3 of the 34 test files that import it run; 31 are left to the landing, which runs the whole suite`]);
 
   // Nothing is selected and the quick tier passed on this tree: the line is still there, an importer the quick tier ran
   // counts as run, and the run does not say that nothing changed.
@@ -98,7 +113,7 @@ test('the run names the narrowed module and both numbers', () => {
   const without = commit('only plain importers');
   edit(without, 'lonely = () => 1', 'lonely = () => 2');
   const idle = runChanged({ HB_CHANGED_BASE: without, HB_QUICK_PASS_TREE: git('rev-parse', 'HEAD^{tree}') });
-  assert.match(idle, /src\/wide\.mjs: 1 of the 102 test files that import it run; 101 are left to the landing/);
+  assert.match(idle, /src\/wide\.mjs: 1 of the 32 test files that import it run; 31 are left to the landing/);
   assert.match(idle, /no test is selected since .* and the quick tier already passed on this tree, so no test runs/);
   assert.doesNotMatch(idle, /nothing changed/);
 });
@@ -116,10 +131,10 @@ test('a change that cannot be tied to names, or a module at the limit, keeps eve
 
   git('checkout', '-q', '--detach', base);
   for (const file of plainTests.slice(0, 4)) fs.rmSync(path.join(dir, file));
-  const atLimit = commit('exactly 100 importers');
+  const atLimit = commit('exactly 30 importers');
   edit(atLimit, 'helper(value) + 1', 'helper(value) + 2');
   const { files } = changedSelection(atLimit, dir);
-  assert.equal(files.length, 100);
+  assert.equal(files.length, 30);
   assert.deepEqual(files, ALL.filter((file) => !plainTests.slice(0, 4).includes(file)));
 });
 

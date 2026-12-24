@@ -9,7 +9,6 @@ import { install, readActive, verify } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
-import { guideText } from './guide-text.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const cli = path.join(repo, 'bin/hb.mjs');
@@ -237,20 +236,8 @@ test('the documented route adopts the kept copy and hb upgrade keeps the edit', 
   assert.deepEqual(verify(dir), []);
 });
 
-test('the guide, README and capabilities document the route', () => {
-  const guide = guideText();
-  assert.ok(guide.includes('### Your own version of a workflow skill'));
+// The pages that document the route are checked in test/scan/setup-texts.test.mjs.
+test('the base release names the component that supplies the workflow skill', () => {
   const release = readJson(path.join(baseRelease, 'release.json'));
   assert.equal(release.skills.ponytail.component, 'ponytail');
-  for (const command of routeCommands()) assert.ok(guide.includes(command), `guide is missing: ${command}`);
-  assert.ok(guide.includes('hb build --bump patch'));
-  assert.ok(guide.includes('hb upgrade'));
-  assert.ok(guide.includes(pluginSentence('ponytail')));
-
-  const readme = fs.readFileSync(path.join(repo, 'docs/readme-reference.md'), 'utf8');
-  assert.match(readme, /cannot be disabled/);
-  assert.ok(readme.includes('guide/customising.md#your-own-version-of-a-workflow-skill'));
-
-  const capabilities = fs.readFileSync(path.join(repo, 'docs/capabilities.md'), 'utf8');
-  assert.match(capabilities, /workflow skill.*dh-509-workflow-skill-component\.test\.mjs/s);
 });

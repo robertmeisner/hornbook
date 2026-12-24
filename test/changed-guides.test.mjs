@@ -22,14 +22,14 @@ function commit() {
 test('quick checks surviving guide changes across commits and keeps both later readers', async () => {
   git('init', '-q');
   for (const name of ['old', 'deleted', 'unchanged']) write(`docs/guide/${name}.md`, name);
-  for (const name of ['backlog-documents', 'dh-1293-doc-lines', 'other', 'another']) write(`test/${name}.test.mjs`, '');
+  for (const name of ['readme-shape', 'dh-1293-doc-lines', 'other', 'another']) write(`test/${name}.test.mjs`, '');
   commit();
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   write(features, '- `hb ui` opens one read-only page\n  - safe');
   commit();
   const later = changedSelection('origin/main', cwd, git('rev-parse', 'HEAD^{tree}'));
   assert.ok(later.skippedQuick);
-  for (const name of ['backlog-documents', 'dh-1293-doc-lines']) assert.ok(later.union.includes(`test/${name}.test.mjs`));
+  for (const name of ['readme-shape', 'dh-1293-doc-lines']) assert.ok(later.union.includes(`test/${name}.test.mjs`));
   assert.ok(quickFiles().includes(quick), 'quick misses changed guides');
   const { scanGuides } = await import('./changed-guides.mjs');
   assert.deepEqual(scanGuides(cwd), []);

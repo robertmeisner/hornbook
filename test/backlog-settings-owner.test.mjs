@@ -5,13 +5,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { git, importCommits, ledgerTip, run, setup, task } from './backlog-helpers.mjs';
-import { guideText } from './guide-text.mjs';
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const message = (remote) => git(remote, 'log', '-1', '--format=%B', 'refs/heads/hb/backlog');
 const hb = (remote) => JSON.parse(git(remote, 'show', 'refs/heads/hb/backlog:hb.json'));
 const OWNER = 'claude:owner';
@@ -99,18 +96,12 @@ test('the owner agent changes and clears the po, coordinator and implementer def
   assert.match(task(pr, ['role-default', 'owner', '--clear', '--channel', 'chat: x'], { as: OWNER, fail: true }), /may not change a role default/);
 });
 
-// Criterion 7: no user-visible text still says that only a person may change a setting the owner may now change.
-test('the help, the guide, the README and the skills do not say a person alone changes a setting', () => {
+// Criterion 7: no user-visible text still says that only a person may change a setting the owner may now change. The pages and
+// skills are checked in test/scan/backlog-texts.test.mjs.
+test('the help does not say a person alone changes a setting', () => {
   const helpText = run(setup(0).project, ['help'], {}).stdout;
-  const files = ['docs/guide.md', 'docs/readme-reference.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md',
-    'components/delivery/skills/hb-batch/SKILL.md', 'components/delivery/skills/hb-delivery/SKILL.md', 'components/delivery/skills/hb-delivery/backlog.md'];
   const stale = /only a person may (change|set)|(only|alone) a person (changes|sets)|(\(|—|, )a person only\)?|only a person changes it|the person runs `hb task set|person runs hb task set/i;
-  for (const [name, text] of [['hb task help', helpText], ...files.map((f) => [f, f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, f), 'utf8')])]) {
-    assert.equal(text.match(stale)?.[0], undefined, name);
-  }
-  for (const f of ['docs/guide.md', 'docs/readme-reference.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md']) {
-    assert.match(f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, f), 'utf8'), /parallel\.additive/, `${f} says who may change the settings`);
-  }
+  assert.equal(helpText.match(stale)?.[0], undefined);
   assert.match(helpText, /parallel\.exclusive.*REPLACES the defaults/s);
 });
 

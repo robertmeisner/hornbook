@@ -26,6 +26,7 @@ import { exists, git, markTempOwner, readJson, replaceFile, run, sha256, writeJs
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
+import { lateNumber, sequencesAt } from './lane-numbers.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -310,6 +311,9 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     let carried = [];
     try { carried = freshRead(project, ['integration-check', task, '--base', target, '--head', d.reviewedHead, '--json'], throwRefusal).carried ?? []; } catch { /* asked again at the finish */ }
     if (carried.length) throw new Refusal('range-differs', `${task} cannot land yet: ${carried.map((c) => c.reason).join('; ')}`);
+    // Only the lane can give a new file the next number, so a number that comes too late is refused here (DH-2869).
+    const late = lateNumber(project, sequencesAt(project, show.ledger), target, d.reviewedHead);
+    if (late) throw new Refusal('range-differs', `${task} cannot land alone: it adds ${late.file}, and ${integration} already holds ${late.last} in ${late.folder}; hb lane prep ${task} gives the new file the next number, and the changed merge then needs an independent recheck`);
     if (preflight) return null;
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {

@@ -19,6 +19,7 @@ import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, leadsText, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, sourceChecks, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
 import { freshChecks, quickCoverage, reportProof, tierDigest } from './lane-report-proof.mjs';
+import { landingOrder, renumberMerge, sequencesAt } from './lane-numbers.mjs';
 import { reusedSelection, selectChecks, selectionLine, selectionLines, selectionOf } from './lane-selection.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
@@ -373,6 +374,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   // A lane from before DH-1577 saved no suffix and reads it at its start commit.
   const suffix = lane.mergeSuffix ? { ok: true, suffix: lane.mergeSuffix.value } : mergeSuffix(project, lane.base);
   if (!suffix.ok) throw new Error(suffix.reason);
+  const sequences = sequencesAt(project, show.ledger);
   // The subject is the one hornbook-integrate gives its merge commit.
   const message = path.join(folder(project, lane), `merge-${task}.txt`);
   fs.writeFileSync(message, `Integrate ${task} (${short(rh)})${suffix.suffix ? ` ${suffix.suffix}` : ''}\n\nIntegrated in a batch of several tasks, with one run of the checks on the head of the batch.\n`);
@@ -414,6 +416,14 @@ function addTask(project, lane, task, lines, earlier = []) {
       files.includes(lock) && `merged ${lock} by entry`,
       byWord.length && `conflict merged word by word: ${byWord.join(' ')}`,
     ].filter(Boolean).join('; ');
+  }
+  // A new file's number that does not stand above the lane's gets the next one, in this merge commit (DH-2869).
+  if (sequences.length) try {
+    const numbers = renumberMerge(wt, lfs, sequences, base, path.join(folder(project, lane), 'numbers.index'));
+    if (numbers) [how, files] = [`${how}; ${numbers.said}`, files.map(numbers.path)];
+  } catch (e) {
+    outIn(lfs, wt, 'reset', '-q', '--hard', base);
+    return skip(`a new number could not be given: ${e.message.replace(/\s+/g, ' ')}`);
   }
   lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
   return addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how, files }, lines);
@@ -457,6 +467,19 @@ export function lanePrep(project, tasks, { bootstrapSuffix = null, byPump = fals
   if (drift) throw new Error(`the checkout's active release (${drift.checkout}) differs from the one at HEAD (${drift.head}): ${ACTIVATION_NOT_COMMITTED}; commit and push it, then run hb lane prep again; nothing was prepared`);
   return locked(project, () => prepare(project, tasks, [], null, bootstrapSuffix, byPump ? 'pump' : null));
 }
+// The tasks of one call in the order they join (DH-2869): by the numbers they add where the project lists its numbered
+// folders, and as given everywhere else. A rebuilt lane keeps its order, so prepare asks this only for a call's own list.
+function byNumber(project, lane, typed, lines) {
+  const tasks = [...new Set(typed)], show = (task) => fetched(project, ['show', task, '--json']);
+  if (tasks.length < 2) return typed;
+  const first = fresh(project, ['show', tasks[0], '--json']), sequences = sequencesAt(project, first.ledger);
+  if (!sequences.length) return typed;
+  const heads = new Map([first, ...tasks.slice(1).map(show)].flatMap(({ id, derived: d }) => (d.stage === 'VERIFY' && d.inputs?.taskBranch ? [[id, d.inputs.taskBranch]] : [])));
+  const order = landingOrder(project, sequences, head(lane), tasks, heads);
+  if (order.some((task, i) => task !== tasks[i])) lines.push(`the tasks join in the order of the numbers they add: ${order.join(' ')}`);
+  return order;
+}
+
 // `start`, from refresh, is the commit a new lane starts at in place of origin's tip read now. `bootstrap` is the merge
 // subject suffix of a new one-task lane whose start commit configures none (DH-1577); every refusal comes before any write.
 // `by` is the preparedBy mark of a new lane (DH-1973).
@@ -472,8 +495,9 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
       const valid = checkMergeSuffix(bootstrap);
       if (!bootstrap || !valid.ok) throw new Error(`--bootstrap-merge-suffix is refused: ${bootstrap ? valid.reason.replace('integration.mergeMessageSuffix', 'the value') : 'the value is empty'}; nothing was prepared`);
     }
-    const integration = integrationOf(fresh(project, ['show', tasks[0], '--json']));
+    const show = fresh(project, ['show', tasks[0], '--json']), integration = integrationOf(show);
     if (!integration) throw new Error(`${tasks[0]} has no integration branch`);
+    sequencesAt(project, show.ledger); // a broken setting stops here, before the lane exists
     const route = routeOf(project);
     const base = start ?? targetTip(project, integration, route);
     if (!base) throw new Error(`${route.alias} has no readable ${integration}`);
@@ -494,7 +518,8 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
   if (read.k) throw new Error(`${lines.join('\n')}${lines.length ? '\n' : ''}${on(lane)} holds lane commits; record their receipts with hb lane land --as <coordinator>, or give them up with hb lane drop --give-up <task> --as <coordinator>; nothing is added`);
   sound(lane);
   const before = lane.steps.length;
-  const added = tasks.map((task) => addTask(project, lane, task, lines, earlier));
+  const order = earlier.length ? tasks : byNumber(project, lane, tasks, lines);
+  const added = order.map((task) => addTask(project, lane, task, lines, earlier));
   const left = added.filter((c) => c?.record);
   const waiting = added.flatMap((c) => c?.waiting ?? []);
   const carrying = added.filter((c) => c?.carries).map((c) => ({ task: c.task, from: c.carries }));

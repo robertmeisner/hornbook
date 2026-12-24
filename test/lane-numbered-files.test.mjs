@@ -10,9 +10,11 @@ import { extractGitTree } from './archive-fixture.mjs';
 import { git, makeReady, refine, run, setup, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { historicalRevision } from './historical-revision.mjs';
 import { BUILTIN, parallelSettings, pathOverlap } from '../components/backlog/lib/groom.mjs';
+import { sequencesOf } from '../components/backlog/lib/sequences.mjs';
 import { ownershipOverlap } from '../components/backlog/task.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRefresh, laneSplit } from '../src/lane.mjs';
 import { launchIntegrate } from '../src/integrate.mjs';
+import { landingOrder } from '../src/lane-numbers.mjs';
 import { COORD, fixture, message } from './lane-fixture.mjs';
 
 // No case here exercises heavy-slot admission, and the lane check of the fixture asks for files these lanes lack.
@@ -35,12 +37,17 @@ const write = (p, files) => {
   }
 };
 const branchHead = (p, id) => git(p.remote, 'rev-parse', `refs/heads/hb/task/${id}`);
-// The reviewed change of `id`: these files on top of `from`; a null text removes a file.
-const change = (p, id, files, from = 'origin/main') => {
+// A commit with these files on top of `from`, on the branch of `id`; a null text removes a file.
+const commit = (p, id, files, from = 'origin/main') => {
   git(p.project, 'fetch', '-q', 'origin');
   git(p.project, 'checkout', '-q', '-B', `work-${id}`, from);
   write(p, files);
   git(p.project, 'commit', '-qm', `${id} changes ${Object.keys(files)[0]}`);
+  return git(p.project, 'rev-parse', 'HEAD');
+};
+// The same as the reviewed change of the task.
+const change = (p, id, files, from) => {
+  commit(p, id, files, from);
   git(p.project, 'push', '-q', '--force', 'origin', `HEAD:refs/heads/hb/task/${id}`);
   git(p.project, 'fetch', '-q', 'origin');
   git(p.project, 'checkout', '-q', 'main');
@@ -77,16 +84,6 @@ test('tasks that add numbered files join the lane from the lowest number to the 
   // A task without a numbered file keeps its place between the two.
   const sorted = prep(p, 'DH-1', 'DH-3', 'DH-2');
   assert.deepEqual(sorted.steps.map((s) => [s.task, s.samePatch]), [['DH-2', true], ['DH-3', true], ['DH-1', true]]);
-  laneDrop(p.project);
-
-  // Two folders that ask for opposite orders, and two tasks without a common folder, keep the order given.
-  change(p, 'DH-1', { 'migrations/0003_a.sql': 'one\n', 'db/V1__a.sql': 'one\n' });
-  change(p, 'DH-2', { 'migrations/0001_b.sql': 'two\n', 'db/V2__b.sql': 'two\n' });
-  change(p, 'DH-3', { 'db/V9__c.sql': 'three\n' });
-  assert.deepEqual(order(prep(p, 'DH-1', 'DH-2')), ['DH-1', 'DH-2']);
-  laneDrop(p.project);
-  change(p, 'DH-2', { 'migrations/0001_b.sql': 'two\n' });
-  assert.deepEqual(order(prep(p, 'DH-3', 'DH-2')), ['DH-3', 'DH-2']);
 });
 
 test('a task started on the branch of another stays after it, whatever its number', () => {
@@ -94,12 +91,25 @@ test('a task started on the branch of another stays after it, whatever its numbe
   sequences(p, 'migrations/');
   change(p, 'DH-1', { 'migrations/20261128000300_name.sql': 'one\n' });
   change(p, 'DH-2', { 'migrations/20261128000100_index.sql': 'two\n' }, 'origin/hb/task/DH-1');
-  for (const typed of [['DH-1', 'DH-2'], ['DH-2', 'DH-1']]) {
-    const r = prep(p, ...typed);
-    assert.deepEqual(order(r), ['DH-1', 'DH-2']);
-    assert.deepEqual(filesIn(p, r.head, 'migrations'), ['migrations/20261128000300_name.sql', 'migrations/20261128000301_index.sql']);
-    laneDrop(p.project);
-  }
+  const r = prep(p, 'DH-1', 'DH-2');
+  assert.deepEqual(order(r), ['DH-1', 'DH-2']);
+  assert.deepEqual(filesIn(p, r.head, 'migrations'), ['migrations/20261128000300_name.sql', 'migrations/20261128000301_index.sql']);
+});
+
+test('the order given stays where the numbers do not decide it', () => {
+  const p = fixture();
+  const made = {
+    A: commit(p, 'A', { 'migrations/0003_a.sql': 'a\n', 'db/V1__a.sql': 'a\n' }), B: commit(p, 'B', { 'migrations/0001_b.sql': 'b\n', 'db/V2__b.sql': 'b\n' }),
+    C: commit(p, 'C', { 'migrations/0001_c.sql': 'c\n' }), D: commit(p, 'D', { 'db/V9__d.sql': 'd\n' }), E: commit(p, 'E', { 'plain.txt': 'e\n' }),
+  };
+  made.F = commit(p, 'F', { 'migrations/0002_f.sql': 'f\n' }, made.A);
+  const sorted = (...ids) => landingOrder(p.project, sequencesOf(['migrations/', 'db/V']), 'origin/main', ids, new Map(ids.map((id) => [id, made[id]]))).join('');
+  // Two folders that ask for opposite orders, two tasks without a common folder, and tasks without a number.
+  for (const typed of ['AB', 'BA', 'CD', 'DC', 'EA', 'AE']) assert.equal(sorted(...typed), typed);
+  assert.equal(sorted(...'AEC'), 'CEA');
+  // F was started on A, so it follows A, and a lower number of another task goes before both.
+  for (const typed of ['FA', 'AF']) assert.equal(sorted(...typed), 'AF');
+  assert.equal(sorted(...'FAC'), 'CAF');
 });
 
 test('a number that comes too late gets the next one, and the changed merge lands only after its recheck', () => {
@@ -152,7 +162,7 @@ test('several new numbers keep their order, and files that share a number keep s
   change(p, 'DH-1', {
     'db/V5__up.sql': 'takes 5 steps\n', 'db/V5__down.sql': 'undoes V5__up.sql, not xV5__up.sql\n', 'db/V6__more.sql': 'after V5\n',
     'migrations/0012.sql': 'before 0013\n', 'migrations/0013.sql': '0015 follows\n', 'migrations/0015.sql': '0012 and 0014\n',
-    'docs/adr/0007-2fa-login.md': '# 0007 2fa\n', 'chapters/04-more/a.md': 'see 04-end\n', 'chapters/04-more/b.md': 'in 04-more\n',
+    'docs/adr/0007-2fa-login.md': '# 0007 2fa\n', 'chapters/04-more/a.md': 'see 04-end and chapter 04\n', 'chapters/04-more/b.md': 'in 04-more\n',
   });
   const r = prep(p, 'DH-1'), { merge } = step(r, 'DH-1');
   assert.deepEqual(filesIn(p, merge, 'db'), ['db/V7__last.sql', 'db/V8__down.sql', 'db/V8__up.sql', 'db/V9__more.sql']);
@@ -162,7 +172,7 @@ test('several new numbers keep their order, and files that share a number keep s
   assert.deepEqual(filesIn(p, merge, 'migrations'), ['0014', '0015', '0016', '0017'].map((n) => `migrations/${n}.sql`));
   assert.deepEqual(['0015', '0016', '0017'].map((n) => textIn(p, merge, `migrations/${n}.sql`)), ['before 0016', '0017 follows', '0015 and 0014']);
   assert.equal(textIn(p, merge, 'docs/adr/0009-2fa-login.md'), '# 0009 2fa');
-  assert.deepEqual([textIn(p, merge, 'chapters/05-more/a.md'), textIn(p, merge, 'chapters/05-more/b.md')], ['see 04-end', 'in 05-more']);
+  assert.deepEqual([textIn(p, merge, 'chapters/05-more/a.md'), textIn(p, merge, 'chapters/05-more/b.md')], ['see 04-end and chapter 05', 'in 05-more']);
 });
 
 test('a task that cannot get a new number is left out, and the lane goes on', () => {
@@ -257,7 +267,7 @@ test('a claim beside another in the folder, who may set it, what it answers, and
     const r = runSync(args, { project: p.project, cwd: p.project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0' } });
     assert.equal(r.status, 0, r.stderr);
   };
-  old('groom', '--json');
+  old('status', 'DH-1', '--json');
   old('set', 'parallel.max', '5', '--as', PERSON);
   assert.deepEqual(JSON.parse(git(p.remote, 'show', 'refs/heads/hb/backlog:hb.json')).parallel, { sequences: ['migrations/', 'db/migration/V'], max: 5 });
 });

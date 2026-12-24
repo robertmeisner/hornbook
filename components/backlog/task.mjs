@@ -1128,6 +1128,11 @@ const HELP = `usage: task.mjs <command> [args]
                                        files that block any overlap; the list REPLACES the defaults (package.json,
                                        package-lock.json, and the settings and pin files under either name) and the command prints the list and the defaults it drops;
                                        who may: as parallel.additive
+  set parallel.sequences '["migrations/","db/migration/V"]'
+                                       folders of numbered files, each entry what stands before the number: tasks that name
+                                       such a folder never block each other there, and hb lane prep merges the lowest number
+                                       first and gives one that comes too late the next number (docs/guide/numbered-files.md);
+                                       who may: as parallel.additive
   set pumpConfirm true|false           on when unset: hb pump run by a task's PO or a PO delegate confirms an adjudication that
                                        rejects every finding and records READY; opt out with hb task set pumpConfirm false;
                                        who may: as the set line above, or a ledger-wide PO delegate; hb brief shows whether

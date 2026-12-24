@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { importCommits, run, setup, task } from './backlog-helpers.mjs';
+import { git, importCommits, run, setup, task } from './backlog-helpers.mjs';
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -50,6 +50,10 @@ test('without checks the short route is not offered', () => {
   closed();
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   closed();
+  // A linked worktree holds no release of its own and reads the main checkout's.
+  const linked = `${project}-linked`;
+  git(project, 'worktree', 'add', '-q', '--detach', linked);
+  assert.match(lane(task(linked, ['brief'])).join('\n'), /^ {0,2}fast lane: closed while the project has no check/);
   const refusal = task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true });
   assert.match(refusal, /checks: none.*add a check .*for texts a link check is enough/s);
   // The first check opens it again.

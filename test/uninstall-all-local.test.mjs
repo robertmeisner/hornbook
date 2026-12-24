@@ -57,9 +57,9 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
   process.exit(0);
 }
 `);
-const ARCHON_BIN = path.join(storeDir(), 'tools/archon/test', EXE);
-fs.mkdirSync(path.dirname(ARCHON_BIN), { recursive: true });
-placeStandIn(ARCHON_BIN);
+const archonBin = (version) => path.join(storeDir(), 'tools/archon', version, EXE);
+const ARCHON_BIN = archonBin('test');
+for (const version of ['test', '0.20.2']) placeStandIn(archonBin(version));
 
 const ARCHON_HOME = process.env.ARCHON_HOME;
 let n = 0;
@@ -433,23 +433,44 @@ test('--all --yes removes a workspace whose stored workflow files are read-only'
 });
 
 // Criterion 5.
-test('--yes names Archon\'s registration with the Web UI step, each shared store folder with its size, and the person\'s own hooks as left in place', () => {
+test('--yes names the command that removes Archon\'s registration, the engine homes, each shared store folder with its size, and the person\'s own hooks as left in place', () => {
   // The shared folders other projects use; only those that exist are named. tools holds the stand-in Archon.
   const store = path.join(storeDir(), 'hosts');
   fs.mkdirSync(store, { recursive: true });
   fs.writeFileSync(path.join(store, 'x'), 'x');
   fs.mkdirSync(path.join(storeDir(), 'locks'), { recursive: true });
   const f = fixture();
+  // The pinned engine has `project remove`; it names a project's folder `path` and keeps a home of its own.
+  writeJson(statePath(f.p, 'releases/test/release.json'), { id: 'test', tools: { archon: { version: '0.20.2', bin: { [`${process.platform}-${process.arch}`]: EXE } } } });
+  writeFile(path.join(f.root, 'projects.json'), JSON.stringify({ projects: [{ id: 'proj-id-1', name: 'proj', path: f.p }, { id: 'proj-id-2', name: 'other', path: f.other }] }));
+  const engines = path.join(ARCHON_HOME, 'hornbook-engines');
+  const home = path.join(engines, '0.20.2');
+  writeFile(path.join(home, 'install.json'), '{}\n');
   const r = hb(f, { yes: true });
   assert.equal(r.status, 0, r.stderr);
   const out = clean(r.stdout);
   const tail = out.slice(out.indexOf('hb left in place:'));
-  assert.match(tail, new RegExp(`^  Archon's registration of this project: id proj-id-1, folder ${esc(f.p)}; to remove it, open the Archon Web UI, find the project there and delete it \\(Archon 0\\.14\\.0 has no command to remove a project\\)$`, 'm'));
+  const entry = tail.split('\n').find((l) => l.startsWith(`  Archon's registration of this project: id proj-id-1, folder ${f.p}; to remove it, run: `));
+  assert.ok(entry, tail);
+  const command = entry.slice(entry.indexOf('run: ') + 5);
+  assert.match(command, /project remove --project '?proj-id-1'?$/);
+  for (const part of ['ARCHON_HOME=', home, archonBin('0.20.2')]) assert.ok(command.includes(part), command);
+  assert.doesNotMatch(out, /no command to remove/);
   assert.doesNotMatch(tail, /proj-id-2/, "another project's registration is not named");
-  for (const d of ['tools', 'hosts', 'locks']) assert.match(tail, new RegExp(`^  ${esc(path.join(storeDir(), d))}, \\d+(\\.\\d)? (KB|MB|GB): other projects on this machine use it, so hb does not remove it$`, 'm'), d);
+  for (const d of [...['tools', 'hosts', 'locks'].map((name) => path.join(storeDir(), name)), engines]) assert.match(tail, new RegExp(`^  ${esc(d)}, \\d+(\\.\\d)? (KB|MB|GB): other projects on this machine may use it, so hb does not remove it$`, 'm'), d);
   for (const d of ['cache', 'run-bin', 'git', 'sessions']) assert.doesNotMatch(tail, new RegExp(esc(path.join(storeDir(), d))), `${d} does not exist here`);
   assert.match(tail, /^  your own hooks, such as the RTK hook in your Claude settings: hb never wrote them, so it does not touch them$/m);
   assert.equal(fs.existsSync(path.join(storeDir(), 'tools')), true, 'the shared folders stay');
+  assert.equal(fs.existsSync(home), true, 'the engine home stays');
+});
+
+test('an engine without a command to remove a project gets the Web UI step', () => {
+  const f = fixture();
+  const r = hb(f, { yes: true });
+  assert.equal(r.status, 0, r.stderr);
+  const out = clean(r.stdout);
+  assert.match(out, new RegExp(`^  Archon's registration of this project: id proj-id-1, folder ${esc(f.p)}; to remove it, open the Archon Web UI, find the project there and delete it$`, 'm'));
+  assert.doesNotMatch(out, /no command to remove|project remove/);
 });
 
 test('a registration Archon cannot list is named as unread, with the Web UI step', () => {

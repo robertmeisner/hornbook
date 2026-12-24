@@ -22,7 +22,8 @@ test('hb doctor warns about a Git older than 2.38', { skip: process.platform ===
   };
   const old = about('2.37.1 (Apple Git-137.1)');
   assert.equal(old.length, 1, old.join('\n'));
-  for (const part of ['2.37.1', 'Git 2.38', 'hb integrate']) assert.ok(old[0].includes(part), old[0]);
+  for (const part of ['2.37.1', 'Git 2.38', 'hb deliver']) assert.ok(old[0].includes(part), old[0]);
+  assert.doesNotMatch(old[0], /hb integrate/);
   assert.deepEqual(about('2.38.0'), []);
 });
 

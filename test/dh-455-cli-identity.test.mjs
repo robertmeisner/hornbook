@@ -52,6 +52,34 @@ test('AC 1: the identity has a revision only when its files are committed and HE
   assert.notEqual(dirty.fingerprint, clean.fingerprint);
 });
 
+test('a copy of hb inside another project\'s checkout reports no revision, and a read starts no more Git processes', () => {
+  const project = path.join(TEST_TMP, 'host-project');
+  const copy = path.join(project, 'node_modules/hornbook');
+  for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(copy, dir), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(copy, 'package.json'));
+  fs.writeFileSync(path.join(project, '.gitignore'), 'node_modules/\n');
+  const git = (cwd, ...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, windowsHide: true }).status, 0);
+  const commitAll = (cwd) => { git(cwd, 'init', '-q', '-b', 'main'); git(cwd, 'add', '-A'); git(cwd, 'commit', '-qm', 'one'); };
+  commitAll(project);
+  // Each read is a new process; Git's own trace names every Git process it starts.
+  const read = (name) => {
+    const trace = path.join(TEST_TMP, `${name}.trace`);
+    const script = `import { builderIdentity } from ${JSON.stringify(pathToFileURL(path.join(copy, 'src/identity.mjs')).href)}; console.log(JSON.stringify(builderIdentity()));`;
+    const r = spawnSync(NODE, ['--input-type=module', '-e', script], { cwd: project, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(TEST_TMP, name), GIT_TRACE2: trace } });
+    assert.equal(r.status, 0, r.stderr);
+    return { ...JSON.parse(r.stdout), started: fs.readFileSync(trace, 'utf8').split('\n').filter((l) => /\bstart\b.*\bgit/.test(l)).length };
+  };
+  const nested = read('nested');
+  assert.equal(nested.revision, null);
+  assert.match(nested.source, /^files:/);
+  commitAll(copy);
+  const own = read('own');
+  assert.match(own.revision, /^[0-9a-f]{40}$/);
+  assert.match(own.source, /^git:/);
+  assert.equal(own.started, 4, 'HEAD, two statuses and the source ids');
+  assert.ok(nested.started <= own.started, `${nested.started} Git processes`);
+});
+
 test('AC 2: the usage text lists --version, and hb version keeps its JSON fields', () => {
   const usage = cliRun();
   assert.equal(usage.status, 0);

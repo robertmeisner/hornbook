@@ -6,9 +6,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { statePath } from '../src/names.mjs';
+import { walk } from '../src/util.mjs';
 import {
   PROBES, appendHistory, createContext, probeAfterUpgrade, probeReminder, readHistory, runProbes,
 } from '../src/probe.mjs';
@@ -40,6 +42,61 @@ test('an upgrade that activated or found its release current re-checks Archon wh
     assert.equal(result.record.service, 'archon');
   }
   assert.equal(readHistory(dir).length, 4, 'one line per Archon probe, once');
+});
+
+test('one line says what the Archon checks do before the first result, and no line comes when none runs', async () => {
+  const dir = project('upgrade-line');
+  lock(dir, '9.9.9');
+  const seen = [];
+  const print = (text) => seen.push({ text, results: readHistory(dir).length });
+  await probeAfterUpgrade(dir, { env: archonEnv(), now: fixedNow, print });
+  assert.equal(seen.length, 1, JSON.stringify(seen));
+  assert.equal(seen[0].results, 0, 'the line stands before the first result');
+  for (const part of [/Archon 9\.9\.9/, /a minute/, /already active/]) assert.match(seen[0].text, part);
+  await probeAfterUpgrade(dir, { env: archonEnv(), now: fixedNow, print, noProbe: true });
+  appendHistory(dir, line({ version: '9.9.9' }));
+  await probeAfterUpgrade(dir, { env: archonEnv(), now: fixedNow, print });
+  assert.equal(seen.length, 1, 'nothing ran, so nothing is announced');
+});
+
+test('the installed package carries the files the checks need', () => {
+  const r = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: repoRoot, encoding: 'utf8', windowsHide: true, shell: process.platform === 'win32', maxBuffer: 1 << 26 });
+  assert.equal(r.status, 0, r.stderr);
+  const packed = new Set(JSON.parse(r.stdout)[0].files.map((f) => f.path));
+  const needed = walk(fixtureDir).map((f) => `test/fixtures/probe/${f.replaceAll('\\', '/')}`);
+  assert.ok(needed.length > 5);
+  assert.deepEqual(needed.filter((f) => !packed.has(f)), []);
+});
+
+// Archon 0.20.2 keeps a run's workflow files in read-only folders, and nothing in such a folder can be deleted.
+test('a folder without write permission that a check left is writable for its owner afterwards, and a link is not followed', { skip: process.platform === 'win32' }, async (t) => {
+  const outside = project('outside');
+  const locking = path.join(project('locking'), 'archon.mjs');
+  fs.writeFileSync(locking, `import fs from 'node:fs';
+import path from 'node:path';
+const store = path.join(process.env.ARCHON_HOME, 'store/inner');
+if (!fs.existsSync(store)) {
+  fs.mkdirSync(store, { recursive: true });
+  fs.symlinkSync(${JSON.stringify(outside)}, path.join(store, 'link'));
+  fs.chmodSync(store, 0o555);
+  fs.chmodSync(path.dirname(store), 0o555);
+}
+if (process.env.LOCKING_FAILS) process.exit(7);
+await import(${JSON.stringify(pathToFileURL(archonStub).href)});
+`);
+  fs.chmodSync(outside, 0o555);
+  t.after(() => fs.chmodSync(outside, 0o755));
+  for (const [name, fails] of [['passed', ''], ['failed', '1']]) {
+    const dir = project(`locked-${name}`);
+    const runDir = path.join(TEST_TMP, `locked-root-${name}`, 'run');
+    const ctx = createContext(dir, { env: { ...process.env, HB_TEST_ARCHON: locking, LOCKING_FAILS: fails }, probeRoot: path.dirname(runDir), runDir, now: fixedNow, print: () => {} });
+    const [result] = await runProbes([probeOf('archon-default-assistant')], ctx);
+    assert.equal(result.record.result === 'unchanged', !fails, result.record.detail);
+    const store = path.join(runDir, 'archon-default-assistant/home/store');
+    for (const folder of [store, path.join(store, 'inner')]) assert.equal(fs.statSync(folder).mode & 0o700, 0o700, `${name}: ${folder}`);
+    assert.equal(fs.statSync(outside).mode & 0o777, 0o555, 'the folder behind the link stays as it is');
+    fs.rmSync(runDir, { recursive: true });
+  }
 });
 
 test('an up-to-date upgrade retries the Archon probes while the lock version is unprobed', async () => {

@@ -104,6 +104,37 @@ test('on a private route the fetch names the private remote', () => {
   assert.match(task(dir, ['next-step', 'DH-1'], { as: COORD }), new RegExp(`git fetch --unshallow ${PRIVATE}`));
 });
 
+// DH-2848: with every branch but only its newest commit, git cannot count a task's own commits either.
+test('a shallow clone of all branches names the fetch for landed and other work', () => {
+  const { root, remote, project } = landedPair();
+  commitsOnMain(project, 2);
+  const dir = shallow(root, remote, ['--no-single-branch']);
+  assert.equal(status(dir, 'DH-1').stage, 'VERIFY', JSON.stringify(status(dir, 'DH-1').gates.at(-1)));
+  assert.match(task(dir, ['status', 'DH-1']), new RegExp(FETCH));
+  assert.match(task(dir, ['next-step', 'DH-1'], { as: COORD }), new RegExp(FETCH));
+  const [reason, ...more] = status(dir, 'DH-2').gates.find((g) => g.into === 'REVIEW').reasons;
+  assert.match(reason, new RegExp(`^cannot compare .*${FETCH}`));
+  assert.deepEqual(more, []);
+  assert.match(task(dir, ['status', 'DH-2']), new RegExp(FETCH));
+  execSync(FETCH, { cwd: dir, stdio: 'ignore', windowsHide: true });
+  assert.equal(status(dir, 'DH-1').stage, 'ACCEPTANCE');
+  assert.equal(status(dir, 'DH-2').stage, 'VERIFY');
+});
+
+test('on a private route a shallow clone of all branches names the private remote', () => {
+  const p = landedPair();
+  fs.writeFileSync(path.join(p.project, 'harness.json'), '{}\n');
+  git(p.project, 'checkout', '-q', 'main');
+  git(p.project, 'add', 'harness.json');
+  git(p.project, 'commit', '-qm', 'manifest');
+  git(p.project, 'push', '-q', 'origin', 'main');
+  const { privateRepo } = privateRoute(p);
+  const dir = shallow(p.root, privateRepo, ['-o', PRIVATE, '--no-single-branch']);
+  git(dir, 'remote', 'add', 'origin', p.remote);
+  assert.equal(status(dir, 'DH-1').stage, 'VERIFY');
+  for (const id of ['DH-1', 'DH-2']) assert.deepEqual(task(dir, ['status', id]).match(/git fetch --unshallow \S+/g), [`git fetch --unshallow ${PRIVATE}`], id);
+});
+
 test('a complete clone keeps its reasons', () => {
   const { project } = landedPair();
   const integrated = git(project, 'rev-parse', 'origin/main'), reviewedHead = git(project, 'rev-parse', 'origin/hb/task/DH-2');

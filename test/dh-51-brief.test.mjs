@@ -384,6 +384,22 @@ describe('hb brief: the whole project', () => {
     assert.match(briefText(result), /unavailable: no backlog in this project/);
   });
 
+  // DH-2848: what the script says before its error is no reason.
+  test('a backlog that cannot be read gives the error, not a notice printed before it', () => {
+    const { project } = projectFixture();
+    fs.writeFileSync(path.join(project, 'harness.json'), '{}\n');
+    const reasonOf = (lines) => {
+      fs.writeFileSync(statePath(project, 'bin/task.mjs'), `process.stderr.write(${JSON.stringify(lines.map((l) => `${l}\n`).join(''))});\nprocess.exitCode = 1;\n`);
+      return brief(project, { fetch: false, now: NOW, archon: emptyArchon }).backlog.unavailable;
+    };
+    const reading = 'task: still reading the backlog from Git; the first time in a copy this can take minutes';
+    const broken = 'task: the ledger is broken';
+    assert.equal(reasonOf([reading, broken]), broken);
+    assert.equal(reasonOf(['note: another write goes on', 'hb: removed refs/heads/hb/hornbook-x: an empty ref', reading, broken]), broken);
+    assert.equal(reasonOf([broken, 'more']), broken);
+    assert.equal(reasonOf([reading]), 'the backlog script exited 1');
+  });
+
   test('runs to record preserves available facts and reports each missing source', () => {
     const { project } = fixtures.claimed();
     const head = git(project, 'rev-parse', 'origin/main');

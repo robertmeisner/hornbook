@@ -18,7 +18,7 @@ import { manifestName, statePath, currentWorkflow, sharedWorkflowFile } from '..
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { pumpLanding } from '../lib/pump-landing.mjs';
 import { workflowRef } from '../lib/remotes.mjs';
-import { assertTaskTarget, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertTaskTarget, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, readJson, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -270,7 +270,7 @@ export default {
     }
     if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>', evidence: `: hb task evidence ${id} --file <path> --as <the coordinator, PO, owner or a delegate they recorded>`, 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
-    const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
+    const fields = readJson(opts.file, 'file');
     const lost = ['grill', 'recheck', 'review'].includes(type) ? lostReview(fields) : null;
     if (lost) throw refuse(`${id} ${type}: ${lost}; nothing recorded`);
     let note = '';
@@ -303,7 +303,7 @@ export default {
 
   // Writes several receipts in one commit, skipping receipts that already exist for the same run and node.
   'record-batch'(opts) {
-    const batch = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
+    const batch = readJson(opts.file, 'file');
     // Masked as newReceipt masks them, so a run recorded again compares equal to its receipts already written.
     if (Array.isArray(batch.receipts)) batch.receipts = batch.receipts.map((r) => (MASKED_TYPES.has(r?.type) ? maskValue(r) : r));
     const actor = makeActor(opts, call.env);

@@ -82,6 +82,11 @@ const calls = (sub) => {
 // The attempt lifecycle lines of a run: starting/started/failed. A recovery also writes a launch line and a check a
 // verdict line, and neither is an attempt state, so they stay out of these counts.
 const attempts = (run) => journalLines(p).filter((r) => r.run === run && r.recovery && r.state);
+// The receipts the task ledger holds for a run, in the order they were recorded.
+const receipts = (run) => {
+  const history = task(p, ['history', '--task', 'DH-1', '--json']);
+  return history.history.map((h) => JSON.parse(git(p, 'show', `${history.ledger}:${h.receipt}`))).filter((x) => x.type === 'run' && x.run === run);
+};
 
 // Every test starts from an empty Archon state and run journal; the project, claim and release stay as they are.
 // A supervisor from an earlier test may still hold a run record lock (refs/hb/record/<run>), so first end whatever an
@@ -358,24 +363,34 @@ describe('refusals land before anything is written or started', () => {
     assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'failed'], [2, 'starting'], [2, 'started']]);
     assert.equal(lastAttemptOf(p, r.run), 2);
 
-    const receipts = () => {
-      const history = task(p, ['history', '--task', 'DH-1', '--json']);
-      return history.history.map((h) => JSON.parse(git(p, 'show', `${history.ledger}:${h.receipt}`))).filter((x) => x.type === 'run' && x.run === r.run);
-    };
-    // The resumed attempt's own supervisor records it when it ends, as the failed attempt's supervisor did.
-    await within(() => receipts().length === 2, 'the resumed attempt to be recorded by its supervisor');
+    // The resumed attempt's own supervisor records it when it ends. A count would not name it: the original run and
+    // attempt 1 are recorded too, before the attempt after them starts.
+    await within(() => receipts(r.run).some((x) => x.attempt === 2), 'the resumed attempt to be recorded by its supervisor');
     const before = task(p, ['history', '--task', 'DH-1', '--json']);
     const check = await checkRun(p, r.run, 'claude:coord');
     assert.equal(check.verdict, 'blocked');
     assert.equal(check.recorded.unchanged, true, 'the supervisor recorded the attempt before this check');
     const record = JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8'));
     assert.deepEqual([record.attempt, record.continuation.mode, record.continuation.actor, record.continuation.originalActor], [2, 'resume', 'codex:w1', 'codex:w1']);
-    // Every attempt records its own result: each attempt by its own supervisor, and a check adds nothing.
-    assert.deepEqual(receipts().map((x) => [x.attempt, x.recovery, x.originalActor]), [[1, 'resume', 'codex:w1'], [2, 'resume', 'codex:w1']]);
+    // The original run and every attempt have their own result, in the order they ran, and a check adds nothing.
+    assert.deepEqual(receipts(r.run).map((x) => [x.attempt, x.recovery, x.originalActor]), [[undefined, undefined, undefined], [1, 'resume', 'codex:w1'], [2, 'resume', 'codex:w1']]);
     const again = await checkRun(p, r.run, 'claude:coord');
     assert.equal(again.recorded.unchanged, true, 'repeating the check records no second receipt');
     const after_ = task(p, ['history', '--task', 'DH-1', '--json']);
     assert.equal(after_.history.length, before.history.length);
+  });
+
+  // The supervisor of an attempt records it only after Archon ended, so a resume can come first.
+  test('an attempt its supervisor has not recorded yet is recorded before the next one starts', async () => {
+    await fresh();
+    flag('resume.completes');
+    const r = sourceRun();
+    const row = { run: r.run, workflow: 'hornbook-task', recovery: 'resume', attempt: 1, actor: 'codex:w1', originalActor: 'codex:w1', at: '2026-11-10T00:30:00.000Z' };
+    for (const state of ['starting', 'started']) fs.appendFileSync(journalFile, JSON.stringify({ ...row, state }) + '\n');
+    const second = await recover('resume', r.run);
+    assert.equal(second.started?.attempt, 2, second.error);
+    await within(() => receipts(r.run).some((x) => x.attempt === 2), 'the resumed attempt to be recorded by its supervisor');
+    assert.deepEqual(receipts(r.run).map((x) => x.attempt), [1, 2]);
   });
 
   test('a status read that returns the pre-resume snapshot while the resumed run starts is not reported as a failed resume', async () => {

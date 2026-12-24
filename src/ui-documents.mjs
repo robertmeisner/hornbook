@@ -568,8 +568,8 @@ function searchForm(project, query) {
   return `<form class="docs-search" method="get" action="/p/${encodeURIComponent(project.key)}/docs" role="search"><input type="search" name="q" value="${escape(query)}" maxlength="${LIMITS.query}" placeholder="Search documents" aria-label="Search documents" class="control"><button type="submit" class="control">Search</button></form>`;
 }
 
-// DH-2880: the matching documents in three ranks: the words are in the title, in another heading, or only in the text (or the
-// name). Inside a rank the files keep their path order.
+// DH-2880: the matching documents in ranks: the words are the whole title (DH-2898), in the title, in another heading, or only in
+// the text (or the name). Inside a rank the files keep their path order.
 function hits(project, docs, query) {
   const re = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
   const files = [...docs.files.keys()].sort();
@@ -587,6 +587,7 @@ function hits(project, docs, query) {
     // its heading; a match only in the Markdown source (an address, a comment) or in the name opens the document's top.
     const parts = body ? sections(docs, file, texts[n]) : [];
     const inTitle = re.test(titles.get(file)) || re.test(title ?? '');
+    const isTitle = [titles.get(file), title].some((t) => t?.toLowerCase() === query.toLowerCase());
     const headed = inTitle ? undefined : parts.find((part) => part.title !== title && re.test(part.title));
     const shown = headed ?? parts.find((part) => re.test(part.text));
     const at = shown?.id ? `#${escape(encodeURIComponent(unescapeHtml(shown.id)))}` : '';
@@ -594,7 +595,7 @@ function hits(project, docs, query) {
     const section = shown?.title && shown.title !== title ? ` <span class="docs-hit-section">› ${escape(shown.title)}</span>` : '';
     // The link shows the heading, so the excerpt is the text under it.
     const under = shown?.under;
-    found.push([inTitle ? 0 : headed ? 1 : 2, `<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}${at}">${escape(titles.get(file))}${section}<span class="doc-path">${escape(file)}</span></a>${under ? `<p>${snippet(under, re.exec(under))}</p>` : ''}</li>`]);
+    found.push([isTitle ? -1 : inTitle ? 0 : headed ? 1 : 2, `<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}${at}">${escape(titles.get(file))}${section}<span class="doc-path">${escape(file)}</span></a>${under ? `<p>${snippet(under, re.exec(under))}</p>` : ''}</li>`]);
   });
   return found.sort(([a], [b]) => a - b).map(([, html]) => html);
 }

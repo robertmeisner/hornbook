@@ -5,7 +5,7 @@
 // is titled by the first sentence of its workflow's about, and the open lane gets its own Landing row from laneState.
 import { runStep } from './run-step.mjs';
 import { SIGNS, chip, dash, escapeHtml as esc, signOf, taskLink } from './ui-components.mjs';
-import { SCRIPT, duration, stateWord } from './ui-flow.mjs';
+import { duration, stateWord } from './ui-flow.mjs';
 import { laneState } from './lane.mjs';
 import { landingHref, landingStep } from './ui-landing.mjs';
 import { readDefinition } from './workflow-definitions.mjs';
@@ -50,28 +50,10 @@ function stepsOf(run, drawn, definition, states) {
   return definition.nodes.map((n) => ({ id: n.id, state: stateOf(n.id, run, named, states), about: n.about ?? null, kind: n.kind }));
 }
 
-// DH-2876: the track as a phone's one line, 'Step 4 of 9', or '' when the numbers are not known. It counts the steps a
-// person knows, those an AI or a person does; scripts only prepare, check or clean up, and count only in a workflow of
-// scripts alone. An active script takes the number of the last counted step before it. Review rounds count once they have
-// started, so the total grows with a new round and never goes back; while it is unknown whether a later round started
-// before the active step, there is no line.
-const roundOf = (id) => Number(/-r(\d+)$/.exec(id)?.[1] ?? 0);
-function shortLine(run, steps) {
-  const named = runStep(run)?.split(', ') ?? [], ids = new Set(steps.map((s) => s.id));
-  const at = (test) => steps.flatMap((s, i) => (test(s) ? [i] : []));
-  const moving = at((s) => MOVING.has(s.state));
-  // Between two steps nothing moves: the run is still at the step the list names.
-  const active = moving.length ? moving : at((s) => named.includes(s.id));
-  if (!active.length || named.some((id) => !ids.has(id))) return '';
-  const round = Math.max(0, ...steps.filter((s) => ![null, 'pending', 'skipped'].includes(s.state)).map((s) => roundOf(s.id)));
-  const told = new Set(steps.filter((s) => s.state !== null).map((s) => roundOf(s.id)));
-  if (steps.slice(0, active.at(-1)).some((s) => roundOf(s.id) > round && !told.has(roundOf(s.id)))) return '';
-  const scripts = steps.every((s) => SCRIPT.has(s.kind));
-  const counted = at((s) => (scripts || !SCRIPT.has(s.kind)) && roundOf(s.id) <= round);
-  const numbers = [...new Set(active.map((a) => counted.filter((i) => i <= a).length))].filter(Boolean);
-  if (!numbers.length) return '';
-  const said = numbers.length === 1 ? `Step ${numbers[0]}` : `Steps ${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
-  return `<span class="ov-steps-short">${said} of ${counted.length}</span>`;
+// The track as a phone's one line, '4 of 28 steps done', counted as the run's own page counts them (DH-2898), or '' while
+// no reading has said which steps ended.
+function shortLine(steps, known) {
+  return known ? `<span class="ov-steps-short">${steps.filter((s) => s.state === 'completed').length} of ${steps.length} steps done</span>` : '';
 }
 
 // One step: the shared sign icon, the step id its accessible name; the step on the move names itself.
@@ -139,7 +121,7 @@ export const TRACK_SCRIPT = `(() => {
 export function trackRow(key, run, drawn, definition, columns, states = null) {
   const steps = stepsOf(run, drawn, definition, states);
   if (!steps) return '';
-  return `<tr class="ov-track" data-key="${esc(`track:${key}:${run.id}`)}"><td colspan="${columns}"><ol class="ov-steps" aria-label="Steps of ${esc(run.workflow_name ?? 'the run')}">${steps.map(step).join('')}</ol>${shortLine(run, steps)}</td></tr>`;
+  return `<tr class="ov-track" data-key="${esc(`track:${key}:${run.id}`)}"><td colspan="${columns}"><ol class="ov-steps" aria-label="Steps of ${esc(run.workflow_name ?? 'the run')}">${steps.map(step).join('')}</ol>${shortLine(steps, drawnSteps(drawn) || states)}</td></tr>`;
 }
 
 // The open lane of a project as its Landing row: { row } (none without an open lane) or { note } when its state cannot be

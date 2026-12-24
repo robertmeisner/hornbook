@@ -115,7 +115,7 @@ function reportAll(views) {
 // and a rule cleaned up later leaves its entry.
 const KNOWN = {
   overview: ['.ov-nowrap', '.ov-usual'],
-  tasks: ['.pane-head', '.timeline .tl-stage', '.timeline .tl-stage::before', '.timeline .tl-heading', '.tl-entry.mark',
+  tasks: ['.timeline .tl-stage', '.timeline .tl-stage::before', '.timeline .tl-heading', '.tl-entry.mark',
     'details.question>summary'],
   workflows: ['.sub', 'details.fold', '.when time[title]', '.dash', '.bar'],
   docs: ['.doc', '.doc::before', '.doc>:first-child', '.doc h1', '.doc h2', '.doc h3', '.doc h4', '.doc h5', '.doc h6', '.doc h2::after',

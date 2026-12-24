@@ -33,7 +33,7 @@ test('project Overview refresh reads only a valid local saved estimate', async t
   assert.match(html, /hb clean --completed-worktrees-only --save-preview/);
   const { successful, failed } = data.estimates;
   const held = ({ count, bytes }) => (count ? `${count} ${count === 1 ? 'worktree' : 'worktrees'}, ${sizeText(bytes)}` : 'none');
-  assert.ok(html.includes(`<p>Successful runs keep ${held(successful)}; failed runs keep ${held(failed)}. Estimated 2 min ago.</p>`), html.match(/<section class="panel ov-clean">.*/)?.[0]);
+  assert.ok(html.replace(/<\/?time[^>]*>/g, '').includes(`<p>Successful runs keep ${held(successful)}; failed runs keep ${held(failed)}. Estimated 2 min ago.</p>`), html.match(/<section class="panel ov-clean">.*/)?.[0]);
   assert.doesNotMatch(html, /\d bytes/, 'no number a person has to divide');
   for (const bad of ['{', 'x'.repeat(5000), JSON.stringify({ ...data, project: 'foreign' }), raw.replace('"count": 1', '"count": "<script>unsafe"')]) {
     fs.writeFileSync(file, bad);

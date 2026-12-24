@@ -48,13 +48,13 @@ For fresh Jev requests, ask for `jev-1.16.0` and accept only that reported versi
 
 **Tell the person first.** Open your first message in an interactive session on Hornbook with your own model and effort (or “unknown”), the selected workflow profile, and the model and effort of each planned step. Group identical steps, and label each value as planned or observed. Report any change or mismatch promptly, and a planned switch before you make it. Take efforts from the active release's profile and any task card override.
 
-This rule covers this project only, grants no permission and calls for no external action or extra model call. The owner chose it in the project chat on 2026-12-21. See also DH-2011 and DH-2608.
+This rule covers this project only, grants no permission and calls for no external action or extra model call. Set by the owner, project chat, 2026-12-21 (see also DH-2011, DH-2608).
 
 ## Claude account for fresh runs
 
 A fresh run here without `--profile` uses `codex-builds` (DH-2011). Its Claude steps use the owner's own subscription in `~/.claude`, the same folder as `claude-personal` (DH-1772). For the `claude-only` model set, choose `--profile claude-personal` for that subscription or `--profile claude-subscription` for the work subscription in `~/.claude-work`. The coordinator reads each run's profile and `claudeConfig` folder (in its `provenance.json` and `hb run --check`) and reports one other than it was started with as a defect, never as a silent fallback; `codex-builds` on the `claude-personal` Claude folder and the `codex` Codex folder is as asked. Set by `human:robert`, Claude Code desktop coordinator session, 2026-12-09 (DH-1543, DH-1772).
 
-The `codex-builds` profile uses Codex `gpt-6.3-astra` at low effort for implement, implement-continue and fix, and at high effort for the hornbook-task and hornbook-recheck reviews, all four hornbook-groom steps (draft, grill-structure, grill-risk and synthesize, DH-2019) and, for new runs, `hornbook-conflict.resolve` (DH-2111). All remaining steps, including `hornbook-conflict.repair`, use Claude as `claude-personal` does. `human:robert` chose it in the coordinator chat on 2026-12-12 for building and code review (DH-1998). This computer's Codex on PATH is 0.177.3 or newer. The build's preflight and launch show the profile's loop effort, or the task card's with the task as its source.
+The `codex-builds` profile uses Codex `gpt-6.3-astra` at low effort for implement, implement-continue and fix, and at high effort for the hornbook-task and hornbook-recheck reviews, all four hornbook-groom steps (draft, grill-structure, grill-risk and synthesize, DH-2019) and, for new runs, `hornbook-conflict.resolve` (DH-2111). All remaining steps, including `hornbook-conflict.repair`, use Claude as `claude-personal` does. Set by `human:robert`, coordinator chat, 2026-12-12, for building and code review (DH-1998). This computer's Codex on PATH is 0.177.3 or newer. The build's preflight and launch show the profile's loop effort, or the task card's with the task as its source.
 
 ## Publishing
 
@@ -84,7 +84,7 @@ After each batch of acceptances, and whenever work stalls, the coordinator names
 
 When checks queue, never raise `heavyChecks` or `HB_HEAVY_CHECKS` to shorten the queue. With three places, 42 landing checks took 22.6 minutes on average on 20 to 22 December 2026 (18.6 alone, 26.9 beside others); with four to six, 44 to 80 on 23 December. A replay showed longer waits with two. Change the limit only after a measured trial that compares landings before and after, with an entry in the optimisation log. Land when about eight tasks are finished or the oldest finished task has waited two hours. When a batch fails, split it or take out the task the failure names at once, instead of repeating the whole check (DH-2805).
 
-For provider or model comparisons, pair models of the same class (for example, Codex gpt-6.2-sol and Claude Opus 5.5) using the same thinking-effort map. Name the class and each model's effort, and keep cheaper classes such as DeepSeek Flash or Haiku out of frontier comparisons. `human:robert` set this rule in the coordinator session on 2026-11-28 (optimisation entry O58, DH-1150). `hb metrics` reports every measure per model cohort (provider, model, class and effort of each step) and never pools cohorts; use its cross-cohort views, `--view effort-ladder|class-ladder|provider`, only within the classes named here (DH-1176).
+For provider or model comparisons, pair models of the same class (for example, Codex gpt-6.2-sol and Claude Opus 5.5) using the same thinking-effort map. Name the class and each model's effort, and keep cheaper classes such as DeepSeek Flash or Haiku out of frontier comparisons. Set by `human:robert`, coordinator session, 2026-11-28 (optimisation entry O58, DH-1150). `hb metrics` reports every measure per model cohort (provider, model, class and effort of each step) and never pools cohorts; use its cross-cohort views, `--view effort-ladder|class-ladder|provider`, only within the classes named here (DH-1176).
 
 ## Capturing a new rule
 
@@ -126,7 +126,7 @@ This project adds:
 
 ## Current owner reservation on publication
 
-Public pushes, publication and upstream submissions require the owner’s explicit current authorization. The one standing exception is closing this repository's fixed issues, as Publishing describes. Preserve existing private and local work and apply any narrower current scope or pause.
+Public pushes, publication and upstream submissions require the owner’s explicit current authorization. The one standing exception is closing this repository's fixed issues, as Publishing describes. Preserve private and local work and apply any narrower current scope or pause.
 
 For the existing `robertmeisner/hornbook` repository this rule supersedes DH-2380. From migration start keep all work on private local filesystem storage, including delivery, task, agent and work-in-progress refs, the `hb/backlog` ledger, logs and receipts. Never push workflow state to GitHub. Only the coordinator with explicit owner authorization may publish the reviewed, sanitized `main` and release tags.
 

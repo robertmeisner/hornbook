@@ -407,7 +407,7 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   // DH-1440: the board's Needs you column holds one card per item: the task's id link and one sentence.
   const needs = column(body, 'needs-you');
   // DH-1840: a card leads with its title, then whom it waits on on a line that does not repeat the title.
-  const said = Object.fromEntries([...needs.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>[\s\S]*?<span class="card-title">([^<]*)<\/span><span class="card-wait">([^<]*)<\/span>/g)].map((m) => [m[1], m[3]]));
+  const said = Object.fromEntries([...needs.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>[\s\S]*?<a class="card-title"[^>]*>([^<]*)<\/a><span class="card-wait">([^<]*)<\/span>/g)].map((m) => [m[1], m[3]]));
   // DH-1318: each item names whom it waits on.
   assert.equal(said['DH-2'], 'waits on human:robert for acceptance', 'the ACCEPTANCE task waits for acceptance');
   assert.equal(said['DH-3'], 'waits on human:robert for PO approval', 'the refined task waits for PO approval');

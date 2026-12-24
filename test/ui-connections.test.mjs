@@ -27,11 +27,11 @@ const LIVE = (states = {}) => ({ states: new Map(Object.entries(states)), unavai
 
 // The Tasks page's Links layout over `tasks`, with the reads it made; `allDone` is `?done=all` and `selected` the chosen
 // task, whose pane reads find nothing.
-function render(tasks, { runs = LIVE(), allDone = false, selected = null, key = project.key } = {}) {
+function render(tasks, { runs = LIVE(), allDone = false, selected = null, key = project.key, needsYou = [], now = 0 } = {}) {
   const reads = [];
   const read = (args) => { reads.push(args); return args[0] === 'list' ? { tasks } : args[0] === 'show' ? { id: args[1], meta: { title: 'Shown' } } : {}; };
   const href = (over) => tasksHref(key, { task: selected, allDone, ...over });
-  const body = tasksBoard({ ...project, key }, { read, runs, allDone, selected, href, ctx: { now: 0 } });
+  const body = tasksBoard({ ...project, key, needsYou }, { read, runs, allDone, selected, href, ctx: { now } });
   return { body, reads };
 }
 // The diagram's style, which the Tasks page carries.
@@ -39,7 +39,7 @@ const STYLE = LINKS_STYLE;
 
 const text = (inner, cls) => { const m = new RegExp(`<text class="${cls}"[^>]*>([^<]*)</text>`).exec(inner); return m ? m[1] : null; };
 const nodes = (body) => [...body.matchAll(/<a class="node" href="([^"]+)" data-id="([^"]+)" data-stage="([^"]+)" aria-label="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)]
-  .map(([, href, id, stage, name, inner]) => ({ href, id, stage, name, title: text(inner, 'node-title'), label: text(inner, 'node-stage'), shownId: text(inner, 'node-id'), condition: text(inner, 'node-condition'), run: text(inner, 'node-run'),
+  .map(([, href, id, stage, name, inner]) => ({ href, id, stage, name, title: text(inner, 'node-title'), label: text(inner, 'node-stage'), shownId: text(inner, 'node-id'), condition: text(inner, 'node-condition'), next: /<g class="node-next"><title>([^<]*)<\/title>/.exec(inner)?.[1] ?? null, run: text(inner, 'node-run'),
     titles: [...inner.matchAll(/<text class="node-title"[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]), at: (cls) => /<text class="([^"]+)" x="(\d+)" y="(\d+)"/.exec(inner.slice(inner.indexOf(`<text class="${cls}"`)))?.slice(2).map(Number) ?? null }));
 const byId = (body) => Object.fromEntries(nodes(body).map((n) => [n.id, n]));
 const edges = (body) => [...body.matchAll(/<g class="edge edge-(\w+)" data-from="([^"]+)" data-to="([^"]+)">([\s\S]*?)<\/g>/g)]
@@ -47,12 +47,12 @@ const edges = (body) => [...body.matchAll(/<g class="edge edge-(\w+)" data-from=
 const columns = (body) => [...body.matchAll(/<g class="stage-column" data-stage="([^"]+)">/g)].map((m) => m[1]);
 const notDrawn = (body) => [...body.matchAll(/<li class="source-problem"><strong>Not drawn:<\/strong> ([^<]*)<\/li>/g)].map((m) => m[1]);
 
-test('each node shows its id, two-line title, colour hook, condition and run state but no stage word, one column per stage', () => {
+test('each node shows its id, two-line title, colour hook, next step and run state but no stage word, one column per stage', () => {
   const long = `Make <b>the</b> page ${'a little faster '.repeat(5)}end`;
   const tasks = NINE.map((stage, i) => ({ id: `DH-${i + 1}`, title: i === 0 ? long : `Task ${i + 1}`, stage, condition: null, claimant: null }));
   Object.assign(tasks[1], { condition: 'PAUSED' });
   Object.assign(tasks[2], { claimant: 'codex:w1' });
-  Object.assign(tasks[3], { condition: 'PAUSED', claimant: 'claude:<w2>' });
+  Object.assign(tasks[4], { claimant: 'claude:<w2>' });
   const { body, reads } = render(tasks, { runs: LIVE({ 'DH-4': 'running', 'DH-5': 'waiting' }), allDone: true });
   assert.deepEqual(reads, [['list', '--all', '--ref', project.ledger, '--no-fetch']], 'one pinned list read of every task');
   assert.deepEqual(columns(body), NINE, 'one stage column per stage, CLOSED included');
@@ -65,9 +65,10 @@ test('each node shows its id, two-line title, colour hook, condition and run sta
     assert.equal(n.href, `/p/shop/tasks?task=${n.id}&amp;done=all`, `${n.id}: the node links its task on the Links layout, keeping the Done choice`);
   }
   assert.equal(at['DH-2'].condition, 'paused');
-  assert.equal(at['DH-3'].condition, 'claimed by codex:w1');
-  assert.equal(at['DH-4'].condition, 'paused · claimed by claude:&lt;w2&gt;', 'both shown together, escaped');
-  assert.equal(at['DH-1'].condition, null, 'neither: no condition line');
+  assert.equal(at['DH-5'].condition, 'waits on claude:&lt;w2&gt; for its', 'DH-2879: what comes next and who does it, escaped');
+  assert.equal(at['DH-5'].next, 'waits on claude:&lt;w2&gt; for its review', 'and whole for a pointer or a screen reader');
+  assert.equal(at['DH-1'].condition, 'waits for its refinement');
+  assert.equal(at['DH-8'].condition, null, 'a finished task: no such line');
   assert.equal(at['DH-4'].run, 'run in progress');
   assert.equal(at['DH-5'].run, 'waits on a decision');
   assert.equal(at['DH-1'].run, null, 'no live run: no run line');
@@ -754,6 +755,67 @@ test('a plain click on a card\'s title, box or id chooses it; then a plain click
   for (const mod of [{ ctrlKey: true }, { button: 1 }]) assert.equal(fire(id, 'click', mod), false, `${JSON.stringify(mod)} on the id is left alone`);
 });
 
+// DH-2879 criterion 4: a browser sends the click of a pressed Enter with detail 0, a mouse's or a finger's with 1 or more.
+test('DH-2879: Enter on a card opens its task, chosen or not, finished cards too, while a mouse click still lights its path', () => {
+  const { svg, node, scroll } = live(HISTORY_8, {});
+  assert.equal(fire(node('DH-3'), 'click', { detail: 0 }), false, 'Enter follows the card\'s own address');
+  assert.equal(node('DH-3').getAttribute('href'), '/p/shop/tasks?task=DH-3');
+  assert.ok(!svg.classList.contains('has-selection'), 'and only that');
+  assert.equal(fire(node('DH-3'), 'click', { detail: 1 }), true, 'a mouse click stays on the page');
+  assert.ok(node('DH-3').classList.contains('selected') && svg.classList.contains('has-selection'), 'and lights the path');
+  for (const id of ['DH-3', 'DH-1']) assert.equal(fire(node(id), 'click', { detail: 0 }), false, `Enter opens ${id} from the lit path`);
+  fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
+  fire(scroll, 'pointermove', { clientX: 160, clientY: 140 });
+  fire(scroll, 'pointerup', { clientX: 160, clientY: 140 });
+  assert.equal(fire(node('DH-3'), 'click', { detail: 0 }), false, 'also after a drag that ended without a click');
+});
+
+// DH-2879 criterion 1: the line on a Links card, cut to its two lines; the whole of it is the card's hover text.
+test('DH-2879: an open task\'s card says what comes next and who does it, a paused one since when and why', () => {
+  const now = Date.parse('2026-12-24T07:10:00Z'), reason = `The shop is closed until the new year. ${'We go on later. '.repeat(12)}Reason-End`;
+  const tasks = [{ id: 'DH-1', title: 'Ready', stage: 'READY', coordinator: 'claude:coord', dependencies: ['DH-2'] },
+    { id: 'DH-2', title: 'Built', stage: 'IMPLEMENTING', claimant: 'codex:w2' },
+    { id: 'DH-3', title: 'Paused', stage: 'REVIEW', condition: 'PAUSED', claimant: 'codex:w2', paused: { at: '2026-12-24T04:10:00Z', reason } },
+    { id: 'DH-4', title: 'Approve me', stage: 'REFINING' }, { id: 'DH-5', title: 'Finished', stage: 'DONE' }];
+  const { body } = render(tasks, { allDone: true, now, needsYou: [{ id: 'DH-4', outcome: 'PO approval', result: 'Approve me', waitsOn: 'human:robert' }] });
+  const at = byId(body), lines = (id) => [...new RegExp(`data-id="${id}"[^>]*>([\\s\\S]*?)</a>`).exec(body)[1].matchAll(/<text class="node-condition"[^>]*>([^<]*)</g)].map((m) => m[1]);
+  assert.deepEqual(lines('DH-1'), ['waits for DH-2 to land']);
+  assert.deepEqual(lines('DH-2'), ['being built by codex:w2']);
+  assert.deepEqual(lines('DH-4'), ['waits on human:robert for PO', 'approval'], 'a longer line goes on below, at a word');
+  assert.deepEqual(lines('DH-5'), [], 'nothing comes next for a finished task');
+  const paused = lines('DH-3');
+  assert.equal(paused.length, 2);
+  assert.match(paused.join(' '), /^paused 3 h ago: The shop is .*…$/, 'since when, and as much of the reason as fits');
+  assert.match(at['DH-3'].next, /^paused 3 h ago: The shop is closed until the new year\./);
+});
+
+// DH-2879: text broken by its letters' number ran over the card's edge when the letters were wide. Drawn, because only
+// the browser knows how wide its font is; every line of every card must end inside the card.
+test('DH-2879: no line on a Links card runs over its edge, and Enter from the keyboard opens the task', async (t) => {
+  const { binary, reason } = findBrowser();
+  if (!binary) return t.skip(reason);
+  const titles = ['WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW', 'MAKE THE NEW WORKFLOW WINDOW SHOW WHAT WE WANT', 'Show how many www addresses a workflow names now', 'Zeige die Übersicht der Vermögensverwaltung für alle Kunden', '日本語の題名がカードの端からはみ出さないことを確かめる長い題名です', 'iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii'];
+  const tasks = titles.map((title, i) => ({ id: `DH-${i + 1}`, title, stage: i % 2 ? 'IDEA' : 'IMPLEMENTING', claimant: `claude:${'WM'.repeat(20)}`, dependencies: ['DH-11'] }));
+  tasks.push({ id: 'DH-11', title: titles[0], stage: 'DONE' });
+  const page = shell([], project, 'tasks', render(tasks, { selected: 'DH-1' }).body, { views: [TASKS_VIEW] });
+  const server = http.createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(page); });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => closeServer(server));
+  const browser = await openBrowser(binary);
+  t.after(() => browser.close());
+  await withPage(browser, `http://127.0.0.1:${server.address().port}`, { width: 1440, features: [] }, async ({ evaluate, sessionId }) => {
+    const over = await evaluate(`[...document.querySelectorAll('.node')].flatMap((n) => {
+      const w = n.querySelector('.node-box').getBBox().width;
+      return [...n.querySelectorAll('.node-title,.node-condition')].map((l) => ({ id: n.dataset.id, text: l.textContent, end: Math.round(l.getBBox().x + l.getBBox().width), most: w - 8 })).filter((l) => l.end > l.most);
+    })`);
+    assert.deepEqual(over, [], 'every line ends at least 8 units before the card does');
+    await evaluate(`document.querySelector('.node[data-id="DH-2"]').focus()`);
+    for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', text: type === 'keyDown' ? '\r' : undefined, windowsVirtualKeyCode: 13 }, sessionId);
+    const at = await evaluate(`new Promise((done) => { const look = (n) => (location.search || !n ? done(location.search) : requestAnimationFrame(() => look(n - 1))); look(120); })`).catch(() => evaluate('location.search'));
+    assert.equal(at, '?task=DH-2', 'the browser went to the task');
+  });
+});
+
 test('Help and the guide describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
   assert.ok(TASKS_VIEW.style.includes(LINKS_STYLE), 'the Tasks page carries the diagram style');
   assert.match(TASKS_VIEW.help, /^<strong>Tasks<\/strong>[^]*?and Links draws each task in its stage column/);
@@ -900,9 +962,9 @@ test('DH-1680: the view is kept per project for the tab and restored on return; 
   zoomAndPan(page);
   const kept = page.svg.getAttribute('viewBox');
   assert.equal(live(FOCUS_TASKS, { allDone: true }, RECT, store).svg.getAttribute('viewBox'), kept, 'coming back starts at the kept view');
-  const opened = live(FOCUS_TASKS, { allDone: true, selected: 'DH-3' }, RECT, store);
-  assert.equal(opened.svg.getAttribute('viewBox'), kept, 'coming back on a chosen task keeps the view too');
-  assert.ok(opened.node('DH-3').classList.contains('selected'), 'with the chosen task highlighted');
+  const opened = live(FOCUS_TASKS, { allDone: true, selected: 'DH-4' }, RECT, store);
+  assert.equal(opened.svg.getAttribute('viewBox'), kept, 'coming back on a chosen task inside the kept part keeps the view too');
+  assert.ok(opened.node('DH-4').classList.contains('selected'), 'with the chosen task highlighted');
   const other = live(FOCUS_TASKS, { allDone: true, key: 'other' }, RECT, store);
   assert.equal(other.svg.getAttribute('viewBox'), other.first, 'another project starts at its own first view');
   const fresh = session(), first = live(FOCUS_TASKS, { allDone: true, selected: 'DH-6' }, RECT, fresh);
@@ -910,6 +972,27 @@ test('DH-1680: the view is kept per project for the tab and restored on return; 
   fire(first.button('out'), 'click');
   const left = first.svg.getAttribute('viewBox');
   assert.equal(live(FOCUS_TASKS, { allDone: true, selected: 'DH-6' }, RECT, fresh).svg.getAttribute('viewBox'), left, 'a return on it keeps the view left');
+});
+
+// DH-2879 criterion 3: the kept part belongs to the drawing it was left on.
+test('DH-2879: a kept view is dropped on a drawing of another size, and when the chosen card lies outside it', () => {
+  const store = session(), smaller = live(HISTORY, {}, RECT, store);
+  zoomAndPan(smaller);
+  const kept = smaller.svg.getAttribute('viewBox');
+  const all = live(HISTORY, { allDone: true }, RECT, store);
+  assert.notDeepEqual(size(all.svg), size(smaller.svg), 'showing all tasks draws a larger picture');
+  assert.equal(all.svg.getAttribute('viewBox'), all.first, 'which opens at its own first view, not the part kept of the smaller one');
+  assert.equal(live(HISTORY, {}, RECT, store).svg.getAttribute('viewBox'), kept, 'opening it moved nothing, so the smaller drawing still has its part');
+  // The same drawing, moved to its left columns; DH-1 stands in the fourth column, out of the picture.
+  const same = session(), moved = live(FOCUS_TASKS, { allDone: true }, RECT, same);
+  zoomAndPan(moved);
+  const [x, y] = placeOf(moved.node('DH-1')), drawn = (page) => onScreen(page.box(), x + NODE_W / 2, y + NODE_H / 2, page.svg.getBoundingClientRect());
+  assert.ok(drawn(moved)[0] > RECT.left + RECT.width, 'DH-1 is outside the kept part');
+  const chosen = live(FOCUS_TASKS, { allDone: true, selected: 'DH-1' }, RECT, same), [cx, cy] = drawn(chosen);
+  assert.ok(cx > RECT.left && cx < RECT.left + RECT.width && cy > RECT.top && cy < RECT.top + RECT.height, `opening DH-1 brings its card into the picture, not to ${cx},${cy}`);
+  const old = session();
+  old.setItem('hb-links-view shop', '0 0 10 10');
+  assert.equal(live(FOCUS_TASKS, { allDone: true }, RECT, old).svg.getAttribute('viewBox'), moved.first, 'a part kept by an older release names no drawing and is dropped');
 });
 
 // DH-1481: the box fills the window under its top edge, at least 320 pixels, and follows a resize.

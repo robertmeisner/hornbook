@@ -44,7 +44,7 @@ test('criterion 2: decisions and a pause are marked entries naming their outcome
   for (const word of ['approve', 'accept', 'reject', 'pause']) {
     assert.ok(marked.some((e) => new RegExp(`\\b${word}\\b`).test(e)), `a marked entry names ${word}`);
   }
-  assert.equal(marked.length, 4, 'the po-decision, both owner-decisions and the checkpoint, nothing else');
+  assert.equal(marked.length, 5, 'the po-decision, both owner-decisions, the checkpoint and the landing (DH-2879), nothing else');
 });
 
 test('criterion 3: one run and round fold into one plain-words entry; agents and people stay one entry each', () => {
@@ -78,4 +78,69 @@ test('criterion 4: no full workflow-node id outside the raw list, relative times
 test('a relative time reads "5 min ago" against the fixed now', () => {
   const at = new Date(NOW - 5 * 60000).toISOString();
   assert.match(historyCard([{ type: 'claim', at, actor: { kind: 'agent', id: 'claude:x' }, outcome: null }], NOW), new RegExp(`<time datetime="${at}" title="${at}">5 min ago</time>`));
+});
+
+// DH-2879: what each entry says. One row with the fields a case needs; a row of an older release lacks them.
+const plain = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+const lines = (rows, project = 'shop') => {
+  const [shown] = historyCard(rows, NOW, project).split('<details class="all-receipts"');
+  return { shown, entries: [...shown.matchAll(/<li class="tl-entry[^"]*">([\s\S]*?)<\/li>/g)].map((m) => ({ html: m[0], text: plain(m[1]) })) };
+};
+const one = (r) => { const { entries } = lines([r]); assert.equal(entries.length, 1); return entries[0]; };
+
+test('DH-2879 verdicts: a review run says approved, asked for changes or recorded no verdict, in every spelling, and links its run', () => {
+  const verdictOf = (outcome, type = 'review') => one(row(type, node(RUN2, 'review-code-r1'), outcome));
+  for (const word of ['approve', 'APPROVE', 'approved']) assert.match(verdictOf(word).text, /^Review run 48c34919, round 1: a review that approved /, word);
+  for (const word of ['changes', 'request_changes', 'request changes', 'request-changes', 'reject', 'REJECT']) assert.match(verdictOf(word).text, /: a review that asked for changes /, word);
+  assert.match(verdictOf(null).text, /: a review that recorded no verdict /);
+  assert.match(verdictOf('parked').text, /: a review that recorded parked /, 'a word hb does not know is shown as it is');
+  assert.match(verdictOf('approve', 'recheck').text, /: a recheck that approved /, 'a recheck of the code that carries a verdict');
+  assert.doesNotMatch(verdictOf(null, 'recheck').text, /verdict/, 'a recheck of a task carries none');
+  assert.ok(verdictOf('approve').html.includes(`<a href="/p/shop/workflows/run/${RUN2}">48c34919</a>`), verdictOf('approve').html);
+  const two = lines([row('review', node(RUN2, 'review-code-r1'), 'approve'), row('review', node(RUN2, 'review-tests-r1'), 'approve'), row('review', node(RUN2, 'review-docs-r1'), 'changes')]).entries;
+  assert.equal(two.length, 1);
+  assert.match(two[0].text, /: 2 reviews that approved and a review that asked for changes /, 'reviews of one run are counted by verdict');
+  assert.match(one(row('review', 'claude:reviewer', 'approve')).text, /^Review: approved claude:reviewer /, 'a review a person or agent recorded');
+});
+
+test('DH-2879 reasons: a rejection, a return and a pause say why; one without a reason guesses none', () => {
+  const rejection = one({ ...row('owner-decision', 'human:robert', 'reject'), reason: 'The labels are <b>too</b> small', returnTo: 'REVIEW' });
+  assert.match(rejection.text, /^Owner decision: reject, back to REVIEW human:robert .* ago The labels are &lt;b&gt;too&lt;\/b&gt; small$/);
+  assert.match(one({ ...row('scope-change', 'human:robert'), reason: 'Two sizes instead of one' }).text, /^Returned: scope change .*Two sizes instead of one$/);
+  assert.match(one({ ...row('release', 'codex:w1'), reason: 'Another session goes on', finished: false }).text, /^Returned: claim released .*Another session goes on$/);
+  assert.match(one({ ...row('checkpoint', 'human:robert'), reason: 'The shop is closed' }).text, /^Paused: pause .*The shop is closed$/);
+  const long = `Long-Start ${'and so it goes on '.repeat(20)}Long-End`;
+  const folded = one({ ...row('checkpoint', 'human:robert'), reason: long }).html;
+  assert.ok(folded.indexOf('Long-End') > folded.indexOf('<summary>'), 'a long reason folds');
+  assert.match(one(row('po-decision', 'human:robert', 'decline')).text, /^PO decision: decline, no reason recorded /);
+  for (const r of [row('owner-decision', 'human:robert', 'reject'), row('scope-change', 'human:robert'), row('checkpoint', 'human:robert')]) assert.doesNotMatch(one(r).html, /tl-reason|undefined|null/, r.type);
+});
+
+test('DH-2879 releases: one that ends finished work is no return, and one an older release gives stays neutral', () => {
+  assert.match(one({ ...row('release', 'claude:coord'), reason: 'landed', finished: true }).text, /^claim ended /);
+  const old = one({ ...row('release', 'claude:coord'), reason: 'landed' });
+  assert.match(old.text, /^release /);
+  assert.doesNotMatch(old.text, /Returned/);
+});
+
+test('DH-2879 landing: the landing is a marked entry; a later arrival on another branch reads as that and leaves the stage', () => {
+  const { shown, entries } = lines([row('review', 'claude:reviewer', 'approve'), row('verify', 'claude:coord', 'passed'), row('owner-decision', 'human:robert', 'accept'), row('landing', 'claude:coord')]);
+  assert.match(entries[1].html, /^<li class="tl-entry mark"><strong>Landed<\/strong>/);
+  assert.match(entries[3].text, /^Later arrival on another branch /);
+  assert.deepEqual([...shown.matchAll(/data-stage="([A-Z]+)"/g)].map((m) => m[1]), ['REVIEW', 'VERIFY', 'DONE'], 'the later arrival opens no stage');
+  assert.match(one(row('direct', 'claude:coord')).html, /<strong>Landed<\/strong>/, 'work landed directly');
+  const failed = one(row('verify', 'claude:coord', 'failed')).text;
+  assert.match(failed, /^Landing check: failed /);
+  assert.doesNotMatch(failed, /Landed/);
+});
+
+test('DH-2879 repeats: equal rows that follow each other are one entry with their number and the time of the last', () => {
+  const beats = [row('claim', 'codex:w1'), row('heartbeat', 'codex:w1'), row('heartbeat', 'codex:w1'), row('heartbeat', 'codex:w1'), row('heartbeat', 'codex:w2')];
+  const { entries } = lines(beats);
+  assert.equal(entries.length, 3);
+  assert.match(entries[1].text, /^heartbeat × 3 codex:w1 /);
+  assert.ok(entries[1].html.includes(`title="${beats[3].at}"`));
+  assert.doesNotMatch(entries[2].text, /×/, 'another actor is another entry');
+  const pauses = [{ ...row('checkpoint', 'human:robert'), reason: 'One' }, { ...row('checkpoint', 'human:robert'), reason: 'Two' }];
+  assert.equal(lines(pauses).entries.length, 2, 'another reason is another entry');
 });

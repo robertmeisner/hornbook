@@ -136,7 +136,7 @@ test('narrow pane first', () => {
   const read = (args) => (args[0] === 'list' ? { tasks } : args[0] === 'show' ? showOf() : args[0] === 'findings' ? { advice: [] } : { history: [] });
   const ctx = { now: 0 };
   const layouts = {
-    Board: tasksBoard(project, { read, selected: 'DH-5', ctx, dates: () => new Map(), href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'board', ...over }) }),
+    Board: tasksBoard(project, { read, selected: 'DH-5', ctx, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'board', ...over }) }),
     List: tasksView(project, { read, selected: 'DH-5', ctx, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'list', ...over }) }),
     Links: tasksBoard(project, { read, selected: 'DH-5', ctx, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'links', ...over }) }),
   };
@@ -225,7 +225,7 @@ test('long advice: a 900-character advice item shows about 200 characters and it
   assert.ok(!shown.includes('Long-Advice-End'), 'the end is folded');
   const folds = itemFolds(longLi);
   assert.equal(folds.length, 1, `one fold on the item: ${longLi}`);
-  assert.match(folds[0], /^<details class="[^"]*"><summary>Show all<\/summary>[^]*Long-Advice-End/, 'a closed Show all holds the rest');
+  assert.match(folds[0], /^<details class="[^"]*"><summary><span class="when-closed">Show all<\/span><span class="when-open">Show less<\/span><\/summary>[^]*Long-Advice-End/, 'a closed Show all holds the rest');
   assert.ok(!shortLi.includes('<details'), `no fold on the short item: ${shortLi}`);
   assert.equal(visibleText(shortLi), `${short} g.json A2`, 'the short item shows whole, then its source');
 });
@@ -242,7 +242,7 @@ test('long criterion: a 900-character criterion shows about 200 characters and f
   assert.ok(!shown.includes('Long-Criterion-End'), 'the end is folded');
   const folds = itemFolds(longLi);
   assert.equal(folds.length, 1, `one fold on the item: ${longLi}`);
-  assert.match(folds[0], /^<details class="[^"]*"><summary>Show all<\/summary>[^]*Long-Criterion-End/, 'a closed Show all holds the rest');
+  assert.match(folds[0], /^<details class="[^"]*"><summary><span class="when-closed">Show all<\/span><span class="when-open">Show less<\/span><\/summary>[^]*Long-Criterion-End/, 'a closed Show all holds the rest');
   assert.equal(shortLi, criterionLine('shop', short), 'the short criterion is unchanged');
 });
 
@@ -262,18 +262,23 @@ test('long criterion: the lead is about 120 characters and never cuts inside an 
 });
 
 // DH-1698: the Tasks page's inline script (PANE_SCRIPT), run under node:vm against a stub document parsed from the
-// rendered body, with a stub fetch over rendered pages, a stub history and a stub location. The stub answers only
-// single-class selectors, as the script uses; `fire` bubbles a click from its target to the document.
+// rendered body, with a stub fetch over rendered pages, a stub history and a stub location. The stub answers a class, or a list of tags with
+// or without an attribute, as the script uses; `fire` bubbles a click from its target to the document.
 // An attribute's value as a browser reads it.
 const unescape = (v) => v.replace(/&(amp|quot|lt|gt|#39);/g, (_, n) => ({ amp: '&', quot: '"', lt: '<', gt: '>', '#39': "'" })[n]);
 const VOID = new Set(['meta', 'br', 'hr', 'img', 'input', 'link', 'wbr']);
-// A browser resets an element's scroll position when it is taken out of the page, as here.
-const detach = (x) => { if (x.parent) { x.parent.children.splice(x.parent.children.indexOf(x), 1); x.parent = null; x.scrollLeft = 0; x.scrollTop = 0; } };
+const rootOf = (x) => { while (x.parent) x = x.parent; return x; };
+// A browser resets an element's scroll position when it is taken out of the page, as here, and its focus is lost.
+const inside = (x, box) => { for (; x; x = x.parent) if (x === box) return true; return false; };
+const detach = (x) => { const top = rootOf(x); if (top.activeElement && inside(top.activeElement, x)) top.activeElement = null; if (x.parent) { x.parent.children.splice(x.parent.children.indexOf(x), 1); x.parent = null; x.scrollLeft = 0; x.scrollTop = 0; } };
 function parse(html, paneTop) {
   const element = (tag, attrs, parent) => {
     const classes = new Set((attrs.class ?? '').split(/\s+/).filter(Boolean));
     const listeners = {};
-    const only = (sel) => { assert.match(sel, /^\.[\w-]+$/, `the stub answers single-class selectors, not ${sel}`); return sel.slice(1); };
+    const matcher = (sel) => {
+      const any = sel.split(',').map((one) => /^(?:\.([\w-]+)|([a-z]+)(?:\[([\w-]+)\])?)$/.exec(one) ?? assert.fail(`the stub answers a class or a tag, not ${sel}`));
+      return (x) => any.some(([, cls, name, attr]) => (cls ? x.classList.contains(cls) : x.tag === name && (!attr || attr in x.attrs)));
+    };
     const e = {
       tag, attrs, parent, children: [], listeners, scrollLeft: 0, scrollTop: 0, scrolled: 0,
       classList: { contains: (c) => classes.has(c), toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); return on; } },
@@ -281,8 +286,11 @@ function parse(html, paneTop) {
       setAttribute: (n, v) => { attrs[n] = String(v); },
       removeAttribute: (n) => { delete attrs[n]; },
       addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); },
-      closest: (sel) => { const c = only(sel); for (let x = e; x; x = x.parent) if (x.classList.contains(c)) return x; return null; },
-      querySelectorAll: (sel) => { const c = only(sel), out = []; const walk = (x) => { for (const k of x.children) { if (k.classList.contains(c)) out.push(k); walk(k); } }; walk(e); return out; },
+      closest: (sel) => { const hit = matcher(sel); for (let x = e; x; x = x.parent) if (hit(x)) return x; return null; },
+      querySelectorAll: (sel) => { const hit = matcher(sel), out = []; const walk = (x) => { for (const k of x.children) { if (hit(k)) out.push(k); walk(k); } }; walk(e); return out; },
+      get isConnected() { return rootOf(e).tag === '#document'; },
+      // Only a link, a field, a summary or an element with a tabindex takes the focus.
+      focus: () => { if (/^(a|button|input|summary)$/.test(tag) || 'tabindex' in attrs) rootOf(e).activeElement = e; },
       querySelector: (sel) => e.querySelectorAll(sel)[0] ?? null,
       get parentNode() { return e.parent; },
       // A node put elsewhere leaves its old parent first, as in a browser.
@@ -297,6 +305,8 @@ function parse(html, paneTop) {
     return e;
   };
   const root = element('#document', {}, null);
+  root.activeElement = null;
+  root.getElementById = (id) => (html.includes(` id="${id}"`) ? {} : null);
   const stack = [root];
   for (const [, close, tag, rest] of html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '').matchAll(/<(\/?)([a-zA-Z][\w-]*)([^>]*)>/g)) {
     if (close) { const i = stack.map((x) => x.tag).lastIndexOf(tag); if (i > 0) stack.length = i; continue; }
@@ -317,13 +327,14 @@ function fire(target, type, props = {}) {
 const PAGE_TASKS = [{ id: 'DH-5', title: 'Pane title', stage: 'IMPLEMENTING' }, { id: 'DH-6', title: 'Other', stage: 'READY' }, { id: 'DH-7', title: 'Third', stage: 'READY' }];
 const pageRead = (args) => (args[0] === 'list' ? { tasks: PAGE_TASKS } : args[0] === 'show' ? showOf({ id: args[1], meta: { title: `Title of ${args[1]}` } }) : args[0] === 'findings' ? { advice: [] } : { history: [] });
 // The board page with `id` open, as the route renders it, its script last.
-const boardPage = (id) => `${tasksBoard(project, { read: pageRead, selected: id, ctx: { now: 0 }, dates: () => new Map(), href: (over) => tasksHref('shop', { task: id, layout: 'board', ...over }) })}<script id="tasks-pane">${PANE_SCRIPT}</script>`;
+const boardPage = (id) => `${tasksBoard(project, { read: pageRead, selected: id, ctx: { now: 0 }, href: (over) => tasksHref('shop', { task: id, layout: 'board', ...over }) })}<script id="tasks-pane">${PANE_SCRIPT}</script>`;
 // The list page with `id` open, from the route itself.
-const listPage = (id) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(`task=${id}&layout=list`), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
+const listPage = (id, query = `task=${id}&layout=list`) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(query), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
 
-// The page at `address` with its script run; `pages` answers fetch by address and `fail` makes fetch reject.
-function live(body, address, pages, { paneTop = 10, fail = false, status = 200, navigator } = {}) {
-  const scripts = [...body.matchAll(/<script id="tasks-pane">([\s\S]*?)<\/script>/g)];
+// The page at `address` with its script run; `pages` answers fetch by address and `fail` makes fetch reject. `script`: the
+// inline script's id; `store`: the tab's session storage, which one page leaves to the next.
+function live(body, address, pages, { paneTop = 10, fail = false, status = 200, navigator, script = 'tasks-pane', store } = {}) {
+  const scripts = [...body.matchAll(new RegExp(`<script id="${script}">([\\s\\S]*?)</script>`, 'g'))];
   assert.equal(scripts.length, 1, 'one inline script');
   const doc = parse(body, paneTop);
   const [pathname, search = ''] = address.split('?');
@@ -332,11 +343,13 @@ function live(body, address, pages, { paneTop = 10, fail = false, status = 200, 
     document: doc, listeners: {},
     location: { origin: 'http://127.0.0.1:4317', pathname, search: search && `?${search}`, assign: (url) => calls.assigned.push(url) },
     ...(navigator ? { navigator } : {}),
+    ...(store ? { sessionStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); } } } : {}),
     history: { pushState: (state, title, url) => { calls.pushed.push(url); [win.location.pathname, win.location.search] = [url.split('?')[0], url.includes('?') ? `?${url.split('?')[1]}` : '']; } },
     DOMParser: class { parseFromString(html) { return parse(html, paneTop); } },
     fetch: async (url) => { calls.fetched.push(url); if (fail) throw new TypeError('fetch failed'); return { ok: status < 400, status, text: async () => pages[url] }; },
     addEventListener: (type, fn) => { win.listeners[type] = fn; },
   };
+  win.globalThis = win;
   vm.runInNewContext(scripts[0][1], win);
   // A task's link on the board's cards or the list's rows.
   const cardLink = (id) => (doc.querySelector('.stage-board') ?? doc.querySelector('.task-list')).querySelectorAll('.task-link').find((a) => a.getAttribute('href').includes(`task=${id}`));
@@ -636,4 +649,114 @@ test('Find keeps page two through opening, Back, Close and layout changes', asyn
     assert.deepEqual(calls.pushed, [to, to, bare]);
     assert.deepEqual(calls.assigned, []);
   }
+});
+
+// DH-2879 criterion 1: the page leads its facts with what comes next and who does it; for a paused task since when and
+// the whole reason. Nothing it names is said a second time.
+test('DH-2879: the page says first what comes next and who does it, and why a paused task is paused', () => {
+  const shown = (show, options = {}) => {
+    const read = (args) => (args[0] === 'list' ? { tasks: [{ id: 'DH-7', title: 'Seven', stage: 'IDEA' }, { id: 'DH-8', title: 'Eight', stage: 'DONE' }] } : args[0] === 'show' ? show : args[0] === 'findings' ? { advice: [] } : { history: [] });
+    return header(tasksView({ ...project, needsYou: [], ...options }, { read, selected: 'DH-5', ctx: { now: Date.parse('2026-12-24T07:10:00Z') } }));
+  };
+  const first = (head) => /<ul class="pane-facts"><li class="fact-waits">([^<]*)<\/li>/.exec(head)?.[1];
+  const none = { condition: null, claim: null, children: [] };
+  assert.equal(first(shown(showOf({ derived: { ...none, stage: 'READY' } }))), 'waits for DH-7 to land', 'the task it depends on that has not landed');
+  assert.equal(first(shown(showOf({ derived: { ...none, stage: 'REFINING' } }), { needsYou: [WAITING] })), 'waits on human:robert for PO approval');
+  const built = shown(showOf({ derived: { ...none, claim: { actor: { id: 'codex:w1' } } } }));
+  assert.equal(first(built), 'being built by codex:w1');
+  assert.equal(built.split('codex:w1').length, 2, 'the claimant is named once');
+  const reason = `The print shop is closed. ${'We go on after the holidays. '.repeat(9)}Reason-End`;
+  const paused = shown(showOf({ derived: { ...none, condition: 'PAUSED', paused: { at: '2026-12-24T04:10:00.000Z', reason }, roles: { po: { holder: 'human:robert' } } } }));
+  assert.equal(first(paused), `paused since 24 Dec 2026, 04:10 UTC (3 h ago), until human:robert resumes it: ${reason}`);
+  assert.ok(!paused.includes('PAUSED'), 'and the pause is said once');
+  assert.ok(!shown({ id: 'DH-5', meta: { title: 'Old' }, derived: { stage: 'DONE' } }).includes('fact-waits'), 'a finished task: no such line');
+});
+
+test('DH-2879: an opened long text offers to show less, a closed one to show all', () => {
+  assert.ok(TASKS_VIEW.style.includes('details:not([open])>summary>.when-open,details[open]>summary>.when-closed{display:none}'), 'the style shows the one label that fits');
+});
+
+// DH-2879 criterion 5: where the keyboard is after a task is opened and closed.
+const focused = (page) => page.doc.activeElement;
+const cardOf = (page) => focused(page)?.closest('.stage-card')?.getAttribute('data-key') ?? focused(page)?.closest('.task-row')?.getAttribute('data-key');
+const goTo = async (page, address) => { [page.win.location.pathname, page.win.location.search] = address.split(/(?=\?)/); page.win.listeners.popstate({}); await settle(); };
+
+test('DH-2879 focus, Board: opening a task lands on its heading, closing it on the card it was opened from', async () => {
+  const bare = tasksHref('shop', { layout: 'board' }), to = tasksHref('shop', { task: 'DH-6', layout: 'board' });
+  const page = live(boardPage(null), bare, { [to]: boardPage('DH-6'), [bare]: boardPage(null) });
+  page.cardLink('DH-6').focus();
+  fire(page.cardLink('DH-6'), 'click');
+  await settle();
+  assert.ok(focused(page)?.classList.contains('pane-title'), 'the focus is on the heading');
+  assert.equal(focused(page).getAttribute('title'), 'DH-6 Title of DH-6');
+  fire(page.doc.querySelector('.pane-close'), 'click');
+  await settle();
+  assert.equal(focused(page), page.cardLink('DH-6'), 'back on the card');
+  // The title opens the task in place too, and Back closes it as Close does.
+  const title = page.doc.querySelectorAll('.card-title').find((a) => a.getAttribute('href') === to);
+  assert.equal(fire(title ?? page.doc, 'click'), true, 'a click on the title is taken over');
+  await settle();
+  assert.ok(focused(page)?.classList.contains('pane-title'));
+  await goTo(page, bare);
+  assert.equal(cardOf(page), 'READY:DH-6', 'back on the card after Back');
+  assert.ok(focused(page).classList.contains('task-link'), 'on the one link of the card the keyboard stops at');
+  // A task opened by its address has no card it was opened from: its first card on the board takes the focus.
+  const direct = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5', layout: 'board' }), { [bare]: boardPage(null) });
+  assert.equal(focused(direct), null, 'a page that was only loaded moves nothing');
+  fire(direct.doc.querySelector('.pane-close'), 'click');
+  await settle();
+  assert.equal(cardOf(direct), 'IMPLEMENTING:DH-5');
+});
+
+test('DH-2879 focus, List: opening a task lands on its heading, going back to the list on its row', async () => {
+  const bare = tasksHref('shop', { layout: 'list' }), to = tasksHref('shop', { task: 'DH-6', layout: 'list' });
+  const page = live(await listPage(null, 'layout=list'), bare, { [to]: await listPage('DH-6'), [bare]: await listPage(null, 'layout=list') });
+  page.cardLink('DH-6').focus();
+  fire(page.cardLink('DH-6'), 'click');
+  await settle();
+  assert.equal(focused(page)?.getAttribute('title'), 'DH-6 Title of DH-6', 'the focus is on the heading');
+  await goTo(page, bare);
+  assert.equal(page.paneTitle(), 'DH-5 Title of DH-5', 'the list shows the task that waits again');
+  assert.equal(cardOf(page), 'row:DH-6', 'and the focus is on the row the person came from');
+});
+
+test('DH-2879 focus, Links: the page a card opens starts on the heading, the one Close leads to on the card', () => {
+  const store = new Map();
+  const links = (id) => `${tasksBoard(project, { read: pageRead, selected: id, ctx: { now: 0 }, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: id, layout: 'links', ...over }) })}`;
+  const script = async () => /<script id="pane-esc">[\s\S]*?<\/script>/.exec(await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) }))[0];
+  return script().then((tag) => {
+    const load = (id, over = {}) => live(links(id) + tag, tasksHref('shop', { task: id }), {}, { script: 'pane-esc', store, ...over });
+    const card = (page, id) => page.doc.querySelectorAll('.node').find((n) => n.getAttribute('data-id') === id);
+    const first = load(null);
+    assert.equal(focused(first), null, 'opening Links moves nothing');
+    fire(card(first, 'DH-6'), 'click', { detail: 0 });
+    const opened = load('DH-6');
+    assert.equal(focused(opened)?.getAttribute('title'), 'DH-6 Title of DH-6', 'on the heading');
+    assert.equal(focused(load('DH-6')), null, 'once: the same address loaded later moves nothing');
+    fire(opened.doc.querySelector('.pane-close'), 'click');
+    assert.equal(focused(load(null))?.getAttribute('data-id'), 'DH-6', 'back on the card');
+    assert.equal(focused(load(null)), null, 'once too');
+    // A click the diagram took over, to light a path, opens nothing.
+    const lit = load(null), node = card(lit, 'DH-6');
+    node.addEventListener('click', (e) => e.preventDefault());
+    fire(node, 'click', { detail: 1 });
+    assert.equal(focused(load('DH-6')), null, 'a click that only lights the path leaves no mark');
+  });
+});
+
+test('DH-2879 focus: a page that loads itself again while it waits leaves the focus where it was', () => {
+  const address = tasksHref('shop', { task: 'DH-5', layout: 'board' }), store = new Map();
+  const waiting = `${boardPage('DH-5')}<script id="waiting-reload"></script>`;
+  const again = (body, pick) => {
+    const page = live(body, address, {}, { store });
+    pick(page)?.focus();
+    page.win.listeners.pagehide?.({});
+    return live(body, address, {}, { store });
+  };
+  const copy = again(waiting, (page) => page.doc.querySelector('.stable-link'));
+  assert.ok(focused(copy)?.classList.contains('stable-link'), 'the same link has the focus');
+  const row = again(waiting, (page) => page.cardLink('DH-7'));
+  assert.equal(focused(row), row.cardLink('DH-7'), 'or the same card');
+  assert.equal(focused(again(waiting, () => null)), null, 'nothing is focused when nothing was');
+  assert.equal(focused(again(boardPage('DH-5'), (page) => page.cardLink('DH-7'))), null, 'a page that does not wait keeps to the browser\'s own way');
 });

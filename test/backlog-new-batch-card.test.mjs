@@ -97,8 +97,8 @@ test('a batch card names what it depends on and who works on it', () => {
   assert.deepEqual(metas.map((m) => m.dependencies), [[], [known]]);
   for (const m of metas) assert.deepEqual([m.po, m.owner, m.coordinator, m.implementer], ['human:ann', 'human:ann', 'codex:lead', 'codex:builder']);
   // The record of the drafter names the version that was filed, so the card needs no save before its review.
-  const draft = task(p.project, ['history', '--task', ids[1], '--json']).history.find((r) => r.type === 'draft');
-  assert.equal(draft.taskVersion, task(p.project, ['status', ids[1], '--json']).version);
+  const draft = task(p.project, ['history', '--task', ids[1], '--json']).history.find((r) => r.type === 'draft').receipt;
+  assert.equal(JSON.parse(git(p.remote, 'show', `hb/backlog:${draft}`)).taskVersion, task(p.project, ['status', ids[1], '--json']).version);
 });
 
 test('an unknown dependency refuses the whole batch and names the entry', () => {
@@ -114,7 +114,7 @@ test('a batch checks the roles as a single card does', () => {
   const file = batch([FIX]);
   for (const [args, message] of [
     [['--owner', 'claude:other'], /may not change the owner/],
-    [['--po'], /--po needs a non-empty value on one line/],
+    [['--po', ''], /--po needs a non-empty value on one line/],
   ]) {
     const res = run(p.project, ['new', '--batch', file, ...args], { as: CO });
     assert.equal(res.status, 1, res.stdout);

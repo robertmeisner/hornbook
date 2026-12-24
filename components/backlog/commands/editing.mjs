@@ -125,15 +125,23 @@ function parentGuard(model, after) {
 }
 
 // A `new --batch` entry's keys are the card's own section and field keys (DH-2361). Text sections take any text, list
-// sections and paths take nonblank one-line items, environment and permissions one nonblank line.
+// sections, paths and dependencies take nonblank one-line items, environment and permissions one nonblank line.
 const BATCH_TEXT = ['description', 'scope', 'excluded', 'plan'];
-const BATCH_LISTS = ['acceptance', 'dod', 'paths'];
+const BATCH_LISTS = ['acceptance', 'dod', 'paths', 'dependencies'];
 const BATCH_LINES = ['environment', 'permissions'];
 const BATCH_KEYS = ['title', 'priority', ...BATCH_TEXT, ...BATCH_LISTS, ...BATCH_LINES];
 // Section marker text in a new section would make the card read back with the wrong sections; the description keeps
 // its earlier allowance.
 const SECTION_MARKER = /<!--\s*[^>]*?\s*:\s*(BEGIN|END)\s*-->/i;
 const nonblankLine = (v) => typeof v === 'string' && v.trim() !== '' && !/[\r\n]/.test(v);
+
+// The role options of `new`, for one card and for a batch.
+function checkRoleOptions(opts) {
+  for (const flag of ROLE_FIELDS) {
+    const value = opts[flag];
+    if (value !== undefined && (typeof value !== 'string' || !value || /[\r\n]/.test(value))) throw new Error(`--${flag} needs a non-empty value on one line`);
+  }
+}
 
 // What is wrong with one batch entry, naming the key, or null.
 function batchEntryProblem(entry) {
@@ -158,7 +166,8 @@ export default {
 
   new(opts) {
     if (opts.batch !== undefined) {
-      if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json'].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE --as ACTOR --json');
+      if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json', 'channel', ...ROLE_FIELDS].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE [--po A] [--owner A] [--coordinator A] [--implementer A] [--channel TEXT] --as ACTOR --json');
+      checkRoleOptions(opts);
       const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
       if (!Array.isArray(entries) || !entries.length) throw new Error('batch must be a nonempty array of task entries');
       entries.forEach((entry, i) => {
@@ -168,6 +177,8 @@ export default {
       const actor = makeActor(opts, call.env);
       const res = write(opts, actor, (model, files) => {
         const defaults = roleDefaults(files);
+        const words = ownerWrite(model, actor, '<the new tasks>', defaults.owner, opts.owner || defaults.owner, opts.channel);
+        const roles = Object.fromEntries(ROLE_FIELDS.map((role) => [role, opts[role] ?? defaults[role] ?? '']));
         const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
         const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
         const first = Math.max(0, ...ids) + 1;
@@ -176,7 +187,10 @@ export default {
         const result = entries.map((_, i) => `${prefix}-${first + i}`);
         assertRemoteBranch(creationBranches(model).integration);
         const changes = entries.flatMap((entry, i) => {
-          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
+          const dependencies = (entry.dependencies ?? []).map((id) => id.trim());
+          const unknown = dependencies.find((id) => !model.tasks.has(id));
+          if (unknown) throw new Error(`batch entry ${i + 1}: dependencies names ${unknown}, which the backlog does not have; nothing was written`);
+          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies, ordinal: ordinal + i, ...roles, ...creationBranches(model), environment: '', paths: [], permissions: '' };
           if (entry.priority !== undefined) meta.priority = entry.priority;
           for (const key of BATCH_LINES) if (entry[key] !== undefined) meta[key] = entry[key].trim();
           if (entry.paths !== undefined) meta.paths = entry.paths.map((p) => p.trim());
@@ -187,17 +201,14 @@ export default {
           const complete = card.sections.scope && card.sections.acceptance.length;
           return [[`tasks/${taskFileName(meta.id, meta.title)}`, text], ...(complete ? [newReceipt('draft', meta.id, { taskVersion: taskVersion(card), filed: true }, actor, 'drafter')] : [])];
         });
-        return { message: `New ${result.join(', ')}`, result, changes };
+        return { message: `New ${result.join(', ')}${words}`, result, changes };
       });
       return print(opts, { ids: res.result }, `created ${res.result.join(', ')}`);
     }
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
     if (opts.priority !== undefined && !['high', 'medium', 'low'].includes(opts.priority)) throw new Error(`--priority must be high, medium or low, not ${opts.priority}`);
-    for (const flag of ['po', 'owner', 'coordinator', 'implementer']) {
-      const value = opts[flag];
-      if (value !== undefined && (typeof value !== 'string' || !value || /[\r\n]/.test(value))) throw new Error(`--${flag} needs a non-empty value on one line`);
-    }
+    checkRoleOptions(opts);
     const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
     let applied = {};

@@ -147,6 +147,20 @@ describe('hb cut', () => {
     assert.match(fs.readFileSync(fileOf(lines), 'utf8'), /^Delivered since v1\.1\.0:\n- DH-2 Task 2\n/);
   });
 
+  test('the tag push works while pushing to origin is off', () => {
+    const p = built();
+    // hb's own address, written out: every later release has to recognise it (DH-2683).
+    git(p.project, 'config', 'remote.origin.pushurl', 'https://only-the-owner-publishes-to-origin.invalid/hb-guide/origin-push.md');
+    const lines = ok(p);
+    const env = { ...process.env, GIT_EDITOR: 'false', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'file' };
+    for (const command of lines.filter((l) => /^git (tag|push) /.test(l))) {
+      const r = spawnSync('sh', ['-c', command], { cwd: p.project, encoding: 'utf8', env, windowsHide: true });
+      assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+    assert.equal(git(p.remote, 'rev-parse', 'refs/tags/v1.2.0^{commit}'), p.commit);
+    assert.ok(!lines.join('\n').includes(p.remote), 'the address of origin is not shown');
+  });
+
   test('the entry of this version in the change list is the notes, and its links lead somewhere', () => {
     const p = built();
     const body = Array.from({ length: 300 }, (_, i) => `- "Quoted" and 'single' \`code ${i}\` in $HOME, see [use](docs/use.md#n${i})`);

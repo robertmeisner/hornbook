@@ -1,5 +1,4 @@
 import { STATUSES } from './format.mjs';
-import { CLOSED } from './state.mjs';
 
 export function parseTaskArgs(argv, older) {
   const opts = parse(argv, {}, older);
@@ -82,7 +81,7 @@ const TASK_ID = /^[A-Z][A-Z0-9]*-\d+(\.\d+)*$/;
 // What to type instead of a word too many, where there is a way (DH-2857); '' elsewhere.
 function wayOn(name, most, words) {
   const stage = words[0].toUpperCase();
-  if (name === 'list') return `; for one stage run hb task list --status ${[...STATUSES, CLOSED].includes(stage) ? stage : '<stage>'}`;
+  if (name === 'list') return `; for one stage run hb task list --status ${[...STATUSES, 'CLOSED'].includes(stage) ? stage : '<stage>'}`;
   return most === 1 && words.every((word) => TASK_ID.test(word)) ? `; run hb task ${name} once for each task` : '';
 }
 

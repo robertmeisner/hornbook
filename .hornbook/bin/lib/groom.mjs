@@ -243,9 +243,9 @@ function mergedTaskRefs(model, target) {
 export function pathHolders(model) {
   const merged = new Map();
   return byOrdinal(model).flatMap((t) => {
-    if (t.meta.status === CLOSED || !mayHoldClaim(model, t.id)) return [];
+    if (t.meta.status === CLOSED) return [];
     if (t.meta.status === 'DONE') {
-      // A reopened dependency alone cannot reserve merged files. A new task tip can.
+      // A reopened dependency alone cannot reserve merged files. A new task tip can. Asked before the receipts are read (DH-2843).
       const ref = workflowRef(model, `hb/task/${t.id}`);
       const head = model.refs?.get(ref);
       if (!head) return [];
@@ -253,6 +253,7 @@ export function pathHolders(model) {
       if (!merged.has(target)) merged.set(target, mergedTaskRefs(model, target));
       if (merged.get(target).get(ref) === head) return [];
     }
+    if (!mayHoldClaim(model, t.id)) return [];
     const c = pathClaim(model, t.id);
     return c ? [{ id: t.id, paths: c.paths ?? [], by: `claimed by ${c.actor.id}` }] : [];
   });

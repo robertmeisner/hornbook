@@ -6,6 +6,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
+import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { uncollected } from './uncollected.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -157,6 +158,26 @@ test('a refusal keeps Archon\'s message', async t => {
   put(t, 'refuse', 'long '.repeat(1000));
   assert.match(cancelRun(bin, project, id, process.env, 5000).text, /^Archon refused: not_permitted: (?:long )+.{0,5}…$/);
   assert.ok(cancelRun(bin, project, id, process.env, 5000).text.length < 400);
+});
+test('a cancel leaves a run alone unless its owner is gone', t => {
+  t.after(installDeadPid());
+  const here = os.hostname();
+  for (const [codes, execution_owner] of [
+    [['not_stopped', 'not_stopped', 'not_stopped'], { host: here, pid: DEAD_PID }],
+    [['no_owner_answered'], { host: here, pid: process.pid }],
+    [['no_owner_answered'], { host: here + '-other', pid: DEAD_PID }],
+    [['no_owner_answered'], undefined],
+  ]) {
+    const row = JSON.stringify([codes, execution_owner]);
+    writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running', metadata: { execution_owner } }] });
+    put(t, 'cancel.codes', JSON.stringify(codes));
+    writeFile(log, '');
+    const { status, text } = cancelRun(bin, project, id, process.env, 5000, { wait: () => {} });
+    assert.equal(status, 'running', row);
+    assert.ok(text.startsWith('Archon refused: ' + codes[0]), row + ' ' + text);
+    const stops = commands().map(([, verb]) => verb).filter(verb => verb !== 'get');
+    assert.ok(stops.length <= 2 && stops.every(verb => verb === 'cancel'), row + ' ' + stops);
+  }
 });
 test('a failure without a reason names the exit code', async t => {
   put(t, 'start.fails', '');

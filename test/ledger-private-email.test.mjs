@@ -3,14 +3,19 @@
 // pass, and a task whose card already held an address can still be worked on.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, git, importCommits, ledgerTip, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { maskPrivateEmails, privateEmails } from '../components/backlog/lib/private-email.mjs';
+import { statePath } from '../src/names.mjs';
+import { scanText } from '../src/private-material.mjs';
 // Cases change the ledger on the remote and read it at once, so no read may reuse a fetch.
 process.env.HB_FETCH_WINDOW = '0';
 
 // Joined at run time, so a scan of this file for private material finds no address in it.
 const PRIVATE = ['jan.nowak', 'mail-host.pl'].join('@');
+const PRIVATE2 = ['eva.kowal', 'post-host.pl'].join('@');
 const CO = 'claude:coord';
 const history = (p) => task(p.project, ['history', '--task', 'DH-1', '--json']).history;
 const stored = (p, file) => JSON.parse(git(p.project, 'show', `origin/hb/backlog:${file}`));
@@ -26,6 +31,14 @@ function assertRefused(p, args, as, field) {
   assert.match(res.stderr, new RegExp(`${field}[^\\n]*private e-mail address`), res.stderr);
   assert.equal(`${res.stdout}${res.stderr}`.includes(PRIVATE), false, 'the message does not show the address');
   assert.equal(ledgerTip(p.remote), tip, 'nothing is written');
+}
+
+// Runs Node with a time limit from outside: a pattern that reads a long word again and again blocks its own process (DH-2781).
+function runLimited(args, options = {}) {
+  const res = spawnSync(process.execPath, args, { ...options, encoding: 'utf8', timeout: 180_000, windowsHide: true });
+  assert.notEqual(res.error?.code, 'ETIMEDOUT', 'the child process did not end within three minutes');
+  assert.equal(res.status, 0, res.stderr);
+  return res.stdout;
 }
 
 test('a card, a lesson, a READY channel and a decision\'s words that hold a private address are refused, naming the field (AC1)', () => {
@@ -90,4 +103,30 @@ test('a run\'s review records store <email> for a private address, and a proposa
   const content = withDescription(fs.readFileSync(taskPath(p.project, 'DH-1'), 'utf8'), `Ask ${PRIVATE} first.`);
   const proposal = writeJsonFile(tmp(), 'proposal.json', { message: 'Record hornbook-groom run', receipts: [], snapshots: [], proposal: { task: 'DH-1', expectVersion: version, content, run: 'run-2' } });
   assertRefused(p, ['record-batch', '--file', proposal], CO, 'groomed proposal, section Description');
+});
+
+test('a task whose text opens with a word of a million characters is saved at once', () => {
+  const p = fixtures.tasks(1);
+  const file = taskPath(p.project, 'DH-1');
+  const word = 'a'.repeat(1_000_000);
+  fs.writeFileSync(file, withDescription(fs.readFileSync(file, 'utf8'), `${word} x@a.${word}1`));
+  const tip = ledgerTip(p.remote);
+  runLimited([statePath(p.project, 'bin/task.mjs'), 'save', 'DH-1', '--as', CO], { cwd: p.project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '' } });
+  assert.notEqual(ledgerTip(p.remote), tip, 'the save is a new commit on the ledger');
+});
+
+test('two addresses that stand directly behind each other are both found and both masked', () => {
+  const joined = `${PRIVATE}+${PRIVATE2}`;
+  assert.deepEqual([...privateEmails(joined)], [PRIVATE, `+${PRIVATE2}`]);
+  assert.equal(maskPrivateEmails(joined), '<email><email>');
+  assert.deepEqual(scanText(`dev@example.com+${PRIVATE}`), [{ line: 1, category: 'email' }]);
+});
+
+test('a private address between two words of a million characters is found and masked', () => {
+  const lib = new URL('../components/backlog/lib/private-email.mjs', import.meta.url).href;
+  const script = `import { maskPrivateEmails, privateEmails } from ${JSON.stringify(lib)};
+    const word = 'a'.repeat(1_000_000);
+    const text = word + ' ' + ${JSON.stringify(PRIVATE)} + ' ' + word;
+    console.log(JSON.stringify({ found: [...privateEmails(text)], masked: maskPrivateEmails(text) === word + ' <email> ' + word }));`;
+  assert.deepEqual(JSON.parse(runLimited(['--input-type=module', '-e', script])), { found: [PRIVATE], masked: true });
 });

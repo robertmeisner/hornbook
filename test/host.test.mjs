@@ -9,7 +9,7 @@ import cp, { spawnSync } from 'node:child_process';
 import { archonTry, verifyRun } from '../src/archon.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, verifyHost } from '../src/host.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
-import { releaseContent, writeLock } from './release-fixture.mjs';
+import { ledgerFiles, releaseContent, writeLock, writeWorkflow } from './release-fixture.mjs';
 import { placeStandIn, standInBytes } from './stand-in-binary.mjs';
 
 const base = process.env.HB_TEST_TMP ?? path.join(os.tmpdir(), 'hb-test-tmp');
@@ -17,7 +17,7 @@ fs.mkdirSync(base, { recursive: true });
 const root = fs.mkdtempSync(path.join(base, 'host-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-test('imports and rechecks the complete host, including paths with spaces', () => {
+test('imports and rechecks the complete host, including paths with spaces', (t) => {
   const source = path.join(root, 'source with spaces');
   for (const f of ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json']) {
     fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
@@ -27,14 +27,29 @@ test('imports and rechecks the complete host, including paths with spaces', () =
   const env = { HB_HOME: path.join(root, 'home with spaces') };
   const snapshot = importHost(source, builder, env);
   assert.equal(importHost(source, builder, env), snapshot);
+  const read = t.mock.method(fs, 'readFileSync');
+  assert.equal(verifyHost(snapshot, builder), snapshot);
+  const reads = read.mock.calls.map((call) => path.relative(snapshot, String(call.arguments[0])).split(path.sep).join('/')).sort();
+  read.mock.restore();
+  assert.deepEqual(reads, walk(snapshot), 'an unchanged copy has each of its files read once');
   fs.chmodSync(path.join(snapshot, 'src/util.mjs'), 0o644);
   fs.writeFileSync(path.join(snapshot, 'src/util.mjs'), 'changed');
   assert.throws(() => verifyHost(snapshot, builder), /fingerprint differs/);
   assert.throws(() => importHost(source, builder, env), /fingerprint differs/);
   assert.throws(() => verifyHost(source, {}), /no complete host fingerprint/);
-  fs.writeFileSync(path.join(source, 'bin/hb.mjs'), "import '../src/missing.mjs';\n");
+  // A copy that lost a file is refused by the name of that file.
+  fs.writeFileSync(path.join(source, 'bin/hb.mjs'), "import '../src/lost.mjs';\n");
+  fs.writeFileSync(path.join(source, 'src/lost.mjs'), 'export {};\n');
+  const whole = { hostFingerprint: treeHash(source, walk(source)) };
+  const damaged = importHost(source, whole, env);
+  fs.rmSync(path.join(damaged, 'src/lost.mjs'), { force: true });
+  assert.throws(() => verifyHost(damaged, whole), /missing host import src\/lost\.mjs/);
+  // A source that never had the file matches its own fingerprint and still does not enter the store.
+  fs.rmSync(path.join(source, 'src/lost.mjs'));
   const incomplete = { hostFingerprint: treeHash(source, walk(source)) };
-  assert.throws(() => verifyHost(source, incomplete), /missing host import src\/missing.mjs/);
+  const kept = fs.readdirSync(path.dirname(snapshot));
+  assert.throws(() => importHost(source, incomplete, env), /missing host import src\/lost\.mjs/);
+  assert.deepEqual(fs.readdirSync(path.dirname(snapshot)), kept);
 });
 
 
@@ -167,14 +182,19 @@ test('ordinary CLI imports and invokes the recorded host while source differs', 
     fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
     fs.writeFileSync(path.join(source, f), f === 'bin/hb.mjs' ? 'console.log("paired host invoked")' : f);
   }
-  // The host entry point reads a release's rendered workflows with the parsers of the host recorded for it.
-  fs.writeFileSync(path.join(source, 'src/build.mjs'), 'export function checkGateRules() { return []; }\nexport function checkSessionRules() { return {}; }\n');
-  fs.writeFileSync(path.join(source, 'src/models.mjs'), 'export function parseNodes() { return { lines: [], nodes: [] }; }\n');
+  // The host entry point reads a release's rendered workflows with the parsers of the host recorded for it: only these
+  // rules find this gate, and the rest of the copy's builder is not loaded for them.
+  fs.writeFileSync(path.join(source, 'src/build.mjs'), "throw new Error('the kept builder was loaded');\n");
+  fs.writeFileSync(path.join(source, 'src/models.mjs'), `export function parseNodes() { return { lines: [], nodes: [] }; }
+export function checkGateRules() { return ['gate-of-the-kept-copy']; }
+export function checkSessionRules() { return {}; }
+`);
+  writeWorkflow(rel, 'workflow', 'name: workflow\nnodes:\n  - id: only\n    bash: "true"\n');
   const builder = { hostFingerprint: treeHash(source, walk(source)) };
   const content = treeHash(rel);
-  fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: {} }));
+  fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: { workflow: ['gate-of-the-kept-copy'] } }));
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint: 'lock', builder }));
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(rel), preexisting: {}, reused: {} }));
   const git = (...args) => {
     const r = spawnSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);

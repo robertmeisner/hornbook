@@ -6320,9 +6320,9 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
 // harness's folders are left out, because a run may not change them, and a run that changed a harness surface is not
 // committed at all. A checkpoint is delivered to origin, so it holds only what the task's claim covers: every change
 // (added, changed, deleted, or either side of a move) inside the task's declared paths and outside backlog/, the state folder
-// and .archon/. Every other change stays uncommitted in the worktree, unstaged when the run had staged it, and is named
-// in the commit message, which is pushed with the branch and so never names the worktree's folder, a path in someone's
-// home. Returns null when nothing is uncommitted, { commit, files } after a checkpoint (with path and
+// and .archon/. Every other change stays uncommitted in the worktree, unstaged when the run had staged it. The commit
+// message names the first twenty of them and counts the rest, because Git gets it as one argument, whose size is limited;
+// it is pushed with the branch and so never names the worktree's folder, a path in someone's home. Returns null when nothing is uncommitted, { commit, files } after a checkpoint (with path and
 // left when changes stayed behind), or { path, files, reason } when no commit was made: the work is still in that folder.
 export const CHECKPOINT = 'hb checkpoint:';
 
@@ -6366,7 +6366,7 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
   const unstaged = out.length ? git(wt, 'reset', '-q', '--', ...literal(out)) : staged;
   if (!unstaged.ok) return failed('git reset', unstaged);
   if (git(wt, 'diff', '--cached', '--quiet').ok) return other.length ? left('only changes outside the task\'s paths are there') : null;
-  const leftNote = other.length ? `\n\nLeft out of this commit and still uncommitted only in the run's worktree, on branch ${branch} (outside the task's paths, or in backlog/, ${STATE_DIRS.join('/, ')}/ or .archon/):\n${other.map((f) => `- ${f}`).join('\n')}\n\nOn the computer where the run ran, \`git worktree list\` shows that worktree's folder.` : '';
+  const leftNote = other.length ? `\n\nLeft out of this commit and still uncommitted only in the run's worktree, on branch ${branch} (outside the task's paths, or in backlog/, ${STATE_DIRS.join('/, ')}/ or .archon/):\n${other.slice(0, 20).map((f) => `- ${f}`).join('\n')}${other.length > 20 ? `\nand ${other.length - 20} more` : ''}\n\nOn the computer where the run ran, \`git worktree list\` shows that worktree's folder.` : '';
   const committed = git(wt, 'commit', '-q', '-m', `${CHECKPOINT} uncommitted work of run ${runId}\n\nThe run ended without passing and left these edits uncommitted. They are unfinished and unreviewed; the next run continues from them.${leftNote}`);
   if (!committed.ok) return failed('git commit', committed);
   return { commit: git(wt, 'rev-parse', 'HEAD').stdout.trim(), files: files.slice(0, 20), ...(other.length && { path: wt, left: other.slice(0, 20) }) };

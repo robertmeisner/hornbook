@@ -749,6 +749,22 @@ test('dashboard: runs whose records cannot be read here are named as such, with 
   });
 });
 
+// DH-2897: a project without a run journal has null counts too, and there nothing is recorded that could be unreadable.
+test('dashboard: a project that has never run anything says that no run is recorded, not that its records cannot be read', async (t) => {
+  const made = groupsReport([['unknown', null]]);
+  made.projects[0].coverage.journal.status = 'missing';
+  const real = await readMetrics({ dir: install(fixture(), { name: 'shop' }) }, []);
+  assert.equal(real.projects[0].coverage.journal.status, 'missing', 'the real reader finds no journal');
+  for (const [name, report] of [['a made-up report', made], ['the report of the real reader', real]]) {
+    const reader = fakeReader((args) => (args.includes('--view') ? providerReport() : report));
+    await withPage(t, reader, async ({ at }) => {
+      const { body } = await settled(at('/p/shop/metrics'));
+      assert.match(body, /<p class="empty">No run is recorded on this computer yet\.<\/p>/, name);
+      for (const part of ['cannot be read on this computer', 'See them on Workflows', 'Nothing ran in this period', 'id="metrics-compare"', 'Model comparison', 'class="tile"']) assert.ok(!body.includes(part), `${name}: no ${part}`);
+    });
+  }
+});
+
 // DH-1339: the dashboard names only the shown cohort; the other real cohorts and the cohort key wait behind a closed toggle.
 const GPT = 'hornbook-task.review=codex/gpt-6.2-sol high';
 const withCohorts = (keys) => () => {

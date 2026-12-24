@@ -90,14 +90,14 @@ sh(repo, 'push', '-q', 'origin', 'hb/task/DH-7');
 
 // The stand-in, with two additions: `get --verbose` fails on get.fail-verbose, and abandon removes the run's worktree with
 // its uncommitted files and keeps the branch, as Archon 0.14.0 does. Under tools/archon/0.20.2 a stop names its run with
-// --run, and a cancel of a paused run is refused.
+// --run, and a cancel of a paused run is refused; with the flag cli.020 the stand-in's own 0.20 commands answer instead.
 const PRELUDE = `(() => {
   const fs = require('fs'), path = require('path');
   if (!/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) return;
-  if (process.argv[3] === '--run') process.argv.splice(3, 1);
-  const [sub, id] = process.argv.slice(2);
   const has = (n) => fs.existsSync(path.join(${JSON.stringify(STATE)}, n));
-  if (sub === 'cancel' && /[\\\\/]0\\.20\\.2[\\\\/]/.test(process.execPath)) {
+  const [sub, id] = process.argv.slice(2).filter((a) => a !== '--run');
+  if (process.argv[3] === '--run' && !has('cli.020')) process.argv.splice(3, 1);
+  if (sub === 'cancel' && !has('cli.020') && /[\\\\/]0\\.20\\.2[\\\\/]/.test(process.execPath)) {
     fs.writeSync(1, JSON.stringify({ ok: false, refusal: { code: 'not_running', message: "Cannot cancel run with status 'paused'." } }));
     process.exit(2);
   }
@@ -476,6 +476,39 @@ describe('cancelRun', () => {
     assert.deepEqual(dirty(wt), ['src/a.txt']);
     assert.deepEqual(cancel({ explicit: true }), { status: 'cancelled', text: delivered(commitLine(branch)) });
     assert.ok(!fs.existsSync(wt));
+  });
+
+  // Cancels under Archon 0.20 that answer these refusal codes in turn: the result, the waits hb asked for and the stops it sent.
+  function refusedCancel(...codes) {
+    flag('cli.020');
+    fs.writeFileSync(path.join(STATE, 'cancel.codes'), JSON.stringify(codes));
+    const waits = [];
+    const result = cancelRun(operatorBin, p, UUID, process.env, 30000, { wait: (ms) => waits.push(ms) });
+    const stops = fs.readFileSync(path.join(STATE, 'operator.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)[1]).filter((verb) => verb !== 'get');
+    return { result, waits, stops };
+  }
+
+  test('a cancel asks again and gives up a build whose process is gone, its edits on the task branch', () => {
+    const { wt, branch } = worktree({ 'src/a.txt': 'unsaved edit\n' });
+    prove(branch);
+    runs(taskRun(wt));
+    const { result, waits, stops } = refusedCancel('not_stopped', 'no_owner_answered');
+    assert.deepEqual(result, { status: 'cancelled', text: delivered(commitLine(branch)) });
+    assert.deepEqual(waits, [2000]);
+    assert.deepEqual(stops, ['cancel', 'cancel', 'abandon']);
+    assert.equal(sh(origin, 'show', 'hb/task/DH-7:src/a.txt'), 'unsaved edit');
+    assert.ok(!fs.existsSync(wt));
+  });
+
+  test('a cancel keeps a running groom with an unsaved file and names the file', () => {
+    const { wt } = worktree({ 'notes.txt': 'outside\n' });
+    runs(taskRun(wt, { workflow_name: 'hornbook-groom' }));
+    const { result, waits, stops } = refusedCancel('no_owner_answered');
+    assert.equal(result.status, 'running');
+    assert.ok(result.text.includes(listed(wt, ['notes.txt'])), result.text);
+    assert.deepEqual(waits, []);
+    assert.deepEqual(stops, ['cancel']);
+    assert.deepEqual(dirty(wt), ['notes.txt']);
   });
 
   test('checkpoints before it abandons, and the branch keeps the work after the worktree is gone', () => {

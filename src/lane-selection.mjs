@@ -1,6 +1,6 @@
 // Which checks a lane gets, short, full or none because a build's are reused (DH-2738), and the first reason, in words a
-// coordinator can act on (DH-2615). hb lane prep forecasts it, hb lane check decides it, and hb lane status shows the saved decision. The checks themselves are chosen here
-// exactly as src/lane-report-proof.mjs proves them.
+// coordinator can act on (DH-2615). hb lane prep forecasts it, hb lane check decides it, and hb lane status shows the
+// saved decision. The checks themselves are chosen here exactly as src/lane-report-proof.mjs proves them.
 import { reportDecision } from './lane-report-proof.mjs';
 
 const short = (sha) => String(sha ?? 'none').slice(0, 12);

@@ -1072,7 +1072,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        --same-tree have the tree of it or of a later private integration commit that contains it (a release
                                        commit); the receipt names its test and the private commit compared and goes to the private ledger
   list [--closed | --all]              closed tasks are left out; --closed lists only them, --all every task
-  claim <id> | next | heartbeat <id> | release <id> --reason R
+  claim <id> [--on <first task>] | next | heartbeat <id> | release <id> --reason R
+                                       --on starts the task on the reviewed branch of the one dependency that has not landed
+                                       (at VERIFY); it lands after that task, never before
   refresh <id> [--drift] [--no-push]   merge the workflow remote's integration target into a stale task branch after a release;
                                        only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge;
                                        --drift also merges newer target commits into a branch already on the active release

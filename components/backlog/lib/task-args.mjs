@@ -53,7 +53,7 @@ const READS = {
   ready: [1, `channel decline expectVersion unlessHeld ${DECIDED}`], 'scope-change': [1, 'reason regrill channel role'],
   'groom-hold': [1, 'reason clear'], override: [1, 'dependency reason channel role'], groom: [ANY, ''],
   // delivery
-  claim: [1, ''], next: [0, 'parallel economyPlaces'], heartbeat: [1, ''], release: [1, 'reason'], refresh: [1, 'drift noPush'],
+  claim: [1, 'on'], next: [0, 'parallel economyPlaces'], heartbeat: [1, ''], release: [1, 'reason'], refresh: [1, 'drift noPush'],
   direct: [1, 'range from implementer checks channel repo branch', 'direct <id> --range <base>..<head> --implementer <actor> --checks <file> --channel "<words>"'],
   landed: [ANY, 'on commit pr channel sameTree'], pause: [1, 'reason role'], resume: [1, `channel role ${DECIDED}`], 'start-hold': [1, 'reason until clear'],
   'integration-fence': [0, 'base attempt'], 'integration-check': [1, 'base head batch'], evidence: [1, 'file show'],

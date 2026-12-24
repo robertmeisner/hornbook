@@ -47,6 +47,11 @@ const ready = (p, id, fields) => {
   refine(p.project, id, COORD, fields);
   makeReady(p.project, id);
 };
+// The approval a task needs again after a release or a scope change.
+const approveAgain = (p, id) => {
+  task(p.project, ['record', id, 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  task(p.project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+};
 // DH-1 and DH-2 at VERIFY, and DH-3 READY and waiting for DH-1. DH-1's branch also holds old.txt.
 const waiting = () => snapshot('waiting', () => {
   const p = fixture({ adds: { [FIRST]: { 'src/dh-1/DH-1.txt': 'one\n', 'src/dh-1/old.txt': 'old\n' } } });
@@ -94,7 +99,7 @@ test('a task starts on the reviewed branch of the task it waits for, and a later
   task(p.project, ['release', NEXT, '--reason', 'another worker goes on'], { as: W3 });
   commitFiles(p, FIRST, { 'src/dh-1/more.txt': 'more\n' });
   review(p, FIRST, W1);
-  makeReady(p.project, NEXT);
+  approveAgain(p, NEXT);
   claimOn(p, NEXT, FIRST, { as: 'codex:w4' });
   s = status(p);
   assert.deepEqual([s.claim.actor.id, branchHead(p, NEXT), s.batchBaseline, s.claim.baseline], ['codex:w4', work, start, start]);
@@ -202,7 +207,7 @@ test('when the first task landed from a rewritten branch, the second is left out
 
   task(p.project, ['scope-change', NEXT, '--reason', 'build again', '--regrill'], { as: 'human:robert' });
   git(p.project, 'push', '-q', 'origin', '--delete', `hb/task/${NEXT}`);
-  makeReady(p.project, NEXT);
+  approveAgain(p, NEXT);
   task(p.project, ['claim', NEXT], { as: W3 });
   const s = status(p);
   assert.deepEqual([s.stage, branchHead(p, NEXT), s.batchBaseline, receipts(p, NEXT, 'claim').at(-1).on], ['IMPLEMENTING', originMain(p), originMain(p), undefined]);
@@ -211,6 +216,7 @@ test('when the first task landed from a rewritten branch, the second is left out
 test('when the first task is closed, the second waits and its status says how to go on', () => {
   const p = started();
   commitFiles(p, NEXT, { 'src/dh-3/DH-3.txt': 'three\n' });
+  task(p.project, ['release', FIRST, '--reason', 'not needed'], { as: W1 });
   task(p.project, ['close', FIRST, '--kind', 'obsolete', '--reason', 'not needed'], { as: 'human:robert' });
   assert.equal(stageOf(p.project, NEXT), 'READY');
   const [reason] = reasons(p, 'IMPLEMENTING');

@@ -95,7 +95,9 @@ test('missing and corrupt records do not change project files or require Archon'
   const before = snapshot();
   const expected = report(dir, { end: '2026-11-07' }); assert.equal(expected.notReported, 1);
   const cliResult = spawnSync(process.execPath, [cli, '--project', dir, 'runs', 'report', '--end', '2026-11-07', '--json'], { encoding: 'utf8', env: { ...process.env, PATH: '' }, windowsHide: true });
-  assert.equal(cliResult.status, 0, cliResult.stderr); assert.deepEqual(JSON.parse(cliResult.stdout), expected); assert.deepEqual(snapshot(), before);
+  assert.equal(cliResult.status, 0, cliResult.stderr);
+  // The command also asks the ledger, names why it could not be read, and still ends well.
+  assert.deepEqual(JSON.parse(cliResult.stdout), { ...expected, receipts: { builds: 0, unavailable: 'ledger hb/backlog not read (git could not be started)' } }); assert.deepEqual(snapshot(), before);
 });
 
 // DH-1004: builds per release, blocked builds by cause, selftest probes counted apart.
@@ -110,7 +112,8 @@ const journal = () => {
 const calculateReportOf = async (content, records, days) => (await import('../src/runs.mjs')).calculateReport(content, records, { days, end: '2026-11-07' });
 const FIRST = { nodes: { 'review-r1': 'completed' } };
 const PROFILES = 'Day | Workflow | Profile | Runs | Passed | Median wall ms | USD | Input (all) | Cached | Non-cached | Output';
-const BUILDS = 'Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Fast-lane stops | Not applicable | Harness | Provider | Task | Unclassified';
+const NO_TASK = { question: 0, limit: 0, checks: 0, findings: 0, unfinished: 0 };
+const BUILDS = 'Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Fast-lane stops | Not applicable | Harness | Provider | Question | Checks | Findings | Unfinished | Limit | Unclassified | Not recorded';
 
 test('release rows count builds, first-time passes, pauses and blocks by the release of the last verdict line', async () => {
   const j = journal();
@@ -132,10 +135,10 @@ test('release rows count builds, first-time passes, pauses and blocks by the rel
   // Numeric-aware order, with (unrecorded) last; a release with only selftest runs has a row too.
   assert.deepEqual(releases.map(r => r.release), ['hornbook-0.12.9', 'hornbook-0.12.196', 'hornbook-0.12.200', '(unrecorded)']);
   const row = (name) => releases.find(r => r.release === name);
-  assert.deepEqual(row('hornbook-0.12.9'), { release: 'hornbook-0.12.9', builds: 2, passed: 1, passedFirstTime: 1, paused: 0, blocked: 1, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 1, unclassified: 0 }, selftest: { passed: 1, probeBlocks: 0, other: 0 } });
-  assert.deepEqual(row('hornbook-0.12.196'), { release: 'hornbook-0.12.196', builds: 3, passed: 1, passedFirstTime: 0, paused: 1, blocked: 1, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 1, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } });
-  assert.deepEqual(row('hornbook-0.12.200'), { release: 'hornbook-0.12.200', builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 1 } });
-  assert.deepEqual(row('(unrecorded)'), { release: '(unrecorded)', builds: 2, passed: 1, passedFirstTime: 1, paused: 0, blocked: 1, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 1 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } });
+  assert.deepEqual(row('hornbook-0.12.9'), { release: 'hornbook-0.12.9', builds: 2, passed: 1, passedFirstTime: 1, paused: 0, blocked: 1, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 1, unclassified: 0 }, taskCauses: { ...NO_TASK, checks: 1 }, notRecorded: 0, selftest: { passed: 1, probeBlocks: 0, other: 0 } });
+  assert.deepEqual(row('hornbook-0.12.196'), { release: 'hornbook-0.12.196', builds: 3, passed: 1, passedFirstTime: 0, paused: 1, blocked: 1, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 1, provider: 0, task: 0, unclassified: 0 }, taskCauses: NO_TASK, notRecorded: 0, selftest: { passed: 0, probeBlocks: 0, other: 0 } });
+  assert.deepEqual(row('hornbook-0.12.200'), { release: 'hornbook-0.12.200', builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, taskCauses: NO_TASK, notRecorded: 0, selftest: { passed: 0, probeBlocks: 0, other: 1 } });
+  assert.deepEqual(row('(unrecorded)'), { release: '(unrecorded)', builds: 2, passed: 1, passedFirstTime: 1, paused: 0, blocked: 1, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 1 }, taskCauses: NO_TASK, notRecorded: 0, selftest: { passed: 0, probeBlocks: 0, other: 0 } });
   for (const r of releases) {
     // A build on a release that declares checks: none counts apart, and still adds up to Builds.
     assert.equal(r.builds, r.passed + r.paused + r.blocked + r.notApplicable, r.release);
@@ -277,9 +280,9 @@ test('the printed report holds the Builds and Selftest tables, then the profile 
   assert.ok(at > text.indexOf('Workflow | Step | Runs | Input (all) | Cache read | Cache write | Cached share | Median tool calls | Steps without counts'));
   assert.deepEqual(text.slice(at), [
     BUILDS,
-    'rel-9 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0',
-    'rel-10 | 3 | 0 | 0 | 1 | 2 | 0 | 0 | 0 | 0 | 1 | 1 | 0',
-    'rel-11 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0',
+    'rel-9 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0',
+    'rel-10 | 3 | 0 | 0 | 1 | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0',
+    'rel-11 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0',
     '',
     'Release | Passed | Probe blocks | Other',
     'rel-9 | 1 | 0 | 0',
@@ -305,7 +308,7 @@ test('hb runs report --json carries the release rows read from local records', (
     const json = run('--json'); assert.equal(json.status, 0, json.stderr);
     const [row] = JSON.parse(json.stdout).releases;
     assert.deepEqual([row.release, row.builds, row.blocked, row.causes.harness], ['hornbook-1.2.3', 1, 1, 1]);
-    assert.match(run().stdout, /\nhornbook-1\.2\.3 \| 1 \| 0 \| 0 \| 0 \| 1 \| 0 \| 0 \| 0 \| 1 \| 0 \| 0 \| 0(\n|$)/);
+    assert.match(run().stdout, /\nhornbook-1\.2\.3 \| 1 \| 0 \| 0 \| 0 \| 1 \| 0 \| 0 \| 0 \| 1 \| 0 \| 0 \| 0 \| 0 \| 0 \| 0 \| 0 \| 0(\n|$)/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

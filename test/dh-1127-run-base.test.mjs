@@ -40,7 +40,7 @@ test('a base origin lacks is refused', () => {
   assert.ok(e.message.includes('claude/x') && e.message.includes('origin'), e.message);
   writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
   writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
-  writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
+  writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    bash: echo hi\n');
   const report = preflightReport(project, 'hornbook-groom', { message: 'x', env: { ...process.env, HB_HOME: path.join(root, 'home') } });
   assert.equal(report.ok, false);
   const unmet = report.lines.filter((l) => l.startsWith('unmet:'));

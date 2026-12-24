@@ -9,6 +9,7 @@ import test, { afterEach } from 'node:test';
 import { ARCHON, project, standIn, variant, WORK_MODEL } from './profile-run-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { answerAccount, answerRun, preflightReport, prepareRun, verifyRun } from '../src/archon.mjs';
+import { parseNodes, providerProfileFacts } from '../src/models.mjs';
 import { continuationProfile, profileEnv, profileRecord, resolveAccounts, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, readJson, treeHash, writeFile, writeJson } from '../src/util.mjs';
@@ -66,6 +67,39 @@ test('profile account: the run environment carries the selected account, never t
   assert.equal(fs.readFileSync(path.join(source, '.archon/workflows/hornbook/demo/demo.yaml'), 'utf8'), variant(WORK_MODEL));
   assert.equal(prep.profile.variant, hashFile(variantFile(path.join(p, '.harness/releases/test'), 'work', 'demo')));
   fs.rmSync(source, { recursive: true, force: true });
+});
+
+// DH-2626: a second workflow of the release whose one step runs a saved command. No profile records a model for it.
+function addSavedCommand({ p, rel, roster }) {
+  const text = 'name: saved\nnodes:\n  - id: review\n    provider: claude\n    model: opus\n    command: my-review\n';
+  for (const def of roster.profiles) {
+    writeFile(variantFile(rel, def.id, 'saved'), text);
+    def.variants.saved = hashFile(variantFile(rel, def.id, 'saved'));
+  }
+  writeJson(path.join(rel, 'provider-profiles.json'), roster);
+  const release = { ...readJson(path.join(rel, 'release.json')), providerProfiles: roster };
+  writeJson(path.join(rel, 'release.json'), release);
+  writeFile(path.join(p, '.archon/workflows/hornbook/saved/saved.yaml'), text);
+  return release;
+}
+
+test('DH-2626: a release built with a saved command that names its own model is still accepted', () => {
+  const made = project();
+  const release = addSavedCommand(made);
+  assert.deepEqual(providerProfileFacts(release, made.rel, { parseNodes }), made.roster);
+});
+
+test('DH-2626: a workflow whose only model step runs a saved command launches on a profile, with the spend mode of its account', () => {
+  const made = project();
+  addSavedCommand(made);
+  const stand = standIn(made.root);
+  withEnv({ WORK_CLAUDE_KEY: 'synthetic-work-key', HB_HOME: stand.home, ARCHON_HOME: process.env.ARCHON_HOME });
+  for (const [profile, billing] of [['sub', 'estimate'], ['work', 'charged']]) {
+    const prep = prepareRun(made.p, 'saved', '', { noWorktree: true, profile });
+    fs.rmSync(prep.where[prep.where.indexOf('--workflow-source') + 1], { recursive: true, force: true });
+    assert.equal(prep.profile.id, profile);
+    assert.equal(prep.billing, billing);
+  }
 });
 
 test('profile preflight: a roster-only release refuses an explicit profile in both CLI forms with the same diagnostic', () => {

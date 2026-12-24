@@ -22,7 +22,7 @@ const VENDORS = {
 const SOURCE_VALUE = 'synthetic-source-key-7f3a';
 const AMBIENT_VALUE = 'synthetic-ambient-key-91c2';
 
-const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: pi\n    model: ${model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
+const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: pi\n    model: ${model}\n    prompt: plan\n  - id: final-gate\n    bash: echo ok\n`;
 
 // One Archon stand-in for the file: this node binary, placed by placeStandIn, that answers the run-list reads a launch makes.
 const STAND = (() => {

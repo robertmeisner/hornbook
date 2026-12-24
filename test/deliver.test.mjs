@@ -690,3 +690,30 @@ describe('delivery profile forwarding and routing isolation (DH-1171)', () => {
     assert.deepEqual(await trace('work'), without);
   });
 });
+
+// DH-2863: the reason and the start written first for an attempt stay when its delivery is tried again.
+describe('a delivery that is tried again keeps the first reason', () => {
+  test('a refused build delivers after its proof is back, with the same word and start in the second receipt', async () => {
+    const { p, check, runCase, origin, runReceipts, fixture } = project();
+    const run = runCase({ status: 'failed', nodes: { 'final-gate': 'skipped' } });
+    const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+    fs.writeFileSync(fixture, JSON.stringify({ ...detail, started_at: '2026-11-07T08:00:00.000Z', completed_at: '2026-11-07T09:00:00.000Z' }));
+    const journal = path.join(p, '.harness/runs.jsonl');
+    const lines = fs.readFileSync(journal, 'utf8');
+    const proof = lines.trim().split('\n').at(-1);
+    fs.writeFileSync(journal, lines.replace(`${proof}\n`, ''));
+    const refused = await check(run.run);
+    assert.equal(refused.verdict, 'blocked');
+    assert.equal(refused.recorded.delivery.outcome, 'refused');
+    fs.appendFileSync(journal, `${proof}\n`);
+    git(p, 'worktree', 'remove', '--force', detail.working_path);
+    const again = await check(run.run);
+    assert.equal(again.recorded.refused, undefined);
+    assert.equal(again.recorded.delivery.outcome, 'pushed');
+    assert.ok(again.problems.some((line) => line.includes('is gone')), 'the second check finds no worktree');
+    assert.equal(origin(), run.head);
+    const written = runReceipts(run.run).map((text) => JSON.parse(text));
+    assert.deepEqual(written.map((r) => [r.stopCause, r.startedAt]), Array(2).fill(['unclassified', '2026-11-07T08:00:00.000Z']));
+    assert.deepEqual(fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse).filter((r) => r.verdict).map((r) => r.stopCause), ['unclassified', 'unclassified']);
+  });
+});

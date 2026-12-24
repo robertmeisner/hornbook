@@ -1,12 +1,13 @@
 // Writers of one repository on this computer take turns, so a slow write prepares once (DH-2800).
 import { after, afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { casWrite, setGitEnv, setGitSpawn, setRefNotice } from '../components/backlog/lib/ledger.mjs';
 import { fixtures, git } from './backlog-helpers.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 
 const WAITING = /^note: .*waits for another write to the backlog on this computer.*nothing is written yet.*\n$/;
 const LEDGER = pathToFileURL(path.join(import.meta.dirname, '../components/backlog/lib/ledger.mjs')).href;
@@ -101,8 +102,7 @@ test('a turn that is left over, too old or cannot be kept does not hold the next
     assert.equal(holds(project, name), name);
     return sleeps;
   };
-  const ended = spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
-  leave({ pid: ended, start: null, at: at(0) });
+  leave({ pid: DEAD_PID, start: null, at: at(0) });
   assert.deepEqual(write('ended'), []);
   assert.ok(!fs.existsSync(file));
   leave({ pid: process.pid, start: null, at: at(180_000) });

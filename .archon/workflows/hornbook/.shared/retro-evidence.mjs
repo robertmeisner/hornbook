@@ -74,8 +74,9 @@ export function periodEvidence(window, rows, report, rejectedTasks = null, activ
   }
   // DH-1662: self-test runs blocked as designed, as hb runs report classifies them; they are not failed runs.
   const probeBlocks = report ? (report.releases ?? []).reduce((a, x) => a + (x.selftest?.probeBlocks ?? 0), 0) : null;
-  // DH-2218: fast-lane runs stopped as designed, from the runs report's release rows; they are not failed runs either.
-  const fastLaneStops = report ? (report.releases ?? []).reduce((a, x) => a + (x.fastLaneStops ?? 0), 0) : null;
+  // DH-2218: fast-lane runs stopped as designed; they are not failed runs either. From the day rows, as the run totals are:
+  // the release rows also count builds from receipts (DH-2863).
+  const fastLaneStops = report ? (report.rows ?? []).reduce((a, x) => a + (x.fastLaneStops ?? 0), 0) : null;
   const workflows = [...byWorkflow.values()].map((w) => ({ ...w, usd: sum(w.usd), ...(w.workflow === 'hornbook-selftest' && { probeBlocks }) }));
   const runsOf = (wf) => workflows.find((w) => w.workflow === wf)?.runs ?? 0;
   // Runs per task from the cost-by-task rows, whose samples count runs; unattributed runs have no task.
@@ -138,7 +139,7 @@ export function evidence({ days, current, previous }, { metrics, reports, tasks,
       stalled: 'runs stopped before they ended (reliability.incidents, stopped); stalledNow lists tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children',
       failed: 'runs that did not pass (hb runs report), leaving out designed self-test probe blocks (probeBlocks) and planned fast-lane stops (fastLaneStops)',
       probeBlocks: 'hornbook-selftest runs blocked as designed: their probe gate (required-check or verdict-gate) failed and nothing else did; they are not failures (hb runs report, Selftest probe blocks)',
-      fastLaneStops: 'hornbook-task runs on the fast lane stopped as designed at their first failed check or first review asking for changes, after which the task goes on by the full route; they are not failures (hb runs report, Builds Fast-lane stops)',
+      fastLaneStops: 'hornbook-task runs on the fast lane stopped as designed at their first failed check or first review asking for changes, after which the task goes on by the full route; they are not failures (hb runs report, the day rows\' Fast-lane stops)',
       repeated: 'runs beyond a task\'s first in the period, any workflow, counting runs with a recorded cost (hb metrics task.usd samples)',
       time: 'timeLostMs: time lost to interruptions (reliability.timeLost); decisionWaitMs: time tasks waited on a person (flow.human_decision_wait, see needsCoordinator); each workflow\'s days carry its median run wall time (hb runs report)',
       cost: 'USD of the period\'s runs (hb metrics task.usd, else hb runs report)',

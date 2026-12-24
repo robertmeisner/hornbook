@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.753.
+Applies to builder 0.12.755.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -113,6 +113,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
+    - [Why builds stopped](guide/runs.md#why-builds-stopped)
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
@@ -516,6 +517,12 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [When the first task landed without the start commit](guide/early-start.md#when-the-first-task-landed-without-the-start-commit)
   - [When the first task is closed](guide/early-start.md#when-the-first-task-is-closed)
   - [In a project on an older release](guide/early-start.md#in-a-project-on-an-older-release)
+- [`guide/groom-trial.md`](guide/groom-trial.md): When hb refines a task, the agent that writes the text tries a small change once in a throwaway copy of the project, so a check that cannot work is found before the reviewers read the task.
+  - [When hb tries a change](guide/groom-trial.md#when-hb-tries-a-change)
+  - [Where it happens](guide/groom-trial.md#where-it-happens)
+    - [Installed dependencies](guide/groom-trial.md#installed-dependencies)
+  - [Where the results are kept](guide/groom-trial.md#where-the-results-are-kept)
+  - [What a trial does not decide](guide/groom-trial.md#what-a-trial-does-not-decide)
 
 ## Subscription quota
 

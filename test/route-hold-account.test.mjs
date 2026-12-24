@@ -143,7 +143,7 @@ function repoWorkflows() {
   const dir = path.join(REPO, 'components/workflows');
   return Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
 }
-const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
+const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    bash: echo ok\n`;
 
 // A project like test/provider-profiles-shipped.test.mjs's, with claude-personal on login folder A and
 // claude-subscription on login folder B; both run the same claude-only model, so they share one route.

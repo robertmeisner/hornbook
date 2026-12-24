@@ -81,3 +81,15 @@ test('an unreadable run list fails the command', () => {
   const read = (args) => (args[0] === 'brief' ? { runs: [], next: [] } : { tasks: [] });
   assert.throws(() => recentRuns(tmp(), { archon, read }), { message: "Archon's run list is unreadable" });
 });
+
+// DH-2863: the word the journal line holds stands behind the verdict; an older line has none.
+test('a blocked build says why in one word when its journal line holds it', () => {
+  const { project } = setup(1);
+  const ids = ['new-1', 'old-1', 'odd-1'];
+  const runs = ids.map((id, i) => row(id, 'hornbook-task', 'Backlog task DH-1 Task 1', 'failed', 0, 30 - i));
+  const line = (run, extra) => JSON.stringify({ run, workflow: 'hornbook-task', verdict: 'blocked', at: at(30), ...extra });
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${[line('new-1', { stopCause: 'findings' }), line('old-1'), line('odd-1', { stopCause: 'weather' })].join('\n')}\n`);
+  const { rows } = recentRuns(project, { archon: { runs: () => ({ runs }), get: () => ({}) } });
+  assert.deepEqual(recentText({ rows }).split('\n').slice(1).map((l) => l.split(' | ')[4]), ['blocked (findings)', 'blocked', 'blocked']);
+  assert.deepEqual(rows.map((r) => [r.verdict, r.stopCause]), [['blocked', 'findings'], ['blocked', undefined], ['blocked', undefined]]);
+});

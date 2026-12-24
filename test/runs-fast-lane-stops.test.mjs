@@ -45,12 +45,12 @@ test('the Builds table counts fast-lane stops in their own column, apart from bl
   assert.deepEqual([row.release, row.fastLaneStops, row.blocked, row.builds, row.interrupted], ['rel-1', 2, 1, 1, 0]);
   assert.equal(row.builds, row.passed + row.paused + row.blocked + row.notApplicable);
   const text = formatReport(data).split('\n');
-  const header = text.indexOf('Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Fast-lane stops | Not applicable | Harness | Provider | Task | Unclassified');
+  const header = text.indexOf('Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Fast-lane stops | Not applicable | Harness | Provider | Question | Checks | Findings | Unfinished | Limit | Unclassified | Not recorded');
   assert.ok(header > 0, text.join('\n'));
-  assert.equal(text[header + 1], 'rel-1 | 1 | 0 | 0 | 0 | 1 | 0 | 2 | 0 | 0 | 0 | 0 | 1');
+  assert.equal(text[header + 1], 'rel-1 | 1 | 0 | 0 | 0 | 1 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0');
   // A release that holds only fast-lane stops still prints its row.
   const only = report(journal([['check', 'hornbook-task', 'blocked', CHECK_STOP]]));
-  assert.ok(formatReport(only).split('\n').includes('rel-1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0'));
+  assert.ok(formatReport(only).split('\n').includes('rel-1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0'));
 });
 
 test('the day table shows the day\'s fast-lane stops after its probe blocks, 0 for other workflows', () => {
@@ -80,8 +80,8 @@ test('hb metrics lists fast-lane stops as stopped incidents of their own cause, 
 
 test('the retrospective counts fast-lane stops apart and leaves them out of failed runs', () => {
   const day = { day: '2026-11-07', usd: { value: null } };
-  const runs = { rows: [{ ...day, workflow: 'hornbook-task', runs: 6, passed: 2 }, { ...day, workflow: 'hornbook-selftest', runs: 2, passed: 1 }],
-    releases: [{ release: 'a', fastLaneStops: 1, selftest: { probeBlocks: 1 } }, { release: 'b', fastLaneStops: 1, selftest: { probeBlocks: 0 } }] };
+  const runs = { rows: [{ ...day, workflow: 'hornbook-task', runs: 6, passed: 2, fastLaneStops: 2 }, { ...day, workflow: 'hornbook-selftest', runs: 2, passed: 1 }],
+    releases: [{ release: 'a', fastLaneStops: 2, selftest: { probeBlocks: 1 } }, { release: 'b', fastLaneStops: 1, selftest: { probeBlocks: 0 } }] };
   const window = { since: '2026-11-01T00:00:00Z', until: '2026-11-08T00:00:00Z' };
   const p = periodEvidence(window, [], runs).runs;
   assert.deepEqual([p.total, p.passed, p.probeBlocks, p.fastLaneStops], [8, 3, 1, 2]);

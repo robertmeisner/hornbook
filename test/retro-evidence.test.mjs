@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { evidence as buildEvidence, periods } from '../components/workflows/.shared/retro-evidence.mjs';
+import { evidence as buildEvidence, periodEvidence, periods } from '../components/workflows/.shared/retro-evidence.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const SCRIPT = path.join(root, 'components/workflows/.shared/retro-evidence.mjs');
@@ -299,4 +299,12 @@ test('the shape gate refuses a bug without a reproduction and a report missing a
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /retro-report\.md is missing/);
   assert.match(missing.stderr, /proposals\.json is missing/);
+});
+
+// DH-2863: the release rows also count builds from receipts, which the day rows do not, so the stops come from the day rows.
+test('planned fast-lane stops are counted from the same rows as the runs they are taken from', () => {
+  const report = { rows: [{ day: '2026-11-09', workflow: 'hornbook-task', runs: 5, passed: 2, fastLaneStops: 1 }], releases: [{ release: 'rel-1', fastLaneStops: 2 }] };
+  const { runs } = periodEvidence(CUR, [], report);
+  assert.equal(runs.fastLaneStops, 1);
+  assert.equal(runs.failed, 5 - 2 - 1);
 });

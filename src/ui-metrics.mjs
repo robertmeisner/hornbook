@@ -848,7 +848,9 @@ function periodPicker(key, when) {
 // the line that says whose numbers they are stands above them.
 function dashboard(project, p, when, asked, compare, trend, picker) {
   const key = dashCohort(p, asked);
-  // DH-2897: a count nobody could work out is of runs whose records are not on this computer, so there is nothing to compare.
+  // DH-2897: without a run journal every count is null as well, and there no run is recorded at all.
+  if (!key && p.coverage?.journal?.status === 'missing') return `${picker}<p class="empty">No run is recorded on this computer yet.</p>`;
+  // DH-2897: with a journal, a count nobody could work out is of runs whose records are not on this computer, so there is nothing to compare.
   if (!key && (p.current?.rows ?? []).some((r) => r.measureId === 'runs.count' && isWhole(r) && r.value === null)) {
     return `${picker}<p class="empty">Runs of this period are recorded, but their records cannot be read on this computer. <a href="/p/${encodeURIComponent(project.key)}/workflows">See them on Workflows</a></p>`;
   }

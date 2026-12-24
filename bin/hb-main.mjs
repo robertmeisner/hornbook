@@ -680,6 +680,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           : 'warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup. To keep the tasks private, set up a second, private remote before hb apply: see hb guide getting-started#a-private-workflow-remote.');
       }
       if (typeof result.checksNote === 'string') toStderr(result.checksNote);
+      if (result.lfsNote) toStderr(result.lfsNote);
       toStderr(platformLine(result.platforms));
       if (result.models) toStderr(modelsLine(result.models, manifestName(project)));
       if (result.manifest === 'created') {

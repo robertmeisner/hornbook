@@ -639,7 +639,7 @@ function sizeFold({ problem, numbers }) {
 
 // DH-2883: each setting in words; its key stands beside it in small type. A setting without words shows its key alone.
 const WORDS = {
-  jev: 'Jev mode', modelSet: 'Model set', limits: 'Spend limits', checks: 'Checks', 'lfs.runs': 'Large files in runs',
+  jev: 'Jev mode', modelSet: 'Model set', limits: 'Spend limits', checks: 'Checks', 'lfs.runs': 'Large files in runs', 'lfs.needs': 'Large files in runs',
   'limits.runUsd': 'Spend limit of a run', 'limits.stepUsd': 'Spend limit of a step', 'limits.dayUsd': 'Spend limit of a day',
   'limits.runTokens': 'Token limit of a run', 'limits.dayTokens': 'Token limit of a day',
   'limits.countEstimates': 'Estimated costs count as spend', 'limits.deriveStepCaps': 'Step limits follow measured costs',
@@ -656,6 +656,13 @@ function limitText(key, value) {
   return value >= UNREACHABLE[unit] ? `<details class="no-limit"><summary>practically no limit</summary>${amount}</details>` : amount;
 }
 
+// DH-2912: the Git LFS files the checks read; a long list folds behind its count.
+function needsText(needs) {
+  if (!needs.length) return 'left as pointers; the checks read none';
+  const names = needs.map((n) => `<code>${esc(plain(n))}</code>`).join(', ');
+  return needs.length > 5 ? `left as pointers, except <details class="about-fold"><summary>${needs.length} names</summary>${names}</details>` : `left as pointers, except ${names}`;
+}
+
 function settingsPart(project, { release, manifest, settings, brief }) {
   const m = obj(manifest.value);
   const hb = settings.value ? obj(settings.value) : null;
@@ -668,8 +675,9 @@ function settingsPart(project, { release, manifest, settings, brief }) {
     if (limits.length) for (const [k, val] of limits) add(`limits.${k}`, limitText(k, val), manifest);
     else add('limits', 'not set; the defaults apply', manifest);
     add('checks', esc(m.checks === 'none' ? 'none declared' : Object.entries(obj(m.checks)).map(([k, c]) => `${k}: ${plain(c)}`).join('; ') || 'not set'), manifest);
-    const lfs = plain(obj(m.lfs).runs);
-    add('lfs.runs', { '': 'fetched in full (default)', content: 'fetched in full', pointers: 'left as pointers' }[lfs] ?? esc(lfs), manifest);
+    const lfs = plain(obj(m.lfs).runs), { needs } = obj(m.lfs);
+    if (Array.isArray(needs)) add('lfs.needs', needsText(needs), manifest);
+    else add('lfs.runs', { '': 'fetched in full (default)', content: 'fetched in full', pointers: 'left as pointers' }[lfs] ?? esc(lfs), manifest);
   }
   if (hb) {
     const f = fastLaneSettings(hb);

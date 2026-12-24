@@ -72,13 +72,19 @@ function checkTestBudget(o, fail) {
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
   }
 }
-// DH-1137: whether run and host-check worktrees get the Git LFS content or its pointer files.
+// DH-1137: whether run and host-check worktrees get the Git LFS content or its pointer files. DH-2912: `needs` names the
+// files the checks read and leaves the others pointers.
 function checkLfs(o, fail) {
   if (o === null || typeof o !== 'object' || Array.isArray(o)) fail('lfs must be an object');
   for (const [k, v] of Object.entries(o)) {
+    if (k === 'needs') {
+      if (!Array.isArray(v) || !v.every((n) => typeof n === 'string' && n.trim())) fail('lfs.needs must be an array of file names or patterns; [] means that the checks read no Git LFS file');
+      continue;
+    }
     if (k !== 'runs') fail(`lfs.${k} is not a setting`);
     if (!['pointers', 'content'].includes(v)) fail('lfs.runs must be pointers or content');
   }
+  if (o.needs && o.runs === 'content') fail('lfs.needs leaves every other Git LFS file a pointer, so it cannot stand beside "runs": "content"; keep one of them');
 }
 
 // The delivery retrospective's cadence (DH-1459): hb pump starts hornbook-retro at the first threshold reached since the

@@ -23,6 +23,7 @@ import { landingOrder, renumberMerge, sequencesAt } from './lane-numbers.mjs';
 import { reusedSelection, selectChecks, selectionLine, selectionLines, selectionOf } from './lane-selection.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
+import { ownSetup } from './lfs-setup.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { checkCommands, checkProgress, checkTitle, phaseTimes } from './lane-progress.mjs';
 import { liveOwner, processStart } from './retrospect.mjs';
@@ -921,7 +922,7 @@ export function laneCheck(project, request = null) {
           const say = ({ file, task }, r, again = '') => {
             const verdict = ownVerdict(r);
             // DH-2184: with no checkSetup, a project that links its dependencies in its tier commands has none here yet.
-            const hint = verdict === 'unknown' && !checkSetup ? `; it listed no results, so it may not have started for want of a check setup (${SETUP_DOC})` : '';
+            const hint = verdict === 'unknown' && !ownSetup(checkSetup) ? `; it listed no results, so it may not have started for want of a check setup (${SETUP_DOC})` : '';
             lines.push(`own test file ${file} (${task})${again}: ${verdict}, ${r ? `exit ${r.exitCode ?? 'none'} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}` : 'no result'}${hint}`);
           };
           own.forEach((x, i) => say(x, ran.first[i]));
@@ -1019,7 +1020,7 @@ export function laneCheck(project, request = null) {
       const ok = records.length === (report?.fresh.length ?? list.length) && records.every((r) => r.exitCode === 0);
       const sensitive = loadSensitiveOf(records);
       if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
-      const noSetup = ownFailed && !checkSetup ? `the lane ran ${ownFailed} with no check setup, so the failure can be a missing setup rather than the code (${SETUP_DOC})` : null;
+      const noSetup = ownFailed && !ownSetup(checkSetup) ? `the lane ran ${ownFailed} with no check setup, so the failure can be a missing setup rather than the code (${SETUP_DOC})` : null;
       if (ownFailed) lines.push(`the own test file ${ownFailed} failed, so the quick tier, the changed tier and the whole suite did not run`, ...(noSetup ? [noSetup] : []));
       if (quickFailed) lines.push('the quick tier failed, so the changed tier and the whole suite did not run');
       if (changedFailed) lines.push(records.at(-1).timing?.wholeSuite ? 'the whole suite ran in the changed tier (afterFix) and failed' : 'the changed tier (afterFix) failed, so the whole suite did not run');

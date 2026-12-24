@@ -247,6 +247,7 @@ const TEXT_READERS = [
   [/^components\/(?:workflows\/\.shared|backlog\/lib)\/wordmerge\.mjs$/, 'wordmerge'],
   ['components/workflows/.shared/context-pack.mjs', 'groom-context-pack'],
   ['components/workflows/.shared/sparse.mjs', 'sparse-inputs'],
+  ['components/workflows/.shared/lfs-needs.mjs', 'lfs-needs lfs-setup-cost'],
   [/^components\/core\/hooks\/(?:suite-warning\.mjs|hooks\.json)$/, 'suite-warning'],
   [/^bin\/hb[^/]*\.mjs$/, 'dh-849-cli-usage diff doctor-tool-state metrics-costs outdated plugin-prefix pump run-builder runs-report ' +
     'sessions store store-prune suggestions-split tools-announce'],

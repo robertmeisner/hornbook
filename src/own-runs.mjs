@@ -27,7 +27,8 @@ export function ownRuns({ runs, projects, own, scoped, recorded = new Set() }) {
   const places = new Map([...folders].map(([id, folder]) => {
     if (typeof folder !== 'string' || !fs.existsSync(folder)) return [id, 'unknown'];
     const repository = repositoryOf(folder);
-    if (!repository && abandoned(folder)) return [id, 'unknown'];
+    // hb can write its own files under a .git that is no longer a repository; a repository has a HEAD.
+    if (!(repository && fs.existsSync(path.join(repository, 'HEAD'))) && abandoned(folder)) return [id, 'unknown'];
     return [id, own && repository === own ? 'ours' : 'other'];
   }));
   const placeOf = (run) => recorded.has(run.id) ? 'ours' : places.get(run.codebase_id) ?? 'unknown';

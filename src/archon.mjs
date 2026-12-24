@@ -2298,7 +2298,8 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
 // own run records are readable and show no live or paused run of the task (runs of other tasks, or with no recorded task,
 // do not count), the project's own `hb task refresh` merges the integration branch into it once, and the strict check runs
 // again on the pushed result. A kept refusal adds one line saying why there was no refresh, or how the refresh failed. A
-// conflict names its files and, where hornbook-conflict can take the branch, that run as the only command. `{ checked }`, plus a warning when the branch moved.
+// conflict names its files and, where hornbook-conflict can take the branch, that run as the only command. `{ checked }`,
+// plus a warning when the branch moved.
 function checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh, profile }) {
   try {
     return { checked: checkTaskBranch(project, task, { integration, actor, route }) };
@@ -6341,8 +6342,9 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
 // (added, changed, deleted, or either side of a move) inside the task's declared paths and outside backlog/, the state folder
 // and .archon/. Every other change stays uncommitted in the worktree, unstaged when the run had staged it. The commit
 // message names the first twenty of them and counts the rest, because Git gets it as one argument, whose size is limited;
-// it is pushed with the branch and so never names the worktree's folder, a path in someone's home. Returns null when nothing is uncommitted, { commit, files } after a checkpoint (with path and
-// left when changes stayed behind), or { path, files, reason } when no commit was made: the work is still in that folder.
+// it is pushed with the branch and so never names the worktree's folder, a path in someone's home. Returns null when
+// nothing is uncommitted, { commit, files } after a checkpoint (with path and left when changes stayed behind), or
+// { path, files, reason } when no commit was made: the work is still in that folder.
 export const CHECKPOINT = 'hb checkpoint:';
 
 // Whether a claim's paths entry, as written, names a file (a relative path with `/`): the root `.` covers everything, a

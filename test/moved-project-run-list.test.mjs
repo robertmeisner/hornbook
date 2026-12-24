@@ -211,7 +211,10 @@ test('an abandoned folder at the old place: its unfinished run stops the list, n
   const brokenGit = path.join(root, 'broken-git');
   fs.mkdirSync(path.join(stateOnly, '.harness'), { recursive: true });
   writeFile(path.join(brokenGit, '.git'), `gitdir: ${path.join(root, 'nowhere')}\n`);
-  for (const folder of [stateOnly, brokenGit]) {
+  // hb's own files under .git, written by a monitor that kept running, make no repository.
+  const husk = path.join(root, 'husk');
+  fs.mkdirSync(path.join(husk, '.git/hb/agent-pool'), { recursive: true });
+  for (const folder of [stateOnly, brokenGit, husk]) {
     nothingSaved();
     oldHome({
       runs: [run('run-early', 'cb-before'), run('run-stuck', 'cb-abandoned', { status: 'running' })],

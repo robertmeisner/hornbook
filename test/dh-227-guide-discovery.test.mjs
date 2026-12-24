@@ -1,5 +1,5 @@
-// DH-227: a workflow node whose skill listing omits hb-guide finds the guide from its own checkout, and stops
-// its assignment to report the missing guide when there is none.
+// DH-227, DH-2825: a session whose skill listing omits hb-guide finds the guide from its own checkout, and a workflow step, which
+// holds its rules already, is told where the guide is for a refused command and never to read it first.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,24 +38,24 @@ before(async () => {
   install(installed, release.dir);
 });
 
-test('AC1 and AC2: the installed policy names the guide paths, the own-surface rule and the missing-guide stop', () => {
+test('AC1 and AC2: the installed policy names the guide paths and the own-surface rule, and sends no step to the guide', () => {
   const policy = fs.readFileSync(path.join(installed, '.archon/workflows/hornbook/.shared/policy.md'), 'utf8');
   assert.equal(policy, fs.readFileSync(path.join(release.dir, 'policy.md'), 'utf8'), 'the workflow policy is the built policy');
   const bullet = policy.split('\n').find((l) => l.startsWith('- Guide: '));
   assert.match(bullet, /load the `hb-guide` skill/);
-  assert.match(bullet, /In a workflow step, or if skill discovery omits it, read the installed `SKILL\.md` for the surface you run on/, 'a workflow step reads the file at once');
+  assert.match(bullet, /\. If skill discovery omits it, read the installed `SKILL\.md` for the surface you run on/);
   assert.match(bullet, /Claude Code `\.claude\/skills\/hb-guide\/SKILL\.md`/);
   assert.match(bullet, /Codex `\.agents\/skills\/hb-guide\/SKILL\.md`/);
   assert.match(bullet, /surface you run on/);
   assert.match(bullet, /only your own surface's path applies/i);
   assert.match(bullet, /does not configure that surface need not have it/i);
-  assert.match(bullet, /cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow/i);
+  assert.doesNotMatch(bullet, /in a workflow step|cannot find its guide/i);
 });
 
 test('AC3: the installed implement prompt holds the node core and names no policy file, and each stated path holds the guide built for this installation', () => {
   const workflow = fs.readFileSync(path.join(installed, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
   const flat = (text) => text.split('\n').map((l) => l.trim()).join('\n');
-  const core = nodeCore(fs.readFileSync(path.join(components('policy'), 'policy.md'), 'utf8')).text.trimEnd();
+  const core = nodeCore(fs.readFileSync(path.join(components('policy'), 'policy.md'), 'utf8')).trimEnd();
   assert.ok(flat(workflow).includes(flat(core)), 'the installed workflow holds the node core as text');
   assert.ok(!workflow.includes('.archon/workflows/hornbook/.shared/policy.md'), 'no installed prompt names the policy file');
   const built = fs.readFileSync(path.join(release.dir, 'skills/hb-guide/SKILL.md'), 'utf8');
@@ -67,13 +67,13 @@ test('AC3: the installed implement prompt holds the node core and names no polic
   }
 });
 
-test('AC4: README and docs/guide.md explain the same fallback and missing-guide stop', () => {
+test('AC4: README and docs/guide.md explain the same fallback, and neither stops a step without the guide', () => {
   for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
     const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
-    assert.match(text, /In a workflow step, or if skill discovery omits `hb-guide`, read the installed `SKILL\.md` for the surface you run on/, `${file} sends a workflow step to the file and gives the fallback`);
+    assert.match(text, /If skill discovery omits `hb-guide`, read the installed `SKILL\.md` for the surface you run on/, `${file} gives the fallback`);
     assert.match(text, /Claude Code uses `\.claude\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Claude path`);
     assert.match(text, /Codex uses `\.agents\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Codex path`);
     assert.match(text, /does not configure that surface need not have it/, `${file} does not require an unconfigured surface`);
-    assert.match(text, /workflow node that cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow or silently skipping it/, `${file} gives the missing-guide stop`);
+    assert.doesNotMatch(text, /cannot find its guide stops its assignment/, `${file} stops no step without the guide`);
   }
 });

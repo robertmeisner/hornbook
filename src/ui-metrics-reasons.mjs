@@ -4,13 +4,14 @@
 // build without a recorded reason gets none.
 import { details, escapeHtml as esc } from './ui-components.mjs';
 import { firstTimeRound, readRunJournal, rounds, runJournalRows, runRecordReader, stopCause } from './runs.mjs';
+import { cancellation } from './ui-run-reason.mjs';
 import { idTitle, runHref } from './ui-run-row.mjs';
 
 const BUILD = 'hornbook-task';
 // On a tie the earlier reason comes first.
 const REASONS = {
   repair: 'passed after a repair round', checks: 'checks failed', findings: 'review findings left open', question: 'stopped at a question', limit: 'reached a limit',
-  unfinished: 'build not finished', harness: 'fault in hb', provider: 'fault at the model provider', interrupted: 'interrupted',
+  unfinished: 'build not finished', harness: 'fault in hb', provider: 'fault at the model provider', cancelled: 'cancelled', interrupted: 'interrupted',
 };
 const NAMED = 3;
 const AT_ONCE = 10;
@@ -32,7 +33,7 @@ async function readMissed(dir, runs, count) {
     const { record } = read(row.artifacts);
     // Left out as the rate leaves them out; a passed build without a record tells no round, so it is not called a miss.
     if (record?.checksNotApplicable?.state === 'not-applicable' || (passed && !record) || (record && firstTimeRound(BUILD, row.verdict, rounds(BUILD, record)))) continue;
-    const reason = passed ? 'repair' : record && stopCause(record, row.verdict);
+    const reason = passed ? 'repair' : cancellation(row, record) ? 'cancelled' : record && stopCause(record, row.verdict);
     missed.push({ run, task, reason: Object.hasOwn(REASONS, reason ?? '') ? reason : null });
   }
   return missed;
@@ -45,12 +46,15 @@ function fold(project, missed, count) {
   if (!missed.length) return line(count);
   const by = Object.keys(REASONS).map((reason) => ({ words: REASONS[reason], builds: missed.filter((b) => b.reason === reason) }))
     .filter((g) => g.builds.length).sort((a, b) => b.builds.length - a.builds.length);
-  const named = by.slice(0, NAMED).map((g) => `${g.words} (${g.builds.length})`).join(', ');
+  const first = by.slice(0, NAMED), all = Math.max(count ?? 0, missed.length);
+  // The numbers add up: the builds of the groups left out and those without a reason are the others.
+  const others = first.length ? all - first.reduce((sum, g) => sum + g.builds.length, 0) : 0;
+  const named = `${first.map((g) => `${g.words} (${g.builds.length})`).join(', ')}${others ? ` and ${others} other${others === 1 ? '' : 's'}` : ''}`;
   const links = (builds) => builds.map((b) => `<a href="${esc(runHref(project, b.run))}" title="${esc(idTitle(b.run))}">${esc(b.task ?? b.run)}</a>`).join(' ');
   const bare = missed.filter((b) => !b.reason);
   const groups = [...by.map((g) => [g.words.charAt(0).toUpperCase() + g.words.slice(1), g.builds]), ...(bare.length ? [[by.length ? 'No reason recorded' : '', bare]] : [])];
   const more = (count ?? 0) - missed.length;
-  return details(`${counted(Math.max(count ?? 0, missed.length))} did not pass at first${named ? `: ${named}` : ''}`,
+  return details(`${counted(all)} did not pass at first${named ? `: ${named}` : ''}`,
     `${groups.map(([title, builds]) => `${title ? `<h3>${esc(title)}</h3>` : ''}<p class="missed-builds">${links(builds)}</p>`).join('')}${more > 0 ? `<p class="meta">${more} more build${more === 1 ? '' : 's'} cannot be listed</p>` : ''}`);
 }
 

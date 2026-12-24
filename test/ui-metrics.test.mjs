@@ -862,7 +862,7 @@ test('dashboard questions: three tiles keep their question in the hover text and
     for (const [label, question, finding, line] of [
       // DH-1747: a lower pass rate is worse; the same lead time is neither better nor worse.
       ['First-pass build rate', 'Do more pass first time?', /^25% now, 50% before · lower, worse$/, 'was 50% · <span class="worse">worse</span>'],
-      ['Median lead time', 'Are tasks done sooner?', /^2 h 30 min now, 2 h 30 min before · same$/, 'was 2 h 30 min · same'],
+      ['Median lead time', 'Are tasks done sooner?', /^2 h 30 min now, 2 h 30 min before · same$/, 'was 2\u00a0h 30\u00a0min · same'],
       ['Cost per task', 'Are they cheaper?', /^missing now, \$5\.00 before$/, 'was $5.00'],
     ]) {
       const html = tile(top, label);

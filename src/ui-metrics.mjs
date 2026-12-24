@@ -531,7 +531,7 @@ const plain = (html) => html.replace(/<[^>]*>/g, '');
 function finding(now, before, format, better) {
   const [a, b] = [now?.value, before?.value];
   const word = known(a) && known(b) ? direction(a, b) : null;
-  const was = known(b) ? `was ${esc(FORMATS[format](b))}` : '';
+  const was = known(b) ? `was ${figure(b, format)}` : '';
   // DH-1474: no earlier value is a fact of the period, not a fault, so it is muted text and not the warning badge.
   const line = `<span class="tile-change">${was || '<span class="meta">no earlier data</span>'}${word ? ` · ${word === 'same' ? 'same' : `<span class="${good(word, better)}">${good(word, better)}</span>`}` : ''}</span>`;
   const detail = `${shown(a, format)} now, ${known(b) ? `${esc(FORMATS[format](b))} before` : 'no earlier data'}${word ? ` · ${word}${verdict(word, better)}` : ''}`;
@@ -558,9 +558,9 @@ const TILES = [
 // Its style is its own, so it looks the same on the Overview.
 const releaseKey = (marks) => (marks.length ? '<span class="release-key"><svg style="width:2px;height:10px;margin-right:6px;background:var(--warn)" aria-hidden="true"></svg>Release activated</span>' : '');
 
-// how: the manual link for an anchor; the tiles and their trend have no heading, so one line above them links both.
+// how: the manual link for an anchor. DH-2897: above the tiles stands only what their trend's marks are, with its "?".
 function tiles(p, key, trend, how) {
-  return part('metrics-trend', trend.pending, `<p class="dash-how"><span class="how-pair">Headline tiles${how('the-headline-tiles')}</span><span class="sep" aria-hidden="true">·</span><span class="how-pair">Six-week trend${how('the-six-week-trend-and-release-ticks')}</span>${trend.read ? releaseKey(trend.marks) : ''}</p><div class="dash-tiles">${TILES.map((t) => {
+  return part('metrics-trend', trend.pending, `${trend.read && trend.marks.length ? `<p class="dash-how">${releaseKey(trend.marks)}${how('the-six-week-trend-and-release-ticks')}</p>` : ''}<div class="dash-tiles">${TILES.map((t) => {
     const stat = t.get(p.current, key);
     const note = t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
     const compared = t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : null;
@@ -848,6 +848,10 @@ function periodPicker(key, when) {
 // the line that says whose numbers they are stands above them.
 function dashboard(project, p, when, asked, compare, trend, picker) {
   const key = dashCohort(p, asked);
+  // DH-2897: a count nobody could work out is of runs whose records are not on this computer, so there is nothing to compare.
+  if (!key && (p.current?.rows ?? []).some((r) => r.measureId === 'runs.count' && isWhole(r) && r.value === null)) {
+    return `${picker}<p class="empty">Runs of this period are recorded, but their records cannot be read on this computer. <a href="/p/${encodeURIComponent(project.key)}/workflows">See them on Workflows</a></p>`;
+  }
   if (!key) return `${picker}<p class="empty">Nothing ran in this period</p>${compare}`;
   // The cohort shown is named; the other groups that ran, and the raw key, wait behind a closed toggle.
   const link = (c) => { const label = cohortLabel(c.key, c, p.cohorts ?? []); return `<a href="${esc(addr(project.key, '', [...when.params, ['cohort', c.key]]))}"${c.key === key ? ' class="on" aria-current="true"' : ''}${hoverOf(label)}>${esc(label.title)}</a>`; };
@@ -914,7 +918,7 @@ const STYLE = `
 #metrics-misses>details.more{margin:0 0 14px}#metrics-misses summary{width:auto;max-width:max-content}#metrics-misses .meta{margin:12px 0 0;font-size:var(--text-sm)}
 #metrics-misses h3{margin:12px 0 4px;font-size:var(--text-sm)}
 .missed-builds{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 0;font-size:var(--text-sm);overflow-wrap:anywhere}
-.release-key{display:inline-flex;align-items:center;white-space:nowrap}.dash-how .how-pair:has(+.release-key){margin-right:12px}
+.release-key{display:inline-flex;align-items:center;white-space:nowrap}
 .cohort-links{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .periods{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:0 0 14px}
 .period{position:relative;display:flex;flex-direction:column;gap:2px;padding:14px 18px 14px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--shadow),var(--glass-hi)}
@@ -987,9 +991,7 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .panel.line{--ink:var(--chroma-1)}.panel.bars{--ink:var(--chroma-2)}.panel.cohorts{--ink:var(--chroma-3)}.panel.compare{--ink:var(--chroma-4)}
 .dash-charts .panel{margin:0}
 .picker .how-link{margin:0 4px 0 0}
-.dash-how{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 10px;font-size:var(--text-sm);color:var(--muted)}
-.dash-how .how-link{margin-left:4px}.dash-how .sep{margin:0 6px}
-.dash-how .how-pair{display:inline-flex;align-items:center;white-space:nowrap}
+.dash-how{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:var(--text-sm);color:var(--muted)}
 .panel:is(.line,.bars,.cohorts,.compare) svg{width:100%;height:auto}
 .line-plot{position:relative;margin:0 0 14px 1.5em;container-type:inline-size}
 .line-plot svg{display:block}

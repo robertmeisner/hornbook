@@ -2523,7 +2523,7 @@ function runNodes() {
   } catch { return null; }
 }
 // The first of these nodes Archon records as failed with error text, as "<node> failed: <error>", the error on one line
-// cut at 300 characters the way the run record keeps it; null when none did or the states could not be read.
+// cut at 300 characters; null when none did or the states could not be read.
 const failedNode = (nodes, ids) => {
   const n = (nodes ?? []).find((x) => ids.includes(x?.nodeId) && x.state === 'failed' && typeof x.error === 'string' && x.error.trim());
   return n ? `${n.nodeId} failed: ${n.error.replace(/\s+/g, ' ').trim().slice(0, 300)}` : null;

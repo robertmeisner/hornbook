@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { git, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
+import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
 import { launchIntegrate } from '../src/integrate.mjs';
 import { COORD, fixture, originMain } from './lane-fixture.mjs';
 
@@ -136,4 +137,23 @@ test('a single landing refuses before its run starts and names the other task', 
   const carried = carry(p);
   sendBack(p);
   assert.throws(preflight, (e) => e.code === 'range-differs' && e.message.includes('DH-1') && e.message.includes(carried.slice(0, 12)));
+});
+
+test('the ledger reads no receipt of a task stored as closed to answer the question', () => {
+  const p = fixture();
+  carry(p);
+  sendBack(p);
+  task(p.project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'DH-2 takes it over'], { as: 'human:robert' });
+  const names = git(p.project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
+  const { history } = task(p.project, ['history', '--json']);
+  const model = buildModel(new Map(names.map((n) => [n, git(p.project, 'show', `origin/hb/backlog:${n}`)])), new Map(history.map((r, index) => [r.receipt, { index }])));
+  const read = new Set(), get = model.receipts.get.bind(model.receipts);
+  model.receipts.get = (id) => { read.add(id); return get(id); };
+  const ask = () => deriveTask(model, 'DH-2', { repo: p.project, probe: { base: originMain(p), head: branchHead(p, 'DH-2') } }).probe;
+  assert.equal(model.tasks.get('DH-1').meta.status, 'CLOSED');
+  assert.deepEqual([ask().carried, read.has('DH-1')], [[], false]);
+  // The same question does read a task that is stored as open.
+  model.tasks.get('DH-1').meta.status = 'IMPLEMENTING';
+  ask();
+  assert.equal(read.has('DH-1'), true);
 });

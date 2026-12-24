@@ -14,7 +14,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
-import { checkRun, journalLines, lastAttemptOf, runRoute } from '../src/archon.mjs';
+import { checkRun, journalLines, lastAttemptOf, prepareRecovery, runRoute } from '../src/archon.mjs';
 import { recoverRun } from '../src/detach.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { builderIdentity, checkSessionRules } from '../src/build.mjs';
@@ -158,6 +158,10 @@ function sourceRun({ status = 'failed', proofOver = {}, omitProof = [], provenan
   return { run, branch, wt, art, baseline, text };
 }
 
+// The source run as Archon leaves it at a pause: on a provider usage limit whose reset is far off, or for a decision.
+const QUOTA_WAIT = { kind: 'quota', pauseId: 'pause-1', nodeId: 'implement', waitingSince: '2026-11-10T01:00:00Z', resumeAt: '2099-01-01T00:00:00Z' };
+const DECISION_WAIT = { kind: 'attention', pauseId: 'pause-1', nodeId: 'implement-decision-wait', form: 'message' };
+const pausedSource = (wait) => ({ status: 'paused', detailOver: { metadata: { wait } } });
 const recover = (mode, run, { actor = 'codex:w1', timing = FAST } = {}) => recoverRun(p, { mode, runId: run, actor, timing });
 const within = async (check, what, ms = 60000) => {
   const end = Date.now() + ms;
@@ -194,6 +198,28 @@ describe('continuing a stopped task run', () => {
     assert.equal(rows.at(-1).actor, 'codex:w1');
     assert.deepEqual(uncommitted(r.wt), before, 'the uncommitted file and checkout are untouched');
     assert.equal(state().runs[0].status, 'completed');
+  });
+
+  test('--resume goes on at once with a run paused on a usage limit', async () => {
+    await fresh();
+    flag('resume.completes');
+    const r = sourceRun(pausedSource(QUOTA_WAIT));
+    const before = uncommitted(r.wt);
+    const result = await recover('resume', r.run);
+    assert.deepEqual([result.started?.run, result.started?.mode, result.started?.status], [r.run, 'resume', 'completed'], result.error);
+    assert.deepEqual(calls('resume'), [['resume', r.run]]);
+    assert.deepEqual(uncommitted(r.wt), before, 'the uncommitted file and checkout are untouched');
+  });
+
+  test('--resume of a run whose usage limit still holds is reported as started and paused again', async () => {
+    await fresh();
+    flag('resume.repauses');
+    const r = sourceRun(pausedSource(QUOTA_WAIT));
+    const before = uncommitted(r.wt);
+    const result = await recover('resume', r.run);
+    assert.deepEqual([result.started?.run, result.started?.status], [r.run, 'paused'], result.error);
+    assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
+    assert.deepEqual(uncommitted(r.wt), before, 'the uncommitted file and checkout are untouched');
   });
 
   test('--adopt starts a new run on the original worktree, and the source now reports its continuation instead of recording again', async () => {
@@ -319,7 +345,15 @@ describe('refusals land before anything is written or started', () => {
   refusal('provenance naming another branch', { source: { provenanceOver: { branch: 'hb/hornbook-task-other' } } }, /provenance branch is hb\/hornbook-task-other, but its launch proof records/);
   refusal('another run baseline in Archon', { source: { detailOver: { checkout_baseline: { commit: '2'.repeat(40) } } } }, /Archon records run .* baseline as 2222/);
   refusal('a live owner', { source: { detailOver: { metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } } } }, /still has a live owner process/);
-  refusal('resuming a run that is not failed', { source: { detailOver: { status: 'running' } } }, /is running; --resume continues a failed run only/);
+  refusal('resuming a run that is not failed', { source: { detailOver: { status: 'running' } } }, /is running; --resume continues only a failed run or one paused on a usage limit/);
+  refusal('resuming a run paused for a decision', { source: pausedSource(DECISION_WAIT) }, /is paused, not failed/);
+  test('the refusal of a pause names the step that fits it', async () => {
+    await fresh();
+    for (const [wait, step] of [[DECISION_WAIT, '--answer'], [{ ...DECISION_WAIT, nodeId: 'other' }, '--check']]) {
+      const r = sourceRun(pausedSource(wait));
+      assert.throws(() => prepareRecovery(p, { mode: 'resume', runId: r.run, actor: 'codex:w1' }), new RegExp(`is paused, not failed.*hb run ${step} ${r.run} --as `));
+    }
+  });
   refusal('adopting a run that is still running', { mode: 'adopt', source: { detailOver: { status: 'running' } } }, /is still running; --adopt takes only a terminal, ownerless run/);
   refusal('adopting a completed run whose verdict passed', {
     mode: 'adopt',
@@ -524,7 +558,7 @@ describe('refusals land before anything is written or started', () => {
     const refused = settled.filter((s) => s.status === 'rejected').map((s) => s.reason.message);
     assert.equal(started.length, 1, JSON.stringify(settled.map((s) => (s.status === 'fulfilled' ? s.value : String(s.reason)))));
     assert.equal(refused.length, 1);
-    assert.match(refused[0], /--resume continues a failed run only|completed; there is no stopped work|still running/);
+    assert.match(refused[0], /--resume continues only a failed run|completed; there is no stopped work|still running/);
     assert.deepEqual(started[0].attempt, 1);
     assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
     assert.equal(lastAttemptOf(p, r.run), 1);

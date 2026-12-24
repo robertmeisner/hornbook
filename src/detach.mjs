@@ -659,9 +659,10 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     }
   }
   // Archon moves a resumed run off its terminal state before it re-executes; an attempt that fails again at once still
-  // changes a time or a node, so a refusal that changes nothing is never taken for a start.
+  // changes a time or a node, so a refusal that changes nothing is never taken for a start. A run that pauses again on the
+  // same usage limit changes only the id of its pause.
   const resumed = (detail) => !!detail && (detail.status !== prep.before.status || (detail.completed_at ?? null) !== prep.before.completedAt
-    || (detail.started_at ?? null) !== prep.before.startedAt
+    || (detail.started_at ?? null) !== prep.before.startedAt || (detail.metadata?.wait?.pauseId ?? null) !== prep.before.pauseId
     || (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(',') !== prep.before.nodes);
   for (;;) {
     const readStatus = () => archonTry(prep.bin, project, ['workflow', 'get', prep.runId, '--verbose', '--json'], remaining(timing.readMs), prep.plain);

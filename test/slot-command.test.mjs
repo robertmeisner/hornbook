@@ -176,7 +176,7 @@ test('what a finished command left running is ended once another command waits',
   delete f.env.HB_TEST_PROC_ROOT;
   const leaves = path.join(f.root, 'leaves.mjs');
   fs.writeFileSync(leaves, `import { spawn } from 'node:child_process';
-const left = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+const left = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore', windowsHide: true });
 left.unref();
 console.log('left ' + left.pid);
 `);

@@ -23,13 +23,13 @@ const quoted = (arg) => `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, 
 
 // The started child, or the error that kept it from starting: an error thrown here, or one that arrives as 'error'.
 function start(command, args, env) {
-  const options = { stdio: 'inherit', env, windowsHide: true };
-  const attempt = (...call) => { try { return spawn(...call); } catch (error) { return { error }; } };
-  const child = attempt(command, args, options);
+  let child;
+  try { child = spawn(command, args, { stdio: 'inherit', env, windowsHide: true }); } catch (error) { child = { error }; }
   const batch = WINDOWS && !child.pid ? batchFile(command) : null;
   if (!batch) return child;
   child.on?.('error', () => {});
-  return attempt(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${[batch, ...args].map(quoted).join(' ')}"`], { ...options, windowsVerbatimArguments: true });
+  const line = `"${[batch, ...args].map(quoted).join(' ')}"`;
+  return spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', line], { stdio: 'inherit', env, windowsHide: true, windowsVerbatimArguments: true });
 }
 
 // A holder of a place, or null: the caller holds one already, the limit is off, or none can be taken.

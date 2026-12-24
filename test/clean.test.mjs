@@ -564,6 +564,18 @@ describe('hb clean retires failed runs and finished integrations', () => {
     assert.ok(fs.existsSync(f.wt('I1')) && branchNames(f.p).has(f.branch));
   });
 
+  test('a landed worktree whose verify receipts disagree since the listing stays', () => {
+    const f = integrationFixture();
+    const other = git(f.p, 'commit-tree', '-m', 'unrelated', 'main^{tree}');
+    let pushed;
+    const r = inProcess(f, () => cleanRemove(f.p, { beforeRemove: () => {
+      pushed = pushLedger(f, { 'receipts/DH-2/20260101T000001000Z-verify-bbbbbbbb.json': JSON.stringify({ ...f.receiptBody, integrated: other, range: { base: f.target, head: other } }) });
+    } }));
+    assert.equal(pushed.status, 0, pushed.stderr);
+    assert.equal(r.failed.find((i) => i.kind === 'worktree')?.reason, `verify receipt for run ${f.run} does not confirm hb/task/DH-2 at ${f.target} since the listing`);
+    assert.ok(fs.existsSync(f.wt('I1')) && branchNames(f.p).has(f.branch));
+  });
+
   // A retire-mode branch gets the ordinary keep rules too: the always-kept names, the run/task-branch gate and the
   // unmerged rule. The integration branch of (y) is the only non-run name that may pass, and only with its evidence.
   test('(ad) a retired worktree leaves always-kept and non-run branches; only an evidence-matched integration branch passes the gate', () => {

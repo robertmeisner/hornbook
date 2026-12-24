@@ -13,6 +13,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
+import { placeFolder } from './place-folder.mjs';
 import { checkRun, lineWait, runArtifactsOf, untilStarted, waitRun, withRecordLock } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -349,6 +350,26 @@ beforeEach(() => {
     assert.equal(r.verdict, 'blocked');
     assert.equal(calls('cancel').length, 0, 'a wait cancels nothing');
     assert.equal(RECORD_REFS(), '', 'the record lock is released');
+  });
+
+  // DH-2857: a run whose check waits for a place looked like a hanging one.
+  test('the running line says that a check waits for a place, since when and who holds it', async (t) => {
+    const places = placeFolder(t, home);
+    places.hold(1, 'holder-run', '/work/other-project');
+    // A killed waiter leaves its file; it says nothing about the run now.
+    places.wait(UUID, { pid: DEAD_PID, start: null });
+    const log = progress();
+    let polls = 0;
+    const onPause = () => {
+      polls++;
+      if (polls === 1) places.wait(UUID, { at: Date.parse('2026-12-24T08:15:30Z') });
+      if (polls === 3) places.clear();
+      if (polls === 4) runs([run('completed')]);
+    };
+    await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say, onPause });
+    const today = `hb: run ${UUID} running; UNSUPERVISED (no detached supervisor started this run); its spend limit is not enforced here; nothing is cancelled`;
+    assert.deepEqual(log.lines.slice(0, 3), [today,
+      today.replace('running;', 'running, waits for a place for its checks since 2026-12-24 08:15 UTC, held by run holder-run of other-project;'), today]);
   });
 
   // DH-1347: the running line prints once, then only when its text changes or the repeat interval has passed.

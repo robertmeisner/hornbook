@@ -55,6 +55,13 @@ test('a second task is refused before anything is written', () => {
   assert.deepEqual(['DH-1', 'DH-2'].map((id) => stageOf(p.project, id)), ['CLOSED', 'CLOSED']);
 });
 
+test('a word too many is refused with the way that works', () => {
+  const p = setup(2);
+  refused(p, ['list', 'REFINING'], ['does not read REFINING', 'hb task list --status REFINING']);
+  refused(p, ['list', 'DH-1'], ['hb task list --status <stage>']);
+  refused(p, ['show', 'DH-1', 'DH-2'], ['does not read DH-2', 'run hb task show once for each task']);
+});
+
 test('an equals sign gives an option its value and a double dash ends the options', () => {
   const p = setup(1);
   const lesson = run(p.project, ['lesson', '--task=DH-1', `--as=${CO}`, '--', '--json prints no totals']);

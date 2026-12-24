@@ -18,7 +18,7 @@ import { afterLandingWait } from './lib/after-landing-wait.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { parseTaskArgs } from './lib/task-args.mjs';
+import { checkTaskArgs, parseTaskArgs } from './lib/task-args.mjs';
 import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
 import setupCommands from './commands/setup.mjs';
 import editingCommands from './commands/editing.mjs';
@@ -1113,7 +1113,8 @@ Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
   goals review --answer <id>=<yes|partly|no>:<evidence> ... [--add-to <id>=<task>] ... --as <actor>
                                        record one answer per question in goal-reviews.jsonl, then file each partly or no answer:
                                        a lesson on the --add-to task, else one improvement idea per question; exits 1 if one is not filed
-  --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing`;
+  --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing
+  An option or a word a command does not read is refused; --name=value works, and a text that begins with dashes goes after --`;
 
 // One example for each backlog command a session uses most; help <command> prints it under the command's lines.
 const EXAMPLES = {
@@ -1191,6 +1192,8 @@ function prepare(args, sync) {
     return null;
   }
   if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }
+  // A word or an option the command does not read is refused before any path, remote or ledger is looked at (DH-2700).
+  checkTaskArgs({ ...opts, _: [cmd, ...opts._] });
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
@@ -1248,6 +1251,7 @@ function reads(args, options = {}) {
     const opts = parseTaskArgs(own);
     if (opts.help) res = { stdout: `${helpOf('reads')}\n`, stderr: '', status: 0 };
     else {
+      checkTaskArgs({ ...opts, _: ['reads'] });
       if (opts._.length || !batch.length) throw new Error('usage: reads [--json] [--no-fetch] -- <read> [-- <read>]...');
       for (const r of batch) {
         const [cmd, sub] = parseTaskArgs(r)._;

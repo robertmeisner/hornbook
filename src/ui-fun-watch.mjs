@@ -79,10 +79,10 @@ export function journalReader(dir) {
 export const pauseReason = (row) => (row.metadata?.wait?.kind === 'quota' ? LIMIT : ANSWER);
 
 // One run's log: the step or steps it is at, when the last of them began, whether the run has come to its end, and the
-// last sign of life. Between two steps the last one stands.
+// last sign of life. Between two steps the last one stands. `moves` counts the lines that begin, end or skip a step.
 export function logReader(file) {
   const open = new Map();
-  let last = null, ended = false;
+  let last = null, ended = false, moves = 0;
   const look = addedLines(file, {
     begin: () => { open.clear(); last = null; ended = false; },
     line: (text) => {
@@ -93,13 +93,14 @@ export function logReader(file) {
       if (type === 'workflow_start' || type === 'workflow_resume') { open.clear(); ended = false; }
       if (type === 'workflow_complete') ended = true;
       if (typeof step !== 'string') return;
+      moves++;
       if (type === 'node_start') { open.set(step, ts); last = { step, at: ts }; ended = false; }
       else open.delete(step);
     },
   });
   return () => {
     const stat = look();
-    return stat && { step: [...open.keys()].join(', ') || last?.step || null, at: last?.at ?? null, ended, seen: stat.mtimeMs };
+    return stat && { step: [...open.keys()].join(', ') || last?.step || null, at: last?.at ?? null, ended, moves, seen: stat.mtimeMs };
   };
 }
 

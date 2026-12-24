@@ -588,7 +588,12 @@ export async function readActive(project, ctx, journal, visible = () => true) {
     if (ACTIVE.has(x.status)) byId.set(x.id, { ...byId.get(x.id), ...x });
     else byId.delete(x.id);
   }
-  const active = [...byId.values()].sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
+  // DH-2896: the run list can be two minutes behind the step a running run is at; the run's own log is not.
+  const atStep = (run) => {
+    const log = run.status === 'running' ? ctx.runLog?.(run) : null;
+    return log?.step && !log.ended ? { ...run, active_nodes: log.step.split(', ') } : run;
+  };
+  const active = [...byId.values()].map(atStep).sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
   const cache = new Map();
   const drawable = active.filter((x) => listed.has(x.id) && visible(x, journal)).slice(0, limits(ctx).drawn);
   const drawn = live.reader ? await Promise.all(drawable.map(async (x) => withDefinition(project, await drawRun(live, x, cache), x.workflow_name))) : [];

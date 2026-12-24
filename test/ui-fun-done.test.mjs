@@ -131,6 +131,14 @@ test('one answer holds everything, a later one only what is new, and neither ope
   assert.deepEqual(gits.filter((line) => /receipts\/\S+\.json|cat-file/.test(line)), [], 'no receipt file is opened');
 });
 
+test('a backlog that cannot be read is named, never shown as one with nothing finished', async (t) => {
+  const time = clock(), shop = project('shop', time);
+  const page = await serve(t, time, [shop], { taskRead: async () => { throw new Error('unreadable in this test'); } });
+  const said = text(shown(take(null, await answered(page))));
+  assert.match(said, /The finished tasks of shop cannot be read\./);
+  assert.doesNotMatch(said, /No task is finished yet/);
+});
+
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 describe('the finished work in a browser', { skip: lookup.reason ?? false }, () => {

@@ -66,6 +66,9 @@ const evaluate = (status, ids = [], attempt) => {
 const labels = () => JSON.parse(fs.readFileSync(path.join(dir, 'classification/results.json'), 'utf8')).evidence.map((x) => [x.id, x.classification]);
 const FULL_ROUTE = /^fast lane check failed; use hb task fast-lane DH-1 --full/;
 const RESUME = /hb run --resume run-1 --as <claimant>/;
+// DH-2875: one step per cause, each a command the claimant may run; hb deliver refuses one who is not the coordinator or PO.
+const COMPUTER = /for a fault of this computer, fix it and run hb run --resume run-1 --as <claimant>, which runs the checks again/;
+const PROJECT = /for a fault the project had before, repair it on the integration branch, then run hb task refresh DH-1 --drift --as <claimant> and hb run hornbook-task --task DH-1 --as <claimant>/;
 
 test('a fast-lane failure caused by the change goes to the next try', () => {
   const r = evaluate({ complete: true, remaining: [] }, ['reg']);
@@ -87,7 +90,9 @@ test('a fast-lane failure not caused by the change still stops', () => {
     assert.equal(r.diagnostic.blocked, true);
     assert.equal(r.diagnostic.checks, 'failed');
     assert.match(r.diagnostic.message, FULL_ROUTE);
-    assert.match(r.diagnostic.message, RESUME);
+    assert.match(r.diagnostic.message, COMPUTER);
+    assert.match(r.diagnostic.message, PROJECT);
+    assert.doesNotMatch(r.diagnostic.message, /hb deliver DH-1 --as <claimant>/);
   }
 });
 

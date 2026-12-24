@@ -32,9 +32,9 @@ async function start(t, { list } = {}) {
   return { b, dir, checkout, stub, cb: stub.codebases[0], url, add: (run, events, defs) => { stub.runs.set(run.id, { run, events }); if (defs) stub.definitions.push(defs); } };
 }
 
-test('each of the 14 names maps to its sign, an unknown name to not yet, and the seven signs differ in class and icon', () => {
+test('each of the 15 names maps to its sign, an unknown name to not yet, and the seven signs differ in class and icon', () => {
   assert.equal(typeof components.signOf, 'function', 'ui-components exports the shared sign map');
-  const names = { passed: 'done', completed: 'done', running: 'running', paused: 'paused', waiting: 'paused', failed: 'failed', blocked: 'failed',
+  const names = { passed: 'done', completed: 'done', running: 'running', paused: 'paused', waiting: 'paused', failed: 'failed', blocked: 'failed', 'launch-failed': 'failed',
     interrupted: 'stopped', retired: 'stopped', stopped: 'stopped', cancelled: 'stopped', skipped: 'skipped', pending: 'not-yet', queued: 'not-yet' };
   for (const [name, key] of Object.entries(names)) assert.equal(components.signOf(name), key, name);
   for (const name of ['continued', 'no-work', 'constructor', undefined]) assert.equal(components.signOf(name), 'not-yet', `${name} is not yet`);

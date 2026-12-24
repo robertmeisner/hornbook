@@ -76,6 +76,31 @@ test('the backlog is read before the run list is taken', () => {
   assert.deepEqual(rows.map((r) => [r.run, r.task, r.title]), [['build-1', 'DH-1', 'Task 1']]);
 });
 
+// DH-2875: the run of a refused landing passed; hb's own refusal stands in the landing's journal.
+test('a refused landing reads as refused', () => {
+  const { project } = setup(1);
+  const ids = ['landing-refused', 'landing-closed', 'landing-landed', 'landing-elsewhere'];
+  const runs = ids.map((id, i) => row(id, 'hornbook-integrate', 'DH-1 target=a reviewed=b', 'completed', 0, 40 - i));
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${ids.map((run) => JSON.stringify({ run, workflow: 'hornbook-integrate', verdict: 'passed', at: at(40) })).join('\n')}\n`);
+  const folder = path.join(project, '.harness/integration');
+  fs.mkdirSync(folder, { recursive: true });
+  const journal = (run, fields) => fs.writeFileSync(path.join(folder, `${run}.json`), JSON.stringify({ v: 1, run, task: 'DH-1', ...fields }));
+  const hostChecks = [{ name: 'test', exitCode: 1 }];
+  journal(ids[0], { phase: 'refused', hostChecks, refusal: { code: 'check-failed', message: 'check test exited 1\nand more', kind: 'retry' } });
+  journal(ids[1], { phase: 'refused', hostChecks, refusal: { code: 'closed', message: 'closed by claude:coord at checked', kind: 'final' } });
+  journal(ids[2], { phase: 'done', hostChecks: [{ name: 'test', exitCode: 0 }], refusal: null });
+  const { rows } = recentRuns(project, { archon: { runs: () => ({ runs }), get: () => ({}) } });
+  assert.deepEqual(rows.map((r) => [r.run, r.verdict, r.reason]), [
+    [ids[0], 'refused', 'check test exited 1 and more'],
+    [ids[1], 'refused', 'check test exited 1; closed by claude:coord at checked'],
+    [ids[2], 'passed', undefined],
+    // A landing made on another computer has no journal here.
+    [ids[3], 'passed', undefined],
+  ]);
+  assert.deepEqual(recentText({ rows }).split('\n').slice(1).map((l) => l.split(' | ')[4]),
+    ['refused: check test exited 1 and more', 'refused: check test exited 1; closed by claude:coord at checked', 'passed', 'passed']);
+});
+
 test('an unreadable run list fails the command', () => {
   const archon = { runs: () => { throw new Error("Archon's run list is unreadable"); }, get: () => ({}) };
   const read = (args) => (args[0] === 'brief' ? { runs: [], next: [] } : { tasks: [] });

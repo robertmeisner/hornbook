@@ -30,9 +30,9 @@ Connect the [reports of your Windows and WSL projects](ui-run-sources.md), and t
 
 - A project already in the table shows the other system's runs in its Running cell, such as `0 runs · 1 on Windows 12 s ago`. The time says how old the report is. When two machines report the same system, their nicknames tell them apart, as in `1 on Windows (Studio)`.
 - A connected project that is not in the table gets its own row with its name, system and machine nickname. The report holds only runs, so the other cells show a dash.
-- Select a figure to open **Combined runs**, filtered to that project, system and machine.
+- Select a figure to open [**Runs on all systems**](ui-run-sources.md#read-the-page), filtered to that project, system and machine.
 
-Running, pending and queued runs count. Paused runs and runs whose activity could not be confirmed appear only on **Combined runs**. A report that is missing or cannot be used reads `Windows report missing`, and one more than 60 seconds old reads `Windows report outdated`, never a number. A report of the system the dashboard itself runs on adds nothing to a project already in the table. If the source list itself cannot be used, a line under the table says so. A single project's Overview and the top bar count only this dashboard's own runs, and with reports connected an idle All projects page says `nothing is running here`.
+Running, pending and queued runs count. Paused runs and runs that an old report last saw running appear only on **Runs on all systems**, which a line under the table names and links. A report that is missing or cannot be used reads `Windows report missing`, and one more than three minutes old reads `Windows report outdated`, never a number. A report of the system the dashboard itself runs on adds nothing to a project already in the table. If the source list itself cannot be used, a line under the table says so. A single project's Overview and the top bar count only this dashboard's own runs; on Runs on all systems the top bar counts the runs in progress of every current report instead. With reports connected an idle All projects page says `nothing is running here`.
 
 ## Failed attempts
 

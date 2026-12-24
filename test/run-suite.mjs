@@ -144,6 +144,8 @@ const TEXT_READERS = [
   // guide-links reads the README and top-level Markdown and checks every entry in the guide directory.
   [/^(?:README|docs\/[^/]+)\.md$/, 'guide-links'],
   [/^docs\/guide(?:\/|$)/, 'guide-links'],
+  // DH-2882: these read the panel's manual pages through MANUAL_DIR of src/ui-manual.mjs, which names the folder and no page.
+  [/^docs\/guide\/manual\//, 'ui-help-entry ui-manual ui-manual-measures ui-manual-work'],
   // Relative link destinations outside the pages enumerated above.
   [/^(?:AGENTS\.md|LICENSE|docs\/designs\/DH-2-backlog\.md|docs\/incidents\/2026-11-08-builds-stopped-finishing\.md)$/, 'guide-links'],
   [/^docs\/assets\/(?:hero\.png|logo\.png|prompts\.md|readme-architecture\.svg|readme-workflow\.svg|social-preview\.png)$/, 'guide-links'],
@@ -245,6 +247,8 @@ const TEXT_READERS = [
   ['src/runs.mjs', 'runs-report'],
   [/^src\/(?:doctor|validate)\.mjs$/, 'dh-712-validation-cause outdated'],
   ['src/build.mjs', 'dh-31-apply'],
+  // DH-2882: it starts a program that imports src/build.mjs by its path, and the build reads the project's setup with src/manifest.mjs.
+  [/^src\/(?:build|manifest)\.mjs$/, 'trial-driver'],
   // The runner and what it or its tests load; then the modules test/runner-copy.mjs copies, which the copies must hold (DH-1754).
   [/^test\/(?:(?:run-suite|runner-copy|test-root|temp-root|changed-names|test-seconds|ps-stat|process-leaks|stall-dump|stand-in-binary|test-results-reporter|test-durations-reporter)\.mjs|test-seconds\.json)$/,
     'changed-tier-budget changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +

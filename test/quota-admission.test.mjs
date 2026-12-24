@@ -22,7 +22,7 @@ function stopped(t, workflow) {
 }
 
 function advice(text) {
-  for (const part of ['claude at limit', '2026-12-01', 'profiles: work', 'docs/guide/models.md#subscription-reset', '--override-quota']) assert.ok(text.includes(part), text);
+  for (const part of ['claude at limit', '2026-12-01', 'profiles: work', 'hb guide models#subscription-reset', '--override-quota']) assert.ok(text.includes(part), text);
 }
 
 test('preview and fresh launch use the implicit subscription folder, not an API key or unrelated folder', (t) => {

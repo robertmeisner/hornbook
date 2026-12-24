@@ -82,6 +82,20 @@ test('a moved target and a changed release each refuse for good', async () => {
   assert.equal(verifies(p).length + verifies(q).length, 0);
 });
 
+test('a repaired main ends the old attempt without another check', async () => {
+  const p = fixture();
+  const run = await stopped(p);
+  const checksRun = () => fs.readFileSync(process.env.FAKE_CHECK_COUNTER, 'utf8').length;
+  const before = checksRun();
+  moveMain(p, 'repair.txt', () => 'repaired\n');
+  assert.equal(await refusal(check(p, run)), 'target-moved');
+  assert.equal(checksRun(), before, 'the old attempt ran a check');
+  assert.deepEqual([journal(p, run).refusal.kind, verifies(p).length], ['final', 0]);
+  // Refused for good, the old attempt leaves the way free for a landing on the repaired main.
+  assert.equal((await integrate(p)).recorded.status, 'ACCEPTANCE');
+  assert.equal(checksRun(), before + 1);
+});
+
 test('a DH-2-like batch whose merged patch differs needs a covering recheck and its adjudication before the update', async () => {
   const p = fixture({ lines: true });
   // main changes a line next to the task's own change after the claim, so the merge is clean but its patch differs.
@@ -133,7 +147,9 @@ test('a release that configures no checks refuses the launch before anything is 
   useArchon(p);
   fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/checks.json'), '{}');
   const before = originMain(p);
-  assert.equal(await refusal(integrate(p)), 'no-checks');
+  let said = '';
+  assert.equal(await refusal(integrate(p).catch((e) => { said = e.message; throw e; })), 'no-checks');
+  assert.match(said, /finished work cannot land without a check: add a check .*; the finished build is kept/);
   assert.deepEqual(journalFiles(p), []);
   assert.equal(originMain(p), before);
 });

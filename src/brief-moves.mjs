@@ -1,6 +1,7 @@
 // hb brief's Best next moves (DH-1759): at most three ranked moves, each with the numbers it rests on and the command to
 // run, from parts the brief already reads. Pure: brief.mjs passes the parts in; the brief only prints the commands.
 import { priorityRank } from '../components/backlog/lib/groom.mjs';
+import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { shellFolder } from './claude-config.mjs';
 import { pluginListTimedOut, refusalCheckout } from './workflow-plugins.mjs';
 
@@ -68,7 +69,7 @@ const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.
 // READY builds; while a pump starts builds (`pump`, briefMonitor's read), the build move says the pump starts them and
 // offers the watch (DH-1919).
 // `runs` are the live runs; `age(since)` says how long a run or task waits, or null.
-export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock, privateRoute = false } = {}, { age = () => null } = {}) {
+export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock, privateRoute = false, checksNone = false } = {}, { age = () => null } = {}) {
   const who = as ?? '<you>';
   const moves = [];
   // DH-2197: while the pump's workflow plugin refusal is the newest launch outcome, nothing else can start.
@@ -89,7 +90,9 @@ export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSett
     const live = new Set(entries(runs).map((r) => r.task));
     const size = laneSize(laneSetting);
     const waiting = landingBatch(tasks.filter((t) => !live.has(t.id)), Infinity);
-    const reason = landingReason({ waiting, flow, tasks, size, pump, privateRoute, age });
+    // Without a check no lane lands, by hand or by the pump, so the move is the check that is missing (DH-2874).
+    if (checksNone && waiting.length) moves.push({ action: 'add a check', reason: `${plural(waiting.length, 'task')} ${waiting.length === 1 ? 'waits' : 'wait'} at VERIFY; ${NO_CHECK_FINISHED}`, command: 'hb build --bump patch' });
+    const reason = !checksNone && landingReason({ waiting, flow, tasks, size, pump, privateRoute, age });
     const ids = waiting.slice(0, size);
     if (reason) moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`, reason, command: `hb lane prep ${ids.join(' ')}` });
   }

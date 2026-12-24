@@ -62,6 +62,38 @@ test("an ordinary task reuses the build's checks after its worktree and run bran
   assert.equal(fs.existsSync(wt), false);
 })));
 
+// The verdict hb's run journal holds last for the build.
+const lastVerdict = ({ p, review }) => fs.readFileSync(path.join(p.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n')
+  .map((line) => JSON.parse(line)).filter((line) => line.run === review.run && line.verdict).at(-1).verdict;
+const withoutWorktree = (run) => {
+  const wt = worktree(run), branch = git(wt, 'branch', '--show-current');
+  git(run.p.project, 'worktree', 'remove', '--force', wt);
+  git(run.p.project, 'branch', '-D', branch);
+  assert.equal(fs.existsSync(wt), false);
+};
+
+test('a pass the build reused stays a pass after its worktree is gone', () => {
+  const ctx = ordinaryReuse((run) => {
+    withoutWorktree(run);
+    return { preview: `checks key ${run.key} reused from verify`, checks: [{ ...run.entry, reused: true, step: 'verify' }] };
+  });
+  assert.equal(lastVerdict(ctx), 'passed');
+  reused(ctx);
+});
+
+test('a changed check result without a worktree still blocks', () => {
+  const ctx = ordinaryReuse((run) => {
+    withoutWorktree(run);
+    // The result names another commit with the key that commit would have; the gate printed the build's own key.
+    const head = git(run.p.project, 'rev-parse', 'main'), tree = git(run.p.project, 'rev-parse', `${head}^{tree}`);
+    const key = checksKey(tree, { tier: 'full', contract: run.tiers }, 'test');
+    assert.notEqual(key, run.key);
+    return { preview: `checks key ${run.key} reused from verify`, checks: [{ ...run.entry, reused: true, step: 'verify', head, tree, key }] };
+  });
+  assert.equal(lastVerdict(ctx), 'blocked');
+  checkedInFull(ctx);
+});
+
 test('an ordinary task whose evidence is not a full-tier pass runs the host checks', () => checkedInFull(quickOnly()));
 
 test('a build worktree that stands at another commit runs the host checks', () => checkedInFull(movedWorktree()));

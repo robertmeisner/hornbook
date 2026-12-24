@@ -41,7 +41,7 @@ const commit = (dir) => {
 };
 const setup = (dir, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: home, GIT_ALLOW_PROTOCOL: 'file' } });
 const allowEntry = (actor) => ({ allow: [{ target: 'main', actors: [actor] }] });
-const publicOrigin = /^warn: origin could be public[.].*hb\/backlog.*hb\/task\/\*.*Check access.*before hb apply or ledger setup[.] .*private remote before hb apply.*"A private workflow remote".*[.]$/m;
+const publicOrigin = /^warn: origin could be public[.].*hb\/backlog.*hb\/task\/\*.*Check access.*before hb apply or ledger setup[.] .*private remote before hb apply.*hb guide getting-started#a-private-workflow-remote[.]$/m;
 const hosted = 'https://fixture-user:fixture-password@example.invalid/project.git';
 
 test('Windows setup accepts a verified root alias and refuses a nested folder or missing identity', (t) => {

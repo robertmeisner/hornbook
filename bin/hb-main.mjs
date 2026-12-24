@@ -62,7 +62,7 @@ import { extractIntoRoute } from '../src/extract-into.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
-import { readGuide } from '../src/guide.mjs';
+import { readGuide, readGuidePage } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
@@ -667,7 +667,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const folders = localBareOriginFolders(project);
         toStderr(folders
           ? `origin is a bare repository on this machine: ${folders.join(', ')}. Hornbook keeps the hb/backlog ledger and hb/task/* branches there, as on any origin.`
-          : 'warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup. To keep the tasks private, set up a second, private remote before hb apply: see "A private workflow remote" in the Hornbook guide (docs/guide/getting-started.md).');
+          : 'warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup. To keep the tasks private, set up a second, private remote before hb apply: see hb guide getting-started#a-private-workflow-remote.');
       }
       if (typeof result.checksNote === 'string') toStderr(result.checksNote);
       toStderr(platformLine(result.platforms));
@@ -1472,8 +1472,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         try { for (const s of taskScript(project, ['next-step', r.recorded.task, '--no-fetch', '--as', actor, '--json']).steps) for (const l of s.lines) console.error(`next: ${l}`); } catch { /* advice only */ }
       }
     },
-    // Prints the agent guide the active release carries. The text is the release's copy, not the builder's.
+    // Prints the agent guide the active release carries. The text is the release's copy, not the builder's. With a page it
+    // prints that page of the user guide, and rebuilds nothing.
     async guide() {
+      if (args.length) {
+        const active = readActive(project).release;
+        process.stdout.write(readGuidePage(args[0], active && releasePath(project, active)));
+        return;
+      }
       await recoverRelease(project);
       const id = readActive(project).release;
       if (!id) throw new Error('no active release in this project; run hb apply first');

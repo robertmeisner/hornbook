@@ -15,6 +15,7 @@ import { byOrdinal, expectedChildren, leaseOf, parallelSettings, pausedRuns, pro
 import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, ownerOf, snapshotFile, stageGuard, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { nextStep } from './lib/next-step.mjs';
 import { afterLandingWait } from './lib/after-landing-wait.mjs';
+import { NO_CHECK } from './lib/no-checks.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
@@ -769,7 +770,7 @@ export function stepView(model, id, actor) {
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, batchBaseline: d.batchBaseline, taskHead: d.inputs.taskBranch ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, pausedRuns: pausedRunIds, groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, checksNone: d.stage === 'VERIFY' && !!checksNoneDeclaration(), nextReady, pausedRuns: pausedRunIds, groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation'),
         stage: d.stage, taskHead: d.inputs.taskBranch }) : null,
@@ -821,9 +822,9 @@ export const agentOwnerHow = (kept, owner) => (kept ? `a person makes an agent t
 export const EMPTY_PO = (id) => `its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save ${id} --as <the product owner>; an agent never writes a person's name into a role`;
 
 // The release this checkout activated; null when active.json is missing or says none.
-export function activeRelease() {
+export function activeRelease(root = call.project) {
   try {
-    const release = JSON.parse(fs.readFileSync(statePath(call.project, 'active.json'), 'utf8')).release;
+    const release = JSON.parse(fs.readFileSync(statePath(root, 'active.json'), 'utf8')).release;
     return typeof release === 'string' && release ? release : null;
   } catch { return null; }
 }
@@ -844,6 +845,7 @@ function defaultBuilder() {
 // The active release's declaration that no internal check runs, from the release copy in the state folder; null when it
 // has none. On such a release a receipt can neither record nor claim check evidence.
 export function checksNoneDeclaration() {
+  if (!call) return null; // briefOf called in-process has no project to read
   const { id, release, declaration } = checksNoneSources();
   if (!id) return null;
   try {
@@ -853,13 +855,20 @@ export function checksNoneDeclaration() {
   } catch { return null; }
 }
 // The release id and the text of the two files checksNoneDeclaration() reads, null when missing; part of a result key.
+// A linked worktree without a release of its own reads the main checkout's, as defaultBuilder() does.
 function checksNoneSources() {
-  const id = activeRelease();
-  const dir = id && statePath(call.project, 'releases', id);
   const read = (file) => { try { return fs.readFileSync(file(), 'utf8'); } catch { return null; } };
-  return { id, release: dir ? read(() => path.join(dir, 'release.json')) : null, declaration: dir ? read(() => sharedWorkflowFile(dir, 'checks-declaration.json')) : null };
+  const at = (root) => {
+    const id = activeRelease(root);
+    const dir = id && statePath(root, 'releases', id);
+    return { id, release: dir ? read(() => path.join(dir, 'release.json')) : null, declaration: dir ? read(() => sharedWorkflowFile(dir, 'checks-declaration.json')) : null };
+  };
+  const own = at(call.project);
+  if (own.release !== null) return own;
+  const main = at(mainCheckout());
+  return main.release !== null ? main : own;
 }
-export const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed`;
+export const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed; ${NO_CHECK}`;
 
 // In the default mode a confirmed missing branch stops creation, while an unreachable origin can still leave an idea.
 export function assertRemoteBranch(branch, source) {
@@ -1101,7 +1110,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        the brief's refine plan) until --clear; it blocks no record written by hand
   redact --strings <file> [--yes]     the default coordinator or PO replaces line n of the file with <private-n> in every
                                        commit of the ledger; a preview by count without --yes, a forced push with a lease
-                                       with it; every other clone must then be cloned again (docs/guide/redact.md)
+                                       with it; every other clone must then be cloned again (hb guide redact)
   start-hold <id> --reason "<why>" [--until <task>] [--clear]
                                        the coordinator or PO holds a REFINING or READY task from the pump's READY approval
                                        and the automatic claim (hb pump, hb task next, the brief's claim plan) until
@@ -1117,7 +1126,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        default) or a ledger-wide owner delegate changes every setting; an agent passes --channel
                                        and the commit names its role or delegation; any other agent is refused
   set taskSize small|large             how large a task may be; unset, it follows the model that builds: large for a frontier
-                                       model, else small; a card's own taskSize wins (docs/guide/task-size.md); who may: a
+                                       model, else small; a card's own taskSize wins (hb guide task-size); who may: a
                                        person, the owner, or a holder of any ledger-wide delegation, as for fastLane
   set taskLimits '{"large":{"supportFiles":60}}'
                                        the project's own numbers for small, large or both, any of criteria, checks, planSteps,
@@ -1132,6 +1141,11 @@ const HELP = `usage: task.mjs <command> [args]
   set parallel.exclusive '["package.json"]'
                                        files that block any overlap; the list REPLACES the defaults (package.json,
                                        package-lock.json, and the settings and pin files under either name) and the command prints the list and the defaults it drops;
+                                       who may: as parallel.additive
+  set parallel.sequences '["migrations/","db/migration/V"]'
+                                       folders of numbered files, each entry what stands before the number: tasks that name
+                                       such a folder never block each other there, and hb lane prep merges the lowest number
+                                       first and gives one that comes too late the next number (hb guide numbered-files);
                                        who may: as parallel.additive
   set pumpConfirm true|false           on when unset: hb pump run by a task's PO or a PO delegate confirms an adjudication that
                                        rejects every finding and records READY; opt out with hb task set pumpConfirm false;

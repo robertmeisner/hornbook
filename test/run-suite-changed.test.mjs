@@ -95,6 +95,9 @@ const HELP_CASES = 'test/command-help.test.mjs';
 for (const file of [...HELP_READERS, HELP_CASES, 'src/help-text.mjs']) write(file, '\n');
 // DH-2859: the update report, whose program another test starts, and that test.
 for (const file of ['src/diff.mjs', 'test/diff.test.mjs', 'test/harness.test.mjs']) write(file, '\n');
+// DH-2882: a page of the panel's manual with the tests that read it, and the two modules the trial driver test reaches by path.
+const MANUAL_READERS = ['guide-links', 'ui-help-entry', 'ui-manual-measures', 'ui-manual-work', 'ui-manual'].map((name) => `test/${name}.test.mjs`);
+for (const file of ['docs/guide/manual/tasks.md', ...MANUAL_READERS, 'src/build.mjs', 'src/manifest.mjs', 'test/trial-driver.test.mjs']) write(file, '\n');
 // Two unrelated tests keep the three UI tests within the two-thirds cap.
 write('test/pad-a.test.mjs', '\n');
 write('test/pad-b.test.mjs', '\n');
@@ -118,6 +121,18 @@ test('a view module change selects the tests that start the UI, within the cap',
 test('a changed update report selects the test that starts hb diff', () => {
   change('src/diff.mjs', '// changed\n', 'change the update report');
   assert.deepEqual(changedSelection(base, dir).files, ['test/diff.test.mjs', 'test/harness.test.mjs']);
+});
+
+test('a changed page of the panel manual selects the tests that read the manual pages', () => {
+  change('docs/guide/manual/tasks.md', '# changed\n', 'change a manual page');
+  assert.deepEqual(changedSelection(base, dir).files, MANUAL_READERS);
+});
+
+test('a changed release build or project setup reader selects the trial driver test', () => {
+  for (const file of ['src/build.mjs', 'src/manifest.mjs']) {
+    change(file, '// changed\n', `change ${file}`);
+    assert.deepEqual(changedSelection(base, dir).files, ['test/trial-driver.test.mjs'], file);
+  }
 });
 
 test('a change outside the UI modules does not select a test for its UI start alone', () => {

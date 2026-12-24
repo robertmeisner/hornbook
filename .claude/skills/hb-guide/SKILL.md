@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.756`.
-- Lock fingerprint: `c0fe821dfd267b6acfabf9c3df1150a0855dbb4fce38ebea2609eb3227c26f80`.
-- Builder version: `0.12.756`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.758`.
+- Lock fingerprint: `d9ffc4f61eaf65e737e1af58318a46cb5420f2ef606d8a4059dadfb68d31ff48`.
+- Builder version: `0.12.758`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,9 +90,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-d7173ae875e2, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-29d4539ecf52, enabled.
-- `backlog`: backlog, version local-51905e64c6fc, enabled.
-- `delivery`: plugin, version local-bd557339ca5c, enabled.
-- `workflows`: workflows, version local-e6a4d7f3f005, enabled.
+- `backlog`: backlog, version local-0af9a53c3f9f, enabled.
+- `delivery`: plugin, version local-758834891f8e, enabled.
+- `workflows`: workflows, version local-c97bacb2a866, enabled.
 - `authoring`: skills, version local-e674bdc018c1, enabled.
 
 ### Workflows
@@ -137,6 +137,6 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## Where to read more
 
-- `hb guide` prints this skill (use it after activation), `hb task help` the backlog commands and `hb` the top-level ones.
+- `hb guide` prints this skill (use it after activation), `hb guide <page>` one page of the user guide and `hb guide <page>#<section>` one section of it (`hb guide guide` is the index), `hb task help` the backlog commands and `hb` the top-level ones.
 - `guide.md`: the full user guide, an index with topic files under `guide/` (source document `docs/guide.md`); links resolve in the harness source repository.
 - For coordinator delivery and recovery, open `hb-delivery` and follow its coordinator playbook link.

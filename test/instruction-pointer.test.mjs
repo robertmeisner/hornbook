@@ -122,7 +122,7 @@ test("doctor's next lines name only commands that work: the instruction files pr
   assert.deepEqual(lines, [
     "hb apply --force puts the release's copies of .harness/bin/task.mjs, .agents/skills/x/SKILL.md back, keeping your versions under .hornbook/replaced/ (or git checkout -- <path> restores a committed copy); then hb doctor again",
     // A file the project had before the harness is not the harness's: --force refuses it as a collision.
-    '.agents/skills/own/SKILL.md existed before the harness and changed since: hb apply --force does not replace it (not the harness\'s file); keep your version by making its folder the component\'s source, the route hb apply --force names in its collision line (docs/guide.md, "your project already keeps"), or take the adopted version back with git checkout -- <path>; then hb doctor again',
+    '.agents/skills/own/SKILL.md existed before the harness and changed since: hb apply --force does not replace it (not the harness\'s file); keep your version by making its folder the component\'s source, the route hb apply --force names in its collision line (hb guide customising#your-own-version-of-a-workflow-skill), or take the adopted version back with git checkout -- <path>; then hb doctor again',
     'move .claude/skills/y/SKILL.md out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again',
     'hb activate p-1.0.1 finishes the interrupted activation']);
   // A Claude-only project is told that init picks the set and how to drop the Codex step instead of installing Codex.

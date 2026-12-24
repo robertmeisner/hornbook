@@ -15,6 +15,7 @@
 //   nextReady: the task a pool agent would claim next, once this one is DONE, pausedRuns: [run id] (the task's paused runs in
 //   hb's run journal, read at IDEA and REFINING), groomHold, startHold (the task's hold in force, or undefined),
 //   historyFetch (the fetch a clone with cut-off history needs before a recorded landing can be confirmed, or undefined),
+//   checksNone: whether the active release runs no check, so a task at VERIFY cannot land,
 //   file: the task's path in the checkout }
 // Returns { mine, lines, held }: mine is true when the actor is the one who acts; held is true when the lines only name a
 // hold, which the start screen offers after every other task (DH-2740). A line is either a command to paste, alone,
@@ -24,6 +25,7 @@ import { startHoldText } from './groom.mjs';
 import { workflowRef } from './remotes.mjs';
 import { historyFetchText } from './state.mjs';
 import { waitText } from './after-landing-wait.mjs';
+import { NO_CHECK_FINISHED } from './no-checks.mjs';
 
 export const ADMISSION = '--admission "<the instruction you follow and your capacity decision>"';
 
@@ -255,6 +257,8 @@ function stepFor(v) {
       // The work has landed as far as the ledger knows, so nobody lands it again (DH-2740). One sentence, not a command line:
       // hb brief prints a step's first line that starts with one.
       if (v.historyFetch) return { mine: has('coordinator', 'po', 'owner', 'claimant'), lines: [`${id} waits: ${historyFetchText(v.historyFetch)}`] };
+      // Every landing command would refuse; a sentence, since adding a check is work on the project (DH-2874).
+      if (v.checksNone) return has('coordinator', 'po') ? mine(`${id}: ${NO_CHECK_FINISHED}`) : wait(`${id} waits for its coordinator (${v.coordinator || 'none'}): ${NO_CHECK_FINISHED}`);
       if (!has('coordinator', 'po')) return wait(`${id} waits for its coordinator (${v.coordinator || 'none'}) to integrate it`);
       if (!v.lead) return wait(leadOnly(v, 'integrate it'));
       // hb deliver needs the claim; without it, the lane lands one task or several (hornbook-integrate is the other route).

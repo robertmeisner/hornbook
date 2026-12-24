@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "c0fe821dfd267b6acfabf9c3df1150a0855dbb4fce38ebea2609eb3227c26f80",
+  "fingerprint": "d9ffc4f61eaf65e737e1af58318a46cb5420f2ef606d8a4059dadfb68d31ff48",
   "components": {
     "archon": {
       "kind": "tool",
@@ -181,9 +181,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-51905e64c6fc",
+      "version": "local-0af9a53c3f9f",
       "snapshot": "content",
-      "treeSha256": "51905e64c6fc7a6812ef50a7b64f4feea4374cb8e2954b53c25de0650eba3fc7",
+      "treeSha256": "0af9a53c3f9f1e7ae9de26446da13777849e11e4cc92b482dfa9c83892c52cc7",
       "license": "project"
     },
     "delivery": {
@@ -192,9 +192,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-bd557339ca5c",
+      "version": "local-758834891f8e",
       "snapshot": "content",
-      "treeSha256": "bd557339ca5c3e0c59a6f2707e0e9f417d7de7a85c72964671908debd8478897",
+      "treeSha256": "758834891f8e92be453476df20b0bf0ceda351925f6125784b6402f43c4dcd59",
       "license": "project"
     },
     "workflows": {
@@ -203,9 +203,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-e6a4d7f3f005",
+      "version": "local-c97bacb2a866",
       "snapshot": "content",
-      "treeSha256": "e6a4d7f3f005843e7bee074212ac42ba58f83f9b3bbb07f7b49c3d447c2db5fd",
+      "treeSha256": "c97bacb2a866b289ab3e02ec0813341084541bd972ca1f8fe246e02846624641",
       "license": "project"
     },
     "authoring": {

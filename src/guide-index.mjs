@@ -38,22 +38,45 @@ export function pageSummary(text) {
   return out.join(' ');
 }
 
-// One page's entry: the page link with its summary, then a link to each heading after the title, nested by level below
-// the page's shallowest one.
-function entry(page, text) {
-  const summary = pageSummary(text).replace(/\]\(([^)\s]+)\)/g, (all, target) => `](${fromDocs(target, page)})`);
-  const lines = text.split(/\r?\n/);
+// Each heading outside a code fence with its line, level, title and anchor; a repeated title's anchor gets a number.
+function headingsOf(lines) {
   const seen = new Map();
   const found = [];
-  outside(lines).forEach((ok, i) => {
-    const m = ok && HEADING.exec(lines[i]);
+  outside(lines).forEach((ok, line) => {
+    const m = ok && HEADING.exec(lines[line]);
     if (!m) return;
     const base = slug(m[2]);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
-    found.push({ level: m[1].length, title: m[2], anchor: n ? `${base}-${n}` : base });
+    found.push({ line, level: m[1].length, title: m[2], anchor: n ? `${base}-${n}` : base });
   });
-  const headings = found.slice(1); // the first is the title line
+  return found;
+}
+
+// The part of a page from the heading or named place (`<a id="...">`) with `anchor` to the next heading of the same or a
+// higher rank; a named place ranks below every heading, so the next one ends it too. Null when the page has no such anchor.
+export function guideSection(page, anchor) {
+  const lines = page.split(/\r?\n/);
+  const text = lines.join('\n');
+  const starts = [];
+  let at = 0;
+  for (const line of lines) { starts.push(at); at += line.length + 1; }
+  const ok = outside(lines);
+  const marks = [
+    ...headingsOf(lines).map((h) => ({ at: starts[h.line], rank: h.level, anchor: h.anchor })),
+    ...lines.flatMap((line, i) => (ok[i] ? [...line.matchAll(/<a (?:id|name)="([^"]+)">/g)].map((m) => ({ at: starts[i] + m.index, rank: 7, anchor: m[1] })) : [])),
+  ].sort((a, b) => a.at - b.at);
+  const from = marks.findIndex((m) => m.anchor === anchor);
+  if (from < 0) return null;
+  const end = marks.slice(from + 1).find((m) => m.rank <= marks[from].rank);
+  return `${text.slice(marks[from].at, end?.at).trimEnd()}\n`;
+}
+
+// One page's entry: the page link with its summary, then a link to each heading after the title, nested by level below
+// the page's shallowest one.
+function entry(page, text) {
+  const summary = pageSummary(text).replace(/\]\(([^)\s]+)\)/g, (all, target) => `](${fromDocs(target, page)})`);
+  const headings = headingsOf(text.split(/\r?\n/)).slice(1); // the first is the title line
   const top = Math.min(...headings.map((h) => h.level));
   return [
     `- [\`guide/${page}\`](guide/${page})${summary ? `: ${summary}` : ''}`,

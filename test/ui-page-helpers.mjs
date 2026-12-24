@@ -113,9 +113,11 @@ export async function readyUrl(out, ms = 60000) {
   return url;
 }
 
-// Reads the page over loopback the way a browser would; redirects are followed.
+// Reads the page over loopback the way a browser would; redirects are followed. DH-2881: each read has a connection of its
+// own: page and test share one process, and after a git call that blocks it for over 5 s, the page's limit for an idle
+// connection, a reused one is reset (ECONNRESET). A browser asks again by itself; fetch does not.
 export async function readPage(url) {
-  const res = await fetch(url);
+  const res = await fetch(url, { headers: { connection: 'close' } });
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /^text\/html/);
   return res.text();

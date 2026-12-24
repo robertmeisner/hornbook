@@ -169,7 +169,7 @@ export function quotaLine(row) {
 export function recoveryLine(row, { allowed = [], default: selected } = {}) {
   const others = allowed.filter((id) => id !== selected);
   const choice = others.length ? `other allowed profiles: ${others.join(', ')} (check readiness; they may share this limit)` : 'no known alternative profiles';
-  return `${row.account}: wait until ${row.reset}; ${choice}; docs/guide/models.md#subscription-reset`;
+  return `${row.account}: wait until ${row.reset}; ${choice}; hb guide models#subscription-reset`;
 }
 
 export function quotaRecovery(rows = [], profiles) {

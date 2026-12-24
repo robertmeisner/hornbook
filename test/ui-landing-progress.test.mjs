@@ -84,3 +84,25 @@ test('only a matching live pump with fresh settings can offer conditional landin
     assert.doesNotMatch(text, /pump may land/i);
   }
 });
+
+// DH-2880: closed landings whose check ran 10, 16 and 40 minutes: the usual time is the middle one, as visible text.
+test('a running check says how long the check usually takes from three landings, and nothing from two', async t => {
+  const { write, page } = fixture(t);
+  const landed = (id, minutes, closedAgo, more = {}) => write(`integration/lane/${id}/lane.json`, {
+    id, integration: 'main', at: ago(closedAgo + 9000), closed: ago(closedAgo), outcome: 'landed', steps: [{ task: 'DH-7', merge: head }],
+    result: { head, at: ago(closedAgo + 60), timing: { setupAt: ago(closedAgo + 160 + minutes * 60), queuedAt: ago(closedAgo + 150 + minutes * 60), runningAt: ago(closedAgo + 60 + minutes * 60), finishedAt: ago(closedAgo + 60) } }, ...more,
+  });
+  const checking = { head, pid: process.ppid, at: ago(60), timing };
+  landed('a', 40, 9000);
+  landed('b', 10, 6000);
+  // A dropped landing, one without times and an unreadable one count for nothing.
+  landed('c', 90, 3000, { outcome: 'dropped' });
+  landed('d', 90, 2000, { result: { head, at: ago(2060) } });
+  write('integration/lane/e/lane.json', null);
+  assert.doesNotMatch(await page({ checking }), /usual/i, 'two landings are too few');
+  landed('f', 16, 1000);
+  const text = await page({ checking });
+  assert.match(text, /Execution 20 s Usually takes 16 min/, 'the middle time stands beside the bar, not only in its tooltip');
+  assert.equal(text.match(/usually takes/gi).length, 1);
+  assert.doesNotMatch(await page({ result }), /usual/i, 'a finished check has its own time');
+});

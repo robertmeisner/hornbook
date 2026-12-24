@@ -20,9 +20,9 @@ function firsts(rows, types, keep = () => true) {
 
 // The not-paused, non-parent tasks at VERIFY with the time each wait began, the longest wait first (DH-1933): a wait starts
 // at the task's newest review, recheck or adjudication receipt, the approval that moves a built task to VERIFY; a task
-// without one is left out.
+// without one is left out, and so is one whose clone lacks the history that confirms its landing (historyFetch, DH-2740).
 function verifyWaits(rows, tasks) {
-  const waiting = new Set(tasks.filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && !t.children?.length).map((t) => t.id));
+  const waiting = new Set(tasks.filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && !t.children?.length && !t.historyFetch).map((t) => t.id));
   const newest = new Map();
   for (const r of rows) {
     const at = Date.parse(r.at);

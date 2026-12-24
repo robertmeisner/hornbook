@@ -20,10 +20,11 @@ export const privatePump = (alias, actor = '<host:name>') => ({
 export const privatePumpLine = (p) => `pump on the private route ${p.route}: ${p.command} keeps builds and grooms going up to its cycle limit; ${p.once} tries one cycle; landing is by hand: ${p.landing.join(', then ')}`;
 
 // The tasks at VERIFY the pump's lane takes (DH-1665): highest priority first, ledger order within a priority, paused
-// tasks and parents skipped, up to the lane size.
+// tasks, parents and tasks whose clone lacks the history that confirms their landing (historyFetch, DH-2740) skipped, up
+// to the lane size.
 export function landingBatch(tasks, size) {
   const order = (t) => Number(t.ordinal ?? 1e9);
-  return tasks.filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && !t.children?.length)
+  return tasks.filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && !t.children?.length && !t.historyFetch)
     .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || order(a) - order(b) || (a.id < b.id ? -1 : 1))
     .slice(0, size).map((t) => t.id);
 }

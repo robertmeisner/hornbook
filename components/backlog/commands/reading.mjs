@@ -11,7 +11,7 @@ import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, projectOwner, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
+import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, projectOwner, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
@@ -153,6 +153,7 @@ function nextAction(model, t, d, wait) {
     if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
+  if (d.historyFetch) return `waits: ${historyFetchText(d.historyFetch)}`;
   // A reviewed fast-lane task waits on the coordinator's diff attestation while its command would not refuse (DH-1812).
   if (d.stage === 'VERIFY' && d.fastLane?.next) return `attest: inspect the diff and attest it with ${d.fastLane.next}`;
   if (d.stage === 'VERIFY') return `verify: integrate into ${liveBranch(model.hb, t.meta.integration) || 'main'} and record verify`;
@@ -604,7 +605,7 @@ export default {
     const row = (t, depth) => {
       const d = model.derived(t.id);
       return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, priority: priorityOf(t), regrill: d.regrill ?? null, declined: d.declined ?? null, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null, coordinator: d.roles?.coordinator?.holder || null,
-        labels: [].concat(t.meta.labels ?? []), parent: d.parent, parent_task_id: String(t.meta.parent_task_id ?? '').trim() || null, dependencies: [].concat(t.meta.dependencies ?? []), references: [].concat(t.meta.references ?? []), children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), groomHold: d.groomHold ?? null, startHold: d.startHold ?? null, depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
+        labels: [].concat(t.meta.labels ?? []), parent: d.parent, parent_task_id: String(t.meta.parent_task_id ?? '').trim() || null, dependencies: [].concat(t.meta.dependencies ?? []), references: [].concat(t.meta.references ?? []), children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), ...(d.historyFetch && { historyFetch: d.historyFetch }), groomHold: d.groomHold ?? null, startHold: d.startHold ?? null, depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];

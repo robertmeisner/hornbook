@@ -1066,8 +1066,23 @@ test('DH-1442: the chosen task starts selected with its path lit, finished tasks
   assert.equal(said.textContent, node('DH-3').getAttribute('aria-label'), 'the live region names it');
   const none = live(HISTORY_8, {});
   assert.ok(!none.svg.classList.contains('has-selection') && none.svg.getAttribute('data-selected') === null, 'no chosen task: no selection');
-  const gone = render(HISTORY_8, { selected: 'DH-9' }).body;
+  const gone = render(HISTORY_8, { selected: 'DH-99' }).body;
   assert.ok(!/data-selected=/.test(gone), 'a chosen task the diagram does not draw selects nothing');
+});
+
+// DH-2879 criteria 3 and 7: most finished tasks have no link to open work, and their own page showed a picture without them.
+test('DH-2879: a chosen finished task that no open task leads to is in the picture, with the finished tasks on its path', () => {
+  const tasks = [...HISTORY_8, { id: 'DH-10', title: 'Child of the unrelated', stage: 'CLOSED', parent_task_id: 'DH-9' }];
+  const { svg, node, edge } = live(tasks, { selected: 'DH-9' });
+  assert.ok(node('DH-9')?.classList.contains('selected'), 'its card is drawn and chosen');
+  for (const id of ['DH-9', 'DH-10']) assert.ok(!node(id).classList.contains('faded'), `${id} is lit`);
+  assert.ok(!edge('DH-10>DH-9').classList.contains('faded'), 'and so is the link between them');
+  assert.ok(node('DH-3').classList.contains('faded'), 'open work off its path fades');
+  const c = card(render(tasks, { selected: 'DH-9' }).body, 'DH-9'), [x, y, w, h] = svg.getAttribute('viewBox').split(' ').map(Number);
+  assert.ok(c.x >= x && c.x + c.w <= x + w && c.y >= y && c.y + c.h <= y + h, `the card at ${c.x} ${c.y} is inside the picture ${[x, y, w, h]}`);
+  const others = render(tasks, { selected: 'DH-3' }).body;
+  for (const id of ['DH-9', 'DH-10']) assert.equal(card(others, id), null, `${id} stays out when another task is chosen`);
+  for (const id of ['DH-1', 'DH-2', 'DH-8']) assert.deepEqual(card(render(tasks, { selected: id }).body, id), card(others, id), `${id}, which open work leads to, keeps its place`);
 });
 
 // DH-1466: the Links diagram of `tasks` drawn in a worker, so a placement that never ends fails at the test's timeout

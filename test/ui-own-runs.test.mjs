@@ -212,11 +212,12 @@ test('the running counter separates one open landing and ignores unreadable lane
   assert.deepEqual(await count(runs), { count: 2, paused: 0 });
 });
 
-// DH-2877: `soon` is what `read` gives without any timer or list answer.
-const soon = async (read) => {
+// DH-2877: `soon` is what `read` gives without any timer or list answer. The mocked clock stands still meanwhile, so `ms`
+// of real time only leaves a busy computer room for its file reads.
+const soon = async (read, ms = 50) => {
   let given = 'still waiting';
   read.then((value) => { given = value; });
-  for (let i = 0; i < 20 && given === 'still waiting'; i += 1) await new Promise(setImmediate);
+  for (const end = performance.now() + ms; performance.now() < end && given === 'still waiting';) await new Promise(setImmediate);
   return given;
 };
 
@@ -238,7 +239,7 @@ for (const seconds of [20, 180]) {
     t.mock.timers.tick(seconds * 1000);
     const pending = load();
     if (seconds === 20) {
-      const first = await soon(pending);
+      const first = await soon(pending, 10000);
       assert.ok(first.includes(runHref(p, ID(1))), 'the page answers with the previous row and waits for nothing');
       assert.doesNotMatch(first, /Run list read/, 'the line comes only once the new list is late');
     }

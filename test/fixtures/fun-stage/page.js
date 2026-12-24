@@ -6,7 +6,7 @@ import { finishedWork } from '/components/fun-worlds/stage/finished.js';
 import { hasWebGL, makeDoor } from '/components/fun-worlds/stage/door.js';
 
 const $ = (id) => document.getElementById(id), { fun } = window, asked = new URLSearchParams(location.search), narrow = innerWidth < 640;
-const SHARED = '/components/fun-worlds/', from = (file) => ({ file, load: () => import(file) });
+const SHARED = '/components/fun-worlds/', from = (file) => { const at = { file, load: () => import(at.file) }; return at; };
 const REASONS = { threw: 'it threw an error', silent: 'it gave no sign for ten seconds', empty: 'it drew nothing for ten seconds',
   left: 'it tried to lead somewhere else' };
 const NAMES = { quiet: 'A quiet one', usual: 'A usual one', busy: 'A busy one', failed: 'Something failed', begun: 'A project just begun',

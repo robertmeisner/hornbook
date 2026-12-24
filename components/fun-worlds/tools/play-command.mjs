@@ -3,7 +3,7 @@
 // nothing, and of the environment it gets only what Windows needs to start a program at all.
 import nodePath from 'node:path';
 
-/** shared: components/fun-worlds; three: the script file of the library. Answers { file, args, options } for execFile. */
+/** shared: components/fun-worlds; three: the script file of the library. Answers { file, args, options } for spawnSync. */
 export function playCommand({ node, shared, folder, three, env, patience, path = nodePath }) {
   const may = [shared, folder, path.dirname(three)].flatMap((place) => [`--allow-fs-read=${place}`, `--allow-fs-read=${path.join(place, '*')}`]);
   const root = Object.entries(env).filter(([name]) => name.toLowerCase() === 'systemroot');

@@ -1,7 +1,7 @@
 // The check an author runs over a 3D world: it lets the example through, and of every broken copy it says in a plain sentence what to change. One fault
 // for each copy, so that a sentence cannot come from another fault. No browser and no network.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -15,16 +15,19 @@ const FUN = path.join(path.dirname(fileURLToPath(import.meta.url)), '../componen
 const picture = fs.readFileSync(path.join(TEMPLATE, 'thumb.jpg')), source = fs.readFileSync(path.join(TEMPLATE, 'index.js'), 'utf8');
 
 let made = 0;
+/** Runs the check as its author does, beside others. */
+function run(folder) {
+  const child = spawn(process.execPath, [path.join(FUN, 'tools/check-world.mjs'), folder], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  let out = ''; child.stdout.setEncoding('utf8').on('data', (text) => { out += text; });
+  return new Promise((ok, no) => { child.on('error', no).on('close', (code) => ok({ code, out })); });
+}
 /** The check of a copy of the example. change: [from, to] in its index.js; files: what lies beside it, null for a file that is taken away. */
 function check({ change: [from, to] = ['', ''], files = {} } = {}) {
   assert.ok(source.includes(from), `the example no longer holds: ${from}`);
   const folder = path.join(TEST_TMP, `world ${++made}`); fs.mkdirSync(folder);             // a space in the path, as many people have one
   const all = { 'index.js': source.replace(from, () => to), 'thumb.jpg': picture, ...files };
   for (const [name, bytes] of Object.entries(all)) if (bytes !== null) fs.writeFileSync(path.join(folder, name), bytes);
-  return new Promise((ok) => {
-    execFile(process.execPath, [path.join(FUN, 'tools/check-world.mjs'), folder], { encoding: 'utf8', windowsHide: true },
-      (error, out) => ok({ code: error ? error.code : 0, out }));
-  });
+  return run(folder);
 }
 const SHOW = 'this.state = state; this.seats', LOOK = 'setLook() {}';
 /** What is wrong with the copy, how it is made so, and what the check says about it. */
@@ -73,11 +76,8 @@ test('what could be better is said too, and does not hold anybody up', async () 
   assert.match(out, /This would be better:\n {2}- Work went along way:idea>refine, and nothing shows it/);
 });
 test('without a folder the check says how it is used', async () => {
-  const said = await new Promise((ok) => {
-    execFile(process.execPath, [path.join(FUN, 'tools/check-world.mjs'), path.join(TEST_TMP, 'nowhere')],
-      { encoding: 'utf8', windowsHide: true }, (error, out) => ok([error?.code, out]));
-  });
-  assert.equal(said[0], 2); assert.match(said[1], /Say which folder: node components\/fun-worlds\/tools\/check-world\.mjs/);
+  const { code, out } = await run(path.join(TEST_TMP, 'nowhere')); assert.equal(code, 2);
+  assert.match(out, /Say which folder: node components\/fun-worlds\/tools\/check-world\.mjs/);
 });
 
 // ----- the process in which a world is played -----

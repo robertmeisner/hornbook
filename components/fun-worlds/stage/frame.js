@@ -22,7 +22,7 @@ function begin(port) {
       const canvas = document.querySelector('canvas'), labels = document.getElementById('labels'); wear(look);
       try {
         stage = makeStage({ canvas, labels, look, still, calm, walls: () => walls, on,
-          worlds: worlds.map(({ id, name, about, file }) => ({ id, name, about, load: () => import(file) })) });
+          worlds: worlds.map((w) => ({ ...w, load: () => import(w.file) })) });
       } catch (error) { console.error(error); say('lost'); return; }  // no 3D here
       setInterval(alive, beat); alive();
     },

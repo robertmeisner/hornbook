@@ -70,7 +70,7 @@ export function told(event, project) {
   if (event.kind === 'run') return { kind: event.verdict === 'passed' ? 'run-passed' : 'run-stopped', key: `run:${event.id}`, task: event.task, text: `${about(event)} ${event.says}` };
   if (event.kind === 'landing') {
     const [kind, says] = LANDED[event.outcome];
-    return { kind, key: `landing:${project.key}`, text: `The landing of ${list(event.tasks)} ${says}` };
+    return { kind, key: `landing:${project.key}`, text: `${kind === 'landing-passed' ? '' : 'The landing of '}${list(event.tasks)} ${says}` };
   }
   if (event.kind === 'version') return { kind: 'version', key: `version:${project.key}`, text: `${project.name} now runs ${event.release}` };
   if (event.kind === 'accepted') return { kind: 'accepted', key: `task:${project.key}:${event.task}`, task: event.task, text: `${event.task} is accepted` };

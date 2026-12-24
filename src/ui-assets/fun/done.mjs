@@ -43,7 +43,7 @@ function strip(days, day, opened) {
 
 function chosen({ day, tasks: own }, days, several) {
   const step = (n, name, sign) => `<button type="button" data-step="${n}" aria-label="${name}"${days.some((d) => d.day === dayAfter(day, n)) ? '' : ' disabled'}>${sign}</button>`;
-  return `<div class="fun-opened" data-key="opened"><div class="fun-opened-top">${step(-1, 'The day before', '‹')}<h3>${longDay(day)}</h3>${step(1, 'The day after', '›')}<span class="fun-quiet">${own.length ? `${tasks(own.length)} finished` : 'Nothing was finished on this day.'}</span><button type="button" data-close>Close</button></div>`
+  return `<div class="fun-opened" data-key="opened"><div class="fun-opened-top"><div class="fun-opened-day">${step(-1, 'The day before', '‹')}<h3>${longDay(day)}</h3>${step(1, 'The day after', '›')}</div><span class="fun-quiet">${own.length ? `${tasks(own.length)} finished` : 'Nothing was finished on this day.'}</span><button type="button" data-close>Close</button></div>`
     + `${list(`day:${day}`, own, several, (t) => clock(t.at))}</div>`;
 }
 

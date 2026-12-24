@@ -94,7 +94,7 @@ Click it to open the landing's page with every step and check.
 
 ### What it shows
 
-What has just ended or moved: a run, a landing, a new version or a step of a task. The steps of one task are one line, the newest; a record that says nothing to a person is left out. While the page is open, the same events also appear for a few seconds at the place where they happen.
+What has just ended or moved: a run, a landing, a new version or a step of a task. The steps of one task are one line, the newest; a record that says nothing to a person is left out. While the page is open, the same events also appear for a few seconds where they happen, always above the strip of the last day.
 
 ### The rule
 

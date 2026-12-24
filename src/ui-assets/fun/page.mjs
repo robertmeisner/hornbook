@@ -7,6 +7,7 @@ import { finishedWork } from './done-page.mjs';
 import { draw, escape } from './draw.mjs';
 import { moments } from './now.mjs';
 import { merged, moves, stateAt } from './past.mjs';
+import { bubbleAt, noticeAt } from './place.mjs';
 import { keyed, player } from './replay.mjs';
 
 const byId = (id) => document.getElementById(id);
@@ -68,26 +69,25 @@ function goTo(to) {
 const replay = player({ now, show: goTo, calm: () => calm.matches });
 
 // A moment is a short word at the place where it happens. A thing that is gone tells it where it last stood.
-const LASTS_MS = 5000, ROOM = 8;
-const boxes = [];
-function show(moment, box) {
-  const place = at(moment.key), rect = place?.getBoundingClientRect() ?? box;
+const LASTS_MS = 5000, boxes = [];
+// The sky ends at the strip of the last day, so no notice reaches over it, not even while it rises.
+const foot = () => sky.getBoundingClientRect().bottom;
+function put(spot, { left, top }) { spot.style.left = `${left}px`; spot.style.top = `${top}px`; }
+function settle(box) {
+  const { offsetWidth: w, offsetHeight: h } = box.pill;
+  Object.assign(box, { w, h }, noticeAt({ rect: box.rect, w, h, width: innerWidth, foot: foot(), taken: boxes.filter((b) => b !== box) }));
+  put(box.pill, box);
+}
+function show(moment, was) {
+  const place = at(moment.key), rect = place?.getBoundingClientRect() ?? was;
   if (!rect || (!rect.width && !rect.height)) return;
-  const pill = document.createElement('span');
+  const pill = document.createElement('span'), box = { pill, rect };
   pill.className = `fun-moment ${moment.kind}`;
   pill.textContent = moment.text;
   sky.append(pill);
-  const { offsetWidth: w, offsetHeight: h } = pill;
-  const left = Math.max(ROOM, Math.min(rect.left + ROOM, innerWidth - w - ROOM));
-  const wish = Math.max(ROOM, Math.min(rect.top - h / 2, innerHeight - h - ROOM));
-  const free = (y) => y >= ROOM && y + h <= innerHeight && !boxes.some((b) => b.top < y + h && y < b.top + b.h && b.left < left + w && left < b.left + b.w);
-  // The nearest free place above or below; more moments at one place than fit lie over each other.
-  const top = Array.from({ length: 24 }, (_, i) => wish + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * (h + 4)).find(free) ?? wish;
-  pill.style.left = `${left}px`;
-  pill.style.top = `${top}px`;
-  const taken = { left, top, w, h };
-  boxes.push(taken);
-  setTimeout(() => { pill.remove(); boxes.splice(boxes.indexOf(taken), 1); }, LASTS_MS);
+  settle(box);
+  boxes.push(box);
+  setTimeout(() => { pill.remove(); boxes.splice(boxes.indexOf(box), 1); }, LASTS_MS);
   if (place && !calm.matches) place.animate([{ boxShadow: '0 0 0 0 var(--accent)', transform: 'scale(1.03)' }, { boxShadow: '0 0 0 14px transparent', transform: 'none' }], { duration: 1200, easing: 'ease-out' });
 }
 
@@ -112,11 +112,18 @@ function explain(thing, touched = false) {
   if (bubble.dataset.shows !== html) { bubble.dataset.shows = html; bubble.innerHTML = html; }
   bubble.hidden = false;
   const rect = thing.getBoundingClientRect(), { offsetWidth: w, offsetHeight: h } = bubble;
-  const below = rect.bottom + ROOM + h <= innerHeight || rect.top < h + 2 * ROOM;
-  bubble.style.left = `${Math.max(ROOM, Math.min(rect.left, innerWidth - w - ROOM))}px`;
-  bubble.style.top = `${below ? Math.min(rect.bottom + ROOM, innerHeight - h - ROOM) : rect.top - h - ROOM}px`;
+  put(bubble, bubbleAt({ rect, w, h, width: innerWidth, foot: foot() }));
 }
 function hide() { pointed = null; bubble.hidden = true; }
+const again = () => { if (pointed?.isConnected) explain(pointed, bubble.classList.contains('touched')); };
+// The strip has come or changed its height, or the window has: what stands too low now moves up.
+function fit() {
+  sky.style.bottom = `${stage.querySelector('.fun-time')?.getBoundingClientRect().height ?? 0}px`;
+  for (const box of boxes) if (box.pill.offsetTop + box.pill.offsetHeight > foot()) settle(box);
+  again();
+}
+const heights = new ResizeObserver(fit);
+addEventListener('resize', fit);
 const thingAt = (target) => target.closest?.('#fun-stage a[aria-description]');
 let touch = false;
 addEventListener('pointerdown', (e) => { touch = e.pointerType === 'touch'; }, true);
@@ -143,7 +150,7 @@ stage.addEventListener('keydown', (e) => {
   const to = e.target.id === 'fun-handle' ? keyed(e.key, view.at, now()) : undefined;
   if (to !== undefined) { e.preventDefault(); moved(to); }
 });
-addEventListener('scroll', () => { if (pointed) explain(pointed, bubble.classList.contains('touched')); }, { passive: true });
+addEventListener('scroll', again, { passive: true });
 
 async function ask() {
   try {
@@ -171,6 +178,7 @@ async function askHistory() {
   whole = next.projects.some((p) => had?.projects.find((o) => o.key === p.key)?.unknown.length > p.unknown.length);
   view.history = next;
   render();
+  if (!had) heights.observe(stage.querySelector('.fun-time'), { box: 'border-box' });
   if (had && view.at === null) light(next.projects.filter((p) => !had.projects.includes(p)), Date.parse(had.at), Infinity);
 }
 const hidden = () => document.hidden, asking = [asker({ ask, hidden }), asker({ ask: askHistory, hidden, everyMs: HISTORY_MS })];

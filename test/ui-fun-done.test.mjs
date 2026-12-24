@@ -154,6 +154,27 @@ describe('the finished work in a browser', { skip: lookup.reason ?? false }, () 
   before(async () => { if (lookup.error) throw lookup.error; browser = await openBrowser(lookup.binary); });
   after(() => browser?.close());
 
+  test('on a phone the arrows of an opened day stand in one line with its name, also with the longest one', async (t) => {
+    // Wednesday 30 September 2026 is as long as the name of a day gets.
+    const time = clock(Date.parse('2026-10-01T10:00:00.000Z')), shop = project('shop', time, { tasks: [row('DH-1', 'One', 'DONE'), row('DH-2', 'Two', 'DONE')] });
+    record(shop, ['DH-1', 'owner-decision', '2026-09-29T10:00:00.000Z'], ['DH-2', 'owner-decision', '2026-09-30T10:00:00.000Z']);
+    const page = await serve(t, time, [shop]);
+    const seen = await withPage(browser, new URL('/fun', page.url).toString(), { width: 390 }, ({ evaluate }) => evaluate(`new Promise((done, fail) => {
+      const end = setTimeout(() => fail(new Error('the day is not there')), 20000);
+      (function look() {
+        const day = document.querySelector('[data-day="2026-09-30"]');
+        if (!day) { requestAnimationFrame(look); return; }
+        clearTimeout(end);
+        day.click();
+        const parts = [...document.querySelectorAll('.fun-opened [data-step], .fun-opened h3')], boxes = parts.map((el) => el.getBoundingClientRect());
+        done({ name: parts[1].textContent, middles: boxes.map((b) => Math.round(b.top + b.height / 2)), lefts: boxes.map((b) => b.left), right: boxes[2].right <= innerWidth });
+      })();
+    })`));
+    assert.match(seen.name, /^Wednesday,? 30 September 2026$/);
+    assert.equal(new Set(seen.middles).size, 1, `the middle heights are ${seen.middles}`);
+    assert.deepEqual([seen.lefts, seen.right], [[...seen.lefts].sort((a, b) => a - b), true], 'the day before, the name, the day after');
+  });
+
   test('more than a year of days works by mouse, touch and arrow keys, and with none it says so; neither is cut off', async (t) => {
     made(drawDone, 'draws the days');
     const time = clock();

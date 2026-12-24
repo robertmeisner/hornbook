@@ -133,9 +133,16 @@ test('an answer for another run, item or version cannot answer the stop; notes c
   assert.equal(f.select().action, 'blocked');
 });
 
-// DH-2860: the record of such a pause has no verdict, and stop files beside it belong to an earlier pause of the same run.
+// DH-2860: hb run --check writes the record of such a pause and a journal line with the verdict `paused` together. Stop files
+// beside them belong to an earlier pause of the same run.
 test('a build paused on a usage limit names the commands that resume it or give it up, with or without earlier stop files', () => {
-  const paused = (f) => { f.write('artifacts/run-record.json', { ...f.record, status: 'paused', verdict: 'paused', quotaPaused: true }); return f; };
+  const checked = { run, workflow: 'hornbook-task', verdict: 'paused' };
+  const paused = (f) => {
+    f.write('artifacts/run-record.json', { ...f.record, status: 'paused', verdict: 'paused', quotaPaused: true });
+    f.rows.push({ run, quotaStop: { state: 'paused' } }, checked);
+    f.journal();
+    return f;
+  };
   const answered = paused(fixture()), open = paused(fixture()), none = paused(fixture());
   open.input.decisions = [];
   for (const file of ['implement-stop.json', 'implement-diagnostic.json']) fs.rmSync(path.join(none.artifacts, file));
@@ -143,7 +150,7 @@ test('a build paused on a usage limit names the commands that resume it or give 
   again.rows.push({ run, recovery: 'resume', state: 'started' });
   again.journal();
   assert.match(again.select().reason, /attempt is already recorded/, 'a resumed run that has not paused again');
-  again.rows.push({ run, quotaStop: { state: 'paused' } });
+  again.rows.push({ run, quotaStop: { state: 'paused' } }, checked);
   again.journal();
   for (const [name, f] of Object.entries({ answered, open, none, again })) {
     const continuation = f.select();

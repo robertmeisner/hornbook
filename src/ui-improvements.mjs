@@ -1,4 +1,4 @@
-// Read-only Improvements: delivery comes from the pinned task list, decisions from the optimisation log.
+// Read-only Improvements: results come from the optimisation log, the stage of linked tasks from the pinned task list.
 // It reads the project's verified task script at the page's pinned ledger revision
 // (`optimise list`, `list --all` and at most 4 `show` reads, kept per revision), and from the project's runs.jsonl only the
 // latest 50 rows and, inside a run's recorded artifacts folder, only suggestions/<node-id>.json, retrospective.json and
@@ -127,18 +127,19 @@ function evidenceLine(ctx, e, known) {
   return `<li><span class="when">${ctx.text(e?.date)}</span> <span class="who">${ctx.text(e?.actor)}</span> ${linkIds(ctx, shownText(e), known)}</li>`;
 }
 
-// Before → after as recorded text: for each pair, the newest evidence line that states it; nothing is computed.
+// Before → after of the two known measures: for each, the newest evidence line whose pairs state it; nothing is computed.
 const PAIRS = [
   ['Pass rate', /pass rate (\d+(?:\.\d+)?)\s*%\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*%/i, '%', 'pass rate a% -> b%'],
   ['Median wall time', /median wall time (\d+(?:\.\d+)?)\s*min\s*(?:->|→)\s*(\d+(?:\.\d+)?)\s*min/i, ' min', 'median wall time a min -> b min'],
 ];
-function beforeAfter(evidence) {
-  const found = PAIRS.map(([name, re, unit, form]) => [name, evidence.map((x) => String(x?.text ?? '').match(re)).filter(Boolean).at(-1), unit, form]);
-  if (!found.some(([, m]) => m)) return '<span class="none">No before/after numbers recorded yet</span>';
+function knownMeasures(lines) {
+  const found = PAIRS.map(([name, re, unit, form]) => [name, lines.map((pairs) => pairs.join('; ').match(re)).filter(Boolean).at(-1), unit, form]);
   return `<ul class="ba">${found.map(([name, m, unit, form]) => `<li>${name} ${m ? esc(`${m[1]}${unit} → ${m[2]}${unit}`) : dash(`No evidence line states ${form}`)}</li>`).join('')}</ul>`;
 }
 
-const DECISIONS = { works: 'keep', fails: 'drop', unclear: 'still measuring' };
+// The log's status word -> the result a person reads (DH-2880), in the order of the filters and groups.
+const RESULTS = { works: 'Worked', fails: 'Failed', unclear: 'Unclear' };
+const NO_RESULT = 'No result recorded';
 const DAY_MS = 86_400_000;
 const NO_DATE = 'No date: the optimisation log gives no half-life.';
 
@@ -176,12 +177,12 @@ function shortTitle(option) {
   return cut70(stripped.slice(0, at.length ? Math.min(...at) : undefined).trimEnd()) || cut70(full);
 }
 
-// DH-1392: a line's before-after pairs, at most two, as `label a → b`.
+// DH-1392: a line's before-after pairs, at most two unless `most` says otherwise, as `label a → b`.
 // A label is up to four words of letters and hyphens; the first unit may be left out when the second states it.
 const PAIR = /(?<![A-Za-z-])(?:([A-Za-z-]+(?: [A-Za-z-]+){0,3}) )?(?<![\w.])(\d+(?:\.\d+)?)\s*(%|min|s|h)?\s*(?:->|→|to)\s*(\d+(?:\.\d+)?)\s*(%|min|s|h)(?![A-Za-z])/g;
 const withUnit = (n, unit) => (unit === '%' ? `${n}%` : `${n} ${unit}`);
-function linePairs(text) {
-  return [...text.matchAll(PAIR)].slice(0, 2).map(([, label, a, unitA, b, unitB]) => {
+function linePairs(text, most = 2) {
+  return [...text.matchAll(PAIR)].slice(0, most).map(([, label, a, unitA, b, unitB]) => {
     const words = (label ?? '').split(' ').filter((w, i, all) => w && !(w.toLowerCase() === 'from' && (i === 0 || i === all.length - 1)));
     return `${words.length ? `${words.join(' ')} ` : ''}${withUnit(a, unitA ?? unitB)} → ${withUnit(b, unitB)}`;
   });
@@ -194,16 +195,39 @@ const dayOf = (line) => String(line?.date ?? '').match(DAY)?.[0];
 // DH-1832: a line's shown text leaves out a leading day equal to its recorded day ('2026-12-10 ' or '2026-12-10: '), so the
 // day shows once; the recorded text is unchanged.
 const shownText = (line) => (typeof line?.text === 'string' && dayOf(line) ? line.text.replace(new RegExp(`^${dayOf(line)}:? `), '') : line?.text);
-function rowLatest(evidence) {
+function rowLatest(evidence, measured) {
   const line = evidence.at(-1);
   if (!evidence.length) return '<span class="none">No evidence recorded</span>';
   if (typeof line?.text !== 'string') return 'Unreadable evidence';
   const text = String(shownText(line) ?? '').trim();
   const day = dayOf(line) ? `<span class="opt-when">${dayOf(line)}</span> ` : '';
-  const pairs = linePairs(text);
+  // DH-2880: numbers that Measured shows are not said again; the line's first part without them stands instead.
+  const all = linePairs(text);
+  const pairs = all.filter((pair) => !measured.some((m) => pair.endsWith(m)));
+  if (all.length && !pairs.length) {
+    const parts = text.split(/(?<=[.!?;])\s+/);
+    const said = parts.find((part) => !linePairs(part).length);
+    return day + (said ? `<span class="opt-said">${esc(said.replace(/;$/, ''))}${said === parts.at(-1) ? '' : ' …'}</span>` : '<span class="none">Numbers under Measured</span>');
+  }
   if (pairs.length) return day + pairs.map((pair) => `<span class="opt-pair">${esc(pair)}</span>`).join(' ');
   const sentence = text.match(/^[\s\S]*?[.!?](?=\s)/)?.[0] ?? text;
   return `${day}<span class="opt-said">${esc(sentence)}${sentence.length < text.length ? ' …' : ''}</span>`;
+}
+
+// DH-2880: an entry's measured numbers: the before and after of the newest line that holds a pair. Where that line states
+// only known measures, the list of the two stands, the other one read from an older line. Lines with other numbers leave
+// the part out ('html' is ''), and only an entry without any says that it has none.
+// `stated` holds the numbers shown, so Latest does not repeat them.
+const NOT_A_NUMBER = /\b\d{4}-\d\d-\d\d(?:T[\d:.]+Z?)?|\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*(?: \d{4})?\b|\b[A-Za-z]\w*-\d[\w.]*/g;
+function measure(evidence) {
+  const lines = evidence.map((x) => String(shownText(x) ?? ''));
+  const pairs = lines.map((line) => linePairs(line)).filter((found) => found.length).at(-1);
+  if (pairs?.every((pair) => PAIRS.some(([, re]) => pair.match(re)?.index === 0))) {
+    const known = knownMeasures(lines.map((line) => linePairs(line, Infinity)));
+    return { html: known, stated: [...known.matchAll(/\d[\d.]*(?:%| min) → \d[\d.]*(?:%| min)/g)].map(([pair]) => pair) };
+  }
+  if (pairs) return { html: `<ul class="ba">${pairs.map((pair) => `<li>${esc(pair)}</li>`).join('')}</ul>`, stated: pairs };
+  return { html: lines.some((line) => /(?<!\w)\d/.test(line.replace(NOT_A_NUMBER, ''))) ? '' : '<span class="none">No before/after numbers recorded yet</span>', stated: [] };
 }
 
 // A row's next check in a few words; the opened card gives the full sentence.
@@ -213,34 +237,21 @@ function rowCheck(e, halfLifeDays) {
   return due ? `Next check ${due}` : `Next check ${dash(when)}`;
 }
 
-const GROUPS = ['In progress', 'Planned', 'Done', 'Paused', 'Closed', 'Unmapped'];
-const planned = ['IDEA', 'REFINING', 'READY'];
-const active = ['IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'];
 const DELIVERY_ID = /(?<![\w.-])[A-Za-z][A-Za-z0-9]*-\d+(?![\w-]|\.\d)/g;
 const paused = (t) => t.condition === 'PAUSED';
 
-function delivery(tasks) {
-  if (!tasks.length || tasks.some(t => !t || !(planned.includes(t.stage) || active.includes(t.stage) || ENDED.has(t.stage)))) return 'Unmapped';
-  if (tasks.some(t => active.includes(t.stage) && !paused(t))) return 'In progress';
-  if (tasks.some(paused)) return 'Paused';
-  if (tasks.every(t => t.stage === 'DONE')) return 'Done';
-  if (tasks.every(t => ENDED.has(t.stage))) return 'Closed';
-  return tasks.some(t => t.stage === 'DONE') ? 'In progress' : 'Planned';
-}
-
+// DH-2880: the results are the filters. Entries without one of the three show only under All.
 function filters(rows, total) {
-  const choice = (name, count) => `<label><input type="radio" name="delivery" value="${name}"${name === 'All' ? ' checked' : count ? '' : ' disabled'}>${name} <strong>${count}</strong></label>`;
-  return `<div class="opt-filter" role="radiogroup" aria-label="Filter by delivery">${choice('All', total)}${[...rows].map(([name, list]) => choice(name, list.length)).join('')}</div>`;
+  const choice = (name, count) => `<label><input type="radio" name="result" value="${name}"${name === 'All' ? ' checked' : count ? '' : ' disabled'}>${name} <strong>${count}</strong></label>`;
+  return `<div class="opt-filter" role="radiogroup" aria-label="Filter by result">${choice('All', total)}${Object.values(RESULTS).map((name) => choice(name, rows.get(name).length)).join('')}</div>`;
 }
 
-// DH-1476: the page's summary row: the log's counts (an overdue entry is also counted under its decision), the suggestions
+// DH-1476: the page's summary row: the log's overdue entries (the counts by result stand on the filters), the suggestions
 // the runs left and every open improvement and intake task; a source that cannot be read is a dash naming it.
 function summaryRow({ log, list, j, runs }) {
   const n = (value, words, problem) => `<span>${problem ? dash(problem) : `<strong>${value}</strong>`} ${words}</span>`;
   const entries = log.value?.entries ?? [];
-  const count = (test) => entries.filter(test).length;
-  const parts = [[count((e) => e.status === 'works'), 'kept'], [count((e) => e.status === 'unclear'), 'still measuring'],
-    [count((e) => e.status === 'fails'), 'dropped'], [count((e) => e.flagged), 'overdue for a re-check']].map(([v, w]) => n(v, w, log.problem));
+  const parts = [n(entries.filter((e) => e.flagged).length, 'overdue for a re-check', log.problem)];
   // DH-1729: when the log was last updated: the newest evidence day across all entries.
   const updated = entries.flatMap((e) => (Array.isArray(e.evidence) ? e.evidence.map(dayOf) : [])).filter(Boolean).sort().at(-1);
   parts.push(`<span>log last updated ${log.problem ? dash(log.problem) : updated ? `<strong>${updated}</strong>` : dash('No evidence line is dated')}</span>`);
@@ -256,32 +267,32 @@ const newestFirst = (entries) => entries.map((e, i) => [e, i]).sort(([a, i], [b,
 function logSection(ctx, { log, known, list }) {
   if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${problems([log.problem])}</section>`;
   const { entries, halfLifeDays } = log.value;
-  const rows = new Map(GROUPS.map((g) => [g, []]));
+  const rows = new Map([...Object.values(RESULTS), NO_RESULT].map((g) => [g, []]));
   for (const e of newestFirst(entries)) {
     const ids = [...new Set([e.option, e.rule].flatMap(value => String(value ?? '').match(DELIVERY_ID) ?? []))];
-    const group = delivery(ids.map(id => known.get(id)));
     const links = ids.map(id => {
       const task = known.get(id);
       if (!task) return `${esc(id)} · ${list.problem ? 'Task list unavailable' : 'Missing task'}`;
       return `<span>${ctx.link(id)} ${ctx.text(task.stage) || 'Unknown stage'}${paused(task) ? ' · PAUSED' : ''}</span>`;
     }).join('') || 'No linked task';
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
-    const latest = e.evidence != null && !Array.isArray(e.evidence) ? 'Unreadable evidence' : rowLatest(evidence);
-    const status = Object.hasOwn(DECISIONS, e.status) ? e.status : '';
-    const decision = chip(status ? DECISIONS[status] : e.status || 'No decision', `opt-status${status ? ` ${status}` : ''}`);
+    const measured = measure(evidence);
+    const latest = e.evidence != null && !Array.isArray(e.evidence) ? 'Unreadable evidence' : rowLatest(evidence, measured.stated);
+    const status = Object.hasOwn(RESULTS, e.status) ? e.status : '';
+    const result = chip(status ? RESULTS[status] : e.status || NO_RESULT, `opt-status${status ? ` ${status}` : ''}`);
     const title = e.option === undefined || e.option === null || e.option === '' ? dash('No option recorded') : esc(shortTitle(e.option));
     const card = `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.cell(e.option, 'No option recorded')}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
-<dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd>${e.rule ? `<dt>Rule</dt><dd>${ctx.text(e.rule)}</dd>` : ''}<dt>Latest</dt><dd><span class="imp-why opt-pairs">${latest}</span></dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${decision}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
+<dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd>${e.rule ? `<dt>Rule</dt><dd>${ctx.text(e.rule)}</dd>` : ''}<dt>Latest</dt><dd><span class="imp-why opt-pairs">${latest}</span></dd>${measured.html && `<dt>Measured</dt><dd>${measured.html}</dd>`}<dt>Result</dt><dd>${result}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
 ${evidence.length ? details('Evidence', `<ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul>`) : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
     const facts = `<span class="opt-values"><span><small>Expected</small>${ctx.cell(e.effect, 'No effect recorded')}</span>
-<span><small>Tasks</small><span class="opt-links">${links}</span></span><span><small>Result</small>${decision}</span></span>`;
+<span><small>Tasks</small><span class="opt-links">${links}</span></span><span><small>Result</small>${result}</span></span>`;
     const summary = row('summary', `<strong class="opt-short">${title}</strong>`, `<span class="opt-next${e.flagged ? ' overdue' : ''}">${rowCheck(e, halfLifeDays)}</span>`, facts);
-    rows.get(group).push({ flagged: e.flagged, html: `<details class="opt-row">${summary}${card}</details>` });
+    rows.get(RESULTS[status] ?? NO_RESULT).push({ flagged: e.flagged, html: `<details class="opt-row">${summary}${card}</details>` });
   }
   const groups = [...rows].filter(([, items]) => items.length).map(([name, items]) => {
     const overdue = items.filter(item => item.flagged);
     const rest = items.filter(item => !item.flagged);
-    return `<div data-delivery="${name}"><h3 class="opt-group">${name}</h3>${fold([...overdue, ...rest], item => item.html, Math.max(LOG_SHOWN, overdue.length))}</div>`;
+    return `<div data-result="${name}"><h3 class="opt-group">${name}</h3>${fold([...overdue, ...rest], item => item.html, Math.max(LOG_SHOWN, overdue.length))}</div>`;
   }).join('');
   return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${filters(rows, entries.length)}${groups || '<p class="empty">No active entries.</p>'}</section>`;
 }
@@ -368,7 +379,11 @@ const IMPROVEMENTS_STYLE = `
 .opt-filter strong{font-variant-numeric:tabular-nums}
 .opt-filter label:has(:checked){background:var(--glass-2);border-color:currentColor;font-weight:600}
 .opt-filter label:has(:disabled){color:var(--muted);cursor:default}
-${GROUPS.map(name => `.opt-filter:has(input[value="${name}"]:checked)~[data-delivery]:not([data-delivery="${name}"]){display:none}`).join('\n')}
+${Object.values(RESULTS).map((name) => `.opt-filter:has(input[value="${name}"]:checked)~[data-result]:not([data-result="${name}"]){display:none}`).join('\n')}
+@supports selector(::details-content){
+.opt-filter:has(input:checked:not([value="All"]))~[data-result]>details.more::details-content{content-visibility:visible;block-size:auto}
+.opt-filter:has(input:checked:not([value="All"]))~[data-result]>details.more>summary{display:none}
+}
 .imp-summary{color:var(--muted);font-size:var(--text-sm)}
 .opt-values{display:grid;grid-template-columns: minmax(0,5fr) minmax(0,4fr) minmax(0,2fr);gap:8px 16px;margin:6px 0;font-size:var(--text-sm)}
 .opt-values small{display:block;color:var(--muted);font-size:var(--text-xs)}
@@ -463,12 +478,11 @@ ${problems(run.problems)}
 export const IMPROVEMENTS_VIEW = {
   id: 'improvements', label: 'Improvements', manual: 'improvements', keepOnSwitch: true, style: IMPROVEMENTS_STYLE,
   icon: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
-  // DH-1738: the decision words and the next-check day are explained here, not in a legend on the page.
+  // DH-1738: the result words and the next-check day are explained here, not in a legend on the page.
   help: '<strong>Improvements</strong> shows the optimisation log, run suggestions and lessons on open improvement tasks, read-only. '
-    + 'Select a delivery count to filter changes or All to reset. Only tasks named in the option or rule count. Evidence links are examples. '
-    + 'Planned tasks await implementation. In progress includes partial delivery. Done requires every linked task to be done. Paused and closed tasks keep their labels. Missing links appear under Unmapped. '
-    + 'Expected shows the intended effect. Result shows the decision, which can still be pending after delivery. Open the change for measurements and evidence. '
-    + '<strong>Decision</strong>: keep means the measurements show it works, drop means it made things worse, and still measuring means the evidence is not clear yet. '
+    + 'Select a result to see every entry that has it, or All to go back to the short lists. '
+    + '<strong>Result</strong>: Worked means the evidence shows that the change helps, Failed means it made things worse, and Unclear means the evidence does not settle it yet. An entry with none of the three stands under No result recorded. '
+    + 'Expected shows the intended effect, and Tasks the tasks named in the option or rule with their stage. Open an entry for its measurements and evidence. '
     + "<strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. "
     + 'After that day it is overdue, to be measured again or archived. '
     + 'Everything here is recorded text shown as data; this view changes nothing and runs nothing.',

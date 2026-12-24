@@ -30,6 +30,39 @@ test('each view page has a section per panel, each with what it shows, the rule 
   }
 });
 
+const page = (name) => fs.readFileSync(path.join(MANUAL_DIR, `${name}.md`), 'utf8');
+// A page's text as read: links and code marks reduced to their words.
+const plain = (md) => md.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
+
+// DH-2880: a chapter opens with what it is about, then short points.
+test('Documents, Decisions, Improvements, Help and the index open with two or three plain sentences and hold no long paragraph', () => {
+  for (const name of ['index', 'documents', 'decisions', 'improvements', 'help']) {
+    const text = page(name);
+    const [, opening] = /^# [^\n]+\n([\s\S]*?)^## /m.exec(text);
+    const lead = plain(opening.trim().split(/\n\s*\n/)[0]);
+    const sentences = lead.split(/(?<=[.!?])\s+(?=[A-Z])/).filter(Boolean);
+    assert.ok(sentences.length === 2 || sentences.length === 3, `${name}: its first paragraph has two or three sentences: ${lead}`);
+    assert.doesNotMatch(opening.split(/\n\s*\n/).filter((p) => p.trim())[0], /\/p\/|https?:|`/, `${name}: without an address or code`);
+    // A paragraph is a run of lines between blank lines; each point of a list is one of its own.
+    for (const part of text.replace(/^[-*] |^\d+\. /gm, '\n$&').split(/\n\s*\n/)) {
+      const words = plain(part).split(' ').length;
+      assert.ok(words <= 80, `${name}: a paragraph of ${words} words: ${plain(part).slice(0, 80)}`);
+    }
+  }
+});
+
+test('the glossary says what a landing and a recheck are, linked to the words they use', () => {
+  const entry = (name) => new RegExp(`^## ${name}\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm').exec(page('glossary'))[1];
+  const landing = plain(entry('Landing')), recheck = plain(entry('Recheck'));
+  assert.match(landing, /one or more finished tasks/, landing);
+  assert.match(landing, /checks them (?:together )?once/, landing);
+  assert.doesNotMatch(landing, /one task at a time/, landing);
+  for (const word of ['recheck', 'acceptance']) assert.ok(entry('Landing').includes(`](#${word})`), `Landing links ${word}`);
+  assert.match(recheck, /landing[^.]*when[^.]*merge changed the reviewed patch/, recheck);
+  assert.match(entry('Recheck'), /\[[^\]]+\]\(#landing\)/, 'Recheck links Landing');
+  assert.match(entry('Recheck'), /\[[^\]]+\]\(#review\)/, 'Recheck links Review');
+});
+
 // DH-1 has criteria, an open question, a blocker finding (open) and a should finding (advice); one decision is recorded
 // and docs/guide.md is committed.
 function fixture() {

@@ -14,7 +14,7 @@ Among the sidebar's bottom links is **Star on GitHub**, a star icon that opens H
 
 The last link, beside the choice of theme, is **Fun mode**: a page of its own that shows [what every agent is doing now](ui-fun-mode.md).
 
-The All projects Overview (`/overview`) shows no cues: its menu entries open one project, while its top bar counts every project. Overview, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
+The All projects Overview (`/overview`) shows no cues: its menu entries open one project, while its top bar counts every project. With [reports of your other systems](ui-run-sources.md) connected, Workflows there opens Runs on all systems instead and is the marked entry on that page. Overview, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
 
 ## Fold the menu
 

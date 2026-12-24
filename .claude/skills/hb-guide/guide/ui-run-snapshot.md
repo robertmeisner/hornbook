@@ -20,8 +20,9 @@ a WSL share from Windows or a mounted Windows checkout from WSL.
 
 For example, from a WSL project, with a private destination already created
 on this PC, run this single refresh every 30 seconds while monitoring.
-Use one writer per key. Check that successful observations stay within 60
-seconds of each other and treat older data as stale.
+Use one writer per key. A report counts as current for three
+minutes, so a missed refresh or two does no harm; the
+[dashboard](ui-run-sources.md#when-a-report-is-old-or-missing) names an older one.
 
 ```sh
 (

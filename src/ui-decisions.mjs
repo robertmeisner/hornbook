@@ -104,18 +104,25 @@ function waitingSection(project, loading) {
   return `<section class="waiting-for">${one ? `<p class="empty">${one}</p>` : `<h2>Waiting for a decision</h2><ul class="decision-rows">${lines.join('')}</ul>`}</section>`;
 }
 
+// DH-2880: newest first; a decision without a readable date stands last, and of one time the later recorded leads.
+const dated = (d) => (Number.isNaN(Date.parse(text(d.fields.date))) ? -Infinity : Date.parse(text(d.fields.date)));
+const newestFirst = (decisions) => decisions.toReversed().sort((a, b) => (dated(a) === dated(b) ? 0 : dated(b) - dated(a)));
+// The record names no decider, only who wrote it down, so the view says so once instead of guessing.
+const NO_DECIDER = 'hb does not record who decided.';
+
 function decisionsView(project, data, loading) {
   const rows = (list) => list.map((d) => decisionRow(project, data, d));
   const wrap = (html) => `<ul class="decision-rows">${html}</ul>`;
-  const current = data.decisions.filter((d) => !superseded(d));
-  const earlier = data.decisions.filter(superseded);
+  const decisions = newestFirst(data.decisions);
+  const current = decisions.filter((d) => !superseded(d));
+  const earlier = decisions.filter(superseded);
   const list = current.length ? fold(rows(current), wrap) : `<p class="empty">${earlier.length ? 'No decision is in force.' : 'No decisions are recorded.'}</p>`;
   const folded = earlier.length ? details(`Earlier decisions (${earlier.length})`, wrap(rows(earlier).join(''))) : '';
   const notes = data.unavailable.map((u) => `<li>${esc(u)}</li>`);
   return `<h1>Decisions</h1>${howLink(project.key, 'decisions', 'decisions')}
 <div class="detail full">
 ${waitingSection(project, loading)}
-<section><h2>Project decisions</h2>${list}${folded}</section>
+<section><h2>Project decisions</h2>${decisions.length ? `<p class="decision-note">Newest first. ${NO_DECIDER}</p>` : ''}${list}${folded}</section>
 ${notes.length ? `<section class="unreadable"><h2>Not shown</h2><p>These could not be read, so nothing is shown for them:</p><ul class="findings">${notes.join('')}</ul></section>` : ''}
 </div>`;
 }
@@ -128,7 +135,7 @@ function decisionView(project, data, id) {
   const facts = `${dateTag(text(f.date))}${chip(text(f.status))}${f.task ? `<span class="decision-task">Task ${knownTask(project, data, text(f.task))}</span>` : ''}${f.replaces ? `<span class="replaces">Replaces ${esc(text(f.replaces))}</span>` : ''}`;
   return `<p class="crumb"><a href="${pageBase(project)}/decisions">Decisions</a> / ${esc(d.id)}</p>
 <h1>${esc(text(f.title))}</h1>${howLink(project.key, 'decisions', 'a-decision')}
-<p class="decision-facts">${facts}</p>
+<p class="decision-facts">${facts}<span class="decision-note">${NO_DECIDER}</span></p>
 <div class="detail">
 ${record(project, data, d, 2)}
 ${stableLink(pageHref(project, d.id))}
@@ -152,6 +159,7 @@ const DECISIONS_STYLE = `
 .decision-rows .question{flex:1 1 100%;min-width:0;order:2;color:var(--text);font-size:var(--text-md)}
 .decision-rows .who,.decision-row .replaced,.decision-task{color:var(--muted);font-size:var(--text-xs)}
 .decision-rows .who{order:3}
+.decision-note{color:var(--muted);font-size:var(--text-sm)}p.decision-note{margin:0 0 10px}
 .decision-row .record{margin-top:10px;padding-top:2px;border-top:1px solid var(--glass-line)}.decision-row .record h3{margin:10px 0 4px}
 .record-part :is(p,ul,ol),.record-context :is(p,ul,ol){margin:0 0 8px}
 .decision-relations{list-style:none;margin:0 0 8px;padding:0;font-size:var(--text-sm)}.decision-relations .type{color:var(--muted)}
@@ -168,7 +176,7 @@ const DECISIONS_STYLE = `
 export const DECISIONS_VIEW = {
   id: 'decisions', label: 'Decisions', manual: 'decisions', on: ['decisions', 'decision'], keepOnSwitch: true, style: DECISIONS_STYLE,
   icon: '<svg class="icon decisions" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="1.75" width="10.5" height="12.5" rx="2.2"/><path d="m5.5 7.6 1.7 1.7 3.3-3.4M5.5 11.5h5"/></svg>',
-  help: "<strong>Decisions</strong> shows what waits for a decision, then each decision in force with earlier ones folded; approvals and acceptances are on each task's page. The page reads one ledger revision and checks for a newer one every minute.",
+  help: "<strong>Decisions</strong> shows what waits for a decision, then each decision in force, newest first, with earlier ones folded; approvals and acceptances are on each task's page. The page reads one ledger revision and checks for a newer one every minute.",
   route: async ({ project, parts, read, ctx }) => {
     const list = parts[2] === 'decisions' && parts.length === 3;
     const one = parts[2] === 'decision' && parts.length === 4 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(parts[3]);

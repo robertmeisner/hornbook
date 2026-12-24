@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { setup, snapshot } from './backlog-helpers.mjs';
-import { boxFor, install } from './ui-page-helpers.mjs';
+import { boxFor, install, optionsFor, output, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { pageRecordPath } from '../src/ui-state.mjs';
 import { runSources } from '../src/ui-run-sources.mjs';
 
@@ -52,18 +52,28 @@ test('one dashboard keeps local navigation and filters identical attempts by sou
     return response.text();
   };
   const overview = await get('/overview');
-  assert.ok(overview.includes('href="/combined-runs"'));
+  const entry = html => /<a class="(section-link[^"]*)" href="([^"]*)"><svg class="icon workflows"/.exec(html).slice(1);
+  assert.deepEqual(entry(overview), ['section-link', '/combined-runs'], 'Workflows of All projects leads to the page');
+  assert.match(overview, /<\/table>[\s\S]*<a href="\/combined-runs">Runs on all systems<\/a>/, 'the Overview names it under its project table');
+  const combined = await get('/combined-runs');
+  assert.match(combined, /<title>Runs on all systems · All projects — Hornbook<\/title>/);
+  assert.match(combined, /<h1>Runs on all systems<\/h1>/);
+  assert.match(combined, /<p class="muted">What runs now and what ran earlier[^<]*<\/p>/);
+  assert.deepEqual(entry(combined), ['section-link on', '/combined-runs']);
+  assert.match(combined, /id="stop-button"/);
+  assert.match(combined, /<a class="counter-link" href="\/combined-runs#running-now"><span class="counter running">.*?0 runs<\/span>/);
+  assert.match(combined, /<section[^>]* id="running-now"/);
+  const [, manual, heading] = /<a class="how-link" href="([^"#]*)#([^"]*)"/.exec(combined);
+  assert.ok((await get(manual)).includes(`id="${heading}"`), 'the question mark leads to an existing heading');
   for (const [query, expected] of [['', [0, 1, 2]], ['machine=Studio', [0, 1]], ['system=windows', [0, 2]],
     ['project=shop-wsl', [1]], ['machine=Caf%C3%A9+Nord&system=windows&project=shop-win', [2]],
     ['machine=Studio&system=wsl&project=shop-win', []], ['machine=%3Cprivate-decoy%3E', []]]) {
     const page = await get('/combined-runs?' + query);
     assert.ok(page.includes('href="/overview">All projects</a>'));
     assert.ok(!page.includes('private-decoy'));
-    const matches = [...page.matchAll(/<tr data-key="[^"]+"><td>([^<]+)<\/td><td>([^<]+)<\/td><td>([^<]+)<\/td>/g)];
-    assert.deepEqual(matches.map(m => m.slice(1)), expected.map(i => {
-      const { machine, system, project } = sources[i];
-      return [machine, system, project];
-    }), query);
+    // A row's key starts with the place of its source in the list.
+    const matches = [...page.matchAll(/<tr data-key="(\d+)-[^"]+">/g)].map(m => Number(m[1]));
+    assert.deepEqual(matches.sort(), expected, query);
   }
   for (const view of ['tasks', 'workflows']) {
     const route = overview.match(new RegExp('href="(/p/[^/]+/' + view + ')"'))[1];
@@ -94,37 +104,35 @@ function fixture(entries = [studio]) {
   return { reads, files, show: (ms = 0, query = '') => render(new URLSearchParams(query), instant + ms) };
 }
 
+const running = html => /id="running-now"[\s\S]*?<\/section>/.exec(html)?.[0].includes('</span>Running</span>') ?? false;
+
 test('observation age includes both endpoints and ignores event age', () => {
   const { show, files } = fixture();
   files.set(path.resolve(studio.file), { ...report, runs: [{ ...row, at: iso(-90000) }] });
-  for (const ms of [0, 60000]) {
-    const html = show(ms);
-    for (const value of ['Studio', 'windows', 'shop-win', iso(-90000), at, 'running', row.task, row.workflow, row.run, row.attempt]) {
-      assert.ok(html.includes('<td>' + value + '</td>'), value);
-    }
-  }
-  assert.match(show(60001), /Stale · last seen running/);
-  assert.match(fixture().show(-1), /unavailable.*No matching runs/s);
+  for (const ms of [0, 180000]) assert.ok(running(show(ms)), String(ms));
+  assert.match(show(180001), /Last seen running/);
+  assert.ok(!running(show(180001)));
+  assert.match(fixture().show(-1), /cannot be used.*No earlier runs/s);
 });
 
 test('outage freezes history until a newer observation, including partial journal recovery', () => {
   const { files, show } = fixture();
   const file = path.resolve(studio.file);
-  assert.match(show(), /<td>running</);
+  assert.ok(running(show()));
   files.delete(file);
-  assert.match(show(), /unavailable.*Stale · last seen running/s);
+  assert.match(show(), /cannot be used.*Last seen running/s);
   for (const update of [null, { runs: [row, {}] }, { observedAt: iso(-1) }, {}, { observedAt: iso(2) },
     { observedAt: '2026-02-31T00:00:00.000Z' }, { project: 'decoy' }, { system: 'wsl' }]) {
     files.set(file, update && { ...report, ...update });
-    assert.match(show(1), /unavailable.*Stale · last seen running/s);
+    assert.match(show(1), /cannot be used.*Last seen running/s);
   }
   const other = { ...row, attempt: 'c'.repeat(64), status: 'unknown', at: iso(1) };
   files.set(file, { ...report, observedAt: iso(1), warnings: ['journal-damage'], runs: [other] });
-  assert.match(show(1), /journal-damage.*<td>unknown<.*Stale · last seen running/s);
+  assert.match(show(1), /No result.*Last seen running.*[Dd]amaged entries/s);
   files.set(file, { ...report, observedAt: iso(2), runs: [{ ...row, status: 'passed' }, other] });
   const recovered = show(2);
-  assert.match(recovered, /<td>passed</);
-  assert.doesNotMatch(recovered, /running|unavailable|Stale|journal-damage/);
+  assert.match(recovered, /<\/span>Passed<\/span>/);
+  assert.doesNotMatch(recovered, /Running<|cannot be used|Last seen|[Dd]amaged/);
 });
 
 test('only configured files and public fields reach the page', () => {
@@ -135,13 +143,13 @@ test('only configured files and public fields reach the page', () => {
   assert.doesNotMatch(show(), /unexpected|DH-1/);
   files.set(file, { ...report, log: 'private', runs: [{ ...row, task: 'private', workflow: '<script>', path: 'decoy.json', command: 'private' }] });
   const html = show();
-  assert.match(html, /<td>running</);
+  assert.ok(running(html));
   assert.doesNotMatch(html, /private|script|decoy/);
-  assert.doesNotMatch(show(0, 'machine=<script>&file=decoy.json'), /script|decoy|<td>/);
+  assert.doesNotMatch(show(0, 'machine=<script>&file=decoy.json'), /script|decoy|<td/);
   assert.deepEqual(reads, ['manifest.json', 'one.json', 'one.json', 'one.json']);
   for (const invalid of [{ status: 'private' }, { at: 'private' }, { run: 'private' }, { attempt: [row.attempt] }]) {
     files.set(file, { ...report, observedAt: iso(1), runs: [{ ...row, ...invalid }] });
-    assert.match(show(1), /unavailable.*last seen running/s);
+    assert.match(show(1), /cannot be used.*Last seen running/s);
   }
 });
 
@@ -164,7 +172,7 @@ test('WSL rejects two spellings of one mounted Windows snapshot', () => {
   });
   const html = render(new URLSearchParams(), instant);
   assert.match(html, /Source list unavailable/);
-  assert.doesNotMatch(html, /<td>running</);
+  assert.doesNotMatch(html, /<td/);
 });
 
 test('different names for one local file cannot bind it to two machines', () => {
@@ -176,5 +184,22 @@ test('different names for one local file cannot bind it to two machines', () => 
   fs.linkSync(first, path.join(root, sources[2].file));
   const html = runSources(manifest)(new URLSearchParams(), instant);
   assert.match(html, /Source list unavailable/);
-  assert.doesNotMatch(html, /<td>running</);
+  assert.doesNotMatch(html, /<td/);
+});
+
+test('without connected reports the page does not exist and Workflows opens the first project', async t => {
+  const before = process.env.HB_UI_SOURCES;
+  delete process.env.HB_UI_SOURCES;
+  t.after(() => { if (before !== undefined) process.env.HB_UI_SOURCES = before; });
+  const out = output(), signals = new EventEmitter();
+  const done = startUi(t, ['shop', 'books'].map(name => install(snapshot('ui-sources', () => setup(1)), { name })), optionsFor(boxFor('no-sources'), out, { signals }));
+  const url = await readyUrl(out);
+  const missing = await fetch(new URL('/combined-runs', url));
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /<h1>Not found<\/h1>/);
+  const overview = await (await fetch(new URL('/overview', url))).text();
+  assert.match(overview, /href="\/p\/shop\/workflows"><svg class="icon workflows"/);
+  assert.doesNotMatch(overview, /combined-runs/);
+  signals.emit('SIGINT');
+  assert.equal(await done, 0);
 });

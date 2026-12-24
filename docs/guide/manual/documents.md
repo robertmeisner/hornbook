@@ -1,16 +1,28 @@
 # Documents
 
-The Documents view lists the project's committed Markdown, searches it and opens one document at a time. The index is at `/p/<project>/docs`, a search at `/p/<project>/docs?q=<words>` and a document at `/p/<project>/docs/<path>`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+Here you read and search the documents that belong to the project. A search puts the documents you most likely mean first. Nothing on the page can change a document.
+
+- The index: `/p/<project>/docs`
+- A search: `/p/<project>/docs?q=<words>`
+- A document: `/p/<project>/docs/<path>`
 
 ## The index
 
 ### What it shows
 
-The project's committed Markdown, read-only. The project's reference documents in five groups: Start here (the README and the guide), Guide topics, Manual, Other documents in docs/ and Root documents. Each group lists its documents by title, in the order of those titles; words that several titles of a group start with, such as "Hornbook guide: ", are left out. Each row shows the document's title, the first sentence under it and its path; the badge counts the listed documents.
+The project's committed Markdown, read-only. Its reference documents stand in five groups:
+
+- **Start here**: the README, the project's goals (`docs/goals.md`) and the guide, where the project has them.
+- **Guide topics**, **Manual**, **Other documents in docs/** and **Root documents**, each in the order of the titles.
+
+Each row shows the document's title, the first sentence under it and its path. Words that several titles of a group start with, such as "Hornbook guide: ", are left out. The badge counts the listed documents.
 
 ### The rule
 
-A document is a Markdown file at the project's root or anywhere under `docs/`, read from the commit that was checked out when the page started, so uncommitted edits are not shown; the Source toggle names that commit. Documents bound to one task or issue (under `docs/upstream/`, `docs/investigations/`, `docs/incidents/` and `docs/designs/`, and files named for a task or issue) are left out of the index, and very large documents are left out of everything; the lead says how many.
+- A document is a Markdown file at the project's root or anywhere under `docs/`.
+- It is read from the commit that was checked out when the page started, so uncommitted edits are not shown; the Source toggle names that commit.
+- Documents bound to one task or issue are left out of the index: those under `docs/upstream/`, `docs/investigations/`, `docs/incidents/` and `docs/designs/`, and files named for a task or issue.
+- Very large documents are left out of everything. The lead says how many are left out.
 
 ### How to use it
 
@@ -20,7 +32,13 @@ Start with the Start here group, then open a row to read it. To see an edit you 
 
 ### What it shows
 
-The documents whose path or text holds the words you typed, each with its title and path, the heading of the section where the words were found and a short extract of that section's text with the match marked. The first 50 matches show.
+The documents that hold the words you typed, in this order:
+
+1. The words are in the document's title.
+2. The words are in one of its headings.
+3. The words are only in its text or its path.
+
+Each result shows the title and path, the heading of the section where the words were found and a short extract of the text under that heading, with the match marked where the extract holds it. The first 50 matches show.
 
 ### The rule
 
@@ -28,7 +46,7 @@ The search matches the words as plain text, upper and lower case alike, in every
 
 ### How to use it
 
-Type a word or a phrase in the search box and press Search, then open a result: it opens the document at the matching section. A shorter, more particular phrase finds the right document faster than a long one.
+Type a word or a phrase in the search box and press Search, then open a result: it opens the document at the matching heading or section. A shorter, more particular phrase finds the right document faster than a long one.
 
 ## A document
 
@@ -38,7 +56,11 @@ One document rendered from its Markdown, beside a list of the other documents in
 
 ### The rule
 
-The page renders Markdown as text only: raw HTML is shown as text, a link to another committed document opens it on this page, and a link outside the project is not followed. An image shows only when it is a committed file of the project; any other image shows as its description. The document is the one at the pinned commit.
+The page renders Markdown as text only, from the pinned commit:
+
+- Raw HTML is shown as text.
+- A link to another committed document opens it on this page, and a link outside the project is not followed.
+- An image shows only when it is a committed file of the project; any other image shows as its description.
 
 ### How to use it
 

@@ -100,7 +100,7 @@ function doctorOf(name) {
     quota: { rows: [{ account: 'codex', unknown: true }, { account: 'claude', window: 'five_hour', reset: '2026-12-01T18:00:00.000Z', atLimit: true, usedPercent: null, remainingPercent: 0, observedAt: '2026-12-01T13:00:00.000Z' }] },
     ...(shop && { profiles: { status: 'ok', release: 'rel-shop-7', selectable: true, default: 'steady', allowed: ['steady', 'thrifty'],
       profiles: [{ id: 'thrifty', routes: [{ provider: 'deepseek', mode: 'api-key', reference: 'DEEPSEEK_API_KEY', state: 'unavailable', detail: 'DEEPSEEK_API_KEY is not set', reset: null }] }] } }),
-    warnings: [`a value that must stay hidden: ${SENTINEL}`], env: { GEMINI_API_KEY: SENTINEL },
+    nextSteps: [], warnings: [`a value that must stay hidden: ${SENTINEL}`], env: { GEMINI_API_KEY: SENTINEL },
   };
 }
 
@@ -150,6 +150,11 @@ const sourcesOf = (body, title) => rowOf(foldOf(body), `<strong>${title}</strong
 // The names in a row of the fold that link nothing, in order.
 const guideOf = (row) => [...row.matchAll(/<span class="guide-missing">([\s\S]*?)<\/span>/g)].map((m) => text(m[1])).join(' ');
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", mdash: '—', ldquo: '“', rdquo: '”', middot: '·' };
+// DH-2883: the first line and each entry of the list under it, before the contents bar.
+const topOf = (body) => {
+  const top = /<div class="setup-first">([\s\S]*?)<\/div>/.exec(body.slice(0, body.indexOf('class="setup-contents"')))?.[1] ?? '';
+  return { line: text(/<p class="setup-verdict">([\s\S]*?)<\/p>/.exec(top)?.[1] ?? 'no first line'), entries: [...top.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => text(m[1])) };
+};
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&(#?\w+);/g, (m, e) => ENTITIES[e] ?? m).replace(/\s+/g, ' ').trim();
 
 test('release case: each project names only its own release, builder and component rows with pinned versions and doctor states; an unreadable release record is named', async (t) => {
@@ -193,7 +198,7 @@ test('release case: each project names only its own release, builder and compone
   });
 });
 
-test('accounts case: accounts and keys sit in two tables, each account signed in or out with its usage left, each key present or missing by name, and no response or log holds the key value', async (t) => {
+test('accounts case: accounts and keys sit in two tables, each account signed in or out with its usage left, each key by name as present, not set or not used, and no response or log holds the key value', async (t) => {
   const archon = RELEASES.shop.archon;
   const verify = { provider: 'pi', model: 'openai/gpt-6.2-sol', effort: 'high', key: 'OPENAI_API_KEY' };
   const release = { ...RELEASES.shop, archon: { ...archon, modelSource: 'set:work-claude', models: { 'hornbook-task': { ...archon.models['hornbook-task'], verify } } } };
@@ -208,10 +213,10 @@ test('accounts case: accounts and keys sit in two tables, each account signed in
     assert.equal(text(rowOf(accountTable, '<strong>claude</strong>')), 'claude the usual sign-in signed in none left; resets 1 Dec 2026, 18:00 UTC');
     assert.equal(text(rowOf(accountTable, '<strong>codex</strong>')), 'codex the usual sign-in signed out no recent limit reading');
     assert.equal(text(rowOf(keyTable, 'GEMINI_API_KEY')), 'GEMINI_API_KEY pi (google) present');
-    assert.equal(text(rowOf(keyTable, 'MISTRAL_API_KEY')), 'MISTRAL_API_KEY pi (mistral) missing');
-    assert.equal(text(rowOf(keyTable, 'DEEPSEEK_API_KEY')), 'DEEPSEEK_API_KEY profile thrifty missing', "a key the release's profiles need is named");
-    assert.equal(text(rowOf(keyTable, 'OPENAI_API_KEY')), 'OPENAI_API_KEY the step hornbook-task.verify missing', "a key a step's pick carries is named");
-    assert.equal(text(rowOf(keyTable, 'ANTHROPIC_API_KEY')), 'ANTHROPIC_API_KEY the model set work-claude missing', "a model set's route key is named");
+    assert.equal(text(rowOf(keyTable, 'MISTRAL_API_KEY')), 'MISTRAL_API_KEY pi (mistral) not set, not used', 'a key only another provider choice needs');
+    assert.equal(text(rowOf(keyTable, 'DEEPSEEK_API_KEY')), 'DEEPSEEK_API_KEY profile thrifty not set, not used', "a key the release's profiles need is named");
+    assert.equal(text(rowOf(keyTable, 'OPENAI_API_KEY')), 'OPENAI_API_KEY the step hornbook-task.verify not set', "a key a step's pick carries is named");
+    assert.equal(text(rowOf(keyTable, 'ANTHROPIC_API_KEY')), 'ANTHROPIC_API_KEY the model set work-claude not set', "a model set's route key is named");
     const head = await fetch(at('/p/shop/setup'), { method: 'HEAD' });
     assert.equal(head.status, 200);
     const bodies = [res.body, (await get(at('/p/shop/help'))).body, (await get(at('/p/shop/backlog'))).body];
@@ -224,13 +229,14 @@ test('accounts case: accounts and keys sit in two tables, each account signed in
 });
 
 test('settings case: the step mapping, efforts, profiles and each setting match the fixture and name their source', async (t) => {
-  const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, modelSet: 'mixed', limits: { stepUsd: 4, dayUsd: 40.5, dayTokens: 1000000000000 }, checks: { test: 'npm test' }, lfs: { runs: 'pointers' } } });
+  const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, modelSet: 'mixed', limits: { stepUsd: 4, runUsd: 9998, dayUsd: 9999, runTokens: 1000000, dayTokens: 100000000000, someNewLimit: 7 }, checks: { test: 'npm test' }, lfs: { runs: 'pointers' } } });
   await withPage(t, [shop], async ({ at }) => {
     const body = main((await settled(at('/p/shop/setup'))).body);
     const models = partOf(body, 'models');
     const settings = partOf(body, 'settings');
-    assert.equal(text(rowOf(models, '<strong>Building</strong>')), 'Building claude opus high', 'the jobs come first');
-    assert.ok(models.indexOf('<strong>Building</strong>') < models.indexOf('<details'), 'the step table is folded after the jobs');
+    assert.equal(body.split('<strong>Building</strong>').length - 1, 1, 'the five jobs stand once on the page');
+    assert.ok(partOf(body, 'work').includes('<strong>Building</strong>'), 'in How your work runs');
+    assert.ok(models.indexOf('Model source') < models.indexOf('<details'), 'Models opens with the source and the default, before the fold with every step');
     assert.match(text(models), /Default, for steps not listed claude opus high/);
     assert.match(text(rowOf(models, '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
     assert.match(text(rowOf(models, '<strong>review</strong>')), /^hornbook-task review codex gpt-6\.2-sol medium$/);
@@ -240,26 +246,31 @@ test('settings case: the step mapping, efforts, profiles and each setting match 
     const manifest = 'harness.json';
     const ledger = /the ledger's hb\.json at [0-9a-f]{12}/;
     const setting = (name) => text(rowOf(settings, `<strong>${name}</strong>`));
-    assert.equal(setting('Jev mode'), `Jev mode on ${manifest}`);
-    assert.equal(setting('Model set'), `Model set mixed ${manifest}`);
-    assert.equal(setting('Spend limit stepUsd'), `Spend limit stepUsd 4 ${manifest}`);
-    assert.equal(setting('Spend limit dayUsd'), `Spend limit dayUsd 40.5 ${manifest}`);
-    assert.equal(setting('Spend limit dayTokens'), `Spend limit dayTokens 1,000,000,000,000 ${manifest}`);
-    assert.equal(setting('Checks'), `Checks test: npm test ${manifest}`);
-    assert.equal(setting('LFS in runs'), `LFS in runs pointers ${manifest}`);
-    assert.match(setting('Fast lane'), /^Fast lane on; auto selection off /);
+    assert.equal(setting('Jev mode'), `Jev mode jev on ${manifest}`);
+    assert.equal(setting('Model set'), `Model set modelSet mixed ${manifest}`);
+    assert.equal(setting('Spend limit of a step'), `Spend limit of a step limits.stepUsd 4 USD ${manifest}`);
+    assert.equal(setting('Spend limit of a run'), `Spend limit of a run limits.runUsd 9,998 USD ${manifest}`);
+    assert.equal(setting('Token limit of a run'), `Token limit of a run limits.runTokens 1,000,000 tokens ${manifest}`);
+    // DH-2883: a limit nothing reaches says so, with its number on demand; one the page has no words for shows its key.
+    assert.equal(setting('Spend limit of a day'), `Spend limit of a day limits.dayUsd practically no limit 9,999 USD ${manifest}`);
+    assert.match(rowOf(settings, '<strong>Spend limit of a day</strong>'), /<details[^>]*><summary>practically no limit<\/summary>9,999 USD<\/details>/);
+    assert.equal(setting('Token limit of a day'), `Token limit of a day limits.dayTokens practically no limit 100,000,000,000 tokens ${manifest}`);
+    assert.equal(setting('limits.someNewLimit'), `limits.someNewLimit 7 ${manifest}`);
+    assert.equal(setting('Checks'), `Checks checks test: npm test ${manifest}`);
+    assert.equal(setting('Large files in runs'), `Large files in runs lfs.runs left as pointers ${manifest}`);
+    assert.match(setting('Fast lane'), /^Fast lane fastLane on; auto selection off /);
     // The release's record of the model that builds gives the word, and the project's own numbers are marked.
     const size = rowOf(settings, '<strong>Task size</strong>');
     const fold = /<details class="about-fold">([\s\S]*?)<\/details>/.exec(size);
     assert.ok(fold, 'the numbers sit in a closed fold');
-    assert.equal(text(size.replace(fold[0], '')), 'Task size large (from opus, the model that builds, class frontier) the release record of rel-shop-7');
+    assert.equal(text(size.replace(fold[0], '')), 'Task size taskSize large (from opus, the model that builds, class frontier) the release record of rel-shop-7');
     assert.deepEqual([...fold[1].matchAll(/<dt>.*?<\/dt><dd>.*?<\/dd>/g)].map(([row]) => text(row)), ['criteria 8', 'checks 40', 'planSteps 12', 'sourceFiles 2 (fastLane)', 'sourceLines 120 (fastLane)',
       'supportFiles 60 (own)', 'supportLines 1,800', 'characters 80,000 (advice above 40,000)']);
     assert.match(setting('Fast lane'), ledger);
-    assert.match(setting('Parallel places'), /^Parallel places 5 /);
-    assert.match(setting('Parallel places'), ledger);
-    assert.equal(setting('Admission'), 'Admission declared (stored) the task script brief --json');
-    assert.equal(setting('Pump confirmation'), 'Pump confirmation off (stored) the task script brief --json');
+    assert.match(setting('Builds at the same time'), /^Builds at the same time parallel\.max 5 /);
+    assert.match(setting('Builds at the same time'), ledger);
+    assert.equal(setting('Check before new work starts'), 'Check before new work starts admission by a typed declaration (stored) the task script brief --json');
+    assert.equal(setting('Pump confirms rejected findings'), 'Pump confirms rejected findings pumpConfirm off (stored) the task script brief --json');
   });
 });
 
@@ -502,7 +513,7 @@ const subscriptionDoctor = (name) => ({ ...doctorOf(name), profiles: { status: '
   { id: 'claude-subscription', default: false, routes: [{ provider: 'claude', mode: 'config-dir', reference: '/home/x/.claude-work', state: 'ready', detail: 'signed in', reset: null }] },
 ] } });
 
-test('problems case: the first part names the default that cannot run with its key, says runs use claude-subscription and shows each job on it', async (t) => {
+test('problems case: the list at the top names the default that cannot run with its key, says runs use claude-subscription and shows each job on it', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
   writeJson(statePath(shop, 'releases', RELEASES.shop.id, 'provider-profiles.json'), PROVIDER_PROFILES);
   const line = (run, profile) => JSON.stringify({ run, workflow: 'hornbook-task', ...(profile && { profile: { id: profile } }), at: '2026-12-09T10:00:00.000Z' });
@@ -510,9 +521,9 @@ test('problems case: the first part names the default that cannot run with its k
   await withPage(t, [shop], async ({ at }) => {
     const body = main((await settled(at('/p/shop/setup'))).body);
     const work = partOf(body, 'work');
-    const problems = /<ul class="setup-problems">([\s\S]*?)<\/ul>/.exec(work)?.[1];
-    assert.ok(problems && work.indexOf(problems) < work.indexOf('<table'), 'the problems sit under the title, before the job lines');
-    assert.match(text(problems), /^The default profile claude-api cannot run: its key CORI_CLAUDE_API_KEY is not set\. Runs use claude-subscription\./);
+    assert.deepEqual(topOf(body), { line: '1 thing needs repair hb doctor gave 1 warning; the command prints it.', entries: [
+      'The default profile claude-api cannot run: its key CORI_CLAUDE_API_KEY is not set. Runs use claude-subscription. A person: to run on claude-api, set CORI_CLAUDE_API_KEY where hb runs.'] });
+    assert.ok(!work.includes('cannot run'), 'the part does not say it again');
     assert.match(text(work), /Runs use the profile claude-subscription, named by the newest run in the run journal\./);
     assert.equal(text(rowOf(work, '<strong>Building</strong>')), 'Building claude opus high claude account /home/x/.claude-work ready');
     assert.equal(text(rowOf(work, '<strong>Grooming</strong>')), 'Grooming claude opus high claude account /home/x/.claude-work ready');
@@ -548,6 +559,7 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
     for (const id of ['work', 'accounts', 'profiles', 'release', 'components']) assert.match(text(partOf(body, id)), /being computed/, `the ${id} part notes the doctor part is being computed`);
     assert.match(text(sourcesOf(body, 'Models')), /hb doctor --json \(being computed\)/, 'the Models row of the fold notes the doctor read is being computed');
     assert.ok(body.includes(REFRESH_TAG), 'the pending view refreshes itself');
+    assert.equal(topOf(body).line, 'Not known yet whether anything needs repair: hb doctor is still being read.');
     assert.equal(text(rowOf(partOf(body, 'components'), '>rtk<')), `rtk About ${ABOUT_RTK} tool 1.3.0 being computed being computed being computed`);
     for (const value of ['signed in', 'signed out', 'rel-shop-6', '0.12.301', 'resets', 'claude: hook current']) assert.ok(!body.includes(value), `no doctor value is shown while it is pending (${value})`);
 
@@ -559,7 +571,7 @@ test('pending doctor case: the view answers before hb doctor settles, notes each
     const accounts = partOf(done, 'accounts');
     assert.equal(text(rowOf(accounts, '<strong>claude</strong>')), 'claude the usual sign-in signed in none left; resets 1 Dec 2026, 18:00 UTC');
     assert.equal(text(rowOf(accounts, '<strong>codex</strong>')), 'codex the usual sign-in signed out no recent limit reading');
-    assert.equal(text(rowOf(accounts, 'DEEPSEEK_API_KEY')), 'DEEPSEEK_API_KEY profile thrifty missing');
+    assert.equal(text(rowOf(accounts, 'DEEPSEEK_API_KEY')), 'DEEPSEEK_API_KEY profile thrifty not set, not used');
     assert.match(text(partOf(done, 'profiles')), /Allowed: steady \(default\) thrifty/);
     assert.equal(text(rowOf(partOf(done, 'work'), '<strong>Building</strong>')), 'Building claude opus high claude account ready');
     assert.ok(!done.includes(REFRESH_TAG), 'a settled view does not refresh itself');
@@ -603,6 +615,7 @@ test('failed doctor case: a doctor read that fails is named in each part that us
       assert.match(text(partOf(body, id)), /hb doctor --json cannot be read: hb doctor stopped: no Archon home/, `the ${id} part names the failed doctor read`);
     }
     assert.ok(!body.includes(REFRESH_TAG), 'a failed doctor read stops the refresh');
+    assert.deepEqual(topOf(body), { line: 'Not known whether anything needs repair: hb doctor could not be read.', entries: [] });
     assert.ok(!body.includes('being computed'));
     assert.match(text(partOf(body, 'release')), /Release version 1\.4\.0/);
     assert.equal(text(rowOf(partOf(body, 'roles'), '<strong>owner</strong></td>')), 'owner human:robert');
@@ -642,10 +655,10 @@ test('first screen case: the Setup view answers at once from the release record,
     const models = partOf(body, 'models');
     assert.match(text(rowOf(models, '<strong>implement</strong>')), /^hornbook-task implement claude opus high$/);
     const settings = partOf(body, 'settings');
-    assert.equal(text(rowOf(settings, '<strong>Jev mode</strong>')), 'Jev mode on harness.json');
-    assert.match(text(rowOf(settings, '<strong>Parallel places</strong>')), /^Parallel places 5 the ledger's hb\.json at [0-9a-f]{12}$/);
-    assert.equal(text(rowOf(settings, '<strong>Admission</strong>')), 'Admission being computed the task script brief --json');
-    assert.equal(text(rowOf(settings, '<strong>Pump confirmation</strong>')), 'Pump confirmation being computed the task script brief --json');
+    assert.equal(text(rowOf(settings, '<strong>Jev mode</strong>')), 'Jev mode jev on harness.json');
+    assert.match(text(rowOf(settings, '<strong>Builds at the same time</strong>')), /^Builds at the same time parallel\.max 5 the ledger's hb\.json at [0-9a-f]{12}$/);
+    assert.equal(text(rowOf(settings, '<strong>Check before new work starts</strong>')), 'Check before new work starts admission being computed the task script brief --json');
+    assert.equal(text(rowOf(settings, '<strong>Pump confirms rejected findings</strong>')), 'Pump confirms rejected findings pumpConfirm being computed the task script brief --json');
     const roles = partOf(body, 'roles');
     assert.match(text(roles), /being computed/, 'the roles part says it is being computed');
     assert.ok(!roles.includes('human:robert'), 'no role holder is shown before start settles');
@@ -771,8 +784,9 @@ test('authentication case: one row per profile route with its type, reference an
       'lab Keyless pi ollama Pi runtime ready',
     ], 'one row per route: profile, type, reference and readiness; an API key is read from the environment hb ui was started in, not from the stored doctor state');
     // DH-1930: the hover on a key's label says where hb ui looked and what a missing key means for runs.
-    const missing = /<span class="state bad" title="([^"]*)">key not found<\/span>/.exec(rowOf(auth, 'ANTHROPIC_WORK_KEY'))?.[1] ?? '';
+    const missing = /<span class="state" title="([^"]*)">key not found<\/span>/.exec(rowOf(auth, 'ANTHROPIC_WORK_KEY'))?.[1] ?? '';
     for (const words of ['ANTHROPIC_WORK_KEY', 'the environment hb ui was started in', 'refused before Archon starts']) assert.ok(missing.includes(words), `the key not found title says "${words}": ${missing}`);
+    assert.match(rowOf(auth, '/home/x/.codex-work'), /<span class="state bad">signed out</, 'an account of the profile in use is needed now, so its sign stays amber');
     const found = /<span class="state ok" title="([^"]*)">key found<\/span>/.exec(rowOf(auth, 'GEMINI_API_KEY'))?.[1] ?? '';
     assert.ok(found.includes('GEMINI_API_KEY') && found.includes('does not prove API access'), `the key found title says its presence does not prove API access: ${found}`);
     assert.equal(auth.split('>Default</span>').length - 1, 2, 'the label sits only on the default profile\'s rows');
@@ -842,7 +856,59 @@ test('redaction and cache case: only the plain route fields are stored, and a st
   assert.equal(calls.doctor, 2, 'a stored result whose routes lack state is read again');
   await startLogged();
   assert.equal(calls.doctor, 2, 'the entry stored after it is reused');
+  // DH-2883: the steps doctor gave are kept as plain values and its warnings only as a count.
+  const { warnings, nextSteps } = readJson(stored(shop)).result;
+  assert.deepEqual([warnings, nextSteps], [1, []]);
+  const { nextSteps: gone, ...older } = readJson(stored(shop)).result;
+  writeJson(stored(shop), { ...readJson(stored(shop)), result: older });
+  assert.doesNotMatch(topOf(main(await startLogged())).line, /Not known/);
+  assert.equal(calls.doctor, 3, 'a stored result without the steps is of the earlier shape and is read again');
   for (const out of logs) assertHidden([first, second], out, [shop]);
+});
+
+// DH-2883: what the project's work needs now carries an amber sign and stands in the list at the top; anything else does not.
+const TOOL_STEP = (id, what, actor, doing) => ({ id, what, why: 'a reason', actor, step: doing, check: 'a check' });
+const signedInDoctor = (extra) => ({ ...doctorOf('shop'), components: doctorOf('shop').components.map((c) => (c.id === 'archon' ? { ...c, authenticated: 'codex true, claude true' } : c)), ...extra });
+
+test('keys case: a needed key only a step outside the five jobs uses is amber and in the list; an unused one and one set after doctor was read are neither', async (t) => {
+  const key = (name) => ({ provider: 'pi', model: 'x/y', effort: 'high', key: name });
+  const release = { ...RELEASES.shop, archon: { ...RELEASES.shop.archon, models: { ...RELEASES.shop.archon.models, 'hornbook-retro': { report: key('NEEDED_KEY'), check: key('LATER_KEY') } } } };
+  const shop = project('shop', { release, manifest: { providers: { pi: { keys: { mistral: 'UNUSED_KEY' } } } } });
+  const doctor = deferredDoctor();
+  const env = {};
+  const keyRow = (body, name) => rowOf(partOf(body, 'accounts'), name);
+  await withPage(t, [shop], async ({ at }) => {
+    const pending = main((await get(at('/p/shop/setup'))).body);
+    for (const name of ['NEEDED_KEY', 'LATER_KEY', 'UNUSED_KEY']) assert.match(keyRow(pending, name), /<span class="state">not set, need not known yet</, 'grey while doctor is being read');
+    const steps = ['NEEDED_KEY', 'LATER_KEY', 'UNUSED_KEY'].map((name) => TOOL_STEP(`${name}-key`, `${name} is not set`, 'person', `set ${name}`));
+    doctor.resolve(signedInDoctor({ nextSteps: steps }));
+    await turn();
+  }, { doctor: doctor.read, env });
+  // The stored result still has a step for each; the page now runs where one of them is set.
+  await withPage(t, [shop], async ({ at }) => {
+    const body = main((await settled(at('/p/shop/setup'))).body);
+    assert.match(keyRow(body, 'NEEDED_KEY'), /<span class="state bad">not set</);
+    assert.equal(text(keyRow(body, 'NEEDED_KEY')), 'NEEDED_KEY the step hornbook-retro.report not set');
+    assert.match(keyRow(body, 'UNUSED_KEY'), /<span class="state">not set, not used</);
+    assert.equal(text(keyRow(body, 'UNUSED_KEY')), 'UNUSED_KEY pi (mistral) not set, not used', 'it says who would need it');
+    assert.match(keyRow(body, 'LATER_KEY'), /present/);
+    assert.deepEqual(topOf(body).entries, ['The step hornbook-retro.report cannot run: the key NEEDED_KEY is not set. A person: set NEEDED_KEY where hb runs.']);
+  }, { doctor: () => Promise.reject(new Error('the stored result is reused')), env: { LATER_KEY: 'x' } });
+});
+
+test('component signs case: a tool on another version than the pinned one and a hook that waits for trust carry the words of the top list; a component in order carries no sign', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  const version = 'the Claude Code user hook runs rtk 1.2.0, not the pinned 1.3.0';
+  const doctor = async () => signedInDoctor({ nextSteps: [TOOL_STEP('claude-rtk-version', version, 'person', 'hb tools --global')], rtk: { codexHook: 'project hook (needs /hooks trust)', hookVersion: '1.3.0', pin: '1.3.0' } });
+  await withPage(t, [shop], async ({ at }) => {
+    const body = main((await settled(at('/p/shop/setup'))).body);
+    const signs = (id) => [...rowOf(partOf(body, 'components'), `<strong>${id}</strong>`).matchAll(/<span class="to-repair">([\s\S]*?)<\/span>/g)].map((m) => text(m[1]));
+    assert.deepEqual(signs('rtk'), [`T${version.slice(1)}`, "The project's Codex hook for RTK waits for a person's trust"]);
+    const { line, entries } = topOf(body);
+    assert.match(line, /^2 things need repair /);
+    for (const sign of signs('rtk')) assert.equal(entries.filter((e) => e.startsWith(`${sign}.`)).length, 1, sign);
+    for (const id of ['archon', 'egm', 'policy']) assert.deepEqual(signs(id), [], `${id} is in order`);
+  }, { doctor });
 });
 
 test('stop case: stopping the page aborts the doctor, start and brief reads it gave its stop signal and does not wait for them', async (t) => {

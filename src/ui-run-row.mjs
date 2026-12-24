@@ -5,7 +5,7 @@
 // the shared form ('9 min 35 s', src/ui-flow.mjs).
 // DH-1837: every run list is a `run-list` table whose lead cells (Task, and Title where it has one) are `run-lead`; on a
 // phone each run reads as two lines (RUN_LIST_STYLE), and rows past the first 8 sit hidden in the same table.
-import { ago, dash, escapeHtml as esc, sign, taskLink } from './ui-components.mjs';
+import { ago, dash, escapeHtml as esc, label, sign, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 
 export const RUN_HEADERS = ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed'];
@@ -16,15 +16,18 @@ export const idTitle = (id, attempt, status) => `Run ${id}${attempt ? ` attempt 
 // DH-1837: a workflow as a run list names it, without the shared `hornbook-` prefix (hornbook-task reads `task`).
 export const workflowName = (name) => (typeof name === 'string' && name.startsWith('hornbook-') && name.length > 9 ? name.slice(9) : name);
 // A run's workflow link: the short name, the full name first in its hover text, then `more` (the run id, DH-1472).
-export const workflowLink = (href, workflow, more = '') => `<a class="run-link" href="${href}" title="${esc([workflow, more].filter(Boolean).join(' · '))}">${esc(workflowName(workflow) ?? 'unnamed workflow')}</a>`;
+// DH-2881: without `href` the same words as plain text, for a run no project of this page holds.
+export const workflowLink = (href, workflow, more = '') => `<${href ? `a class="run-link" href="${href}"` : 'span'} title="${esc([workflow, more].filter(Boolean).join(' · '))}">${esc(workflowName(workflow) ?? 'unnamed workflow')}</${href ? 'a' : 'span'}>`;
+// A run's task as its row's lead cell, linked on project `key`; plain text without one (DH-2881).
+export const taskCell = (key, task) => `<td class="run-lead">${typeof task !== 'string' || !TASK.test(task) ? dash('no task recorded') : key ? taskLink(key, task) : esc(task)}</td>`;
 // A run in progress whose time counts: Archon has a start for it and it is not paused.
 export const counts = (r) => Boolean(r?.active) && Number.isFinite(r.started) && r.verdict !== 'paused';
 // DH-1682: a running run's step follows the shared pulsing dot.
 const LIVE = '<span class="live-dot" aria-hidden="true"></span>';
 
 // DH-1683: a thin bar of the time so far against the workflow's usual time, amber past it with by how much; none without
-// a usual time. Its accessible text and tooltip name the usual time.
-function usualBar(spent, usualMs) {
+// a usual time. Its accessible text and tooltip name the usual time. The landing page shows it for a running check too.
+export function usualBar(spent, usualMs) {
   if (!(usualMs > 0) || !Number.isFinite(spent)) return '';
   const label = `usual ${duration(usualMs)}`;
   const over = spent > usualMs ? `over usual by ${duration(spent - usualMs)}` : '';
@@ -50,7 +53,7 @@ export function runCells(project, r, now) {
   const elapsed = timed ? `<time class="ticking" datetime="${new Date(r.started).toISOString()}">${esc(duration(Math.max(0, now - r.started)))}</time>${usualBar(now - r.started, r.usualMs)}`
     : r.elapsed ? esc(r.elapsed) : dash(r.elapsedWhy ?? 'no start or end time recorded');
   return [
-    `<td class="run-lead">${typeof r.task === 'string' && TASK.test(r.task) ? taskLink(project.key, r.task) : dash('no task recorded')}</td>`,
+    taskCell(project.key, r.task),
     `<td>${workflowLink(runHref(project, r.run), r.workflow, idTitle(r.run, r.attempt, r.status))}</td>`,
     `<td>${r.verdict ? sign(r.verdict) : dash('no verdict recorded yet')}</td>`,
     `<td class="run-step">${step}</td>`,
@@ -69,6 +72,16 @@ export function runList(cls, headers, rows, { box, key, open = false, limit = FO
   const boxed = `<div class="${box}"><table class="${esc(`${cls} run-list`)}"><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>${tbody(rows.slice(0, limit))}${rest.length ? tbody(rest, ' class="run-rest"') : ''}</table></div>`;
   return rest.length ? `<div class="run-fold">${boxed}<details class="fold run-more" data-key="${esc(key)}"${open ? ' open' : ''}><summary>Show ${rest.length} more</summary></details></div>` : boxed;
 }
+
+// One group of filter chips over a run list (DH-1472): `All` and a link per value; `href(value)` is its address (null for
+// All), `name(value)` its words, `current` the chosen value. DH-2881: shared by Workflows and Runs on all systems.
+export function chipGroup(title, values, current, href, name = (v) => v) {
+  const link = (v, text) => `<a class="fchip" href="${href(v)}"${text !== v && v ? ` title="${esc(v)}"` : ''}${(current ?? null) === v ? ' aria-current="true"' : ''}>${esc(text)}</a>`;
+  return `<div class="fchips" role="group" aria-label="${title}">${label(title)}${link(null, 'All')}${values.map((v) => link(v, name(v))).join('')}</div>`;
+}
+
+// The line that says which runs a page of a list shows, with its Previous and Next links (null for none).
+export const pagerLine = (range, prev, next) => `<nav class="pager"><span class="muted">${esc(range)}.</span>${prev ? ` <a rel="prev" href="${prev}">Previous</a>` : ''}${next ? ` <a rel="next" href="${next}">Next</a>` : ''}</nav>`;
 
 // A task page's Workflow runs: the task's settled runs as a table of the six cells, newest first, or one empty line.
 export const taskRunsTable = (project, rows, now) => (rows.length

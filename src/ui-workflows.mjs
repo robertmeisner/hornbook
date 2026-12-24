@@ -15,11 +15,11 @@ import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { journalNotes } from './journal-damage.mjs';
 import { errorView } from './ui-backlog.mjs';
-import { bar, chip, dash, details, escapeHtml as esc, howLink, label, newTab, panel, sign, signOf, stableLink, table, taskLink as taskPart } from './ui-components.mjs';
+import { bar, chip, dash, details, escapeHtml as esc, howLink, newTab, panel, sign, signOf, stableLink, table, taskLink as taskPart } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
-import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, counts, runCells, runHref, runList, settledRow, workflowName } from './ui-run-row.mjs';
+import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, chipGroup, counts, pagerLine, runCells, runHref, runList, settledRow, workflowName } from './ui-run-row.mjs';
 import { roundResults } from './ui-round-results.mjs';
 import { archonLogFile } from './metrics-tools.mjs';
 import { nowNext } from './ui-run-now.mjs';
@@ -677,10 +677,7 @@ function listPage(journal, query, size, landings = [], open = null) {
 // and a task box whose hidden inputs carry the chosen workflow and verdict.
 function filterForm(project, { f, workflows, filtering }) {
   const base = listHref(project, {}, null);
-  const group = (key, title, values, name = (v) => v) => {
-    const link = (v, text) => `<a class="fchip" href="${listHref(project, { ...f, [key]: v }, null)}"${text !== v && v ? ` title="${esc(v)}"` : ''}${(f[key] ?? null) === v ? ' aria-current="true"' : ''}>${esc(text)}</a>`;
-    return `<div class="fchips" role="group" aria-label="${title}">${label(title)}${link(null, 'All')}${values.map((v) => link(v, name(v))).join('')}</div>`;
-  };
+  const group = (key, title, values, name) => chipGroup(title, values, f[key], (v) => listHref(project, { ...f, [key]: v }, null), name);
   const hidden = ['workflow', 'verdict'].filter((k) => f[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(f[k])}" class="control">`).join('');
   return `<div class="run-filters"><form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10" class="control"></label>${hidden}
 <button type="submit" class="control">Filter</button>${filtering ? ` <a href="${base}">Clear filters</a>` : ''}</form>
@@ -718,9 +715,7 @@ function pager(project, list, total, ahead) {
   const of = filtering ? `, filtered from ${total}` : '';
   const first = f.page === 1 ? 1 : from + ahead + 1, last = from + ahead + shown.length;
   const range = last >= first ? `Runs ${first}–${last} of ${filtered.length + ahead}${of}` : '';
-  const prev = f.page > 1 ? ` <a rel="prev" href="${listHref(project, f, f.page - 1)}">Previous</a>` : '';
-  const next = from + shown.length < filtered.length ? ` <a rel="next" href="${listHref(project, f, f.page + 1)}">Next</a>` : '';
-  return range ? `<nav class="pager"><span class="muted">${esc(range)}.</span>${prev}${next}</nav>` : '';
+  return range ? pagerLine(range, f.page > 1 && listHref(project, f, f.page - 1), from + shown.length < filtered.length && listHref(project, f, f.page + 1)) : '';
 }
 
 // DH-1692: where a workflow comes from, as a person says it.
@@ -1061,6 +1056,8 @@ const WORKFLOW_STYLE = `
 .muted{color:var(--muted);font-size:var(--text-sm);font-weight:400}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 20px}
 .runs-main{flex:3 1 700px;min-width:0}
+:is(.all-runs,.unavailable)+.all-runs{margin-top:24px}
+@media (max-width:760px){.all-runs table.run-list td{vertical-align:baseline}}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 :is(table.runs,table.workflows){width:100%;border-collapse:separate;border-spacing:0;font-size:var(--text-md)}
 :is(table.runs,table.workflows) :is(th,td){padding:10px 14px;text-align:left;border-bottom:1px solid var(--glass-line);vertical-align:top}
@@ -1153,7 +1150,7 @@ table.runs tbody tr:has(.sign-running)::after{content:"";position:absolute;inset
 export const WORKFLOWS_VIEW = {
   id: 'workflows', label: 'Workflows', manual: 'workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + FLOW_STYLE + DETAIL_STYLE + RUN_LIST_STYLE + LANDING_STYLE,
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
-  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. Click a row outside its links or use Inspect to see the run and its timings beside the list and its graph below. Task opens the task and Workflow opens the full run. The run list and the strip above it update every 15 seconds while you look at the page, along with both panels. Your choice stays while its row is on this page. Otherwise the newest matching active run is selected, or none if there are no active runs. The title and header card of a run in progress update every 15 seconds too. The full run page reloads when the step changes, a step ends or Hornbook records the verdict. The strip shows delivery runs settled today UTC and their pass rate across all filters. Time and cost are medians of available measurements among the newest 100 delivery runs today. Only runs recorded as hornbook-selftest count separately as diagnostics. Follow their count to see all self-test results. To see the run id, hover a run\'s workflow for its run id. Each run is the same row here, on the Overview\'s Running now and on a task\'s page: Task, Workflow, State, Step, When and Elapsed. A workflow shows without its leading hornbook-, as task; hover it for the full name. On a phone each row reads as two lines: the task first, then the other cells, muted and joined by \' · \', a dash-only cell left out. The first 8 rows show and the rest fold behind Show N more in the same table; it opens itself when it holds the selected run and stays open across the update. The range line counts the runs in progress as the first rows of page 1. When reads as \'9 min ago\', the start of a run in progress or the end of a settled one; hover it for the exact time. Durations read as \'9 min 35 s\'. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. Featured results show selected images, audio and video kept after raw cleanup. Open an image or use the playback controls.',
+  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. With reports of your other systems connected, Workflows under All projects opens Runs on all systems: what runs now in every project and system, then the earlier runs. Click a row outside its links or use Inspect to see the run and its timings beside the list and its graph below. Task opens the task and Workflow opens the full run. The run list and the strip above it update every 15 seconds while you look at the page, along with both panels. Your choice stays while its row is on this page. Otherwise the newest matching active run is selected, or none if there are no active runs. The title and header card of a run in progress update every 15 seconds too. The full run page reloads when the step changes, a step ends or Hornbook records the verdict. The strip shows delivery runs settled today UTC and their pass rate across all filters. Time and cost are medians of available measurements among the newest 100 delivery runs today. Only runs recorded as hornbook-selftest count separately as diagnostics. Follow their count to see all self-test results. To see the run id, hover a run\'s workflow for its run id. Each run is the same row here, on the Overview\'s Running now and on a task\'s page: Task, Workflow, State, Step, When and Elapsed. A workflow shows without its leading hornbook-, as task; hover it for the full name. On a phone each row reads as two lines: the task first, then the other cells, muted and joined by \' · \', a dash-only cell left out. The first 8 rows show and the rest fold behind Show N more in the same table; it opens itself when it holds the selected run and stays open across the update. The range line counts the runs in progress as the first rows of page 1. When reads as \'9 min ago\', the start of a run in progress or the end of a settled one; hover it for the exact time. Durations read as \'9 min 35 s\'. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. Featured results show selected images, audio and video kept after raw cleanup. Open an image or use the playback controls.',
   route: async ({ project, parts, query, ctx, read }) => {
     const landing = parts.length === 5 && parts[3] === 'landing';
     const artifact = parts.length >= 7 && parts[3] === 'run' && parts[5] === 'artifact';

@@ -1,10 +1,12 @@
 # The hb ui manual
 
+This manual explains the pages of hb: what each part shows, where its numbers come from and what you can do about them. Open the chapter of the view you are looking at, or look up a word in the glossary.
+
 ## What this is
 
-This manual explains the hb ui page: what each view and panel shows, where its numbers come from and what you can do about them. It ships with hb, so it always describes the release you are running. The [glossary](glossary.md) defines the words the page and the manual use, such as [stage](glossary.md#stage), [gate](glossary.md#gate) and [lane](glossary.md#lane).
-
-A view or panel that has a section here carries a small round "?" beside its title, named "How this works"; it opens that section.
+- The manual ships with hb, so it always describes the release you are running.
+- A view or panel that has a section here carries a small round "?" beside its title, named "How this works"; it opens that section.
+- The [glossary](glossary.md) defines the words the page and the manual use, such as [stage](glossary.md#stage), [gate](glossary.md#gate) and [lane](glossary.md#lane).
 
 ## How to read a section
 

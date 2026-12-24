@@ -1,11 +1,16 @@
 // DH-1832: the Improvements page reads evenly: one row layout for every entry (log rows, suggestions, lessons and the
 // retrospective's proposals), each date and decision once, titles wrapped to two lines, runs named by their workflow.
-// In-process: a plain project folder with a run journal and recorded artifacts, and a stubbed pinned ledger read.
+// In-process: a plain project folder with a run journal and recorded artifacts, and a stubbed pinned ledger read. The
+// result filters (DH-2880) are also drawn in a headless browser, skipped with the lookup's reason where there is none.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before, describe } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
+import { shell } from '../src/ui-shell.mjs';
+import { withPage } from '../src/ui-inspect.mjs';
 import { IMPROVEMENTS_VIEW, improvementsView } from '../src/ui-improvements.mjs';
 
 const DAY = '2026-12-10';
@@ -85,24 +90,70 @@ test('a date shows once: a leading day equal to the line\'s day is left out of t
   assert.ok(rows.O1.card.includes('lane 12 took 40 min.') && rows.O2.card.includes('held on the next batch.'), 'the rest of each line stays');
 });
 
-test('each delivery group has a radio filter and All restores every group', () => {
+// DH-2880 changed the next two tests: the filters and the groups are the results, not the state of the linked tasks.
+test('Worked, Failed and Unclear are the filters with their numbers, and All restores every group', () => {
   const log = section('Optimisation log');
-  assert.match(log, /type="radio" name="delivery" value="All" checked>All <strong>5/);
-  for (const name of ['In progress', 'Planned', 'Done', 'Paused', 'Closed', 'Unmapped']) {
-    assert.ok(log.includes(`type="radio" name="delivery" value="${name}"${name === 'Unmapped' ? '>' : ' disabled>'}`));
-    assert.ok(IMPROVEMENTS_VIEW.style.includes(`input[value="${name}"]:checked)~[data-delivery]:not([data-delivery="${name}"]){display:none}`));
-  }
-  assert.ok(log.includes('<div data-delivery="Unmapped">'));
+  const filters = [...log.matchAll(/<input type="radio" name="result" value="([^"]+)"( checked| disabled)?>\1 <strong>(\d+)<\/strong>/g)].map((m) => [m[1], m[3], m[2]?.trim()]);
+  assert.deepEqual(filters, [['All', '5', 'checked'], ['Worked', '2', undefined], ['Failed', '1', undefined], ['Unclear', '1', undefined]]);
+  assert.ok(!(log + IMPROVEMENTS_VIEW.style + IMPROVEMENTS_VIEW.help).includes('Unmapped'), 'the word Unmapped is gone');
   assert.ok(!IMPROVEMENTS_VIEW.style.includes('input[value="All"]'));
 });
 
-test('each row carries its decision independently of task delivery', () => {
+test('each row stands under its result and names it, whatever its tasks do', () => {
   const rows = logRows();
-  for (const [id, decision] of Object.entries({ O1: 'keep', O2: 'still measuring', O3: 'drop', O4: 'keep', O5: 'retired' })) {
-    assert.equal(rows[id].group, 'Unmapped');
-    assert.ok(rows[id].summary.includes(`>${decision}</span>`));
-    assert.match(rows[id].card, /<dt>Decision<\/dt><dd><span class="opt-status[^"]*">[^<]+<\/span><\/dd>/, `${id}: the card's Decision fact`);
+  for (const [id, result, group = result] of [['O1', 'Worked'], ['O2', 'Unclear'], ['O3', 'Failed'], ['O4', 'Worked'], ['O5', 'retired', 'No result recorded']]) {
+    assert.equal(rows[id].group, group, id);
+    assert.ok(rows[id].summary.includes(`>${result}</span>`), `${id}: ${rows[id].summary}`);
+    assert.match(rows[id].card, /<dt>Result<\/dt><dd><span class="opt-status[^"]*">[^<]+<\/span><\/dd>/, `${id}: the card's Result fact`);
   }
+});
+
+// Eleven entries that worked, seven that failed (one of them overdue), six unclear and one with no result: each result
+// holds more than the list first shows.
+const MANY = [['works', 11], ['fails', 7], ['unclear', 6], [undefined, 1]].flatMap(([status, n]) =>
+  Array.from({ length: n }, (_, i) => ({ id: `${status ?? 'none'}${i}`, option: `Option ${i}`, status, lastConfirmed: DAY, flagged: status === 'fails' && i === 0, evidence: [] })));
+let lookup;
+try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+let browser = null;
+
+describe('the result filters, drawn', { skip: lookup.reason ?? false }, () => {
+  before(async () => { if (lookup.binary) browser = await openBrowser(lookup.binary); });
+  after(async () => { await browser?.close(); });
+
+  test('one click on a result shows every entry of it and no other, with no further fold, and All is the way back', async () => {
+    if (lookup.error) throw lookup.error;
+    const p = { ...project(), name: 'shop', needsYou: [], agentQueue: [] };
+    const many = (args) => (args[0] === 'optimise' ? { entries: MANY, halfLifeDays: 7 } : read(args));
+    const file = path.join(TEST_TMP, 'improvements.html');
+    fs.writeFileSync(file, shell([p], p, 'improvements', improvementsView(p, { read: many, now: Date.parse('2026-12-10T12:00:00.000Z') }), { views: [IMPROVEMENTS_VIEW], pagePort: 0, running: 0 }));
+    // Clicks the filter whose label starts with the name, then reads the rows a person sees and the folds left to open.
+    const choose = (name) => {
+      const label = [...document.querySelectorAll('.opt-filter label')].find((l) => l.textContent.trim().startsWith(name));
+      if (!label) return null;
+      label.click();
+      const seen = (el) => el.checkVisibility({ contentVisibilityAuto: true }) && el.getBoundingClientRect().height > 2;
+      const rows = [...document.querySelectorAll('.opt-row')].filter(seen);
+      return { count: label.querySelector('strong').textContent, ids: rows.map((r) => r.querySelector('article').id.slice(6)), tall: rows.every((r) => r.querySelector('summary').getBoundingClientRect().height > 20),
+        folds: [...document.querySelectorAll('.opt-filter~div details.more>summary')].filter((s) => /^Show /.test(s.textContent) && seen(s)).length };
+    };
+    for (const width of [1440, 390]) {
+      await withPage(browser, pathToFileURL(file).href, { width }, async ({ evaluate }) => {
+        const click = (name) => evaluate(`(${choose})(${JSON.stringify(name)})`);
+        for (const [name, status, n] of [['Worked', 'works', 11], ['Failed', 'fails', 7], ['Unclear', 'unclear', 6]]) {
+          const got = await click(name);
+          assert.ok(got, `${width}: there is a filter ${name}`);
+          assert.equal(got.count, String(n), `${name} says its number`);
+          assert.deepEqual(got.ids.toSorted(), MANY.filter((e) => e.status === status).map((e) => e.id).toSorted(), `${width} ${name}: every entry of the result and no other`);
+          assert.ok(got.tall, `${width} ${name}: each row is drawn in full`);
+          assert.equal(got.folds, 0, `${width} ${name}: nothing left to unfold`);
+        }
+        const all = await click('All');
+        assert.equal(all.ids.length, 5 + 5 + 5 + 1, `${width}: All shows the short lists again`);
+        assert.equal(all.folds, 3, `${width}: with the rest of each behind its fold`);
+        assert.ok(all.ids.indexOf('fails0') === 5, `${width}: the overdue entry leads its group`);
+      });
+    }
+  });
 });
 
 test('titles wrap instead of being cut to one, and no link is capped at 12 characters', () => {

@@ -19,6 +19,8 @@ const roster = (state) => ({ status: 'ok', selectable: true, default: 'claude-ap
   { id: 'claude-subscription', default: false, routes: [{ provider: 'claude', mode: 'config-dir', reference: '/x/.claude-work', state }] },
 ] });
 const JOURNAL = [{ run: 'a', profile: { id: 'claude-api' } }, { run: 'b' }, { run: 'c', profile: { id: 'claude-subscription' } }, { run: 'd', verdict: 'passed' }];
+// DH-2883: a problem is an entry of the page's list: what is wrong, the step that repairs it and who takes it.
+const said = (lines) => lines.problems.map((p) => `${p.what}. ${p.actor}: ${p.step}`);
 const job = (lines, name) => lines.jobs.find((j) => j.job === name);
 
 test('profile in use: the newest journal line naming one, else the default of a selectable roster, else none', () => {
@@ -48,12 +50,13 @@ test('ready case: runs on claude-subscription put Building on claude opus high, 
 test('signed-out case: the claude account of the profile in use is signed out, so Building has a problem sign and a sentence says what to do', () => {
   const lines = howWorkRuns({ rows: JOURNAL, roster: roster('unavailable'), profiles: PROFILES, release: RELEASE, env: {} });
   assert.equal(job(lines, 'Building').sign, 'problem');
-  assert.ok(lines.problems.some((p) => /^Building, Reviewing, Fixing and Grooming cannot run: the claude account at \/x\/\.claude-work is signed out\. Sign it in/.test(p)), lines.problems.join('\n'));
+  assert.ok(said(lines).includes('Building, Reviewing, Fixing and Grooming cannot run: the claude account at /x/.claude-work is signed out. person: run claude auth login with CLAUDE_CONFIG_DIR set to /x/.claude-work'), said(lines).join('\n'));
 });
 
 test('default problem: an unready default profile that runs do not use is named once with its key and the profile runs use', () => {
   const lines = howWorkRuns({ rows: JOURNAL, roster: roster('ready'), profiles: PROFILES, release: RELEASE, env: {} });
-  assert.equal(lines.problems[0], 'The default profile claude-api cannot run: its key HB_T1752_UNSET_KEY is not set. Runs use claude-subscription. To run on claude-api, set HB_T1752_UNSET_KEY where hb runs.');
+  assert.deepEqual(said(lines), ['The default profile claude-api cannot run: its key HB_T1752_UNSET_KEY is not set. Runs use claude-subscription. person: to run on claude-api, set HB_T1752_UNSET_KEY where hb runs']);
+  assert.deepEqual([lines.problems[0].kind, lines.problems[0].provider, lines.problems[0].reference], ['key', 'claude', 'HB_T1752_UNSET_KEY']);
   const set = howWorkRuns({ rows: JOURNAL, roster: roster('ready'), profiles: PROFILES, release: RELEASE, env: { HB_T1752_UNSET_KEY: 'x' } });
   assert.deepEqual(set.problems, [], 'control: with the key set nothing is wrong');
 });
@@ -64,8 +67,20 @@ test('no profile: the release mapping, signed in with the usual account; a pendi
   assert.equal(lines.inUse, null);
   assert.deepEqual([job(lines, 'Building').model, job(lines, 'Building').sign], ['sonnet', 'ready']);
   assert.equal(job(lines, 'Reviewing').sign, 'problem', 'codex is signed out');
-  assert.ok(lines.problems.some((p) => p.startsWith('Reviewing, Fixing and Settling findings cannot run: the codex account is signed out.')), lines.problems.join('\n'));
+  assert.ok(said(lines).includes('Reviewing, Fixing and Settling findings cannot run: the codex account is signed out. person: codex login'), said(lines).join('\n'));
   const pending = howWorkRuns({ rows: [], roster: undefined, profiles: null, release: RELEASE, env: {}, accounts: () => 'being computed', pending: true });
   assert.ok(pending.jobs.every((j) => j.sign === 'computing'));
   assert.deepEqual(pending.problems, []);
+});
+
+// DH-2883: a DeepSeek step under a profile signs in with DeepSeek's key, not with the profile's Claude account, and a
+// profile in use the release does not hold is said while doctor is still being read.
+test('needs: every step and route the runs use counts, a route only another profile has does not, and an unheld profile is named at once', () => {
+  const release = { archon: { ...RELEASE.archon, models: { 'hornbook-retro': { report: { provider: 'claude', model: 'deepseek-flash', effort: 'low' } } } } };
+  const lines = howWorkRuns({ rows: JOURNAL, roster: { ...roster('ready'), selectable: false }, profiles: PROFILES, release, env: {} });
+  assert.deepEqual(said(lines), ['The step hornbook-retro.report cannot run: the key DEEPSEEK_API_KEY is not set. person: set DEEPSEEK_API_KEY where hb runs']);
+  assert.ok(lines.needs.has('key:DEEPSEEK_API_KEY') && lines.needs.has('account:claude:/x/.claude-work'));
+  assert.ok(!lines.needs.has('key:HB_T1752_UNSET_KEY'), 'runs cannot select the default profile, so its key is not needed');
+  const gone = howWorkRuns({ rows: [{ profile: { id: 'gone' } }], roster: undefined, profiles: PROFILES, release: RELEASE, env: {}, pending: true });
+  assert.deepEqual(said(gone), ["Runs use the profile gone, which the active release does not hold, so the jobs show the release's own mapping. agent: start runs with a profile the release holds"]);
 });

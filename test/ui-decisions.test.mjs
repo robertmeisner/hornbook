@@ -295,10 +295,11 @@ test('DH-1728 #2: three accepted decisions show as three compact rows with a rea
   const html = await decisionsView(three());
   const rows = rowsOf(section(html, 'Project decisions'));
   assert.equal(rows.length, 3);
-  rows.forEach((row, i) => {
+  // DH-2880: newest first, so the latest recorded of one moment leads.
+  [...rows].reverse().forEach((row, i) => {
     const summary = summaryOf(row);
     const parts = ['<time class="decision-date" datetime="2026-11-13T22:57:15.648Z">13 Nov 2026</time>', `Choice ${i + 1} &lt;b&gt;bold&lt;/b&gt;`, 'href="/p/shop/task/DH-1"'];
-    for (const part of parts) assert.ok(summary.includes(part), `row ${i + 1} holds ${part}: ${summary}`);
+    for (const part of parts) assert.ok(summary.includes(part), `the row of choice ${i + 1} holds ${part}: ${summary}`);
     assert.ok(!summary.includes('stage-tag') && !summary.includes('decision-summary'), `no accepted chip and no row sentence: ${summary}`);
     assert.ok(!summary.includes('Context') && !summary.includes('Use way'), 'neither the Decision nor the Context section');
     assert.doesNotMatch(visibleText(row), /decision-\d/, 'no decision-N text on a row');
@@ -316,11 +317,11 @@ test('DH-1728 #3: a superseded decision shows only under a closed Earlier decisi
   assert.ok(inside[0].includes('Choice 1 '), 'the superseded decision is the folded one');
   assert.ok(summaryOf(inside[0]).includes('Replaced by <a class="decision-link" href="/p/shop/decision/decision-2">Choice 2 &lt;b&gt;bold&lt;/b&gt;</a>'), 'its row names its replacement');
   const current = rowsOf(part.slice(0, part.indexOf('<details class="more"><summary>Earlier decisions')));
-  assert.deepEqual(current.map((r) => /Choice (\d)/.exec(summaryOf(r))[1]), ['2', '3'], 'the superseded one is not among the current rows; a partly superseded one stays');
+  assert.deepEqual(current.map((r) => /Choice (\d)/.exec(summaryOf(r))[1]), ['3', '2'], 'the superseded one is not among the current rows; a partly superseded one stays');
 });
 
 test('DH-1728 #4: an unfolded row and the decision\'s own page read Decision, then Consequences, with Context folded and a readable date', async () => {
-  const row = rowsOf(await decisionsView(three()))[0];
+  const row = rowsOf(await decisionsView(three())).find((r) => summaryOf(r).includes('Choice 1 '));
   const page = await route(three(), ['decision', 'decision-1']);
   for (const [html, h] of [[row.slice(row.indexOf('</summary>')), 'h3'], [page, 'h2']]) {
     const at = [`<${h}>Decision</${h}><p>Use way 1 for everything. Then a second sentence.</p>`, `<${h}>Consequences</${h}><p>Consequence 1.</p>`, '<summary>Context</summary><p>Context 1 opens with background. And more.</p>'].map((x) => html.indexOf(x));
@@ -339,7 +340,7 @@ test('DH-1728 #5: a quotation never shows on a row, and rows wrap within a narro
     dated(2, {}, { decision: 'The owner said “do it now”. Later.' }),
     dated(3, {}, { decision: "Keep the owner's pin as it is. Later." }),
   ], unavailable: [], taskIds: new Set(['DH-1']) };
-  const [comma, bare, apostrophe] = rowsOf(await decisionsView(data)).map(summaryOf);
+  const [apostrophe, bare, comma] = rowsOf(await decisionsView(data)).map(summaryOf);
   assert.ok(!comma.includes('consolidated') && !comma.includes('too many') && comma.includes('Choice 1 '), `no Decision text, the title leads: ${comma}`);
   assert.ok(!bare.includes('decision-summary') && !bare.includes('do it') && bare.includes('Choice 2 '), `no Decision text, the title leads: ${bare}`);
   assert.ok(!apostrophe.includes('pin as it is') && apostrophe.includes('Choice 3 '), `no Decision text, the title leads: ${apostrophe}`);
@@ -383,4 +384,27 @@ test('DH-1830 #5: the row date is muted and not bold, so the title leads', () =>
   assert.ok(rule, 'a style rule for the row date');
   assert.match(rule[1], /color:var\(--muted\)/);
   assert.doesNotMatch(rule[1], /font-weight:650/);
+});
+
+test('DH-2880: decisions in force and earlier ones each read newest first, one without a readable date last', async () => {
+  const old = { status: 'superseded', superseded_by: 'decision-4' };
+  const data = { decisions: [
+    dated(1, { date: undefined }), dated(2, { date: '2026-10-05T08:00:00.000Z' }), dated(3, { date: 'some day' }), dated(4, { date: '2026-12-01T09:00:00.000Z' }), dated(5, { date: '2026-11-13' }),
+    dated(6, { ...old, date: undefined }), dated(7, { ...old, date: '2026-09-01' }), dated(8, { ...old, date: '2026-09-20T10:00:00.000Z' }),
+  ], unavailable: [], taskIds: new Set(['DH-1']) };
+  const part = section(await decisionsView(data), 'Project decisions');
+  const cut = part.indexOf('<details class="more"><summary>Earlier decisions (3)');
+  assert.ok(cut > 0, 'the earlier ones keep their fold');
+  const choices = (html) => rowsOf(html).map((r) => /Choice (\d)/.exec(summaryOf(r))[1]);
+  assert.deepEqual(choices(part.slice(0, cut)), ['4', '5', '2', '3', '1'], 'in force, newest first, the undated last');
+  assert.deepEqual(choices(part.slice(cut)), ['8', '7', '6'], 'earlier ones alike');
+});
+
+test('DH-2880: the list and a decision\'s own page each say once that hb does not record who decided', async () => {
+  const said = /hb does not record who decided/g;
+  const list = await decisionsView(three());
+  assert.equal(list.match(said)?.length, 1, 'once on the list, not on each row');
+  assert.ok(list.search(said) < list.indexOf('<li class="decision-row">'), 'before the first row');
+  assert.equal((await route(three(), ['decision', 'decision-1'])).match(said)?.length, 1, 'once on the page');
+  assert.doesNotMatch(await decisionsView({ decisions: [], unavailable: [], taskIds: new Set() }), said, 'an empty list needs no such note');
 });

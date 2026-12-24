@@ -3,7 +3,7 @@
 // the console link, and a top bar with the breadcrumb and live counters.
 import fs from 'node:fs';
 import { BRAND_MARK } from './ui-brand-mark.mjs';
-import { NAV_ORDER, dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
+import { ALL_RUNS, NAV_ORDER, dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { FUN_VIEW } from './ui-fun.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
@@ -474,11 +474,12 @@ function switcher(projects, current, view, views, all) {
 // On All projects the Overview links `/overview` and every other entry the first named project.
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
-function nav(views, view, key, all, cues = {}) {
+// DH-2881: with reports connected (`reported`) Workflows leads to the runs on all systems, a page of All projects.
+function nav(views, view, key, all, cues = {}, reported = false) {
   const listed = views.filter((v) => v.label && !['help', 'manual', 'fun'].includes(v.id));
   const byId = new Map(listed.map((v) => [v.id, v]));
   const entries = [...NAV_ORDER.map((id) => byId.get(id)).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
-  return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
+  return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : all && reported && v.id === 'workflows' ? ALL_RUNS.href : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
 }
 
 // Amber counts tasks waiting for you. A live dot marks running work or an open landing.
@@ -539,8 +540,8 @@ const partly = (list) => `Not counted: ${list.map((u) => `${u.name}, whose Archo
 // DH-1737: each counter links `to`, the Overview's Running now panel, which lists the paused runs and names an unread list.
 function runningCounter(running, to) {
   const link = (html) => `<a class="counter-link" href="${to}">${html}</a>`;
-  const { count, landings, stale, paused = 0, unread: some, error } = typeof running === 'number' ? { count: running } : running ?? {};
-  if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(unread(error ?? 'no answer'))} runs${landingSuffix(landings)}</span>`);
+  const { count, landings, stale, paused = 0, unread: some, error, why } = typeof running === 'number' ? { count: running } : running ?? {};
+  if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(why ?? unread(error ?? 'no answer'))} runs${landingSuffix(landings)}</span>`);
   const mark = Array.isArray(some) && some.length ? ` <span class="dash" title="${escape(partly(some))}">partial</span>` : '';
   return link(`<span class="counter running${stale ? ' stale' : ''}">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}${stale ? ' stale' : ''}${landingSuffix(landings)}</span>`) + (paused ? link(`<span class="counter paused">${paused} paused</span>`) : '');
 }
@@ -592,7 +593,7 @@ export const barePage = ({ title, scene, head, body, boot }) => `${opening({ tit
 // ({ token, command }) renders the footer's Turn off button, its status line and script. DH-1979: `landing` (the open
 // landing's task ids, or null) puts the live dot beside Workflows (DH-2277). DH-1980: `hostLoad`, the last reading of how busy the
 // computer is (src/host-load.mjs), shows in the top bar from 1200 px, and narrower in the left menu (DH-1989).
-export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null, backlog = null }) {
+export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null, backlog = null, reported = false }) {
   const key = encodeURIComponent(current.key);
   // DH-1687: a page holding a live part updates itself; its clocks tick, including those an update brings.
   // DH-2798: the old-backlog mark makes a page without live parts one, named by the shown revision, so it loads itself again.
@@ -605,7 +606,9 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // visually hidden and the hover title; the link shows a ↗ mark.
   const newTab = 'Starts it if needed, opens a new tab';
   const outwardLink = (route, label) => `<a class="console-link" title="${newTab}" href="/p/${key}/open/${route}" target="_blank" rel="noopener noreferrer">${ICONS[route]} ${label} <span class="ext" aria-hidden="true">↗</span> <span class="sr-only">${newTab}</span></a>`;
-  const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
+  // DH-2881: under All projects only the runs on all systems are a Workflows page.
+  const allRuns = all && view === 'workflows';
+  const here = allRuns ? ALL_RUNS.title : views.find((v) => v.label && isOn(v, view))?.label ?? view;
   // DH-1844: a record page's content starts with its own crumb line, its one breadcrumb, so the top bar shows no trail;
   // the record, the text after the line's last " / " without its How this works link, names the tab. The views escaped it.
   const crumb = /^\s*<p class="crumb">([\s\S]*?)<\/p>/.exec(content)?.[1];
@@ -620,7 +623,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const upgrading = (all ? projects : [current]).some(p => p.dir && upgradeBuilding(p.dir));
   const upgrade = upgrading ? '<span class="counter upgrading">Upgrading</span>' : '';
   const aged = agedCounter(backlog);
-  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running, `${overview}#running-now`)}${upgrade}${aged && !ownParts ? `<span data-live="backlog-${backlog.revision}">${aged}</span>` : aged}<a class="counter-link" href="${overview}#needs-you"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
+  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running, `${allRuns ? ALL_RUNS.href : overview}#running-now`)}${upgrade}${aged && !ownParts ? `<span data-live="backlog-${backlog.revision}">${aged}</span>` : aged}<a class="counter-link" href="${overview}#needs-you"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
   // DH-1859: the view family names the scene: the backdrop's hue and the photo behind the title; All projects has its own.
   const family = all ? 'all' : views.find((v) => v.label && isOn(v, view))?.id ?? view;
   const scene = SCENES[family] ?? 'figure';
@@ -631,7 +634,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
 <div class="brand-row">${sidebarBrand(all ? undefined : current.brand)}${FOLD_BUTTON}</div>
 ${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
-${nav(views, view, key, all, all ? {} : navCues(current, running, landing))}
+${nav(views, view, key, all, all ? {} : navCues(current, running, landing), reported)}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 ${load}<footer class="side-foot">

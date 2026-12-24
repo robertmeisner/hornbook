@@ -675,3 +675,38 @@ test('DH-1831: front matter is not shown', async (t) => {
   assert.doesNotMatch(found, /<li class="docs-hit">[\s\S]*?<\/a><p>/, 'with no snippet from the front matter');
   assert.deepEqual([...headingIds(loadDocuments(dir), 'docs/fm.md')], ['title'], 'other views link only to the headings the reader shows');
 });
+
+// DH-2880: each file's name puts it in the reverse of the wanted order, so the order by path never passes by chance.
+test('DH-2880: a search lists title matches first, then headings, then mentions, each in the present order, and a heading match opens there', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  commit(dir, {
+    'README.md': '# Readme\n',
+    'docs/a-mention.md': '# First page\n\nOne line about a zebra crossing.\n',
+    'docs/b-mention.md': '# Second page\n\nAnother zebra crossing.\n',
+    'docs/c-heading.md': '# Third page\n\nThe zebra crossing is told below.\n\n## More\n\nWords.\n\n### The Zebra Crossing\n\nHow it works.\n',
+    'docs/d-title.md': '# Zebra crossing\n\nThe page itself.\n',
+    'docs/e-title.md': '# How a zebra crossing is painted\n\nThe other page.\n',
+  });
+  const page = await start(t, [dir], box());
+  const html = (await page.get('/p/shop/docs?q=zebra%20crossing')).body;
+  assert.deepEqual(docLinks(html), ['docs/d-title.md', 'docs/e-title.md', 'docs/c-heading.md', 'docs/a-mention.md', 'docs/b-mention.md']);
+  const links = [...html.matchAll(/<li class="docs-hit"><a href="([^"]*)">([\s\S]*?)<\/a>/g)];
+  const heading = links.find((m) => m[1].includes('c-heading'));
+  assert.equal(heading[1], '/p/shop/docs/docs/c-heading.md#the-zebra-crossing', 'the result opens at its matching heading, not at the earlier mention');
+  assert.match(heading[2], /› The Zebra Crossing</, 'and names that heading');
+  const excerpts = [...html.matchAll(/<\/a><p>([\s\S]*?)<\/p><\/li>/g)].map((m) => m[1]);
+  assert.deepEqual(excerpts, ['The page itself.', 'The other page.', 'How it works.', 'One line about a <mark>zebra crossing</mark>.', 'Another <mark>zebra crossing</mark>.'],
+    'the excerpt is the text under the heading and never repeats the title or heading the link shows');
+});
+
+test('DH-2880: the project goals stand under Start here, and a project without them shows none', async (t) => {
+  const dir = install(shopFixture(), 'shop');
+  const lab = install(labFixture(), 'lab');
+  commit(dir, { 'README.md': '# Readme\n', 'docs/goals.md': '# Goals\n\nWhat we want.\n', 'docs/alpha.md': '# Alpha\n' });
+  commit(lab, { 'README.md': '# Readme\n', 'docs/alpha.md': '# Alpha\n' });
+  const page = await start(t, [dir, lab], box());
+  const list = (await page.get('/p/shop/docs')).body;
+  assert.ok(docLinks(section(list, 'Start here')).includes('docs/goals.md'), 'the goals are under Start here');
+  assert.deepEqual(docLinks(section(list, 'Other documents in docs/')), ['docs/alpha.md'], 'and not listed a second time');
+  assert.ok(!(await page.get('/p/lab/docs')).body.includes('goals.md'), 'a project without goals names none');
+});

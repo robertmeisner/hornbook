@@ -77,8 +77,8 @@ Set up Hornbook in this project from https://github.com/robertmeisner/hornbook. 
 To use a copy of your own, put its address or folder in place of the one above. What the agent does next:
 
 - It checks that Node and Git are installed and asks you to install what is missing.
-- Before it installs anything, it asks you once: hb for the whole machine or kept in this project, what name it uses for itself, under what name you accept the work, what the project is for and what should get better first, and whether the AI steps run on Claude Code or on Codex.
-- It installs hb, sets up the project, shows you the test commands it found and asks you what to do if others can read your Git remote. Then it commits the files that hb made and pushes your branch.
+- Before it installs anything, it asks you once: hb for the whole machine or kept in this project, what name it uses for itself, under what name you accept the work, what the project is for and what should get better first, whether the AI steps run on Claude Code or on Codex, and whether small changes may take a shorter, cheaper route.
+- It installs hb, sets up the project, shows you the checks it found (a project of texts needs one too, and a link check is enough) and asks you what to do if others can read your Git remote. Then it commits the files that hb made and pushes your branch.
 - It asks you only for what only you can do, such as signing in or accepting the tool's trust prompt. The message tells it to ask you before the first AI run and before anything costs money; hb itself does not ask.
 - It offers to open the Hornbook UI, so you can watch the work.
 - It records the goal and refines a first task. Unless you change roles or delegate, the agent approves READY before the build and you decide whether to accept the integrated result.
@@ -95,7 +95,7 @@ To run hb yourself instead, you need:
 - Node.js 22 or newer and Git 2.38 or newer; on Windows, use Git Bash.
 - Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested. macOS (`darwin-arm64`) is supported but unverified: advisory in Mac-only checks and required in full CI ([failure list](docs/investigations/dh-2432-macos-failures.md)). See the [support matrix](docs/capabilities.md#supported-platforms).
 - A coding tool such as Claude Code or Codex, installed, signed in and trusted for your project, or Pi with a provider API key.
-- An existing Git project with at least one commit and a test command. Set hb up in its top folder, not in a subfolder.
+- An existing Git project with at least one commit and a check: a command that fails when the work is wrong, such as your tests. For a project of texts [a link check](docs/guide/checks.md#a-link-check-for-texts) is enough. Set hb up in its top folder, not in a subfolder.
 - Approval for model spend: model usage can cost money, so review the default limits before a paid run.
 
 From the parent directory of your project, clone Hornbook and use its CLI. Replace `codex:builder` with a name for your coordinator, such as `claude:coordinator`. This setup does not run an AI workflow.

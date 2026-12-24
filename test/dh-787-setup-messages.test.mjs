@@ -29,7 +29,7 @@ test('apply with no checks says what to write, shows an example, and writes noth
   assert.match(message, /no checks were found at the project root/);
   assert.ok(message.includes('"checks": { "test": "<command>" }'), message);
   assert.ok(message.includes('"checks": "none"'), message);
-  assert.match(message, /runs no check and does not land the work itself/);
+  assert.match(message, /finished work cannot land without a check: add a check .*for texts a link check is enough/);
   assert.match(message, /Checks judged outside the harness/);
   assert.match(message, /harness\.json/);
   assert.doesNotMatch(message, /workspaces/);

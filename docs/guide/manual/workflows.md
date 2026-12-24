@@ -127,3 +127,17 @@ A workflow author describes the workflow and each step with comment lines that A
 ### Checking your description
 
 Open the workflow from Available workflows after `hb build`: every step should have a sentence, every card its lane, and the cards should run in the order you meant. A step in the wrong lane or a missing line is fixed in the workflow file, never on the page.
+
+## Runs on all systems
+
+### What it shows
+
+The runs of every project and system whose reports are connected to this page (`HB_UI_SOURCES`), at `/combined-runs`: Workflows under All projects opens it. **Running now** comes first, then **Earlier runs**, newest first, 25 on a page. Each row gives the task, project, workflow, state, time and system; a column that would repeat one value is left out.
+
+### The rule
+
+A run is under Running now only while a report no more than three minutes old says it is running, pending, queued or paused; the top bar counts the same runs. In an older or missing report the same run reads `Last seen running` and stands under Earlier runs. `No result` means a run started but no result was recorded; `Not started` means its start failed. A run opens when its project on this page holds it; otherwise only its task opens, when the project is shown here under the same name.
+
+### How to use it
+
+Look at Running now to see what is busy. To find one task, open **Find a task or filter the runs** and type its number, or choose a state, project, system or machine. When a line names an old or missing report, check on that system that the job that writes it still runs. A line about damaged entries needs action only when the project's own Workflows view has a note about them.

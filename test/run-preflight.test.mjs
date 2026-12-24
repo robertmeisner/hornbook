@@ -588,6 +588,24 @@ test('matching releases pass with the task message, the task branch as base and 
   assert.match(named.message, /\nReview range: origin\/release\.\.\.HEAD\n/);
 });
 
+test('the review range of a task started on another task begins at its start commit, and the message says it replaces the usual one', () => {
+  const { project, b } = setup({ cut: 'b' });
+  const file = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const message = (startedOn) => {
+    stub.status = { ...stub.status, batchBaseline: b, claim: { ...stub.status.claim, baseline: b }, startedOn };
+    fs.writeFileSync(file, JSON.stringify(stub));
+    return stale(project).message;
+  };
+  const early = message({ task: 'T-1', commit: b, ownRange: true });
+  assert.match(early, new RegExp(`\\nReview range: ${b}\\.\\.\\.HEAD\\n`));
+  assert.match(early, /\n.*started on the reviewed branch of T-1.*replaces origin\/main\.\.\.HEAD in every step/);
+  // Once the integration branch holds the first task's change, the range is the usual one again.
+  const later = message({ task: 'T-1', commit: b, ownRange: false });
+  assert.match(later, /\nReview range: origin\/main\.\.\.HEAD\n/);
+  assert.doesNotMatch(later, /started on the reviewed branch/);
+});
+
 test('an unanswered coordinator stop refuses the managed rerun before Archon starts; an answer records the coordinator-stop recovery', () => {
   const fx = setup();
   git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);

@@ -29,6 +29,12 @@ const commit = (from, ...files) => {
   git('commit', '-qm', files.join(' '));
   return git('rev-parse', 'HEAD');
 };
+// The merge of two commits; returns its SHA.
+const merge = (into, from) => {
+  git('checkout', '-q', '--detach', into);
+  git('merge', '-q', '--no-ff', '--no-edit', from);
+  return git('rev-parse', 'HEAD');
+};
 
 git('init', '-q');
 git('config', 'user.name', 'Test');
@@ -44,9 +50,7 @@ const fixed = commit(red, 'src/a.mjs');
 const both = commit(claim, 'test/a.test.mjs', 'src/a.mjs');
 // The integration branch moves on, with a test of its own, and comes into the task branch after the claim.
 const integration = commit(claim, 'src/b.mjs', 'test/b.test.mjs');
-git('checkout', '-q', '--detach', claim);
-git('merge', '-q', '--no-ff', '--no-edit', integration);
-const merged = git('rev-parse', 'HEAD');
+const merged = merge(claim, integration);
 
 const good = { commit: red, tests: ['test/a.test.mjs'], command: 'node --test test/a.test.mjs', red: 'not ok 1 - a', green: 'ok 1 - a' };
 
@@ -133,4 +137,26 @@ test('a right record passes, and so does a change that needs none', () => {
   ]) accepted(name, 'passed', record, options);
   for (const [file, data] of Object.entries(release)) write(repo, file, data);
   accepted('a project that declares checks: none', 'not-applicable', {});
+});
+
+test('a task started on the reviewed branch of another task answers for its own change only', async (t) => {
+  const { reproductionFault } = await import('../components/workflows/.shared/reproduction.mjs');
+  const cwd = process.cwd();
+  t.after(() => process.chdir(cwd));
+  process.chdir(repo);
+  const out = path.join(TEST_TMP, `out-${++runs}`);
+  fs.mkdirSync(out);
+  const fault = (head, start, main) => {
+    git('checkout', '-q', '--detach', head);
+    git('update-ref', 'refs/remotes/origin/main', main);
+    return reproductionFault(out, start, 'origin/main');
+  };
+  // `fixed` is the head of the first task, tests included; the second task changes a text on top of it.
+  const text = commit(fixed, 'docs/guide.md');
+  assert.equal(fault(text, fixed, claim), null, 'the tests of the first task ask for no record');
+  assert.match(fault(commit(text, 'test/c.test.mjs'), fixed, claim), /reproduction\.json is missing/, 'a test of its own still does');
+
+  // The first task lands as one squashed commit beside another test, and the integration branch comes into the second.
+  const squashed = git('commit-tree', '-p', integration, '-m', 'first task, squashed', `${merge(integration, fixed)}^{tree}`);
+  assert.equal(fault(merge(text, squashed), fixed, squashed), null, 'nothing of the integration branch counts either');
 });

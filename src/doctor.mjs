@@ -29,7 +29,7 @@ import { trackedReleasesWarning, untrackedActiveWarning } from './doctor-tracked
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { cleanupCommand, staleProjects } from './archon-gitconfig-cleanup.mjs';
-import { POLICY_PARTS_FILE, buildRelease, builderIdentity, builderRoot } from './build.mjs';
+import { POLICY_PARTS_FILE, buildRelease, builderIdentity, builderRoot, startupRulesLine } from './build.mjs';
 import { compareVersions } from './identity.mjs';
 import { pumpPathWarning } from './pump-path.mjs';
 import { pumpPriorityWarning } from './pump-priority.mjs';
@@ -1046,7 +1046,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.piWorkflows = [release.archon, ...(release.providerProfiles?.profiles ?? [])].some((mapping) => releaseProviders(mapping).includes('pi'));
   // A release built before DH-1011 has no plan; one whose plan leaves appended lines out says how many the session does not receive.
   const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
-  if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads`);
+  if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads${release.startupRules ? `. Left out: ${release.startupRules.leftOut.join(', ')}` : ''}`);
+  if (release.startupRules) report.startupRules = release.startupRules;
   report.warnings.push(...workflowPluginWarnings(project, release, route));
   const shared = (rel) => sharedWorkflowFile(releasePath(project, active.release), rel);
   const checks = readJson(shared('checks.json'), {});
@@ -1218,6 +1219,7 @@ export function printDoctor(r) {
   if (r.backlog.state === 'ok') for (const m of r.backlog.mismatches) console.log(`branch mismatch ${m.task} ${m.field}: ${m.actual}; configured ${m.configured}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   for (const line of r.piPrices ?? []) console.log(line);
+  if (r.startupRules) console.log(`startup rules: ${startupRulesLine(r.startupRules)}`);
   if (r.models) console.log(`models: ${r.models.source}; sets ${r.models.sets.join(', ')}; override file ${r.models.file}`);
   const lfsSize = r.lfs?.bytes ? size(r.lfs.bytes) ?? `${r.lfs.bytes} bytes` : null;
   if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'

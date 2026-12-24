@@ -35,6 +35,8 @@ export const BASES_FILE = 'bases.json';
 // session-start.mjs) prints the policy core, so the build keeps the core 1,500 bytes under the limit for the backlog summary.
 export const SESSION_CONTEXT_LIMIT = 10000;
 export const SESSION_CONTEXT_BUDGET = 8500;
+// DH-2911: `policy.summary: short` keeps this much for the summary instead, enough for its closing line.
+const SHORT_SUMMARY = 500;
 export const FURTHER_RULES_HEADING = '## Further rules';
 const CORE_CLOSING = 'The rest of the policy (unsafe commands, workflow routing, friction, documentation and other rules) is the section "Further rules" of `.claude/skills/hb-core/policy.md`: read it in full before you change files, Git state or the backlog.';
 
@@ -62,16 +64,16 @@ export function policyCore(policy, append = []) {
 
 // The plan the Claude session hook follows (DH-1011), written beside the whole core as claude/hb-core/POLICY_PARTS_FILE: the text a
 // session gets before the backlog summary, and how many `policy.append` lines it leaves out. The head and the closing line always arrive
-// whole, then the longest prefix of appended lines that fits SESSION_CONTEXT_BUDGET with them; when a line is left out, one pointing line
+// whole, then the longest prefix of appended lines that fits the budget with them; when a line is left out, one pointing line
 // names the file that holds it and the count, and counts against the budget, so one more whole line goes if it must.
 export const POLICY_PARTS_FILE = 'policy-core-parts.json';
-export function policyCoreParts(policy, append = []) {
+export function policyCoreParts(policy, append = [], budget = SESSION_CONTEXT_BUDGET) {
   const whole = policyCore(policy, append);
-  if (whole.total <= SESSION_CONTEXT_BUDGET) return { text: whole.text, omitted: 0 };
+  if (whole.total <= budget) return { text: whole.text, omitted: 0 };
   const closing = `\n${CORE_CLOSING}\n`;
   const base = policyCore(policy);
   const head = base.text.slice(0, base.text.length - closing.length);
-  const room = SESSION_CONTEXT_BUDGET - base.total;
+  const room = budget - base.total;
   const lineBytes = (line) => Buffer.byteLength(line) + 2;
   const text = (keep) => head + append.slice(0, keep).map((line) => `\n${line}\n`).join('') + closing;
   const pointing = (n) => `\n${n} appended policy line${n === 1 ? '' : 's'} left out of this message: the whole policy is in \`.claude/skills/hb-core/policy.md\`.\n`;
@@ -104,21 +106,43 @@ export function nodeCore(policy, append = []) {
   return `${rules.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n${appended}\n${NODE_CLOSING}\n`;
 }
 
-// A policy with the heading never stops the build over its size: the plan beside the core drops whole appended lines that do not fit and
-// names the file that holds them, so a session always receives the head and the closing line whole (DH-1011). The build warns with the
-// count and never prints a rule's text (DH-2581). One without the heading, such as a base pinned before the heading existed, builds as before
-// with a warning, because its owner can only move the pin. A recovery rebuild never calls this.
-function checkPolicyCore(core, omitted, added) {
-  if (core.total <= SESSION_CONTEXT_BUDGET) return;
+// A policy with the heading stops the build over its size only when policy.overflow is stop (DH-2911): the plan beside the core drops
+// whole appended lines that do not fit and names the file that holds them, so a session always receives the head and the closing line whole
+// (DH-1011). The build warns with the count and never prints a rule's text (DH-2581). One without the heading, such as a base pinned before
+// the heading existed, warns too, and its owner can only move the pin. `stoppedBy` names the layer that set stop. A recovery rebuild never
+// calls this.
+function checkPolicyCore(core, { room, over, summary, leftOut }, added, stoppedBy) {
+  if (!over) return;
   const n = (x) => x.toLocaleString('en-US');
+  const omitted = leftOut.length;
+  const where = omitted ? ` Left out: ${leftOut.join(', ')}.` : '';
+  const pin = core.headingFound ? '' : ' Update the base pin to a release whose policy has that line.';
+  if (omitted && stoppedBy) throw new Error(`the startup rules need ${n(core.total)} bytes, ${bytesOver(over)} for the ${n(room)}-byte limit, so the Claude session message would leave out the last ${omitted} of ${added} added rules (the count can include lines hb adds itself).${where} ${stoppedBy} sets policy.overflow to stop, so nothing was built. To fit them, shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads.${core.headingFound ? '' : ` The policy has no "${FURTHER_RULES_HEADING}" line, so all of it counts.${pin}`} To build without them, the project may set "policy": { "overflow": "warn" } in its own manifest.`);
   if (core.headingFound) {
-    if (omitted) console.error(`hb: the startup rules need ${n(core.total)} bytes, over the ${n(SESSION_CONTEXT_BUDGET)}-byte limit, so the Claude session message leaves out the last ${omitted} of ${added} added rules (the count can include lines hb adds itself). To fit them, shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads. To look first, run hb build --dry-run, after hb update if the project builds on another harness: hb apply and hb upgrade build and activate in one command.`);
+    if (omitted) console.error(`hb: the startup rules need ${n(core.total)} bytes, over the ${n(room)}-byte limit, so the Claude session message leaves out the last ${omitted} of ${added} added rules (the count can include lines hb adds itself). To fit them, shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads. To look first, run hb build --dry-run, after hb update if the project builds on another harness: hb apply and hb upgrade build and activate in one command.${where}`);
     return;
   }
   const sizes = `${n(core.total)} bytes: ${n(core.head)} of policy text, ${n(core.append)} of policy.append lines and ${n(core.closing)} of closing line`;
-  const limit = `${n(SESSION_CONTEXT_BUDGET)}-byte budget, which is the ${n(SESSION_CONTEXT_LIMIT)}-character limit of a Claude Code SessionStart hook less the room kept for the backlog summary the hook adds`;
+  const limit = `${n(room)}-byte budget, which is the ${n(SESSION_CONTEXT_LIMIT)}-character limit of a Claude Code SessionStart hook less the ${n(summary)} bytes kept for the backlog summary the hook adds`;
   const above = `Claude Code saves a longer hook message to a file and shows the session only a 2,000-character preview, so most rules would not arrive`;
-  console.error(`hb: the policy has no "${FURTHER_RULES_HEADING}" line, so claude/hb-core/policy-core.md is the whole policy, ${sizes}, over the ${limit}. ${above}. Update the base pin to a release whose policy has that line.`);
+  console.error(`hb: the policy has no "${FURTHER_RULES_HEADING}" line, so claude/hb-core/policy-core.md is the whole policy, ${sizes}, over the ${limit}. ${above}.${pin}${where}`);
+}
+
+// DH-2911: who uses the room of the start text, in bytes, and where each rule that falls out of it stands. A share counts the rules that
+// fall out too, so base, harness and project add up to `used`. The build result, release.json, hb doctor and hb validate --domain show it.
+function startupShares(core, omitted, sources, room) {
+  const of = (owner) => sources.reduce((sum, s) => sum + (s.owner === owner ? s.bytes : 0), 0);
+  const used = core.total;
+  return {
+    room, used, base: core.head + core.closing + of('base'), harness: of('harness'), project: of('project'),
+    left: Math.max(room - used, 0), over: Math.max(used - room, 0), summary: SESSION_CONTEXT_LIMIT - room,
+    leftOut: sources.slice(sources.length - omitted).map((s) => s.at),
+  };
+}
+export const bytesOver = (x) => `${x.toLocaleString('en-US')} byte${x === 1 ? '' : 's'} too many`;
+export function startupRulesLine({ room, used, base, harness, project, left, over, summary }, leftFor = '') {
+  const n = (x) => x.toLocaleString('en-US');
+  return `${n(used)} of ${n(room)} bytes used; ${left ? n(left) : 'none'} left${leftFor}${over ? `, ${bytesOver(over)}` : ''}; base ${n(base)}, harness ${n(harness)}, project ${n(project)}; ${n(summary)} bytes kept for the backlog summary`;
 }
 
 // The estimate a release ships, read from the builder's cost record (`docs/costs.md`). A workflow's sample is its
@@ -906,7 +930,7 @@ export async function buildRelease(dir, options = {}) {
 // built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
 // replaceUnactivated (hb upgrade): a build or installed folder at this id with other content, of a release no recorded state
 // ever named (neverActivated), is removed and built again, and the result names it as `replaced`; without it the id is refused.
-async function buildReleasePrepared(dir, { outDir, recovery = false, originalPluginSkills = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, layers, replaceUnactivated = false, dryRun = false } = {}, own = false) {
+async function buildReleasePrepared(dir, { outDir, recovery = false, originalPluginSkills = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, layers, policySources, replaceUnactivated = false, dryRun = false } = {}, own = false) {
   const resolved = own ? loadManifest(dir) : undefined;
   if (own) {
     const id = releaseId(resolved);
@@ -917,8 +941,10 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   const { manifest, lock, diff } = resolved
     ? await lockManifest(dir, resolved, { write: !recovery && !dryRun })
     : await lockProject(dir, { write: !recovery && !dryRun });
-  // A trial's scratch rebuild hands in the layers of the original project (null: none); its own copy holds every layer in a folder.
+  // A trial's scratch rebuild hands in the layers of the original project (null: none) and the sources of its policy lines;
+  // its own copy holds every layer in a folder.
   if (layers !== undefined) manifest.layers = layers;
+  if (policySources) manifest.policySources = policySources;
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
   const out = path.resolve(outDir ?? statePath(dir, 'build'), id);
@@ -1014,7 +1040,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   }
   const workflowPlugins = resolveWorkflowPlugins(manifest, plugins);
   const componentPolicy = policy;
-  const appended = [...(manifest.policy?.append ?? []), ...designReferencesLine(manifest.designReferences, exists(path.join(tmp, FRAMES_BUILT))), ...lfsPointerLine(manifest.lfs)];
+  const settingLines = { designReferences: designReferencesLine(manifest.designReferences, exists(path.join(tmp, FRAMES_BUILT))), 'lfs.runs': lfsPointerLine(manifest.lfs) };
+  const appended = [...(manifest.policy?.append ?? []), ...Object.values(settingLines).flat()];
   for (const line of appended) policy += `\n${line}\n`;
   if (!policy) throw new Error('a policy component is required');
   // A recovery rebuild reproduces a release as it was built, so it never refuses a policy an older builder accepted.
@@ -1024,14 +1051,21 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   }
   writeFile(path.join(tmp, 'policy.md'), policy);
   const node = nodeCore(componentPolicy, appended);
+  let startupRules;
   if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) {
     writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
     // Before the content hash and the core digest, so a recovery layout hashes as the release did without the file.
     if (!(legacy || noCore)) {
       const core = policyCore(componentPolicy, appended);
       writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
-      const parts = policyCoreParts(componentPolicy, appended);
-      if (!recovery) checkPolicyCore(core, parts.omitted, appended.length);
+      const room = manifest.policy?.summary === 'short' ? SESSION_CONTEXT_LIMIT - SHORT_SUMMARY : SESSION_CONTEXT_BUDGET;
+      const parts = policyCoreParts(componentPolicy, appended, room);
+      const sources = [...manifest.policySources.lines, ...Object.entries(settingLines).flatMap(([setting, lines]) => lines.map(() => ({ owner: 'base', at: `the setting ${setting}` })))];
+      if (!noPlan) startupRules = startupShares(core, parts.omitted, sources.map((s, i) => ({ ...s, bytes: Buffer.byteLength(appended[i]) + 2 })), room);
+      if (!recovery) {
+        try { checkPolicyCore(core, startupRules, appended.length, manifest.policy?.overflow === 'stop' && manifest.policySources.overflow); }
+        catch (e) { fs.rmSync(tmp, { recursive: true, force: true }); throw e; }
+      }
       // The hook follows this plan; policy-core.md stays the whole text, for workflow steps and for recovery (DH-1011).
       if (!noPlan) writeJson(path.join(tmp, 'claude/hb-core', POLICY_PARTS_FILE), parts);
     }
@@ -1197,6 +1231,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     // The mirror of the hashed bundle in provider-profiles.json; host verification refuses a disagreement (DH-1169).
     ...(profileBundle && { providerProfiles: profileBundle }),
     buildModels,
+    ...(startupRules && { startupRules }),
     // The steps with the short text, by default and for each profile (DH-2827). For display only: no gate, check or verdict reads it.
     ...(shortSteps && { shortSteps }),
     // The release commands as the manifest sets them, so hb release can name a change to them (DH-1041); release.include
@@ -1224,12 +1259,12 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     // The record is outside the content hash. A release built before hb wrote it has none, and still rebuilds.
     if (existing.buildModels && JSON.stringify(existing.buildModels) !== JSON.stringify(buildModels)) throw new Error(`${id} already exists with a different modelClasses setting; bump the version`);
-    return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
+    return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, startupRules, ...source };
   }
   if (!recovery && !dryRun) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
   if (own) checkSourcePayload(out, id, manifest.version);
-  return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source, ...(replaced && { replaced }) };
+  return { id, dir: out, diff, unchanged: false, sessionFallbacks, startupRules, ...source, ...(replaced && { replaced }) };
 }
 
 // Built-in and component grooming rules share one id space. A rule id is read from the source text and never by importing

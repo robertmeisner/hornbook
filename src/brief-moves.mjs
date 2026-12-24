@@ -33,22 +33,41 @@ export function landingBatch(tasks, size) {
 const pumpStartsBuilds = (read) => ['working', 'idle'].includes(read?.pump?.state)
   && typeof read.settings?.builds === 'number' && read.settings.builds > 0;
 
-// A pump read of a pump that runs but was started without --land (settings.land false), so it leaves VERIFY alone;
-// unknown settings or a pump that is not working or idle get no move.
-const pumpRunsWithoutLanding = (read) => ['working', 'idle'].includes(read?.pump?.state) && read.settings?.land === false;
-// How long the oldest finished task waits at VERIFY before the brief says to land it (DH-1933).
+// Why no pump lands the finished tasks: none runs, or one runs that was started without --land (settings.land false).
+// Null when a pump lands them or that is unknown: unknown settings, or a pump that is stalled, held or unavailable.
+const noPumpLands = (read, privateRoute) => {
+  const state = read?.pump?.state;
+  if (state === 'stopped') return 'no pump runs';
+  if (!['working', 'idle'].includes(state) || read.settings?.land !== false) return null;
+  return `the pump is ${state} without landing${privateRoute ? '' : '; hb pump --land lands such tasks itself'}`;
+};
+// How long one finished task waits at VERIFY before the brief says to land it although more is being built (DH-1933).
 const VERIFY_WAIT = 2 * 3600 * 1000;
+
+// The reason of the landing move for the tasks that wait at VERIFY, or null when they may go on waiting. Landing is due
+// when it is the bottleneck, or when no pump lands and two tasks wait, one waits and nothing is being built, or one has
+// waited VERIFY_WAIT (DH-2740).
+function landingReason({ waiting, flow, tasks, size, pump, privateRoute, age }) {
+  if (!waiting.length) return null;
+  if (flow?.bottleneck) return `landing is the bottleneck: started ${flow.started.perDay}/day, landed ${flow.landed.perDay}/day, VERIFY ${flow.verify}; a lane takes up to ${size} (pump.lane)`;
+  const why = noPumpLands(pump, privateRoute);
+  if (!why) return null;
+  const oldest = flow?.verifyWaits?.find((w) => waiting.includes(w.task));
+  const built = tasks.some((t) => ['IMPLEMENTING', 'REVIEW'].includes(t.stage) && !t.children?.length);
+  if (waiting.length < 2 && built && !(Date.parse(flow?.now) - Date.parse(oldest?.since) >= VERIFY_WAIT)) return null;
+  return `${oldest ? `${oldest.task} has waited ${age(oldest.since) ?? `since ${oldest.since}`}` : `${plural(waiting.length, 'task')} wait${waiting.length === 1 ? 's' : ''}`} at VERIFY and ${why}`;
+}
 
 // The command the brief prints as the task's next action (the `you` part), else the PO's approval line.
 const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.find((l) => l.startsWith('hb ')))
   || `hb task ready ${id} --channel "<the PO's words and where they said them>" --as <po>`;
 
-// Every applicable move in the Scope order: landing when it is the bottleneck or when a pump that does not land has
-// left a task at VERIFY 2 hours or more (DH-1933), runs to record (oldest first), groomed tasks waiting for hb task
-// split (DH-1909), fast-lane offers (DH-2401), tasks waiting only for PO approval, then READY builds; while a pump starts builds (`pump`,
-// briefMonitor's read), the build move says the pump starts them and offers the watch (DH-1919).
-// `age(since)` says how long a run or task waits, or null.
-export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock, privateRoute = false } = {}, { age = () => null } = {}) {
+// Every applicable move in the Scope order: landing when it is due (landingReason), runs to record (oldest first),
+// groomed tasks waiting for hb task split (DH-1909), fast-lane offers (DH-2401), tasks waiting only for PO approval, then
+// READY builds; while a pump starts builds (`pump`, briefMonitor's read), the build move says the pump starts them and
+// offers the watch (DH-1919).
+// `runs` are the live runs; `age(since)` says how long a run or task waits, or null.
+export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock, privateRoute = false } = {}, { age = () => null } = {}) {
   const who = as ?? '<you>';
   const moves = [];
   // DH-2197: while the pump's workflow plugin refusal is the newest launch outcome, nothing else can start.
@@ -63,34 +82,22 @@ export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, y
       reason: `the pump's ${launchBlock.workflow ?? 'start'}${launchBlock.task ? ` of ${launchBlock.task}` : ''} was refused ${launchBlock.at ?? ''}: workflow plugins are not ready, so it claims and starts nothing; do the Claude Code step hb trust prints there, or commit and push the plugin folders the refusal names`,
       command: `hb trust ${checkout ? shellFolder(checkout) : '<main checkout>'}` });
   }
-  // A lane already open is finished first (hb lane status); prep would be refused.
-  if (flow?.bottleneck && !lane?.lane && Array.isArray(tasks)) {
+  // A lane already open is finished first (hb lane status); prep would be refused. A task with a live run is being landed
+  // or worked on already. The waiting tasks are counted before the lane size cuts the batch.
+  if (!lane?.lane && Array.isArray(tasks)) {
+    const live = new Set(entries(runs).map((r) => r.task));
     const size = laneSize(laneSetting);
-    const ids = landingBatch(tasks, size);
-    if (ids.length) {
-      moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`,
-        reason: `landing is the bottleneck: started ${flow.started.perDay}/day, landed ${flow.landed.perDay}/day, VERIFY ${flow.verify}; a lane takes up to ${size} (pump.lane)`,
-        command: `hb lane prep ${ids.join(' ')}` });
-    }
-  }
-  // DH-1933: a running pump that does not land leaves finished tasks at VERIFY; past VERIFY_WAIT the batch is landed.
-  const since = flow?.oldestVerify?.since;
-  if (!moves.length && !lane?.lane && Array.isArray(tasks) && pumpRunsWithoutLanding(pump)
-    && Date.parse(flow.now) - Date.parse(since) >= VERIFY_WAIT) {
-    const ids = landingBatch(tasks, laneSize(laneSetting));
-    const waited = age(since);
-    if (ids.length) {
-      moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`,
-        reason: `${flow.oldestVerify.task} has waited ${waited ?? since} at VERIFY and the pump is ${pump.pump.state} without landing${privateRoute ? '' : '; hb pump --land lands such tasks itself'}`,
-        command: `hb lane prep ${ids.join(' ')}` });
-    }
+    const waiting = landingBatch(tasks.filter((t) => !live.has(t.id)), Infinity);
+    const reason = landingReason({ waiting, flow, tasks, size, pump, privateRoute, age });
+    const ids = waiting.slice(0, size);
+    if (reason) moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`, reason, command: `hb lane prep ${ids.join(' ')}` });
   }
   const time = (e) => { const t = Date.parse(e.since); return Number.isFinite(t) ? t : Infinity; };
-  const runs = entries(toRecord).filter((e) => e.kind === 'run').sort((a, b) => time(a) - time(b));
-  for (const r of runs) {
+  const finished = entries(toRecord).filter((e) => e.kind === 'run').sort((a, b) => time(a) - time(b));
+  for (const r of finished) {
     const waited = age(r.since);
     moves.push({ action: `record run ${String(r.run).slice(0, 8)} of ${r.task ?? 'no task'}`,
-      reason: `${plural(runs.length, 'finished run')} wait${runs.length === 1 ? 's' : ''} to be recorded; this ${r.workflow} run ended ${r.status}${waited ? ` ${waited} ago` : ''}`,
+      reason: `${plural(finished.length, 'finished run')} wait${finished.length === 1 ? 's' : ''} to be recorded; this ${r.workflow} run ended ${r.status}${waited ? ` ${waited} ago` : ''}`,
       command: `hb run --check ${r.run} --as ${who}` });
   }
   const decisions = Array.isArray(backlog?.decisions) ? backlog.decisions : [];

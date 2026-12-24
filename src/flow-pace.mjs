@@ -18,9 +18,10 @@ function firsts(rows, types, keep = () => true) {
   return [...first.values()];
 }
 
-// The not-paused, non-parent task at VERIFY whose wait began first (DH-1933): a wait starts at the task's newest review,
-// recheck or adjudication receipt, the approval that moves a built task to VERIFY; null when no such task has one.
-function oldestVerify(rows, tasks) {
+// The not-paused, non-parent tasks at VERIFY with the time each wait began, the longest wait first (DH-1933): a wait starts
+// at the task's newest review, recheck or adjudication receipt, the approval that moves a built task to VERIFY; a task
+// without one is left out.
+function verifyWaits(rows, tasks) {
   const waiting = new Set(tasks.filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && !t.children?.length).map((t) => t.id));
   const newest = new Map();
   for (const r of rows) {
@@ -28,8 +29,7 @@ function oldestVerify(rows, tasks) {
     if (!waiting.has(r.task) || !['review', 'recheck', 'adjudication'].includes(r.type) || !Number.isFinite(at)) continue;
     if (!(newest.get(r.task) >= at)) newest.set(r.task, at);
   }
-  const [task, since] = [...newest].sort((a, b) => a[1] - b[1])[0] ?? [];
-  return task ? { task, since: new Date(since).toISOString() } : null;
+  return [...newest].sort((a, b) => a[1] - b[1]).map(([task, since]) => ({ task, since: new Date(since).toISOString() }));
 }
 
 // Counts per 24-hour window ending at now, newest first, with the 3-day total and the rounded rate per day.
@@ -50,11 +50,12 @@ export function flowFacts(historyRows, tasks, now) {
   const verify = stages.VERIFY;
   const behind = landed.windows[0] < started.windows[0];
   const bottleneck = behind && landed.windows[1] < started.windows[1] && verify > landed.perDay;
+  const waits = verifyWaits(historyRows, tasks);
   const [which, rate] = landed.perDay <= started.perDay ? ['landed', landed] : ['started', started];
   const estimate = open === 0 ? { none: 'no open tasks' }
     : rate.perDay === 0 ? { none: rate.total === 0 ? `nothing ${which} in ${DAYS} days` : `${which} under 1/day` }
     : { days: Math.ceil(open / rate.perDay), ...(open < rate.perDay ? { hours: Math.ceil((open * 24) / rate.perDay) } : {}), open, perDay: rate.perDay, rate: which };
-  return { days: DAYS, now, started, landed, stages, open, verify, behind, bottleneck, estimate, oldestVerify: oldestVerify(historyRows, tasks) };
+  return { days: DAYS, now, started, landed, stages, open, verify, behind, bottleneck, estimate, oldestVerify: waits[0] ?? null, verifyWaits: waits };
 }
 
 // DH-2196: the receipt that moves a task on from each in-flight stage; VERIFY's is flowFacts' landed.

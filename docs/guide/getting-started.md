@@ -93,7 +93,7 @@ Two one-time steps happen in the tools themselves:
 
 `hb trust <folder>...` prints those two steps, and the Claude config folder they apply to, for each named project folder. It prints them and performs none of them.
 
-A teammate who clones the project runs `hb sync`, which sets up their machine to match.
+A teammate who clones the project runs `hb sync`, which sets up their machine to match. In a container that lasts for one session, follow [Cloud sessions and containers](cloud-session.md) instead.
 
 ### A clone of hb for one project
 

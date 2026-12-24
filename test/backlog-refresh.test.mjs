@@ -593,5 +593,7 @@ describe('hb task refresh --drift', () => {
     const out = task(project, ['refresh', second, '--json'], { as });
     assert.equal(out.outcome, 'pushed');
     assert.equal(git(project, 'merge-base', '--is-ancestor', 'origin/main', head()), '');
+    // The change of the second task now begins at the merge base again.
+    assert.equal(task(project, ['status', second, '--json']).startedOn.ownRange, false);
   });
 });

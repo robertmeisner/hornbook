@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { extractGitTree } from './archive-fixture.mjs';
-import { advance, commitOnTaskBranch, git, link, makeReady, refine, snapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, git, link, makeProject, makeReady, refine, snapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { historicalRevision } from './historical-revision.mjs';
 import { laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
 import { COORD, fixture, originMain, receipts } from './lane-fixture.mjs';
@@ -88,6 +88,7 @@ test('a task starts on the reviewed branch of the task it waits for, and a later
   let s = status(p);
   assert.deepEqual([s.stage, branchHead(p, NEXT), s.batchBaseline, s.claim.baseline], ['IMPLEMENTING', start, start, start]);
   assert.equal(receipts(p, NEXT, 'claim').at(-1).on, FIRST);
+  assert.deepEqual(s.startedOn, { task: FIRST, commit: start, ownRange: true });
 
   // The claimant renews the claim without the option.
   task(p.project, ['claim', NEXT], { as: W3 });
@@ -239,4 +240,32 @@ test('the small-change check of the second task reads its own change only', () =
   assert.equal(fastLane.base, start);
   const { source, support } = task(p.project, ['fast-lane-diff', NEXT, '--json'], { as: COORD });
   assert.equal(source.files + support.files, 1);
+});
+
+test('in a project whose tasks live on a private remote, a claim from a linked worktree starts there and leaves origin alone', () => {
+  const { root, project, remote: origin } = makeProject(), store = path.join(root, 'private.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', store);
+  git(project, 'remote', 'add', 'hb-private', store.split(path.sep).join('/'));
+  git(project, 'push', '-q', 'hb-private', 'main');
+  writeJsonFile(project, 'hornbook.json', { name: 'private-tasks', version: '1.0.0', checks: 'none', workflowRemote: 'hb-private' });
+  task(project, ['init', '--prefix', 'DH', '--json'], { as: COORD });
+  // Both remotes hold a branch of the first task; only the private one is its reviewed head.
+  const p = { project, remote: store };
+  ready(p, FIRST, {});
+  task(project, ['claim', FIRST], { as: W1 });
+  git(project, 'checkout', '-q', '-b', 'work', git(store, 'rev-parse', `refs/heads/hb/task/${FIRST}`));
+  fs.writeFileSync(path.join(project, 'first.txt'), 'one\n');
+  git(project, 'add', 'first.txt');
+  git(project, 'commit', '-qm', 'first');
+  git(project, 'push', '-q', 'hb-private', `HEAD:refs/heads/hb/task/${FIRST}`);
+  git(project, 'push', '-q', 'origin', `main:refs/heads/hb/task/${FIRST}`);
+  git(project, 'checkout', '-q', 'main');
+  review(p, FIRST, W1);
+  ready(p, 'DH-2', { dependencies: `[${FIRST}]` });
+  const worktree = path.join(root, 'linked');
+  git(project, 'worktree', 'add', '-q', '--detach', worktree, 'main');
+  task(worktree, ['claim', 'DH-2', '--on', FIRST], { as: W3 });
+  const start = branchHead(p, FIRST), s = status(p, 'DH-2');
+  assert.deepEqual([s.stage, s.claim.baseline, branchHead(p, 'DH-2'), s.startedOn.ownRange], ['IMPLEMENTING', start, start, true]);
+  assert.equal(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/hb/task/DH-2'), '');
 });

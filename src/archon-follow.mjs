@@ -64,7 +64,7 @@ async function lowerRunSession() {
   if (!fs.existsSync(path.join(proc, 'self', 'autogroup'))) return;
   for (const end = performance.now() + 300000; performance.now() < end; await delay(1000)) {
     try {
-      const run = JSON.parse(spawnSync(bin, ['workflow', 'get', id, '--json'], { encoding: 'utf8', timeout: 30000 }).stdout);
+      const run = JSON.parse(spawnSync(bin, ['workflow', 'get', id, '--json'], { encoding: 'utf8', windowsHide: true, timeout: 30000 }).stdout);
       if (run.status === 'pending') continue;
       const owner = run.metadata?.execution_owner;
       if (owner?.host === os.hostname()) fs.writeFileSync(path.join(proc, String(owner.pid), 'autogroup'), String(os.getPriority()), { flag: 'r+' });

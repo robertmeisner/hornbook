@@ -20,6 +20,7 @@ import { withArchonHome } from './archon-home.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
+import { dropBacklog } from './task-reads.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
 import { exists, git, markTempOwner, readJson, replaceFile, run, sha256, writeJsonAtomic } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
@@ -623,6 +624,7 @@ export const admittedEnv = (holder, note = null) => holds(holder) ? { [ADMITTED_
 // marks the holder `kept`, so the caller leaves the slot for a contender as this function does with its own.
 // DH-2693: with `limitSeconds` the supervisor ends a check that runs longer; the result then says timedOut and never passes.
 export function runHostCheck(command, { cwd, project, run, env = process.env, slot = null, wait: withWait = true, watch, limitSeconds, kind = 'landing', then = (result) => result }) {
+  dropBacklog();
   const holder = slot ?? acquireHeavyCheckSync({ project, run, env, kind });
   const wait = withWait ? admissionOf(holder) : null;
   const releaseOwn = () => { if (!slot) holder.releaseSync(); };
@@ -686,6 +688,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
 
 // The existing bounded setup supervisor, also used by lane checks. Raw output travels with the check records.
 export function keptHostSetup(project, run, { command, cwd, candidate, execution, env = process.env }) {
+  dropBacklog();
   const t = performance.now(), folder = path.join(dir(project), 'host-checks', run);
   fs.mkdirSync(folder, { recursive: true });
   const id = randomBytes(16).toString('hex'), resultFile = path.join(path.dirname(cwd), `setup-${id}.json`);

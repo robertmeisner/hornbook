@@ -25,7 +25,17 @@ const bin = path.join(TEST_TMP, '.dev-harness/tools/archon', engine, exe);
 const shim = path.join(TEST_TMP, 'engine.cjs');
 const project = path.join(TEST_TMP, 'demo');
 placeStandIn(bin, { source: nodeProgram() });
-writeFile(shim, standInSource({ STATE: TEST_TMP, UUID: id }) + `
+// While the flag wait.held stands, the follower's wait does not answer, so its run goes on until something ends it.
+const heldWait = `if (process.argv[2] === 'wait' && require('fs').existsSync(${JSON.stringify(path.join(TEST_TMP, 'wait.held'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
+`;
+writeFile(shim, heldWait + standInSource({ STATE: TEST_TMP, UUID: id }) + `
+// The supervisor's two-second pauses between its cancels only move its clock.
+if (process.argv.includes('--supervise')) {
+  const now = performance.now.bind(performance), pause = Atomics.wait;
+  let skipped = 0;
+  performance.now = () => now() + skipped;
+  Atomics.wait = (array, index, value, ms) => { if (ms !== 2000) return pause(array, index, value, ms); skipped += ms; return 'timed-out'; };
+}
 // Advance the follower clock only after it has seen a pending inspection.
 if (process.argv[1]?.endsWith('archon-follow.mjs') && require('fs').existsSync(require('path').join(stateDir, 'held'))) {
   let elapsed = 0;
@@ -202,6 +212,39 @@ test('a cancel leaves a run alone unless its owner is gone', t => {
     const stops = commands().map(([, verb]) => verb).filter(verb => verb !== 'get');
     assert.ok(stops.length <= 2 && stops.every(verb => verb === 'cancel'), row + ' ' + stops);
   }
+});
+// DH-2857: a run cancelled as soon as its id was printed is still being started, and Archon asks for the cancel again.
+async function startedRun(t, codes) {
+  writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, workflow_name: 'demo', status: 'running' }] });
+  put(t, 'wait.held', '');
+  put(t, 'cancel.codes', JSON.stringify(codes));
+  const timing = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 3600000, readMs: 30000 };
+  const { error, started } = await launchDetached(project, 'demo', 'hello world', { noWorktree: true, actor: 'claude:test', timing });
+  assert.equal(started?.run, id, error);
+  writeFile(log, '');
+}
+const cancelCli = () => spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--cancel', id, '--project', project], { encoding: 'utf8', windowsHide: true, timeout: 120000 });
+const asked = (verb) => commands().filter((c) => c[1] === verb).length;
+
+test('a run that is just being started is cancelled once it has begun', async t => {
+  await startedRun(t, ['starting', 'starting']);
+  const { status, stdout, stderr } = cancelCli();
+  assert.equal(status, 0, stdout + stderr);
+  assert.equal(JSON.parse(stdout).status, 'cancelled');
+  assert.equal(asked('cancel'), 3);
+});
+test('a run that does not begin in half a minute is left as it is, and the same command cancels it later', async t => {
+  await startedRun(t, Array(100).fill('starting'));
+  const early = cancelCli();
+  assert.equal(early.status, 1, early.stdout + early.stderr);
+  assert.match(early.stderr, new RegExp(`^(hb: )?run ${id} is still being started, so nothing was changed; the same command works in a moment\\s*$`));
+  assert.ok(asked('cancel') > 10 && asked('cancel') < 20, `${asked('cancel')} cancels`);
+  assert.equal(asked('abandon'), 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(TEST_TMP, 'state.json'), 'utf8')).runs[0].status, 'running');
+  fs.rmSync(path.join(TEST_TMP, 'cancel.codes'));
+  const later = cancelCli();
+  assert.equal(later.status, 0, later.stdout + later.stderr);
+  assert.equal(JSON.parse(later.stdout).status, 'cancelled');
 });
 test('a failure without a reason names the exit code', async t => {
   put(t, 'start.fails', '');

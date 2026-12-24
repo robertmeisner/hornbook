@@ -1,3 +1,5 @@
+import { STATUSES } from './format.mjs';
+
 export function parseTaskArgs(argv, older) {
   const opts = parse(argv, {}, older);
   // Only goals takes --answer and --add-to many times, evidence --file, and interpret --criterion and --answer (paired in order).
@@ -75,6 +77,14 @@ const EVERY = ['as', 'json', 'dryRun', 'noFetch', 'ref', 'now', 'out', 'session'
 
 const flags = (keys) => keys.map((key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(', ');
 
+const TASK_ID = /^[A-Z][A-Z0-9]*-\d+(\.\d+)*$/;
+// What to type instead of a word too many, where there is a way (DH-2857); '' elsewhere.
+function wayOn(name, most, words) {
+  const stage = words[0].toUpperCase();
+  if (name === 'list') return `; for one stage run hb task list --status ${[...STATUSES, 'CLOSED'].includes(stage) ? stage : '<stage>'}`;
+  return most === 1 && words.every((word) => TASK_ID.test(word)) ? `; run hb task ${name} once for each task` : '';
+}
+
 // Refuses the first option or word the command does not read. A name that is no command has no row and is left to its caller.
 export function checkTaskArgs(opts) {
   const [cmd, sub] = opts._;
@@ -91,7 +101,7 @@ export function checkTaskArgs(opts) {
     if (o.valued && SWITCHES.has(o.key)) refuse(`${o.name} is a switch and takes no value`);
   }
   const words = opts._.slice(group ? 2 : 1);
-  if (words.length > most) refuse(`${name} takes ${['no word', 'one word', 'two words'][most]} after its name, so it does not read ${words.slice(most).join(' ')}`);
+  if (words.length > most) refuse(`${name} takes ${['no word', 'one word', 'two words'][most]} after its name, so it does not read ${words.slice(most).join(' ')}${wayOn(name, most, words)}`);
 }
 
 const LEDGER_WRITES = new Set([

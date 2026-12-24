@@ -93,6 +93,8 @@ const HELP_READERS = ['delivery-entry', 'next-step', 'person-name', 'promote', '
   .map((name) => `test/${name}.test.mjs`);
 const HELP_CASES = 'test/command-help.test.mjs';
 for (const file of [...HELP_READERS, HELP_CASES, 'src/help-text.mjs']) write(file, '\n');
+// DH-2859: the update report, whose program another test starts, and that test.
+for (const file of ['src/diff.mjs', 'test/diff.test.mjs', 'test/harness.test.mjs']) write(file, '\n');
 // Two unrelated tests keep the three UI tests within the two-thirds cap.
 write('test/pad-a.test.mjs', '\n');
 write('test/pad-b.test.mjs', '\n');
@@ -111,6 +113,11 @@ test('a view module change selects the tests that start the UI, within the cap',
   const selection = changedSelection(base, dir);
   assert.deepEqual(selection.files, ['test/ui-decisions.test.mjs', 'test/ui-entry.test.mjs', 'test/ui-start.test.mjs']);
   assert.equal(selection.capped, false);
+});
+
+test('a changed update report selects the test that starts hb diff', () => {
+  change('src/diff.mjs', '// changed\n', 'change the update report');
+  assert.deepEqual(changedSelection(base, dir).files, ['test/diff.test.mjs', 'test/harness.test.mjs']);
 });
 
 test('a change outside the UI modules does not select a test for its UI start alone', () => {

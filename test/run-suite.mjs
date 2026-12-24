@@ -204,6 +204,7 @@ const TEXT_READERS = [
   ['components/backlog/commands/setup.mjs', 'backlog-documents'],
   [/^(?:bin\/hb(?:-main|-project)?|src\/brief)\.mjs$/, 'no-harness-guidance'],
   ['src/edit.mjs', 'dh-509-workflow-skill-component'],
+  ['src/diff.mjs', 'harness'], // it starts hb diff as a program (DH-2859)
   ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
   ['components/delivery/skills/hb-coordinator/SKILL.md', 'dh-996-backlog-thinning start-changes'],
@@ -549,10 +550,12 @@ const launcherVariable = (k) => ((k.startsWith('HB_') && !k.startsWith('HB_TEST_
 // the launching shell's hb, Claude and provider settings. HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an
 // overridden HOME, the account's home does not. Its PATH starts with a link to this checkout's own hb, so no test starts the
 // hb the person has installed (DH-2841). It stays as given on Windows, where a link needs a right that not every person has,
-// and for a copy of this runner without bin/hb.mjs beside it.
+// and for a copy of this runner without bin/hb.mjs beside it. Under WSL it holds no Windows folder (/mnt/<letter>/), so hb does
+// not ask Git for its settings before each transfer (remoteGitEnv, DH-2859); `kernel` is os.release(), which names WSL.
 const OWN_HB = path.join(import.meta.dirname, '..', 'bin', 'hb.mjs');
 export const TEST_GIT_CONFIG = '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[protocol "https"]\n\tallow = never\n';
-export function isolatedEnv(env, dir) {
+export function isolatedEnv(env, dir, kernel = os.release()) {
+  if (env.PATH && /microsoft/i.test(kernel)) env = { ...env, PATH: env.PATH.split(path.delimiter).filter((d) => !/^\/mnt\/[a-z]\//i.test(d)).join(path.delimiter) };
   const home = path.join(dir, 'iso-home');
   const xdg = path.join(dir, 'iso-xdg');
   const hbHome = path.join(dir, 'iso-hb-home');

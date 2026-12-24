@@ -154,6 +154,16 @@ test("a test never starts the hb the person has installed: this checkout's own c
   assert.equal(fs.existsSync(mark), false, "the person's hb was started");
 });
 
+test('under WSL a test gets a PATH without the Windows folders, and elsewhere the PATH as it is', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-wsl-'));
+  const joined = (...dirs) => dirs.join(path.delimiter);
+  const given = joined('/usr/local/bin', '/mnt/c/Windows/System32', '/mnt/data/bin', '/mnt/d/tools/', '/usr/bin');
+  const PATH = (kernel) => isolatedEnv({ PATH: given }, dir, kernel).PATH;
+  assert.equal(PATH('6.18.58.1-microsoft-standard-WSL2'), ownFirst(dir, joined('/usr/local/bin', '/mnt/data/bin', '/usr/bin')));
+  assert.equal(PATH('4.4.0-19041-Microsoft'), ownFirst(dir, joined('/usr/local/bin', '/mnt/data/bin', '/usr/bin')));
+  assert.equal(PATH('6.8.0-45-generic'), ownFirst(dir, given));
+});
+
 test('isolatedEnv gives a new repository the hooks and info folders and none of the sample hooks', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-template-'));
   const env = isolatedEnv({ PATH: process.env.PATH }, dir);

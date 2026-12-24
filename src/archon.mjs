@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
-import { uncollected } from '../components/backlog/lib/heavy-checks.mjs';
+import { uncollected, waitOf } from '../components/backlog/lib/heavy-checks.mjs';
 import { runRows, taskRuns } from '../components/backlog/lib/groom.mjs';
 import { fetchLedger, fetchRouteBranches, git as routeGit, routeBranches, staleRefs, tip as routeLedgerTip } from '../components/backlog/lib/ledger.mjs';
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
@@ -4486,7 +4486,9 @@ export function abandonAdvice(bin, project, id, env, timeout, { paused = false }
 // foreground run whose own process still lives. Returns { status, text }: the status Archon then reports, or null, the
 // advice text while the run is still active and only the delivery note once it is cancelled.
 // Archon 0.20 answers not_stopped while an ended process is still listed, so that cancel is asked once more. Its
-// no_owner_answered leads to the abandon only when the run's owner was on this machine and is gone (DH-2699).
+// no_owner_answered leads to the abandon only when the run's owner was on this machine and is gone (DH-2699). A run it is
+// still starting is asked for again for START_CANCEL_MS on a person's cancel; one that has not begun then gives `starting`.
+const START_CANCEL_MS = 30000;
 export function cancelRun(bin, project, id, env, timeout, { explicit = false, wait = pauseMs } = {}) {
   let note = '';
   try {
@@ -4502,6 +4504,11 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false, wa
   } catch { /* a cancel never waits on the delivery */ }
   const ask = () => archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
   let cancel = ask();
+  const until = performance.now() + START_CANCEL_MS;
+  while (explicit && cancel?.code === 'starting' && performance.now() < until) {
+    wait(2000);
+    cancel = ask() ?? cancel;
+  }
   if (cancel?.code === 'not_stopped') {
     wait(2000);
     // A second ask without an answer leaves the first refusal standing.
@@ -4512,7 +4519,7 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false, wa
   const ownerless = cancel?.code === 'no_owner_answered' && ACTIVE.includes(status)
     && ownerGone(archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env));
   // Archon 0.20 refuses to cancel a paused run and points to abandon, so a person's cancel goes on to it.
-  if (cancel?.refused && !ownerless && !(explicit && status === 'paused')) return { status, text: appendAdvice(cancel.refused, note) };
+  if (cancel?.refused && !ownerless && !(explicit && status === 'paused')) return { status, text: appendAdvice(cancel.refused, note), ...(cancel.code === 'starting' && { starting: true }) };
   let text = '';
   const unresolved = (state) => ACTIVE.includes(state) || (explicit && state === 'paused');
   if (unresolved(status)) {
@@ -5382,8 +5389,12 @@ const ownSupervisorLock = (project, runId, lock) => {
   return { ...lock, patient: (h) => own !== null && h.host === own.host && h.pid === own.pid };
 };
 
-const progressLine = (runId, status, sup) => {
-  const head = `hb: run ${runId} ${status ?? 'status not read'}`;
+// What hb run --wait and hb brief add to the line of a run whose check waits for a place; '' when none waits (DH-2857).
+export const placeText = (wait) => (wait ? `, waits for a place for its checks since ${wait.since.slice(0, 16).replace('T', ' ')} UTC${
+  wait.holders.length ? `, held by ${wait.holders.map((h) => `run ${h.run} of ${h.project}`).join(' and ')}` : ''}` : '');
+
+const progressLine = (runId, status, sup, wait) => {
+  const head = `hb: run ${runId} ${status ?? 'status not read'}${placeText(wait)}`;
   if (sup.state === 'supervised') return `${head}; supervised, ${sup.spendEnforced ? 'spend limit enforced' : 'but its spend limit is NOT enforced (no recent spend check)'}`;
   return `${head}; ${sup.state === 'unknown' ? 'supervision unknown' : 'UNSUPERVISED'} (${sup.reason}); its spend limit is not enforced here; nothing is cancelled`;
 };
@@ -5488,7 +5499,7 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
         message: `hb: ${staleReport(project, runId, detail, { bin, env: plain, readMs })}` };
     }
     confirmingStale = false;
-    const line = progressLine(runId, status, supervisionOf(project, runId));
+    const line = progressLine(runId, status, supervisionOf(project, runId), waitOf(runId));
     if (line !== last || clock() - lastAt >= repeatMs) { say(line); last = line; lastAt = clock(); }
     const pause = lineWait(took, lineMs);
     onPause(pause);

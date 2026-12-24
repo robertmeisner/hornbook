@@ -467,6 +467,28 @@ function admit(dir, mine, me, top, cap, context) {
   return { ahead: line.ahead, capped: '', got: scan(dir, top, me, context, line.ahead ? line.above + 1 : 1) };
 }
 
+// The place a run's check waits for (DH-2857): { since, holders: [{ run, project }] } from the live waiter that arrived first
+// and the held slots it may take, or null when none waits or the folder cannot be read. It only reads the files.
+export function waitOf(run, env = process.env) {
+  const dir = lockDirectory(env);
+  try {
+    let first = null;
+    const names = fs.readdirSync(dir);
+    for (const name of names.filter((n) => ARRIVAL.test(n))) {
+      let record;
+      try { record = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); } catch { continue; }
+      if (record?.run === run && Number.isInteger(record.pid) && !ended(record) && !(first?.at <= record.at)) first = record;
+    }
+    if (!first) return null;
+    const holders = [];
+    for (const n of names.map((name) => Number(/^slot-(\d+)\.lock$/.exec(name)?.[1])).filter((n) => n && !(n > first.limit)).sort((a, b) => a - b)) {
+      const { state, meta } = stateOf(path.join(dir, slotName(n)), n, env);
+      if (state === 'held') holders.push({ run: meta.run, project: path.basename(typeof meta.checkout === 'string' && meta.checkout ? meta.checkout : meta.project) });
+    }
+    return { since: new Date(first.at).toISOString(), holders };
+  } catch { return null; }
+}
+
 const place = (ahead) => (ahead ? `; ${ahead} waiter${ahead === 1 ? '' : 's'} ahead in line` : '');
 
 // A released slot can still have a live holder. Cleanup needs proof of both deaths.

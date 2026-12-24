@@ -812,17 +812,68 @@ test('a start without a backlog names hb apply', () => {
   assert.doesNotMatch(last, /--no-fetch/);
 });
 
+// The project of a clone that has only the public remote: its backlog is kept on hb-private, which it lacks (DH-2862).
+function publicClone() {
+  const made = releasedProject(thisHb(), thisHb(), makeProject());
+  fs.writeFileSync(path.join(made.project, 'harness.json'), JSON.stringify({ name: 'fx', version: '1.0.0', checks: 'none', workflowRemote: 'hb-private' }));
+  return made;
+}
+
+test('a guest without the private remote starts informed, and nothing it writes reaches a remote', () => {
+  const { project, remote } = publicClone();
+  const git = gitIn(project), refs = () => gitIn(remote)('for-each-ref', '--format=%(refname) %(objectname)');
+  const before = refs(), env = withAgent(), hb = hbIn(project, env);
+  assert.match(hb('tools').stderr, /has not read how the harness works/);
+  // Without --as the same screen, and no mark.
+  const shown = hb('start');
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.match(hb('tools').stderr, /has not read how the harness works/);
+
+  const start = hb('start', '--as', 'claude:guest');
+  assert.equal(start.status, 0, start.stderr);
+  assert.doesNotMatch(start.stdout + start.stderr, /--no-fetch|NOT marked|routing refused/);
+  const [, first, second] = start.stdout.split('\n');
+  assert.match(first, /backlog cannot be reached.*hb-private.*hb task show <id>/);
+  assert.match(second, /git remote add hb-private <URL>.*hb sync.*hb start --as claude:guest/);
+  assert.match(start.stdout, /workflows do not run in this clone/);
+  assert.match(start.stdout, /this agent session now knows hb .* at fx-1\.0\.0/);
+  assert.match(start.stdout, /this session has not run hb start in this project, so release fx-1\.0\.0 is all new to it/);
+  assert.doesNotMatch(hb('tools').stderr, GATES);
+  const write = hb('task', 'new', 'X', '--as', 'claude:guest');
+  assert.equal(write.status, 1);
+  assert.match(write.stderr, /workflowRemote routing refused/);
+  assert.doesNotMatch(write.stderr, GATES);
+
+  // The same in a linked worktree of the clone, here as JSON.
+  git('add', '-A', '-f');
+  git('commit', '-qm', 'the setup, published');
+  const worktree = path.join(tmp('guest'), 'w');
+  git('worktree', 'add', '-q', '--detach', worktree);
+  const json = hbIn(worktree, env)('start', '--as', 'claude:guest', '--json');
+  assert.equal(json.status, 0, json.stderr);
+  assert.deepEqual(JSON.parse(json.stdout).backlog, { reachable: false, remote: 'hb-private' });
+  assert.equal(refs(), before);
+});
+
 test('a start without the private remote names it', () => {
-  const { project } = releasedProject(thisHb(), thisHb(), makeProject());
-  fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({ name: 'fx', version: '1.0.0', checks: 'none', workflowRemote: 'hb-private' }));
+  const { project } = publicClone();
+  const git = gitIn(project);
+  // A clone that has read the private backlog keeps its refs when the remote is removed or renamed: it is no guest.
+  git('update-ref', 'refs/hb/workflow/key/hb/backlog', 'HEAD');
   const last = failedStart(project);
   assert.match(last, /git remote add hb-private <URL>.*hb sync.*hb start --as claude:coord/);
   assert.match(last, /hb guide, hb changes and the project's own files and tests work without it/);
   assert.doesNotMatch(last, /--no-fetch/);
+  git('update-ref', '-d', 'refs/hb/workflow/key/hb/backlog');
+  // A remote that is there but wrong: without a URL, which gives the refusal of a missing remote, or no repository.
+  git('config', 'remote.hb-private.fetch', '+refs/heads/*:refs/remotes/hb-private/*');
+  failedStart(project);
+  git('config', 'remote.hb-private.url', tmp('no-repository'));
+  failedStart(project);
   // A missing origin gives the same refusal under its own name: it is not the remote the backlog is kept on.
-  gitIn(project)('remote', 'add', 'hb-private', gitIn(project)('remote', 'get-url', 'origin'));
-  gitIn(project)('remote', 'remove', 'origin');
-  assert.match(hbIn(project, withAgent())('start', '--as', 'claude:coord').stderr, /offline, add --no-fetch; run hb start --as claude:coord again$/m);
+  git('config', 'remote.hb-private.url', git('remote', 'get-url', 'origin'));
+  git('remote', 'remove', 'origin');
+  assert.match(failedStart(project), /offline, add --no-fetch; run hb start --as claude:coord again$/);
 });
 
 test('hb changes reads the install ledger and its history: each surface, the full guide, the rules and the policy text', () => {

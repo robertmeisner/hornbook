@@ -13,6 +13,9 @@ test('only manual dispatch can request hosted CI', () => {
 
 const jobs = block('jobs');
 const matrix = jobs.match(/^        os: \$\{\{ fromJSON\(inputs\.full && '([^']+)' \|\| '([^']+)'\) \}\}$/m);
+const parts = jobs.match(/^        part: \[(.+)\]$/m);
+// The suite step runs the part of its own job (DH-2754).
+const SUITE = /^        run: npm test -- --part=\$\{\{ matrix\.part \}\}$/m;
 
 test('absent or false options skip the only job before runner allocation', () => {
   assert.deepEqual(jobs.match(/^ {2}\S.*$/gm), ['  test:']);
@@ -20,7 +23,7 @@ test('absent or false options skip the only job before runner allocation', () =>
   assert.match(block('on'), /^  workflow_dispatch:\n    inputs:\n      macos:\n(?:        .*\n)*?        type: boolean\n        default: false\n/m);
 });
 
-test('macos=true alone selects one advisory Mac with full history', () => {
+test('macos=true alone selects only macOS, advisory, with full history', () => {
   assert.match(jobs, /fetch-depth: 0$/m);
   assert.match(jobs, /node-version: 24$/m);
   assert.ok(matrix);
@@ -28,12 +31,22 @@ test('macos=true alone selects one advisory Mac with full history', () => {
   assert.match(jobs, /^    continue-on-error: \$\{\{ !inputs\.full \}\}$/m);
 });
 
-test('full=true selects exactly three runners regardless of macos', () => {
+test('full=true selects exactly three systems regardless of macos', () => {
   assert.match(block('on'), /^      full:\n(?:        .*\n)*?        type: boolean\n        default: false$/m);
   assert.deepEqual(jobs.match(/^    runs-on: .*$/gm), ['    runs-on: ${{ matrix.os }}']);
   assert.ok(matrix);
   assert.deepEqual(JSON.parse(matrix[1]), ['ubuntu-latest', 'windows-latest', 'macos-latest']);
-  assert.equal(jobs.match(/^      matrix:\n((?:        .*\n)+)/m)?.[1], matrix[0] + '\n');
+});
+
+test('every system runs all parts of the suite, one job each', () => {
+  assert.ok(parts, 'the matrix has no parts');
+  const list = parts[1].split(', ');
+  // GitHub runs at most five macOS jobs at once.
+  assert.ok(list.length >= 2 && list.length <= 5, `${list.length} parts`);
+  assert.deepEqual(list, list.map((_, i) => `${i + 1}/${list.length}`));
+  // The systems and the parts are the whole matrix: no include or exclude adds or drops a job.
+  assert.equal(jobs.match(/^      matrix:\n((?:        .*\n)+)/m)?.[1], `${matrix[0]}\n${parts[0]}\n`);
+  assert.match(jobs.split(/^ {6}- /m).find((step) => step.startsWith('name: npm test\n')), SUITE);
 });
 
 test('full runs finish all legs and propagate every failure', () => {
@@ -42,16 +55,16 @@ test('full runs finish all legs and propagate every failure', () => {
 });
 
 test('only the Windows npm test step requests three workers', () => {
-  const suite = jobs.split(/^ {6}- /m).find(step => /^        run: npm test$/m.test(step));
+  const suite = jobs.split(/^ {6}- /m).find(step => SUITE.test(step));
   assert.equal(yml.match(/HB_HEAVY_WORKERS/g)?.length, 1);
   assert.match(suite, /^        env:\n          HB_HEAVY_WORKERS: \$\{\{ matrix\.os == 'windows-latest' && '3' \|\| '' \}\}$/m);
 });
 
 test('smoke follows the suite even on failure unless cancelled', () => {
   const steps = block('jobs').split(/^ {6}- /m).slice(1);
-  assert.deepEqual(steps.join('').match(/^        run: (?:npm test|node scripts\/ci-smoke\.mjs)$/gm),
-    ['        run: npm test', '        run: node scripts/ci-smoke.mjs']);
-  const suite = steps.findIndex((s) => /^ {8}run: npm test$/m.test(s));
+  assert.deepEqual(steps.join('').match(/^        run: (?:npm test.*|node scripts\/ci-smoke\.mjs)$/gm),
+    ['        run: npm test -- --part=${{ matrix.part }}', '        run: node scripts/ci-smoke.mjs']);
+  const suite = steps.findIndex((s) => SUITE.test(s));
   const smoke = steps.findIndex((s) => /^ {8}run: node scripts\/ci-smoke\.mjs$/m.test(s));
   assert.ok(suite >= 0 && smoke > suite);
   assert.match(steps[smoke], /^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
@@ -90,7 +103,7 @@ test('each runner runs the preparation script unconditionally, after setup-node 
   const probe = at(/^ {8}run: node scripts\/ci-fixture-check\.mjs$/m);
   assert.equal(probe, prepare + 1, 'the fixture probe must follow preparation');
   assert.doesNotMatch(steps[probe], /^\s*if:/m);
-  assert.equal(at(/^ {8}run: npm test$/m), probe + 1);
+  assert.equal(at(SUITE), probe + 1);
 });
 
 test('every runner sets up Go after Node, then only Linux prepares the browser sandbox before preparation', () => {

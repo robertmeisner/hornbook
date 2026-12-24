@@ -88,10 +88,14 @@ export const LIVE_SCRIPT = `(() => {
     const refocus = owner ? null : linkFocus(part);
     // DH-1941: a resting page holds its highlights still, so an item lit during the rest stays lit until the page wakes.
     const lit = document.documentElement.hasAttribute('data-rest') ? [...part.querySelectorAll('.live-changed')].map((e) => e.getAttribute('data-key')) : [];
-    const mode = part.getAttribute('data-live') === 'run-graph' && part.querySelector('.flow-mode:checked');
+    const mode = part.getAttribute('data-live') === 'runs' && part.querySelector('.flow-mode:checked');
     const track = mode && (mode.classList.contains('fm-time') ? '.time-scroll' : '.flow-scroll');
     const offset = track && part.querySelector(track).scrollLeft;
+    // The details panel scrolls in itself beside a long list; the same run's keeps its place.
+    const pane = part.querySelector('.run-panel'), down = pane?.scrollTop;
     part.replaceChildren(...fresh(next));
+    const details = down ? part.querySelector('.run-panel') : null;
+    if (details && details.dataset.panel === pane.dataset.panel) details.scrollTop = down;
     if (mode) {
       const radio = [...part.querySelectorAll('.flow-mode')].find(el => el.id === mode.id);
       if (radio) {
@@ -137,11 +141,12 @@ export const LIVE_SCRIPT = `(() => {
       const found = parts.map((p) => next.querySelector('[data-live="' + p.getAttribute('data-live') + '"]'));
       // An answer without the page's live parts is another page: read it whole, once, and stop.
       if (!parts.length || found.some((f) => !f)) {
-        if (selection) throw new Error('Missing workflow panels');
+        if (selection) throw new Error('Missing workflow parts');
         clearInterval(timer); location.reload(); return;
       }
-      parts.forEach((p, i) => swap(p, found[i]));
-      selection?.refreshed();
+      const swapAll = () => parts.forEach((p, i) => swap(p, found[i]));
+      if (selection) selection.swapped(swapAll);
+      else swapAll();
       const bar = document.querySelector('.counters'), nextBar = next.querySelector('.counters');
       if (bar && nextBar) {
         const refocus = linkFocus(bar);

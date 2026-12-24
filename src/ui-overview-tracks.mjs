@@ -136,18 +136,18 @@ export function laneRow(p, columns, all, now) {
   return { row: `<tr class="ov-lane" data-key="${esc(`lane:${p.key}:${state.lane}`)}"><td colspan="${columns}"><div class="ov-lane-line"><a class="ov-lane-name" href="${landingHref(p, state.lane)}">Landing</a>${all ? chip(p.name, 'ov-tag') : ''}${tasks}<span class="ov-lane-stage">${esc(`${step.name} · ${step.label}`)}</span>${clock}</div></td></tr>` };
 }
 
-// The track hangs under its run row; the line into the running step flows, only when motion is welcome.
+// The track hangs under its run row in any run list (DH-2917: the Overview's and Workflows'); the line into the running step flows, only when motion is welcome.
 // DH-1937: a step's bubble is absolute with no offsets: it opens right under its dot, out of the row's flow so no dot
 // moves, and its containing block lies outside the table's sideways scroll box, which therefore never clips it. Outside
 // Green the reveal animation makes each panel its own stacking context, so the panel holding an open bubble rises above
 // the next, still under the sticky top bar (z-index 2; Green's bar is 1 and its panels need no lift).
 export const TRACK_STYLE = `
 :where(:root:not([data-theme=green])) .panel:has(.ov-tip[open]){position:relative;z-index:1}
-table.ov-table tr:has(+tr.ov-track)>td{border-bottom:0}
-table.ov-table tr.ov-track>td{padding-top:0}
+table[class] tr:has(+tr.ov-track)>td{border-bottom:0}
+table[class] tr.ov-track>td{padding-top:0}
 .ov-steps{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;row-gap:4px;font-size:var(--text-xs);color:var(--muted)}
 .ov-steps-short{display:none}
-@media (max-width:760px){.ov-steps{display:none}.ov-steps-short{display:inline}table.ov-table tr.ov-track{border-top:0;padding-top:0}table.ov-table tr:has(+tr.ov-track .ov-steps-short){padding-bottom:0}table.ov-table tr.ov-track:not(:has(.ov-steps-short)){display:none}}
+@media (max-width:760px){.ov-steps{display:none}.ov-steps-short{display:inline}table[class] tr.ov-track{border-top:0;padding-top:0}table[class] tr:has(+tr.ov-track .ov-steps-short){padding-bottom:0}table[class] tr.ov-track:not(:has(.ov-steps-short)){display:none}}
 .ov-step{display:inline-flex;align-items:center;gap:4px}
 .ov-step+.ov-step::before{content:"";width:14px;height:2px;margin:0 4px;border-radius:var(--radius-sm);background:var(--glass-line)}
 .ov-step.ov-unread .sign-icon{opacity:.5}

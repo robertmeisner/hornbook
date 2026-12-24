@@ -1059,6 +1059,11 @@ function attempted(project, lane, request, fn) {
   }
 }
 
+// DH-2690: a landing's phase, said as it begins on standard error; what it returns, and prints at the end, stays apart.
+// It does not begin with `hb: `, which the pump reads as the reason of a refusal.
+const phase = (text) => console.error(`lane land: ${text}`);
+const counted = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
 // Files the lane's state with what it left and removes the lane worktree; the folder is kept as the record.
 function close(project, lane, outcome) {
   // Test hook, like HB_TEST_INTEGRATE_CRASH: the cleanup fails at its start.
@@ -1089,6 +1094,7 @@ function landed(project, lane, lines, actor) {
   // A task whose receipt was given up (hb lane drop --give-up) holds none from this lane: the lane steps would all refuse it.
   const given = new Set((lane.givenUp ?? []).map((g) => g.task)), gaveUp = ids.filter((id) => given.has(id)), recorded = ids.filter((id) => !given.has(id));
   let cleaned = true;
+  phase('cleaning up');
   try { close(project, lane, 'landed'); } catch (e) {
     cleaned = false;
     lines.push(`the lane is landed and recorded, but its worktree and state could not be removed (${e.message}); remove them with hb lane drop`);
@@ -1144,6 +1150,7 @@ export function laneLand(project, { actor }) {
         return show;
       };
       if (!pushed && !lane.recorded) requireLaneHead(project, lane);
+      phase(`reading ${counted(steps.length, 'task')}; if this call is cut off, run the same command again and it goes on where it stopped`);
       const shows = steps.map(readShow);
       if (lane.recorded) return landed(project, lane, [`lane ${lane.id} was landed and recorded before; only its cleanup was left`], actor);
       // Only the steps being landed are read: a later merge origin does not hold may have been pruned.
@@ -1207,7 +1214,7 @@ export function laneLand(project, { actor }) {
       // (DH-1699): only a task whose own records moved is read again, in at most 5 rounds with a growing wait. A fence
       // push lost to unrelated writes is built again on the new tip without new reads, up to the limit for those.
       const ranges = steps.map(() => null);
-      let owed, left = [], again = steps.map((_, i) => i), round = 0, lost = 0;
+      let owed, left = [], again = steps.map((_, i) => i), round = 0, lost = 0, pushing = false;
       for (;;) {
         owed = steps.map((s, i) => ({ s, i, show: shows[i] })).filter(({ i }) => !held[i]);
         const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
@@ -1250,12 +1257,16 @@ export function laneLand(project, { actor }) {
         if (result.reportBase && (readActive(project).release !== release || !reportProof(project, lane, H, release, closedLanes, true))) {
           throw new Error('the report evidence changed before push; run hb lane check again');
         }
+        // Said once: a push lost to other ledger writes is tried again.
+        if (!pushing) phase(`pushing ${short(H)} to ${lane.integration}`);
+        pushing = true;
         const sent = push(project, { integration: lane.integration, target: lane.base }, H, lane.id, nonce, fence, ledger, route);
         if (sent.proof) {
           // Test hook, like HB_TEST_INTEGRATE_CRASH: the process dies between the push and the save of its record.
           if (process.env.HB_TEST_LANE_FAIL === 'after-push') throw new Error('stopped by HB_TEST_LANE_FAIL');
           Object.assign(lane, { pushed: H, pushProof: sent.proof });
           save(project, lane);
+          phase(`pushed ${H} to ${lane.integration}`);
           lines.push(`pushed ${short(H)} to ${lane.integration}`);
           break;
         }
@@ -1271,6 +1282,7 @@ export function laneLand(project, { actor }) {
       const after = targetTip(project, lane.integration, route);
       if (!after || !isAncestor(project, T, after)) throw new Error(`${on(lane)} at ${short(after)} does not contain the lane commit ${T}; nothing is recorded`);
       if (owed.length) {
+        phase(`recording ${counted(owed.length, 'receipt')}`);
         const receipts = owed.map(({ s }) => ({
           task: s.task, type: 'verify', node: 'host', run: lane.id, actor: actorOf(actor, lane.id), role: 'coordinator',
           integration: lane.integration, integrated: T, reviewedHead: s.reviewedHead, range: { base: s.base, head: s.merge }, checks: result.records, batch: ids,

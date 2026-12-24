@@ -1,14 +1,20 @@
 // DH-1462: the hb ui manual. Its pages are Markdown shipped in the package under docs/guide/manual/, served at
 // /p/<project>/manual[/<page>] by the manual view; `howLink` points a view at its section, and every registered view
 // names an existing manual page (DH-1464 wrote the last ones). Called in-process: a route that answers null is
-// the page's 404 (src/ui.mjs answers 404 when no view owns the path).
+// the page's 404 (src/ui.mjs answers 404 when no view owns the path). One case draws a chapter on a phone (DH-2880) and is
+// skipped with the lookup's reason where there is no browser.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before, describe } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { howLink } from '../src/ui-components.mjs';
 import { renderMarkdown } from '../src/ui-documents.mjs';
+import { withPage } from '../src/ui-inspect.mjs';
 import { MANUAL_DIR, MANUAL_VIEW } from '../src/ui-manual.mjs';
+import { shell } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 
 const CONCEPTS = ['stage', 'gate', 'groom', 'grill', 'READY', 'claim', 'build', 'review', 'recheck', 'lane', 'landing', 'acceptance', 'fast lane', 'cohort', 'optimisation entry'];
@@ -67,4 +73,35 @@ test('howLink points at a manual section, and every registered view has a manual
     assert.equal(typeof view.manual, 'string', `${view.id} declares its manual page`);
     assert.ok(pages().includes(`${view.manual}.md`), `${view.id}'s manual page ${view.manual} exists under docs/guide/manual/`);
   }
+});
+
+let lookup;
+try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+let browser = null;
+
+describe('a manual chapter, drawn', { skip: lookup.reason ?? false }, () => {
+  before(async () => { if (lookup.binary) browser = await openBrowser(lookup.binary); });
+  after(async () => { await browser?.close(); });
+
+  // DH-2880: a phone window is 390 by 844 px; the chapter list took so much of it that the title began at 531 px.
+  test('on a phone the chapter list is one line that opens, so the title stands in the upper half; a wide window shows the list', async () => {
+    if (lookup.error) throw lookup.error;
+    const p = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], agentQueue: [] };
+    const file = path.join(TEST_TMP, 'chapter.html');
+    fs.writeFileSync(file, shell([p], p, 'manual', get('/p/shop/manual/decisions'), { views: REGISTERED, pagePort: 0, running: 0 }));
+    const look = () => {
+      const links = () => [...document.querySelectorAll('.doc-nav a')].filter((a) => a.checkVisibility({ contentVisibilityAuto: true }) && a.getBoundingClientRect().height > 2).length;
+      const title = document.querySelector('article.doc h1').getBoundingClientRect().top, closed = links();
+      document.querySelector('.doc-nav summary')?.click();
+      return { height: innerHeight, title, closed, opened: links(), chapters: document.querySelectorAll('.doc-nav a').length };
+    };
+    const at = (width) => withPage(browser, pathToFileURL(file).href, { width }, ({ evaluate }) => evaluate(`(${look})()`));
+    const phone = await at(390);
+    assert.equal(phone.height, 844);
+    assert.ok(phone.title < 422, `the title begins at ${Math.round(phone.title)} px`);
+    assert.equal(phone.closed, 0, 'the list is closed');
+    assert.equal(phone.opened, phone.chapters, 'and one tap opens it');
+    const wide = await at(1440);
+    assert.equal(wide.closed, wide.chapters, 'a wide window shows every chapter');
+  });
 });

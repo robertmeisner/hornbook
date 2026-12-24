@@ -36,7 +36,9 @@ A review is an independent check of a built change against its task's acceptance
 
 ## Recheck
 
-A recheck is a second look after a finding was repaired: a reviewer checks whether the repair settles the finding. A task recheck follows a [grill](#grill) repair and a code recheck follows a [review](#review) repair. A task text saved by its product owner, or by a delegate they recorded, needs no new recheck while no blocker is open, and neither does one that only a reviewer's own words changed; see [the guide page on tasks](https://github.com/robertmeisner/hornbook/blob/main/docs/guide/tasks.md#a-task-from-idea-to-done).
+A recheck is a second look after a finding was repaired: a reviewer checks whether the repair settles the finding. A task recheck follows a [grill](#grill) repair and a code recheck follows a [review](#review) repair. The word also names the look a [landing](#landing) needs when a merge changed the reviewed patch: a reviewer reads what the merge made of it before it lands.
+
+A task text saved by its product owner, or by a delegate they recorded, needs no new recheck while no blocker is open, and neither does one that only a reviewer's own words changed; see [the guide page on tasks](https://github.com/robertmeisner/hornbook/blob/main/docs/guide/tasks.md#a-task-from-idea-to-done).
 
 ## Lane
 
@@ -44,7 +46,7 @@ A lane is one place where a task's [build](#build) runs, in its own worktree. Th
 
 ## Landing
 
-Landing is bringing a built and reviewed task branch into the project's integration branch, one task at a time. After the landing the task is checked again on the integration branch in VERIFY before it goes to [acceptance](#acceptance).
+A landing brings one or more finished tasks, each [built](#build) and [reviewed](#review), into the project's integration branch together and checks them once, as one result. A task whose merge changed the reviewed patch needs a [recheck](#recheck) first. After the landing the tasks are in the VERIFY [stage](#stage), and then go to [acceptance](#acceptance).
 
 ## Acceptance
 

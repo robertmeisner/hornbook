@@ -197,3 +197,39 @@ test('a landing whose checks failed names the test and the task it points to', a
     assert.doesNotMatch(text(await steps(lane, closed)), /Failed test|no single change|points? to/i);
   }
 });
+
+// DH-2880: a closed landing keeps its times, and a dropped one says where each of its tasks went.
+const at = (hours, seconds = 0) => new Date(NOW - hours * 3600_000 + seconds * 1000).toISOString();
+const facts = (body) => /<dl class="ld-facts">([\s\S]*?)<\/dl>/.exec(body)?.[1] ?? '';
+
+test('a closed landing says how long it took and keeps the times of the parts of its check', async (t) => {
+  const timing = { setupAt: at(2), queuedAt: at(2, 10), runningAt: at(2, 40), finishedAt: at(2, 1000) };
+  const timed = closedLane('lane-a', 'landed', 1, ['DH-11'], { at: at(2.5), result: { head: sha('1'), at: at(2, 1001), records: [{ exitCode: 0 }], timing } });
+  const body = facts(await page(fixture(t, { closed: [timed] }), 'lane-a'));
+  assert.match(text(body), /Took 1 h 30 min/);
+  assert.match(text(body), /Setup 10 s Queue 30 s Execution 16 min 00 s/);
+  assert.match(text(body), /Closed 2026-12-10 11:00 UTC/);
+  assert.doesNotMatch(text(body), /later/i, 'a landing that landed names no later one');
+});
+
+test('a closed landing whose record holds no times leaves those lines out', async (t) => {
+  for (const extra of [{ at: undefined }, { at: 'bad', result: { timing: { setupAt: 'bad' } } }, { at: null, result: null, steps: undefined, contained: [{ task: 'DH-11' }] }]) {
+    const body = text(facts(await page(fixture(t, { closed: [closedLane('lane-a', 'landed', 1, ['DH-11'], extra)] }), 'lane-a')));
+    assert.equal(body, 'Closed 2026-12-10 11:00 UTC');
+  }
+});
+
+test('a dropped landing says per task which later landing brought it in, or that this computer records none', async (t) => {
+  const closed = [
+    closedLane('lane-early', 'landed', 8, ['DH-21', 'DH-22']),
+    closedLane('lane-x', 'dropped', 5, ['DH-21', 'DH-22', 'DH-23', 'DH-24']),
+    closedLane('lane-next', 'landed', 4, ['DH-21']),
+    // It carried DH-22 beyond what it landed, gave DH-24 up and found DH-23 already on the branch.
+    closedLane('lane-part', 'landed', 3, ['DH-30', 'DH-24', 'DH-22'], { landedSteps: 2, givenUp: [{ task: 'DH-24' }], contained: [{ task: 'DH-23' }] }),
+    closedLane('lane-again', 'landed', 2, ['DH-21']),
+  ];
+  const body = facts(await page(fixture(t, { closed }), 'lane-x'));
+  const lines = [...body.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  assert.deepEqual(lines.map(text), ['DH-21 landing lane-next', 'DH-22 no later landing on this computer', 'DH-23 landing lane-part', 'DH-24 no later landing on this computer']);
+  assert.ok(lines[0].includes('href="/p/shop/workflows/landing/lane-next"') && lines[2].includes('href="/p/shop/workflows/landing/lane-part"'), 'each later landing is a link');
+});

@@ -164,8 +164,9 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
     const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y, h: H }); return node(link, t, run, x, y, media?.get(t.id)?.kinds, stepOf(t)?.short); }).join('');
     return `<g class="stage-column" data-stage="${esc(stage)}"><text class="column-head" x="${x}" y="18">${esc(stage)} · ${list.length}</text>${placed}</g>`;
   });
-  const width = columns.length * (W + GAP_X) - GAP_X + 70;
-  const height = HEAD + Math.max(...columns.map(([, list]) => list.length)) * (H + GAP_Y);
+  // DH-2879: with no open task the picture is one card in size, so a chosen finished task still has one to stand in.
+  const width = Math.max(1, columns.length) * (W + GAP_X) - GAP_X + 70;
+  const height = HEAD + Math.max(1, ...columns.map(([, list]) => list.length)) * (H + GAP_Y);
   // DH-1394: the finished cards, right of the last column and outside the width and height, are placed breadth-first
   // from the open cards, wanting the mean height of their open neighbours, else of the card that reached them, and take
   // the free height nearest that. DH-1442: in the column where the move plus one card step per column further right is
@@ -192,6 +193,9 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
     for (let h; up >= HEAD && y - up < down - y && (h = hit(col, up)).length;) up = Math.min(...h) - step;
     return up >= HEAD && y - up < down - y ? up : down;
   };
+  // DH-2879: the chosen task that no open card leads to comes after all the others, at the top.
+  const addChosen = () => { if (byId.has(selected) && !reached.has(selected)) { reached.set(selected, null); queue.push(selected); } };
+  if (!queue.length) addChosen();
   for (const id of queue) { // the loop also visits the ids pushed while it runs
     if (byId.has(id)) {
       const near = (links.get(id) ?? []).filter((o) => !byId.has(o));
@@ -207,8 +211,7 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
       placedIds.push(id);
     }
     for (const other of links.get(id) ?? []) if (byId.has(other) && !reached.has(other)) { reached.set(other, id); queue.push(other); }
-    // DH-2879: the chosen task that no open card leads to comes after all the others, at the top.
-    if (id === queue.at(-1) && byId.has(selected) && !reached.has(selected)) { reached.set(selected, null); queue.push(selected); }
+    if (id === queue.at(-1)) addChosen();
   }
   let next = ex;
   const xs = new Map(ends.map((s) => { const x = next; next += stacks.get(s).length * (W + GAP_X); return [s, x]; }));
@@ -486,7 +489,7 @@ export function linksDiagram(project, { tasks, runs, media, allDone = false, sel
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   const link = (id) => href({ task: id });
   return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${notes.length ? `<p class="muted conn-note">${notes.join(' ')}</p>` : ''}
-${graph.nodes.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key, media, nextSteps(project, tasks, now))}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
+${graph.nodes.length || graph.ended.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key, media, nextSteps(project, tasks, now))}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
 export const LINKS_STYLE = `

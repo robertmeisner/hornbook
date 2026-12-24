@@ -13,12 +13,13 @@ export function farFromLine(x, y, line) {
 
 /**
  * How badly a spot fits the pointer: smaller is better, Infinity is out of reach.
- * A small thing in front of a big one wins, because one can only mean the big one where the small one is not.
+ * A small thing in front of a big one wins, because one can only mean the big one where the small one is not. So does a small thing that a way crosses:
+ * the way can be meant anywhere along its length.
  */
 function misfit(x, y, spot, reach) {
   const far = spot.line ? farFromLine(x, y, spot.line) : Math.hypot(spot.x - x, spot.y - y), r = Math.max(2, spot.r);
   if (far - r > reach) return Infinity;
-  return far <= r ? (far / r) * reach * 0.5 + Math.min(r, 400) * 0.06 : reach * 0.5 + (far - r) + (spot.line ? 3 : 0);
+  return far <= r ? (far / r) * reach * 0.5 + Math.min(r, 400) * 0.06 + (spot.line ? 2 : 0) : reach * 0.5 + (far - r) + (spot.line ? 3 : 0);
 }
 
 /** The things in reach of a point, the best first. spots: [{ id, x, y, r, line? }]. */

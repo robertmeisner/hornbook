@@ -43,7 +43,7 @@ describe('the frame of the 3D worlds, drawn', { skip }, () => {
   after(async () => { await browser?.close(); await page?.close(); await outside?.close(); });
 
   test('the example world draws in the frame, and the page hears of its things and asks where they are', async () => {
-    const seen = await inFrame({ world: 'start-here', moment: 'busy', size: '900x560' }, async (arg, { until }) => {
+    const seen = await inFrame({ world: '_template', moment: 'busy', size: '900x560' }, async (arg, { until }) => {
       const { stage } = fun, { state } = fun.moments.busy; await until(() => stage.info().drawn > 3 && stage.info().labels.length);
       const places = await Promise.all(state.agents.map((a) => stage.where(a.id)));
       return { world: stage.current.id, legend: stage.current.legend.length, places: places.filter((p) => p?.seen).length, agents: state.agents.length,
@@ -51,7 +51,7 @@ describe('the frame of the 3D worlds, drawn', { skip }, () => {
         inside: document.querySelector('iframe').contentDocument };
     });
     assert.ok(seen.legend >= 3 && seen.things > 20, JSON.stringify(seen)); assert.equal(seen.places, seen.agents);
-    assert.deepEqual([seen.world, seen.none, seen.worlds, seen.errors, seen.failed, seen.inside], ['start-here', null, ['start-here'], [], [], null]);
+    assert.deepEqual([seen.world, seen.none, seen.worlds, seen.errors, seen.failed, seen.inside], ['_template', null, ['_template'], [], [], null]);
   });
 
   test('a hostile world reads nothing of the page and reaches nobody, not even from a frame within the frame', async () => {
@@ -83,18 +83,18 @@ describe('the frame of the 3D worlds, drawn', { skip }, () => {
   });
 
   test('a world that throws is told once, and the world before is shown again', async () => {
-    const seen = await inFrame({ world: 'start-here', moment: 'usual' }, async (arg, { until }) => {
+    const seen = await inFrame({ world: '_template', moment: 'usual' }, async (arg, { until }) => {
       const out = {}; for (const when of ['made', 'drawn', 'told']) {
         fun.failed.length = fun.worlds.length = 0; await fun.stage.world(`breaks-${when}`);
         if (when === 'told') fun.show(fun.moments.usual, [fun.day[1].moments[0]]);
-        await until(() => fun.failed.length && fun.worlds.at(-1) === 'start-here');
+        await until(() => fun.failed.length && fun.worlds.at(-1) === '_template');
         const { drawn } = fun.stage.info(); await until(() => fun.stage.info().drawn > drawn);
         out[when] = { failed: [...fun.failed], world: fun.stage.current.id, frames: document.querySelectorAll('iframe').length };
       }
       return out;
     });
     for (const when of ['made', 'drawn', 'told']) {
-      assert.deepEqual(seen[when], { failed: [{ id: `breaks-${when}`, name: `Test: breaks when ${when}`, reason: 'threw' }], world: 'start-here', frames: 1 });
+      assert.deepEqual(seen[when], { failed: [{ id: `breaks-${when}`, name: `Test: breaks when ${when}`, reason: 'threw' }], world: '_template', frames: 1 });
     }
   });
 

@@ -41,7 +41,7 @@ const read = (file) => fs.readFileSync(file, 'utf8').replace(path.basename(file)
 const needs = (text) => NEEDS.filter(([sign]) => sign.test(text)).map(([, what]) => what);
 
 test('no file of the stage or of the example world names an outside address, reads storage or opens a connection', () => {
-  const files = ['stage', 'worlds/start-here'].flatMap((dir) => fs.readdirSync(path.join(home, dir), { recursive: true, withFileTypes: true })
+  const files = ['stage', 'worlds/_template'].flatMap((dir) => fs.readdirSync(path.join(home, dir), { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)));
   assert.ok(files.length > 20, `the stage and the example world have files, found ${files.length}`);
   const found = [...files, path.join(home, 'sample.js')].flatMap((file) => needs(read(file)).map((what) => `${path.relative(home, file)}: ${what}`));

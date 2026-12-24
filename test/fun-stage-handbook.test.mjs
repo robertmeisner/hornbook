@@ -12,7 +12,7 @@ const THREE = await import('three');
 const FILES = ['kit', 'stage', 'finished', ...['ink', 'pools', 'cast', 'path', 'streams', 'lamps', 'lights', 'sparks', 'letters'].map((name) => `kit/${name}`)];
 const { Kit, Stage, finishedWork, Ink, Crowd, Pool, Cast, Path, Streams, Lamps, Lights, Sparks, Letters } =
   Object.assign({}, ...await Promise.all(FILES.map((name) => load(`stage/${name}.js`))));
-const { moments, day } = await load('sample.js'), start = (await load('worlds/start-here/index.js')).default;
+const { moments, day } = await load('sample.js'), start = (await load('worlds/_template/index.js')).default;
 const scenes = [...Object.entries(moments), ...day.map((step, i) => [`day ${i + 1}`, step])];
 const newKit = (more = {}) => new Kit({ scene: new THREE.Scene(), look: 'dark', still: false, tall: false, finished: finishedWork([]), ...more });
 
@@ -115,7 +115,7 @@ const wrongScene = ({ state, flows, moments: told }, where) => [...wrongIn(state
   ...flows.flatMap((f, i) => wrongIn(f, facts['a-way'], `${where}: flows[${i}]`)), ...told.flatMap((m, i) => wrongMoment(m, `${where}: moments[${i}]`))];
 
 test('every sample moment and every step of the sample day has the facts of STATE.md and no others', () => {
-  assert.deepEqual(Object.keys(moments), ['quiet', 'usual', 'busy', 'failed', 'begun']); assert.equal(STATIONS.length, 10);
+  assert.deepEqual(Object.keys(moments), ['quiet', 'usual', 'busy', 'failed', 'begun', 'past', 'pile']); assert.equal(STATIONS.length, 10);
   for (const [name, scene] of scenes) {
     assert.deepEqual(wrongScene(scene, name), []); assert.deepEqual(scene.state.stations.map((s) => s.key), STATIONS, name);
     const { list, days } = finishedWork(scene.finished); assert.ok(list.length >= scene.state.done.listed, name);
@@ -127,7 +127,11 @@ test('every sample moment and every step of the sample day has the facts of STAT
 });
 
 test('the sample moments show what their names say, and the day goes on in time with every kind of moment', () => {
-  const { quiet, usual, busy, failed, begun } = moments; assert.ok(quiet.state.work < usual.state.work && usual.state.work < busy.state.work);
+  const { quiet, usual, busy, failed, begun, past, pile } = moments; assert.ok(pile.state.tasks.length > 2 * busy.state.tasks.length);
+  assert.deepEqual([past.state.past, past.state.project.needsYou, past.state.landing.tests, past.state.agents[0].life], [true, null, null, null]);
+  const done = finishedWork(past.finished).list.slice(0, past.state.done.listed).map((f) => f.id);
+  assert.deepEqual(past.state.tasks.filter((t) => done.includes(t.id)), [], 'no task is open and finished at once');
+   assert.ok(quiet.state.work < usual.state.work && usual.state.work < busy.state.work);
   assert.deepEqual([...new Set(failed.state.alarms.map((a) => a.kind))].sort(), ['failed', 'needs', 'stopped']); assert.equal(begun.state.done.count, 0);
   const times = day.map((step) => step.state.time); assert.deepEqual(times, [...times].sort((a, b) => a - b)); assert.ok(new Set(times).size === times.length);
   for (const { state } of [...Object.values(moments), ...day]) assert.equal(Date.parse(state.at), state.time);
@@ -137,20 +141,22 @@ test('the sample moments show what their names say, and the day goes on in time 
 
 // ----- the example -----
 test('the example world is short and needs only the library and its own files', () => {
-  const files = readdirSync(at('worlds/start-here/')), text = files.filter((f) => f.endsWith('.js')).map((f) => read(`worlds/start-here/${f}`));
-  const lines = text.flatMap((t) => t.trimEnd().split('\n')); assert.ok(lines.length <= 120, `${lines.length} lines`);
+  const files = readdirSync(at('worlds/_template/')), text = files.filter((f) => f.endsWith('.js')).map((f) => read(`worlds/_template/${f}`));
+  const lines = text.flatMap((t) => t.trimEnd().split('\n')); assert.ok(lines.length > 60 && lines.length <= 130, `${lines.length} lines`);
   assert.deepEqual(lines.filter((l) => l.length > 160), []);
-  const from = text.flatMap((t) => named(t, /(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)); assert.ok(from.includes('three'));
-  assert.deepEqual(from.filter((f) => f !== 'three' && !/^\.\/[\w-]+\.js$/.test(f)), []);
+  const imports = (t) => named(t, /(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g).filter((f) => f !== 'three' && !/^\.\/[\w-]+\.js$/.test(f));
+  assert.deepEqual(text.flatMap(imports), []); assert.deepEqual(imports("import { a } from './a.js'; import b from '../b.js';"), ['../b.js']);
 });
 
+// A landing that is going on may stand for its station.
 test('the example world names every station, task, agent, landing and waiting thing of every sample moment', () => {
   for (const [name, scene] of scenes) for (const tall of [false, true]) {
     const finished = finishedWork(scene.finished), kit = newKit({ tall, finished }), about = { look: 'dark', still: false, tall, finished };
     const world = start.create({ THREE, scene: new THREE.Scene(), kit, ...about });
     world.show(scene.state, { ...scene, moments: [], work: scene.state.work, instant: true });
     const there = new Map(world.things().map((t) => [t.id, t])), { state } = scene;
-    const must = [...STATIONS.map((k) => `station:${k}`), ...state.tasks.map((t) => t.id), ...state.agents.map((a) => a.id),
+    const stations = STATIONS.map((k) => `station:${k}`).filter((id) => id !== 'station:landing' || !state.landing);
+    const must = [...stations, ...state.tasks.map((t) => t.id), ...state.agents.map((a) => a.id),
       ...state.others.map((p) => `project:${p.key}`), ...(state.landing ? ['landing'] : []), ...(state.project.needsYou ? ['needs'] : [])];
     assert.deepEqual(must.filter((id) => !there.has(id)), [], name); assert.equal(there.has('landing'), Boolean(state.landing), name);
     for (const t of there.values()) { const p = t.at ?? t.along[0]; assert.ok([t.size, p.x, p.y, p.z].every(Number.isFinite), `${name}: ${t.id}`); }

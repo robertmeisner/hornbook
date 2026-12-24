@@ -28,7 +28,7 @@ describe('the 3D stage, drawn', { skip }, () => {
 
   for (const moment of ['busy', 'failed']) {
     test(`the example world draws the ${moment} moment, and every agent answers when it is pointed at and chosen`, async () => {
-      const seen = await inWorld(`world=start-here&moment=${moment}&size=900x560`, async (moment, { stage, drawn }) => {
+      const seen = await inWorld(`world=_template&moment=${moment}&size=900x560`, async (moment, { stage, drawn }) => {
         await drawn(4); const canvas = document.querySelector('canvas'), { state } = fun.moments[moment], small = document.createElement('canvas');
         small.width = 90; small.height = 56;
         // The picture is only there until the browser has shown it, so it is read in the same turn in which it was drawn, after the stage. Asked for
@@ -62,15 +62,30 @@ describe('the 3D stage, drawn', { skip }, () => {
   }
 
   test('after ten changes between two worlds each holds as many shapes, pictures and programs as the first time', async () => {
-    const { rows, errors } = await inWorld('world=start-here&moment=failed&size=320x200&still=1', async (arg, { stage, drawn }) => {
+    const { rows, errors } = await inWorld('world=_template&moment=failed&size=320x200&still=1', async (arg, { stage, drawn }) => {
       const rows = {}, count = async () => {
         await drawn(3); const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
       };
-      await count(); for (let i = 0; i < 11; i++) { await stage.world(i % 2 ? 'start-here' : 'second'); await count(); }
+      await count(); for (let i = 0; i < 11; i++) { await stage.world(i % 2 ? '_template' : 'second'); await count(); }
       return { rows, errors: fun.errors };
     });
-    assert.deepEqual(errors, []); assert.deepEqual(Object.keys(rows).sort(), ['second', 'start-here']);
+    assert.deepEqual(errors, []); assert.deepEqual(Object.keys(rows).sort(), ['_template', 'second']);
     for (const [world, counts] of Object.entries(rows)) { assert.equal(counts.length, 6); assert.deepEqual([...new Set(counts)], [counts[0]], world); }
+  });
+
+  test('the world on show stays in the picture until the next one is ready, and that one hears from which time on and which of many this is', async () => {
+    const seen = await inWorld('world=second&moment=busy&size=320x200', async (arg, { stage, until, drawn }) => {
+      await drawn(3); const canvas = document.querySelector('canvas'), before = stage.info().pictures, worlds = []; let there = false;
+      const look = () => { if (there) return; worlds.push(stage.current?.id ?? null); requestAnimationFrame(look); }; look();
+      const coming = stage.world('notes'); await until(() => fun.notes); const { made } = fun.notes; await coming; there = true; await drawn(2);
+      const { state, flows, finished } = fun.moments.busy, stop = { kind: 'agent-stop', target: 'agent:a1', place: 'station:build', tone: 'bad', words: 'Stopped' };
+      stage.show(state, { flows, since: '2026-03-03T09:30:00Z', moments: [stop, stop, { ...stop, place: 'station:review' }] });
+      return { made: { ...made, pictures: made.pictures >= before }, worlds: [...new Set(worlds)], after: [stage.current.id, canvas.style.opacity],
+        told: fun.notes.told.at(-1), errors: fun.errors, failed: fun.failed };
+    });
+    assert.deepEqual(seen.made, { behind: 'second', opacity: '1', pictures: true }, 'the next world is made while the last one is seen');
+    assert.deepEqual(seen.worlds.filter((id) => id !== 'notes'), ['second'], 'no moment without a world'); assert.deepEqual(seen.after, ['notes', '1']);
+    assert.deepEqual(seen.told, { since: '2026-03-03T09:30:00Z', instant: false, nth: [1, 2, 1] }); assert.deepEqual([seen.errors, seen.failed], [[], []]);
   });
 
   test('the last word of a world on the eye may read what belongs to the world', async () => {
@@ -82,7 +97,7 @@ describe('the 3D stage, drawn', { skip }, () => {
   });
 
   test('a world that breaks is told once with its name and its reason, and the world shown before comes back', async () => {
-    const seen = await inWorld('world=start-here&moment=usual&size=320x200&still=1', async (arg, { stage, until, drawn }) => {
+    const seen = await inWorld('world=_template&moment=usual&size=320x200&still=1', async (arg, { stage, until, drawn }) => {
       const out = {}; for (const when of ['made', 'drawn', 'told']) {
         fun.failed.length = 0; await drawn(2); await stage.world(`breaks-${when}`);
         if (when === 'told') { await drawn(1); fun.show(fun.moments.usual, [fun.day[1].moments[0]]); }
@@ -93,7 +108,7 @@ describe('the 3D stage, drawn', { skip }, () => {
     });
     for (const when of ['made', 'drawn', 'told']) {
       assert.deepEqual(seen[when].told, [{ id: `breaks-${when}`, name: `Test: breaks when ${when}`, reason: `broke while it was ${when}` }]);
-      assert.deepEqual([seen[when].world, seen[when].opacity], ['start-here', '1'], when); assert.ok(seen[when].things > 20, when);
+      assert.deepEqual([seen[when].world, seen[when].opacity], ['_template', '1'], when); assert.ok(seen[when].things > 20, when);
     }
   });
 
@@ -103,10 +118,10 @@ describe('the 3D stage, drawn', { skip }, () => {
       const state = () => ({ told: fun.failed.map((f) => f.id), world: stage.current, opacity: canvas.style.opacity, labels: stage.info().labels.length });
       const out = { alone: state() }; fun.failed.length = 0; await stage.world('breaks-again'); await drawn(2);
       await stage.world('breaks-drawn'); await until(() => fun.failed.length === 2); out.both = state();
-      fun.failed.length = 0; await stage.world('start-here'); await drawn(2); out.after = { ...state(), world: stage.current.id }; return out;
+      fun.failed.length = 0; await stage.world('_template'); await drawn(2); out.after = { ...state(), world: stage.current.id }; return out;
     });
     assert.deepEqual(seen.alone, { told: ['breaks-made'], world: null, opacity: '0', labels: 0 });
     assert.deepEqual(seen.both, { told: ['breaks-drawn', 'breaks-again'], world: null, opacity: '0', labels: 0 });
-    assert.deepEqual([seen.after.told, seen.after.world, seen.after.opacity], [[], 'start-here', '1']);
+    assert.deepEqual([seen.after.told, seen.after.world, seen.after.opacity], [[], '_template', '1']);
   });
 });

@@ -5,7 +5,8 @@ import { eye, fit, freeArea, axes, between, turnTo } from '../components/fun-wor
 import { Cast } from '../components/fun-worlds/stage/kit/cast.js';
 import { glide, hash, near, smooth, spring } from '../components/fun-worlds/stage/kit/ease.js';
 import { makePath, travellers } from '../components/fun-worlds/stage/kit/path.js';
-import { around, farFromLine } from '../components/fun-worlds/stage/pointing.js';
+import { Echo } from '../components/fun-worlds/stage/echo.js';
+import { around, farFromLine, kinFirst } from '../components/fun-worlds/stage/pointing.js';
 import { sameScene } from '../components/fun-worlds/stage/same-scene.js';
 import { Pace } from '../components/fun-worlds/stage/stage-pace.js';
 import './fixtures/fun-stage/three.mjs';
@@ -13,7 +14,7 @@ import './fixtures/fun-stage/three.mjs';
 const { Kit } = await import('../components/fun-worlds/stage/kit.js'), { Rig } = await import('../components/fun-worlds/stage/camera.js');
 const { Taps } = await import('../components/fun-worlds/stage/pointer.js'), THREE = await import('three');
 const { day } = await import('../components/fun-worlds/sample.js'), { finishedWork } = await import('../components/fun-worlds/stage/finished.js');
-const start = (await import('../components/fun-worlds/worlds/start-here/index.js')).default;
+const start = (await import('../components/fun-worlds/worlds/_template/index.js')).default;
 
 const close = (a, b, by = 1e-3) => assert.ok(Math.abs(a - b) < by, `${a} is not ${b}`);
 
@@ -64,6 +65,20 @@ test('pointing: the small thing in front of the big one, a line, nothing out of 
   assert.deepEqual(around(spots, 121, 101, 26).map((s) => s.id), ['small', 'big']); close(farFromLine(5, 5, [0, 0, 10, 0]), 5);
 });
 
+test('pointing: a way that runs across an agent is meant beside the agent, and across a wide station it is meant itself', () => {
+  const spots = [{ id: 'station', x: 100, y: 100, r: 80 }, { id: 'agent', x: 100, y: 100, r: 10 }, { id: 'way', x: 0, y: 0, r: 3, line: [0, 100, 300, 100] }];
+  assert.equal(around(spots, 100, 100, 9)[0].id, 'agent'); assert.equal(around(spots, 150, 100, 9)[0].id, 'way');
+  assert.equal(around(spots, 100, 60, 9)[0].id, 'station');
+});
+test('after a tapped agent come the agents beside it, then other things, and ways last', () => {
+  const at = { 'agent:a': 'build', 'agent:b': 'review', 'agent:c': 'build' };
+  assert.deepEqual(kinFirst(['agent:a', 'way:x>y', 'task:t', 'agent:b', 'agent:c'], (id) => at[id]), ['agent:a', 'agent:c', 'agent:b', 'task:t', 'way:x>y']);
+});
+test('of many equal events in one breath only the first is number one', () => {
+  const echo = new Echo(), nth = (moments, now) => echo.number(moments, now).map((m) => m.nth), stop = { kind: 'agent-stop', place: 'station:build' };
+  assert.deepEqual(nth([stop, stop, { ...stop, place: 'station:review' }], 0), [1, 2, 1]);
+  assert.deepEqual(nth([stop], 1), [3]); assert.deepEqual(nth([stop], 5), [1]); assert.equal(stop.nth, undefined, 'the page keeps its own list as it was');
+});
 test('a pose that must hold points sees all of them, in the middle', () => {
   const points = [[-20, 0, 0, 1], [20, 5, 0], [0, 30, -10], [5, -4, 12]], view = { tx: 0.5, ty: 0.34 }, p = fit({ az: 0.6, el: 0.3 }, points, view, 1),
     e = eye(p), { right, up, back } = axes(p), dot = (a, b) => a.reduce((n, x, i) => n + x * b[i], 0);

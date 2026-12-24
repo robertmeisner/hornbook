@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { dice } from '../components/fun-worlds/stage/kit/ease.js';
 import { labelItems, roomFor } from '../components/fun-worlds/stage/label-items.js';
 import { labelWords } from '../components/fun-worlds/stage/label-words.js';
-import { crosses, doorOf, placeAll, touches } from '../components/fun-worlds/stage/labels-place.js';
+import { crosses, doorOf, placeAll, touches, wishedPlace } from '../components/fun-worlds/stage/labels-place.js';
 
 const frame = [8, 8, 1432, 892], label = (id, x, y, more = {}) => ({ id, x, y, r: 10, w: 120, h: 26, rank: 50, ...more });
 const boxes = (map) => [...map.values()];
@@ -103,4 +103,37 @@ test('a chosen task speaks for its agents, and a far crowd of agents is quiet', 
   const about = { state: state({ agents: [agent('agent:a', 'X-1')], tasks: [{ id: 'task:X-1' }] }) }, near = [spot('agent:a', { r: 12 }), spot('task:X-1')];
   const got = labelItems(near, about, { chosen: 'task:X-1' }); assert.deepEqual(got.map((g) => [g.id, g.words.text]), [['task:X-1', 'Build, 5 min']]);
   assert.equal(labelItems([spot('agent:a', { r: 5 })], about).length, 0);
+});
+
+test('six agents on six tasks at one station have one label with their number until the eye is near', () => {
+  const agents = Array.from({ length: 6 }, (_, i) => agent(`agent:${i}`, `X-${i}`, { station: 'build' })), spots = agents.map((a) => spot(a.id, { r: 12 }));
+  const about = { state: state({ agents, stations: [{ id: 'station:build', key: 'build', name: 'Building', count: 6, known: true }] }) };
+  const far = labelItems([...spots, spot('station:build')], about);
+  assert.deepEqual(far.map((x) => [x.words.head, x.words.text]), [['Building', '6 · 6 agents']]);
+  assert.equal(labelItems([...spots, spot('station:build')], about, {}, { close: true }).length, 7);
+});
+
+test('three stopped agents at one station have one red label, and the one that is chosen has its own', () => {
+  const agents = Array.from({ length: 3 }, (_, i) => agent(`agent:${i}`, `X-${i}`, { station: 'ready', stopped: 'an error' })),
+    about = { state: state({ agents, alarms: agents.map((a) => ({ target: a.id })) }) }, spots = agents.map((a, i) => spot(a.id, { x: i * 20 }));
+  assert.deepEqual(labelItems(spots, about).map((x) => [x.id, x.words.head, x.words.tone]), [['stops:ready', '3 agents stopped', 'bad']]);
+  assert.deepEqual(labelItems(spots, about, { chosen: 'agent:0' }).map((x) => x.id).sort(), ['agent:0', 'agent:1', 'agent:2']);
+  const four = [...agents, agent('agent:3', 'X-3', { station: 'ready', stopped: 'an error' })];
+  assert.deepEqual(labelItems([...spots, spot('agent:3')], { state: state({ agents: four, alarms: four.map((a) => ({ target: a.id })) }) }, { chosen: 'agent:0' })
+    .map((x) => x.id).sort(), ['agent:0', 'stops:ready']);
+  assert.equal(labelItems(spots.slice(1), about).length, 2, 'two can speak for themselves');
+});
+
+test('while finished work is lit only the alarms and the lit things have names', () => {
+  const agents = [agent('agent:a', 'X-1', { stopped: 'an error' }), agent('agent:b', 'X-2')],
+    about = { state: state({ agents, alarms: [{ target: 'agent:a' }] }) };
+  const spots = [spot('agent:a'), spot('agent:b'), spot('station:build'), spot('day:2026-01-02', { label: true, words: { head: '2 January', text: '' } })];
+  assert.deepEqual(labelItems(spots, about, { looking: true }).map((x) => x.id).sort(), ['agent:a', 'day:2026-01-02']);
+});
+
+test('a label goes back to the side it wishes for only where nothing stands', () => {
+  const it = label('a', 600, 400, { side: 'below' }), free = { taken: [], things: [], frame };
+  const box = wishedPlace(it, free); assert.ok(box[1] > 410);
+  assert.equal(wishedPlace(it, { ...free, taken: [box] }), null); assert.equal(wishedPlace(it, { ...free, things: [[600, 430, 8, 'b']] }), null);
+  assert.deepEqual(wishedPlace(it, { ...free, things: [[600, 430, 8, 'a']] }), box); assert.equal(wishedPlace(label('a', 600, 400), free), null);
 });

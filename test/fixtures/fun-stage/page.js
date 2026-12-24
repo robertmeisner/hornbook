@@ -1,5 +1,5 @@
 // The page for looking at the worlds, and the one the tests that draw open: a real caller of the frame, written from the handbook.
-// Its address may say: world, moment (quiet, usual, busy, failed, begun or day), look, still=1, calm=1, size=320x200 for a small, quick picture,
+// Its address may say: world, moment (quiet, usual, busy, failed, begun, past, pile or day), look, still=1, calm=1, size=320x200 for a small, quick picture,
 // direct=1 to draw the stage in the page itself, patience=2000 (milliseconds until a frame that hangs is taken away) and to=… for the hostile world.
 import { moments, day } from '/components/fun-worlds/sample.js';
 import { finishedWork } from '/components/fun-worlds/stage/finished.js';
@@ -9,11 +9,13 @@ const $ = (id) => document.getElementById(id), { fun } = window, asked = new URL
 const SHARED = '/components/fun-worlds/', from = (file) => ({ file, load: () => import(file) });
 const REASONS = { threw: 'it threw an error', silent: 'it gave no sign for ten seconds', empty: 'it drew nothing for ten seconds',
   left: 'it tried to lead somewhere else' };
-const NAMES = { quiet: 'A quiet one', usual: 'A usual one', busy: 'A busy one', failed: 'Something failed', begun: 'A project just begun' };
+const NAMES = { quiet: 'A quiet one', usual: 'A usual one', busy: 'A busy one', failed: 'Something failed', begun: 'A project just begun',
+  past: 'An hour that has passed', pile: 'A big pile of work' };
 const worlds = [
-  ...(await (await fetch('/worlds.json')).json()).map((id) => ({ id, name: id.replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase()),
+  ...(await (await fetch('/worlds.json')).json()).map((id) => ({ id, name: id.replace(/^_/, 'the ').replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase()),
     about: '', ...from(`${SHARED}worlds/${id}/index.js`) })),
   { id: 'second', name: 'Test: a second world', about: '', ...from('/worlds/second.js') },
+  { id: 'notes', name: 'Test: a world that takes notes', about: '', ...from('/worlds/notes.js') },
   { id: 'guards', name: 'Test: a world that guards the eye', about: '', ...from('/worlds/guards.js') },
   ...['made', 'told', 'drawn', 'again'].map((when) => ({ id: `breaks-${when}`, name: `Test: breaks when ${when}`, about: '',
     ...from(`/worlds/breaks.js?when=${when}`) })),

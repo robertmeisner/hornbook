@@ -1155,7 +1155,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         return;
       }
       if (opts['release-custody']) throw new Error('--release-custody goes with --handoff <run-id>');
-      // Clearing a credits hold writes only the project state folder, so it needs neither an active release nor Archon.
+      // Clearing a stored hold writes only the project state folder, so it needs neither an active release nor Archon.
       if (given('clear-route-hold')) {
         if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'park', 'reason', 'cancel', 'require-step-boundary'].some(given)) {
           throw new Error('--clear-route-hold takes only a provider route and --as host:name');
@@ -1163,7 +1163,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (!actor) throw new Error('--clear-route-hold <route> needs --as host:name: the actor clearing the hold');
         const route = String(opts['clear-route-hold']);
         if (!/^[^/\s]+\/\S+$/.test(route)) throw new Error(`--clear-route-hold needs a provider route such as claude/claude-sonnet-5-5, not ${JSON.stringify(route)}`);
-        console.log(clearHold(project, route) ? `cleared ${route}` : `nothing was held on ${route}`);
+        console.log(clearHold(project, route) ? `cleared ${route}` : `nothing was held on ${route} in the stored holds; a paused run, or a run that failed on a limit in the last five minutes, can still hold it`);
         return;
       }
       const requireStepBoundary = opts['require-step-boundary'];

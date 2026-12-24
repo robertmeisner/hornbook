@@ -219,7 +219,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     park a paused run you coordinate: hb watch --all and hb brief show who and why, and nothing
     in Archon changes; unlike --handoff it moves the run to no other provider profile
   run --clear-route-hold <route> --as host:name
-    clear a stored credits hold on a provider route, so launches that use it start again
+    clear a stored hold on a provider route (missing credits, or a usage limit the provider lifted
+    early), so launches that use it start again
   run --resume <run-id> --as host:name  continue a failed hornbook-task run in place through
     Archon's resume, keeping its worktree, uncommitted files, release and claim
   run --adopt <run-id> --as host:name   adopt an ownerless terminal hornbook-task run into a new

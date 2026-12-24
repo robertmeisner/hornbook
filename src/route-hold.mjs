@@ -1,8 +1,9 @@
 // Provider-route holds: a route is a workflow step's provider/model, and a launch waits while one of its workflow's
 // routes is known to be limited, instead of starting a run that fails within seconds. Three sources feed a hold: the
 // project's Archon run list (a paused run waiting on a quota and its resume time), the failures this project already
-// recorded (a blocked run record and its node errors), and a credits-exhausted failure, kept in the project state
-// folder until the coordinator clears it with `hb run --clear-route-hold <route> --as <actor>`.
+// recorded (a blocked run record and its node errors), and a stored hold in the project state folder: a credits-exhausted
+// failure, kept until the coordinator clears it with `hb run --clear-route-hold <route> --as <actor>`, or a limit with a
+// later reset time, kept until then or until it is cleared the same way.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -417,16 +418,22 @@ const scopeText = (hold) => knownAccount(hold.account)
   : knownDomain(hold.domain) ? `${hold.domain} domain` : 'scope unknown, holds every launch on the route';
 const withRun = (hold) => plainId(hold.run) ? `; run ${hold.run}` : '';
 
-// Why a held route waits, and how it clears: the stored credits hold names the clear command, any other hold its time.
+const clearCommand = (hold, actor) => `hb run --clear-route-hold ${hold.route} --as ${actor || '<you>'}`;
+// Only a stored hold ends with the clear command; a paused run or a fresh failure would hold the route again.
+const earlyReset = (hold, actor) => hold.source === 'stored'
+  ? `; if the provider lifted the limit early, first go on with the runs it paused or give them up, then clear the hold with ${clearCommand(hold, actor)}` : '';
+
+// Why a held route waits, and how it clears: a credits hold names the clear command, any other hold its time and its run,
+// and a stored one also the clear command for a limit the provider lifted early.
 export function holdLine(hold, actor) {
   return hold.credits && !hold.until
-    ? `holding ${hold.route}: ${failureText(hold)}${withError(hold)}; ${scopeText(hold)}; clear it with hb run --clear-route-hold ${hold.route} --as ${actor || '<you>'}`
-    : `holding ${hold.route}: ${failureText(hold)}${withError(hold)} until ${hold.until}; ${scopeText(hold)}`;
+    ? `holding ${hold.route}: ${failureText(hold)}${withError(hold)}; ${scopeText(hold)}; clear it with ${clearCommand(hold, actor)}`
+    : `holding ${hold.route}: ${failureText(hold)}${withError(hold)} until ${hold.until}; ${scopeText(hold)}${withRun(hold)}${earlyReset(hold, actor)}`;
 }
 
 // The one refusal a launch gets for a held route: the route, the recorded failure and when it clears.
 export function holdRefusal(hold, actor) {
   return hold.credits && !hold.until
-    ? `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)}; clear it with hb run --clear-route-hold ${hold.route} --as ${actor || '<you>'}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}`
-    : `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)} until ${hold.until}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}`;
+    ? `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)}; clear it with ${clearCommand(hold, actor)}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}`
+    : `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)} until ${hold.until}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}${earlyReset(hold, actor)}`;
 }

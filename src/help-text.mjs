@@ -107,7 +107,7 @@ export const EXAMPLE = {
   cut: 'hb cut 8d287a3e3f7d581da5fde6a4fb41cfa618494a4e, or hb cut <commit> --since v0.12.0 --urgent "fixes a data loss in hb clean"',
   startup: 'hb startup status',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1, or hb pump --as claude:coordinator --economy --land --continuous to start work by the agent pool\'s free places; add --detach from a chat to keep it running after the chat ends',
-  run: 'hb run hornbook-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1; a route held after a credits error is cleared with hb run --clear-route-hold claude/claude-sonnet-5-5 --as claude:coordinator',
+  run: 'hb run hornbook-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1; a stored hold on a route, after a credits error or a usage limit lifted early, is cleared with hb run --clear-route-hold claude/claude-sonnet-5-5 --as claude:coordinator',
   guide: 'hb guide',
   ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090; hb ui inspect /p/shop/tasks --tap ".step"',
   brief: 'hb brief --as claude:coordinator',

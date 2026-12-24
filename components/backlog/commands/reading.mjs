@@ -12,7 +12,7 @@ import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, projectOwner, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
-import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
+import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
 import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceWait } from '../task.mjs';
@@ -140,6 +140,7 @@ function nextAction(model, t, d, wait) {
   // A parent's stage follows its children and has no gates of its own; its action is to follow them.
   if (model.children.has(id)) return `parent: follow ${model.children.get(id).join(', ')}`;
   if (d.stage === 'READY') {
+    if (d.startHold && !d.claim) return `waits: ${startHoldLine(id, d.startHold)}`;
     const dependency = d.gates.find((g) => g.into === 'IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency'));
     return dependency ? `waits: ${dependency}` : `claim: hb task claim ${id} --as <you>`;
   }
@@ -306,7 +307,6 @@ export function briefOf(base, { ended } = {}) {
   const plan = briefPlan(model);
   // The tasks under a start hold (DH-2146): the plan leaves them out, and each is named once here.
   const held = ordered.flatMap((t) => { const h = model.derived(t.id).startHold; return h ? [{ task: t.id, ...h }] : []; });
-  const heldLine = (h) => `${startHoldText(h.task, h)}; clear with hb task start-hold ${h.task} --clear --reason "<why>"`;
   const mismatches = [...new Set([...plan.claim, ...plan.parallel])].flatMap((id) => branchMismatches(model, model.tasks.get(id)));
   // READY tasks the pump and hb deliver would start but cannot, as no coordinator or PO may also build them (DH-2153).
   const buildSplit = buildSplits(model, ordered.map((t) => t.id), { readyOnly: true });
@@ -340,7 +340,7 @@ export function briefOf(base, { ended } = {}) {
     ...mismatches.map((m) => `  warning: ${mismatchText(m)}`),
     ...(buildSplit.length ? ['builds stopped', ...buildSplit.map((g) => `  ${splitText(g)}`)] : []),
     ...(landingLines.length ? ['landing gaps', ...landingLines.map((l) => `  ${l}`)] : []),
-    ...(held.length ? ['held', ...held.map((h) => `  ${heldLine(h)}`)] : []),
+    ...(held.length ? ['held', ...held.map((h) => `  ${startHoldLine(h.task, h)}`)] : []),
     ...(hotFiles.length ? ['hot files', ...hotFiles.map((h) => `  ${shareLine(h)}`)] : []),
     'decisions', ...(decisions.length ? decisions.flatMap((d) => [`  ${d.task} ${d.kind}: ${d.text}`, ...(d.settle ? [`    settle: ${d.settle}`] : [])]) : ['  none']),
     ...(waiting.length ? ['waiting', ...waiting.map((w) => `  ${w.task} ${waitText(w)}`)] : []),
@@ -437,8 +437,10 @@ function startOf(loaded, actor, store) {
   const appointmentView = actor.kind === 'agent' && views.find((v) => v.via.has('owner') && !v.roles.has('coordinator'));
   const wideOwner = appointmentView && (model.receipts.get('*') ?? []).some((r) => r.type === 'delegation' && r.role === 'owner' && r.scope === '*' && r.delegate === actor.id && r.actor?.kind === 'human' && r.actor.id === appointmentView.owner);
   const appointmentScope = appointmentView ? (wideOwner ? '*' : appointmentView.id) : null;
-  const [first] = mine;
-  const also = mine.slice(1).filter(({ v }) => !first.v.peers.includes(v.id)).map(({ v }) => ({ task: v.id, stage: v.stage }));
+  // A held task is named only when nothing else waits on the actor (DH-2740).
+  const free = mine.filter(({ step }) => !step.held);
+  const [first, ...others] = free.length ? free : mine.slice(0, 1);
+  const also = others.filter(({ v }) => !first.v.peers.includes(v.id)).map(({ v }) => ({ task: v.id, stage: v.stage }));
   // hb-guide first for everyone, then the required skill of every role the actor holds.
   const holds = (role) => roles[role] > 0 || roles.delegations.includes(role) || roles.defaults.includes(role);
   const builds = roles.claims.length > 0 || roles.build > 0 || (!!defaults.implementer && matchesResponsibility(actor, defaults.implementer));

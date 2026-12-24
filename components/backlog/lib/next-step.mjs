@@ -13,10 +13,13 @@
 //   and owner, state.mjs handoverResumeOwner; on a paused task without one, the project's human owner, state.mjs
 //   projectOwner), peers: [id] (other VERIFY tasks the actor lands with this one),
 //   nextReady: the task a pool agent would claim next, once this one is DONE, pausedRuns: [run id] (the task's paused runs in
-//   hb's run journal, read at IDEA and REFINING), file: the task's path in the checkout }
-// Returns { mine, lines }: mine is true when the actor is the one who acts. A line is either a command to paste, alone,
+//   hb's run journal, read at IDEA and REFINING), groomHold, startHold (the task's hold in force, or undefined),
+//   file: the task's path in the checkout }
+// Returns { mine, lines, held }: mine is true when the actor is the one who acts; held is true when the lines only name a
+// hold, which the start screen offers after every other task (DH-2740). A line is either a command to paste, alone,
 // or a sentence; a sentence that leads into commands ends with a colon.
 
+import { startHoldText } from './groom.mjs';
 import { workflowRef } from './remotes.mjs';
 import { waitText } from './after-landing-wait.mjs';
 
@@ -142,10 +145,16 @@ export const cancelLines = (id, runs, as) => (runs ?? []).flatMap((run) => [
   `run ${run} of ${id} is paused, and hb puts off every new start of ${id} while it stands; cancel it first (its commits stay on the task branch):`,
   `hb run --cancel ${run} --as ${as}`]);
 
+// What a held task says in place of the command it holds back (DH-2740); neither starts with a command, because hb brief
+// prints a step's first line that does.
+export const groomHoldLine = (id, h) => `${id} is held from grooming (${h.reason}); clear it with hb task groom-hold ${id} --clear --reason "<why>"`;
+export const startHoldLine = (id, h) => `${startHoldText(id, h)}; clear with hb task start-hold ${id} --clear --reason "<why>"`;
+
 export function nextStep(v) {
   const step = stepFor(v);
-  // A product owner at IDEA, REFINING or READY (no claim yet) may also close the task.
-  if (v.roles.has('po') && ['IDEA', 'REFINING', 'READY'].includes(v.stage) && !v.claimant && !v.paused && !v.children?.length && v.coordinator) {
+  // A product owner at IDEA, REFINING or READY (no claim yet) may also close the task; a held one waits, so closing it is
+  // not offered in the hold's place.
+  if (!step.held && v.roles.has('po') && ['IDEA', 'REFINING', 'READY'].includes(v.stage) && !v.claimant && !v.paused && !v.children?.length && v.coordinator) {
     step.lines.push(...closeLines(v.id, v.actor ?? '<host>:<name>'));
   }
   // Should findings of a task review are advice: shown, never a stop for READY (DH-726).
@@ -159,6 +168,8 @@ function stepFor(v) {
   const has = (...roles) => roles.some((r) => v.roles.has(r));
   const mine = (...lines) => ({ mine: true, lines });
   const wait = (...lines) => ({ mine: false, lines });
+  // A hold is cleared by the task's coordinator or PO.
+  const held = (line) => ({ mine: has('coordinator', 'po'), held: true, lines: [line] });
   if (v.children?.length) return wait(`${id} is a parent: its stage follows its children ${v.children.join(', ')}; work on them`);
   if (v.stage === 'CLOSED') return wait(`${id} is closed; only its PO brings it back: hb task reopen ${id} --channel "<the PO's words and where>" --as ${v.po || '<po>'}`);
   if (v.stage === 'DONE') {
@@ -190,6 +201,8 @@ function stepFor(v) {
       // No role holds the task yet: whoever created it names them; the start screen offers it to nobody.
       // The first setup only where nothing names a role yet; otherwise the task's empty fields take the project's roles.
       if (!v.coordinator) return wait(...(v.unroled && !v.po && !v.owner ? noRoles(v, as) : fillRoles(v)));
+      // The hold keeps back the refining alone: open findings are still weighed and a groomed text still approved.
+      if (v.groomHold && !v.openTask && !v.onlyPo) return held(groomHoldLine(id, v.groomHold));
       // Where only the PO's approval is missing the PO's own line stays; hb deliver stops there too.
       if (solo(v) && (v.openTask || !v.onlyPo)) return mine(...cancelLines(id, v.pausedRuns, as), deliver(v, as));
       if (v.openTask) {
@@ -208,6 +221,7 @@ function stepFor(v) {
       }
       return wait(`${id} is being refined by its coordinator (${v.coordinator}); hb task status ${id} names what READY lacks`);
     case 'READY':
+      if (v.startHold && !v.claimant) return held(startHoldLine(id, v.startHold));
       if (v.waits) return wait(`${id} waits: ${v.waits}`);
       // A claim kept across a new version (a claimed groom) is renewed with hb task claim first; hb deliver claims only an unclaimed task.
       if (solo(v) && !v.claimant) return mine(deliver(v, as));

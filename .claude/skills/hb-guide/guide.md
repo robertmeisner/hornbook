@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.751.
+Applies to builder 0.12.752.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -378,6 +378,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/pump-inventory-retry.md`](guide/pump-inventory-retry.md): When a build the pump claimed from READY is refused once because Archon's run list could not be read, the pump keeps the claim and starts that build again in its next cycle; only a second such refusal of the same start stops its claiming.
 - [`guide/acceptance-checks.md`](guide/acceptance-checks.md): `hb acceptance <id>` prints the test commands to run before you accept a delivered task: one per test file its Acceptance Criteria name, for the commit its integration verified, without starting a delivery or running the whole suite.
   - [The command](guide/acceptance-checks.md#the-command)
+  - [What the review answered](guide/acceptance-checks.md#what-the-review-answered)
   - [Output](guide/acceptance-checks.md#output)
   - [Exit codes](guide/acceptance-checks.md#exit-codes)
 - [`guide/pump-recording-wait.md`](guide/pump-recording-wait.md): When a build or groom ends, the process that started it records the result while it holds the run's record lock. [`hb pump`](guide/parallel.md#keeping-the-places-full) waits for that recording to finish instead of calling the run blocked, counting a wasted check or releasing it as cut off by a restart.
@@ -451,8 +452,9 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/clean-success.md`](guide/clean-success.md): After a batch, compare the space used by successful and failed runs while keeping failed work for diagnosis. Run the preview from the project checkout. It fetches origin and lists what would go.
   - [Save a snapshot for Overview](guide/clean-success.md#save-a-snapshot-for-overview)
   - [Confirm removal](guide/clean-success.md#confirm-removal)
-- [`guide/lane-reports.md`](guide/lane-reports.md): A project can let a lane that only adds reports use the full test pass of its exact starting commit. The lane still checks the new head and shows which work it reused.
+- [`guide/lane-reports.md`](guide/lane-reports.md): A project can let a lane that only adds reports, or only corrects documents the project lists, use the full test pass of its exact starting commit. The lane still checks the new head and shows which work it reused.
   - [Enable the exception](guide/lane-reports.md#enable-the-exception)
+    - [Switch on document edits](guide/lane-reports.md#switch-on-document-edits)
   - [What qualifies](guide/lane-reports.md#what-qualifies)
   - [Read the evidence](guide/lane-reports.md#read-the-evidence)
 - [`guide/release-archives.md`](guide/release-archives.md): Install **Node.js 22 or newer** and **Git** first. Check them with `node --version` and `git --version`. Put Node on a trusted absolute PATH outside your project. The launcher skips relative entries and Node inside the working directory. You also need tar to unpack the download.

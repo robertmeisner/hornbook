@@ -2,7 +2,7 @@
 // exact markup the views wrote by hand before, so the pages stay as they were.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { STAGES, ago, badge, bar, byStage, card, chip, criterionLine, dash, details, escapeHtml, fold, markdown, problems, stableLink, table, taskLink, unwrap } from '../src/ui-components.mjs';
+import { STAGES, ago, badge, bar, byStage, card, chip, criterionLine, dash, details, escapeHtml, fold, howLink, markdown, problems, stableLink, table, taskLink, unwrap } from '../src/ui-components.mjs';
 
 const HOSTILE = '<script>"&';
 const SAFE = '&lt;script&gt;&quot;&amp;';
@@ -91,4 +91,13 @@ test('criterionLine renders criterion Markdown inline with its mark and escapes 
   assert.ok(!markdown('shop', 'see [label](docs/x.md)').includes('<a '), 'a link in task text is not an anchor');
   assert.equal(unwrap('<p>one</p>\n'), 'one');
   assert.equal(unwrap('<p>one</p>\n<p>two</p>\n'), '<p>one</p>\n<p>two</p>\n', 'two paragraphs keep their wrappers');
+});
+
+// DH-2877: a list of a page's links tells its question marks apart.
+test('each question mark says which section it explains, with the section\'s apostrophe back in its place', () => {
+  const name = (anchor) => { const m = /aria-label="([^"]*)" title="([^"]*)">\?<\/a>$/.exec(howLink('shop', 'workflows', anchor)); assert.equal(m[1], m[2], 'the hover says the same'); return m[1]; };
+  assert.equal(name('the-run-list'), 'How this works: the run list');
+  assert.equal(name('a-runs-page'), "How this works: a run&#39;s page");
+  assert.equal(name('reading-any-workflows-graph-and-describing-your-steps'), "How this works: reading any workflow&#39;s graph and describing your steps");
+  assert.equal(name(undefined), 'How this works', 'a mark with no section keeps the plain name');
 });

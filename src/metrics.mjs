@@ -129,8 +129,9 @@ export const evidenceCodeHash = (sources) => {
 };
 
 // `since` (a nanosecond BigInt) skips, unopened, a run whose final verdict is dated before it unless a kept run names its task or a completion needs its build mapping.
-// `progress(read, total)` is called once before the first run is read and after each one.
-export function readMetricSources(project, activation = readMetricActivations(project), { home, since, until, progress } = {}) {
+// `progress(read, total)` is called once before the first run is read and after each one; `ledgerProgress(read, total)`
+// likewise for the ledger commits still to replay.
+export function readMetricSources(project, activation = readMetricActivations(project), { home, since, until, progress, ledgerProgress } = {}) {
   const journal = { status: 'readable', invalid: 0, unknownTimes: 0 };
   const runRecords = { missing: 0, invalid: 0, mismatched: 0 };
   let content;
@@ -193,7 +194,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   const finals = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed');
   const tasksOf = entry => (launchTasksByRun.get(entry.run) ?? []).map(launch => launch.task);
   const ended = entry => { const at = since === undefined ? null : timestamp(entry.at); return at !== null && at < since; };
-  const ledger = readLedgerHistory(project);
+  const ledger = readLedgerHistory(project, { progress: ledgerProgress });
   const receipts = receiptLinks(project, ledger);
   const keptTasks = new Set(finals.filter(entry => !ended(entry)).flatMap(tasksOf));
   const olderBuilds = [];
@@ -428,10 +429,13 @@ export function countWindow(sources, [since, until], by) {
   };
 }
 
+// The shape of a report. The Metrics page shows a kept report of another hb version only when it has this one (DH-2885).
+export const REPORT_SCHEMA = 2;
+
 export function metricsReport(projects, windows, by) {
   const measures = Object.fromEntries(Object.entries(metricCatalogue).map(([id, { name, definition, unit, source, target }]) =>
     [id, { name, definition, unit, source, ...(target !== undefined && { target }), observed: observedKind(id) }]));
-  return { schemaVersion: 2, measures, projects: projects.map(({ project, sources }) => {
+  return { schemaVersion: REPORT_SCHEMA, measures, projects: projects.map(({ project, sources }) => {
     const current = cohortWindow(sources, windows.current, by), previous = cohortWindow(sources, windows.previous, by);
     // DH-1264: the dashboard's headline values, for every cohort either window holds, and the releases of both windows.
     const keys = [...new Set([...current.cohorts, ...previous.cohorts])];

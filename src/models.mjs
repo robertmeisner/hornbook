@@ -426,7 +426,8 @@ export function parsedModels(parseNodes, text) {
 // The provider profile bundle a release records (DH-1169): the hashed roster in provider-profiles.json is the authority,
 // release.json is a copy, and each variant is checked against its recorded bytes and its own effective workflow facts.
 // It lives here, away from host.mjs, so both the builder host and the engine provisioning can verify it without a cycle.
-export function providerProfileFacts(release, dir, parser = {}) {
+// `wanted(profile, workflow)` names the variants to parse; the others are only checked against their recorded bytes.
+export function providerProfileFacts(release, dir, parser = {}, wanted = () => true) {
   const recorded = release?.providerProfiles;
   if (!recorded) return null;
   const id = release?.id ?? '(unknown)';
@@ -442,6 +443,7 @@ export function providerProfileFacts(release, dir, parser = {}) {
       let text;
       try { text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'); } catch { refuse(`profile ${profile.id} variant ${workflow} is missing`); }
       if (hashFile(file) !== hash) refuse(`profile ${profile.id} variant ${workflow} differs from its recorded bytes`);
+      if (!wanted(profile.id, workflow)) continue;
       if (typeof parser.checkGateRules === 'function') {
         try {
           if (!same(parser.checkGateRules(`${profile.id}/${workflow}`, text), profile.gates?.[workflow])) refuse(`profile ${profile.id} gates for ${workflow} disagree with its variant`);

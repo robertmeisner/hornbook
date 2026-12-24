@@ -18,7 +18,21 @@ const HELP_COMMANDS = [
   ['hb doctor', 'checks this harness and project setup, and names what to fix'],
 ];
 
-// DH-1478: a view's help is shown whole up to this many words; a longer one shows its first sentence, the rest folded.
+// DH-2880: what each view is for, in one plain sentence that opens its card before the view's own help text. A view without
+// one here (a project's or a test's own) opens with the help text's first sentence.
+const PURPOSE = {
+  overview: 'See at a glance what needs you, what is running and what was finished lately.',
+  workflows: 'Follow a run: what it is doing now, what it did and how long it took.',
+  tasks: 'Find a task, see how far it is and read what was agreed for it.',
+  docs: "Read and search the project's documents without leaving this page.",
+  decisions: 'See what waits for a decision and look up what was already decided.',
+  metrics: 'Check whether the work gets faster, cheaper and better over the weeks.',
+  setup: 'Check how hb is set up here and which models do the work.',
+  improvements: 'See which changes to the way of working helped, which did not and what was suggested next.',
+  manual: 'Look up what a part of this page, or a word on it, means.',
+};
+
+// DH-1478: a view's help is shown whole up to this many words; a longer one is folded behind More.
 const WHOLE_WORDS = 80;
 
 // The id of a manual page's title heading, so a card's manual link names a heading; none for a missing page.
@@ -35,8 +49,10 @@ function titleId(page) {
 // One card per view: its icon and label linking the view, its help text, and its manual page when it declares one.
 function viewCard(key, view) {
   const words = view.help.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
-  const end = words > WHOLE_WORDS ? /[.!?](?=\s|$)/.exec(view.help) : null;
-  const at = end ? end.index + 1 : view.help.length;
+  const purpose = Object.hasOwn(PURPOSE, view.id) ? PURPOSE[view.id] : '';
+  const long = words > WHOLE_WORDS;
+  const end = long && !purpose ? /[.!?](?=\s|$)/.exec(view.help) : null;
+  const at = end ? end.index + 1 : long && purpose ? 0 : view.help.length;
   const rest = view.help.slice(at).trim();
   const manual = view.manual && view.id !== 'manual';
   const anchor = manual ? titleId(view.manual) : undefined;
@@ -45,7 +61,7 @@ function viewCard(key, view) {
   const points = rest ? rest.split(/(?<=[.!?])\s+(?=[A-Z<])/).map((s) => `<li>${s}</li>`) : [];
   if (points.length && link) points.push(`<li><a href="${manualHref(key, view.manual, anchor)}">More in the manual</a></li>`);
   return `<article class="help-card"><h3><a href="/p/${encodeURIComponent(key)}/${encodeURIComponent(view.id)}">${view.icon} ${escape(view.label)}</a>${link && ` ${link}`}</h3>
-<p>${view.help.slice(0, at)}</p>${points.length ? details('More', `<ul class="help-points">${points.join('')}</ul>`) : ''}</article>`;
+${purpose && `<p>${purpose}</p>`}${at ? `<p>${view.help.slice(0, at)}</p>` : ''}${points.length ? details('More', `<ul class="help-points">${points.join('')}</ul>`) : ''}</article>`;
 }
 
 // DH-1858: the photos behind the view titles, folded at the end: each photo once (a scene may use one photo for both

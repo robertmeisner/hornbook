@@ -60,6 +60,13 @@ export const LIVE_SCRIPT = `(() => {
     return Boolean(f && f.closest && f.closest('[data-live]') && f.matches(FIELD) && !f.matches('.flow-mode'));
   };
   const fresh = (from) => { for (const s of from.querySelectorAll('script')) s.remove(); return [...from.childNodes].map((n) => document.importNode(n, true)); };
+  // A focused link outside every keyed item, a question mark or a counter, is found again by its address and its
+  // place among the links to it.
+  const linkFocus = (box) => {
+    const f = document.activeElement, href = f && f.getAttribute && f.getAttribute('href');
+    const same = () => [...box.querySelectorAll('a')].filter((a) => a.getAttribute('href') === href), at = href ? same().indexOf(f) : -1;
+    return () => { if (at >= 0) (same()[at] ?? same()[0])?.focus({ preventScroll: true }); };
+  };
   const swap = (part, next) => {
     const list = part.getAttribute('data-live') === 'runs' && part.querySelector('.runs-scroll');
     const scroll = list?.scrollLeft;
@@ -74,6 +81,7 @@ export const LIVE_SCRIPT = `(() => {
     // The focused element, as the keyed item it sits in and its place among that item's focusable elements.
     const f = document.activeElement, owner = f && f.closest && f.closest('[data-live]') === part ? f.closest('[data-key]') : null;
     const focusKey = owner && owner.getAttribute('data-key'), focusAt = owner ? [owner, ...owner.querySelectorAll(FOCUS)].indexOf(f) : -1;
+    const refocus = owner ? null : linkFocus(part);
     // DH-1941: a resting page holds its highlights still, so an item lit during the rest stays lit until the page wakes.
     const lit = document.documentElement.hasAttribute('data-rest') ? [...part.querySelectorAll('.live-changed')].map((e) => e.getAttribute('data-key')) : [];
     const mode = part.getAttribute('data-live') === 'run-graph' && part.querySelector('.flow-mode:checked');
@@ -94,6 +102,7 @@ export const LIVE_SCRIPT = `(() => {
     const again = focusKey && [...part.querySelectorAll('[data-key]')].find((e) => e.getAttribute('data-key') === focusKey);
     const target = again && focusAt >= 0 && [again, ...again.querySelectorAll(FOCUS)][focusAt];
     if (target) target.focus({ preventScroll: true });
+    refocus?.();
     const cols = [...part.querySelectorAll('.stage-col')];
     if (stage && cols.some((c) => c.getAttribute('data-stage') === stage)) for (const c of cols) c.classList.toggle('shown', c.getAttribute('data-stage') === stage);
     const tabs = current || focused ? [...part.querySelectorAll('[data-stage]')] : [];
@@ -130,7 +139,11 @@ export const LIVE_SCRIPT = `(() => {
       parts.forEach((p, i) => swap(p, found[i]));
       selection?.refreshed();
       const bar = document.querySelector('.counters'), nextBar = next.querySelector('.counters');
-      if (bar && nextBar) bar.replaceChildren(...fresh(nextBar));
+      if (bar && nextBar) {
+        const refocus = linkFocus(bar);
+        bar.replaceChildren(...fresh(nextBar));
+        refocus();
+      }
       // DH-1989: the computer readout takes the answer's, before the top bar's counters and before the menu's footer.
       for (const [box, anchor] of [['.topbar', '.bar-leading'], ['.side-body', '.side-foot']]) {
         const old = document.querySelector(box + ' .host-load'), got = next.querySelector(box + ' .host-load'), at = document.querySelector(box + ' ' + anchor);
@@ -187,7 +200,7 @@ export const LIVE_STATUS = '<span class="live-status" id="live-status"></span>';
 // item's highlight fades over two seconds, a static outline under reduced motion; an updated part stops the page-open
 // pulse of the Needs you cards that did not change. DH-1844: below 760 px the status line hangs on a small pill under the
 // header row's right edge, over the page's top margin, so the row stays one line; DH-1900: on the opaque panel colour, so scrolled text never reads through it;
-// DH-1951: a release banner right under the bar moves down past the pill, so the pill never covers its first line.
+// DH-1951, DH-2877: the line with the project's name keeps clear of the pill, so the pill never covers what follows it.
 export const LIVE_STYLE = `
 [data-live]{display:contents}
 .live-status{color:var(--muted);font-size:var(--text-xs);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -196,5 +209,4 @@ export const LIVE_STYLE = `
 .live-updated .attention:not(.live-changed),.live-updated .stage-card:not(.live-changed){animation:none}
 @media (prefers-reduced-motion: reduce){.live-changed{animation:none;outline-color:var(--accent)}}
 @media (max-width:760px){.live-status{position:absolute;top:100%;right:14px;margin-top:2px;padding:0 8px;line-height:16px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--panel)}}
-@media (max-width:760px){.topbar+.release-banner{margin-top:24px}}
 `;

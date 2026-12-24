@@ -87,7 +87,7 @@ const fact = (card, name) => card.match(new RegExp(`<dt>${name}</dt><dd>([\\s\\S
 const plain = (html) => html.replace(/<[^>]*>/g, '');
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
-test('log: one card per active entry with the option as its title, the id in small text, why and the decision in words, with no legend', async (t) => {
+test('log: one card per active entry with the option as its title, the id in small text, why and the result in words, with no legend', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
     const nav = await readPage(at('/p/shop/backlog'));
     assert.match(nav, /<a class="section-link" href="\/p\/shop\/improvements">[\s\S]*?Improvements<\/a>/, 'the navigation names the Improvements view');
@@ -105,11 +105,11 @@ test('log: one card per active entry with the option as its title, the id in sma
     }
     assert.match(o1, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster grooms<\/dd>/);
     assert.match(o3, /<dl class="opt-facts"><dt>Why<\/dt><dd>Cheaper runs<\/dd>/);
-    // The decision in words, with the status colour class kept.
-    assert.equal(fact(o2, 'Decision'), '<span class="opt-status works">keep</span>');
-    assert.equal(fact(o3, 'Decision'), '<span class="opt-status fails">drop</span>');
-    assert.equal(fact(o1, 'Decision'), '<span class="opt-status unclear">still measuring</span>');
-    // DH-1738: no legend paragraph between the title and the log; Help explains the decision words instead. DH-1846: no lead.
+    // The result in words (DH-2880), with the status colour class kept.
+    assert.equal(fact(o2, 'Result'), '<span class="opt-status works">Worked</span>');
+    assert.equal(fact(o3, 'Result'), '<span class="opt-status fails">Failed</span>');
+    assert.equal(fact(o1, 'Result'), '<span class="opt-status unclear">Unclear</span>');
+    // DH-1738: no legend paragraph between the title and the log; Help explains the result words instead. DH-1846: no lead.
     assert.match(body, /<h1>Improvements<\/h1><a class="how-link"[^>]*>\?<\/a>\s*<p class="stable">/, 'the stable link follows the title, no lead or legend between');
     assert.ok(!body.includes('imp-legend'), 'the page holds no legend');
   });
@@ -154,10 +154,10 @@ test('help: every card\'s More is a list of points of at most 400 characters, en
   });
 });
 
-test('help: the Improvements card explains the decision words and the next-check day', async (t) => {
+test('help: the Improvements card explains the result words and the next-check day', async (t) => {
   await withPage(t, fixture(), async ({ at }) => {
     const card = plain(helpCards(await readPage(at('/p/shop/help'))).improvements);
-    for (const words of ['keep means', 'drop means', 'still measuring means', 'Next check is the day', "twice the log's half-life", 'overdue']) assert.ok(card.includes(words), `Help explains ${words}`);
+    for (const words of ['Worked means', 'Failed means', 'Unclear means', 'No result recorded', 'Next check is the day', "twice the log's half-life", 'overdue']) assert.ok(card.includes(words), `Help explains ${words}`);
   });
 });
 
@@ -317,7 +317,7 @@ function rows(log) {
     .map((m) => [m[2].match(/id="entry-(\w+)"/)[1], { summary: m[1], body: m[2] }]));
 }
 
-test('rows: each active entry is one closed row whose summary shows the short title, the decision in words and the next check, with delivery links', (t) => {
+test('rows: each active entry is one closed row whose summary shows the short title, the result in words and the next check, with delivery links', (t) => {
   const log = section(rowView(t), 'Optimisation log');
   assert.ok(!/<details class="opt-row" open/.test(log), 'every row is closed');
   const all = rows(log);
@@ -333,22 +333,22 @@ test('rows: each active entry is one closed row whose summary shows the short ti
     assert.ok(!title(id).includes('DH-12'));
     assert.match(row.summary, /opt-status/);
   }
-  assert.match(all.O4.summary, /<span class="opt-status unclear">still measuring<\/span>/);
-  assert.match(all.O5.summary, /<span class="opt-status works">keep<\/span>/);
+  assert.match(all.O4.summary, /<span class="opt-status unclear">Unclear<\/span>/);
+  assert.match(all.O5.summary, /<span class="opt-status works">Worked<\/span>/);
   assert.match(all.O6.summary, /<span class="opt-status">retired<\/span>/);
   assert.match(plain(all.O1.summary), /Next check 2026-12-14/);
   assert.match(plain(all.O4.summary), /Overdue since 2026-10-15/);
   assert.match(all.O1.summary, /href="\/p\/shop\/task\/DH-12">DH-12<\/a> DONE/);
 });
 
-test('groups: rows sit under delivery headings in that order, an empty group is left out, and a flagged entry is first in its group', (t) => {
+test('groups: rows sit under result headings in that order, an empty group is left out, and a flagged entry is first in its group', (t) => {
   const groups = (log) => [...log.matchAll(/<h3 class="opt-group">([^<]+)<\/h3>([\s\S]*?)(?=<h3 class="opt-group">|$)/g)]
     .map((m) => [m[1], Object.keys(rows(m[2]))]);
   assert.deepEqual(groups(section(rowView(t), 'Optimisation log')), [
-    ['Done', ['O5', 'O4', 'O1']], ['Unmapped', ['O2', 'O3', 'O6', 'O7']],
+    ['Worked', ['O5', 'O1', 'O7']], ['Failed', ['O3']], ['Unclear', ['O4', 'O2']], ['No result recorded', ['O6']],
   ]);
   const some = ROW_ENTRIES.filter((e) => ['O2', 'O7', 'O1'].includes(e.id));
-  assert.deepEqual(groups(section(rowView(t, some), 'Optimisation log')), [['Done', ['O1']], ['Unmapped', ['O2', 'O7']]], 'empty groups are left out');
+  assert.deepEqual(groups(section(rowView(t, some), 'Optimisation log')), [['Worked', ['O1', 'O7']], ['Unclear', ['O2']]], 'empty groups are left out');
 });
 
 // DH-1729: the row's latest evidence is the newest line only: its day and its pairs, or its first sentence when it states none.
@@ -356,9 +356,13 @@ test('pairs: the expanded row shows the newest evidence line\'s day and up to tw
   const all = rows(section(rowView(t), 'Optimisation log'));
   const pairs = (id) => [...all[id].body.matchAll(/<span class="opt-pair">([^<]*)<\/span>/g)].map((m) => m[1]);
   const latest = (id) => all[id].body.match(/<span class="imp-why opt-pairs">([\s\S]*?)<\/span><\/dd>/)?.[1];
-  assert.deepEqual(pairs('O1'), ['first-time pass 82% → 97%'], 'the newest line, with "to"');
+  // DH-2880: a pair that Measured shows from the newest line is not said a second time.
+  assert.deepEqual(pairs('O1'), [], 'its numbers stand under Measured');
+  assert.equal(plain(fact(all.O1.body, 'Measured')), 'first-time pass 82% → 97%', 'the newest line, with "to"');
   assert.match(latest('O1'), /^<span class="opt-when">2026-11-30<\/span> /, 'with its day');
-  assert.deepEqual(pairs('O4'), ['grill time 5 min → 7 min'], 'the from before the numbers is dropped and the first unit taken from the second');
+  assert.deepEqual(pairs('O4'), [], 'its numbers stand under Measured');
+  assert.equal(plain(fact(all.O4.body, 'Measured')), 'grill time 5 min → 7 min', 'the from before the numbers is dropped and the first unit taken from the second');
+  assert.equal(plain(latest('O4')), '2026-10-01 Numbers under Measured');
   assert.deepEqual(pairs('O2'), [], 'an older line\'s pairs are not the latest evidence');
   assert.equal(plain(latest('O2')), '2026-11-29 Still unclear on DH-12', 'the newest line without numbers is shown as its sentence');
   assert.equal(plain(latest('O3')), '2026-11-28 Worse on DH-12, see the runs report');
@@ -378,7 +382,9 @@ test('latest evidence: a row shows the newest line\'s day and its first sentence
   assert.equal(latest('O1'), '<span class="opt-when">2026-12-09</span> <span class="opt-said">Confirmed on the runs report of the day. …</span>', 'the day and the first sentence, the rest folded');
   assert.ok(!all.O1.summary.includes('No before/after numbers recorded') && !all.O1.body.includes('opt-pair"'), 'no no-numbers note and no older pair');
   assert.ok(all.O1.body.includes('Pass rate held at 80 percent over 12 builds.'), 'the full line stays in the opened card');
-  assert.equal(latest('O2'), '<span class="opt-when">2026-12-05</span> <span class="opt-pair">pass rate 80% → 90%</span>', 'a pair on the newest line still shows');
+  // DH-2880: the numbers of the newest line stand once, under Measured.
+  assert.equal(plain(latest('O2')), '2026-12-05 Numbers under Measured', 'the pair is not said twice');
+  assert.match(fact(all.O2.body, 'Measured'), /<li>Pass rate 80% → 90%<\/li>/);
   assert.equal(latest('O3'), '<span class="opt-when">2026-11-02</span> <span class="opt-said">Held on &lt;b&gt;every&lt;/b&gt; lane</span>', 'a one-sentence line, escaped, with nothing folded');
   const summary = body.match(/<p class="imp-summary">([\s\S]*?)<\/p>/)[1];
   assert.match(plain(summary), / · log last updated 2026-12-09 · /, 'the newest evidence day across all entries');
@@ -390,7 +396,7 @@ test('open: a row opens to the full card with its option, id, facts and evidence
   const all = rows(section(rowView(t), 'Optimisation log'));
   const card = all.O1.body;
   assert.match(card, /^<article class="opt-entry" id="entry-O1"><header><h3 class="opt-title">DH-12: Cache the suite between builds<\/h3> <small class="opt-id">O1<\/small><\/header>/, 'the full option stays the card title');
-  assert.match(card, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster<\/dd>[\s\S]*?<dt>Measured<\/dt><dd><ul class="ba"><li>Pass rate 10% → 20%<\/li>/, 'the card keeps its own Measured output');
+  assert.match(card, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster<\/dd>[\s\S]*?<dt>Measured<\/dt><dd><ul class="ba"><li>first-time pass 82% → 97%<\/li>/, 'the card keeps its own Measured output');
   assert.match(card, /<details class="more"><summary>Evidence<\/summary>[\s\S]*<a class="task-link" href="\/p\/shop\/task\/DH-12">DH-12<\/a>/, 'the evidence fold keeps its task links');
 });
 
@@ -478,7 +484,7 @@ test('lessons: a lesson over 160 characters is cut on a word with its task link 
   assert.match(items[1], new RegExp(`^<strong class="imp-title">Short</strong><span class="imp-ref"><a class="task-link" href="/p/shop/task/DH-2">DH-2</a></span><p class="imp-why">2026-11-05: ${LESSON}</p></li>`), 'a short lesson renders as one row, its link beside its title');
 });
 
-test('summary: a fold after the log holds the four log counts, the log\'s last update, the suggestions and the open improvement and intake tasks', (t) => {
+test('summary: a fold after the log holds the overdue count, the log\'s last update, the suggestions and the open improvement and intake tasks', (t) => {
   const { dir, box } = journalDir(t);
   recordRun(dir, box, 'run-1', { suggestions: { implement: [1, 2, 3].map((i) => ({ kind: 'task', change: `C${i}`, evidence: 'e' })) }, provenance: 'none' });
   const tasks = Array.from({ length: 10 }, (_, i) => ({ id: `DH-${i + 1}`, title: `T${i + 1}`, stage: 'IDEA', labels: ['improvement'] }))
@@ -489,8 +495,8 @@ test('summary: a fold after the log holds the four log counts, the log\'s last u
   const line = first.match(/<summary>Log and run totals<\/summary><p class="imp-summary">([\s\S]*?)<\/p>/)?.[1];
   assert.ok(line, 'the totals are folded');
   assert.ok(body.indexOf('<p class="imp-summary">') > body.indexOf('<h2>Optimisation log'));
-  // An overdue entry also counts under its decision; the unknown status counts under none of the three; all 10 open tasks count, not the 8 listed.
-  assert.equal(plain(line), '3 kept · 2 still measuring · 1 dropped · 2 overdue for a re-check · log last updated 2026-11-30 · 3 suggestions from runs · 10 open improvement and intake tasks');
+  // DH-2880: the counts by result stand on the filters alone; all 10 open tasks count, not the 8 listed.
+  assert.equal(plain(line), '2 overdue for a re-check · log last updated 2026-11-30 · 3 suggestions from runs · 10 open improvement and intake tasks');
   assert.ok(!section(body, 'Optimisation log').includes('opt-summary'), 'the log has no summary line of its own');
 });
 
@@ -638,7 +644,7 @@ test('journal: a missing journal is named, and only the latest 50 rows are read'
   });
 });
 
-test('delivery uses unique option and rule tasks, independently of evidence and decision', (t) => {
+test('each row links its unique option and rule tasks with their stage, independently of evidence and result', (t) => {
   const tasks = ['DONE', 'READY', 'IMPLEMENTING', 'CLOSED', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'REFINING', 'IDEA']
     .map((stage, i) => ({ id: 'DH-' + (i + 1), stage, condition: i === 4 ? 'PAUSED' : null }));
   const entries = ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-8', 'DH-9',
@@ -649,8 +655,8 @@ test('delivery uses unique option and rule tasks, independently of evidence and 
   entries[12].effect = '<faster> ' + 'x'.repeat(300);
   const log = section(viewOf(entries, t, { tasks }), 'Optimisation log');
   const all = rows(log);
-  assert.deepEqual(Object.keys(all), ['O14','O13','O7','O6','O3','O9','O8','O2','O1','O5','O11','O4','O12','O10']);
-  assert.match(all.O1.summary, /still measuring/);
+  assert.deepEqual(Object.keys(all), entries.map(e => e.id).reverse());
+  assert.match(all.O1.summary, /Unclear/);
   assert.match(all.O5.summary, /REVIEW · PAUSED/);
   assert.match(all.O10.summary, /DH-99 · Missing task/);
   assert.doesNotMatch(all.O10.summary, /href="[^"]*DH-99/);
@@ -660,12 +666,11 @@ test('delivery uses unique option and rule tasks, independently of evidence and 
   assert.match(all.O13.summary, /&lt;faster&gt; x{300}/);
   assert.deepEqual([...all.O13.summary.matchAll(/href="\/p\/shop\/task\/(DH-\d+)">[^<]+<\/a> (\w+)/g)].map(m => m.slice(1)), [['DH-1','DONE'],['DH-3','IMPLEMENTING']]);
   assert.match(all.O13.body, /Use DH-3 with DH-1/);
-  assert.match(log, /Done <strong>1<\/strong>/);
-  assert.match(log, /In progress <strong>5<\/strong>/);
+  assert.match(log, /Unclear <strong>14<\/strong>/);
   assert.match(log, /All <strong>14<\/strong>/);
 });
 
-test('delivery distinguishes empty and unavailable task readings', (t) => {
+test('an empty log and an unavailable task list are told apart', (t) => {
   const empty = viewOf([], t);
   assert.match(empty, /All <strong>0<\/strong>/);
   assert.match(empty, /No active entries/);
@@ -688,4 +693,37 @@ test('overdue entries remain visible beyond the fold limit even with missing rea
     assert.match(body, /Unreadable evidence/);
   }
   assert.match(log, /Show 1 more/);
+});
+
+// DH-2880: an entry that holds numbers never says that it has none.
+test('measured: a before and after in the general form shows, a single number leaves the part out, and only a date and a task id keep the sentence', (t) => {
+  const entry = (id, ...lines) => ({ id, option: `Option ${id}`, status: 'works', evidence: lines.map((text, i) => ({ date: `2026-12-0${i + 1}`, actor: 'a', text })) });
+  const cards = logCards(viewOf([
+    entry('O1', 'check time 40 min -> 30 min', 'check time 27 min -> 19 min on DH-7; kept for heavy tasks', 'Still fine on DH-9'),
+    entry('O2', 'A landing took 19 minutes alone'),
+    entry('O3', 'Seen on 2026-12-01 in DH-12'),
+    entry('O4', 'Held.', 'grill time 7 min -> 5 min on DH-7; kept for heavy tasks'),
+    entry('O5', 'Tried with model gpt-6.2 on 2026-12-01T10:15:00.000Z'),
+  ], t));
+  assert.equal(fact(cards.O1, 'Measured'), '<ul class="ba"><li>check time 27 min → 19 min</li></ul>', 'the newest line that holds a pair');
+  assert.equal(fact(cards.O2, 'Measured'), undefined, 'numbers but no pair: the part is left out');
+  assert.ok(!cards.O2.includes('No before/after numbers'));
+  for (const id of ['O3', 'O5']) assert.equal(plain(fact(cards[id], 'Measured')), 'No before/after numbers recorded yet', `${id}: a date, a task id or a name is no measurement`);
+  assert.equal(plain(fact(cards.O4, 'Measured')), 'grill time 7 min → 5 min');
+  assert.equal(plain(fact(cards.O4, 'Latest')), '2026-12-02 kept for heavy tasks', 'Latest shows the line without repeating its numbers');
+});
+
+test('measured: the newest line with a before and after decides, whichever form it or an older line has', (t) => {
+  const entry = (id, ...lines) => ({ id, option: `Option ${id}`, status: 'works', evidence: lines.map((text, i) => ({ date: `2026-12-0${i + 1}`, actor: 'a', text })) });
+  const cards = logCards(viewOf([
+    entry('O1', 'pass rate 80% -> 90%', 'check time 27 min -> 19 min', 'Still fine'),
+    entry('O2', 'median build wall time 25.1 min -> 17.8 min; build pass rate 95.6% -> 92.5%'),
+    entry('O3', 'check time 27 min -> 19 min', 'pass rate 80% -> 90%'),
+    entry('O4', 'pass rate 80% -> 90%', 'median wall time from 49 to 41 min'),
+  ], t));
+  const measured = (id) => [...fact(cards[id], 'Measured').matchAll(/<li>(.*?)<\/li>/g)].map((m) => plain(m[1]));
+  assert.deepEqual(measured('O1'), ['check time 27 min → 19 min'], 'an older pass rate does not hide a newer pair');
+  assert.deepEqual(measured('O2'), ['median build wall time 25.1 min → 17.8 min', 'build pass rate 95.6% → 92.5%'], 'both numbers of the line, and no dash for one of them');
+  assert.deepEqual(measured('O3'), ['Pass rate 80% → 90%', 'Median wall time —'], 'a newer pass rate goes before an older pair');
+  assert.deepEqual(measured('O4'), ['Pass rate 80% → 90%', 'Median wall time 49 min → 41 min'], 'a measure in a looser wording is no dash');
 });

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { taskSize } from '../components/backlog/lib/format.mjs';
 import { usdSum } from './costs.mjs';
-import { DAY, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
+import { DAY, REPORT_SCHEMA, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
 import { LATER_FIX_MEASURES, repairLinks } from './metrics-later-fixes.mjs';
 import { qualityRows } from './metrics-quality.mjs';
 import { MODEL_CLASSES, modelClassOf, readProjectModelClasses } from './model-classes.mjs';
@@ -63,7 +63,9 @@ export function recordedProfile(...records) {
   return selected;
 }
 
-function profileModels(mapping, release, names, profile) {
+// `chosen` holds the profile and workflow names the project's runs and launches selected in this release: every variant is
+// checked against its recorded bytes, and only those are parsed (DH-2885).
+function profileModels(mapping, release, names, profile, chosen) {
   const { retained, dir } = mapping;
   if (retained.id !== release || !label(profile.variant)) return null;
   if (!Object.hasOwn(mapping, 'profiles')) {
@@ -71,7 +73,7 @@ function profileModels(mapping, release, names, profile) {
     try {
       const safe = retained.providerProfiles?.profiles?.every(p => bareFileName(p.id)
         && Object.keys(p.variants ?? {}).every(bareFileName));
-      if (safe) mapping.profiles = providerProfileFacts(retained, dir, { parseNodes }).profiles;
+      if (safe) mapping.profiles = providerProfileFacts(retained, dir, { parseNodes }, (id, name) => chosen.has(`${id}/${name}`)).profiles;
     } catch { /* an unverifiable roster affects only profiled runs */ }
   }
   const matches = mapping.profiles.filter(p => p.id === profile.id);
@@ -92,13 +94,21 @@ function profileModels(mapping, release, names, profile) {
 export function readCohorts(project, { runs, launches, launchWorkflows, ledger }) {
   const classes = readProjectModelClasses(project);
   const mappings = new Map(), entries = new Map(), perWorkflow = new Map();
+  const chosen = new Map();
+  const choose = (release, names, profile) => {
+    if (!release || !profile) return;
+    if (!chosen.has(release)) chosen.set(release, new Set());
+    for (const name of names) chosen.get(release).add(`${profile.id}/${name}`);
+  };
+  for (const l of launches) choose(l.release, [launchWorkflows?.get(l), l.workflow], l.profile);
+  for (const run of runs) choose(run.release, [run.workflowRaw, run.workflow], run.profile);
   const mapped = (release, rawName, workflow, profile) => {
     if (profile === false) return 'unknown';
     const id = JSON.stringify([release, rawName, workflow, profile?.id, profile?.variant, profile?.workflow, profile?.source]);
     if (perWorkflow.has(id)) return perWorkflow.get(id);
     const mapping = release && readMapping(project, release, mappings);
     const names = [rawName, workflow].filter(Boolean);
-    const models = profile && mapping ? profileModels(mapping, release, names, profile) : mapping?.models;
+    const models = profile && mapping ? profileModels(mapping, release, names, profile, chosen.get(release)) : mapping?.models;
     const found = object(models) && names.find(name => Object.hasOwn(models, name) && object(models[name]));
     let result = 'unknown';
     const missingProof = !profile && supportsSelection(mapping?.retained?.providerProfiles);
@@ -369,7 +379,7 @@ export function cohortView(sources, [since, until], spec) {
 
 export function viewReport(projects, windows, spec) {
   const { view, workflow, step, model, class: cls } = spec;
-  return { schemaVersion: 2, crossCohort: true, view, step: `${workflow}.${step}`, ...(model && { model }), ...(cls && { class: cls }),
+  return { schemaVersion: REPORT_SCHEMA, crossCohort: true, view, step: `${workflow}.${step}`, ...(model && { model }), ...(cls && { class: cls }),
     projects: projects.map(({ project, sources }) => ({ project, coverage: sources.coverage, ...cohortView(sources, windows.current, spec) })) };
 }
 

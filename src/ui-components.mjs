@@ -54,9 +54,14 @@ export const NAV_ORDER = ['overview', 'workflows', 'tasks', 'docs', 'decisions',
 // DH-2881: the page of the runs on all connected systems (src/ui-run-sources.mjs) and its one name.
 export const ALL_RUNS = { href: '/combined-runs', title: 'Runs on all systems' };
 // DH-1462: a view's or panel's link to its section of the hb ui manual (src/ui-manual.mjs). DH-1846: it shows a quiet
-// "?", and its accessible name and tooltip say How this works.
+// "?", and its accessible name and tooltip say How this works. DH-2877: and which section it explains, read from the
+// anchor, whose slug has lost the heading's apostrophe.
+const sectionName = (anchor) => anchor.replaceAll('-', ' ').replace(/\b(a|any) (\w+)s (page|steps|graph)\b/, "$1 $2's $3");
 export const manualHref = (key, page, anchor) => `/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(page)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
-export const howLink = (key, page, anchor) => `<a class="how-link" href="${manualHref(key, page, anchor)}" aria-label="How this works" title="How this works">?</a>`;
+export const howLink = (key, page, anchor) => {
+  const says = esc(`How this works${anchor ? `: ${sectionName(anchor)}` : ''}`);
+  return `<a class="how-link" href="${manualHref(key, page, anchor)}" aria-label="${says}" title="${says}">?</a>`;
+};
 export const taskLink = (key, id) => `<a class="task-link" href="/p/${encodeURIComponent(key)}/task/${encodeURIComponent(id)}">${esc(id)}</a>`;
 // DH-1880: the shared parts the shell styles from tokens alone (docs/designs/ui-design-system.md, Parts). A panel with
 // its heading around trusted markup; a short uppercase label; a row of tabs, `items` as [href, text] pairs, the one

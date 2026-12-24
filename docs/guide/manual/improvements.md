@@ -1,35 +1,35 @@
 # Improvements
 
-What the harness tried, measured and suggested.
+What the harness tried, measured and suggested. Here you see which changes to the way of working helped, which failed and which are still open. Nothing on the page changes a record.
 
-Open `/p/<project>/improvements` to see which changes are underway, what each promises and whether it worked. Return to the [manual](index.md) or look up a term in the [glossary](glossary.md).
-
-Everything here is recorded text shown as data: the view changes nothing and runs nothing a suggestion names.
+- The view: `/p/<project>/improvements`
+- Everything here is recorded text shown as data: the view runs nothing a suggestion names.
 
 ## The optimisation log
 
 ### What it shows
 
-Select a delivery count to filter the log. Choose **All** to see every group again. Each active [optimisation entry](glossary.md#optimisation-entry) appears once. Overdue checks come first in each group and stay visible even when the group has more than five entries.
+Each active [optimisation entry](glossary.md#optimisation-entry) appears once, under its result. The filters at the top say how many entries each result has:
 
-**Expected** shows the intended benefit. **Tasks** links to each known task and shows its stage. **Result** shows the decision. A change can be **Done** and still show **still measuring** while the team gathers evidence.
+- **Worked**: the evidence shows that the change helps.
+- **Failed**: it made things worse.
+- **Unclear**: the evidence does not settle it yet.
+
+Select one to see every entry with that result, or **All** to go back to the short lists. Under **All**, overdue checks come first in each group and always show. Entries with none of the three stand last, under **No result recorded**, only when there are any.
+
+On a row, **Expected** shows the intended benefit, **Tasks** links each known task and shows its stage, and **Result** says how it went. A task can be done while the result is still Unclear.
 
 ### The rule
 
-The view matches task IDs in the option or rule against the task list at the same ledger revision as the log. Repeated IDs count once. Tasks mentioned only in evidence stay linked there and do not determine delivery.
-
-- **In progress** includes active implementation, review, verification and acceptance, plus changes with some tasks done and others planned.
-- **Planned** covers ideas, refinement and ready work awaiting implementation.
-- **Done** requires every linked task to be done.
-- **Paused** means at least one task is paused and none is actively advancing.
-- **Closed** means all tasks have ended and at least one closed without delivery.
-- **Unmapped** means there is no task ID, a task or its stage is missing or unknown, or the task list is unavailable.
-
-The optimisation log (`hb task optimise list`) records whether the change works (**keep**), fails (**drop**) or remains unclear (**still measuring**). An entry’s weight halves each half-life after confirmation. Below 0.25 it becomes overdue for a re-test or archiving.
+- The result is the status in the optimisation log (`hb task optimise list`): works, fails or unclear.
+- The tasks are the IDs named in the option or rule, read at the same ledger revision as the log. Tasks mentioned only in evidence stay linked there.
+- An entry's weight halves each half-life after confirmation. Below 0.25 it becomes overdue for a re-test or archiving.
+- **Measured** shows the before and after of the newest line that holds one, such as `check time 27 min -> 19 min`. Where that line states only the pass rate or the median wall time, both stand, the other one from an older line.
+- Where lines hold numbers but no before and after, Measured is left out. Only an entry without any number says that none are recorded.
 
 ### How to use it
 
-Follow a task link to check its progress. Open the row for the full change, latest evidence, measurements, decision and next check. **Measured** shows only comparisons recorded as `pass rate a% -> b%` or `median wall time a min -> b min`. Open **Evidence** for the complete history. The coordinator records re-tests and archives entries with `hb task optimise`.
+Follow a task link to check its progress. Open the row for the full change, latest evidence, measurements, result and next check. Open **Evidence** for the complete history. The coordinator records re-tests and archives entries with `hb task optimise`.
 
 ## Suggestions from runs
 

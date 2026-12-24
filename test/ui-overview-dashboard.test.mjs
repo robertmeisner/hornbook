@@ -60,10 +60,14 @@ test('one aligned summary table: a row per project with Waiting on you, Running,
   const { head, rows } = summary(body);
   assert.deepEqual(head, ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h']);
   assert.deepEqual(rows.map((r) => r.map(text)), [['shop', '2', '0 runs', '0', '1'], ['laboratory-of-long-names', '1', '0 runs', '0', '0']]);
-  const [waiting, running, paused, done] = rows[1].slice(1).map((c) => /href="([^"]*)"/.exec(c)?.[1]);
-  assert.deepEqual([waiting, running, paused, done], ['/p/laboratory-of-long-names/tasks', '/p/laboratory-of-long-names/workflows', '/p/laboratory-of-long-names/workflows', '#done']);
+  // DH-2876: each Done number leads to that project's own list, never to the shared one on this page.
+  for (const [i, key] of ['shop', 'laboratory-of-long-names'].entries()) {
+    const [waiting, running, paused, done] = rows[i].slice(1).map((c) => /href="([^"]*)"/.exec(c)?.[1]);
+    assert.deepEqual([waiting, running, paused, done], [`/p/${key}/tasks`, `/p/${key}/workflows`, `/p/${key}/workflows`, `/p/${key}/overview#done`]);
+    const own = await render([key === 'shop' ? shop() : laboratory()], { one: true });
+    assert.match(own, /<section class="panel ov-done" id="done">/, `${key}: #done names the list on that page`);
+  }
   assert.ok(!body.includes('ov-figures'), 'no figures row');
-  assert.match(body, /<section class="panel ov-done" id="done">/, '#done names the list');
 });
 
 test('a paused run is counted apart: Running 1 and Paused 1, and Running now still lists it marked Paused', async () => {

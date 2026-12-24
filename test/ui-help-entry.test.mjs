@@ -1,5 +1,5 @@
 // DH-1846: each hb ui page explains itself through one Help entry. A section's manual link is one quiet "?" whose
-// accessible name is "How this works"; the sentences that only said what a page is moved into the manual; Help and the
+// accessible name is "How this works: <section>"; the sentences that only said what a page is moved into the manual; Help and the
 // Manual list the views in the sidebar's order; the Tasks Links layout's manual page is called Links. Every page is
 // rendered in-process from its view's route with stubbed reads: no server, console or browser.
 import assert from 'node:assert/strict';
@@ -76,7 +76,7 @@ async function pages() {
 const manual = (page) => fs.readFileSync(path.join(MANUAL_DIR, `${page}.md`), 'utf8');
 const anchors = (html) => html.match(/<a class="how-link"[^>]*>[\s\S]*?<\/a>/g) ?? [];
 
-test('criterion 1: every manual link shows a quiet "?" and keeps the accessible name How this works', async () => {
+test('criterion 1: every manual link shows a quiet "?" and says How this works and what it explains', async () => {
   const all = await pages();
   for (const id of ['overview', 'tasks', 'metrics', 'setup', 'run']) {
     const html = all[id];
@@ -84,8 +84,8 @@ test('criterion 1: every manual link shows a quiet "?" and keeps the accessible 
     assert.ok(links.length >= 1, `${id} has a manual link`);
     for (const a of links) {
       assert.match(a, />\?<\/a>$/, `${id}: the link shows "?": ${a}`);
-      assert.match(a, / aria-label="How this works"/, `${id}: a screen reader hears How this works: ${a}`);
-      assert.match(a, / title="How this works"/, `${id}: hovering it says How this works: ${a}`);
+      assert.match(a, / aria-label="How this works: [^"]+"/, `${id}: a screen reader hears How this works: ${a}`);
+      assert.match(a, / title="How this works: [^"]+"/, `${id}: hovering it says How this works: ${a}`);
     }
     assert.ok(!html.includes('>How this works<'), `${id} shows no visible How this works text`);
   }
@@ -199,4 +199,26 @@ test('DH-1915 criterion 1: the Metrics how line keeps each label with its "?" in
   assert.deepEqual(groups, ['Headline tiles', 'Six-week trend and release ticks'], 'each label and its mark share one group');
   assert.equal(anchors(line[1]).length, 2, 'no mark sits outside a group');
   assert.match(rule(PAGE, '.dash-how .how-pair'), /white-space:nowrap/, 'a group never breaks inside');
+});
+
+// DH-2880: a card's first line is one sentence on what the view is for; a longer help text stays whole under More.
+test('DH-2880: every Help card opens with one sentence on what its view is for, the longer texts whole under More', () => {
+  const help = HELP_VIEW.route({ project: { key: 'shop' }, parts: ['p', 'shop', 'help'], named: [], views: REGISTERED });
+  const cards = Object.fromEntries([...help.matchAll(/<article class="help-card"><h3><a href="\/p\/shop\/([^"]+)">([\s\S]*?)<\/article>/g)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(Object.keys(cards), [...SIDEBAR, 'manual']);
+  const words = (html) => html.replace(/<[^>]*>/g, '').trim();
+  const openings = Object.entries(cards).map(([id, card]) => {
+    const first = words(/<\/h3>\s*<p>([\s\S]*?)<\/p>/.exec(card)[1]);
+    const label = REGISTERED.find((v) => v.id === id).label;
+    assert.match(first, /^[A-Z][^.!?]*\.$/, `${id}: one sentence: ${first}`);
+    assert.ok(first.split(' ').length <= 25, `${id}: a short one: ${first}`);
+    assert.ok(!first.startsWith(label), `${id}: it says what the view is for, not again its name: ${first}`);
+    return first;
+  });
+  assert.equal(new Set(openings).size, openings.length, 'each its own');
+  for (const [id, old] of [['overview', 'Overview links to the last 24 hours of open failed attempts'], ['tasks', 'Tasks opens on Links, which draws each task']]) {
+    const more = cards[id].indexOf('<details class="more"><summary>More</summary>');
+    assert.ok(more > 0 && !words(cards[id].slice(0, more)).includes(old), `${id}: the old opening no longer leads`);
+    assert.ok(words(cards[id].slice(more)).includes(old), `${id}: it stays under More`);
+  }
 });

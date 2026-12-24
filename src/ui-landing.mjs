@@ -5,11 +5,12 @@
 // (laneState), the closed lanes' records (closedLanes), the project's settings and its activation history. The page alone
 // reads each differing patch's history and code findings through the page's warmed `read`.
 import { dateText, dash, escapeHtml as esc, howLink, panel, signIcon, taskLink } from './ui-components.mjs';
-import { phaseTimes } from './lane-progress.mjs';
+import { checkProgress, phaseTimes } from './lane-progress.mjs';
+import { medianMs } from './metrics-flow.mjs';
 import { duration } from './ui-numbers.mjs';
 import { namesTask } from './ui-run-reason.mjs';
-import { runCells, workflowLink } from './ui-run-row.mjs';
-import { closedLanes, failedTestOf, laneState } from './lane.mjs';
+import { runCells, usualBar, workflowLink } from './ui-run-row.mjs';
+import { closedLanes, failedTestOf, landedTasks, laneState } from './lane.mjs';
 import { pumpReleaseOn } from './pump.mjs';
 import { readActive } from './project.mjs';
 import { statePath } from './names.mjs';
@@ -77,8 +78,19 @@ function passAction(pump) {
   return [`${reason} The coordinator checks approval before landing.`];
 }
 
-// `failed` is the failed test's row, which leads the facts of a lane whose checks failed.
-export function landingFacts(state, now, pump, failed = '') {
+// The parts of a closed lane's finished check with their times; null where the lane records no such time.
+const closedCheck = (lane) => (lane.result && !lane.checking ? checkProgress('passed', lane.result, 0) : null);
+
+// DH-2880: how long the check usually runs once it has its slot: the middle time of the newest nine landings that landed
+// and recorded it; null with fewer than three.
+function usualCheckMs(project) {
+  const times = closedLandings(project).filter((r) => r.outcome === 'landed').map((r) => closedCheck(r.lane)?.executionMs).filter(Number.isFinite).slice(0, 9);
+  return times.length < 3 ? null : medianMs(times);
+}
+
+// `failed` is the failed test's row, which leads the facts of a lane whose checks failed; `usual` answers the usual time of
+// a check and is asked for a running one only.
+export function landingFacts(state, now, pump, failed = '', usual = () => null) {
   const { stage, since } = shownStage(state), { next, conflicts } = state;
   const split = next.startsWith('hb lane split');
   // Keep the primary command without the CLI's process details or alternative recovery paths.
@@ -102,8 +114,10 @@ export function landingFacts(state, now, pump, failed = '') {
   };
   const p = state.progress;
   const times = p ? phaseTimes(p) : [];
+  const usualMs = p?.phase === 'running' ? usual() : null;
+  const beside = usualMs ? ` <span class="muted">Usually takes ${duration(usualMs)}</span>${usualBar(p.executionMs, usualMs)}` : '';
   const timeline = times.map(([name, ms], i) =>
-    `<dt>${name}</dt><dd>${p.since && i === times.length - 1 ? clock(p.since) : duration(ms)}</dd>`).join('');
+    `<dt>${name}</dt><dd>${p.since && i === times.length - 1 ? clock(p.since) + beside : duration(ms)}</dd>`).join('');
   const age = stage === 'checking' ? (timeline ? '' : 'Attempt age') : stage === 'check interrupted' ? 'Since attempt started' : 'In this step';
   return `<dl class="ld-facts">${failed}${timeline}${age ? `<dt>${age}</dt><dd>${clock(since)}</dd>` : ''}<dt>What to do</dt><dd>${action}${command ? `<br><code>${esc(command)}</code>` : ''}</dd></dl>`;
 }
@@ -225,16 +239,30 @@ function failedRow(project, failed) {
   return `<dt>Failed test</dt><dd>${file ? `<code>${esc(file)}</code>` : 'Not named by the checks'}<br>${link}</dd>`;
 }
 
+// DH-2880: where the tasks of a dropped landing went: per task the first later landing that brought it in, from the closed
+// lanes this computer keeps.
+function broughtIn(project, { lane, outcome }) {
+  if (outcome !== 'dropped' || !lane.steps?.length) return '';
+  const later = closedLandings(project).filter((r) => r.outcome === 'landed' && Date.parse(r.lane.closed) > Date.parse(lane.closed)).reverse();
+  const lines = lane.steps.map((s) => {
+    const by = later.find((r) => landedTasks(r.lane).includes(s.task));
+    return `<li>${taskLink(project.key, s.task)} ${by ? `<a href="${landingHref(project, by.landing)}">landing ${esc(by.landing)}</a>` : 'no later landing on this computer'}</li>`;
+  });
+  return `<dt>Brought in by</dt><dd><ul class="ld-later">${lines.join('')}</ul></dd>`;
+}
+
 // What /p/<project>/workflows/landing/<id> shows.
 export function landingView(project, record, { read, now, pump }) {
   const { lane, open } = record, failed = failedRow(project, open ? lane.failedTest : failedTestOf(lane));
   const steps = stepsOf(record).map((s) => `<li class="ld-step${s.current ? ' ld-current' : ''}"${s.current ? ' aria-current="step"' : ''}>${signIcon(s.sign, s.text)}<span class="ld-name">${esc(s.name)}</span><span class="ld-state">${esc(s.text)}</span></li>`);
-  // The outcome and the release stand on their steps; the facts add only when the lane closed.
-  const closedFacts = () => `<dl class="ld-facts">${failed}<dt>Closed</dt><dd>${when(lane.closed)}</dd></dl>`;
+  // The outcome and the release stand on their steps; the facts add the times the lane recorded and where a dropped task went.
+  const check = open ? null : closedCheck(lane);
+  const times = [...(record.elapsed ? [['Took', record.elapsed]] : []), ...(check ? phaseTimes(check).map(([name, ms]) => [name, duration(ms)]) : [])];
+  const closedFacts = () => `<dl class="ld-facts">${failed}${times.map(([name, time]) => `<dt>${name}</dt><dd>${time}</dd>`).join('')}${broughtIn(project, record)}<dt>Closed</dt><dd>${when(lane.closed)}</dd></dl>`;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / Landing ${esc(record.landing)}</p>
 <h1>Landing</h1>${howLink(project.key, 'workflows', 'the-landing-page')}
 <p class="ld-sub">Lands on ${lane.integration ? `<code>${esc(lane.integration)}</code>` : 'an integration branch not recorded'}</p>
-${panel('Steps', `<ol class="ld-steps" aria-label="Steps of the landing">${steps.join('')}</ol>${open ? landingFacts(lane, now, pump, failed) : closedFacts()}`, 'ld-panel')}
+${panel('Steps', `<ol class="ld-steps" aria-label="Steps of the landing">${steps.join('')}</ol>${open ? landingFacts(lane, now, pump, failed, () => usualCheckMs(project)) : closedFacts()}`, 'ld-panel')}
 ${tasksPanel(project, lane, read)}`;
 }
 
@@ -252,5 +280,6 @@ export const LANDING_STYLE = `
 .ld-differs .ld-state,.ld-off .ld-state{color:var(--warn)}
 .ld-offs{margin:10px 0 0 7px;padding:8px 0 0 12px;border-left:2px dashed var(--warn)}
 .ld-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:14px 0 0;padding-top:10px;border-top:1px solid var(--glass-line);font-size:var(--text-md)}.ld-facts dt{color:var(--muted)}.ld-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.ld-later{list-style:none;margin:0;padding:0}
 .ld-row-tasks{display:inline-flex;flex-wrap:wrap;gap:0 .5em}
 @media (max-width:600px){.ld-steps{flex-direction:column;align-items:flex-start;gap:4px}.ld-step+.ld-step::before{display:none}.ld-facts{grid-template-columns:1fr}}`;

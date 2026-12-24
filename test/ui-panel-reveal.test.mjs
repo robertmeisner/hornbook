@@ -1,13 +1,18 @@
-// DH-1938: every view's panels, and the sections of a task's detail pane, rise and fade in as they scroll into view
+// DH-1938: every view's panels, and the sections of a task's detail pane, rise as they scroll into view, readable from their first line (DH-2877),
 // through one shared rule in the shell's guarded scroll block, gated to Light and Dark, with Metrics' range. The Step
 // graph's panel is left out so its window-pinned step card stays pinned, and the panel selector counts one class so a
 // view's own later panel effect still wins. Styles and the pane are read in-process.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { METRICS_VIEW } from '../src/ui-metrics.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { tasksHref, tasksView } from '../src/ui-tasks.mjs';
+import { findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { rules } from './ui-palette.mjs';
 
 const GREEN_GATE = ':where(:root:not([data-theme=green])) ';
@@ -42,7 +47,7 @@ function counted(selector) {
   return out.trim();
 }
 
-test('in Light and Dark every panel and a task pane section rise and fade in with Metrics\' range', () => {
+test('in Light and Dark every panel and a task pane section rise in with Metrics\' range', () => {
   const found = revealRule();
   assert.ok(found, `a guarded rule selects ${PANEL}`);
   const [selectors, body] = found;
@@ -97,4 +102,29 @@ test('the shared panel selector leaves out the Step graph and counts one class, 
   const panel = found[0].find((s) => s === PANEL);
   assert.match(panel, /:where\(:not\(\.graph-section\)\)/, 'the Step graph panel is left out');
   assert.equal(counted(panel), '.panel', 'the selector counts one class in specificity');
+});
+
+let lookup;
+try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+
+test('a panel with 32 px in the window is fully readable, and with reduced motion it stands still', { skip: lookup.reason ?? false }, async (t) => {
+  if (lookup.error) throw lookup.error;
+  const browser = await openBrowser(lookup.binary);
+  t.after(() => browser.close());
+  const file = path.join(TEST_TMP, 'reveal.html');
+  fs.writeFileSync(file, shell([project], project, 'tasks', '<div id="space" style="height:2000px"></div><section class="panel" style="height:400px"><h2>Late panel</h2></section><div style="height:2000px"></div>', { views: [], pagePort: 1, running: 0 }));
+  const seen = async (width, scheme, motion) => inPage(browser, pathToFileURL(file).href, { width, scheme, motion }, async () => {
+    const panel = document.querySelector('.panel');
+    // offsetTop leaves out the panel's own transform.
+    let top = 0;
+    for (let e = panel; e; e = e.offsetParent) top += e.offsetTop;
+    scrollTo(0, top + 32 - innerHeight);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const s = getComputedStyle(panel);
+    return { opacity: s.opacity, filter: s.filter, moved: s.transform !== 'none', shown: panel.getBoundingClientRect().top < innerHeight };
+  });
+  for (const width of [1440, 390]) for (const scheme of ['light', 'dark']) {
+    assert.deepEqual(await seen(width, scheme, 'no-preference'), { opacity: '1', filter: 'none', moved: true, shown: true }, `${width} ${scheme}`);
+  }
+  assert.deepEqual(await seen(390, 'light', 'reduce'), { opacity: '1', filter: 'none', moved: false, shown: true }, 'nothing moves');
 });

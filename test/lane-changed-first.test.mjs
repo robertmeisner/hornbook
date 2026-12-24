@@ -105,6 +105,8 @@ test('an afterFix command that wrote the file but failed runs no whole suite and
   const checked = whole(p, () => failing(p));
   assert.equal(checked.ok, false, checked.lines.join('\n'));
   assert.equal(checksRun(p), 0);
+  assert.ok(checked.lines.includes('the whole suite ran in the changed tier (afterFix) and failed'), checked.lines.join('\n'));
+  assert.ok(!checked.lines.some((l) => l.includes('the whole suite did not run')), checked.lines.join('\n'));
   const again = whole(p, () => failing(p));
   assert.equal(again.ok, false);
   assert.equal(again.reused, undefined);

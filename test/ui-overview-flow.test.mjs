@@ -1,4 +1,5 @@
-// DH-1760: a project's Overview shows hb brief's flow facts (DH-1757) in one Flow row below its tasks-per-stage row. The
+// DH-1760: a project's Overview shows hb brief's flow facts (DH-1757) in one Flow row below its tasks-per-stage row,
+// DH-2876: in a sentence of its own that names the stages it counts and repeats no number of the stage tiles. The
 // view is called in-process over fake task-list, history and run-list reads, with DH-1757's in-memory fixture and its
 // injected time. No server, network, browser or real Archon.
 import assert from 'node:assert/strict';
@@ -6,19 +7,18 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { runObject } from './ui-workflow-helpers.mjs';
-import { NOW, OPEN, busy, even, rows } from './flow-fixtures.mjs';
-import { flowFacts, flowLines } from '../src/flow-pace.mjs';
+import { NOW, OPEN, busy, even, rows, stages } from './flow-fixtures.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 
 const RUN = { ...runObject({ id: 'run-1', workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' }, message: 'Backlog task DH-1 (version x): Task 1' }), current_step_name: 'implement' };
 
 // The shop project's page, over `history` (receipt rows, or an Error its read fails with) and DH-1757's open tasks.
-function render(history) {
+function render(history, open = OPEN) {
   const p = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [{ id: 'DH-1', outcome: 'Acceptance' }], done: [], dir: path.join(TEST_TMP, 'ui-overview-flow-none') };
   const reads = [];
   const read = async (_, args) => {
     reads.push(args);
-    if (args[0] === 'list') return { tasks: [...OPEN, { id: 'DH-1', stage: 'ACCEPTANCE', title: 'Task 1' }] };
+    if (args[0] === 'list') return { tasks: [...open, { id: 'DH-1', stage: 'ACCEPTANCE', title: 'Task 1' }] };
     if (args[0] === 'history') { if (history instanceof Error) throw history; return { history }; }
     throw new Error(`unexpected read ${args.join(' ')}`);
   };
@@ -43,32 +43,26 @@ test('Flow row explains a one-day shortfall even when landings lead over three d
   const { html } = await render(rows([100, 91, 91], [90, 133, 134]));
   const lines = flowRow(html);
   assert.equal(lines.length, 1);
-  assert.ok(lines[0].includes('started 94/day, landed 119/day; VERIFY 70; last 24 hours: 90 landed, 100 started, landing is behind'));
+  assert.ok(lines[0].startsWith('Last 3 days: 94 tasks started and 119 landed per day. Last 24 hours: 100 started and 90 landed, so landing is behind.'), lines[0]);
 });
 
-test('Flow row: below the stage row, started and landed per day, VERIFY with the last 24 hours and the estimate, as flowLines says', async () => {
+test('Flow row: below the stage row, started and landed per day, the last 24 hours and the estimate for the tasks from READY to VERIFY', async () => {
   const { html, reads } = await render(busy());
   const lines = flowRow(html);
-  assert.deepEqual(lines, flowLines(flowFacts(busy(), OPEN, NOW)));
-  assert.match(lines[0], /started 50\/day/);
-  assert.match(lines[0], /landed 20\/day/);
-  assert.match(lines[0], /VERIFY 70; last 24 hours: 20 landed, 50 started, landing is behind/);
-  assert.match(lines[0], /estimate: about 5 days for 100 open tasks at 20\/day/);
+  assert.equal(lines[0], 'Last 3 days: 50 tasks started and 20 landed per day. Last 24 hours: 50 started and 20 landed, so landing is behind. At 20 a day, the tasks from READY to VERIFY take about 5 days.');
   order(html, ['<section class="panel ov-needs"', '<section class="panel ov-stages"', '<section class="panel ov-flow"', '<section class="panel ov-running"']);
   // One history read pinned to the page's ledger revision, and the page's kept task list; nothing replays the ledger.
   assert.deepEqual(reads.filter((r) => r[0] === 'history'), [['history', '--ref', 'abc', '--no-fetch']]);
   assert.equal(reads.filter((r) => r[0] === 'list').length, 1, 'the kept task list is read once');
 });
 
-test('Bottleneck: the bottleneck fixture adds DH-1757\'s bottleneck line, and a fixture that keeps up shows none', async () => {
+test('Bottleneck: the bottleneck fixture adds the bottleneck line with its advice, and a fixture that keeps up shows none', async () => {
   const lines = flowRow((await render(busy())).html);
   assert.equal(lines.length, 2);
-  assert.equal(lines[1], flowLines(flowFacts(busy(), OPEN, NOW))[1]);
-  assert.match(lines[1], /^bottleneck: landing \(fewer landed than started 2 days running, VERIFY 70\)/);
+  assert.equal(lines[1], 'Bottleneck: landing. Fewer tasks landed than started 2 days running. Land bigger batches (pump.lane in hornbook.json) or start fewer builds (hb pump --builds).');
   const kept = flowRow((await render(even())).html);
-  assert.deepEqual(kept, flowLines(flowFacts(even(), OPEN, NOW)));
   assert.equal(kept.length, 1);
-  assert.doesNotMatch(kept.join('\n'), /bottleneck|last 24 hours|landing is behind|landing behind starts/);
+  assert.doesNotMatch(kept.join('\n'), /bottleneck|last 24 hours|landing is behind/i);
 });
 
 test('Unreadable: a failing history read shows one Flow unavailable line, and Needs you and Running now still render', async () => {
@@ -79,7 +73,29 @@ test('Unreadable: a failing history read shows one Flow unavailable line, and Ne
   assert.match(html, /<tr data-key="run:shop:run-1">/, 'the Running now row');
 });
 
-test('All projects has no Flow row and reads no history', async () => {
+// DH-2876: tasks in every stage, each tile a count no other tile and no rate has.
+test('The flow sentence says it counts tasks from READY to VERIFY and repeats no number of the stage tiles', async () => {
+  const all = stages({ IDEA: 31, REFINING: 32, READY: 33, IMPLEMENTING: 34, REVIEW: 35, VERIFY: 36, ACCEPTANCE: 37, DONE: 38 });
+  for (const history of [busy(), even()]) {
+    const { html } = await render(history, all);
+    const tiles = [...html.matchAll(/<span class="strip-count">(\d+)<\/span>/g)].map((m) => m[1]);
+    assert.deepEqual(tiles, ['31', '32', '33', '34', '35', '36', '38'], 'the tiles, ACCEPTANCE with the page\'s own task');
+    const said = flowRow(html).join(' ');
+    assert.match(said, /the tasks from READY to VERIFY take about 7 days/);
+    const numbers = said.match(/\d+/g);
+    assert.deepEqual(numbers.filter((n) => tiles.includes(n)), [], `no tile's number again: ${said}`);
+    assert.ok(!numbers.includes('138'), 'nor their sum, which matches nothing on the page');
+  }
+});
+
+test('Without a pace the flow sentence says why it holds no estimate', async () => {
+  const last = async (...args) => flowRow((await render(...args)).html)[0];
+  assert.match(await last(busy(), []), /per day\. .*No task is between READY and VERIFY\.$/);
+  assert.match(await last(rows([1, 1, 1], [0, 0, 0])), /^Last 3 days: 1 task started and 0 landed per day\. .* No estimate for the tasks from READY to VERIFY: nothing landed in 3 days\.$/);
+});
+
+// DH-2876: the pile-up mark (test/ui-overview-all-stages.test.mjs) reads the history beside the page's own reads.
+test('All projects has no Flow row and asks the page\'s own reader for no history', async () => {
   const p = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir: path.join(TEST_TMP, 'ui-overview-flow-none') };
   const reads = [];
   const read = async (_, args) => { reads.push(args); return { tasks: [], history: [] }; };

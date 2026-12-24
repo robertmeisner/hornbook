@@ -623,9 +623,9 @@ const SMALL = { description: 'Short.', scope: 'The change.', excluded: 'Nothing 
 
 test('the independent criteria and plan boundaries reach L at 11, with a recorded keep-whole exception', () => {
   const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
-  assert.match(prompt, /either acceptance criteria or plan steps exceed `aims\.splitAbove` in task\.json, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole/);
+  assert.match(prompt, /either acceptance criteria exceed `aims\.splitAbove` or plan steps exceed `aims\.planSteps` in task\.json, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole/);
   // The numbers come from the task data, which follow the word taskSize (DH-2820), and no prompt names one itself.
-  for (const aim of ['at most `aims.criteria` acceptance criteria and about `aims.checks` separate checks', 'more plan steps than `aims.splitAbove`', 'acceptance criteria than `aims.checks`']) assert.ok(prompt.includes(aim), aim);
+  for (const aim of ['at most `aims.criteria` acceptance criteria and about `aims.checks` separate checks', 'more plan steps than `aims.planSteps`', 'acceptance criteria than `aims.checks`']) assert.ok(prompt.includes(aim), aim);
   assert.doesNotMatch(prompt, /(?:exceed|more than|at most|about) \d+(?: (?:acceptance criteria|criteria|plan steps|separate checks)|, regardless)/);
   assert.match(prompt, /For smaller tasks retain the split decision and budget rules/);
   for (const field of ['criteria', 'steps']) {
@@ -689,6 +689,24 @@ test('a proposal under 6,000 characters that is XL only by its 16 paths gets cla
   assert.ok(chars < 6000, String(chars));
   assert.ok(r.proposalOut.split('\n').includes(`round 1: proposal size ${chars} of 20000 characters, class XL`), r.proposalOut);
   assert.deepEqual(r.findings, [{ id: 'SPLIT', severity: 'nit', text: `proposal.md is XL: ${chars} characters, 1 criteria, 1 plan steps, 16 paths; consider splitting` }]);
+});
+
+test('a round compares a large task with the numbers its task file carries, whatever its size class', () => {
+  const advice = { criteria: 8, checks: 40, planSteps: 12, characters: 40000 };
+  const large = (j) => ({ ...j, aims: { taskSize: 'large', criteria: 8, checks: 40, splitAbove: 8, planSteps: 12, characters: 40000, advice } });
+  const paths = Array.from({ length: 50 }, (_, i) => `${i ? 'src' : 'test'}/file-${i}.mjs`);
+  const sections = (criteria, steps) => ({ ...SMALL, acceptance: Array.from({ length: criteria }, (_, i) => ({ checked: false, text: `Part ${i} works` })), plan: Array.from({ length: steps }, (_, i) => `${i + 1}. Step`).join('\n') });
+  const said = (chars, criteria, steps, aims = large) => roundFrom(proposalOf(padTo(chars, sections(criteria, steps), paths), paths), { budget: 80000, task: aims }).findings;
+  assert.deepEqual(said(39000, 8, 12), []);
+  for (const [chars, criteria, steps, over] of [[39000, 8, 13, '13 plan steps (advice above 12)'], [40001, 8, 12, '40001 characters (advice above 40000)'], [39000, 9, 12, '9 criteria (advice above 8)']]) {
+    const [found, ...rest] = said(chars, criteria, steps);
+    assert.deepEqual([found?.id, found?.severity, rest], ['SPLIT', 'nit', []], over);
+    assert.ok(found.text.includes(over) && found.text.includes('large'), found.text);
+  }
+  // A task file without the advice numbers, as every small one, brings today's advice.
+  assert.match(said(39000, 8, 12, (j) => j)[0].text, /^proposal\.md is XL: 39000 characters, 8 criteria, 12 plan steps, 50 paths; consider splitting$/);
+  const claimed = (j) => ({ ...large(j), derived: { ...j.derived, claim: { actor: { id: 'claude:test' }, branch: 'hb/task/DH-33', baseline: '3d7b9995a3a12d54051de01bfb0b6ba121c6f760' } } });
+  assert.deepEqual(said(39000, 8, 13, claimed), [], 'a fixed task gets no split advice');
 });
 
 test('a fixed task never gets a SPLIT nit, gets SPLIT-FIXED for its split drafts, and does not settle', () => {

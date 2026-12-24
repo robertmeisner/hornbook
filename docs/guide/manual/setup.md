@@ -96,7 +96,7 @@ Compare Pinned with Installed: a difference is what `hb doctor` warns about and 
 
 ### What it shows
 
-One row per setting, with its value and the file it came from: Jev mode, the model set, the spend limits, the checks, LFS in runs, the [fast lane](glossary.md#fast-lane) with the project's task size (small or large) and the lane's limits, the number of criteria among them, the number of parallel places, admission and pump confirmation.
+One row per setting, with its value and the file it came from: Jev mode, the model set, the spend limits, the checks, LFS in runs, the [fast lane](glossary.md#fast-lane), the task size (small or large) with where it comes from and every number in force, the number of parallel places, admission and pump confirmation.
 
 ### The rule
 

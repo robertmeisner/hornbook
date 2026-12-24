@@ -10,16 +10,21 @@ import { importCommits, run, setup, task } from './backlog-helpers.mjs';
 process.env.HB_FETCH_WINDOW = '0';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ON = 'fast lane: enabled; task size small, up to 3 criteria; source maxFiles 3, maxLines 300; support (tests and docs) maxSupportFiles 6, maxSupportLines 600';
+const ON = 'fast lane: enabled';
+const SMALL = "task size: small (hb's default); criteria 5 (split above 6, fast lane 3), checks 10, planSteps 6, sourceFiles 3, sourceLines 300, supportFiles 6, supportLines 600, characters 40000 (advice above 20000)";
 const lane = (text) => text.split('\n').filter((l) => l.includes('fast lane:'));
+const size = (text) => text.split('\n').filter((l) => l.includes('task size:'));
 
 test('hb brief shows the fast lane off, then enabled with its default and its set caps', () => {
   const { project } = setup(1);
   assert.deepEqual(lane(task(project, ['brief'])), ['  fast lane: off (fast lane is not configured)']);
+  // The size and its numbers show while the lane is off.
+  assert.deepEqual(size(task(project, ['brief'])), [`  ${SMALL}`]);
+  for (const as of ['claude:coord', 'human:robert']) assert.deepEqual(size(task(project, ['start'], { as })), [SMALL], as);
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   assert.deepEqual(lane(task(project, ['brief'])), [`  ${ON}`]);
   task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":1,"maxSupportLines":100}'], { as: 'human:robert' });
-  assert.deepEqual(lane(task(project, ['brief'])), ['  fast lane: enabled; task size small, up to 3 criteria; source maxFiles 1, maxLines 300; support (tests and docs) maxSupportFiles 6, maxSupportLines 100']);
+  assert.deepEqual(size(task(project, ['brief'])), [`  ${SMALL.replace('sourceFiles 3', 'sourceFiles 1 (fastLane)').replace('supportLines 600', 'supportLines 100 (fastLane)')}`]);
 
   // hb start shows it to the coordinator and the PO, and not to a builder.
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
@@ -27,7 +32,16 @@ test('hb brief shows the fast lane off, then enabled with its default and its se
   assert.ok(coord.length <= 40, `${coord.length} lines`);
   assert.deepEqual(lane(coord.join('\n')), [ON]);
   assert.deepEqual(lane(task(project, ['start'], { as: 'human:robert' })), [ON]);
-  assert.deepEqual(lane(task(project, ['start'], { as: 'codex:w1' })), []);
+  assert.deepEqual([lane, size].map((of) => of(task(project, ['start'], { as: 'codex:w1' }))), [[], []]);
+});
+
+test('the size line marks the project\'s own numbers and says the size came from the setting', () => {
+  const { project } = setup(1);
+  task(project, ['set', 'taskSize', 'large'], { as: 'human:robert' });
+  task(project, ['set', 'taskLimits', '{"large":{"supportFiles":60}}'], { as: 'human:robert' });
+  const line = 'task size: large (the setting taskSize); criteria 8, checks 40, planSteps 12, sourceFiles 20, sourceLines 900, supportFiles 60 (own), supportLines 1800, characters 80000 (advice above 40000)';
+  assert.deepEqual(size(task(project, ['brief'])), [`  ${line}`]);
+  assert.deepEqual(size(task(project, ['start'], { as: 'claude:coord' })), [line]);
 });
 
 test('the refusal of a switched-off fast lane names the command that turns it on and who may run it', () => {

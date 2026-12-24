@@ -63,7 +63,9 @@ A run's page in `hb ui` shows each step's provider, model and effort as bound an
 - `mid`: `claude-sonnet-5-5` and `sonnet`.
 - `light`: `claude-haiku-5-5`, `haiku`, `gpt-6.1-terra`, `openai/gpt-6.1-terra` and `deepseek-flash`.
 
-A project can set its own classes with `"modelClasses": {"<model ID>": "frontier|mid|light"}` in its manifest (`hornbook.json`). Its entries take precedence over the shipped table, for example `"modelClasses": {"gpt-6.1-terra": "mid"}` reports Terra as `mid` in the metrics cohorts. An entry with any other class, or a `modelClasses` that is not an object, is refused by `hb metrics` and by the manifest check, naming the entry. The key is not inherited through `extends`: the project's own manifest is read.
+A project can set its own classes with `"modelClasses": {"<model ID>": "frontier|mid|light"}` in its manifest (`hornbook.json`). Its entries take precedence over the shipped table, for example `"modelClasses": {"gpt-6.1-terra": "mid"}` reports Terra as `mid` in the metrics cohorts. An entry with any other class, or a `modelClasses` that is not an object, is refused by `hb metrics` and by the manifest check, naming the entry. For the metrics the key is not inherited through `extends`: the project's own manifest is read.
+
+The class also decides how large a project's tasks are when neither its setting `taskSize` nor the task's card says so. When the model that builds by default, that of the first allowed provider profile, is `frontier`, tasks are `large`; with any other class they are `small` ([small or large tasks](task-size.md#where-the-size-comes-from)). A release build records the model and its class for each profile, so a changed `modelClasses` counts from the next build. The start of a build says so in one sentence when a large task goes to a `mid` or `light` model, and the build goes on.
 
 ### Lean prompts for the strongest class
 

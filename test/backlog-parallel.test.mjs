@@ -311,7 +311,7 @@ describe('the task script', () => {
     assert.equal(task(project, ['set', 'parallel.max', '4', '--json'], { as: PERSON }).unchanged, true);
     assert.equal(ledgerTip(remote), tip);
     const hb = JSON.parse(git(remote, 'show', 'refs/heads/hb/backlog:hb.json'));
-    assert.deepEqual([hb.parallel, hb.leaseHours, hb.maxRunChars], [{ exclusive: ['README.md'], max: 4 }, 24, 40000]);
+    assert.deepEqual([hb.parallel, hb.leaseHours, hb.maxRunChars], [{ exclusive: ['README.md'], max: 4 }, 24, undefined]);
     // DH-1356: off the exclusive list package.json is still a source file, so Pkg still waits for A.
     assert.ok(task(project, ['claim', pkg], { as: 'codex:w3', fail: true }).includes(`${pkg} paths overlap ${a}, claimed by codex:w1: package.json (${pkg}) and package.json (${a})`));
     // AC 6: with README.md exclusive, A and B block each other.

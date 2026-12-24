@@ -57,7 +57,7 @@ test('an agent that may set a key but omits --channel writes nothing; an impleme
   assert.match(task(pr, ['set', 'parallel.max', '5'], { as: OWNER, fail: true }), /add --channel/);
   assert.match(task(pr, ['set', 'parallel.additive', '["a.md"]', '--channel', ' '], { as: 'claude:coord', fail: true }), /add --channel/);
   assert.equal(ledgerTip(remote), tip);
-  const values = { 'parallel.max': '2', 'parallel.exclusive': '["a"]', 'parallel.additive': '["a.md"]', integration: 'main', fastLane: '{"enabled":true}', goalFit: 'warn', maxRunChars: '30000', pumpConfirm: 'true' };
+  const values = { 'parallel.max': '2', 'parallel.exclusive': '["a"]', 'parallel.additive': '["a.md"]', integration: 'main', fastLane: '{"enabled":true}', taskLimits: '{"large":{"criteria":9}}', goalFit: 'warn', maxRunChars: '30000', pumpConfirm: 'true' };
   for (const [key, value] of Object.entries(values)) {
     const refused = task(pr, ['set', key, value, '--channel', 'chat: x'], { as: 'codex:impl', fail: true });
     assert.match(refused, new RegExp(`codex:impl may not change ${key.replace('.', '\\.')}: it is changed by a person, the owner \\(${OWNER}\\)`), key);
@@ -68,9 +68,26 @@ test('an agent that may set a key but omits --channel writes nothing; an impleme
 test('a person needs no channel, and every setting key is open to the owner agent', () => {
   const { project: pr, remote } = project();
   task(pr, ['set', 'parallel.max', '6'], { as: 'human:robert' });
-  const values = { 'parallel.exclusive': '["a"]', integration: 'main', fastLane: '{"enabled":true}', goalFit: 'required', maxRunChars: '30000', pumpConfirm: 'true' };
+  const values = { 'parallel.exclusive': '["a"]', integration: 'main', fastLane: '{"enabled":true}', taskLimits: '{"large":{"criteria":9}}', goalFit: 'required', maxRunChars: '30000', pumpConfirm: 'true' };
   for (const [key, value] of Object.entries(values)) task(pr, ['set', key, value, '--channel', 'chat: x'], { as: OWNER });
   assert.deepEqual([hb(remote).goalFit, hb(remote).maxRunChars, hb(remote).pumpConfirm], ['required', 30000, true]);
+});
+
+test('whoever may set taskSize may set taskLimits, and {} removes the setting', () => {
+  const { project: pr, remote } = project();
+  task(pr, ['delegate', '*', '--role', 'coordinator', '--delegate', 'codex:deputy', '--channel', 'chat: deputy'], { as: 'human:robert' });
+  for (const as of [OWNER, 'codex:deputy', 'claude:coord', 'claude:po', 'codex:impl']) {
+    const tried = ['taskSize', 'taskLimits'].map((key) => {
+      const res = run(pr, ['set', key, key === 'taskSize' ? 'large' : '{"large":{"supportFiles":60}}', '--channel', 'chat: sizes'], { as });
+      const { [key]: stored } = hb(remote);
+      task(pr, ['set', 'taskSize', 'small'], { as: 'human:robert' });
+      task(pr, ['set', 'taskLimits', '{}'], { as: 'human:robert' });
+      assert.equal(hb(remote).taskLimits, undefined);
+      return [res.status, stored !== undefined && stored !== 'small'];
+    });
+    assert.deepEqual(tried[1], tried[0], as);
+    assert.equal(tried[1][1], [OWNER, 'codex:deputy'].includes(as), as);
+  }
 });
 
 test('parallel.exclusive says the list replaces the defaults, prints the resulting list and names the six defaults it drops', () => {

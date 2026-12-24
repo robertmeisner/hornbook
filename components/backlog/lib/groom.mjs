@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
+import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskAims, taskSize, taskCheckFinding } from './format.mjs';
 import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole, withOwner, ended, lastActivity, liveBranch, versionContinues } from './state.mjs';
 import { git } from './ledger.mjs';
 import { workflowRef } from './remotes.mjs';
@@ -52,9 +52,12 @@ export const BUILTIN = [
     const same = [...b.tasks.values()].filter((x) => x.id !== t.id && x.meta.ordinal === t.meta.ordinal).map((x) => x.id);
     return same.length ? [`ordinal ${t.meta.ordinal} also used by ${same.join(', ')}`] : [];
   } },
-  // An unfinished task of class XL is too large to build as it stands; parents are checked too, as they are groomed.
+  // An unfinished task with more plan steps than its size advises, or of class XL where the size has no such advice, is
+  // too large to build as it stands; parents are checked too, as they are groomed. Its criteria are task-checks' part.
   { id: 'oversized', check: (t, b, hb) => {
     const s = taskSize({ ...t, title: t.meta.title }, hb);
+    const { taskSize: word, advice } = taskAims(hb, t.meta);
+    if (advice) return s.steps > advice.planSteps && b.derived(t.id).stage !== 'DONE' ? [`${s.steps} plan steps, above the ${advice.planSteps} of a ${word} task; consider splitting`] : [];
     return s.class === 'XL' && b.derived(t.id).stage !== 'DONE'
       ? [`size XL: ${s.chars} characters, ${s.criteria} criteria, ${s.steps} plan steps, ${s.paths} paths; consider splitting`] : [];
   } },
@@ -70,8 +73,9 @@ export const BUILTIN = [
   // never refuses; only the hard budget does that.
   { id: 'long-run-text', check: (t, b, hb) => {
     const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);
-    return chars > RUN_TEXT_WARN && !over && b.derived(t.id).stage !== 'DONE'
-      ? [`run text is ${chars} characters, over the ${RUN_TEXT_WARN}-character tightening threshold; tighten it before it grows past the budget of ${budget}`] : [];
+    const { characters } = taskAims(hb, t.meta);
+    return chars > characters && !over && b.derived(t.id).stage !== 'DONE'
+      ? [`run text is ${chars} characters, over the ${characters}-character tightening threshold; tighten it before it grows past the budget of ${budget}`] : [];
   } },
   { id: 'overlap', leafOnly: true, check: (t, b, c) => {
     const mine = pathClaim(b, t.id);

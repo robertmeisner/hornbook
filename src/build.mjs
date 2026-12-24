@@ -798,6 +798,19 @@ function workflowSources(dir) {
     .map((f) => [path.basename(f, '.yaml'), fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n')]));
 }
 
+// Which model builds, and its class (DH-2821), for the release record: the implement step of hornbook-task by default and
+// under each profile, the first allowed one being the default. A release without that workflow gives the model of its first
+// step, or the project's own. The task script reads it to size a project that set no taskSize.
+function buildModelRecord(manifest, models, profileBundle) {
+  const record = (steps) => {
+    const model = steps?.['hornbook-task']?.implement?.model ?? Object.values(steps ?? {}).flatMap(Object.values)[0]?.model ?? manifest.archon?.model;
+    return { model: model ?? null, class: modelClassOf(model, manifest.modelClasses) };
+  };
+  if (!profileBundle) return { default: record(models) };
+  const profiles = Object.fromEntries(profileBundle.profiles.map((p) => [p.id, record(p.models)]));
+  return { default: Object.values(profiles)[0], profiles };
+}
+
 // The provider-profile bundle (DH-1169): each allowed profile rendered from the same pristine workflow sources as the
 // conventional render, its step caps derived from this project's runs by the variant's own binding, and its variant
 // bytes hashed beside the resolved routing, efforts, gates and sessions. `runs` are the journal runs the caps are measured
@@ -1152,6 +1165,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   const estimate = estimateFromCosts(exists(costsFile) ? fs.readFileSync(costsFile, 'utf8') : '');
   // Recorded only where the project (or its profile) sets the key, so other projects' release.json stays as it was.
   const archon = manifest.archon?.workflowPlugins === undefined ? manifest.archon : { ...manifest.archon, workflowPlugins: workflowPlugins.map((p) => p.id) };
+  const buildModels = buildModelRecord(manifest, models, profileBundle);
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
@@ -1161,6 +1175,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     ...(stepCaps && { stepCaps }),
     // The mirror of the hashed bundle in provider-profiles.json; host verification refuses a disagreement (DH-1169).
     ...(profileBundle && { providerProfiles: profileBundle }),
+    buildModels,
     // The release commands as the manifest sets them, so hb release can name a change to them (DH-1041); release.include
     // is a staging path, not a command.
     release: { checks: manifest.release?.checks ?? {}, after: manifest.release?.after ?? [] },
@@ -1184,6 +1199,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     const sameSetting = JSON.stringify(existing.improvement ?? null) === JSON.stringify(manifest.improvement ?? null) && (existing.jev === true) === jev;
     if (!sameSetting) throw new Error(`${id} already exists with a different improvement or jev setting; bump the version`);
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
+    // The record is outside the content hash. A release built before hb wrote it has none, and still rebuilds.
+    if (existing.buildModels && JSON.stringify(existing.buildModels) !== JSON.stringify(buildModels)) throw new Error(`${id} already exists with a different modelClasses setting; bump the version`);
     return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
   if (!recovery && !dryRun) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);

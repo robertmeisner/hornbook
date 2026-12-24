@@ -107,6 +107,7 @@ const MAIN = {
     start: [...HEAD,
       'you: claude:coord: coordinator of 1 open task(s); may claim 1 READY task(s)',
       'fast lane: off (fast lane is not configured)',
+      "task size: small (hb's default); criteria 5 (split above 6, fast lane 3), checks 10, planSteps 6, sourceFiles 3, sourceLines 300, supportFiles 6, supportLines 600, characters 40000 (advice above 20000)",
       'next, for DH-1 at READY:',
       '  hb task claim DH-1 --as claude:coord',
       '  hb deliver DH-1 --as claude:coord',

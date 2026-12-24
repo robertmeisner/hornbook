@@ -38,7 +38,7 @@ test('several problems are named together in one line', () => {
   const text = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, text.replace(/(<!-- AC:BEGIN -->)[\s\S]*?(<!-- AC:END -->)/, '$1\n- [ ] #1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four\n$2'));
   task(project, ['save', 'DH-1'], { as: COORD });
-  assert.match(choose(project, { fail: true }), /one to three nonempty acceptance criteria are required; required fields are empty: environment, permissions, paths; fill them/);
+  assert.match(choose(project, { fail: true }), /one to 3 nonempty acceptance criteria are required; required fields are empty: environment, permissions, paths; fill them/);
 });
 
 test('filled fields need one choice', () => {

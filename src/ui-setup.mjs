@@ -20,8 +20,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
-import { sizeWord } from '../components/backlog/lib/format.mjs';
+import { BUILD_MODEL } from '../components/backlog/lib/format.mjs';
 import { PARALLEL_DEFAULTS } from '../components/backlog/lib/groom.mjs';
+import { taskSizeText } from '../components/backlog/lib/task-size-line.mjs';
 import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
 import { lockPath, manifestPath, statePath } from './names.mjs';
 import { releasePath } from './project.mjs';
@@ -566,7 +567,7 @@ function modelsPart(project, { release, profiles, journal, doctor, work }) {
   return part(project, { id: 'models', title: 'Models', def: 'Who does each job: the provider, model and effort each workflow step runs on.', sources: [release, profiles, journal, doctor], body });
 }
 
-function settingsPart(project, { manifest, settings, brief }) {
+function settingsPart(project, { release, manifest, settings, brief }) {
   const m = obj(manifest.value);
   const hb = settings.value ? obj(settings.value) : null;
   const rows = [];
@@ -582,7 +583,9 @@ function settingsPart(project, { manifest, settings, brief }) {
   }
   if (hb) {
     const f = fastLaneSettings(hb);
-    rows.push(['Fast lane', f.enabled ? `on; task size ${sizeWord(hb)}, up to ${f.maxCriteria} criteria; maxFiles ${f.maxFiles}, maxLines ${f.maxLines}, maxSupportFiles ${f.maxSupportFiles}, maxSupportLines ${f.maxSupportLines}; auto selection ${f.auto ? 'on' : 'off'}` : `off (${f.reason})`, from(settings)]);
+    rows.push(['Fast lane', f.enabled ? `on; auto selection ${f.auto ? 'on' : 'off'}` : `off (${f.reason})`, from(settings)]);
+    const builder = obj(release.value).buildModels?.default;
+    rows.push(['Task size', taskSizeText({ ...hb, ...(typeof builder?.model === 'string' && { [BUILD_MODEL]: builder }) }), from(!hb.taskSize && builder ? release : settings)]);
     const max = obj(hb.parallel).max;
     rows.push(['Parallel places', max === undefined ? `${PARALLEL_DEFAULTS.max} (default)` : plain(max), from(settings)]);
   }

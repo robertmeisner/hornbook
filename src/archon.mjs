@@ -2394,10 +2394,10 @@ function rejectionNote({ receipt, returnTo, reason }) {
   return `The owner rejected the finished work (receipt ${receipt}, return stage ${returnTo}). Reason: ${text}`;
 }
 
-// A fast-lane task's size limits as one run-input note, so its builder keeps the change within them or says early that
-// it cannot (DH-2003). The classes follow fastLanePathClass in components/backlog/lib/fast-lane.mjs.
+// A fast-lane task's size limits as one run-input note, so its builder keeps the source within them or says early that
+// it cannot (DH-2003). More tests or guides than the limit stop nobody: the coordinator can allow them (DH-2821). The classes follow fastLanePathClass in components/backlog/lib/fast-lane.mjs.
 function fastLaneLimitNote({ maxFiles, maxLines, maxSupportFiles, maxSupportLines }) {
-  return `This task is on the fast lane, so its change from the task's base must stay within at most ${maxFiles} source files and ${maxLines} source lines, and at most ${maxSupportFiles} support files and ${maxSupportLines} support lines (added plus removed). Support files are files under a test/, tests/, docs/, changelog.d/ or .changeset/ folder, files whose name holds .test., README.md and CHANGELOG files; every other file counts as source, a one-line edit included. Harness-managed files (the ${[...STATE_DIRS, '.agents', '.claude', '.archon'].map((dir) => `${dir}/`).join(', ')} folders and the harness lock file) may not change at all. The size is checked after the review, and a change over a limit goes back to the full route and is planned and built again. When the outcome cannot fit, stop before the checks with a coordinator: item that names the files it needs.`;
+  return `This task is on the fast lane, so its change from the task's base must stay within at most ${maxFiles} source files and ${maxLines} source lines, and at most ${maxSupportFiles} support files and ${maxSupportLines} support lines (added plus removed). Support files are files under a test/, tests/, docs/, changelog.d/ or .changeset/ folder, files whose name holds .test., README.md and CHANGELOG files; every other file counts as source, a one-line edit included. Harness-managed files (the ${[...STATE_DIRS, '.agents', '.claude', '.archon'].map((dir) => `${dir}/`).join(', ')} folders and the harness lock file) may not change at all. The size is checked after the review. More support files or lines than that are no reason to stop: go on, and name them and why in your report; the coordinator can allow them with a reason. Too much source goes back to the full route and is planned and built again, so only when the task needs more source files or lines than its limit, stop before the checks with a coordinator: item that names the source files it needs.`;
 }
 
 // The task's own content: what a recorded decision or note changes. The ledger commit and the derived claim and gate
@@ -2554,7 +2554,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom' || kind === CONFLICT);
   if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
   if (kind === CONFLICT && !task) throw new Error(`${CONFLICT} needs --task`);
-  let integration, sourceFacts, recovery, effortCard;
+  let integration, sourceFacts, recovery, effortCard, large = false;
   const warnings = [];
   const originalMessage = message ?? '';
   if (task && kind === 'hornbook-task') {
@@ -2562,6 +2562,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const show = taskScript(project, ['show', task, '--json'], expectedClaim
       ? { env: { ...process.env, HB_FETCH_WINDOW: '0' } } : undefined);
     const status = show.derived;
+    large = show.aims?.taskSize === 'large';
     if (expectedClaim && status?.claim?.receipt !== expectedClaim) {
       throw refused(`${task} claim changed before its deferred pump start; nothing launched`, 'claim-missing');
     }
@@ -2713,6 +2714,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
       if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
     }
   }
+  // A large task on a weaker model is said once and never refused (DH-2821).
+  const builder = large && (release?.buildModels?.profiles?.[selected?.id] ?? release?.buildModels?.default);
+  if (['mid', 'light'].includes(builder?.class)) warnings.push(`note: ${task} is sized large, and ${builder.model}, a model of class ${builder.class}, builds it; a large task fits a frontier model better, and the build goes on`);
   return { message, base, integration, sourceFacts, warnings, route, baseTip,
     ...(prepareSteps && preparedPath && { preparedPath, stepRelease: release.id }),
     ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }),

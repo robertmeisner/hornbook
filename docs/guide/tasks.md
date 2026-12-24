@@ -92,7 +92,7 @@ A task's file starts with front matter, the lines between the two `---` lines at
 
 - **title:** a plain title, as a board shows it, that says in plain words what a person gains, not the code it touches. Example: `title: Exports stay fast for every client`.
 - **labels:** free tags that help people find the task. Example: `labels: [export, api]`.
-- **dependencies:** the ids of tasks this task builds on: it can be groomed and claimed once each has landed (ACCEPTANCE or DONE) or is overridden, and waits again if one is sent back before ACCEPTANCE. It can also [start on a reviewed dependency](early-start.md) with `hb task claim <id> --on <dependency>`. Example: `dependencies: [APP-3]`.
+- **dependencies:** the ids of tasks this task builds on: it can be groomed and claimed once each has landed (ACCEPTANCE or DONE) or is overridden, and waits again if one is sent back before ACCEPTANCE. With `hb task claim APP-4 --on APP-3` it starts on the reviewed branch of the one dependency that has not landed, and lands after it. Example: `dependencies: [APP-3]`.
 - **references:** optional. Backlog.md's list of the tasks this one refers to; it gates nothing and is not part of the task's version, and the Links layout of `hb ui`'s Tasks page draws each entry as a related link. Example: `references: [APP-7]`.
 - **po:** the product owner, whose approval with `hb task ready` makes the task READY. Example: `po: human:pat`.
 - **owner:** the person who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
@@ -267,7 +267,7 @@ The run message includes the title line, Description, Scope and Excluded, then a
 
    **Measured size.** `hb task sizes` is read only. For each finished task it prints the estimate and what the task's last verified range delivered: files, and changed lines split into code, tests and docs, with its groom and review rounds. With `--counts <file>` it keeps the delivered counts of each verified range in that file, writes only that file, and runs `git diff` only for ranges the file does not hold yet; what it prints is the same. hb's cost record update passes `--counts` with `delivered-counts.json` in the state folder. `docs/costs.md` shows the same figures in two tables after each run, one per task with its cost, and one with the averages per size class. People revise the class bounds from those tables; the bounds are `SIZE_CLASSES` in `components/backlog/lib/format.mjs`. With the default budget of 40,000 characters, a task above the 20,000-character XL bound can still be within the hard budget, so the `long-run-text` note and the `oversized` warning add most where `maxRunChars` is raised above 40,000.
 
-5. **Implement and review.** An agent that matches `implementer` takes the task with `hb task next --as codex:worker-1` or `hb task claim APP-1 --as codex:worker-1`, and runs:
+5. **Implement and review.** An agent that matches `implementer` takes the task with `hb task next --as codex:worker-1` or `hb task claim APP-1 --as codex:worker-1`, or [starts it early on the reviewed branch of the task it builds on](early-start.md), and runs:
 
    ```bash
    hb run hornbook-task --task APP-1 --as codex:worker-1

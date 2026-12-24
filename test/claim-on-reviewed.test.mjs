@@ -1,6 +1,6 @@
 // DH-2850: `hb task claim <id> --on <first task>` starts a task on the reviewed branch of the one dependency that has not
 // landed. Its change begins at that start commit wherever hb reads it, and it never lands before the first task.
-// Before the change every case here failed with "claim has no option --on".
+// Before the change `hb task claim` had no option --on, so every case here failed.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -4,6 +4,8 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { statePath } from './names.mjs';
 import { startEnv } from './identity.mjs';
 import { run } from './util.mjs';
@@ -42,9 +44,21 @@ function scriptModule(script) {
 }
 
 let letGo;
+// Lets every kept backlog go and gives its memory back now: nothing is collected while hb is blocked, and an ordinary
+// collection leaves about half of it resident.
+function dropBacklog() {
+  clearTimeout(letGo);
+  for (const { module } of loaded.values()) module?.dropModel();
+  v8.setFlagsFromString('--expose-gc');
+  vm.runInNewContext('globalThis.gc')?.({ type: 'major', execution: 'sync', flavor: 'last-resort' });
+}
+
 // The { ok, status, stdout, stderr } of a read-only command answered in this process, or null when the script has to be
 // started as a program: a write, any option beyond these, an older or replaced script, or a runtime that cannot load it.
-// shortcut: a command that blocks its event loop for hours keeps the backlog so long; drop it before that wait if one shows.
+// A fresh read (HB_FETCH_WINDOW=0) is the last one before a lane or integration check, which blocks hb for its whole run,
+// so it lets the backlog go before it returns; the timer below cannot run during that check.
+// shortcut: the few test files hb deliver runs for its acceptance packet follow an ordinary read, so the backlog stays for
+// those minutes; call dropBacklog in runHostCheck and keptHostSetup (src/integrate.mjs) if that costs too much.
 export function readInProcess(script, args, { cwd, env = process.env, allowFail, ...others } = {}) {
   if (!LOADS || !IN_PROCESS.has(args[0]) || Object.keys(others).length) return null;
   try {
@@ -52,9 +66,12 @@ export function readInProcess(script, args, { cwd, env = process.env, allowFail,
     if (!module) return null;
     // keepModel true, not 'reads': the backlog is kept, never the branches a write in between may have moved.
     const res = module.runSync(args, { project: env.HB_PROJECT ?? path.resolve(module.HERE, '../..'), env, cwd, keepModel: true });
-    clearTimeout(letGo);
-    letGo = setTimeout(() => { for (const { module } of loaded.values()) module?.dropModel(); }, KEEP_MS);
-    letGo.unref();
+    if (env.HB_FETCH_WINDOW === '0') dropBacklog();
+    else {
+      clearTimeout(letGo);
+      letGo = setTimeout(dropBacklog, KEEP_MS);
+      letGo.unref();
+    }
     return { ok: res.status === 0, ...res };
   } catch { return null; } // The program then gives its own answer, or its own error.
 }

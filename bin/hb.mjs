@@ -132,7 +132,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     worktree while a Git repository inside it, a submodule included, holds commits or a stash that no remote is
     known to have; the line names the folder to move out. It also names
     each Archon engine home and program no listed project's active release pins, with its size and run count, or why
-    it is still in use; it never removes one, as deleting an engine home deletes that engine's run records
+    it is still in use; it never removes one, as deleting an engine home deletes that engine's run records;
+    on a private workflow remote it takes only the folders of landings and no branch
   clean --completed-worktrees-only [--save-preview | --yes] [--json]
     Compare successful and failed worktree estimates. Save the preview for this project's Overview with --save-preview.
     Only --yes removes successful worktrees and their run branches. Failed work stays.
@@ -510,7 +511,8 @@ if (!metricsRead) {
     if (staged) {
       const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
       const writesRefs = cmd === 'deliver' || (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
-      const named = cmd === 'uninstall' && opts.all ? 'uninstall --all' : cmd;
+      const cleanForm = cmd === 'clean' && ['archive', 'records', 'completed-worktrees-only'].find((form) => opts[form]);
+      const named = cmd === 'uninstall' && opts.all ? 'uninstall --all' : cleanForm ? `clean --${cleanForm}` : cmd;
       for (const dir of projects) guardStagedWorkflow(dir, named, writesRefs);
     }
   }

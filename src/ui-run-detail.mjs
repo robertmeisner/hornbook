@@ -352,12 +352,16 @@ function toolCell(ev, usage) {
   return `${count}${ev.sourceCoverage === 'partial' ? ' <span class="muted">partial</span>' : ''}${note}`;
 }
 
+// DH-2743: a number cell carries its column's name, which stands before the number where the header row is hidden.
+const num = (name, html) => `<td class="num" data-label="${esc(name)}">${html}</td>`;
+
 function stepsTable(detail, stepLink) {
+  const noTools = dash('this step has no tool evidence that could be read');
   const rows = detail.steps.filter((s) => detail.bindings[s] || detail.reported[s]?.provider || detail.evidence.has(s)).map((s) => {
     const b = detail.bindings[s], r = detail.reported[s], ev = detail.evidence.get(s);
     const ok = ev && ev.sourceCoverage !== 'unavailable';
     return `<tr data-step="${esc(s)}"><td>${stepLink(s)}</td><td>${pair(label(b?.provider), label(r?.provider))}</td><td>${modelCell(b, r)}</td><td>${pair(label(b?.effort), label(r?.effort))}</td>
-<td class="num">${toolCell(ev, detail.usage[s])}</td><td class="num">${ok ? ev.calls.filter((c) => c.failed).length : '—'}</td><td class="num">${ok ? esc(took(sumOf(ev.calls.filter((c) => c.durationMs !== null).map((c) => c.durationMs)))) : '—'}</td></tr>`;
+${num('Tool calls', toolCell(ev, detail.usage[s]))}${num('Failed', ok ? ev.calls.filter((c) => c.failed).length : noTools)}${num('Tool time', ok ? esc(took(sumOf(ev.calls.filter((c) => c.durationMs !== null).map((c) => c.durationMs)))) : noTools)}</tr>`;
   }).join('');
   return rows ? table('detail-steps', ['Step', 'Provider', 'Model', 'Effort', 'Tool calls', 'Failed', 'Tool time'], rows) : '<p class="muted">The run record names no model step.</p>';
 }
@@ -381,7 +385,7 @@ function toolRows(ev) {
     if (c.durationMs === null) t.unmeasured++; else t.ms += c.durationMs;
     by.set(c.tool, t);
   }
-  const rows = [...by].map(([tool, t]) => `<tr data-tool="${esc(tool)}"><td>${esc(tool)}</td><td class="num">${t.calls}</td><td class="num">${t.failed}</td><td class="num">${t.calls > t.unmeasured ? esc(took(t.ms)) : dash('no call of this tool was timed')}</td><td class="num">${t.unmeasured ? `${t.unmeasured} not measured` : '—'}</td></tr>`).join('');
+  const rows = [...by].map(([tool, t]) => `<tr data-tool="${esc(tool)}"><td>${esc(tool)}</td>${num('Calls', t.calls)}${num('Failed', t.failed)}${num('Time', t.calls > t.unmeasured ? esc(took(t.ms)) : dash('no call of this tool was timed'))}${num('Unmeasured', t.unmeasured ? `${t.unmeasured} not measured` : dash('every call of this tool was timed'))}</tr>`).join('');
   return rows ? table('detail-tools', ['Tool', 'Calls', 'Failed', 'Time', 'Unmeasured'], rows) : '<p class="muted">No tool calls.</p>';
 }
 
@@ -389,9 +393,10 @@ function componentRows(ev) {
   if (!ev || ev.sourceCoverage === 'unavailable') return '';
   const archon = ev.sourceKind === 'archon-log';
   const rows = ev.components.map((c) => {
-    const blocked = c.kind !== 'hook' ? '—' : archon ? 'unavailable' : c.blocks ? `${c.blocks} (${esc(c.blockReason ?? 'other')})` : '0';
-    const rewrote = c.kind !== 'hook' ? '—' : archon ? 'unavailable' : String(c.rewrites);
-    return `<tr data-component="${esc(c.component)}" data-kind="${esc(c.kind)}"><td>${esc(c.component)}</td><td>${esc(c.kind)}</td><td class="num">${c.firings ?? c.uses ?? 0}</td><td class="num">${c.kind === 'hook' ? c.allowances : '—'}</td><td class="num">${blocked}</td><td class="num">${rewrote}</td><td class="num">${c.failures}</td></tr>`;
+    const noHook = dash('only a hook allows, blocks or rewrites');
+    const blocked = c.kind !== 'hook' ? noHook : archon ? 'unavailable' : c.blocks ? `${c.blocks} (${esc(c.blockReason ?? 'other')})` : '0';
+    const rewrote = c.kind !== 'hook' ? noHook : archon ? 'unavailable' : String(c.rewrites);
+    return `<tr data-component="${esc(c.component)}" data-kind="${esc(c.kind)}"><td>${esc(c.component)}</td><td>${esc(c.kind)}</td>${num('Fired / used', c.firings ?? c.uses ?? 0)}${num('Allowed', c.kind === 'hook' ? c.allowances : noHook)}${num('Blocked', blocked)}${num('Rewrote', rewrote)}${num('Failed', c.failures)}</tr>`;
   }).join('');
   const skills = ev.loadedSkills ?? [];
   const plugins = ev.loadedPlugins ?? [];
@@ -604,7 +609,9 @@ export function artifactView(project, id, rel, { row, readRecord, q = '', now = 
 }
 
 // DH-1857: Chromatic Motion. Each section is a glass panel; the log, tool calls and files sit on a near-opaque surface in
-// the mono font, so they stay easy to read over the backdrop. Theme tokens only, no raw colour.
+// the mono font, so they stay easy to read over the backdrop. Theme tokens only, no raw colour. DH-2743: at 1000 px or less,
+// a tablet held upright included, a table row is a block: its first cell on a line of its own, then the other facts, each
+// number after its name, a cell holding nothing or only a dash left out; no table scrolls sideways.
 export const DETAIL_STYLE = `
 .run-detail{margin:20px 0 0}
 table.detail-steps,table.detail-tools,table.detail-components,table.detail-artifacts{width:100%;border-collapse:collapse;font-size:var(--text-sm);margin:0 0 10px}
@@ -636,5 +643,14 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .md{max-width:860px;line-height:1.55}.md code{padding:1px 5px;border-radius:var(--radius-sm);background:var(--panel-2);font-family:var(--font-mono);font-size:var(--text-xs)}
 tr.missing td{color:var(--warn)}
 .log-fold>summary,.artifacts-fold>summary{cursor:pointer;font-weight:600;font-size:var(--text-md);margin:0 0 8px}
-@media (max-width:760px){.log .e{grid-template-columns:auto minmax(0,1fr)}.log .e-body{grid-column:1/-1}.run-detail{overflow-x:auto}.run-detail table{min-width:640px}.run-detail td,.run-detail th{overflow-wrap:normal}}
+@media (max-width:760px){.log .e{grid-template-columns:auto minmax(0,1fr)}.log .e-body{grid-column:1/-1}}
+@media (max-width:1000px){
+.run-detail :is(table,tbody){display:block}.run-detail thead{display:none}
+.run-detail tbody tr{display:flex;flex-wrap:wrap;gap:4px 14px;padding:10px 0;border-bottom:1px solid var(--glass-line)}
+.run-detail td{min-width:0;padding:0;border-bottom:0;overflow-wrap:anywhere}.run-detail td:first-child{flex:1 0 100%}
+.run-detail td:is(:empty,:has(>.dash:only-child)){display:none}
+.run-detail td[data-label]{color:var(--muted)}.run-detail td[data-label]::before{content:attr(data-label) ": "}
+table.detail-steps td .muted{display:inline-block}
+table.detail-steps tbody tr::after{content:"";flex:0 0 100%;order:1}table.detail-steps td[data-label]{order:2}
+}
 `;

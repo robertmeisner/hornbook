@@ -44,21 +44,25 @@ test('binding: each step shows its provider, model and effort once, a dash with 
   assert.ok(stepRow(gaps, 'verify').includes(`<td>codex</td><td>gpt-6.1</td>${none}`), 'an unbound step shows what its record holds');
 });
 
+// A number cell names its column (DH-2743). `dashed` is one with no value, which says why on hover.
+const num = (name, value) => `<td class="num" data-label="${name}">${value}</td>`;
+const dashed = (name, reason) => num(name, `<span class="dash" title="${reason}">—</span>`);
+
 test('tools: per-step counts, failures and durations equal the extraction, with command lines, tool names and the differing recorded total', () => {
   const review = stepRow(f.detail, 'review');
   assert.ok(review.includes('3 <span class="pair">recorded 5</span> <span class="chip differs">differs by 2</span>'), 'recorded total beside the extracted one');
-  assert.match(review, /<td class="num">1<\/td><td class="num">7 s<\/td>$/, 'one failure, 2 s + 5 s measured');
+  assert.ok(review.endsWith(num('Failed', 1) + num('Tool time', '7 s')), 'one failure, 2 s + 5 s measured');
   const impl = stepRow(f.detail, 'implement');
-  assert.match(impl, /<td class="num">4<\/td><td class="num">1<\/td>/, 'equal recorded total: no difference shown');
+  assert.ok(impl.includes(num('Tool calls', 4) + num('Failed', 1)), 'equal recorded total: no difference shown');
   const codex = stepDetail(f.detail, 'review');
-  assert.ok(codex.includes('<tr data-tool="git"><td>git</td><td class="num">1</td><td class="num">0</td><td class="num">2 s</td><td class="num">—</td></tr>'));
-  assert.ok(codex.includes('<tr data-tool="npm test"><td>npm test</td><td class="num">1</td><td class="num">1</td><td class="num">5 s</td>'));
-  assert.match(codex, /<td class="num"><span class="dash" title="no call of this tool was timed">—<\/span><\/td><td class="num">1 not measured<\/td>/, 'the unterminated command has no duration');
+  assert.ok(codex.includes(`<tr data-tool="git"><td>git</td>${num('Calls', 1)}${num('Failed', 0)}${num('Time', '2 s')}${dashed('Unmeasured', 'every call of this tool was timed')}</tr>`));
+  assert.ok(codex.includes(`<tr data-tool="npm test"><td>npm test</td>${num('Calls', 1)}${num('Failed', 1)}${num('Time', '5 s')}`));
+  assert.ok(codex.includes(dashed('Time', 'no call of this tool was timed') + num('Unmeasured', '1 not measured')), 'the unterminated command has no duration');
   for (const line of ['git status --short', 'npm test -- test/a.test.mjs', `cat ${f.main.art}/notes/plan.md`]) assert.ok(codex.includes(`<code>${line}</code>`), line);
   const claude = stepDetail(f.detail, 'implement');
   for (const name of ['Read', 'Skill', 'git', 'npm test']) assert.ok(claude.includes(`<tr data-tool="${name}">`), name);
   for (const name of ['Read', 'Bash', 'Skill']) assert.ok(claude.includes(`<li data-call="${name}"`), `${name} is named in the call list`);
-  assert.ok(claude.includes('<tr data-tool="Read"><td>Read</td><td class="num">1</td><td class="num">1</td><td class="num">1 s</td>'), 'the blocked read failed');
+  assert.ok(claude.includes(`<tr data-tool="Read"><td>Read</td>${num('Calls', 1)}${num('Failed', 1)}${num('Time', '1 s')}`), 'the blocked read failed');
   assert.ok(claude.includes('<code>git status</code>') && claude.includes('<code>Skill hb-delivery:hb-delivery</code>'));
   assert.match(f.detail, /<p class="totals">Run: 7 tool calls · 2 failed · [^<]* · 1 not measured<\/p>/, 'per-run totals');
 });
@@ -111,9 +115,10 @@ test('artifacts fold: a closed fold with the file count, transcript and summary 
 test('components: hooks with their outcome, skills and plugins in the tool list and log, and an Archon-log step names outcomes unavailable', () => {
   const claude = stepDetail(f.detail, 'implement');
   for (const c of ['read-guard', 'rtk', 'policy']) assert.ok(claude.includes(`<tr data-component="${c}" data-kind="hook">`), c);
-  assert.match(claude, /data-component="read-guard" data-kind="hook">.*?<td class="num">1 \(read-limit\)<\/td>/, 'a block with its category');
-  assert.match(claude, /data-component="rtk" data-kind="hook">.*?<td class="num">0<\/td><td class="num">1<\/td>/, 'a rewrite');
+  assert.match(claude, /data-component="read-guard" data-kind="hook">.*?<td class="num" data-label="Blocked">1 \(read-limit\)<\/td>/, 'a block with its category');
+  assert.match(claude, /data-component="rtk" data-kind="hook">.*?<td class="num" data-label="Blocked">0<\/td><td class="num" data-label="Rewrote">1<\/td>/, 'a rewrite');
   assert.match(claude, /data-component="hb-delivery:hb-delivery" data-kind="skill">/, 'the skill used');
+  assert.ok(claude.includes(dashed('Allowed', 'only a hook allows, blocks or rewrites')), 'a skill has no hook outcome, and the dash says so');
   assert.ok(claude.includes('Skills loaded: <span class="chip skill">hb-delivery:hb-delivery</span>'));
   assert.ok(claude.includes('Plugins loaded: <span class="chip plugin">hb-read-guard</span>'));
   const log = section(f.detail, 'log');
@@ -124,7 +129,7 @@ test('components: hooks with their outcome, skills and plugins in the tool list 
   assert.ok(log.includes('loaded <span class="chip skill">hb-delivery:hb-delivery</span> <span class="chip plugin">hb-read-guard</span>'));
   const codex = stepDetail(f.detail, 'review');
   assert.ok(codex.includes('Block reasons and rewrites: unavailable'));
-  assert.ok(codex.includes('<td class="num">unavailable</td><td class="num">unavailable</td>'), 'the Archon hook row names both unavailable');
+  assert.ok(codex.includes(num('Blocked', 'unavailable') + num('Rewrote', 'unavailable')), 'the Archon hook row names both unavailable');
   assert.ok(log.includes('hook rtk hook codex: succeeded, exit 0 <span class="muted">(block reason and rewrite unavailable in the Archon log)</span>'));
 });
 

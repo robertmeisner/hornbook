@@ -415,7 +415,7 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
 // read; href: as for tasksView; runs: the Workflows run states, which draw the Links layout in place of the board.
 export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { layout: runs ? 'links' : 'board', allDone, ...over }), newer = false, runs = null, loading = false, live, lane = null, journal = readJournal(project.dir), media = taskMedia(project, journal) }) {
   const board = runs ? linksView(project, { read, selected, runs, allDone, href, media })
-    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading, live, lane, media });
+    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading, live, lane, media, journal });
   if (!selected) return board;
   return `<div class="tasks-view on-board"><div class="board-col">${board}</div>
 <article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx, href, { live, journal, media, close: true })}</article>

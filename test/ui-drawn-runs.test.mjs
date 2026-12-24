@@ -3,14 +3,18 @@
 // test/ui-run-detail-helpers.mjs, whose failed run logs a long one-line command and whose cancelled run's problem opens
 // with an unbreakable checks key (the DH-1739 fault), against a stub console: no network, no real Archon and no model call.
 // Without a browser the drawn cases are skipped with the lookup's reason. DH-2760: "the failed attempts of the Overview fit
-// their panel in a window 1280 px wide, so no reason is cut off" measures that list with a long outcome.
+// their panel in a window 1280 px wide, so no reason is cut off" measures that list with a long outcome. DH-2743: a step
+// name in the lists of running work stays in whole words, on a page of its own project, and the tables of a run page show
+// each fact on a narrow window without a sideways scroll.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test, { after, before, describe } from 'node:test';
 import { statePath } from '../src/names.mjs';
 import { drawn, findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
+import { refine, setup } from './backlog-helpers.mjs';
+import { readyUrl, startUi } from './ui-page-helpers.mjs';
 import { ID, detailFixture } from './ui-run-detail-helpers.mjs';
-import { T0, iso } from './ui-workflow-helpers.mjs';
+import { EventEmitter, MIN, T0, box, install, iso, optionsFor, output, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 // Named here, not only through the helper, so the changed tier selects this file whenever a view module changes (DH-1501).
 import '../src/ui.mjs';
 
@@ -74,5 +78,80 @@ describe('the pages that show runs, drawn', { skip }, () => {
     assert.ok(list.text.includes('Stopped on purpose · claude:shop-coordinator') && list.text.includes(cause), `the added attempt is drawn: ${list.text}`);
     assert.ok(list.needs <= list.has, `the failed attempts need ${list.needs} px in a panel of ${list.has} px`);
     assert.deepEqual(list.cut, [], 'every cell shows its whole text');
+  });
+
+  test('a step name breaks only after its hyphens in both lists of running work, and the lists fit their panels', async (t) => {
+    const b = box('names'), p = setup(2);
+    const titles = ['Every page of the shop shows its prices in the currency of the visitor', 'The nightly stock report names each article that runs short'];
+    titles.forEach((title, i) => refine(p.project, `DH-${i + 1}`, 'claude:coord', { title }));
+    const dir = install(p);
+    // The page's script counts a running time by the real clock, so the fixture's times stand before now.
+    const now = Date.now(), ago = (minutes) => iso(now - T0 - minutes * MIN);
+    const running = (n, workflow, step) => ({ ...runObject({ id: ID(n), workflow, status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: now - T0 - 200 * MIN, message: `Backlog task DH-${n - 20} (version abc): ${titles[n - 21]}` }), current_step_name: step });
+    const settled = (n, verdict, end) => ({ run: ID(n), task: 'DH-1', verdict, startedAt: ago(end + 25), completedAt: ago(end), at: ago(end), cost: 12.34, tokens: { input: 98765432, output: 1234567 } });
+    writeJournal(dir, b, [{ run: ID(21), task: 'DH-1' }, { run: ID(22), task: 'DH-2', workflow: 'nightly-stock-report' },
+      ...[900, 800, 700].map((end, i) => settled(23 + i, 'passed', end)), settled(26, 'interrupted', 600)]);
+    const out = output();
+    startUi(t, [dir], optionsFor(b, out, { signals: new EventEmitter(), port: 1, version: null, extra: { now: () => new Date(now),
+      runList: async () => ({ runs: [running(21, 'hornbook-task', 'implement-iteration-1'), running(22, 'nightly-stock-report', 'independent-review')] }) } }));
+    const url = await readyUrl(out);
+    const problems = [];
+    for (const view of ['overview', 'workflows']) for (const width of [1280, 1366, 1440]) {
+      const found = await inPage(browser, new URL(`/p/shop/${view}`, url).toString(), { width, scheme: 'light' }, () => {
+        const steps = ['implement-iteration-1', 'independent-review'], bad = [];
+        for (const step of steps) {
+          const cell = [...document.querySelectorAll('table.run-list td.run-step')].find((c) => c.innerText.trim() === step);
+          if (!cell) { bad.push(`${step} is not drawn`); continue; }
+          // The words of the name, by the spaces and hyphens between them, and the lines each is drawn on.
+          const text = [...cell.childNodes].find((n) => n.nodeType === 3);
+          for (const m of text.data.matchAll(/[^\s-]+/g)) {
+            const r = document.createRange();
+            r.setStart(text, m.index);
+            r.setEnd(text, m.index + m[0].length);
+            if (new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1) bad.push(`"${m[0]}" of ${step} is broken`);
+          }
+          if (getComputedStyle(cell).overflowX !== 'visible' && cell.scrollWidth > cell.clientWidth) bad.push(`${step} is cut`);
+        }
+        for (const { parentElement: panel } of document.querySelectorAll('table.run-list')) if (panel.scrollWidth > panel.clientWidth) bad.push(`the list needs ${panel.scrollWidth} px in ${panel.clientWidth}`);
+        return bad;
+      });
+      problems.push(...found.map((line) => `${view} ${width}: ${line}`));
+    }
+    assert.deepEqual(problems, []);
+  });
+
+  test('on a narrow window every table of a run page shows each fact with its name and nothing scrolls sideways', async () => {
+    for (const width of [390, 768, 860, 1440]) {
+      const problems = await inPage(browser, new URL(`/p/shop/workflows/run/${ID(1)}`, f.url).toString(), { width, scheme: 'light' }, (narrow) => {
+        const bad = [], page = document.documentElement;
+        for (const d of document.querySelectorAll('details')) d.open = true;
+        if (page.scrollWidth > page.clientWidth) bad.push(`the page is ${page.scrollWidth} px wide`);
+        for (const el of document.querySelectorAll('.run-detail')) if (el.scrollWidth > el.clientWidth) bad.push(`the section ${el.id || el.querySelector('h2')?.textContent} holds ${el.scrollWidth} px in ${el.clientWidth} px`);
+        const tables = [...document.querySelectorAll('.run-detail table')];
+        for (const kind of ['detail-steps', 'detail-tools', 'detail-components', 'detail-artifacts']) if (!tables.some((x) => x.classList.contains(kind))) bad.push(`no table ${kind}`);
+        for (const table of tables) {
+          const heads = [...table.querySelectorAll('thead th')], names = heads.map((h) => h.textContent);
+          if (heads.some((h) => h.checkVisibility()) === narrow) bad.push(`the header row of ${table.className} is ${narrow ? 'shown' : 'hidden'}`);
+          for (const row of table.querySelectorAll('tbody tr')) for (const [i, cell] of [...row.children].entries()) {
+            const value = cell.textContent.trim(), at = `${names[i]} of ${row.children[0].textContent} in ${table.className}`;
+            const empty = value === '' || value === '—';
+            if (!empty && !cell.checkVisibility()) bad.push(`${at} is hidden`);
+            if (narrow && empty && cell.checkVisibility()) bad.push(`${at} is drawn without a value`);
+            const label = getComputedStyle(cell, '::before').content, named = !['none', 'normal'].includes(label);
+            if (!narrow && named) bad.push(`${at} has the label ${label}`);
+            if (narrow && !empty && cell.classList.contains('num') && !table.classList.contains('detail-artifacts') && !(named && label.includes(cell.dataset.label ?? '?') && cell.dataset.label === names[i])) bad.push(`${at} has no name`);
+          }
+        }
+        const walk = document.createTreeWalker(document.querySelector('table.detail-steps'), NodeFilter.SHOW_TEXT), lines = [];
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.data.includes('claude-opus-5-5')) {
+          const r = document.createRange();
+          r.selectNodeContents(n);
+          lines.push(new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size);
+        }
+        if (lines.length !== 1 || lines[0] !== 1) bad.push(`the resolved model stands on ${lines} lines`);
+        return bad;
+      }, width < 1000);
+      assert.deepEqual(problems, [], `at ${width} px`);
+    }
   });
 });

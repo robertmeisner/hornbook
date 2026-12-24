@@ -35,6 +35,7 @@ import { launchedText, runArtifactsOf } from './archon.mjs';
 import { hashFile, sha256 } from './util.mjs';
 import { variantFile, variantText } from './provider-profiles.mjs';
 import { currentWorkflow } from './names.mjs';
+import { withMergeRefusal } from './ui-merge-refusal.mjs';
 import { percent, tokens as tokenCount } from './ui-numbers.mjs';
 import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
 
@@ -81,7 +82,8 @@ export function readJournal(dir) {
     if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
     else if (row.launch && !out.launches.has(row.run)) out.launches.set(row.run, row);
   }
-  out.verdicts = [...latest.values()].sort((a, b) => (stamp(b.at) ?? -Infinity) - (stamp(a.at) ?? -Infinity));
+  out.verdicts = [...latest.values()].sort((a, b) => (stamp(b.at) ?? -Infinity) - (stamp(a.at) ?? -Infinity))
+    .map((row) => withMergeRefusal(dir, row, out.launches.get(row.run)));
   return out;
 }
 
@@ -100,6 +102,7 @@ export function recordedRow(row, journal, readRecord) {
     task: journal.launches.get(row.run)?.task ?? record?.provenance?.criteriaSnapshot?.id ?? String(record?.provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] ?? null,
     durationMs: start !== null && end !== null && end >= start ? end - start : null,
     usd: cost ?? null, tokens: tokens ?? null, record, recordStatus: found.status, artifacts: typeof row.artifacts === 'string' ? row.artifacts : null,
+    refusal: row.refusal ?? null,
   };
 }
 
@@ -399,8 +402,12 @@ function summarize(drawn, ctx, record = null) {
   // DH-1763: a step that waits says so, so a paused run never reads as running it.
   const step = unread ? 'not read' : current.length ? current.map((n) => (n.state === 'waiting' ? `${n.id} (waiting)` : n.id)).join(', ') : 'none running';
   const labelled = !unread && busy.length ? busy.map(n => n.state === 'running' ? stepName(n) : n.id + ' (waiting)').join(', ') : step;
+  // DH-2743: the name of the run page's live part: the steps at work and how many have ended, so the page is read anew when
+  // either changes, also while no step is at work.
+  const ended = graph.nodes.filter((n) => !['pending', 'running', 'waiting'].includes(n.state)).length;
+  const liveKey = [encodeURIComponent(busy.map(stepName).join('|')), ended].filter((x) => x !== '').join('-');
   return {
-    graph, step, activeStep: busy[0], liveKey: encodeURIComponent(busy.map(stepName).join('|')), unread, roundStep: round && !unread ? `Round ${round} · ${labelled}` : labelled,
+    graph, step, activeStep: busy[0], liveKey, unread, roundStep: round && !unread ? `Round ${round} · ${labelled}` : labelled,
     tokens: sum(graph.nodes.map((n) => (n.tokens ? (n.tokens.input ?? 0) + (n.tokens.output ?? 0) : null))), usd: sum(graph.nodes.map((n) => n.cost)),
   };
 }
@@ -948,7 +955,7 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, run, sources
   const pause = paused ? `<p class="outcome-paused">Paused since ${at(stamp(quota?.waitingSince) ?? waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
   const node = nodes.find((n) => n.state === 'failed') ?? nodes.find((n) => n.state === 'stopped');
   const stop = stopped || (paused && !quota) ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null) : null;
-  const facts = [stopped && ['Why it stopped', stop.why ?? dash('the run records no reason')], stop && (stopped || stop.next) && ['What next', stop.next ?? dash('the run records no next step')]].filter(Boolean);
+  const facts = [stopped && ['Why it stopped', first?.refusal ? esc(first.refusal.reason) : stop.why ?? dash('the run records no reason')], stop && (stopped || stop.next) && ['What next', stop.next ?? dash('the run records no next step')]].filter(Boolean);
   return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Run">
 <p class="run-summary">${runSummary(project, { workflow: heading, task, id, going, summary })}</p>${live ? stepsBar(summary) : ''}
 <p class="lead">${word(lead)}.</p>${live ? usualLine(ctx.now - start, usual?.durationMs) : ''}${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
@@ -1082,6 +1089,7 @@ details.fold{margin:8px 0 0}
 .runs-main table.runs{font-size:var(--text-sm)}
 .runs-main table.runs td:last-child{width:1%;padding-right:8px}
 .runs-main .ov-over{max-width:10ch;white-space:normal}
+.runs-main table.runs td:nth-child(2){white-space:normal}
 .runs-main .ov-usual{display:grid;grid-template-columns:minmax(4em,max-content)}
 }
 .runs a.run-results{display:inline-block;white-space:nowrap;padding:3px 7px;border-radius:var(--radius-pill);background:var(--accent-soft);color:var(--text);font-weight:700;text-decoration:underline}
@@ -1148,7 +1156,7 @@ table.runs tbody tr:has(.sign-running)::after{content:"";position:absolute;inset
 export const WORKFLOWS_VIEW = {
   id: 'workflows', label: 'Workflows', manual: 'workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + FLOW_STYLE + DETAIL_STYLE + RUN_LIST_STYLE + LANDING_STYLE,
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
-  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. Click a row outside its links or use Inspect to see the run and its timings beside the list and its graph below. Task opens the task and Workflow opens the full run. The run list and the strip above it update every 15 seconds while you look at the page, along with both panels. Your choice stays while its row is on this page. Otherwise the newest matching active run is selected, or none if there are no active runs. The title and header card of a run in progress update every 15 seconds too. The full run page reloads when the step changes or Hornbook records the verdict. The strip shows delivery runs settled today UTC and their pass rate across all filters. Time and cost are medians of available measurements among the newest 100 delivery runs today. Only runs recorded as hornbook-selftest count separately as diagnostics. Follow their count to see all self-test results. To see the run id, hover a run\'s workflow for its run id. Each run is the same row here, on the Overview\'s Running now and on a task\'s page: Task, Workflow, State, Step, When and Elapsed. A workflow shows without its leading hornbook-, as task; hover it for the full name. On a phone each row reads as two lines: the task first, then the other cells, muted and joined by \' · \', a dash-only cell left out. The first 8 rows show and the rest fold behind Show N more in the same table; it opens itself when it holds the selected run and stays open across the update. The range line counts the runs in progress as the first rows of page 1. When reads as \'9 min ago\', the start of a run in progress or the end of a settled one; hover it for the exact time. Durations read as \'9 min 35 s\'. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. Featured results show selected images, audio and video kept after raw cleanup. Open an image or use the playback controls.',
+  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. Click a row outside its links or use Inspect to see the run and its timings beside the list and its graph below. Task opens the task and Workflow opens the full run. The run list and the strip above it update every 15 seconds while you look at the page, along with both panels. Your choice stays while its row is on this page. Otherwise the newest matching active run is selected, or none if there are no active runs. The title and header card of a run in progress update every 15 seconds too. The full run page reloads when the step changes, a step ends or Hornbook records the verdict. The strip shows delivery runs settled today UTC and their pass rate across all filters. Time and cost are medians of available measurements among the newest 100 delivery runs today. Only runs recorded as hornbook-selftest count separately as diagnostics. Follow their count to see all self-test results. To see the run id, hover a run\'s workflow for its run id. Each run is the same row here, on the Overview\'s Running now and on a task\'s page: Task, Workflow, State, Step, When and Elapsed. A workflow shows without its leading hornbook-, as task; hover it for the full name. On a phone each row reads as two lines: the task first, then the other cells, muted and joined by \' · \', a dash-only cell left out. The first 8 rows show and the rest fold behind Show N more in the same table; it opens itself when it holds the selected run and stays open across the update. The range line counts the runs in progress as the first rows of page 1. When reads as \'9 min ago\', the start of a run in progress or the end of a settled one; hover it for the exact time. Durations read as \'9 min 35 s\'. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. Featured results show selected images, audio and video kept after raw cleanup. Open an image or use the playback controls.',
   route: async ({ project, parts, query, ctx, read }) => {
     const landing = parts.length === 5 && parts[3] === 'landing';
     const artifact = parts.length >= 7 && parts[3] === 'run' && parts[5] === 'artifact';

@@ -1,5 +1,5 @@
 name: hornbook-conflict
-# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in, merges small clashes in docs, code and JSON word by word, and a fresh agent resolves the rest. Started by hb run hornbook-conflict or hb pump --land. If the merge fails a check, one more fresh agent repairs it and the checks rerun; a merge that still fails is committed for a build.
+# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in, merges small clashes word by word, and a fresh agent resolves the rest. Started by hb run hornbook-conflict or hb pump --land. If the merge fails a check, one more fresh agent repairs it and the checks rerun; a merge that still fails is committed for a build.
 description: Merge the integration branch into a claimed task branch that conflicts with it. Markdown, YAML, JavaScript and JSON files are merged word by word first; a fresh agent resolves the rest, and another repairs its merge if a check fails. A merge that still fails is committed for hornbook-task to fix; a timeout or other problem commits nothing and goes to the coordinator. Start with --task <task id> --as <you>.
 provider: {{provider}}
 model: {{model}}

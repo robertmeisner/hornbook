@@ -195,8 +195,15 @@ test('a folder renamed without a link: the runs the project\'s own journal names
   writeFile(record, '# Costs\n\n<!-- hb:costs:begin -->\n<!-- hb:costs:end -->\n');
   writeFile(journal, `${JSON.stringify({ run: 'run-early', workflow: 'hornbook-task' })}\n`);
   oldHome({ runs: [run('run-early', 'cb-before'), run('run-unnamed', 'cb-before'), theirs('run-theirs')] });
+  // A linked worktree has the project's state but no journal of its own.
+  const linked = path.join(root, 'linked-checkout');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: project, windowsHide: true, stdio: 'ignore' });
+  git('commit', '-q', '--allow-empty', '-m', 'first');
+  git('worktree', 'add', '-q', '--detach', linked);
+  fs.cpSync(state, path.join(linked, '.harness'), { recursive: true, filter: (file) => file !== journal });
   fs.unlinkSync(before);
   try {
+    assert.deepEqual(ids(allRunsListing(linked).runs), ['run-early', 'run-now'], 'the main checkout\'s journal counts in a linked worktree');
     assert.deepEqual(ids(allRunsListing(project).runs), ['run-early', 'run-now']);
     assert.deepEqual(updateCostRecord(project), { updated: 2 });
     assert.ok(fs.readFileSync(record, 'utf8').includes('run-early'.slice(0, 8)));

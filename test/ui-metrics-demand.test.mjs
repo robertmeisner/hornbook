@@ -1,5 +1,5 @@
-// DH-1571: the hb ui Metrics reads run only when a request asks for them, and one at a time per page (keyed by the page's
-// abort signal). The views are called in-process: the reader is a counting or held fake, the clock is the request's
+// DH-1571: the hb ui Metrics reads run only when a request asks for them, at most two at a time per page (keyed by the page's
+// abort signal) and never two of one project (DH-2885). The views are called in-process: the reader is a counting or held fake, the clock is the request's
 // `ctx.now` and timers are node:test mock timers. No hb metrics process, server, network or wall-clock wait.
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -31,17 +31,19 @@ function report(args, pass = 0.5) {
   return { schemaVersion: 2, measures: {}, projects: [{ cohorts: [{ key: OPUS, workflow: 'hornbook-task', steps: [{ step: 'review', provider: 'claude', model: 'claude-opus-5-5', class: 'frontier', effort: 'high' }] }], current: win, previous: { ...win, rows: [] } }] };
 }
 
-// A reader whose answers wait until `release()`, counting the reads outstanding at once; `answer` may throw.
+// A reader whose answers wait until `release()`, counting the reads outstanding at once, in all and per project; `answer`
+// may throw.
 function heldReader(answer = (args) => report(args)) {
-  const calls = [];
-  let release, outstanding = 0, max = 0;
+  const calls = [], busy = {};
+  let release, outstanding = 0, max = 0, maxOfOne = 0;
   const gate = new Promise((r) => { release = r; });
   const read = async (project, args) => {
     calls.push([project.key, args]);
     max = Math.max(max, ++outstanding);
-    try { await gate; return answer(args); } finally { outstanding -= 1; }
+    maxOfOne = Math.max(maxOfOne, busy[project.key] = (busy[project.key] ?? 0) + 1);
+    try { await gate; return answer(args); } finally { outstanding -= 1; busy[project.key] -= 1; }
   };
-  return { calls, read, release: () => release(), max: () => max };
+  return { calls, read, release: () => release(), max: () => max, maxOfOne: () => maxOfOne };
 }
 
 const project = (key) => ({ key, name: key, ledger: 'abc', needsYou: [], done: [], dir: path.join(TEST_TMP, 'ui-metrics-demand-none') });
@@ -73,7 +75,7 @@ test('starting the page reads nothing and keeps no timer: no read and no interva
   assert.equal(calls.length, 0, 'an idle hour starts no read');
 });
 
-test('requests queue their reads: one read outstanding at a time across projects and views, each project and arguments read once, default first', async () => {
+test('requests queue their reads: two at a time and never two of one project, each project and arguments read once, default first', async () => {
   const reader = heldReader();
   const signal = new AbortController().signal;
   const [a, b] = [project('a'), project('b')];
@@ -82,17 +84,16 @@ test('requests queue their reads: one read outstanding at a time across projects
   await metricsAt(a, reader.read, signal);
   await overviewAt(a, reader.read, signal);
   await drain();
-  assert.equal(reader.max(), 1, 'one read runs while the others wait');
-  assert.deepEqual(reader.calls, [['a', []]], 'the default report of the first request runs first');
+  assert.deepEqual(reader.calls, [['a', []], ['b', []]], 'the default report of each project runs, and the others wait');
   reader.release();
   await drain();
-  assert.equal(reader.max(), 1, 'never more than one read outstanding');
-  const expected = [...FIVE.map((args) => ['a', args]), ...FIVE.map((args) => ['b', args])];
-  assert.deepEqual(reader.calls, expected, 'each distinct project and arguments read once, in demand order, the default report first');
+  assert.equal(reader.max(), 2, 'never more than two reads outstanding');
+  assert.equal(reader.maxOfOne(), 1, 'and never two of one project');
+  for (const key of ['a', 'b']) assert.deepEqual(reader.calls.filter(([k]) => k === key).map(([, args]) => args), FIVE, `${key}: each report read once, in demand order, the default report first`);
   await metricsAt(a, reader.read, signal);
   await overviewAt(a, reader.read, signal);
   await drain();
-  assert.deepEqual(reader.calls, expected, 'later requests answer from the kept reads');
+  assert.equal(reader.calls.length, 10, 'later requests answer from the kept reads');
 });
 
 test('a queued read of a page that stopped is dropped', async () => {
@@ -140,7 +141,7 @@ test('while a read is held, the Metrics, ladder and Overview pages of the other 
   assert.ok(runsRead, 'Overview waited for the run list');
   assert.match(overview, /<section class="panel ov-quality"[\s\S]*class="ov-value ov-wait"/, 'the Overview answer holds the Quality and cost placeholder');
   assert.ok(overview.includes(REFRESH), 'and the refresh tag');
-  assert.deepEqual(reader.calls, [['a', []]], 'nothing ran beside the held read');
+  assert.deepEqual(reader.calls, [['a', []], ['b', []]], 'one read of each project ran');
   reader.release();
   await drain();
   const after = await metricsAt(b, reader.read, signal);
@@ -150,10 +151,10 @@ test('while a read is held, the Metrics, ladder and Overview pages of the other 
   assert.ok((await metricsAt(b, reader.read, signal, NOW, ['class-ladder'])).includes(NOTICE), 'the ladder waits for its --view read');
   await drain();
   assert.ok((await metricsAt(b, reader.read, signal, NOW, ['class-ladder'])).includes('<strong>50%</strong>'), 'the ladder shows its column');
-  assert.equal(reader.max(), 1);
+  assert.equal(reader.maxOfOne(), 1);
 });
 
-test('a kept good read 11 minutes old is answered unchanged and renewed once through the queue; a failed renewal keeps it quietly', async () => {
+test('a kept good read 11 minutes old is answered unchanged and renewed once through the queue; a failed renewal keeps it and says so', async () => {
   let pass = 0.5, fail = false, outstanding = 0, max = 0;
   const calls = [];
   const read = async (p, args) => {
@@ -189,7 +190,7 @@ test('a kept good read 11 minutes old is answered unchanged and renewed once thr
   assert.equal(defaults(), 3, 'the renewal was tried');
   const kept = await metricsAt(a, read, signal, failing);
   assert.equal(tileValue(kept, 'First-pass build rate'), '75%', 'a failed renewal keeps the old value');
-  assert.ok(!kept.includes('could not be read') && !kept.includes('renewal refused'), 'and shows no failure');
+  assert.match(kept, /<p id="metrics-age"[^>]*>Read <time [^>]*>11 min ago<\/time> · the last try for a new report failed: [^<]*renewal refused/, 'with its age, and that the last try failed');
 });
 
 // DH-1748: a pending part fills in where it stands. A reader whose reads each wait for their own `release()`, oldest first.
@@ -255,7 +256,7 @@ test('a pending part says how long the project\'s newest good read took: nothing
 function runLive(src, start, pages) {
   const doc = new Map();
   const timers = [], fetched = [];
-  const el = (id, pending) => ({ id, pending, querySelectorAll: () => [], replaceWith(n) { doc.set(id, n); } });
+  const el = (id, pending) => ({ id, pending, getAttribute: () => null, hasAttribute: () => false, querySelectorAll: () => [], replaceWith(n) { doc.set(id, n); } });
   for (const [id, pending] of Object.entries(start)) doc.set(id, el(id, pending));
   const pendingParts = () => [...doc.values()].filter((e) => e.pending);
   const sandbox = {
@@ -263,8 +264,8 @@ function runLive(src, start, pages) {
     location: { href: '/p/a/metrics?days=14' },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
     fetch: async (url) => { fetched.push(url); const page = pages.shift(); return { ok: true, text: async () => page }; },
-    DOMParser: class { parseFromString(page) { return { getElementById: (id) => (id in page ? el(id, page[id]) : null) }; } },
-    document: { querySelectorAll: (sel) => (sel === '[data-pending]' ? pendingParts() : []), querySelector: (sel) => (sel === '[data-pending]' ? pendingParts()[0] ?? null : null), importNode: (n) => n },
+    DOMParser: class { parseFromString(page) { return { getElementById: (id) => (id in page ? el(id, page[id]) : null), querySelector: () => Object.values(page).some(Boolean) || null }; } },
+    document: { getElementById: (id) => doc.get(id) ?? null, querySelectorAll: (sel) => (sel === '[data-pending]' ? pendingParts() : []), querySelector: (sel) => (sel === '[data-pending]' ? pendingParts()[0] ?? null : null), importNode: (n) => n },
   };
   vm.runInNewContext(src, sandbox);
   return { doc, timers, fetched };
@@ -294,4 +295,49 @@ test('the page script looks again every 5 seconds, replaces only the pending par
   assert.equal(live.doc.get('metrics-trend').pending, false, 'the trend filled in');
   assert.equal(live.fetched.length, 2);
   assert.deepEqual(live.timers, [], 'no part is pending, so it stops');
+});
+
+// DH-2885: a big project's report no longer holds a small one's, and a waiting place says what it waits for.
+test('a small project shows its tile while the big project is still read', async () => {
+  const signal = new AbortController().signal;
+  const [big, small] = [project('big'), project('small')];
+  const held = heldReader();
+  const read = (p, args) => (p === big ? held.read(p, args) : Promise.resolve(report(args)));
+  await metricsAt(big, read, signal);
+  await metricsAt(small, read, signal);
+  await drain();
+  const body = await metricsAt(small, read, signal);
+  assert.ok(!body.includes(NOTICE), 'the small project waits for nothing');
+  assert.equal(tileValue(body, 'First-pass build rate'), '50%');
+  assert.ok((await metricsAt(big, read, signal)).includes(NOTICE), 'the big one is still being read');
+});
+
+test('of four projects asked at once two are read at a time and the others say they wait their turn', async () => {
+  const reader = heldReader();
+  const signal = new AbortController().signal;
+  const four = ['a', 'b', 'c', 'd'].map(project);
+  for (const p of four) await metricsAt(p, reader.read, signal);
+  await drain();
+  assert.deepEqual(reader.calls, [['a', []], ['b', []]]);
+  const says = [];
+  for (const p of four) { const body = await metricsAt(p, reader.read, signal); says.push([body.includes(NOTICE), body.includes('The report waits its turn')]); }
+  assert.deepEqual(says, [[true, false], [true, false], [false, true], [false, true]]);
+  reader.release();
+  await drain();
+  assert.equal(reader.calls.length, 20);
+  assert.equal(reader.max(), 2);
+  assert.equal(reader.maxOfOne(), 1);
+});
+
+test('a running report says how much is read of all', async () => {
+  const signal = new AbortController().signal;
+  const a = project('a');
+  let say;
+  const read = (p, args, _signal, { progress } = {}) => { say = progress; return new Promise(() => {}); };
+  await metricsAt(a, read, signal);
+  await drain();
+  say?.(1200, 27000, 'ledger changes');
+  assert.match(await metricsAt(a, read, signal), /The report is being computed, 1200 of 27000 ledger changes read/);
+  say?.(300, 645, 'runs');
+  assert.match(await metricsAt(a, read, signal), /The report is being computed, 300 of 645 runs read/);
 });

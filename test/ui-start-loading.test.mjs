@@ -123,3 +123,14 @@ test('the Overview is the real view once the start report answers', async (t) =>
   assert.doesNotMatch(body, /class="[^"]*\bstart-loading\b/, 'no start-loading class');
   await p.stop();
 });
+
+// DH-2885: Metrics reads its own reports, so it does not wait for the backlog.
+test('Metrics answers while the start report is held', async (t) => {
+  const p = await page(t, 'held-metrics', ['shop'], ['shop']);
+  await until(() => p.held.length === 1, 'the held start report');
+  const body = await p.get('/p/shop/metrics');
+  assert.equal(p.held.length, 1, 'Metrics answered while the start report was held');
+  assert.equal(heading(body), 'Metrics');
+  assert.deepEqual(lines(body), [], 'no loading line');
+  await p.stop();
+});

@@ -307,7 +307,7 @@ function apart(entry, title, all) {
 
 function cohortLabel(key, entry, all) {
   if (key === 'none') return { title: 'No model cohort', note: 'Lane and integration checks, and tasks no build touched. This is not a total of the cohorts and never combines them.' };
-  if (key === 'unknown') return { title: 'Model setup unknown', note: 'Runs whose release no longer records the model setup. Kept apart; it is not a total.' };
+  if (key === 'unknown') return { title: 'Model setup unknown', note: 'Runs whose records do not show which models they used. Kept apart; it is not a total.' };
   if (key === 'mixed') return { title: 'Mixed setups', note: 'Tasks built under more than one model setup. Kept apart; it is not a total.' };
   const steps = (entry?.steps ?? []).map((s) => `<li><code>${esc(entry.workflow ?? '')}.${esc(s.step)}</code> ${esc(s.provider)}/${esc(s.model)} ${chip(s.class)} ${chip(`effort ${s.effort ?? 'unset'}`)}</li>`).join('');
   // DH-1851: the work it ran (the Workflows view's noun, plural) and each distinct setup once; the hover lists every step.
@@ -869,7 +869,7 @@ function metricsPage(project, query, read, signal, now) {
   const picker = periodPicker(project.key, when);
   // The Period picker sits in the head unless the dashboard draws it after its tiles.
   const head = (body, withPicker = true, pending = false, shown = []) => live(`<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
-${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same and whether that is better or worse, and gives each tile's change over six weekly reports the same way, with its percent of the first week.</p>
+${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same and whether that is better or worse, and gives each tile's change over six weekly reports the same way, with its percent of the first week. The Cohort line names the runs the numbers cover and counts them among all runs of the period; runs without a readable record are not counted.</p>
 <p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it and kept, also for the next start of <code>hb ui</code>. Two reports are read at a time, never two of one project; the others say that they wait. A request that comes ${esc(STALE_MS / 60000)} minutes or more after the last read ended gets the kept report at once, with its age, and has a new one made; this page then changes the numbers and their age together. A report that makes no progress for ${esc(SILENCE_MS / 60000)} minutes is stopped, and the next one goes on from what was read.</p>`)}
 ${metricTabs(project.key, when.params, '')}${problems(when.notes)}${ageLine(shown, now)}${part('metrics-report', pending, `${withPicker ? picker : ''}${body}`)}`);
   if (when.problems.length) return head(problems(when.problems));
@@ -1006,7 +1006,7 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .bar-row .value{font-size:var(--text-xs);font-weight:600;color:var(--text);white-space:nowrap;font-variant-numeric:tabular-nums}
 .panel .subtitle{margin:4px 0 8px;font-size:var(--text-sm);color:var(--muted)}
 .legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;font-size:var(--text-xs);color:var(--muted)}
-.legend span:not(.release-key)::before{content:"";display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:2px solid var(--ink-line,var(--accent))}
+.legend .solid::before,.legend .dashed::before{content:"";display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:2px solid var(--ink-line,var(--accent))}
 .legend .dashed::before{border-top-style:dashed;border-color:var(--muted)}
 .line-chart .series{fill:none;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}
 .line-chart .series.current,.line-chart circle.current{stroke:var(--ink-line,var(--accent));fill:var(--ink-line,var(--accent))}
@@ -1068,7 +1068,7 @@ export const METRICS_VIEW = {
   label: 'Metrics',
   manual: 'metrics',
   icon: ICON,
-  help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. It is read-only and computes nothing. The line above the numbers says how old they are and whether a new report is being made.',
+  help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. It is read-only and computes nothing. The line above the numbers says how old they are and whether a new report is being made. The Cohort line says which runs they cover and how many of all runs of the period; runs without a readable record are not counted. A model setup is unknown when a run names no release, when its release is no longer kept or does not show its models, when the profile it ran with is not recorded, or when a step ran another model or effort than its release sets.',
   style: STYLE,
   keepOnSwitch: true,
   route({ project, parts, query, ctx, metrics = readMetrics, signal }) {

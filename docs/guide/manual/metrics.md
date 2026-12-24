@@ -22,21 +22,23 @@ Read the age before you compare figures with somebody. You can keep reading whil
 
 ### What it shows
 
-The Cohort line names the cohort the dashboard shows by the work it ran and its models, such as Builds · claude-opus-5-5 high or Grooms · claude-opus-5-5 high: the work is the plural of the workflow's name in the Workflows view, or the workflow's own name, and each distinct model and effort follows once, joined by + when the steps differ. When two cohorts would share a name, each ends in the step that tells it apart, such as · fix claude-opus-5-5 max, or · no repair for a cohort without that step. Hover a name to read every step with its provider, model and effort. The other cohorts that ran, and the shown cohort's key, sit behind a closed Other cohorts toggle. Which cohort did the work? draws one bar per cohort that ran, with its run count, for the eight busiest.
+The Cohort line above the tiles says which runs the numbers cover: it names one group of runs and how many of all runs of the period it holds, such as `312 of 645 runs`. The group is named by the work it ran and its models, such as Builds · claude-opus-5-5 high or Grooms · claude-opus-5-5 high: the work is the plural of the workflow's name in the Workflows view, or the workflow's own name, and each distinct model and effort follows once, joined by + when the steps differ. When two cohorts would share a name, each ends in the step that tells it apart, such as · fix claude-opus-5-5 max, or · no repair for a cohort without that step. Hover a name to read every step with its provider, model and effort. Runs whose model setup is not known are the group Model setup unknown, and runs without any model work are No model cohort. The other groups that had runs, and the shown group's key, sit behind a closed Other cohorts toggle. Which cohort did the work? draws one bar per group, with its run count, for the eight busiest and folds the rest; the counts add up to the number of all runs in the Cohort line.
 
 ### The rule
 
-A cohort is the provider, model, model class and effort of every step of a run. Figures are reported per cohort and never pooled, so two models are never mixed by accident. The dashboard opens on the cohort with the most runs in the period, unless the address names another with `?cohort=`. A cohort ran when the period holds a row for it and its run count is neither zero nor empty.
+A cohort is the provider, model, model class and effort of every step of a run. Figures are reported per cohort and never pooled, so two models are never mixed by accident. The dashboard opens on the known setup with the most runs in the period, unless the address names another group with `?cohort=`. When no known setup ran it opens on Model setup unknown, and on the runs without model work only when nothing else ran. A group without a run count ran nothing in this period and is neither offered nor counted. Runs without a readable record are not counted at all. When nothing ran, the page says so in one line.
+
+A setup is unknown when a run names no release, when its release is no longer kept or its models cannot be read, when the profile it ran with is not recorded or the records conflict, or when a step ran another model or effort than its release sets. The figures of that group are real, but they can mix models.
 
 ### How to use it
 
-Choose a cohort to read its figures; name it when you raise a figure with the coordinator. To compare models on purpose, use the Effort ladder, Class ladder or Provider tabs, which set different setups side by side and say so. Each opens on the step with the most runs in the period, and on its model or class that ran it most; open the fold under the banner to choose another, and read the period as the UTC days it covers.
+Read the Cohort line first: when it says 312 of 645 runs, about half of the work is in other groups. Choose a cohort to read its figures; name it when you raise a figure with the coordinator. To compare models on purpose, use the Effort ladder, Class ladder or Provider tabs, which set different setups side by side and say so. Each opens on the step with the most runs in the period, and on its model or class that ran it most; open the fold under the banner to choose another, and read the period as the UTC days it covers.
 
 ## The headline tiles
 
 ### What it shows
 
-Six tiles lead the page, before the Period and Cohort pickers: Median lead time, First-pass build rate, Median review rounds, Cost per task, Spend and Suite time. Each shows its name, its figure and its six-week line. Median lead time, First-pass build rate, Cost per task and Spend add one line under the figure with the previous figure and better (green), worse (red) or same, such as `was 4 h 42 min · worse`. Hover a tile for its details: its question (Are tasks done sooner? Do more pass first time? Are they cheaper?), the current and previous value with the word lower, higher or same, its sample size and its six-week caption.
+Six tiles stand under the Cohort line and before the Period picker: Median lead time, First-pass build rate, Median review rounds, Cost per task of this cohort, Spend of this cohort and Suite time. Each shows its name, its figure and its six-week line. Median lead time, First-pass build rate, Cost per task and Spend add one line under the figure with the previous figure and better (green), worse (red) or same, such as `was 4 h 42 min · worse`. Hover a tile for its details: its question (Are tasks done sooner? Do more pass first time? Are they cheaper?), the current and previous value with the word lower, higher or same, its sample size and its six-week caption.
 
 ### The rule
 
@@ -46,11 +48,25 @@ Each tile reads one figure of the report for the shown cohort: lead time and cos
 
 Read the four `was` lines first. A worse word is a reason to look at the step chart and the measure tables for the step behind it. Judge a change by its sample size, in the tile's hover text: a figure from two runs says little.
 
+## Builds that did not pass at first
+
+### What it shows
+
+One closed line under the tiles gives the number of builds of the shown group and period that did not pass at first, with up to three most frequent reasons and their number, such as checks failed (12). Open it to see the builds by reason, each linking to its run.
+
+### The rule
+
+These are the builds the First-pass build rate leaves out. A build that passed after a repair round is one of them. The reasons come from the run records of this checkout and appear a moment after the number. A build without a recorded reason is listed without one, and nothing is guessed; when the report counts builds without a readable record here, the fold says how many cannot be listed. Without any run records the number stands alone.
+
+### How to use it
+
+Start with the most frequent reason and open two or three of its runs. The same cause in several runs is worth a task.
+
 ## The six-week trend and release ticks
 
 ### What it shows
 
-A line as wide as each tile with a round point for its value in each of the last six weeks; hover a point for its week and value. The tile's hover text gives the line's finding: the change from the first to the last week with a value, as lower, higher or same with its percent of the first value and better or worse, and how many of the six weeks had a value. A short tick at the foot of the line, under its points, marks each week a release was activated in; hover it for the release and day.
+A line as wide as each tile with a round point for its value in each of the last six weeks; hover a point for its week and value. The tile's hover text gives the line's finding: the change from the first to the last week with a value, as lower, higher or same with its percent of the first value and better or worse, and how many of the six weeks had a value. A short tick at the foot of the line, under its points, marks each week a release was activated in; the words Release activated beside the mark stand once above the tiles, and hovering a tick names the release and day.
 
 ### The rule
 
@@ -64,7 +80,7 @@ Look for a change in the line right after a release tick: it points at the relea
 
 ### What it shows
 
-Median build time per day: the shown cohort's median [build](glossary.md#build) time for each day of the period as a solid line with a dot per day, and the previous period as a dashed line with rings. A dashed marker stands on every day of the period that had a release, with the number of releases that day above it where there is room; hovering the marker names the day and its releases, and the fold `N releases on M days` under the chart lists every release by day. Beside it, Median wall time per workflow step draws the longest build steps, with the longest named above them.
+Median build time per day: the shown cohort's median [build](glossary.md#build) time for each day of the period as a solid line with a dot per day, and the previous period as a dashed line with rings. A dashed marker, named Release activated in the legend, stands on every day of the period that had a release, with the number of releases that day above it where there is room; hovering the marker names the day and its releases, and the fold `N releases on M days` under the chart lists every release by day. Beside it, Median wall time per workflow step draws the longest build steps, with the longest named above them.
 
 ### The rule
 

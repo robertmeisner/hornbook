@@ -49,8 +49,10 @@ describe('drawn', { skip }, () => {
     try { await browser?.close(); } finally { if (server) await closeServer(server); }
   });
 
-  // Opens the address and returns { state, address } once the page says done, or as it stands after 30 seconds.
-  const finished = (address) => withPage(browser, `${base}${address}`, { width: 1440 }, async ({ evaluate }) => {
+  // Opens the address and returns { state, address } once the page says done, or as it stands after 30 seconds. The tab
+  // opens blank, because withPage waits for its page's fonts and frames, which a reload would cut off.
+  const finished = (address) => withPage(browser, 'about:blank', { width: 1440 }, async ({ sessionId, evaluate }) => {
+    await browser.send('Page.navigate', { url: `${base}${address}` }, sessionId);
     const until = performance.now() + 30000;
     let now;
     do {

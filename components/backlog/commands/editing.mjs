@@ -17,6 +17,7 @@ import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
 import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
 import { joinEdit } from '../lib/merge-card.mjs';
+import { unknownGoals } from '../lib/goals.mjs';
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
 // The value a split child takes for a role its parent handed over, or null when none is independently authorized.
@@ -570,6 +571,10 @@ export default {
       return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)],
         newReceipt('goal-fit', id, { taskVersion: t.version, verdict, reason }, actor, 'coordinator')] };
     });
+    let goals = null;
+    try { goals = fs.readFileSync(path.join(call.project, 'docs/goals.md'), 'utf8'); } catch { /* no goals file: nothing to compare */ }
+    const wrong = unknownGoals(reason, goals);
+    if (wrong) out('stderr', `note: ${id}: ${wrong}\n`);
     print(opts, { id, verdict, version: res.result, ledger: res.commit }, `goal fit noted on ${id}`);
     printNext(opts, [id], actor, res.after);
   },

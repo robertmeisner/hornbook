@@ -441,10 +441,10 @@ function startOf(loaded, actor, store) {
   // hb-guide first for everyone, then the required skill of every role the actor holds.
   const holds = (role) => roles[role] > 0 || roles.delegations.includes(role) || roles.defaults.includes(role);
   const builds = roles.claims.length > 0 || roles.build > 0 || (!!defaults.implementer && matchesResponsibility(actor, defaults.implementer));
-  // DH-2394: an agent no role field, default, claim, delegation or appointment names by its own id (a pool: value alone
-  // does not) has no settled role, though a pool may let it claim; it is not handed the builder's skill as its own.
+  // DH-2394: an agent no role field, default, handover, claim, delegation or appointment names by its own id (a pool:
+  // value alone does not) has no settled role, though a pool may let it claim; it is not handed the builder's skill as its own.
   const unsettled = actor.kind === 'agent' && !noneNamed && !roles.claims.length && !roles.delegations.length && !roles.appointmentOwners.length
-    && !Object.values(fields).flat().some((field) => String(field).split(',').map((s) => s.trim()).includes(actor.id));
+    && ![...Object.values(fields), ...Object.values(named)].flat().some((field) => String(field).split(',').map((s) => s.trim()).includes(actor.id));
   // An agent that holds none of the three roles reads how to take them over once a person says so (DH-2565). The person is
   // the project's human owner, else the one person the open tasks name as owner.
   const people = fields.owner.filter((id) => /^human:/.test(id));

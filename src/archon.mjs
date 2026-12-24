@@ -39,7 +39,7 @@ import { noteTaskRecord } from './task-record.mjs';
 import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
-import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
+import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, leadsText, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
 import { announceDownloads, enabledTools, installTool, providerGap, providerPlan, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, agentPoolEnv, claudeConfigFiles, stepEnv, stepPath } from './node-env.mjs';
 import { workspaceFolders } from './run-records.mjs';
@@ -2602,7 +2602,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // its coordinator or PO; the result is then applied and noted on the task. Refused here, before any model step.
     const claimant = shown.derived?.claim?.actor?.id;
     if (claimant && !claimed) throw refused(`${task} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${task} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --claimed: the result is applied and noted on the task`, 'task-claimed');
-    if (claimant && !(shown.roles ? [...shown.roles.coordinator.actors, ...shown.roles.po.actors] : [shown.meta?.coordinator, shown.meta?.po, ...(shown.coordinators ?? [])]).filter(Boolean).includes(actor)) throw refused(`--claimed is for ${task}'s coordinator (${shown.meta?.coordinator || 'none'}) or PO (${shown.meta?.po || 'none'}); ${actor} is neither, and ${task} is claimed by ${claimant}`, 'claimed-authority');
+    if (claimant && !(shown.roles ? [...shown.roles.coordinator.actors, ...shown.roles.po.actors] : [shown.meta?.coordinator, shown.meta?.po, ...(shown.coordinators ?? [])]).filter(Boolean).includes(actor)) throw refused(`--claimed is for ${task}'s ${leadsText(shown)}; ${actor} is neither, and ${task} is claimed by ${claimant}`, 'claimed-authority');
     // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
     const groomBranch = shown.liveIntegration || shown.meta?.integration || 'main';

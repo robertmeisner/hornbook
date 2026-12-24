@@ -213,6 +213,9 @@ const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 const integrationOf = (show) => show.liveIntegration ?? show.meta.integration;
 // The task's coordinator and PO actors from a `show --json` read, coordinators first; an older ledger has no roles.
 const rolesOf = (show) => (show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])]).filter((r) => r && r !== 'pool:agents');
+// The coordinator and PO a refusal names: the holders in force, or the task's fields where an older release's script
+// gives no roles (DH-2767).
+export const leadsText = ({ roles, meta }) => `coordinator (${(roles ? roles.coordinator.holder : meta?.coordinator) || 'none'}) or PO (${(roles ? roles.po.holder : meta?.po) || 'none'})`;
 
 export const checksOf = (project, release) => readJson(sharedWorkflowFile(releasePath(project, release), 'checks.json'), {});
 export const setupOf = (project, release) => {
@@ -267,7 +270,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const { meta, derived: d } = show;
     const integration = integrationOf(show);
     const roles = rolesOf(show);
-    if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}`);
+    if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the ${leadsText(show)} of ${task}`);
     if (d.stage !== 'VERIFY') throw new Refusal('wrong-stage', `${task} is at ${d.stage}, not VERIFY`);
     if (d.fastLane && !d.fastLane.eligible) throw new Refusal('fast-lane-ineligible', `${d.fastLane.reason}; use hb task fast-lane ${task} --full --as <coordinator-or-po> and hb deliver ${task} for the full route`);
     const pinned = facts(show);

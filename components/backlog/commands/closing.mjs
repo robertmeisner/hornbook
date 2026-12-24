@@ -7,7 +7,7 @@ import { buildSplits, splitWarning } from '../lib/build-split.mjs';
 import { gapText, landingGaps, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, ownerOf, ownerWide, quotesProblem, validateReceipt, withOwner } from '../lib/state.mjs';
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
-import { call, chatLimits, chatWords, commands, decides, EMPTY_PO, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readText, roleFor, roleReceipts, task, write } from '../task.mjs';
+import { call, chatLimits, chatWords, commands, decides, EMPTY_PO, holderOf, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readText, roleFor, roleReceipts, task, write } from '../task.mjs';
 
 // A person's decision recorded from the chat (DH-1114): --person, --words and --source come together, or not at all; the
 // words and source are kept as given, as evidence. Null when none is given.
@@ -26,8 +26,9 @@ function poDecides(model, id, actor, verb) {
   const kids = model.children.get(id);
   if (kids) throw refuse(`${id} is a parent task; ${verb} its children instead: ${kids.join(', ')}`);
   if (!roleFor(model, t, 'po', actor.id)) {
-    throw refuse(t.meta.po
-      ? `${actor.id} may not ${verb} ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
+    const holder = holderOf(model, t, 'po');
+    throw refuse(holder
+      ? `${actor.id} may not ${verb} ${id}; only the PO (${holder}) or a delegate it recorded may`
       : `${actor.id} may not ${verb} ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
   }
   return model.derived(id);
@@ -322,7 +323,7 @@ export default {
       if (scope !== '*') {
         const t = task(model, scope);
         chatLimits(model, scope, actor, said);
-        holder = roleHolder(roleReceipts(model, t), role, withOwner(model, t));
+        holder = holderOf(model, t, role);
         if (said && said.person !== holder) throw refuse(`limit (b): ${said.person} may not delegate the ${role} role of ${scope}; only its holder (${holder || 'unset'}) may; nothing recorded`);
       } else if (said && !namesDelegate(said, opts.delegate)) throw refuse(`the delegate ${opts.delegate} is not named in the words or source: a delegation for every task recorded from a person's words names the one it is given to, by its id or its name after the colon; nothing recorded`);
       receipt = newReceipt('delegation', scope === '*' ? '*' : scope, { role, delegate: opts.delegate, scope, channel: opts.channel ?? said?.source, ...(said && { said }) }, actor, role);

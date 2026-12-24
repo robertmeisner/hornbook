@@ -15,7 +15,7 @@ import { MAX_REQUEST_CHARS, callJev, improvementAnswers, improvementRequest, jud
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
-import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
 // The value a split child takes for a role its parent handed over, or null when none is independently authorized.
@@ -238,7 +238,7 @@ export default {
       // The same authority as hb task ready and hb task paths: the parent's PO, coordinator or a recorded delegate.
       const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) {
-        throw refuse(`${actor.id} may not split ${id}; only the PO (${t.meta.po || 'unset'}), the coordinator (${t.meta.coordinator || 'unset'}) or a delegate they recorded may`);
+        throw refuse(`${actor.id} may not split ${id}; only the PO (${holderOf(model, t, 'po') || 'unset'}), the coordinator (${holderOf(model, t, 'coordinator') || 'unset'}) or a delegate they recorded may`);
       }
       const kids = model.children.get(id);
       if (kids) throw refuse(`${id} already has children (${kids.join(', ')}); its drafts were turned into tasks already`);
@@ -479,7 +479,7 @@ export default {
       if (!opts.answers) return lessonPlan(t, date, text);
       const d = model.derived(id);
       const valid = countedReceipts(model, id).valid;
-      if (!roleFor(model, t, 'po', actor.id)) throw refuse(`only the PO (${t.meta.po}) or a delegate recorded for that role may answer a finding`);
+      if (!roleFor(model, t, 'po', actor.id)) throw refuse(`only the PO (${holderOf(model, t, 'po')}) or a delegate recorded for that role may answer a finding`);
       if (d.stage === CLOSED) throw refuse(`${id} is closed; an answer counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; an answer counts only after its PO resumes it`);
       // A ref is "<receipt file>#<id>" or, for a run's receipt, "run:<run>:<node>#<id>"; only an open task finding, or a
@@ -518,7 +518,7 @@ export default {
       if (d.stage === CLOSED) throw refuse(`${id} is closed; its questions are answered only after hb task reopen ${id} --channel "<words>" --as <po>; nothing written`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; its questions are answered only after its PO resumes it; nothing written`);
       if (!['po', 'owner', 'coordinator'].some((role) => roleFor(model, t, role, actor.id))) {
-        throw refuse(`${actor.id} may not answer ${id}'s questions; only its PO (${t.meta.po || 'unset'}), owner (${ownerHolder(model, t) || 'unset'}), coordinator (${t.meta.coordinator || 'unset'}) or a delegate recorded for those roles may; nothing written`);
+        throw refuse(`${actor.id} may not answer ${id}'s questions; only its PO (${holderOf(model, t, 'po') || 'unset'}), owner (${ownerHolder(model, t) || 'unset'}), coordinator (${holderOf(model, t, 'coordinator') || 'unset'}) or a delegate recorded for those roles may; nothing written`);
       }
       chatLimits(model, id, actor, said);
       const text = t.raw.replace(/\r\n?/g, '\n');
@@ -552,7 +552,7 @@ export default {
       if (d.stage === CLOSED) throw refuse(`${id} is closed; a goal fit counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; a goal fit counts only after its PO resumes it with hb task resume ${id} --channel "<words>" --as <po>`);
       // A task that names no coordinator yet, such as a new idea, takes the line from any writer.
-      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may`);
+      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${holderOf(model, t, 'coordinator')}) or a delegate recorded for that role may`);
       // The receipt is what ready and the goalFit field count; the line is what a reader of the task sees.
       return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)],
         newReceipt('goal-fit', id, { taskVersion: t.version, verdict, reason }, actor, 'coordinator')] };
@@ -579,7 +579,7 @@ export default {
       // A receipt written while the repair task is closed or paused would not count (validReceipts), so none is written.
       if (d.stage === CLOSED) throw refuse(`${repair} is closed; a repair link counts only after hb task reopen ${repair} --channel "<words>" --as <po>; nothing written`);
       if (d.condition === 'PAUSED') throw refuse(`${repair} is paused; a repair link counts only after its PO resumes it; nothing written`);
-      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not link ${repair}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may; nothing written`);
+      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not link ${repair}; only its coordinator (${holderOf(model, t, 'coordinator')}) or a delegate recorded for that role may; nothing written`);
       const counted = countedReceipts(model, repair).valid;
       if (counted.some((r) => r.type === 'fixes' && r.repaired === repaired)) throw refuse(`${repair} is already linked as a repair of ${repaired}; nothing written`);
       const acceptedAt = countedReceipts(model, repaired).valid.filter((r) => r.type === 'owner-decision' && r.outcome === 'accept').at(-1)?.at ?? null;
@@ -645,7 +645,7 @@ export default {
       if (current && JSON.stringify(expectedChildren(parsed)) !== JSON.stringify(expectedChildren(current)) && STAGE[model.derived(id).stage] >= STAGE.READY) {
         const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
         if (!coordinatorFor(model, current, actor.id) && !roleFor(model, current, 'po', actor.id)) {
-          throw refuse(`${actor.id} may not change expected_children of ${id} at ${model.derived(id).stage}; only the coordinator (${current.meta.coordinator || 'unset'}), the PO (${current.meta.po || 'unset'}) or a delegate they recorded may`);
+          throw refuse(`${actor.id} may not change expected_children of ${id} at ${model.derived(id).stage}; only the coordinator (${holderOf(model, current, 'coordinator') || 'unset'}), the PO (${holderOf(model, current, 'po') || 'unset'}) or a delegate they recorded may`);
         }
       }
       const version = taskVersion(parsed);
@@ -770,7 +770,7 @@ export default {
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; resume it before changing its paths`);
       if (!d.claim && d.stage !== 'READY' && d.stage !== 'REFINING') throw refuse(`${id} is ${d.stage} without an active claim; paths change only on a groomed, READY or claimed task`);
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) {
-        throw refuse(`${actor.id} may not change the paths of ${id}; only the coordinator (${t.meta.coordinator || 'unset'}), the PO (${t.meta.po || 'unset'}) or a delegate they recorded may`);
+        throw refuse(`${actor.id} may not change the paths of ${id}; only the coordinator (${holderOf(model, t, 'coordinator') || 'unset'}), the PO (${holderOf(model, t, 'po') || 'unset'}) or a delegate they recorded may`);
       }
       // A path correction must not move the task out from under work in progress: an active claim's new paths are checked
       // against every other holder at once, and any blocking overlap refuses the whole write.

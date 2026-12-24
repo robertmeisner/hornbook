@@ -187,3 +187,21 @@ test('refusals: with keepQuotes off, each one about an owner asks for a summary,
   forms.push(command(refusal(['role-default', 'owner=human:bob', '--channel', 'chat: bob'], OLD)), command(refusal(['new', 'Third', '--owner', NEW], OLD)));
   assert.deepEqual(new Set(forms).size, 1, 'one form everywhere');
 });
+
+test('the start screen: with keepQuotes off, one line before the first command asks everyone for a summary; the default has none', () => {
+  const p = project();
+  const notes = (as) => {
+    const lines = task(p.project, ['start'], { as }).split('\n');
+    return { found: lines.filter((l) => /keeps no quotations/.test(l)), at: lines.findIndex((l) => /keeps no quotations/.test(l)), command: lines.findIndex((l, i) => i > 0 && /\bhb (?:task|start|brief)\b/.test(l)) };
+  };
+  const actors = [OLD, 'codex:w1'];
+  for (const as of actors) assert.deepEqual(notes(as).found, [], `${as} by default`);
+  keepQuotes(p, false);
+  for (const as of actors) {
+    const { found, at, command } = notes(as);
+    assert.equal(found.length, 1, as);
+    assert.ok(command > at, `${as}: line ${at}, first command ${command}`);
+    for (const word of [/summary in your own words/, /who decided/, /when/, /where/, /--channel/]) assert.match(found[0], word, as);
+    assert.doesNotMatch(found[0], /pending/, as);
+  }
+});

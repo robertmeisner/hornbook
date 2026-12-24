@@ -205,9 +205,10 @@ const TEXT_READERS = [
   [/^(?:bin\/hb(?:-main|-project)?|src\/brief)\.mjs$/, 'no-harness-guidance'],
   ['src/edit.mjs', 'dh-509-workflow-skill-component'],
   ['src/diff.mjs', 'harness'], // it starts hb diff as a program (DH-2859)
-  ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
+  ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report role-card'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
   ['components/delivery/skills/hb-coordinator/SKILL.md', 'dh-996-backlog-thinning start-changes'],
+  [/^components\/delivery\/skills\/hb-(?:coordinator|po|owner|implementer)\/SKILL\.md$/, 'role-card'],
   ['components/delivery/skills/hb-delivery/SKILL.md', 'check-reuse'],
   ['components/delivery/skills/hb-delivery/backlog.md', 'dh-996-backlog-thinning'],
   ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks check-reuse dh-1293-doc-lines dh-996-backlog-thinning outdated'],

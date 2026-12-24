@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.754 03fbd16058780990aaa7d99474c76801355bc9f5cabb03d09769c88672394443
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.755 0c28813149ea2fdfbc7536adddf331962c413e02ed5546a5f87638a9257fe5f1
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -99,6 +99,7 @@ nodes:
       - Starting a program costs far more than the rule it checks. Call the code that holds the rule, in process, for every variant, and prepare the starting state the same way, not through a chain of commands. Start the real command once per behaviour that only a start shows, such as an exit code. Reserve real repositories, remotes and servers for end-to-end needs. Disable background work in test repositories, including Git maintenance and garbage collection in isolated config (`maintenance.auto = false`, `gc.auto = 0`).
       - Wait on an event instead of polling with new processes. Wait for reused locks and name the holder. Count uncleared items as pending. Fail at the deadline naming the missing event. On child output parse errors show status, stdout and stderr.
       - Use short or pathless local socket addresses. Fail immediately with the reason if listen fails.
+      - Put `hb slot --short --` in front of a run of a few named test files that you start yourself, and `hb slot --` in front of a longer one, so that it takes its turn beside other work on the machine. It may wait first, so start it in the background where you can. Where the project's own way to run tests waits for its turn by itself, use neither.
       - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
       - Split files by concern without shared state. Run whole-tree guards in separate fast files on every build. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes. Register it as a reader of that kind.
       - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
@@ -151,7 +152,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.754 03fbd16058780990aaa7d99474c76801355bc9f5cabb03d09769c88672394443
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.755 0c28813149ea2fdfbc7536adddf331962c413e02ed5546a5f87638a9257fe5f1
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

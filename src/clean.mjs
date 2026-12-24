@@ -333,7 +333,8 @@ export function innerRepository(dir) {
   const search = (rel) => {
     let entries;
     try { entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { return null; }
-    if (rel && entries.some((e) => e.name === '.git') && holdsWork(path.join(dir, rel, '.git'))) return rel;
+    // Not path.join: Git for Windows resolves a submodule's relative .git file only from a path with a forward slash before .git.
+    if (rel && entries.some((e) => e.name === '.git') && holdsWork(`${dir}/${rel}/.git`)) return rel;
     for (const e of entries) {
       const found = e.isDirectory() && e.name !== '.git' && search(rel ? `${rel}/${e.name}` : e.name);
       if (found) return found;

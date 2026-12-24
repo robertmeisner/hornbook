@@ -1,7 +1,8 @@
 // A stand-in Archon for hornbook-integrate tests, loaded with --require into a linked node binary under tools/archon/.
 // It keeps its runs in $FAKE_ARCHON_STATE/db.json. `workflow run` cuts a real worktree from --from, runs the real
 // gate.mjs merge and candidate commands in it, then applies the mode in $FAKE_ARCHON_STATE/mode.json:
-// merge (default), ff, noop, extra, tree, dirty, gate-fail, forged-checks, message, none, two, quiet.
+// merge (default), ff, noop, extra, tree, dirty, gate-fail, forged-checks, message, none, two, quiet, late.
+// late names the run while it is pending, as Archon 0.20 does, and cuts its worktree once the test writes late.go.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,6 +25,17 @@ fs.appendFileSync(at('argv.jsonl'), `${JSON.stringify(args)}\n`);
 const db = readState('db.json', { n: 0, runs: [], details: {} });
 const [sub, ...rest] = args;
 let announcement;
+const save = () => {
+  const tmp = at(`db-${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(db));
+  // Windows refuses to replace a file another process has open for a moment, so try again for up to 10 seconds.
+  for (const deadline = Date.now() + 10_000; ;) {
+    try { fs.renameSync(tmp, at('db.json')); break; } catch (e) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || Date.now() + 25 > deadline) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+};
 
 if (path.basename(process.argv[1] ?? '') === 'project' && sub === 'list') out({ projects: [] });
 else if (sub === 'runs') out({ runs: db.runs, total: db.runs.length });
@@ -46,7 +58,7 @@ else if (sub === 'run') {
     const id = `00000000-0000-4000-8000-${String(db.n).padStart(12, '0')}`;
     const wt = at(`wt-${db.n}`);
     const added = git(project, 'worktree', 'add', '-q', '-b', name === 'hornbook-task' ? flag('--branch') : `${flag('--branch')}-${db.n}`, wt, name === 'hornbook-task' && !rest.includes('--from') ? `origin/${flag('--base')}` : flag('--from'));
-    if (added.status !== 0) throw Error(JSON.stringify({ args, error: added.stderr }));
+    if (added.status !== 0) throw Object.assign(Error(JSON.stringify({ args, error: added.stderr })), { git: added.stderr.trim() });
     const [, target, reviewed] = message.match(/target=(\w+) reviewed=(\w+)/) ?? [];
     if (name === 'hornbook-task') {
       const baseline = git(wt, 'rev-parse', 'HEAD').stdout.trim();
@@ -111,22 +123,30 @@ else if (sub === 'run') {
     };
     return id;
   };
-  if (mode !== 'none') {
+  if (mode === 'late') {
+    const id = `00000000-0000-4000-8000-${String(db.n + 1).padStart(12, '0')}`;
+    const row = { id, workflow_name: name, status: 'pending', user_message: message };
+    // The baseline is known from the start, so a reader that meets this row beside the new provenance.json accepts it.
+    const detail = { ...row, checkout_baseline: { commit: message.match(/target=(\w+)/)[1] }, transcript_path: `${STATE.replaceAll('\\', '/')}/arch/logs/${id}.jsonl`, runs: [], events: [], nodes: [] };
+    db.runs.push(row);
+    db.details[id] = detail;
+    save();
+    fs.writeSync(1, `log: ${STATE}/arch/logs/${id}.jsonl\n`);
+    for (const deadline = Date.now() + 60_000; !fs.existsSync(at('late.go')) && Date.now() < deadline;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    db.runs.pop();
+    try { make(); } catch (e) {
+      if (!e.git) throw e;
+      db.runs.push({ ...row, status: 'failed' });
+      db.details[id] = { ...detail, status: 'failed', metadata: { stop_reason: { reason: 'launch_failed' }, error: `**Error:** Could not create isolated workspace (${e.git}).` } };
+    }
+  } else if (mode !== 'none') {
     const id = make();
     if (mode === 'two') make();
     else if (mode !== 'quiet') announcement = `log: ${STATE}/arch/logs/${id}.jsonl\n`;
   }
 }
 if (sub === 'run') {
-  const tmp = at(`db-${process.pid}.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify(db));
-  // Windows refuses to replace a file another process has open for a moment, so try again for up to 10 seconds.
-  for (const deadline = Date.now() + 10_000; ;) {
-    try { fs.renameSync(tmp, at('db.json')); break; } catch (e) {
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || Date.now() + 25 > deadline) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-    }
-  }
+  save();
   if (announcement) process.stdout.write(announcement);
 }
 process.exit(0);

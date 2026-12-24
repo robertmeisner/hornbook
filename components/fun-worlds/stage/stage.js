@@ -40,7 +40,7 @@ export class Stage {
   constructor({ canvas, labels, worlds, look = 'dark', still = false, calm = false, walls = '[data-wall]', finished = finishedWork([]), on = {} }) {
     this.#canvas = canvas; this.#worlds = worlds; this.#on = on; this.#look = look; this.#still = still; this.#book = finished; this.#wallsOf = walls;
     this.#renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
-    this.#renderer.info.autoReset = false; this.#labels = new Labels(labels); this.#labels.look(look); this.#pace = new Pace(still);
+    this.#renderer.info.autoReset = false; this.#labels = new Labels(labels, still); this.#labels.look(look); this.#pace = new Pace(still);
     this.#rig = new Rig({ still, calm, onTaken: () => { this.#following = null; on.taken?.(); } });
     this.#pointer = new Pointer(canvas, {
       move: (x, y) => this.#hover(x, y), leave: () => this.#hover(null), tap: (x, y, touch, time) => this.#tap(x, y, touch, time),
@@ -62,7 +62,8 @@ export class Stage {
    * id that nobody handed in is refused.
    */
   async world(id) {
-    const turn = ++this.#turn, entry = this.#worlds.find((w) => w.id === id); if (!entry) throw new Error(`no world called ${id}`);
+    const turn = ++this.#turn, entry = this.#worlds.find((w) => w.id === id); this.#open();       // a change it cuts short may have closed it
+    if (!entry) throw new Error(`no world called ${id}`);
     let act = null;
     try {
       const file = (await entry.load()).default; if (turn !== this.#turn) return this.current;
@@ -95,7 +96,8 @@ export class Stage {
   #enter(act) {
     const last = this.#act, { live, kit } = act; if (last && last.def.id !== act.def.id) this.#before = last.def;
     if (last?.def === act.def) kit.chosen = last.kit.chosen;        // the same world made anew, for another look or shape of the window
-    this.#act = act; last?.dispose(); act.wear(); this.#spots.clear(); this.#labels.clear(); this.#pace.wake(3); this.#following = null; this.#lent = false;
+    this.#act = act; last?.dispose(); act.wear(); this.#labels.clear(); this.#pace.wake(3); this.#following = null; this.#lent = false;
+    this.#spots.clear(); Object.assign(this.#spots, { live, book: this.#book });       // so the eye finds finished work before the first picture
     act.size({ w: this.#w, h: this.#h, ratio: this.#ratio, quality: this.#pace.quality });
     this.#rig.use({ home: () => this.#home(), stops: () => this.#stops(),
       limits: live.limits, guard: (pose) => live.guard?.(pose), breathe: live.breathe });
@@ -205,11 +207,12 @@ export class Stage {
   }
   /**
    * What was just chosen must not lie behind the card that tells about it: then the eye goes there. On a phone the card takes half of the page, so there
-   * the eye always goes, and goes home when nothing is chosen any more.
+   * the eye always goes, and goes home when nothing is chosen any more. An eye that went by itself goes on to the next thing, also from halfway.
    */
   #uncover() {
     if (!this.#fresh || this.#pace.count < this.#fresh) return; this.#fresh = 0;
-    const id = this.#act.kit.chosen, s = id && this.#spots.get(id); if (!s || (this.#rig.mode !== 'home' && this.#rig.mode !== 'visit')) return;
+    const id = this.#act.kit.chosen, s = id && this.#spots.get(id), { mode } = this.#rig;
+    if (!s || (mode !== 'home' && mode !== 'visit' && !(this.#lent && mode === 'go'))) return;
     const { x, y } = s.hit; if (this.#narrow || this.#walls.some(([l, t, r, b]) => x > l && x < r && y > t && y < b)) { this.#go(id); this.#lent = true; }
   }
 

@@ -24,10 +24,12 @@ class MyWorld {
     this.streams = kit.streams(paths, { colour: (way) => (BACK.includes(way) ? kit.ink.amber : kit.ink.station(way.split('>')[1])) });
     this.tasks = kit.cast({ place: (task, out) => this.#seat(task, out), way: (actor, from, to) => paths[`${from}>${to}`] ?? null });
     this.agents = kit.cast({ stop: (agent) => agent.task ?? agent.id, place: (agent, out) => {
-      const under = this.tasks.get(`task:${agent.task}`)?.at ?? this.spots.version, turn = (this.turns.get(agent.id) ?? 0) + (agent.stopped ? 0 : kit.t);
+      const under = this.#under(agent), turn = (this.turns.get(agent.id) ?? 0) + (agent.stopped ? 0 : kit.t);
       out.x = under.x + Math.cos(turn) * 0.7; out.y = under.y + 1.5; out.z = under.z + Math.sin(turn) * 0.7;
     } });
   }
+  /** What an agent circles over: the box of its task, or the last station for a run without a task. */
+  #under(agent) { return this.tasks.get(`task:${agent.task}`)?.at ?? this.spots.version; }
   /** A way between two stations: a low arch, and a higher one on the other side for work that goes back. */
   #path(from, to) {
     const a = this.spots[from], b = this.spots[to], [y, z] = KEYS.indexOf(to) < KEYS.indexOf(from) ? [3, 2] : [1.4, -1];
@@ -102,8 +104,9 @@ class MyWorld {
   // ----- what the stage asks -----
   things() {
     const own = (cast, size) => [...cast].filter((a) => !a.leaving).map((a) => (a.thing ??= { id: a.id, at: a.at, size }));
+    const agents = own(this.agents, 0.6); for (const a of this.agents) if (a.thing) a.thing.anchor = this.#under(a.data);   // a name that circles would blink
     const stations = this.stations.filter((s) => !this.state.landing || s.id !== 'station:landing');      // a landing speaks for its station
-    return [...stations, ...this.more, ...own(this.agents, 0.6), ...own(this.tasks, 0.5), ...this.streams.things()];
+    return [...stations, ...this.more, ...agents, ...own(this.tasks, 0.5), ...this.streams.things()];
   }
   view(id) { return id === null ? { az: this.kit.tall ? 0.25 : -0.3, el: 0.5, holds: Object.values(this.spots).map((p) => [p.x, p.y, p.z, 2.4]) } : null; }
   finishedAt() { return { places: this.places, count: this.state.done.listed, size: 0.12 }; }

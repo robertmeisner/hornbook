@@ -88,6 +88,39 @@ describe('the 3D stage, drawn', { skip }, () => {
     assert.deepEqual(seen.told, { since: '2026-03-03T09:30:00Z', instant: false, nth: [1, 2, 1] }); assert.deepEqual([seen.errors, seen.failed], [[], []]);
   });
 
+  test('another world chosen while the picture fades finds the last one in the light again', async () => {
+    const seen = await inWorld('world=second&moment=busy&size=320x200', async (arg, { stage, drawn }) => {
+      await drawn(3); const canvas = document.querySelector('canvas');
+      const dark = new Promise((ok) => { new MutationObserver((all, me) => { if (canvas.style.opacity === '0') { me.disconnect(); ok(); } }).observe(canvas,
+        { attributeFilter: ['style'] }); });
+      const one = stage.world('notes'); await dark; const other = stage.world('guards'), now = [stage.current.id, canvas.style.opacity];
+      await Promise.all([one, other]); return { now, after: [stage.current.id, canvas.style.opacity], failed: fun.failed, errors: fun.errors };
+    });
+    assert.deepEqual(seen, { now: ['second', '1'], after: ['guards', '1'], failed: [], errors: [] });
+  });
+
+  test('the eye flies to finished work right after a world has come, before its first picture', async () => {
+    const seen = await inWorld('world=second&moment=busy&size=320x200&still=1', async (arg, { stage }) => {
+      const [task] = fun.moments.busy.finished, out = {};
+      for (const [name, id] of [['done', 'done'], ['task', `task:${task.id}`]]) {
+        await stage.world('second'); await stage.world('_template'); stage.go(id); out[name] = stage.info().mode;
+      }
+      return out;
+    });
+    assert.deepEqual(seen, { done: 'go', task: 'go' });
+  });
+
+  test('on a phone the eye goes to what is chosen, and on to the next thing that is chosen while it is there', async () => {
+    const seen = await inWorld('world=_template&moment=busy&size=320x480&still=1', async (arg, { stage, drawn }) => {
+      const out = {}; await drawn(3);
+      for (const id of ['station:done', 'station:idea']) { stage.choose(id); await drawn(30); out[id] = [stage.info().mode, stage.where(id)]; }
+      return out;
+    });
+    for (const [id, [mode, { x, y }]] of Object.entries(seen)) {
+      assert.equal(mode, 'go', id); assert.ok(Math.hypot(x - 160, y - 240) < 60, `${id} is not in the middle: ${x}, ${y}`);
+    }
+  });
+
   test('the last word of a world on the eye may read what belongs to the world', async () => {
     const seen = await inWorld('world=guards&moment=quiet&size=320x200&still=1', async (arg, { stage, drawn }) => {
       await drawn(3); const { eye } = await import('/worlds/guards.js');

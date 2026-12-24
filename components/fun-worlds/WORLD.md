@@ -45,7 +45,7 @@ The look page shows the invented bakery of [sample.js](sample.js). You choose th
 The frame has no network, no storage and no way to the page around it. That protects everybody who tries a world made by somebody else, and it sets the rules:
 
 - A world imports `three`, the files of its own folder, and the small files in `../../stage/kit/`, and nothing else. `../../stage/kit/ease.js` holds number helpers and needs no
-  browser, so your own files and their tests can use it. A file in a folder of your own needs one step more: `../../../stage/kit/ease.js`.
+  browser, so your own files and their tests can use it. A file in a folder of your own needs one `../` more.
 - It asks for nothing: no `fetch`, no address on the internet, no storage, no `window`. Of `document` it uses only `document.createElement('canvas')`, to draw a picture of its own.
 - A picture comes from your own folder: `new THREE.TextureLoader().load(new URL('./sail.png', import.meta.url).href)`.
 - It starts no clock and listens to nothing: no `setTimeout`, no `requestAnimationFrame`, no `addEventListener`. Compare with `kit.now` instead. The stage tells you what is pointed at.
@@ -347,10 +347,10 @@ You make no labels and listen to no pointer. `things()` answers with what is the
 | Part of a thing | What it is |
 | --- | --- |
 | `id` | Its name, from the list "Names of things" in [STATE.md](STATE.md) |
-| `at` | Where it is: `{ x, y, z }`. Give a dancing agent an `at` that does not dance, so that its label is calm |
+| `at` | Where it is: `{ x, y, z }`, in every picture. There it is found when somebody points |
 | `along` | In place of `at`, for a long thing: a list of places |
 | `size` | How big it is: its radius in the world |
-| `anchor` | Where its label belongs, if that is not `at` |
+| `anchor` | Where its label belongs, if that is not `at`. Give a thing that dances or circles one that rests: a label that must run after its thing blinks |
 | `body` | What labels had better leave visible, as balls `[x, y, z, radius]`: for a whale or a train, which one circle does not cover |
 | `side` | Where the label would like to stand: `left`, `right`, `above` or `below` |
 | `label` | `false`: a label only when it is pointed at, chosen, or needs a look. `true`: whenever there is room. Leave it out, and the stage decides |

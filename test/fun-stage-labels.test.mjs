@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { dice } from '../components/fun-worlds/stage/kit/ease.js';
 import { labelItems, roomFor } from '../components/fun-worlds/stage/label-items.js';
 import { labelWords } from '../components/fun-worlds/stage/label-words.js';
+import { Labels } from '../components/fun-worlds/stage/labels.js';
 import { crosses, doorOf, placeAll, touches, wishedPlace } from '../components/fun-worlds/stage/labels-place.js';
 
 const frame = [8, 8, 1432, 892], label = (id, x, y, more = {}) => ({ id, x, y, r: 10, w: 120, h: 26, rank: 50, ...more });
@@ -120,7 +121,7 @@ test('three stopped agents at one station have one red label, and the one that i
   assert.deepEqual(labelItems(spots, about, { chosen: 'agent:0' }).map((x) => x.id).sort(), ['agent:0', 'agent:1', 'agent:2']);
   const four = [...agents, agent('agent:3', 'X-3', { station: 'ready', stopped: 'an error' })];
   assert.deepEqual(labelItems([...spots, spot('agent:3')], { state: state({ agents: four, alarms: four.map((a) => ({ target: a.id })) }) }, { chosen: 'agent:0' })
-    .map((x) => x.id).sort(), ['agent:0', 'stops:ready']);
+    .map((x) => [x.id, x.words.head]).sort(), [['agent:0', 'X-0'], ['stops:ready', '4 agents stopped']], 'as many as the list that it opens');
   assert.equal(labelItems(spots.slice(1), about).length, 2, 'two can speak for themselves');
 });
 
@@ -136,4 +137,30 @@ test('a label goes back to the side it wishes for only where nothing stands', ()
   const box = wishedPlace(it, free); assert.ok(box[1] > 410);
   assert.equal(wishedPlace(it, { ...free, taken: [box] }), null); assert.equal(wishedPlace(it, { ...free, things: [[600, 430, 8, 'b']] }), null);
   assert.deepEqual(wishedPlace(it, { ...free, things: [[600, 430, 8, 'a']] }), box); assert.equal(wishedPlace(label('a', 600, 400), free), null);
+});
+
+/** The labels over a page that only knows how large each one is: 120 × 26 pixels. */
+function layer(t, still = false) {
+  const part = () => ({ style: {}, dataset: {}, append() {}, remove() {}, setAttribute() {}, offsetWidth: 120, offsetHeight: 26 });
+  t.after(() => { delete globalThis.document; }); globalThis.document = { createElement: part }; const labels = new Labels(part(), still);
+  const picture = (items) => labels.frame(1 / 60, items, { walls: [], frame, things: items.map((i) => [i.x, i.y, i.r, i.id]), most: 24, reach: 120 });
+  return { labels, picture };
+}
+const named = (id, x, y, more = {}) => ({ id, x, y, r: 10, rank: 50, style: '', words: { head: id, text: '' }, ...more });
+
+test('two labels that wish for places too near to each other come to rest', (t) => {
+  const { labels, picture } = layer(t), items = [named('a', 600, 400, { side: 'below' }), named('b', 400, 433, { side: 'right', rank: 90 })];
+  const lost = [], stood = new Set();
+  for (let i = 0; i < 1800; i++) {                                  // thirty seconds
+    picture(items);
+    for (const l of labels.all.values()) { if (stood.has(l.id) && !l.on) lost.push([l.id, i]); if (l.on) stood.add(l.id); else stood.delete(l.id); }
+  }
+  assert.deepEqual(lost, []); assert.deepEqual([...stood].sort(), ['a', 'b']);
+});
+
+test('reduced motion: a label is at its place at once, and without it a label follows on its loose lead', (t) => {
+  for (const still of [true, false]) {
+    const { labels, picture } = layer(t, still); picture([named('a', 600, 400)]); const l = labels.all.get('a'), dx = l.x - 600;
+    picture([named('a', 640, 400)]); assert.equal(l.x === 640 + dx, still);
+  }
 });

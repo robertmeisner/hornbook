@@ -27,8 +27,8 @@ function crowdsOf(agents) {
   return crowds;
 }
 
-/** Many stopped agents at one station say it once, in their middle: "8 agents stopped". A hit on that label opens the list. */
-function alarmsTogether(stopped, narrow) {
+/** Many stopped agents at one station say it once, in their middle: "8 agents stopped". A hit on that label opens the list, so it counts all of that. */
+function alarmsTogether(stopped, agents, narrow) {
   const groups = new Map(), out = [];
   for (const s of stopped) groups.set(s.station, [...groups.get(s.station) ?? [], s.item]);
   for (const [station, group] of groups) {
@@ -36,7 +36,7 @@ function alarmsTogether(stopped, narrow) {
     const x = group.reduce((n, i) => n + i.x, 0) / group.length, y = group.reduce((n, i) => n + i.y, 0) / group.length,
       far = (i) => Math.hypot(i.x - x, i.y - y), middle = group.reduce((a, b) => (far(b) < far(a) ? b : a));
     out.push({ ...middle, id: `stops:${station}`, chosen: false,
-      words: { head: `${group.length} ${narrow ? '' : 'agents '}stopped`, text: '', tone: 'bad' } });
+      words: { head: `${agents.filter((a) => a.stopped && a.station === station).length} ${narrow ? '' : 'agents '}stopped`, text: '', tone: 'bad' } });
   }
   return out;
 }
@@ -83,5 +83,5 @@ export function labelItems(spots, about, { hover = null, chosen = null, follow =
   }
   const named = [...agents.values()].map((g) => together(g, narrow)).sort((a, b) => b.rank - a.rank);
   named.forEach((p, i) => { p.rank += (narrow && i < 2 ? 60 : 0) - Math.min(i, 30); });
-  return [...out, ...alarmsTogether(stopped, narrow), ...(narrow ? named.filter((p, i) => i < 4 || p.must) : named)];
+  return [...out, ...alarmsTogether(stopped, state.agents, narrow), ...(narrow ? named.filter((p, i) => i < 4 || p.must) : named)];
 }

@@ -13,7 +13,8 @@ import './fixtures/fun-stage/three.mjs';
 
 const { Kit } = await import('../components/fun-worlds/stage/kit.js'), { Rig } = await import('../components/fun-worlds/stage/camera.js');
 const { Taps } = await import('../components/fun-worlds/stage/pointer.js'), THREE = await import('three');
-const { day } = await import('../components/fun-worlds/sample.js'), { finishedWork } = await import('../components/fun-worlds/stage/finished.js');
+const { day, moments } = await import('../components/fun-worlds/sample.js');
+const { finishedWork } = await import('../components/fun-worlds/stage/finished.js');
 const start = (await import('../components/fun-worlds/worlds/_template/index.js')).default;
 
 const close = (a, b, by = 1e-3) => assert.ok(Math.abs(a - b) < by, `${a} is not ${b}`);
@@ -177,6 +178,17 @@ test('reduced motion: in the example world nothing travels or sways, and every f
     for (let i = 0; i < 300; i++) picture(); const last = drawn(); for (let i = 0; i < 30; i++) picture(); return { travelled, sways: drawn() !== last };
   };
   assert.deepEqual(play(true), { travelled: 0, sways: false }); const usual = play(false); assert.ok(usual.travelled > 100 && usual.sways, 'without it things do move');
+});
+test('in the example world an agent circles over its task, and what its label hangs on rests', () => {
+  const { state, flows, finished: done } = moments.busy, finished = finishedWork(done), scene = new THREE.Scene();
+  const about = { look: 'dark', still: false, tall: false, finished }, k = new Kit({ scene, ...about });
+  const world = start.create({ THREE, scene, kit: k, ...about });
+  world.show(state, { work: state.work, flows, moments: [], past: null, fast: false, instant: true });
+  const look = () => { tick(k); world.frame(k.dt, k.t); k.flush(); return world.things().filter((t) => t.id.startsWith('agent:')).map(({ at, anchor }) =>
+    ({ at: { ...at }, anchor: { ...anchor } })); };
+  look(); const first = look(); for (let i = 0; i < 60; i++) look(); const last = look(); assert.equal(first.length, state.agents.length);
+  assert.deepEqual(last.map((t) => t.anchor), first.map((t) => t.anchor)); assert.ok(first.every((t) => Number.isFinite(t.anchor.x)));
+  assert.ok(first.some((t, i) => t.at.x !== last[i].at.x), 'the agents themselves circle');
 });
 test('a state a little later is the same scene, another hour is not', () => {
   const s = (time, stations, more = {}) => ({ time, past: false, project: { key: 'p' }, done: { count: 5 },

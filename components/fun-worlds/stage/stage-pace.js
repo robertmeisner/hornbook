@@ -10,7 +10,7 @@ const SEEN = 40;                                                    // so many o
 
 export class Pace {
   #still; #gaps = []; #n = 0; #asked = 0; #last = 0; #until = 0; #clock = 0; #mean = LEAST; #bad = 0; #good = 0; #wary = 600; #step = 0; #screen = LEAST;
-  #full = 0; #floor = 0;                                            // the pace at full resolution before it got coarser; the pace that coarser pictures did not beat
+  #full = 0; #floor = 0;                                            // the pace before pictures got coarser, and the one that coarser ones did not beat
   constructor(still = false) { this.#still = still; this.count = 0; this.changed = false; }
   /** Pictures a second, the share of the full pixel ratio, and the milliseconds the stage wants between two pictures. */
   get fps() { return 1000 / this.#mean; }

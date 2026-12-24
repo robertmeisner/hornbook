@@ -36,8 +36,9 @@ const STYLE = `
 `;
 
 export class Labels {
-  constructor(host) {
-    this.host = host; this.all = new Map(); this.clock = 0; this.again = 0; this.rested = 0;
+  /** still: people asked for less motion, so a label is at its place at once and never glides there. */
+  constructor(host, still = false) {
+    this.host = host; this.still = still; this.all = new Map(); this.clock = 0; this.again = 0; this.rested = 0;
     // the same facts stand in the list
     this.layer = document.createElement('div'); this.layer.className = 'fun-labels'; this.layer.setAttribute('aria-hidden', 'true');
     this.style = document.createElement('style'); this.style.textContent = STYLE; host.append(this.style, this.layer);
@@ -93,7 +94,8 @@ export class Labels {
   /** The label follows its thing on a loose lead. */
   #hang(l, dt) {
     if (!l.on && !l.stood) return;
-    const x = l.item.x + l.dx, y = l.item.y + l.dy, ex = x - l.x, ey = y - l.y, far = Math.hypot(ex, ey), lead = l.glides ? 0 : LEAD;
+    const x = l.item.x + l.dx, y = l.item.y + l.dy, ex = x - l.x, ey = y - l.y; if (this.still) { l.x = x; l.y = y; l.glides = false; return; }
+    const far = Math.hypot(ex, ey), lead = l.glides ? 0 : LEAD;
     if (far > lead) { const k = (1 - lead / far) * (1 - Math.exp(-dt * (l.glides ? 6 : 12))); l.x += ex * k; l.y += ey * k; }
     if (far < 1) l.glides = false;
   }

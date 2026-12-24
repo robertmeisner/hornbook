@@ -27,7 +27,7 @@ const plain = { nodes: [step('prepare'), step('build', ['prepare']), step('note'
 
 const pageOf = (name, graph, options) => {
   const file = path.join(TEST_TMP, `flow-heading-${name}.html`);
-  fs.writeFileSync(file, `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>body{margin:16px}${FLOW_STYLE}</style></head><body><div class="graph-body">${renderFlow(graph, 'run', { runId: name, ...options })}</div></body></html>`);
+  fs.writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:16px}${FLOW_STYLE}</style></head><body><div class="graph-body">${renderFlow(graph, 'run', { runId: name, ...options })}</div></body></html>`);
   return pathToFileURL(file).href;
 };
 const pages = { rounds: pageOf('rounds', rounds, { chips }), plain: pageOf('plain', plain) };

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
 import { laneCheck, lanePrep, laneState } from '../src/lane.mjs';
 import { rerunAlone } from '../src/rerun-alone.mjs';
@@ -16,6 +17,7 @@ import { startTimeOf } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const LIMIT = 3, HANG_MS = 20000;
+const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
 delete process.env[ADMITTED_ENV];
 delete process.env[CUSTODY_ENV];
 const slashes = (file) => file.replaceAll('\\', '/');
@@ -50,17 +52,27 @@ function saysTimeLimit(p, checked, output) {
 }
 
 test('a lane check that hangs is ended at the check limit, with everything it started', async () => {
-  const pids = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'pids-')), 'pids.json');
-  // Called with a file it is the solo run of that file, which passes. The ready file starts the limit once both pids are known.
+  const pids = fs.mkdtempSync(path.join(TEST_TMP, 'pids-'));
+  const roles = ['check', 'child'], [checkFile, childFile] = roles.map((role) => path.join(pids, `${role}.json`));
+  // Each process records its own number and start time, so a number that another program gets later is not taken for it.
+  const recordSelf = (file) => `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => require('fs').writeFileSync(${JSON.stringify(file)}, JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })))`;
+  // The child outlives the limit and the wait below together, so it is gone in time only when hb ended it.
+  const child = `${recordSelf(childFile)}; setTimeout(() => {}, ${HANG_MS * 3});`;
+  // Called with a file it is the solo run of that file, which passes. The ready file starts the limit once both records
+  // exist, and the check's own end counts from there.
   const p = limited(['DH-1', 'DH-2'], (ready) => `const fs = require('fs'), id = 'app.mjs';
 const report = (status) => fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id, status }]));
 if (process.argv[2]) { report('passed'); process.exit(0); }
-const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${HANG_MS})'], { stdio: 'ignore', windowsHide: true });
+require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'ignore', windowsHide: true });
 console.log('the check printed this before it hung');
 report('failed');
-fs.writeFileSync(${JSON.stringify(pids)}, JSON.stringify([process.pid, child.pid]));
-fs.writeFileSync(${JSON.stringify(ready)}, '');
-setTimeout(() => process.exit(0), ${HANG_MS});
+${recordSelf(checkFile)};
+const recorded = setInterval(() => {
+  if (!${JSON.stringify([checkFile, childFile])}.every((file) => fs.existsSync(file))) return;
+  clearInterval(recorded);
+  fs.writeFileSync(${JSON.stringify(ready)}, '');
+  setTimeout(() => process.exit(0), ${HANG_MS});
+}, 20);
 `);
   const checked = p.check();
   const text = checked.lines.join('\n'), [record] = checked.checks;
@@ -68,9 +80,13 @@ setTimeout(() => process.exit(0), ${HANG_MS});
   assert.ok(checked.lines.some((l) => l.startsWith(`test: timed out after ${LIMIT} s; output `)), text);
   assert.equal(record.timedOut, true, JSON.stringify(record));
   assert.ok(Number.isInteger(record.exitCode) && record.exitCode !== 0, JSON.stringify(record));
-  const started = JSON.parse(fs.readFileSync(pids, 'utf8'));
-  for (const end = performance.now() + 10000; started.some(startTimeOf) && performance.now() < end;) await delay(50);
-  assert.deepEqual(started.map(startTimeOf), [null, null]);
+  const started = [checkFile, childFile].map((file, i) => ({ role: roles[i], ...JSON.parse(fs.readFileSync(file, 'utf8')) }));
+  for (const own of started) assert.equal(typeof own.startTime, 'string', `the ${own.role} recorded its start time: ${JSON.stringify(own)}`);
+  // The last answer of the wait is the one asserted: on Windows each look starts a PowerShell, which may get a freed number.
+  const running = () => started.filter((own) => startTimeOf(own.pid) === own.startTime);
+  let left = running();
+  for (const end = performance.now() + 10000; left.length && performance.now() < end; left = running()) await delay(50);
+  assert.deepEqual(left, [], 'hb ended every process of the check');
   assert.equal(fs.existsSync(path.join(lockDirectory(process.env), 'slot-1.lock')), false);
   // The log keeps the check's own output and names the setting, and no path: a lane looks for its suspects in the paths of a failing log.
   const log = fs.readFileSync(path.join(p.project, record.output), 'utf8');

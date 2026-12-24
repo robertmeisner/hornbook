@@ -46,7 +46,7 @@ export const HELP = {
   guide: 'hb guide [<page>[#<section>]]',
   ui: 'hb ui [--project <dir>]... [--port <n>] [--legacy-console] | hb ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
-  note: 'hb note save "<text>" --as host:name | hb note clear --as host:name',
+  note: 'hb note save "<text>" --as host:name | hb note read --as host:name | hb note list | hb note clear [--all] --as host:name',
   watch: 'hb watch --as host:name [--all] [--max <minutes>] [--every <seconds>]',
   events: 'hb events listen start|status|stop --as host:name | hb events read --consumer host:name [--json] | hb events wait --consumer host:name [--max <minutes>] [--every <seconds>] | hb events wake --consumer host:name [--max <minutes>] [--every <seconds>] | hb events wake --simulate',
   monitor: 'hb monitor start --as host:name [--every <seconds>] [--wait <seconds>] | hb monitor status [--json] | hb monitor stop --as host:name',

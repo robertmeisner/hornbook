@@ -330,8 +330,13 @@ const USAGE = `hb <command> [--project dir] [--help]
     show it as background. It stays on this computer, in the Git common directory (hb/coordinator-note.json), shared by
     the repository's worktrees and never committed; at most 600 characters, no secrets, private quotes or personal data;
     save it after a new plan, decision, blocker or milestone and before a pause or a switch of chat or model
-  note clear --as host:name
-    removes the note when the work is finished; the coordinator or the note's author may clear it
+  note read --as host:name
+    marks the note as read by this coordinator; hb start and hb brief then print one line that says so, not its text
+  note list
+    prints the note and the ones before it, newest first, with author, time and reader; the last 20 are kept; read only
+  note clear [--all] --as host:name
+    removes the note for good; the coordinator or the note's author may clear it. With --all, which only a coordinator
+    may use, the earlier notes go too
   watch --as host:name [--all] [--max <minutes>] [--every <seconds>]
     waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
     prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only.

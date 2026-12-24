@@ -470,7 +470,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // is recorded passed, and these keys show Archon's own status and the refused rounds.
   const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.archonStatus && { archonStatus: r.archonStatus }), ...(r.refusals && { refusals: r.refusals }), ...(r.quotaStops?.length && { quotaStops: r.quotaStops }) });
   // The newest provider usage-limit stop the run recorded (DH-1172), as one plain line beside the JSON `quotaStops`.
-  const quotaNote = (r) => { if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1))); };
+  const quotaNote = (r) => {
+    if (r.quotaStops?.length) console.error(quotaLine(r.quotaStops.at(-1)));
+    if (r.quotaPaused) console.error(quotaWays(r));
+  };
+  // How a run that waits for a usage limit goes on before the reset time; only a build can be resumed.
+  const quotaWays = (r) => `${currentWorkflow(r.workflow) === 'hornbook-task' ? `go on as soon as the account is free again: hb run --resume ${r.run} --as <claimant>; or ` : ''}give the run up: hb run --cancel ${r.run} --as <you>`;
   const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
   // An inspected adjudication a receipt already names (DH-1632): a set-aside receipt cannot be confirmed again by --digest.
   const adjudicatedLine = (a) => `already recorded in ${a.receipt}${a.counted ? '' : `; a later reject or reopen set it aside, so a new --digest is refused as stale: groom ${a.task} again with hb run hornbook-groom --task ${a.task} --as <coordinator>`}`;
@@ -1313,6 +1318,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const next_action = r.ownerGone ? waitCommand(r.run, actor ?? '<you>')
           : r.verdict === 'running' ? `Check again later: ${check}`
           : r.verdict === 'paused' && r.decisionWait ? `Answer the paused decision once every item is recorded: hb run --answer ${r.run} --as ${actor ?? '<you>'}`
+          : r.quotaPaused ? quotaWays(r)
           : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
             : r.recorded?.refused ? `Fix the recording refusal and retry: ${check}`
             : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`

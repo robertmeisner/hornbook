@@ -934,6 +934,8 @@ export const decisionWaitOf = (detail) => {
   const wait = detail?.metadata?.wait;
   return wait && wait.kind === 'attention' && wait.nodeId === DECISION_WAIT_NODE && wait.form === 'message' ? wait : null;
 };
+// Whether the run waits now for a provider usage limit to reset; its recorded quota stops also name pauses that are over.
+const pausedOnQuota = (detail) => detail?.status === 'paused' && detail.metadata?.wait?.kind === 'quota';
 export function decisionItems(artifacts) {
   try {
     const stop = readJson(path.join(artifacts, 'implement-stop.json'));
@@ -1450,6 +1452,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     tokens, costUsd: tokens.run.costUsd, ...(tokens.run.cliEstimateUsd !== undefined && { cliEstimateUsd: tokens.run.cliEstimateUsd }),
     ...(deepseek && { deepseek: true }),
     ...(quotaStops.length && { quotaStops }),
+    ...(pausedOnQuota(detail) && { quotaPaused: true }),
     ...(quotaDomain && { quotaDomain }),
     startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered, ...(spend.cliEstimateUsd !== undefined && { cliEstimateUsd: spend.cliEstimateUsd }) }, billing,
@@ -3947,10 +3950,12 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     throw recoveryRefused(`run ${runId} still has a live owner process (pid ${owner.pid}) on this machine; wait for it to end or stop it first`);
   }
   if (mode === 'resume') {
-    if (detail.status !== 'failed') {
+    // Archon resumes a run paused on a usage limit before its reset time too; while the limit holds, it pauses again.
+    if (detail.status !== 'failed' && !pausedOnQuota(detail)) {
+      const takes = '--resume continues only a failed run or one paused on a usage limit';
       throw recoveryRefused(detail.status === 'paused'
-        ? `run ${runId} is paused, not failed; finish or abandon the pause, then check it, or start over; --resume continues a failed run only`
-        : `run ${runId} is ${detail.status}; --resume continues a failed run only; use --adopt for an ownerless terminal run, or start over`);
+        ? `run ${runId} is paused, not failed; ${decisionWaitOf(detail) ? `record each answer, then continue with hb run --answer ${runId} --as ${actor}` : `finish or abandon the pause, then check it with hb run --check ${runId} --as ${actor}, or start over`}; ${takes}`
+        : `run ${runId} is ${detail.status}; ${takes}; use --adopt for an ownerless terminal run, or start over`);
     }
     // The adopted run is the continuation of this source's work; resuming the source beside it would run two Archon runs
     // on one worktree, and its stale nodes would repeat work the adopted run already did.
@@ -4066,7 +4071,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     envForRun: mode === 'adopt' ? withEffort(continued, runEffort(project, release, selected, detail.workflow_name, task, level)) : continued, gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
-      status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
+      status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null, pauseId: detail.metadata?.wait?.pauseId ?? null,
       nodes: (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(','),
     },
   };

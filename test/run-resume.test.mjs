@@ -345,7 +345,7 @@ describe('refusals land before anything is written or started', () => {
   refusal('provenance naming another branch', { source: { provenanceOver: { branch: 'hb/hornbook-task-other' } } }, /provenance branch is hb\/hornbook-task-other, but its launch proof records/);
   refusal('another run baseline in Archon', { source: { detailOver: { checkout_baseline: { commit: '2'.repeat(40) } } } }, /Archon records run .* baseline as 2222/);
   refusal('a live owner', { source: { detailOver: { metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } } } }, /still has a live owner process/);
-  refusal('resuming a run that is not failed', { source: { detailOver: { status: 'running' } } }, /is running; --resume continues a failed run only/);
+  refusal('resuming a run that is not failed', { source: { detailOver: { status: 'running' } } }, /is running; --resume continues only a failed run or one paused on a usage limit/);
   refusal('resuming a run paused for a decision', { source: pausedSource(DECISION_WAIT) }, /is paused, not failed/);
   test('the refusal of a pause names the step that fits it', async () => {
     await fresh();
@@ -558,7 +558,7 @@ describe('refusals land before anything is written or started', () => {
     const refused = settled.filter((s) => s.status === 'rejected').map((s) => s.reason.message);
     assert.equal(started.length, 1, JSON.stringify(settled.map((s) => (s.status === 'fulfilled' ? s.value : String(s.reason)))));
     assert.equal(refused.length, 1);
-    assert.match(refused[0], /--resume continues a failed run only|completed; there is no stopped work|still running/);
+    assert.match(refused[0], /--resume continues only a failed run|completed; there is no stopped work|still running/);
     assert.deepEqual(started[0].attempt, 1);
     assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
     assert.equal(lastAttemptOf(p, r.run), 1);

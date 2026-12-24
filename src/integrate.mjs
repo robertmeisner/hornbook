@@ -527,8 +527,9 @@ export const hostCheckRecord = (fields) => ({
 
 // A reviewed run's completed final-gate full-tier result for the candidate tree, for any task (DH-1026); null runs the
 // host checks. The review, task and release pins below hold a fast-lane task to the same evidence. A reviewed build that
-// is not reused is named with one fixed reason (DH-2737), by console.error because a finish may run outside withProgress.
-function sourceChecks(project, j, candidate) {
+// is not reused is named with one fixed reason (DH-2737), by console.error because a finish may run outside withProgress;
+// `quiet` leaves that line out. hb lane asks the same rule for a lane of one task (DH-2738).
+export function sourceChecks(project, j, candidate, { quiet = false } = {}) {
   let why = null;
   try {
     const release = releasePath(project, j.release);
@@ -559,7 +560,7 @@ function sourceChecks(project, j, candidate) {
       break;
     }
   } catch { /* No trusted matching evidence: run the candidate checks. */ }
-  if (why) console.error(`hb: the reviewed build's checks run again: ${why}`);
+  if (why && !quiet) console.error(`hb: the reviewed build's checks run again: ${why}`);
   return null;
 }
 

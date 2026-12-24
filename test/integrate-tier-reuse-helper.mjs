@@ -46,8 +46,10 @@ assert.equal(!!journal(p, result.integration.run).hostChecks[0].reused, tier ===
 // The same reviewed run for an ordinary task with no fast-lane attestation: `evidence` returns the final-gate preview and
 // the run's checks.json as the gate leaves them, and the delivery then integrates under a declared admission. With a
 // `checkSetup` argv the release configures it and the run's check-setup.log and each record's setup proof are written (DH-1576).
-export function ordinaryReuse(evidence, { checkSetup } = {}) {
-const p = fixture({ delivery: true, tiers: true, ...(checkSetup && { checkSetup }) });
+// `integrate: false` stops before that delivery, with the task and its evidence ready for a lane, and `second` adds DH-2 at
+// VERIFY (DH-2738).
+export function ordinaryReuse(evidence, { checkSetup, integrate = true, second = false } = {}) {
+const p = fixture({ delivery: true, tiers: true, ...(checkSetup && { checkSetup }), ...(second && { second }) });
 const archon = useArchon(p);
 process.env.ARCHON_HOME = path.join(archon.state, 'archon-home');
 importHost(ROOT, builderIdentity(), { HB_HOME: process.env.HB_HOME });
@@ -79,6 +81,7 @@ const db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
 db.details[review.run].nodes.find((n) => n.nodeId === 'final-gate').outputPreview = preview;
 fs.writeFileSync(dbFile, JSON.stringify(db));
 const before = archon.checksRun();
+if (!integrate) return { p, archon, review, shared, log, before };
 const { result, stderr } = deliver();
 return { p, archon, review, tiers, tree, key, before, result, stderr, setup };
 }

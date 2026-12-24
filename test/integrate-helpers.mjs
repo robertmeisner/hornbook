@@ -74,8 +74,9 @@ function dh2Batch(project) {
 // lines: DH-1 changes lines.txt instead of its own file, so a later change on main makes the merged patch differ.
 // batch: DH-1's batch has the DH-2 traits (dh2Batch), so the merged patch can match the reviewed one.
 // lfs: the release's lfs setting (DH-1137), written before the release content is hashed.
-function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false, delivery = false, checkSetup, hostCheck, checkLimit, tiers = false, lfs } = {}) {
-  const p = setup(1);
+// second: with delivery, DH-2 stands at VERIFY beside the claimed DH-1 (DH-2738).
+function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false, delivery = false, checkSetup, hostCheck, checkLimit, tiers = false, lfs, second = false } = {}) {
+  const p = setup(second ? 2 : 1);
   const { project } = p;
   if (delivery) {
     const file = taskPath(project, 'DH-1');
@@ -125,6 +126,12 @@ process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines
   }
   makeReady(project, 'DH-1');
   task(project, ['claim', 'DH-1'], { as: delivery ? COORD : 'codex:w1' });
+  if (second) {
+    makeReady(project, 'DH-2');
+    task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
+    advance(project, 'DH-2', 'VERIFY');
+    git(project, 'checkout', '-q', 'main');
+  }
   if (delivery) return p;
   if (lines || batch) {
     const head = batch ? dh2Batch(project) : commitOnTaskBranch(project, 'DH-1', 'lines.txt');

@@ -1,4 +1,4 @@
-// npm test for this repository: node --test on the test files, with the cap for the test runs going at once (DH-155). The test
+// npm test for this repository: node --test on the test files, with the cap on the files run at once (DH-1241). The test
 // process gets an isolated home, XDG and hb folders and a global Git config with only maintenance, gc and https off (DH-156, DH-2395, DH-2811), so no test reads the person's, and
 // the launching shell's hb, Claude and provider settings do not reach it (DH-1183), so a build's checks depend on the code.
 import { spawn, spawnSync } from 'node:child_process';
@@ -16,36 +16,29 @@ export { testRoot };
 // Every test may run for TEST_TIMEOUT_MS (DH-169): one that does not settle fails, and its file's other tests still run.
 const TEST_TIMEOUT_MS = 1800000;
 
-// The line the gate reads from this run's output; test/running-suites.test.mjs and the gate read it too.
+// The start of the line that names the cap and the cores, which stays in a check's log.
 const RECORD = '# hb-test-concurrency ';
 
-// null: no cap, Node's default. With a heavy-check limit (DH-1241) every run gets the fixed share floor(cores / limit), never
-// below 2, because admission keeps at most that many suites on the machine; limit 0 disables admission and the cap.
-// Without a limit (a copy of this runner that has no admission module beside it) the cores are shared out among the
-// test runs going, and never below 2. `workers` is the raw HB_HEAVY_WORKERS of an admitted check (DH-1644): a positive
-// integer is the number of test files at once (DH-1990); any other value is ignored.
-export function testConcurrency({ cores, active, limit, workers }) {
-  const share = limit !== undefined ? limit : active > 1 ? active : 0;
-  const cap = share > 0 ? Math.max(2, Math.floor(cores / share)) : null;
+// null: no cap, Node's default. Every run gets the fixed share floor(cores / limit) of the heavy-check limit (DH-1241), never
+// below 2, because admission keeps at most that many suites on the machine; limit 0 disables admission and the cap, and a
+// copy of this runner without the admission module beside it has no limit and no cap. `workers` is the raw HB_HEAVY_WORKERS
+// of an admitted check (DH-1644): a positive integer is the number of test files at once (DH-1990); any other value is ignored.
+export function testConcurrency({ cores, limit, workers }) {
+  const cap = limit > 0 ? Math.max(2, Math.floor(cores / limit)) : null;
   const budget = /^\d+$/.test(String(workers ?? '').trim()) ? Number(String(workers).trim()) : 0;
   return budget > 0 ? budget : cap;
 }
 
 const PATTERN = 'test/**/*.test.mjs';
 
-// The quick scans of the source text. The whole suite runs them first and stops when one fails, so a mistake a scan
-// finds in a second does not fail the run at its end, many minutes later (DH-409). Node sorts the files it is given, so
-// an order within one run is not possible: they run once before the suite, and again inside it, which costs about a second.
-export const SCANS = ['hornbook-task-no-push', 'implement-fix-prompts', 'windows-hidden', 'workflows-doc'].map((name) => `test/${name}.test.mjs`);
-
-// Every run gets the limit right after --test; several runs add the cap, then any reporters, before the files: the named ones, or the pattern.
+// Every run gets the time limit right after --test, then the cap when there is one, then any reporters, before the files: the named ones, or the pattern.
 // part, such as 2/5, runs every fifth test file from the second on: Node sorts the files, so each falls into exactly one part (DH-2754).
-export function suiteArgs({ cores, active, limit, workers, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [], part }) {
-  const cap = testConcurrency({ cores, active, limit, workers });
+export function suiteArgs({ cores, limit, workers, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [], part }) {
+  const cap = testConcurrency({ cores, limit, workers });
   return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...(part ? [`--test-shard=${part}`] : []), ...reporters, ...files];
 }
 
-// The quick tier (DH-824): the four scans, the names below and the files of test/scan/, so a groom or an implement check runs
+// The quick tier (DH-824): the names below and the files of test/scan/, so a groom or an implement check runs
 // them instead of the whole suite. The whole suite still runs at landing, and at verify and the final gate unless the
 // afterFix tier (npm run test:changed) stands in for it. test/check-tier-quick.test.mjs checks that each entry exists.
 // DH-2796: these files check what this project's own documents, prompts, skills or source say, which no single changed file
@@ -54,13 +47,14 @@ export function suiteArgs({ cores, active, limit, workers, timeoutMs = TEST_TIME
 // a line in TEXT_READERS, and in every landing. The list once took every file that was fast alone, and the
 // stage grew to 137 files, which took each build about seven minutes on a busy machine before its own tests ran.
 const QUICK_NAMES = [
-  'agent-guide-commands', 'backlog', 'changed-guide-quick', 'ci-workflow', 'dh-1432-central-files', 'dh-161-coordinator-playbook',
-  'dh-227-guide-discovery', 'dh-624-policy-documentation', 'dh-776-node-policy', 'guide-index', 'guide-links', 'handover-skill',
-  'hb-coordinator', 'model-set-sonnet', 'policy-planted-instructions', 'readme-start', 'reproduction-rule', 'shipped-text',
-  'situation-skills', 'skill-text', 'ui-responsive', 'ui-shared-parts', 'ui-theme', 'ui-view-styles', 'workflow-about-plain',
-  'workflow-about-shipped', 'workflow-routing',
+  'agent-guide-commands', 'backlog', 'changed-guide-quick', 'ci-workflow', 'dh-1432-central-files',
+  'dh-161-coordinator-playbook', 'dh-227-guide-discovery', 'dh-624-policy-documentation', 'dh-776-node-policy', 'guide-index',
+  'guide-links', 'handover-skill', 'hb-coordinator', 'hornbook-task-no-push', 'implement-fix-prompts', 'model-set-sonnet',
+  'policy-planted-instructions', 'readme-start', 'reproduction-rule', 'shipped-text', 'situation-skills', 'skill-text',
+  'ui-responsive', 'ui-shared-parts', 'ui-theme', 'ui-view-styles', 'windows-hidden', 'workflow-about-plain',
+  'workflow-about-shipped', 'workflow-routing', 'workflows-doc',
 ];
-export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
+export const QUICK = QUICK_NAMES.map((name) => `test/${name}.test.mjs`);
 
 // DH-1784: every *.test.mjs file directly in test/scan/ joins the quick tier by path, read from the folder when the runner runs,
 // so a fast rule that reads a whole tree needs no entry above. Returns QUICK's existing files and those, each once, sorted.
@@ -252,7 +246,7 @@ const TEXT_READERS = [
   // The runner and what it or its tests load; then the modules test/runner-copy.mjs copies, which the copies must hold (DH-1754).
   [/^test\/(?:(?:run-suite|runner-copy|test-root|temp-root|changed-names|test-seconds|ps-stat|process-leaks|stall-dump|stand-in-binary|test-results-reporter|test-durations-reporter)\.mjs|test-seconds\.json)$/,
     'changed-tier-budget changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +
-    'running-suites stall-dump stand-in-binary suite-agent-guard test-compile-cache test-concurrency test-durations-reporter test-timeout'],
+    'stall-dump stand-in-binary suite-agent-guard test-compile-cache test-concurrency test-durations-reporter test-timeout'],
   [/^(?:package\.json|src\/(?:util|committed-state|names)\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
     'isolation npm-test-script'],
   [/^test\/scan\//, 'changed-tier-send-backs'],
@@ -334,7 +328,8 @@ function directTests(cwd, roots, graph, base) {
 
 // The changed suite files and affected text readers (DH-931, DH-1070) plus the direct importers of changed source modules
 // (DH-1204, DH-1239). null runs the whole suite when the base or diff is unusable. The union is those files and the quick
-// tier's own files, each once, except that a proven quick pass on this tree drops them (DH-1239); past two thirds of the
+// tier's own files, each once, except that a proven quick pass on this tree drops them (DH-1239), also those the change
+// selects (DH-2838: `passedQuick` says that it dropped one), and they do not count towards the limit; past two thirds of the
 // suite's test files the whole suite runs instead. The graph is built once, and only when the diff holds a src/, bin/ or
 // components/ `.mjs` file; a deleted module is such a root, and its importers still name it.
 // DH-2175: a test that runs a script as a process imports none of it, so a test whose text names `scripts/<name>.mjs` is
@@ -412,10 +407,11 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
       if (/\bstartUi\(/.test(fs.readFileSync(path.join(cwd, file), 'utf8'))) selected.add(file);
     }
   }
-  const chosen = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);
   const quickTier = quickFiles(cwd);
+  const existing = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
+  const chosen = skippedQuick ? existing.filter((f) => !quickTier.includes(f)) : existing;
   const unionOf = (list) => [...new Set([...(skippedQuick ? [] : quickTier), ...list])].sort();
   const tests = mjsFiles(cwd, 'test').filter(testFile);
   const suite = tests.length;
@@ -427,7 +423,7 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   // A quick-tier file that already passed on this tree counts as run.
   const runs = new Set([...quickTier, ...files]);
   const narrowed = direct.narrowed.map(({ module, importers }) => ({ module, importers: importers.length, run: importers.filter((f) => runs.has(f)).length }));
-  return { files, union: unionOf(files), imported, narrowed, suite, skippedQuick, capped, leftOut: leftOut.map((file) => ({ file, seconds: seconds[file] })) };
+  return { files, union: unionOf(files), imported, narrowed, suite, skippedQuick, passedQuick: chosen.length < existing.length, capped, leftOut: leftOut.map((file) => ({ file, seconds: seconds[file] })) };
 }
 
 // Whether --changed runs the whole suite for a changedSelection value: an unusable base or diff, or a capped selection.
@@ -510,40 +506,12 @@ export function stallDumpDir(env) {
 // A suite killed by a signal, or one that cannot start, fails the run.
 export const exitCodeOf = (result) => (result.error || result.status === null ? 1 : result.status);
 
-// An entry is an empty file named by the pid of the process it stands for, and counts while that process exists.
-// shortcut: a reused pid keeps a dead entry counted until the pid is free; that lowers a cap and never raises it.
-const alive = (pid) => {
-  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
-};
-
-// Writes the entry for process pid under dir, which it creates; throws when it cannot.
-export function registerSuite(dir, pid) {
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, String(pid));
-  fs.writeFileSync(file, '');
-  return file;
-}
-
-// The live entries in dir: a dead one is deleted and not counted, and a folder that cannot be deleted is not counted either.
-// 0 when dir does not exist; any other failure to list it throws.
-export function runningSuites(dir) {
-  let names;
-  try { names = fs.readdirSync(dir); } catch (e) { if (e.code === 'ENOENT') return 0; throw e; }
-  let live = 0;
-  for (const name of names) {
-    const pid = Number(name);
-    if (Number.isInteger(pid) && pid > 0 && alive(pid)) live++;
-    else try { fs.rmSync(path.join(dir, name), { force: true }); } catch {}
-  }
-  return live;
-}
-
 // The start of a run clears what killed runs left on its root, and on the disk root as well when the root is in memory
 // (DH-2318): every entry over a day old, except the suite's own records and the reusable backlog fixture cache, and in the
 // stand-in folder every day-old entry other than the current binary's copy (old copies under other keys and temporary files
 // of interrupted copies). Fresh entries belong to runs still going. A root the caller names in HB_TEST_TMP is never cleared.
 const DAY_MS = 86400000;
-const KEPT = new Set(['running-suites', 'stall-dumps', 'test-durations', STAND_INS, 'backlog-fixtures']);
+const KEPT = new Set(['stall-dumps', 'test-durations', STAND_INS, 'backlog-fixtures']);
 export const scratchRoots = (env, root, home) => (env.HB_TEST_TMP ? [] : [...new Set([root, diskRoot(home)])]);
 export function clearOldScratch(root, now, current) {
   const old = (p) => { try { return fs.lstatSync(p).mtimeMs < now - DAY_MS; } catch { return false; } };
@@ -557,11 +525,6 @@ export function clearOldScratch(root, now, current) {
   };
   clear(root, (name) => KEPT.has(name));
   clear(path.join(root, STAND_INS), (name) => name === current);
-}
-
-// Removes one entry. A failure is ignored: a leftover entry stops counting when its process ends.
-export function removeSuite(file) {
-  try { fs.rmSync(file, { force: true }); } catch {}
 }
 
 // The shipped admission module, or null in a copy of this runner without it (a probe project), which runs unadmitted.
@@ -678,7 +641,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
   if (!problem && selection && !selection.capped && !files.length) {
-    console.log(`${CHANGED_OPTION}: ${selection.narrowed.length || selection.leftOut.length ? 'no test is selected' : 'nothing changed'} since ${base} and the quick tier already passed on this tree, so no test runs`);
+    const why = selection.passedQuick && !selection.leftOut.length ? `the selected tests since ${base} already passed with the quick tier on this tree`
+      : `${selection.narrowed.length || selection.leftOut.length ? 'no test is selected' : 'nothing changed'} since ${base} and the quick tier already passed on this tree`;
+    console.log(`${CHANGED_OPTION}: ${why}, so no test runs`);
     if (process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, '[]');
     process.exit(0);
   }
@@ -715,17 +680,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const scratch of scratchRoots(process.env, root, os.homedir())) {
     try { clearOldScratch(scratch, Date.now(), standInKey(process.execPath)); } catch (e) { console.error(`cannot clear old scratch in ${scratch}: ${e.message}`); }
   }
-  const dir = path.join(root, 'running-suites');
-  // This run's entry: its own reservation until the test process is started, then that process's entry.
-  let held = null;
-  let active = 1;
-  try {
-    held = registerSuite(dir, process.pid);
-    active = runningSuites(dir);
-  } catch (e) {
-    console.error(`cannot count the test runs in ${dir}: ${e.message}`);
-  }
-  console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active, limit, workers }), runningSuites: active, cores })}`);
+  console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, limit, workers }), cores })}`);
   // The test process runs in an isolated environment of its own, in a folder removed when it ends.
   const runDir = fs.mkdtempSync(path.join(root, 'run-'));
   const registry = path.join(runDir, 'processes');
@@ -763,33 +718,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   delete env.HB_TEST_PROCESS_OWNER;
   const preload = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'process-leaks.mjs')).href;
   env.NODE_OPTIONS = [env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' ');
-  // The whole suite runs its quick scans first, and prints them only when one fails: the run then stops there (DH-409).
-  const scans = files.length ? [] : SCANS.filter((f) => fs.existsSync(f));
-  let result = scans.length ? spawnSync(process.execPath, suiteArgs({ cores, active, limit, workers, files: scans }), { encoding: 'utf8', env, windowsHide: true }) : null;
-  if (result && exitCodeOf(result) !== 0) {
-    process.stdout.write(result.stdout || '');
-    process.stderr.write(result.stderr || '');
-    console.error(`npm test stopped: a quick scan of the source failed (${scans.join(', ')}), and the other tests did not run.`);
-  } else {
-    // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
-    if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
-    const child = spawn(process.execPath, suiteArgs({ cores, active, limit, workers, files: files.length ? files : [PATTERN], reporters, part }), { stdio: 'inherit', env, windowsHide: true });
-    if (held && child.pid !== undefined) {
-      try {
-        const entry = registerSuite(dir, child.pid);
-        removeSuite(held);
-        held = entry;
-      } catch (e) {
-        console.error(`cannot register the test process in ${dir}: ${e.message}`);
-      }
-    }
-    // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
-    result = await new Promise((resolve) => {
-      child.once('error', (error) => resolve({ error }));
-      child.once('exit', (status) => resolve({ status }));
-    });
-  }
-  if (held) removeSuite(held);
+  // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
+  if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
+  const child = spawn(process.execPath, suiteArgs({ cores, limit, workers, files: files.length ? files : [PATTERN], reporters, part }), { stdio: 'inherit', env, windowsHide: true });
+  // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
+  const result = await new Promise((resolve) => {
+    child.once('error', (error) => resolve({ error }));
+    child.once('exit', (status) => resolve({ status }));
+  });
   const leaks = await collectLeaks(registry);
   for (const leak of leaks) console.error('leaked Node process from ' + leak.owner + ' (pid ' + leak.pid + (leak.stopped ? ', stopped)' : ', could not stop safely)'));
   const stopped = leaks.every(leak => leak.stopped);
@@ -799,7 +735,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     else fs.unlinkSync(pending);
   }
   if (coverage) coverageSettle(coverage, process.env.HB_TEST_COVERAGE, !interrupted && !leaks.length && exitCodeOf(result) === 0);
-  // A folder that stays locked is named, and does not fail a run that passed (removeSuite does the same for an entry).
+  // A folder that stays locked is named, and does not fail a run that passed.
   if (stopped) try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
   // Released once the test process and what it left are ended; a tree that cannot be confirmed stopped keeps the slot.
   try { await slot?.release(); } catch (e) { console.error(`heavy checks: slot ${slot.slot ?? '?'} could not be released: ${e.message}`); }

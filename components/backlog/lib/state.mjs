@@ -1557,6 +1557,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // names it in `rechecked` by its full reference and does not report its id again. A finding's references are
   // "<receipt file>#<id>" and, for a run's receipt, "run:<run>:<node>#<id>", the name the gate gives it inside its own run.
   // Nothing else settles one: not silence, a new run, the versions since, a draft back at earlier text, a hand recheck.
+  // One whose reviewer's exact words are in the text is done, whatever its severity (`applied`, below).
   // Advice alone is wider (DH-2244): a counted Grill or task recheck recorded by hand, under the same order, naming and
   // version or section-hash condition, settles a should finding for the advice list and the should part of the recheck
   // list; it never settles a blocker, so READY and direct delivery keep the round-only rule.
@@ -1632,7 +1633,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     return { ...e, ref: `${e.receipt}#${e.finding}`, run: r.run ?? null, node: r.node ?? null };
   });
   // A version the PO or a recorded PO delegate drafted, with no blocker open, needs no recheck: nothing is left to
-  // check (DH-727). Any other drafter's version still needs an independent one.
+  // check (DH-727). Any other drafter's version still needs an independent one, unless only exact words changed (`covered`).
   const recheckExempt = draftActors(V).length > 0 && !taskOpen.length && [...drafts, ...of('migrated')].filter((r) => r.taskVersion === V || linked(r.taskVersion, V)).every((r) => holdsRole(delegations, 'po', r.actor, at(r), r.order));
   // The parts of the current version that differ from the newest one an independent reviewer read, by their titles in the
   // card, for the note an approval prints (DH-2685). Empty when a reviewer read this version, when only its paths or

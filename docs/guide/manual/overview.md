@@ -52,7 +52,7 @@ Read Step to see which model is working and the effort assigned to each active A
 
 One row per workflow run in progress, drawn as the same row as the Workflows list and a task's Workflow runs: the task and its title, the workflow without its leading `hornbook-` (hover it for the full name and the run id), its state sign, the current step, when it started and how long it has run; a paused run is listed too, its state Paused. When reads as relative time, such as `9 min ago`; hover it for the exact time, such as `Started 9 Dec 2026, 04:10 UTC`. Elapsed reads as `45 s`, `9 min 35 s` or `1 h 05 min`. Under each run's row a track shows its steps in order, each with its state sign: done, skipped, running (pulsing, the line into it flowing), waiting or not yet; hover a step for its id, or click, tap or press Enter on it for a small bubble with its name, what it does and its state; Escape or a click elsewhere closes it. A faded step's state is not shown here; the run's page shows it. On a phone the track is one short line, such as `Step 4 of 9`. A run with no task shows what its workflow is for in Title. The open lane, if there is one, has its own Landing row: `Landing` linked to [its landing page](workflows.md#the-landing-page), its tasks in lane order, its current step and state, such as `Full check · Checks running`, and how long it has been at that stage. With nothing running and no open lane the panel is one line, `Nothing running.`, while something waits on you; with nothing waiting either, the page's single quiet line under Needs you says both and this panel is not drawn. On a phone each run reads as two lines: the task and its title first, then the other cells, smaller and muted, joined by " · "; a run past its usual time may put its bar and note under its time.
 
-With [your other system connected](../ui-run-sources.md), a project's own page also says what runs there and how old that report is, such as `2 on Windows 12 s ago`, even when nothing runs here.
+With [your other system connected](workflows.md#runs-on-all-systems), a project's own page also says what runs there and how old that report is, such as `2 on Windows 12 s ago`, even when nothing runs here.
 
 ### The rule
 
@@ -60,7 +60,7 @@ The rows come from Archon's run list, matched with the project's run journal, so
 
 A track shows the finished and skipped steps of the newest 5 active runs of a project, from a console where one draws them, else from Archon's own run state. The page does not wait for that reading, so a step can stay faded for a moment after the page opens. For older runs only the step the run list names has a state; the others are faded, never guessed. The short line on a phone counts the steps an AI or a person does, not the scripts that prepare, check or clean up. A review round counts once it has started, so the total can grow but never goes back.
 
- The Landing row comes from the lane state the landing page reads; a lane state that cannot be read is named above the table.
+The Landing row comes from the lane state the landing page reads; a lane state that cannot be read is named above the table.
 
 ### How to use it
 

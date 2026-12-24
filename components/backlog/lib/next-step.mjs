@@ -265,7 +265,7 @@ function stepFor(v) {
       if (v.afterLanding) return wait(`${id} waits: ${waitText(v.afterLanding)}; acceptance follows that check (hb task show ${id})`);
       const bound = `hb task accept ${id} --expect-version ${v.version} --expect-verify ${v.verify ?? '<verify receipt>'}${v.integrated ? ` --expect-integrated ${v.integrated}` : ''}`;
       const accept = `${bound} --channel "<the decision and where it was said>" --as ${has('owner') ? as : v.owner || '<owner>'}`;
-      const check = `check the integrated result on ${v.integration} against the acceptance criteria (hb task show ${id}), then`;
+      const check = `check the integrated result on ${v.integration} against the acceptance criteria (hb task show ${id}; hb acceptance ${id} prints their test commands and any answers of the build review), then`;
       if (has('owner')) return mine(`${check}:`, accept, 'or, to send it back instead:', `hb task reject ${id} --to <STAGE> --reason "<why>" --channel "<your words>" --as ${as}`);
       return recorder(v) && human(v.owner) ? mine(`${check} ask ${v.owner} in the chat whether they accept it, and record their answer under your own name:`, `${bound} ${wordsForm(v.owner, as)}`,
         'or, if they send it back:', `hb task reject ${id} --to <STAGE> --reason "<why>" ${wordsForm(v.owner, as)}`)

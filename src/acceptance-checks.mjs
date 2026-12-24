@@ -30,10 +30,26 @@ const receiptAt = (project, ledger, file) => {
   return JSON.parse(res.stdout);
 };
 
+// DH-2864: what the last build's review answered for each criterion that names no test file, the open ones first, for hb
+// acceptance and hb deliver's packet. receipts: the task's counted code reviews and rechecks in ledger order. Only the rounds
+// of the last review's run count, and a later round's answer replaces an earlier one. null: that review was not asked.
+const ORDER = ['not met', 'cannot tell from here', 'no answer', 'met'];
+export function reviewAnswers(criteria, receipts) {
+  const last = receipts.findLast((r) => r.type === 'review');
+  const rounds = receipts.filter((r) => last && r.run === last.run && r.attempt === last.attempt);
+  if (!rounds.some((r) => Array.isArray(r.criteria))) return null;
+  const given = new Map(rounds.flatMap((r) => (Array.isArray(r.criteria) ? r.criteria : []).filter((c) => ORDER.includes(c?.answer))
+    .map((c) => [c.criterion, { answer: c.answer, place: c.place || null, commit: r.head }])));
+  return (Array.isArray(criteria) ? criteria : []).map((c, i) => ({ criterion: i + 1, text: String(c?.text ?? '').trim() }))
+    .filter(({ text }) => !text.startsWith('after-landing:') && !criterionTests(text).length)
+    .map(({ criterion }) => ({ criterion, ...(given.get(criterion) ?? { answer: 'no answer', place: null, commit: rounds.at(-1).head }) }))
+    .sort((a, b) => ORDER.indexOf(a.answer) - ORDER.indexOf(b.answer));
+}
+
 // The task's last counted verify receipt and the active release's command per named file; a result with `reason` has
 // no command to print. It reads only the task's show, status and history.
 export function acceptanceLookup(project, id, { task = taskScript, readReceipt = receiptAt, active = readActive } = {}) {
-  const out = { task: id, version: null, stage: null, verify: null, integrated: null, files: null, unresolved: null, commands: [], note: NOTE };
+  const out = { task: id, version: null, stage: null, verify: null, integrated: null, files: null, unresolved: null, commands: [], note: NOTE, reviewAnswers: null };
   const refuse = (reason) => ({ ...out, commands: [], reason });
   try {
     const show = task(project, ['show', id, '--json']);
@@ -44,7 +60,12 @@ export function acceptanceLookup(project, id, { task = taskScript, readReceipt =
     if (!Array.isArray(h?.history) || !h.ledger) return refuse(`cannot read the history of ${id}`);
     // Only the verify the ledger itself counts: a receipt the derivation ignored is not evidence (as hb deliver's packet).
     const ignored = new Set((status?.ignored ?? []).map((r) => r.receipt));
-    const row = h.history.filter((r) => r.type === 'verify' && !ignored.has(r.receipt)).at(-1);
+    const counted = h.history.filter((r) => !ignored.has(r.receipt));
+    try {
+      out.reviewAnswers = reviewAnswers(show?.sections?.acceptance, counted.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
+        .map((r) => readReceipt(project, h.ledger, r.receipt)));
+    } catch { /* a review receipt that cannot be read leaves the list out and takes no command away */ }
+    const row = counted.filter((r) => r.type === 'verify').at(-1);
     if (!row) return refuse(`${id} has no counted verify receipt, so nothing was integrated to check yet`);
     out.verify = row.receipt;
     const verify = readReceipt(project, h.ledger, row.receipt);
@@ -69,6 +90,8 @@ export function acceptanceOutput(r, { json = false } = {}) {
   const err = [
     ...(r.integrated ? [`integrated commit: ${r.integrated}`] : []),
     ...(r.unresolved ?? []).map((u) => `unresolved: ${u.name}: ${u.reason}${u.matches?.length ? ` (${u.matches.join(', ')})` : ''}`),
+    ...(r.reviewAnswers?.length ? ['answers of the build review for the criteria without a test file, the open ones first:'] : []),
+    ...(r.reviewAnswers ?? []).map((a) => `  #${a.criterion} ${a.answer}${a.place ? `: ${a.place}` : ''} (reviewed ${String(a.commit).slice(0, 12)})`),
     r.reason ? `hb: ${r.reason}; nothing to run` : r.note,
   ];
   return { stdout: r.commands.map((c) => `${c}\n`).join(''), stderr: `${err.join('\n')}\n`, code };

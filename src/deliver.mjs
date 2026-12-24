@@ -16,7 +16,7 @@ import { journals, recoverCommand, recoverLaunch, REFUSALS, singleTestOf } from 
 import { laneCheck, laneLand, lanePrep, laneStatus } from './lane.mjs';
 import { readActive, shellArg } from './project.mjs';
 import { packetResults } from './packet-commands.mjs';
-import { acceptanceFiles } from './acceptance-checks.mjs';
+import { acceptanceFiles, reviewAnswers } from './acceptance-checks.mjs';
 import { acquireExclusive } from './launch-reservations.mjs';
 import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { isFastLaneStop } from './runs.mjs';
@@ -1050,9 +1050,9 @@ export async function deliver(project, id, actor, {
       const verifies = rows.filter((r) => r.type === 'verify' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r));
       const verify = verifies.filter((v) => v.integrated === integration?.recorded?.candidate && (!integration?.run || v.run === integration.run)).at(-1) ?? verifies.at(-1) ?? null;
       if (!verify) throw new Error(`${id} is at ACCEPTANCE but its verify receipt cannot be read; run hb task status ${id} before deciding`);
-      const reviews = rows.filter((r) => (r.type === 'review' || r.type === 'recheck') && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r))
-        .filter((r) => r.type === 'review' || r.subject === 'code')
-        .map((r) => ({ receipt: r.receipt, type: r.type, actor: r.actor?.id ?? null, at: r.at ?? null, base: r.base ?? null, head: r.head ?? null, findings: (r.findings ?? []).map((f) => ({ severity: f.severity ?? null, text: f.text ?? null })) }));
+      const reviewed = rows.filter((r) => (r.type === 'review' || r.type === 'recheck') && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r))
+        .filter((r) => r.type === 'review' || r.subject === 'code');
+      const reviews = reviewed.map((r) => ({ receipt: r.receipt, type: r.type, actor: r.actor?.id ?? null, at: r.at ?? null, base: r.base ?? null, head: r.head ?? null, findings: (r.findings ?? []).map((f) => ({ severity: f.severity ?? null, text: f.text ?? null })) }));
       const delegations = [...rows, ...globals.history].filter((r) => r.type === 'delegation' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r));
       // The owner in force (hb task show's owner: the field, else the owner default); an empty field is no owner.
       const owner = show.owner || show.meta.owner || null;
@@ -1073,6 +1073,7 @@ export async function deliver(project, id, actor, {
         integration: { branch: verify.integration ?? null, integrated: verify.integrated ?? null, range: verify.range ?? null },
         verify: { receipt: verify.receipt, run: verify.run ?? null, checks: (verify.checks ?? []).map((c) => ({ name: c.name ?? null, exitCode: c.exitCode ?? null })) },
         reviews,
+        reviewAnswers: reviewAnswers(show.sections?.acceptance, reviewed),
         findings: { task: state.status.open?.task ?? [], code: state.status.open?.code ?? [] },
         criteria: show.sections?.acceptance ?? '',
         acceptanceChecks: checks,

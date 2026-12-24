@@ -962,7 +962,7 @@ flowchart TD
   cycle -->|"runs even after a failure"| final["final-gate<br/>gate"]
 ```
 
-A new review uses the `defects-only-v1` contract: blockers trigger repair and independent recheck, while advice is saved separately and shown by `hb task findings <id> --subject code --json`. The run's pinned release decides which contract applies; old findings retain their historical obligations.
+A new review uses the `defects-only-v1` contract: blockers trigger repair and independent recheck, while advice is saved separately and shown by `hb task findings <id> --subject code --json`. Its `criteria` list answers each criterion that names no test file with `met`, `not met` or `cannot tell from here`; the answers decide nothing, and the owner reads them with [`hb acceptance <id>`](guide/acceptance-checks.md#what-the-review-answered). The run's pinned release decides which contract applies; old findings retain their historical obligations.
 
 A blocker is a defect that the task's acceptance criteria or a normal supported use reaches, one that weakens the tests guarding the change, or one that loses data, breaks security or breaks the build.
 A defect that only a rare case reaches — a platform or route the project does not test, a corrupted or partial repository, or an unusual input nobody reported — is a `should` finding with a proposed follow-up title, not a blocker; data loss, security loss and a broken build still block.

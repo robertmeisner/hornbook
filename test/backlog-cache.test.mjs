@@ -11,6 +11,7 @@ import * as cacheModule from '../components/backlog/lib/cache.mjs';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
 import { addedOrder, casWrite, fetchLedger, readLedger, readTree, refs, setGitSpawn, staleRefs } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, makeProject, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { runSync } from '../components/backlog/task.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COUNTER = preloadArgs(path.join(HERE, 'count-git.mjs'));
@@ -594,3 +595,56 @@ for (const state of ['missing', 'corrupt', 'wrong format', 'no reusable answers'
     assert.equal(openCache(common, 'fresh').answer(key), false);
   });
 }
+
+test('new answers are saved while a call still runs, never by a read-only store or in a shallow copy (DH-2780)', () => {
+  const key = `a:${'a'.repeat(40)}:${'b'.repeat(40)}`;
+  const stopped = (common, options) => { openCache(common, 'long', undefined, { saveEvery: 0, ...options }).remember(key, true); return openCache(common, 'long').answer(key); };
+  assert.equal(stopped(tmp()), true);
+  const files = (common) => fs.readdirSync(common, { recursive: true }).filter((f) => path.basename(f) === 'answers.json');
+  const reader = tmp();
+  assert.equal(stopped(reader, { readOnly: true }), undefined);
+  assert.deepEqual(files(reader), []);
+  const shallow = tmp();
+  fs.writeFileSync(path.join(shallow, 'shallow'), '');
+  assert.equal(stopped(shallow), undefined);
+  assert.deepEqual(files(shallow), []);
+});
+
+test('a long first read says so once before its normal output, and a list still stores its result (DH-2780)', () => {
+  const { project } = fixtures.at('DONE');
+  const common = commonDir(project);
+  const read = (args, { slow = false, shallow = false } = {}) => {
+    fs.rmSync(path.join(common, 'hb/cache'), { recursive: true, force: true });
+    if (shallow) fs.writeFileSync(path.join(common, 'shallow'), '');
+    const order = [];
+    const real = Date.now;
+    let ahead = 0;
+    if (slow) Date.now = () => real() + (ahead += 60_000);
+    try {
+      const res = runSync([...args, '--json', ...NOW, '--no-fetch'], { project, cwd: project, env: { ...process.env, HB_ACTOR: '' },
+        stdout: (s) => order.push(['stdout', s]), stderr: (s) => order.push(['stderr', s]) });
+      assert.equal(res.status, 0, res.stderr);
+      return { ...res, order };
+    } finally { Date.now = real; fs.rmSync(path.join(common, 'shallow'), { force: true }); }
+  };
+  const quiet = read(['brief']);
+  assert.equal(quiet.stderr, '');
+  const long = read(['brief'], { slow: true });
+  assert.equal(long.stdout, quiet.stdout);
+  assert.match(long.stderr, /^task: [^\n]*first [^\n]*minutes[^\n]*again[^\n]*\n$/);
+  assert.deepEqual(long.order[0], ['stderr', long.stderr]);
+  assert.equal(long.order.filter(([stream]) => stream === 'stderr').length, 1);
+  // Nothing is saved in a shallow copy, so the line does not say that a stopped command goes on.
+  const cut = read(['brief'], { slow: true, shallow: true });
+  assert.match(cut.stderr, /^task: [^\n]*minutes[^\n]*\n$/);
+  assert.doesNotMatch(cut.stderr, /again/);
+  // The line is not an error of the read, so its printed result is kept. NOW would leave a list unstored.
+  fs.rmSync(path.join(common, 'hb/cache'), { recursive: true, force: true });
+  const real = Date.now;
+  let ahead = 0;
+  Date.now = () => real() + (ahead += 60_000);
+  let list;
+  try { list = runSync(['list', '--json', '--no-fetch'], { project, cwd: project, env: { ...process.env, HB_ACTOR: '' } }); } finally { Date.now = real; }
+  assert.match(list.stderr, /^task: [^\n]*minutes[^\n]*\n$/);
+  assert.equal(fs.readdirSync(cacheDir(project)).filter((f) => f.startsWith('result-')).length, 1);
+});

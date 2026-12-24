@@ -518,25 +518,29 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   const fileRoute = runMessageRoute(project, workflow) === 'file';
   let messageFile = null;
   let argvMessage = prep.message;
+  // The workflow an adoption starts from when a profile or the card's effort changes it; the supervisor removes the folder.
+  let source = null;
   try {
     if (fileRoute) {
       if (adopt) { messageFile = prepareMessage(prep.messageText); argvMessage = messageFile.text; }
       else messageFile = restoreMessageFile(prep.message, prep.messageText);
     }
+    source = prep.writeSource?.() ?? null;
   } catch (error) { removeMessageFile(messageFile?.dir); throw error; }
+  const profile = source && prep.profile ? { ...prep.profile, source: source.source } : prep.profile;
   const spec = {
     launch, token, host: os.hostname(), project, bin: prep.bin, engine: prep.engine, workflow, actor: prep.actor,
     // --resume works the same run id, so the supervisor learns it up front; --adopt names a new run and the supervisor
     // reads its id from Archon's output.
-    argv: adopt ? ['workflow', 'run', workflow, argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
+    argv: adopt ? ['workflow', 'run', workflow, argvMessage, ...(source ? ['--workflow-source', source.dir] : []), '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
     expectedRun: adopt ? null : prep.runId,
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, billing: prep.billing, ...(prep.deepseek && { deepseek: true }), sessions: prep.sessions,
     // A resumed run's spend check reads the folder its original launch recorded, else the default; an adopted run uses this launch's.
     spendConfig: prep.mode === 'resume' ? claudeConfigOf(project, prep.runId) : prep.claudeConfig,
-    deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing, ...(prep.profile && { profile: prep.profile }),
+    deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing, ...(profile && { profile }),
     // An adopted run is a new run and records its folder; a resumed one keeps the line of its original launch.
     ...(adopt && prep.claudeConfig && { claudeConfig: prep.claudeConfig }),
-    ...(messageFile && { messageDir: messageFile.dir }),
+    ...(messageFile && { messageDir: messageFile.dir }), ...(source && { workflowSourceDir: source.dir }),
   };
   let child;
   try {
@@ -549,13 +553,15 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(messageFile?.dir);
+    removeTempDir(source?.dir);
     throw e;
   }
   let exited = null;
   const deadline = performance.now() + timing.confirmMs;
-  const removeUnownedMessage = () => {
-    if (!messageFile || supervisorPidIn(log)) return;
-    removeMessageFile(messageFile.dir);
+  const removeUnowned = () => {
+    if (supervisorPidIn(log)) return;
+    removeMessageFile(messageFile?.dir);
+    removeTempDir(source?.dir);
   };
   const supervisorState = () => {
     if (archonExitedIn(log)) return 'exited';
@@ -569,14 +575,14 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   };
   // The intermediate this launcher spawned may exit at once; only the supervisor's pid line shows its own liveness.
   child.on('exit', (code, signal) => { exited = { code, signal }; });
-  child.on('error', (e) => { exited = { error: e.message }; removeUnownedMessage(); });
+  child.on('error', (e) => { exited = { error: e.message }; removeUnowned(); });
   child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(spec));
   child.stdin.unref?.();
   child.unref();
   const remaining = (cap) => Math.max(1, Math.floor(Math.min(cap, deadline - performance.now())));
   const fail = (reason, id = adopt ? launchLine(project, (r) => r.launch === launch)?.run ?? null : prep.runId) => {
-    removeUnownedMessage();
+    removeUnowned();
     return {
       error: `${reason}; the worktree and its uncommitted files are kept; read the run again with: hb run --check ${id ?? prep.runId} --as ${prep.actor}`,
       run: id, mode: prep.mode, attempt, log, supervisorPid: supervisorPidIn(log),
@@ -598,10 +604,13 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
         if (detail) {
           if (detail.workflow_name !== workflow) return fail(`the adopted run named ${detail.workflow_name}, not ${workflow}`, line.run);
           if (String(detail.user_message ?? '') !== argvMessage) return fail('the adopted run does not carry the original run message', line.run);
-          if (detail.working_path !== prep.workingPath) return fail(`the adopted run works at ${detail.working_path ?? 'no path'}, not the original worktree ${prep.workingPath}`, line.run);
+          if (detail.working_path && detail.working_path !== prep.workingPath) return fail(`the adopted run works at ${detail.working_path}, not the original worktree ${prep.workingPath}`, line.run);
+        }
+        // Archon names a pending run before it sets its folder, so a run without one is read again.
+        if (detail?.working_path) {
           const at = new Date().toISOString();
           appendRunsLine(project, { ...row, state: 'started', continuedBy: line.run, at });
-          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', billing: prep.billing, ...(prep.deepseek && { deepseek: true }), ...(prep.profile && { profile: prep.profile }), actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
+          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', billing: prep.billing, ...(prep.deepseek && { deepseek: true }), ...(profile && { profile }), actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
           return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
         }
       }

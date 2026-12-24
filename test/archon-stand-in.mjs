@@ -154,6 +154,12 @@ if (process.argv.includes('--supervise')) {
   // descendant that inherits its output, so the output stays open until the descendant ends.
   if (sub === 'get') {
     const spend = process.argv.includes('--verbose');
+    // adopt.pending: Archon names an adopted run before it sets its folder. The launcher's plain read uses this answer up.
+    if (id === ${JSON.stringify(ADOPTED)} && has('adopt.pending')) {
+      if (!spend) fs.unlinkSync(f('adopt.pending'));
+      out({ ...state().runs.find((r) => r.id === id), status: 'pending', working_path: null });
+      process.exit(0);
+    }
     // A stale status read: once the resumed run has started, answer with the snapshot taken before the resume, after the
     // supervisor wrote its exit line, so the read the launcher takes just before Archon's state write is reproduced.
     if (spend && has('get.stale') && has('resume.started')) {
@@ -231,6 +237,13 @@ if (process.argv.includes('--supervise')) {
     const adoptAt = process.argv.indexOf('--adopt');
     const adopting = adoptAt > 0 ? process.argv[adoptAt + 1] : null;
     const source = adopting ? state().runs.find((x) => x.id === adopting) : null;
+    // What the adoption was given: its workflow folder with the files in it, and its effort.
+    if (adopting) {
+      const at = process.argv.indexOf('--workflow-source');
+      const dir = at > 0 ? process.argv[at + 1] : null;
+      const files = dir ? fs.readdirSync(dir, { recursive: true }).filter((n) => n.endsWith('.yaml')).map((n) => fs.readFileSync(path.join(dir, n), 'utf8')) : [];
+      fs.writeFileSync(f('adopt.given'), JSON.stringify({ dir, files, effort: process.env.HB_RUN_EFFORT ?? null }));
+    }
     if (adopting && (has('adopt.refuse') || !source)) { fs.writeSync(2, 'Error: cannot adopt run ' + adopting + '\\n'); process.exit(1); }
     // An adopted run is a new run, never a resume: it must not see a resume attempt.
     if (adopting) fs.writeFileSync(f('adopt.attempt'), process.env.HB_RESUME_ATTEMPT ?? '(none)');

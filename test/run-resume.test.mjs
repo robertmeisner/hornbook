@@ -17,11 +17,13 @@ import { DEAD_PID } from './dead-pid.mjs';
 import { checkRun, journalLines, lastAttemptOf, runRoute } from '../src/archon.mjs';
 import { recoverRun } from '../src/detach.mjs';
 import { engineHome } from '../src/archon-home.mjs';
-import { builderIdentity } from '../src/build.mjs';
+import { builderIdentity, checkSessionRules } from '../src/build.mjs';
+import { profileRecord, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
+import { hashFile, sha256 } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { alive, clearRecordLocks, recordHolders } from './run-detach-helpers.mjs';
-import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { gateWorkflow, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { clearStandInFlags, publishStandInState, resetStandInDirectory, standInAdoptedId, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -51,11 +53,23 @@ placeStandIn(bin);
 const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
 const facts = writeWorkflows(relDir, { 'hornbook-task': ['provenance', 'verify', 'final-gate'] });
+// One provider profile, whose compiled workflow differs from the release's own in one AI step.
+const PROFILE_MODEL = { provider: 'claude', model: 'sonnet', effort: 'high' };
+const PROFILE_TEXT = gateWorkflow(['provenance', 'verify', 'final-gate'], { name: 'hornbook-task', body: '  - id: implement\n    provider: claude\n    model: sonnet\n    context: fresh\n    prompt: build\n' });
+const profileFile = variantFile(relDir, 'work', 'hornbook-task');
+fs.mkdirSync(path.dirname(profileFile), { recursive: true });
+fs.writeFileSync(profileFile, PROFILE_TEXT);
+const providerProfiles = { runtime: 'profile-selection', failover: false, profiles: [{ id: 'work', modelClass: 'work', providers: ['claude'],
+  accounts: { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'WORK_CLAUDE_KEY' } } } }, stepCaps: {},
+  efforts: { 'hornbook-task': { implement: 'high' } }, models: { 'hornbook-task': { implement: PROFILE_MODEL } },
+  gates: { 'hornbook-task': facts.gates['hornbook-task'] }, sessions: { 'hornbook-task': checkSessionRules('hornbook-task', PROFILE_TEXT) },
+  variants: { 'hornbook-task': hashFile(profileFile) } }] };
+fs.writeFileSync(path.join(relDir, 'provider-profiles.json'), JSON.stringify(providerProfiles));
 const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
 const lockFingerprint = writeLock(relDir, tools);
 const content = releaseContent(relDir);
 const builder = builderIdentity();
-fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
+fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools, providerProfiles }));
 fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
 fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
 importHost(ROOT, builder, { HB_HOME: home });
@@ -208,6 +222,58 @@ describe('continuing a stopped task run', () => {
     assert.match(check.message, new RegExp(`check that run with: hb run --check ${ADOPTED}`));
     await assert.rejects(recover('adopt', r.run), new RegExp(`was already adopted as run ${ADOPTED}; a source is adopted once; continue run ${ADOPTED} instead: hb run --check ${ADOPTED}`));
     assert.equal(attempts(r.run).length, 2, 'the refused second adoption wrote no attempt');
+  });
+
+  const given = () => JSON.parse(fs.readFileSync(path.join(STATE, 'adopt.given'), 'utf8'));
+
+  test('--adopt runs the profile its source was started with', async () => {
+    await fresh();
+    flag('adopt.completes');
+    process.env.WORK_CLAUDE_KEY = 'synthetic-key';
+    try {
+      const release = JSON.parse(fs.readFileSync(path.join(relDir, 'release.json'), 'utf8'));
+      const recorded = profileRecord(resolveRunProfile(release, relDir, { workflow: 'hornbook-task', requested: 'work', steps: ['implement'] }), 'digest-of-the-source-run');
+      const r = sourceRun({ mutate: ({ run }) => fs.appendFileSync(journalFile, JSON.stringify({ run, workflow: 'hornbook-task', profile: recorded }) + '\n') });
+      const result = await recover('adopt', r.run);
+      assert.equal(result.started?.run, ADOPTED, result.error);
+      const { dir, files, effort } = given();
+      assert.deepEqual([files, effort], [[PROFILE_TEXT], 'high (profile work)']);
+      await within(() => !fs.existsSync(dir), 'the workflow folder to go with the run');
+      const named = journalLines(p).filter((x) => x.run === ADOPTED && x.profile).map((x) => x.profile);
+      assert.ok(named.length >= 2, 'the launch line and the started line name the profile');
+      for (const profile of named) assert.deepEqual(profile, { ...recorded, source: sha256(PROFILE_TEXT) });
+    } finally { delete process.env.WORK_CLAUDE_KEY; }
+  });
+
+  test('--adopt applies the effort on the task card', async () => {
+    const card = path.join(p, 'backlog/tasks', fs.readdirSync(path.join(p, 'backlog/tasks')).find((n) => /^dh-1 /i.test(n)));
+    const text = fs.readFileSync(card, 'utf8');
+    const save = (content) => { fs.writeFileSync(card, content); task(p, ['save', 'DH-1'], { as: 'claude:coord' }); };
+    save(text.replace(/^---\n/, '---\neffort: medium\n'));
+    try {
+      for (const refused of [false, true]) {
+        await fresh();
+        flag(refused ? 'adopt.refuse' : 'adopt.completes');
+        const r = sourceRun();
+        const result = await recover('adopt', r.run);
+        assert.equal(result.started?.run, refused ? undefined : ADOPTED, result.error);
+        const { dir, files, effort } = given();
+        assert.deepEqual([files.length, files[0]?.match(/^effort: .*$/m)[0], effort], [1, 'effort: medium', 'medium (task DH-1)']);
+        await within(() => !fs.existsSync(dir), 'the workflow folder to go');
+      }
+    } finally { save(text); }
+  });
+
+  test('--adopt waits for the folder of a run Archon names while it is pending', async () => {
+    for (const elsewhere of [false, true]) {
+      await fresh();
+      flag('adopt.pending', ...(elsewhere ? ['adopt.wrongpath'] : []));
+      const r = sourceRun();
+      const result = await recover('adopt', r.run);
+      if (elsewhere) assert.match(result.error, /^the adopted run works at .*elsewhere, not the original worktree /);
+      else assert.equal(result.started?.run, ADOPTED, result.error);
+      assert.deepEqual(attempts(r.run).map((x) => [x.state, x.continuedBy]), elsewhere ? [['starting', undefined], ['failed', undefined]] : [['starting', undefined], ['started', ADOPTED]]);
+    }
   });
 
   test('an adopted source is not resumed while the adopting run works in its worktree', async () => {

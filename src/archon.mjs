@@ -2765,6 +2765,12 @@ function workflowEffort(text, release) {
 const releaseText = (releaseDir, workflow, profile) =>
   profile ? variantText(releaseDir, profile, workflow) : fs.readFileSync(workflowFile(releaseDir, workflow), 'utf8');
 
+// The effort a run is told it starts with, which its provenance records. An inherited HB_RUN_EFFORT is replaced, or
+// dropped when the release names no level.
+function withEffort({ HB_RUN_EFFORT: _inherited, ...env }, { level, source }) {
+  return level ? { ...env, HB_RUN_EFFORT: `${level} (${source})` } : env;
+}
+
 // A card's level is the build's; `review` is the level the review has beside it in the text that will be launched.
 function runEffort(project, release, selection, workflow, task, level) {
   if (level) {
@@ -2772,7 +2778,7 @@ function runEffort(project, release, selection, workflow, task, level) {
     return { level, source: `task ${task}`, review: reviewEffort(rewriteEffort(text, { from: workflowEffort(text, release), to: level }), level) };
   }
   if (selection) {
-    const text = variantText(releasePath(project, release.id), selection.id, selection.workflow);
+    const text = variantText(releasePath(project, release.id), selection.id, workflow);
     return { level: workflowEffort(text, release), source: `profile ${selection.id}` };
   }
   return { level: release?.archon?.effort ?? null, source: 'manifest' };
@@ -3544,10 +3550,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   // The view numbers its GIT_CONFIG entry after those of the run environment it is merged into (DH-1551).
-  // An inherited HB_RUN_EFFORT is replaced, or dropped when the release names no level.
-  const { HB_RUN_EFFORT: _inherited, ...pooled } = agentPoolEnv(project, runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath)),
-    { workflow: kind, fastLane: () => taskFastLane(project, task), artifacts: poolArtifacts(project, env.ARCHON_HOME || plain.ARCHON_HOME), rtk: pinnedRtk(release), configFiles: claudeConfigFiles(project, archonHomeDir) });
-  const runEnv = started.level ? { ...pooled, HB_RUN_EFFORT: `${started.level} (${started.source})` } : pooled;
+  const runEnv = withEffort(agentPoolEnv(project, runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath)),
+    { workflow: kind, fastLane: () => taskFastLane(project, task), artifacts: poolArtifacts(project, env.ARCHON_HOME || plain.ARCHON_HOME), rtk: pinnedRtk(release), configFiles: claudeConfigFiles(project, archonHomeDir) }), started);
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv, !!launchId) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv, !!launchId) : null;
   const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
@@ -4046,13 +4050,18 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     continuation: { mode: 'adopt', sourceRun: runId },
   } : null;
   const integration = show.liveIntegration || show.meta?.integration || 'main';
+  const continued = continuedEnv(project, release, env, route, integration, bin,
+    { workflow: currentWorkflow(detail.workflow_name ?? ''), fastLane: () => !!show.derived?.fastLane?.selected, artifacts: path.dirname(artifacts) });
+  // An adopted run starts as a fresh one of this release does: from its source's profile, at the effort the card names now.
+  const selected = continuation?.selection ?? null;
+  const level = mode === 'adopt' ? cardEffort(show) : null;
   return {
     engine: current.tools?.archon?.version, mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, ...(deepseek && { deepseek: true }), claudeConfig: claude.config, claudeLine: claude.line,
     sessions: release?.sessions?.[detail.workflow_name] ?? {},
     ...(recordedProfile && { profile: recordedProfile }),
-    envForRun: continuedEnv(project, release, env, route, integration, bin,
-      { workflow: currentWorkflow(detail.workflow_name ?? ''), fastLane: () => !!show.derived?.fastLane?.selected, artifacts: path.dirname(artifacts) }), gitConfig: harnessGitConfig(process.env),
+    ...(mode === 'adopt' && (selected || level) && { writeSource: () => writeWorkflowSource(project, release, detail.workflow_name, { level, profile: selected?.id }) }),
+    envForRun: mode === 'adopt' ? withEffort(continued, runEffort(project, release, selected, detail.workflow_name, task, level)) : continued, gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,

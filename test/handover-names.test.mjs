@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { preflightRun } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
-import { launchIntegrate } from '../src/integrate.mjs';
+import { launchIntegrate, leadsText } from '../src/integrate.mjs';
 import { fixtures, git, importCommits, receiptFile, refine, run, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 // Cases here write the ledger on the remote outside the project and read it at once, so no read may reuse a fetch.
 process.env.HB_FETCH_WINDOW = '0';
@@ -90,6 +90,8 @@ test('after a handover the refusals of integrating and of grooming a claimed tas
   const { version, raw } = show(project);
   const batch = { message: 'Record hornbook-groom run', receipts: [], snapshots: [], proposal: { task: 'DH-1', expectVersion: version, content: raw.replace('The change.', 'The larger change.'), run: '2f974b2d-1111-4222-8333-444455556666', claimedBy: old } };
   assert.match(refused(project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', batch)], next), now);
+  // An older release's script gives no roles: the task's fields are named, as before.
+  assert.equal(leadsText({ meta: { coordinator: old } }), 'coordinator (claude:coord) or PO (none)');
 });
 
 test('a gate names who held the role when the decision was made', () => {

@@ -16,18 +16,17 @@ import { kinFirst } from './pointing.js';
 import { sameScene } from './same-scene.js';
 import { Spots } from './spots.js';
 import { Pace } from './stage-pace.js';
+import { wallsOver } from './walls.js';
+export { hasWebGL } from './webgl.js';
 
 const FADE = 220;                                                   // milliseconds between two worlds
+const EDGE = 6;                                                     // pixels labels keep away from a part of the page
 const NAMED = 6;                                                    // more finished tasks that are lit shine without a label each
 const CLOSE = 0.55;                                                 // nearer than this share of the way from home to the picture, the eye is close
 const wait = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 const rgb = (c) => [c.r, c.g, c.b];
 const fault = ({ id, name }, error) => ({ id, name, reason: String(error?.message || error) });
 
-export function hasWebGL() {
-  try { const gl = document.createElement('canvas').getContext('webgl2'); gl?.getExtension('WEBGL_lose_context')?.loseContext(); return Boolean(gl); }
-  catch { return false; }
-}
 export const makeStage = (options) => new Stage(options);
 
 export class Stage {
@@ -159,9 +158,7 @@ export class Stage {
   #resize() { this.#ratios(); this.#act?.size({ w: this.#w, h: this.#h, ratio: this.#ratio, quality: this.#pace.quality }); }
   /** The parts of the page that lie over the picture. Asked a few times a second, because panels open and close. */
   #readWalls() {
-    const from = this.#canvas.getBoundingClientRect(), list = typeof this.#wallsOf === 'function' ? this.#wallsOf() : document.querySelectorAll(this.#wallsOf);
-    this.#walls = [...list].map((e) => e.getBoundingClientRect?.() ?? e).filter((b) => b.right - b.left > 1 && b.bottom - b.top > 1)
-      .map((b) => [b.left - from.left - 6, b.top - from.top - 6, b.right - from.left + 6, b.bottom - from.top + 6]);
+    this.#walls = wallsOver(this.#wallsOf, this.#canvas.getBoundingClientRect()).map((b) => [b.left - EDGE, b.top - EDGE, b.right + EDGE, b.bottom + EDGE]);
     this.#free = freeArea(this.#walls, this.#w, this.#h);
   }
   /** Half the width and height of the picture at distance one: of all of it, or of what the page leaves free. */

@@ -61,7 +61,7 @@ test('the Tasks detail pane beside the board', async (t) => {
       assert.deepEqual(cardsOf(body).map((c) => c.id), cardsOf(plain).map((c) => c.id), `${name}: and every card`);
       const current = cardsOf(body).filter((c) => c.whole.includes('aria-current="page"'));
       assert.deepEqual(current.map((c) => [c.stage, c.id]), [['IMPLEMENTING', 'DH-1']], `${name}: the DH-1 stage-column card alone is marked current`);
-      assert.ok(current[0].whole.includes('claimed by codex:w1'), `${name}: the card names the claimant`);
+      assert.ok(current[0].whole.includes('being built by codex:w1'), `${name}: the card names the claimant`);
       const pane = paneOf(body);
       assert.ok(pane, `${name}: the page holds a pane`);
       assert.match(body, /<div class="tasks-view on-board"><div class="board-col">[\s\S]*?<div class="stage-board[^"]*">[\s\S]*?<\/div><\/div>\n<article class="task-pane">/, `${name}: beside the board, in one on-board tasks view`);

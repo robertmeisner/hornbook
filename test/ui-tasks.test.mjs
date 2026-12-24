@@ -113,8 +113,8 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   assert.ok(reason.endsWith('…'), 'the cut reason ends in an ellipsis');
   assert.match(reason, /^waits on human:robert for a decision: Long-Question-Start/, 'the reason is the Needs you item as one sentence naming whom it waits on');
   assert.ok(!list.includes('Long-Question-End'), "the question's full text is absent from the list");
-  assert.equal(byId['DH-2'].reason, 'claimed by codex:w2', 'a task with no Needs you item names its claimant');
-  assert.equal(byId['DH-3'].reason, null, 'a READY task that waits for nobody shows no reason');
+  assert.equal(byId['DH-2'].reason, 'being built by codex:w2', 'a task with no Needs you item says who builds it');
+  assert.equal(byId['DH-3'].reason, 'waits on claude:coord to start it', 'a READY task names who starts it (DH-2879)');
   assert.equal(byId['DH-4'].reason, 'waits on human:robert for PO approval', 'the reason leaves out the title (DH-1890)');
   // The default pane is the first task that needs a person, marked selected; a project with none shows a note.
   assert.deepEqual(all.filter((r) => r.selected).map((r) => r.id), ['DH-1'], 'the first Needs you task is selected');
@@ -222,14 +222,27 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
 });
 
 // DH-1480 criterion 1: a row carries no stage chip, only a condition chip when its task has one; the group names the stage.
-test('a list row drops the stage chip and shows a condition chip only for a task that has a condition', () => {
-  const tasks = [{ id: 'DH-1', title: 'Paused one', stage: 'READY', condition: 'paused' }, { id: 'DH-2', title: 'Running one', stage: 'READY' }];
+// DH-2879: a pause is said by the row's line, so it has no chip as well.
+test('a list row drops the stage chip and shows a condition chip only for a task that has another condition than a pause', () => {
+  const tasks = [{ id: 'DH-1', title: 'Stopped one', stage: 'READY', condition: 'blocked' }, { id: 'DH-2', title: 'Running one', stage: 'READY' }, { id: 'DH-3', title: 'Paused one', stage: 'READY', condition: 'PAUSED' }];
   const list = listOf(tasksView({ key: 'shop', name: 'shop', ledger: 'abc', needsYou: [] }, { read: () => ({ tasks }), selected: null, ctx: {} }));
   const items = [...list.matchAll(/<li class="task-row[^"]*"[^>]*>[\s\S]*?<\/li>/g)].map((m) => m[0]);
-  assert.equal(items.length, 2, 'one row per task');
+  assert.equal(items.length, 3, 'one row per task');
   for (const item of items) assert.ok(!item.includes('stage-chip'), `no stage chip in ${item}`);
-  assert.deepEqual(rows(list).map((r) => [r.id, r.condition, r.reason]), [['DH-1', 'paused', null], ['DH-2', null, null]], 'the paused row alone has a "paused" chip, not repeated as its reason');
-  assert.deepEqual(groups(list).map((g) => [g.stage, g.label, g.count]), [['READY', 'READY', 2]], 'the group summary still names the stage');
+  assert.deepEqual(rows(list).map((r) => [r.id, r.condition, r.reason]), [['DH-1', 'blocked', 'waits to be started'], ['DH-2', null, 'waits to be started'], ['DH-3', null, 'paused']], 'the chip names a condition, the line a pause');
+  assert.deepEqual(groups(list).map((g) => [g.stage, g.label, g.count]), [['READY', 'READY', 3]], 'the group summary still names the stage');
+});
+
+// DH-2879 criterion 1: every open task's row says what comes next and who does it; a paused one since when and why.
+test('DH-2879: a list row says what its task waits for and who acts, and a paused one since when and why', () => {
+  const reason = `The shop is closed until the new year. ${'We go on later. '.repeat(12)}Reason-End`;
+  const tasks = [{ id: 'DH-1', title: 'Ready', stage: 'READY', coordinator: 'claude:coord', dependencies: ['DH-2'] }, { id: 'DH-2', title: 'Built', stage: 'IMPLEMENTING', claimant: 'codex:w2' },
+    { id: 'DH-3', title: 'Paused', stage: 'REVIEW', condition: 'PAUSED', claimant: 'codex:w2', paused: { at: '2026-12-24T04:10:00Z', reason } }, { id: 'DH-4', title: 'Finished', stage: 'DONE', claimant: 'codex:w2' }];
+  const list = listOf(tasksView({ key: 'shop', name: 'shop', ledger: 'abc', needsYou: [] }, { read: () => ({ tasks }), selected: null, ctx: { now: Date.parse('2026-12-24T07:10:00Z') } }));
+  const by = Object.fromEntries(rows(list).map((r) => [r.id, r.reason]));
+  assert.deepEqual([by['DH-1'], by['DH-2'], by['DH-4']], ['waits for DH-2 to land', 'being built by codex:w2', null]);
+  assert.match(by['DH-3'] ?? '', /^paused 3 h ago: The shop is closed until the new year\. We go on later\..*…$/);
+  assert.ok(by['DH-3'].length <= 100, `${by['DH-3'].length} characters`);
 });
 
 test('a stage group of the Tasks list shows its first 8 rows and folds the rest behind "Show N more"', () => {

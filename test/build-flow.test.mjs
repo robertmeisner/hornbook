@@ -589,6 +589,56 @@ test('an implement try inside a resumed run replaces a stop from before the cut 
   assert.equal(runs(), 1);
 });
 
+test('a check cut off after the answered question judges the continued build\'s own report on the next resume', { skip: process.platform === 'win32' }, async () => {
+  const { r, onLedger, env, result, answer, runs, needed, hang, verdict } = stoppedRun('cut-continue', ['coordinator: which shape?', 'run: apply the shape']);
+  const stop = path.join(r.out, 'implement-stop.json');
+  const check = (attempt) => r.gate(['implement-complete', r.out], { env: env(attempt) });
+  onLedger('Split decision: one task.', { interpretations: [answer('coordinator: which shape?')] });
+  // hb run --answer continued the run; the builder applied the answer and reported, and the restart hit its check.
+  fs.writeFileSync(path.join(r.out, 'implement-status.json'), JSON.stringify({ complete: true, remaining: [] }));
+  await cutOff(r, [], env(), hang);
+  assert.deepEqual([fs.existsSync(path.join(r.out, 'implement-status.json')), fs.existsSync(stop)], [false, true]);
+  // The first resume is cut off in the same check; the second runs that check again, without a builder.
+  await cutOff(r, [], env(1), hang);
+  fs.writeFileSync(needed, '');
+  const checked = check(2);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.equal(result(2).status, 0);
+  assert.deepEqual([verdict().ok, verdict().checks, runs(), fs.existsSync(stop)], [true, 'passed', 1, false]);
+});
+
+test('a resumed check without a report or with a failed check keeps the answered stop for the next resume', () => {
+  const item = 'coordinator: which shape?';
+  const { r, onLedger, env, result, answer, runs, needed, verdict } = stoppedRun('kept-stop', [item]);
+  const stop = path.join(r.out, 'implement-stop.json');
+  const check = (attempt) => r.gate(['implement-complete', r.out], { env: env(attempt) });
+  onLedger('Split decision: one task.', { interpretations: [answer(item)] });
+  assert.match(check(1).stderr, /missing or invalid implement-status\.json/);
+  assert.equal(fs.existsSync(stop), true, 'no report leaves the stop');
+  fs.writeFileSync(path.join(r.out, 'implement-status.json'), JSON.stringify({ complete: true, remaining: [] }));
+  assert.equal(check(1).status, 1, 'the check fails');
+  const failed = result(1);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /run: checks gate:/, 'the result names the failed check, not the answered question');
+  assert.deepEqual([fs.existsSync(stop), runs()], [true, 1], 'a failed check leaves the stop and is not run twice');
+  fs.writeFileSync(needed, '');
+  assert.equal(check(2).status, 0);
+  assert.equal(result(2).status, 0);
+  assert.deepEqual([verdict().ok, fs.existsSync(stop), runs()], [true, false, 2]);
+});
+
+test('a resumed check that finds no report lets the result judge the answered stop', () => {
+  const item = 'coordinator: which shape?';
+  const { r, onLedger, env, result, answer, runs, needed, verdict } = stoppedRun('no-report', [item]);
+  fs.writeFileSync(needed, '');
+  onLedger('Split decision: one task.', { interpretations: [answer(item)] });
+  fs.rmSync(path.join(r.out, 'implement-status.previous.json'), { force: true });
+  assert.equal(r.gate(['implement-complete', r.out], { env: env(1) }).status, 1);
+  const resumed = result(1);
+  assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
+  assert.deepEqual([verdict().ok, runs(), fs.existsSync(path.join(r.out, 'implement-stop.json'))], [true, 1, false]);
+});
+
 test('resume after a coordinator stop: a missing pinned task, a malformed answer list and a missing run id are named as such', () => {
   const item = 'coordinator: approve the new locale file';
   const { r, onLedger, env, result, answer } = stoppedRun('unknowns', [item]);
@@ -621,14 +671,10 @@ test('resume after a coordinator stop: a ledger that cannot be read is named as 
   assert.deepEqual([verdict().blocked, verdict().coordinatorItems, runs()], [true, [item], 0]);
 });
 
-// A resumed evaluation killed while its checks run (cancel, reboot, node timeout) has overwritten the verdict with an
-// interim one; the pending stop survives in its own file, and the next resume judges it again.
-test('resume after a coordinator stop: an evaluation killed midway is judged again by the next resume', { skip: process.platform === 'win32' }, async () => {
-  const item = 'coordinator: install pgTAP in the container';
-  const { r, onLedger, env, result, answer, runs, needed, hang, verdict } = stoppedRun('killed', [item]);
-  onLedger('Split decision: one task.', { interpretations: [answer(item)] });
+// Starts implement-complete and ends it while its hanging check runs, as a restart does.
+async function cutOff(r, args, env, hang) {
   fs.writeFileSync(hang, '');
-  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, 'final', '5'], { cwd: r.repo, env: r.gateEnv({ ...env(1), HB_TEST_CHECK_GRACE_MS: '0' }), detached: true, stdio: 'ignore', windowsHide: true });
+  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, ...args], { cwd: r.repo, env: r.gateEnv({ ...env, HB_TEST_CHECK_GRACE_MS: '0' }), detached: true, stdio: 'ignore', windowsHide: true });
   try {
     for (const end = Date.now() + 60000; !fs.existsSync(`${hang}.started`);) {
       assert.ok(Date.now() < end, 'implement-complete did not start the hanging check within 60 seconds');
@@ -647,13 +693,23 @@ test('resume after a coordinator stop: an evaluation killed midway is judged aga
       assert.equal(signal, 'SIGTERM', 'implement-complete must be interrupted mid-check');
     }
   }
+  fs.rmSync(hang);
+  fs.rmSync(`${hang}.started`);
+}
+
+// A resumed evaluation killed while its checks run (cancel, reboot, node timeout) has overwritten the verdict with an
+// interim one; the pending stop survives in its own file, and the next resume judges it again.
+test('resume after a coordinator stop: an evaluation killed midway is judged again by the next resume', { skip: process.platform === 'win32' }, async () => {
+  const item = 'coordinator: install pgTAP in the container';
+  const { r, onLedger, env, result, answer, runs, needed, hang, verdict } = stoppedRun('killed', [item]);
+  onLedger('Split decision: one task.', { interpretations: [answer(item)] });
+  await cutOff(r, ['final', '5'], env(1), hang);
   assert.deepEqual([verdict().blocked, verdict().message], [undefined, 'completion gates are still running']);
   // A result node read outside a resume names the pending stop, not the interim verdict.
   const retried = result();
   assert.equal(retried.status, 1);
   assert.match(retried.stderr, /coordinator-owned work stops retries;.*coordinator: install pgTAP in the container/);
   // The next resume judges the stop again: the answer is there, the checks run and pass.
-  fs.rmSync(hang);
   fs.writeFileSync(needed, '');
   const resumed = result(2);
   assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);

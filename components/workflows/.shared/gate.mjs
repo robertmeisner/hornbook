@@ -3886,6 +3886,18 @@ function repeatedChecks(outDir, file, previous) {
   return diagnostic(outDir);
 }
 
+// Resume of the check after an answered question (DH-2801). When a restart cut that check off, or it failed inside a
+// resume, the next resume runs the check alone, without the builder, whose report an earlier evaluation has consumed.
+// That report is judged again, not the stop's own, whose open items the builder may have done since. Only a pending stop
+// allows it, and only for a report of an earlier attempt: every other try still needs a fresh one.
+function lastReport(outDir, file, previous) {
+  const stop = pendingStop(outDir);
+  if (!stop || fs.existsSync(file) || diagnostic(outDir).attempt === process.env.HB_RESUME_ATTEMPT) return;
+  let last;
+  try { last = readJson(previous); } catch { return; }
+  if (JSON.stringify(last?.remaining) !== JSON.stringify(stop.remaining)) fs.copyFileSync(previous, file);
+}
+
 const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 
 // true when the verify run wrote a fresh classification in which at least one failure is a `regression` and every other is
@@ -3914,7 +3926,7 @@ async function implementComplete(outDir, mode = '', maxTries = '5') {
   const saved = path.join(outDir, 'implement-diagnostic.json');
   // A coordinator stop still waiting for its answer. It is kept apart from the verdict, which an evaluation overwrites
   // while it runs, so an evaluation cut short (cancel, reboot, node timeout) never loses it. Only a resumed judgement that
-  // found every item answered and passed removes it, or the next implement try.
+  // found every item answered and passed removes it, or the next implement try, which inside a resume has to pass.
   const stopFile = path.join(outDir, STOP_FILE);
   const resumed = /^[1-9][0-9]*$/.test(process.env.HB_RESUME_ATTEMPT ?? '');
   const judged = path.join(outDir, 'implement-resume-judged.json');
@@ -3937,8 +3949,9 @@ async function implementComplete(outDir, mode = '', maxTries = '5') {
       // another way is known only by its `repeated` mark.
       result = repeatedChecks(outDir, file, previous);
     }
-    // An evaluation cut short leaves an interim verdict; the pending stop is what the run waits on.
-    if (stop && !result.ok && !result.blocked && fs.existsSync(stopFile)) result = { ...result, blocked: true, message: stop.message };
+    // An evaluation cut short leaves an interim verdict; the pending stop is what the run waits on. A verdict of this
+    // attempt names its own cause.
+    if (stop && !result.ok && !result.blocked && !(resumed && result.attempt === attempt) && fs.existsSync(stopFile)) result = { ...result, blocked: true, message: stop.message };
     // A blocked result, a resume judgement or a pending stop wins. Otherwise a failed implement node's own error names
     // the cause in place of the missing-status or unfinished verdict, when the run's states can be read.
     if (!result.ok && (result.blocked || result.cannotStart)) die(result.message);
@@ -3954,6 +3967,7 @@ async function implementComplete(outDir, mode = '', maxTries = '5') {
     }
     return;
   }
+  if (!mode && resumed) lastReport(outDir, file, previous);
   writeJson(saved, { ok: false, message: 'implement report is being evaluated', checks: 'not-run' });
   let status, error;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
@@ -4055,13 +4069,13 @@ async function implementComplete(outDir, mode = '', maxTries = '5') {
     fs.appendFileSync(sequence, `${JSON.stringify({ run, n, id: evaluation, valid: !error, status, result })}\n`);
   }
   // An implement try replaces any earlier stop with its own, in a new run and in a resume whose build step was cut off or
-  // had failed (DH-2801). That verdict is the attempt's own, so the final node reads it and does not judge the new stop as
-  // an old one. A judgement of the last report, which a resume makes without a builder, never changes the stop.
+  // had failed (DH-2801). A valid report's verdict is the attempt's own, so the final node reads it and does not judge the
+  // stop as an old one. A try that fails inside a resume leaves the stop: the next resume may run this check alone, and
+  // needs it to judge the last report or, without one, the stop. The judgement of a stop never changes it.
   if (mode !== 'judge' && !repeating) {
-    if (decisions.length) {
-      writeJson(stopFile, { coordinatorItems: decisions, remaining: reported, message });
-      if (resumed) writeJson(judged, { attempt: process.env.HB_RESUME_ATTEMPT });
-    } else fs.rmSync(stopFile, { force: true });
+    if (decisions.length) writeJson(stopFile, { coordinatorItems: decisions, remaining: reported, message });
+    else if (!resumed || ok || rule || stop) fs.rmSync(stopFile, { force: true });
+    if (resumed && !error) writeJson(judged, { attempt: process.env.HB_RESUME_ATTEMPT });
   }
   if (rule || stop) return console.log(message);
   if (!ok) {

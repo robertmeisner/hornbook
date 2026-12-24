@@ -105,14 +105,18 @@ export function logReader(file) {
 }
 
 const RECEIPT = /^receipts\/([A-Za-z][A-Za-z0-9]*-\d+)\/(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z-(.+)-[0-9a-f]+\.json$/;
+// The records of tasks the backlog has at `to` and had not at `from` (all of them without one), [{ task, step, at }], from
+// their file names alone.
+export function recordNames(dir, from, to) {
+  const diff = from && git(dir, ['diff', '--name-only', '--no-renames', '--diff-filter=A', from, to, '--', 'receipts'], { allowFail: true });
+  const names = (diff?.ok ? diff : git(dir, ['ls-tree', '-r', '--name-only', to, '--', 'receipts'])).out.split('\n');
+  return names.map((name) => RECEIPT.exec(name)).filter(Boolean).map(([, task, y, mo, d, h, mi, s, ms, step]) => ({ task, step, at: `${y}-${mo}-${d}T${h}:${mi}:${s}.${ms}Z` }));
+}
+
 // The steps of tasks recorded lately, [{ task, step, at }], from the names of the files each new tip of the backlog adds.
 // Git is asked only when the ref moved, and no receipt is opened.
 export function stepsReader(dir, now) {
   let route, refs, stamp, tipSeen = null, steps = [];
-  const names = (from, to) => {
-    const diff = from && git(dir, ['diff', '--name-only', '--no-renames', '--diff-filter=A', from, to, '--', 'receipts'], { allowFail: true });
-    return (diff?.ok ? diff : git(dir, ['ls-tree', '-r', '--name-only', to, '--', 'receipts'])).out.split('\n');
-  };
   return () => {
     if (!refs) { route = runRoute(dir); refs = [route.ref(BRANCH), 'packed-refs'].map((ref) => path.join(commonDir(dir), ref)); }
     const seen = refs.map(stampOf).join();
@@ -121,9 +125,8 @@ export function stepsReader(dir, now) {
       staleRefs(dir);
       const at = tip(dir, route);
       if (at && at !== tipSeen) {
-        const added = names(tipSeen, at).map((name) => RECEIPT.exec(name)).filter(Boolean).map(([, task, y, mo, d, h, mi, s, ms, step]) => ({ task, step, at: `${y}-${mo}-${d}T${h}:${mi}:${s}.${ms}Z` }));
         const known = new Set(steps.map((x) => JSON.stringify(x)));
-        steps = [...steps, ...added.filter((x) => recent(x) && !known.has(JSON.stringify(x)))];
+        steps = [...steps, ...recordNames(dir, tipSeen, at).filter((x) => recent(x) && !known.has(JSON.stringify(x)))];
         tipSeen = at;
       }
       stamp = seen;

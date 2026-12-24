@@ -2,6 +2,7 @@
 // stands there without losing the focus, an open fold or the place, shows each moment where it happens and explains what
 // a person points at. It only reads: every link opens a page of the panel.
 import { asker } from './ask.mjs';
+import { finishedWork } from './done-page.mjs';
 import { draw, escape } from './draw.mjs';
 import { moments } from './now.mjs';
 
@@ -24,7 +25,7 @@ function morph(old, next) {
     const key = node.dataset?.key, same = key ? kept.get(key) : here && !here.dataset?.key && here.nodeName === node.nodeName ? here : null;
     if (!same) { old.insertBefore(node, here); continue; }
     if (same === here) here = here.nextSibling; else old.insertBefore(same, here);
-    if (same.nodeType === Node.ELEMENT_NODE) morph(same, node); else if (same.nodeValue !== node.nodeValue) same.nodeValue = node.nodeValue;
+    if (same.nodeType === Node.ELEMENT_NODE) { if (!('own' in same.dataset)) morph(same, node); } else if (same.nodeValue !== node.nodeValue) same.nodeValue = node.nodeValue;
   }
   while (here) { const gone = here; here = here.nextSibling; gone.remove(); }
 }
@@ -116,3 +117,4 @@ async function ask() {
 const asking = asker({ ask, hidden: () => document.hidden });
 document.addEventListener('visibilitychange', () => asking.seen());
 asking.start();
+finishedWork({ box: byId('fun-done'), state: () => state, morph });

@@ -1,0 +1,38 @@
+/* The finished work of Fun mode (DH-2890), in the same tokens as fun.css. */
+#fun-done{display:flex;flex-direction:column;gap:var(--space-3)}
+#fun-done p{margin:0}
+.fun-seek{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);color:var(--muted);font-size:var(--text-sm)}
+.fun-seek input{flex:1 1 220px;min-width:0;max-width:380px;min-height:36px;padding:var(--space-1) var(--space-4);border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--text);font:inherit;font-size:16px}
+.fun-found{display:flex;flex-direction:column;gap:var(--space-2)}
+.fun-found:not(:has(a,p:not(:empty))){display:none}
+
+.fun-days{display:flex;gap:var(--space-1);overflow-x:auto;overscroll-behavior-x:contain;padding:2px 2px var(--space-2)}
+.fun-month{flex:none;min-width:max-content}
+.fun-month-name{position:sticky;left:0;display:inline-block;padding:0 var(--space-2);color:var(--muted);font-size:var(--text-xs)}
+.fun-month-days{display:flex}
+.fun-day{display:flex;flex-direction:column;align-items:stretch;width:34px;padding:var(--space-1) 3px;border:0;border-radius:var(--radius-sm);background:none;color:var(--text);font:inherit;font-size:var(--text-xs);font-variant-numeric:tabular-nums;text-align:center;cursor:pointer}
+.fun-day-bar{display:flex;flex-direction:column;justify-content:flex-end;height:92px;border-bottom:1px solid var(--line)}
+/* The number stands on the bar, which has what the number leaves of the height. */
+.fun-day-count{flex:none}
+.fun-day i{flex:0 1 auto;min-height:0;border-radius:var(--space-1) var(--space-1) 0 0;background:var(--done)}
+.fun-day:not(.none) i{min-height:3px}
+.fun-day-date,.fun-day.none{color:var(--muted)}
+.fun-day:focus-visible{outline-offset:-2px;box-shadow:none}
+.fun-day:hover{background:var(--glass-2)}
+.fun-day[aria-expanded=true]{background:var(--accent-soft)}
+.fun-day[aria-expanded=true] i{background:var(--accent)}
+.fun-day[aria-expanded=true] .fun-day-date{color:var(--text);font-weight:var(--weight-strong)}
+
+.fun-opened{padding:var(--space-3) var(--space-4);border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass);box-shadow:var(--shadow),var(--glass-hi)}
+.fun-opened-top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.fun-opened h3{margin:0;font-size:var(--text-md)}
+.fun-opened button{min-width:32px;min-height:32px;padding:0 var(--space-2);border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--text);font:inherit;cursor:pointer}
+.fun-opened button:hover:enabled{border-color:var(--accent)}
+.fun-opened button:disabled{opacity:.4;cursor:default}
+.fun-opened [data-close]{margin-left:auto;padding:0 var(--space-3)}
+.fun-opened .fun-opened-top{margin-bottom:var(--space-3)}
+.fun-dids{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:var(--space-1) var(--space-3)}
+.fun-did{display:block;height:100%;padding:var(--space-2) var(--space-3);border-left:3px solid var(--done);border-radius:0 var(--radius-sm) var(--radius-sm) 0;background:var(--glass);color:var(--text);text-decoration:none;overflow-wrap:anywhere}
+.fun-did[data-open]{border-left-color:var(--accent)}
+.fun-did:hover{background:var(--glass-2)}
+.fun-did b{white-space:nowrap}

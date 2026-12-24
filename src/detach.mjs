@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ABANDON_EFFECT, ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonBin, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { retireRun } from './clean.mjs';
 import { INTEGRATE, bindLaunch, settleLaunch } from './integrate.mjs';
@@ -63,6 +63,34 @@ function noSupervisor(project, run, actor, reason) {
   } catch { /* the reason alone */ }
   return new Error(reason);
 }
+// Nobody listens on the supervisor's socket of a run started here (DH-2790): a paused build or groom is given up as its
+// supervisor would do it, in the home that holds it and under its record lock, so a resume, an answer or a check that
+// holds the run ends first and the status is read again after it. Any other run gets noSupervisor's answer.
+async function giveUpPaused(project, run, launch, actor, reason) {
+  const answer = () => noSupervisor(project, run, actor, reason);
+  let found, bin, env;
+  try {
+    found = runHomeFor(project, run);
+    bin = found?.bin ?? archonBin(project);
+    env = found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv();
+  } catch { return answer(); }
+  const pausedRun = () => {
+    const detail = archonTry(bin, project, ['workflow', 'get', run, '--json'], STATUS_READ_MS, env);
+    return detail?.status === 'paused' && ['hornbook-task', 'hornbook-groom'].includes(currentWorkflow(detail.workflow_name)) ? detail : null;
+  };
+  if (!pausedRun()) return answer();
+  return withRecordLock(project, run, async () => {
+    const detail = pausedRun();
+    if (!detail) return noSupervisor(project, run, actor, `${reason}; run ${run} is no longer paused, so hb left it alone`);
+    // A build of an older task version is retired as well, so that route goes first.
+    const cleared = answer();
+    if (!(cleared instanceof Error)) return cleared;
+    const { status, text } = cancelRun(bin, project, run, env, STATUS_READ_MS, { explicit: true });
+    if (status === 'paused') return new Error(`${pausedAnswer(project, run, detail, found, actor, `${reason}; hb did not give the run up`)} ${text.replace(ABANDON_EFFECT, '')}`.trim());
+    if (status === 'cancelled') appendRunsLine(project, { run, cancelLaunch: launch, cancelledBy: actor && actor !== '<you>' ? actor : 'name not supplied', at: new Date().toISOString() });
+    return cancelOutcome(run, status, cleanupResult(bin, project, run, env, STATUS_READ_MS), text);
+  });
+}
 const unsupervised = (answer) => { if (answer instanceof Error) throw answer; return answer; };
 
 // A live connection, rather than a PID, identifies the supervisor even if an old PID has been reused. A run continued by
@@ -77,7 +105,7 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
   if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) return unsupervised(noSupervisor(project, run, actor, `supervisor ownership is missing, ambiguous or remote${retire}`));
   const { token } = line;
   const at = localSocket(token, { probe: true });
-  if (!at) return unsupervised(noSupervisor(project, run, actor, 'cannot confirm supervisor cancellation: no listener'));
+  if (!at) return unsupervised(await giveUpPaused(project, run, line.launch, actor, 'cannot confirm supervisor cancellation: no listener'));
   const challenge = randomBytes(24).toString('hex');
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(at);
@@ -87,8 +115,10 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
     socket.on('data', (data) => { response += data; if (response.length > 65536) socket.destroy(new Error('invalid supervisor acknowledgement')); });
     socket.on('error', (err) => {
       clearTimeout(timer);
-      const answer = noSupervisor(project, run, actor, `cannot confirm supervisor cancellation: ${err.message}`);
-      if (answer instanceof Error) reject(answer); else resolve(answer);
+      // Only a socket nobody listens on shows that the supervisor has ended; one that is slow to answer may still act.
+      const ended = ['ECONNREFUSED', 'ENOENT'].includes(err.code);
+      const answer = (reason) => (ended ? giveUpPaused(project, run, line.launch, actor, reason) : noSupervisor(project, run, actor, reason));
+      Promise.resolve(answer(`cannot confirm supervisor cancellation: ${err.message}`)).then(unsupervised).then(resolve, reject);
     });
     socket.on('end', () => {
       clearTimeout(timer);
@@ -122,6 +152,8 @@ export function cancelOutcome(run, status, result, text, stopped = false) {
   }
   throw new Error(appendAdvice(`Archon reports ${status ?? 'no status'}; ${cleanup}; check run ${run}`, text));
 }
+// The verdicts that settle one try of a run in runs.jsonl.
+const RECORDED = ['passed', 'blocked', 'cancelled', 'continued'];
 // The timing of the supervisor and the confirmation; the tests shorten them.
 const TIMING = { confirmMs: CONFIRM_MS, pollMs: 250, heartbeatMs: 30000, spendMs: 15000, readMs: 60000 };
 
@@ -137,12 +169,17 @@ function supervisorPidIn(log) {
   try { return Number(fs.readFileSync(log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null; } catch { return null; }
 }
 
-function launchRefusal(engine, log) {
-  if (!operatorCli(engine)) return null;
-  try {
+// What the follower wrote last about a start, a resume or an adoption Archon did not take: the whole refusal line, only
+// for exit code 2, or the reason of another failure, led by a colon to follow hb's own words.
+function launchAnswer(engine, log) {
+  let refused = null, reason = '';
+  if (operatorCli(engine)) try {
     const text = fs.readFileSync(log, 'utf8');
-    return /^archon exited 2$/m.test(text) && text.match(/^Archon refused: [\w-]+/m)?.[0];
-  } catch { return null; }
+    const line = text.match(/^Archon (?:refused|failed): .+$/gm)?.at(-1) ?? '';
+    if (line.startsWith('Archon failed')) reason = line.slice('Archon failed'.length);
+    else if (/^archon exited 2$/m.test(text)) refused = line || null;
+  } catch { /* no log, no words */ }
+  return { refused, reason };
 }
 
 // Whether the supervisor has written the line that Archon exited. The supervisor may stay alive after that to record
@@ -386,7 +423,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
         if (!cleared.refused) return { clearedHolder: cleared };
         return { error: heldMessage(held.run, held.status, opts.task, opts.actor, cleared.refused), supervisorPid: supervisorPidIn(log) };
       }
-      const refused = launchRefusal(prep.engine, log);
+      const { refused, reason } = launchAnswer(prep.engine, log);
       if (refused) {
         if (prep.launch) {
           try { settleLaunch(project, prep.launch, null, 0, true); }
@@ -394,7 +431,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
         }
         return { error: refused, supervisorPid: supervisorPidIn(log) };
       }
-      return fail('Archon exited before naming a run');
+      return fail(`Archon exited before naming a run${reason}`);
     }
     if (state === 'failed' || performance.now() >= deadline) {
       // A line appended after this loop's read but before the deadline names the run: read the record once more.
@@ -452,6 +489,20 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
   }
 }
 
+// Records the run's last try, the original one included, when it has no verdict yet: its supervisor may still be waiting
+// for this recovery's lock, and a recording after the next try got its number would be filed under that number. The whole
+// check, with the follow-ups it files, runs while the lock is held, so other commands on this run wait for it. A resume
+// Archon refused never touched the run and stays unrecorded, as its supervisor leaves it. A failure never stops the recovery.
+async function recordLastTry(project, runId, actor) {
+  const attempt = lastAttemptOf(project, runId);
+  const rows = journalLines(project).filter((row) => row.run === runId && (Number(row.attempt) || 0) === attempt);
+  if (rows.some((row) => RECORDED.includes(row.verdict) || (row.state === 'failed' && row.error?.startsWith('Archon refused:')))) return;
+  let why;
+  try { const { recorded } = await checkRun(project, runId, actor); why = recorded?.refused ?? recorded?.held; }
+  catch (e) { why = String(e?.message ?? e); }
+  if (why) console.error(`hb: the last try of run ${runId} could not be recorded, and the recovery goes on: ${why.replace(/\s+/g, ' ').trim()}`);
+}
+
 // Continues an eligible hornbook-task run: --resume re-executes the same Archon run, --adopt starts a new run from its
 // ownerless terminal one. Eligibility is read once to refuse fast, then again under the run's record lock, where the
 // attempt is allocated and recorded and the launch is confirmed: a check cannot record the run while it is being
@@ -461,6 +512,7 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
   prepareRecovery(project, { mode, runId, actor });
   const timing = { ...TIMING, ...overrides };
   return withRecordLock(project, runId, async () => {
+    await recordLastTry(project, runId, actor);
     const prep = prepareRecovery(project, { mode, runId, actor });
     // DH-1524: the resumed run's home may keep its marks, so its saved listing must not answer for it later.
     if (mode === 'resume') forgetSavedListing(project);
@@ -501,25 +553,29 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   const fileRoute = runMessageRoute(project, workflow) === 'file';
   let messageFile = null;
   let argvMessage = prep.message;
+  // The workflow an adoption starts from when a profile or the card's effort changes it; the supervisor removes the folder.
+  let source = null;
   try {
     if (fileRoute) {
       if (adopt) { messageFile = prepareMessage(prep.messageText); argvMessage = messageFile.text; }
       else messageFile = restoreMessageFile(prep.message, prep.messageText);
     }
+    source = prep.writeSource?.() ?? null;
   } catch (error) { removeMessageFile(messageFile?.dir); throw error; }
+  const profile = source && prep.profile ? { ...prep.profile, source: source.source } : prep.profile;
   const spec = {
     launch, token, host: os.hostname(), project, bin: prep.bin, engine: prep.engine, workflow, actor: prep.actor,
     // --resume works the same run id, so the supervisor learns it up front; --adopt names a new run and the supervisor
     // reads its id from Archon's output.
-    argv: adopt ? ['workflow', 'run', workflow, argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
+    argv: adopt ? ['workflow', 'run', workflow, argvMessage, ...(source ? ['--workflow-source', source.dir] : []), '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
     expectedRun: adopt ? null : prep.runId,
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, billing: prep.billing, ...(prep.deepseek && { deepseek: true }), sessions: prep.sessions,
     // A resumed run's spend check reads the folder its original launch recorded, else the default; an adopted run uses this launch's.
     spendConfig: prep.mode === 'resume' ? claudeConfigOf(project, prep.runId) : prep.claudeConfig,
-    deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing, ...(prep.profile && { profile: prep.profile }),
+    deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing, ...(profile && { profile }),
     // An adopted run is a new run and records its folder; a resumed one keeps the line of its original launch.
     ...(adopt && prep.claudeConfig && { claudeConfig: prep.claudeConfig }),
-    ...(messageFile && { messageDir: messageFile.dir }),
+    ...(messageFile && { messageDir: messageFile.dir }), ...(source && { workflowSourceDir: source.dir }),
   };
   let child;
   try {
@@ -532,13 +588,15 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(messageFile?.dir);
+    removeTempDir(source?.dir);
     throw e;
   }
   let exited = null;
   const deadline = performance.now() + timing.confirmMs;
-  const removeUnownedMessage = () => {
-    if (!messageFile || supervisorPidIn(log)) return;
-    removeMessageFile(messageFile.dir);
+  const removeUnowned = () => {
+    if (supervisorPidIn(log)) return;
+    removeMessageFile(messageFile?.dir);
+    removeTempDir(source?.dir);
   };
   const supervisorState = () => {
     if (archonExitedIn(log)) return 'exited';
@@ -552,14 +610,14 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   };
   // The intermediate this launcher spawned may exit at once; only the supervisor's pid line shows its own liveness.
   child.on('exit', (code, signal) => { exited = { code, signal }; });
-  child.on('error', (e) => { exited = { error: e.message }; removeUnownedMessage(); });
+  child.on('error', (e) => { exited = { error: e.message }; removeUnowned(); });
   child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(spec));
   child.stdin.unref?.();
   child.unref();
   const remaining = (cap) => Math.max(1, Math.floor(Math.min(cap, deadline - performance.now())));
   const fail = (reason, id = adopt ? launchLine(project, (r) => r.launch === launch)?.run ?? null : prep.runId) => {
-    removeUnownedMessage();
+    removeUnowned();
     return {
       error: `${reason}; the worktree and its uncommitted files are kept; read the run again with: hb run --check ${id ?? prep.runId} --as ${prep.actor}`,
       run: id, mode: prep.mode, attempt, log, supervisorPid: supervisorPidIn(log),
@@ -581,14 +639,20 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
         if (detail) {
           if (detail.workflow_name !== workflow) return fail(`the adopted run named ${detail.workflow_name}, not ${workflow}`, line.run);
           if (String(detail.user_message ?? '') !== argvMessage) return fail('the adopted run does not carry the original run message', line.run);
-          if (detail.working_path !== prep.workingPath) return fail(`the adopted run works at ${detail.working_path ?? 'no path'}, not the original worktree ${prep.workingPath}`, line.run);
+          if (detail.working_path && detail.working_path !== prep.workingPath) return fail(`the adopted run works at ${detail.working_path}, not the original worktree ${prep.workingPath}`, line.run);
+        }
+        // Archon names a pending run before it sets its folder, so a run without one is read again.
+        if (detail?.working_path) {
           const at = new Date().toISOString();
           appendRunsLine(project, { ...row, state: 'started', continuedBy: line.run, at });
-          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', billing: prep.billing, ...(prep.deepseek && { deepseek: true }), ...(prep.profile && { profile: prep.profile }), actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
+          appendRunsLine(project, { run: line.run, workflow, recovery: 'adopt', attempt, state: 'started', billing: prep.billing, ...(prep.deepseek && { deepseek: true }), ...(profile && { profile }), actor: prep.actor, originalActor: prep.originalActor, sourceRun: prep.runId, at });
           return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
         }
       }
-      if (state === 'exited') return fail(launchRefusal(prep.engine, log) || `the adoption was not confirmed: Archon exited (${endedNow()})`);
+      if (state === 'exited') {
+        const { refused, reason } = launchAnswer(prep.engine, log);
+        return fail(refused ?? `the adoption was not confirmed: Archon exited (${endedNow()})${reason}`);
+      }
       if (state === 'failed') return fail('the supervisor did not start');
       if (performance.now() >= deadline) return fail('no adopted run was confirmed within 5 minutes');
       await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
@@ -612,7 +676,10 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
       return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
     }
-    if (state === 'exited') return fail(launchRefusal(prep.engine, log) || `the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})`);
+    if (state === 'exited') {
+      const { refused, reason } = launchAnswer(prep.engine, log);
+      return fail(refused ?? `the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})${reason}`);
+    }
     if (state === 'failed') return fail('the supervisor did not start');
     if (performance.now() >= deadline) return fail(`run ${prep.runId} did not report a resumed state within 5 minutes; it may still be starting`);
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
@@ -996,7 +1063,7 @@ export async function supervise() {
       return fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').some((line) => {
         try {
           const row = JSON.parse(line);
-          return row.run === runId && (Number(row.attempt) || 0) === currentAttempt && ['passed', 'blocked', 'cancelled', 'continued'].includes(row.verdict);
+          return row.run === runId && (Number(row.attempt) || 0) === currentAttempt && RECORDED.includes(row.verdict);
         } catch { return false; }
       });
     } catch { return false; }

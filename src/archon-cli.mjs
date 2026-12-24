@@ -24,11 +24,25 @@ export function workflowArgs(version, args, project) {
     ...rest, ...(message ? ['--message', message] : []), '--no-queue'];
 }
 
+// Archon's own words on one line, short enough to stand inside a message that continues after them.
+const WORDS_LIMIT = 300;
+export function oneLine(text) {
+  const line = (typeof text === 'string' ? text : '').replace(/[\s\p{Cc}]+/gu, ' ').trim().replace(/\.$/, '');
+  return line.length > WORDS_LIMIT ? line.slice(0, WORDS_LIMIT) + '…' : line;
+}
+const answerOf = (result) => { try { return JSON.parse(result.stdout); } catch { return null; } };
+
 export function refusal(result) {
   if (result.status !== 2) return null;
-  let code;
-  try { code = JSON.parse(result.stdout).refusal.code; } catch { /* malformed refusal */ }
-  return 'Archon refused: ' + (/^[a-zA-Z0-9_-]+$/.test(code ?? '') ? code : 'unknown');
+  const { code, message } = answerOf(result)?.refusal ?? {};
+  const words = oneLine(message);
+  return 'Archon refused: ' + (/^[a-zA-Z0-9_-]+$/.test(code ?? '') ? code : 'unknown') + (words && ': ' + words);
+}
+// Any other failure: the reason in the JSON answer, else the error output, else how the command ended.
+export function failure(result) {
+  const error = answerOf(result)?.error;
+  return 'Archon failed: ' + (oneLine(error?.message ?? error) || oneLine(result.error?.message) || oneLine(result.stderr)
+    || (result.signal ? 'ended by ' + result.signal : 'exit code ' + result.status));
 }
 
 export function registeredProject(call, cwd) {

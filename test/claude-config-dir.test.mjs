@@ -503,7 +503,13 @@ async function launchToCompletion(env, ...flags) {
   } finally { server.off('connection', onConnection); }
 }
 
-const withEnv = (env, fn) => { Object.assign(process.env, env); try { return fn(); } finally { restore(); } };
+// A started promise keeps the environment until it settles: a recovery reads it again after it recorded the try before it.
+const withEnv = (env, fn) => {
+  Object.assign(process.env, env);
+  let result;
+  try { result = fn(); } finally { if (typeof result?.finally !== 'function') restore(); }
+  return typeof result?.finally === 'function' ? result.finally(restore) : result;
+};
 const stderrOf = (fn) => {
   const lines = [];
   const write = console.error;

@@ -518,7 +518,7 @@ export const DOCS_STYLE = `
 `;
 
 const GROUPS = [
-  ['Start here', (p) => p === 'README.md' || p === 'docs/guide.md'],
+  ['Start here', (p) => p === 'README.md' || p === 'docs/guide.md' || p === 'docs/goals.md'],
   ['Guide topics', (p) => p.startsWith('docs/guide/') && !p.startsWith('docs/guide/manual/')],
   ['Manual', (p) => p.startsWith('docs/guide/manual/')],
   ['Other documents in docs/', (p) => p.startsWith('docs/')],
@@ -566,6 +566,8 @@ function searchForm(project, query) {
   return `<form class="docs-search" method="get" action="/p/${encodeURIComponent(project.key)}/docs" role="search"><input type="search" name="q" value="${escape(query)}" maxlength="${LIMITS.query}" placeholder="Search documents" aria-label="Search documents" class="control"><button type="submit" class="control">Search</button></form>`;
 }
 
+// DH-2880: the matching documents in three ranks: the words are in the title, in another heading, or only in the text (or the
+// name). Inside a rank the files keep their path order.
 function hits(project, docs, query) {
   const re = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
   const files = [...docs.files.keys()].sort();
@@ -575,20 +577,22 @@ function hits(project, docs, query) {
   files.forEach((file, n) => {
     const body = re.test(texts[n]);
     if (!body && !re.test(file)) return;
-    // The first section whose rendered words match, read as plain text and opened at its heading; a match only in
-    // the Markdown source (an address, a comment) or in the name opens the document's top.
-    let shown = null;
-    let hit = null;
-    if (body) shown = sections(docs, file, texts[n]).find((part) => (hit = re.exec(part.text)));
-    const at = shown?.id ? `#${escape(encodeURIComponent(unescapeHtml(shown.id)))}` : '';
     const group = groupOf(file);
     if (!groups.has(group)) groups.set(group, shownGroup(docs, group));
     const { titles, known } = groups.get(group);
+    const title = known.get(file)?.title;
+    // The section whose heading matches, or else the first one whose rendered words do, read as plain text and opened at
+    // its heading; a match only in the Markdown source (an address, a comment) or in the name opens the document's top.
+    const parts = body ? sections(docs, file, texts[n]) : [];
+    const inTitle = re.test(titles.get(file)) || re.test(title ?? '');
+    const headed = inTitle ? undefined : parts.find((part) => part.title !== title && re.test(part.title));
+    const shown = headed ?? parts.find((part) => re.test(part.text));
+    const at = shown?.id ? `#${escape(encodeURIComponent(unescapeHtml(shown.id)))}` : '';
     // The document's own title heading is not named again as its section: the shown title stands for it.
-    const section = shown?.title && shown.title !== known.get(file)?.title ? ` <span class="docs-hit-section">› ${escape(shown.title)}</span>` : '';
-    found.push(`<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}${at}">${escape(titles.get(file))}${section}<span class="doc-path">${escape(file)}</span></a>${shown ? `<p>${snippet(shown.text, hit)}</p>` : ''}</li>`);
+    const section = shown?.title && shown.title !== title ? ` <span class="docs-hit-section">› ${escape(shown.title)}</span>` : '';
+    found.push([inTitle ? 0 : headed ? 1 : 2, `<li class="docs-hit"><a href="${escape(addressOf(project.key, file))}${at}">${escape(titles.get(file))}${section}<span class="doc-path">${escape(file)}</span></a>${shown ? `<p>${snippet(shown.text, re.exec(shown.text))}</p>` : ''}</li>`]);
   });
-  return found;
+  return found.sort(([a], [b]) => a - b).map(([, html]) => html);
 }
 
 export function documentsView(project, query = '') {

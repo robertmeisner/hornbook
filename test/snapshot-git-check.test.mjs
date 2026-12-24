@@ -59,3 +59,38 @@ test('a refused snapshot is fetched again', () => {
   assert.deepEqual(filesIn(dir).filter((f) => f !== '.hb-complete'), expected);
   assert.ok(fs.existsSync(path.join(dir, '.hb-complete')));
 });
+
+// DH-2718: the history of a shared harness was replaced, for example published again as one fresh commit.
+test('a commit the repository no longer holds is refused with the way out', () => {
+  const url = path.join(TEST_TMP, 'replaced-src');
+  const publish = (text) => {
+    fs.rmSync(path.join(url, '.git'), { recursive: true, force: true });
+    fs.mkdirSync(url, { recursive: true });
+    fs.writeFileSync(path.join(url, 'a.txt'), text);
+    git(url, 'init', '-q', '-b', 'main');
+    git(url, 'add', '-A');
+    git(url, 'commit', '-q', '-m', 'publish');
+    git(url, 'tag', 'v1.0.0');
+    return git(url, 'rev-parse', 'HEAD').trim();
+  };
+  const lost = publish('old\n');
+  publish('new\n');
+  const refusal = (source) => {
+    let message;
+    assert.throws(() => snapshotGit({ url, ...source }, lost), (err) => { message = err.message; return true; });
+    assert.ok(message.includes(url) && message.includes(lost), message);
+    assert.match(message, /history may have been replaced/);
+    assert.match(message, /ask .*why/);
+    const store = path.dirname(snapshotDir(lost));
+    assert.deepEqual(fs.readdirSync(store).filter((f) => f.startsWith(lost)), [], 'a folder for the lost commit stayed in the store');
+    return message;
+  };
+  for (const source of [{}, { constraint: '1.0' }]) {
+    const message = refusal(source);
+    assert.match(message, /hb update/);
+    assert.match(message, /hb upgrade --locked/);
+  }
+  const pinned = refusal({ commit: lost });
+  assert.match(pinned, /source\.commit in the manifest/);
+  assert.doesNotMatch(pinned, /takes the newest version/);
+});

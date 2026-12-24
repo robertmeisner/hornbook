@@ -6,9 +6,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildRelease } from './build.mjs';
-import { checkLimitSeconds } from './manifest.mjs';
-import { compareVersions } from './resolve.mjs';
+import { SESSION_CONTEXT_BUDGET, buildRelease, builderIdentity, builderRoot } from './build.mjs';
+import { checkLimitSeconds, loadManifest, parseGitRef } from './manifest.mjs';
+import { baseManifestPath, lockPath } from './names.mjs';
+import { compareVersions, pinRemote, snapshotGit } from './resolve.mjs';
 import { git, readJson, run, writeJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 
@@ -63,6 +64,40 @@ function versionTag(domain, manifest) {
   return { name, ok: false, detail: `version ${version} is below the newest version tag v${newest}; ${raise}` };
 }
 
+// How much of the start text of a Claude session the harness uses (DH-2718); it only informs. A release without that text,
+// such as one for Codex alone, gives no result.
+function startupRules(releaseDir) {
+  const core = path.join(releaseDir, 'claude/hb-core/policy-core.md');
+  if (!fs.existsSync(core)) return [];
+  const used = fs.statSync(core).size;
+  const left = SESSION_CONTEXT_BUDGET - used;
+  const n = (x) => x.toLocaleString('en-US');
+  return [{ name: 'startup rules', ok: true, detail: `${n(used)} of ${n(SESSION_CONTEXT_BUDGET)} bytes used; ${left > 0 ? n(left) : 'none'} left for the rules of a project that uses this harness` }];
+}
+
+// The pins of the git bases a manifest extends, read before the manifest is checked, because loadManifest gives none for
+// one it refuses. It stops without a word at a step it cannot follow: loadManifest then refuses that step with its cause.
+function pinBases(file) {
+  const bases = {};
+  const seen = new Set();
+  try {
+    while (!seen.has(file)) {
+      seen.add(file);
+      const ref = readJson(file).extends;
+      if (!ref) break;
+      let dir;
+      if (ref.startsWith('git:')) {
+        const { url, constraint, path: sub } = parseGitRef(ref.slice(4));
+        const { version, tag, commit } = bases[ref] ?? pinRemote(ref, { url, constraint });
+        bases[ref] = { version, tag, commit };
+        dir = path.join(snapshotGit({ url }, commit), sub ?? '');
+      } else dir = ref.startsWith('hb:') ? path.join(builderRoot, 'profiles', ref.slice(3)) : path.resolve(path.dirname(file), ref);
+      file = baseManifestPath(dir) ?? dir;
+    }
+  } catch { /* see above */ }
+  return bases;
+}
+
 export async function validateDomain(folder, { checkRelease = validateRelease } = {}) {
   const domain = path.resolve(folder);
   let manifest;
@@ -77,6 +112,8 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
 
   const results = [domainTests(domain, manifest)];
   let release = null;
+  let bases = {};
+  const { version, revision } = builderIdentity();
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-domain-'));
   try {
     const project = path.join(scratch, 'project');
@@ -86,16 +123,20 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
     writeJson(path.join(project, 'hornbook.json'), { extends: domain });
     let built;
     try {
+      // Resolved once and pinned, so the build takes exactly the commits the result names, also when it fails.
+      const pin = (pins) => { bases = pins; writeJson(lockPath(project), { components: {}, bases }); };
+      pin(pinBases(path.join(project, 'hornbook.json')));
+      pin(loadManifest(project).bases);
       built = await buildRelease(project);
       release = built.id;
-      results.push({ name: 'build', ok: true, detail: built.id });
+      results.push({ name: 'build', ok: true, detail: built.id }, ...startupRules(built.dir));
     } catch (e) {
       results.push({ name: 'build', ok: false, detail: e.message });
     }
     if (!built) results.push({ name: 'release check', ok: false, detail: 'not run: the build failed' });
     else {
       try {
-        const r = await checkRelease(built.dir);
+        const r = await checkRelease(built.dir, undefined, { allowMissingProvider: true });
         results.push({ name: 'release check', ok: r?.ok === true, detail: r });
       } catch (e) {
         results.push({ name: 'release check', ok: false, detail: e.message });
@@ -105,5 +146,5 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10 });
   }
   results.push(versionTag(domain, manifest));
-  return { domain, release, ok: results.every((r) => r.ok), results };
+  return { domain, release, bases, builder: { version, revision }, ok: results.every((r) => r.ok), results };
 }

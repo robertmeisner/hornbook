@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ARCHON_DISABLED, archonEnv } from './archon.mjs';
-import { PROVIDER_RECEIPTS, engineHome, matchesProviderReceipt, providerReceipts } from './archon-home.mjs';
+import { MAINTAINED_PROVIDERS, PROVIDER_RECEIPTS, engineHome, matchesProviderReceipt, providerReceipts } from './archon-home.mjs';
 import { checkGateRules, checkSessionRules } from './build.mjs';
 import { CLAUDE_STRIPPED } from './claude-config.mjs';
 import { providerProfileFacts } from './host.mjs';
@@ -124,9 +124,15 @@ function workflowReports(res) {
   return reports;
 }
 
+// The provider hb installs itself that this engine warning calls missing; falsy for every other issue.
+const missingProvider = (issue) => issue?.level === 'warning' && issue.field === 'provider'
+  && MAINTAINED_PROVIDERS.find((id) => String(issue.message).startsWith(`Provider '${id}' is not installed.`));
+
 // Validates a candidate in a disposable project, so the active harness is never involved. The checks after install
 // do not depend on each other, so they run PARALLEL at a time and report in their fixed order.
-export async function validateRelease(releaseDir, runCommand = runAsync) {
+// allowMissingProvider (hb validate --domain only) passes a workflow whose only issues are missing providers and names
+// them: without a provider the engine does not check what depends on it, so a gate before activation never sets it.
+export async function validateRelease(releaseDir, runCommand = runAsync, { allowMissingProvider = false } = {}) {
   const release = readJson(path.join(releaseDir, 'release.json'));
   const tmp = os.tmpdir();
   const dir = fs.mkdtempSync(path.join(tmp, 'hb-validate-'));
@@ -184,6 +190,10 @@ export async function validateRelease(releaseDir, runCommand = runAsync) {
             if (own.length) {
               const issues = own.flatMap((r) => r.issues.map((i) => `${String(i?.level).toUpperCase()} [${i?.field}] ${i?.message}`));
               const valid = own.every((r) => r.valid);
+              const absent = own.flatMap((r) => r.issues.map(missingProvider));
+              if (allowMissingProvider && valid && absent.length && absent.every(Boolean)) {
+                return result(name, true, `provider not installed: ${[...new Set(absent)].join(', ')}; what depends on it was not checked`);
+              }
               return result(name, valid && !issues.length, issues.join('\n') || (valid ? '' : 'the engine calls it invalid'));
             }
             return async () => {

@@ -23,13 +23,13 @@ process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
 const TMP_VARS = ['TEMP', 'TMP', 'TMPDIR'];
 
 // validateRelease makes its disposable project in os.tmpdir(), so each call gets a fresh folder under TEST_TMP.
-async function validate(releaseDir, runCommand) {
+async function validate(releaseDir, runCommand, options) {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'os-tmp-'));
   const previous = Object.fromEntries(TMP_VARS.map((v) => [v, process.env[v]]));
   try {
     for (const v of TMP_VARS) process.env[v] = tmp;
     assert.equal(os.tmpdir(), tmp);
-    return await validateRelease(releaseDir, runCommand);
+    return await validateRelease(releaseDir, runCommand, options);
   } finally {
     for (const [v, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[v];
@@ -349,6 +349,33 @@ test('one engine call answers for the release and one for each model choice, and
       assert.deepEqual(failed, [{ name: `archon validate ${profile && `${profile}/`}${flow}`, ok: false, detail: 'WARNING [parse_warning] ignored' }]);
     }
   });
+});
+
+// DH-2718: the domain check allows a missing provider hb installs itself; hb upgrade and hb validate <release-dir> never do.
+test('a missing provider passes only for a caller that allows it', async () => {
+  const { rel, base: [bash, flow] } = await builtWithProfiles(['one'], 'dh-2718');
+  const absent = (id) => ({ level: 'warning', field: 'provider', nodeId: 'plan', message: `Provider '${id}' is not installed. Add it with: archon provider add ${id}`, hint: 'Install the provider.' });
+  const check = async (issues, options) => {
+    const { ok, results } = await validate(rel, (cmd, args) => { const cwd = args[args.indexOf('--cwd') + 1]; return engineAnswer(cwd, [bash, flow], { [flow]: issues }); }, options);
+    restored();
+    return { ok, detail: results.find((r) => r.name === `archon validate ${flow}`).detail };
+  };
+  const allow = { allowMissingProvider: true };
+  const text = (i) => `${i.level.toUpperCase()} [${i.field}] ${i.message}`;
+
+  assert.deepEqual(await check([absent('codex')]), { ok: false, detail: text(absent('codex')) });
+  // The engine warns once for each step, and the result names each provider once.
+  const allowed = await check([absent('codex'), absent('codex'), absent('claude')], allow);
+  assert.equal(allowed.ok, true, allowed.detail);
+  assert.equal(allowed.detail.match(/codex/g).length, 1, allowed.detail);
+  assert.match(allowed.detail, /claude.*not checked/);
+
+  const other = { level: 'warning', field: 'parse_warning', message: "Node 'plan': 'maxBudgetUsd' is not supported on this node type (loop)" };
+  const elsewhere = { ...absent('codex'), field: 'parse_warning' };
+  const refused = { ...absent('codex'), level: 'error' };
+  for (const issues of [[absent('codx')], [other], [absent('codex'), other], [elsewhere], [refused]]) {
+    for (const options of [undefined, allow]) assert.deepEqual(await check(issues, options), { ok: false, detail: issues.map(text).join('\n') });
+  }
 });
 
 test('profile validation keeps only active installations and reports each variant', async (t) => {

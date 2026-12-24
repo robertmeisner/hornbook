@@ -11,12 +11,12 @@ A review counts only when its reviewer did not build the change: a review by the
 
 - **Defects only.** Something that is wrong, breaks, loses or leaks data, lets the wrong thing through or stops the right thing. A blocker is a defect that the task's acceptance criteria or a normal supported use reaches, one that weakens the tests guarding the change, or one that loses data, breaks security or breaks the build. Not style, not a design you would prefer, not work the task did not ask for.
 - **Each finding** has an id, a severity and a text: `blocker` (must not land), `should` (a real defect the coordinator weighs) or `nit` (cosmetic; usually leave it out). A defect that only a rare case reaches — a platform or route the project does not test, a corrupted or partial repository, or an unusual input nobody reported — is a `should` finding with a proposed follow-up title, not a `blocker`; data loss, security loss and a broken build still block. The text names the file and line and the evidence: the input or the order of steps that shows the defect.
-- **The task's own change only.** Read `git diff origin/<integration>...origin/hb/task/<id>` (on a private workflow route, the same two branches under the route's refs that `hb task next-step <id>` names), and `git show --remerge-diff <merge>` for each merge the task branch made since the batch baseline that `hb task status <id>` prints. What the integration branch already had is not yours to raise.
+- **The task's own change only.** Read `git diff origin/<integration>...origin/hb/task/<id>` (on a private workflow route, the refs `hb task next-step <id>` names), and `git show --remerge-diff <merge>` for each merge the task branch made since the batch baseline that `hb task status <id>` prints. What the integration branch already had never blocks and is not searched for faults; a real fault met there is a `should` finding whose text begins `older than this change:`, unless the change worsens or newly reaches it.
 - **Project shape.** Each unit of work sits in its own file, as the `hb-project-shape` skill says; a break is a `should` finding, a `blocker` only when it causes a defect.
 
 ## The questions, by kind of change
 
-In 21 independent reviews of this harness's own changes, 17 found a real defect, and the questions that found them were specific to the kind of change. Ask every question of each kind the change touches.
+In 17 of 21 independent reviews of hb they found a real defect. Ask all of each kind the change touches.
 
 - **Every change**
   - [ ] Where does an agent meet each new rule or command of this change? A rule reachable only by reading a guide is a finding.

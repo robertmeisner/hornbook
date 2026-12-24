@@ -1,5 +1,5 @@
 // DH-1650: hb doctor shows the disk the project's run records use, summed over the workspace folders linked to the
-// project, without opening archon.db or writing anything. Scratch folders only; no Archon, no git.
+// project, without opening archon.db or writing anything. Scratch folders only; no Archon.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -167,6 +167,12 @@ test('DH-2910: without the source link, and from a linked worktree, the report c
   fs.symlinkSync(project, path.join(workspace('mine'), 'source'), 'junction');
   assert.deepEqual(report(worktree), expected, 'from a linked worktree');
   assert.deepEqual(printed(handBuilt(runRecords(worktree, { homes }))).filter((l) => l.startsWith('beside')), [`beside artifacts/runs: ${foreign} 3 KB`]);
+  // Runs started from the linked worktree lie in a workspace whose link leads there.
+  fs.rmSync(path.join(workspace('mine'), 'source'));
+  fs.symlinkSync(worktree, path.join(workspace('mine'), 'source'), 'junction');
+  fs.writeFileSync(journal, '');
+  assert.deepEqual(report(worktree), expected, 'a link to the linked worktree, asked from there');
+  assert.deepEqual(report(project), expected, 'a link to the linked worktree, asked from the main checkout');
   // With neither a link nor a readable journal nothing says whose folders these are.
   fs.rmSync(path.join(workspace('mine'), 'source'));
   fs.rmSync(journal);

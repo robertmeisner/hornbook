@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { isatty } from 'node:tty';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -20,8 +21,10 @@ try {
 if (!additionalContext) try { additionalContext = readFileSync(join(root, 'policy-core.md'), 'utf8'); } catch { /* a hook never blocks a session */ }
 
 // A summarised or cleared context forgets what hb start put into it. Claude Code runs this hook with --forget for those
-// two sources only (hooks.json, matcher "compact|clear"), so nothing is read from stdin and a session start never waits.
-// The session's orientation mark is removed, so the next hb command asks for hb start again. The agent session is the
+// two sources only (hooks.json, matcher "compact|clear"). The session's orientation mark is removed, so the next hb command
+// asks for hb start again. Helper agents share the mark of their lead, so a helper's own compaction keeps it: only its input
+// names an agent_id (a lead started under a named agent has an agent_type too). No or unreadable input clears the mark, and
+// a terminal is not read, so a run by hand never waits. A plain session start reads nothing. The agent session is the
 // first ancestor past shells whose program (argv[0], or the script node runs) is Claude Code or Codex, as in
 // src/session.mjs; the test seams count only under the test runner.
 const has = (file) => { try { lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
@@ -91,8 +94,15 @@ function forgetOrientation() {
     pid = Number(fields[1]);
   }
 }
+function helperContext() {
+  if (isatty(0)) return false; // not process.stdin, which can make a pipe non-blocking and the read below fail
+  try {
+    const id = JSON.parse(readFileSync(0, 'utf8'))?.agent_id;
+    return typeof id === 'string' && id !== '';
+  } catch { return false; }
+}
 if (process.argv.includes('--forget')) {
-  try { forgetOrientation(); } catch (e) { console.error(`hb: session mark not cleared: ${e.message}`); }
+  if (!helperContext()) try { forgetOrientation(); } catch (e) { console.error(`hb: session mark not cleared: ${e.message}`); }
   process.exit(0);
 }
 

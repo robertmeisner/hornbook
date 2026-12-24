@@ -287,10 +287,11 @@ const sameBytes = (a, b) => fs.readFileSync(a).equals(fs.readFileSync(b));
 // Codex (0.177.3) lists skills by name only unless this is off, so an agent cannot see when to load one.
 const SHOW_SKILLS = 'features.omit_skill_descriptions = false # false: agents see when to use each skill, true: names only. Added a [features] table? Run hb sync while this line says false; if it says true, move that choice into the table and delete this line.';
 // hb's own line, wherever it stands: an hb that does not know it leaves it below the block, like a line of the person's.
-const dropShowSkills = (text) => text.replace(/^features\.omit_skill_descriptions = false # false: agents see.*(?:\r?\n|$)/gm, '');
+// Some Windows programs start the file with a byte order mark (\uFEFF), which Codex takes only as the first character.
+const dropShowSkills = (text) => text.replace(/^(\uFEFF?)features\.omit_skill_descriptions = false # false: agents see.*(?:\r?\n|$)/gm, '$1');
 // Codex does not start on that line next to a features table of the person's own, or next to their own choice for the same key.
 // Only the keys above the first table header and a [features] table can be it: a features entry in a profile is another key.
-const featuresText = (text) => text.split(/^(?=[ \t]*\[)/m).filter((part) => !/^[ \t]*\[(?![ \t]*["']?features["']?[ \t]*\])/.test(part)).join('');
+const featuresText = (text) => text.replace(/^\uFEFF/, '').split(/^(?=[ \t]*\[)/m).filter((part) => !/^[ \t]*\[(?![ \t]*["']?features["']?[ \t]*\])/.test(part)).join('');
 const ownFeatures = (text) => /^[ \t]*(?:\[[ \t]*["']?features["']?[ \t]*\]|["']?features["']?[ \t]*(?:=|\.[ \t]*["']?omit_skill_descriptions\b))/m.test(featuresText(text));
 const skillsUndecided = (text) => ownFeatures(text) && !/^[^#\n]*omit_skill_descriptions/m.test(featuresText(text));
 
@@ -302,21 +303,21 @@ function applyCodexConfig(project, policy, skipped) {
     skipped.push(SKIP_DEV_INSTRUCTIONS);
     return null;
   }
-  // Root keys must precede any TOML table, so the block goes first.
+  // Root keys must precede any TOML table, so the block goes first, behind a byte order mark.
   const block = `${BLOCK_START}\ndeveloper_instructions = ${JSON.stringify(policy)}\n${ownFeatures(body) ? '' : `${SHOW_SKILLS}\n`}${BLOCK_END}\n`;
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) {
     skipped.push(SKIP_CONFIG_TRACKED);
     return null;
   }
   if (skillsUndecided(body)) skipped.push(SKIP_FEATURES);
-  writeFile(file, block + body);
+  writeFile(file, body.replace(/^\uFEFF?/, (mark) => mark + block));
   setGitExclude(project, '.codex/config.toml', true);
   return { file: '.codex/config.toml', kind: 'toml-block', created: !text };
 }
 
 function stripBlock(text) {
-  return dropShowSkills(text.replace(/^# >>> (dev-harness|hornbook) \(managed, regenerated on activation\)\r?\n([\s\S]*?)^# <<< \1\r?\n?/gm,
-    (_, name, body) => body.replace(/^[ \t]*developer_instructions[ \t]*=.*(?:\r?\n|$)/gm, '')));
+  return dropShowSkills(text.replace(/^(\uFEFF?)# >>> (dev-harness|hornbook) \(managed, regenerated on activation\)\r?\n([\s\S]*?)^# <<< \2\r?\n?/gm,
+    (_, mark, name, body) => mark + body.replace(/^[ \t]*developer_instructions[ \t]*=.*(?:\r?\n|$)/gm, '')));
 }
 
 // One handler merged into .codex/hooks.json under its event; hb never writes a tracked file (the caller names its skip)

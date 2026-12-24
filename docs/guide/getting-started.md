@@ -481,7 +481,7 @@ Skipped machine-local entries:
 ]
 ```
 
-- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy, nor the setting in the next point. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
+- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy, nor the setting in the next point. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes. If the file begins with a byte order mark, the invisible mark some Windows programs write, hb keeps it as the first character, because Codex does not start when anything stands before it; `hb sync` also repairs a file in which an earlier hb wrote its lines above the mark.
 - Codex (checked on 0.177.3 and 0.179.0) lists skills by name only unless its feature `omit_skill_descriptions` is `false`. hb's block sets that, so agents see when to use each skill.
   - **What it costs.** The list then holds the description of every skill Codex knows, your own ones too, in every session and every subagent: about 80 tokens for each skill, measured as 3,650 to 4,050 tokens in the recorded app sessions of one computer.
   - **How to turn it off.** Change `false` to `true` in hb's line; hb keeps that choice. In a `[features]` table of your own, set `omit_skill_descriptions = true`.

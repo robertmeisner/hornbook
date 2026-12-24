@@ -8,6 +8,8 @@ import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { pageRecordPath } from '../src/ui-state.mjs';
 import { runSources } from '../src/ui-run-sources.mjs';
+import { statePath } from '../src/names.mjs';
+import { sha256 } from '../src/util.mjs';
 
 const at = '2026-10-01T10:00:00.000Z';
 const row = { run: 'a'.repeat(64), attempt: 'b'.repeat(64), at, status: 'running', task: 'DH-1', workflow: 'hornbook-task' };
@@ -101,10 +103,35 @@ function fixture(entries = [studio]) {
     if (!files.has(file)) throw Error('private read error');
     return files.get(file);
   });
-  return { reads, files, show: (ms = 0, query = '') => render(new URLSearchParams(query), instant + ms) };
+  return { reads, files, show: (ms = 0, query = '', ...open) => render(new URLSearchParams(query), instant + ms, ...open) };
 }
 
 const running = html => /id="running-now"[\s\S]*?<\/section>/.exec(html)?.[0].includes('</span>Running</span>') ?? false;
+
+// DH-2897: a run somebody cancelled is neither failed nor passed, and a run names its task where its project is open here.
+test('a cancelled run reads cancelled and stands under Other', () => {
+  const { show, files } = fixture();
+  files.set(path.resolve(studio.file), { ...report, runs: [{ ...row, status: 'cancelled' }] });
+  const cancelled = show(0, 'state=other');
+  assert.match(cancelled, /<\/span>Cancelled<\/span>/);
+  assert.doesNotMatch(cancelled, /run-title/);
+  assert.match(show(0, 'state=failed'), /No run matches this filter/);
+});
+
+test('a run names its task where its project is open here and the task list is there', () => {
+  const { show, files } = fixture();
+  const dir = boxFor('titles').root, project = { key: 'other', name: 'other', dir };
+  fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
+  fs.writeFileSync(statePath(dir, 'runs.jsonl'), '{"run":"held-1","launch":"l-1"}\n');
+  const there = { ...row, run: sha256('held-1'), status: 'passed' };
+  files.set(path.resolve(studio.file), { ...report, runs: [there, { ...there, run: 'e'.repeat(64) }] });
+  const titles = new Map([[project, new Map([['DH-1', 'Every <price> is right']])]]);
+  const cells = html => [...html.matchAll(/<td class="run-lead">([\s\S]*?)<\/td>/g)].map(m => m[1]).sort();
+  const link = '<a class="task-link" href="/p/other/task/DH-1">DH-1</a>';
+  assert.deepEqual(cells(show(0, '', [project], titles)), [`${link} <span class="run-title">Every &lt;price&gt; is right</span>`, 'DH-1'], 'a run of a project that is not open keeps its number');
+  assert.deepEqual(cells(show(0, '', [project], new Map())), [link, 'DH-1'], 'as before without a list');
+  assert.deepEqual(cells(show(0, '', [project])), [link, 'DH-1']);
+});
 
 test('observation age includes both endpoints and ignores event age', () => {
   const { show, files } = fixture();

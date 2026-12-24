@@ -70,6 +70,32 @@ test('the shared row draws a run as six cells, its run id in the workflow link\'
   assert.ok(cells[5].includes(`<time class="ticking" datetime="${new Date(AT).toISOString()}">9 min 35 s</time>`), 'Elapsed counts from the start');
 });
 
+// DH-2897: a run names its task from the task list the panel keeps, where it is there.
+test('the title of the task stands under its number in a run row, and a row without one is as before', () => {
+  const project = { key: 'shop' }, row = { run: SETTLED, task: 'DH-7', workflow: 'hornbook-groom', verdict: 'passed', at: new Date(AT).toISOString() };
+  const link = '<a class="task-link" href="/p/shop/task/DH-7">DH-7</a>';
+  assert.equal(runCells(project, { ...row, title: 'Seven <b>& more' }, NOW)[0], `<td class="run-lead">${link} <span class="run-title">Seven &lt;b&gt;&amp; more</span></td>`);
+  for (const title of [undefined, null, '']) assert.equal(runCells(project, { ...row, title }, NOW)[0], `<td class="run-lead">${link}</td>`);
+});
+
+test('the Workflows list and the page of a run name the task once its list is there, and wait for none', async (t) => {
+  const { project, ctx } = fixture(t);
+  project.ledger = 'f'.repeat(40);
+  const draw = async (read, ...rest) => WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows', ...rest], query: new URLSearchParams(), ctx, read });
+  const asked = [];
+  const list = async (_, args) => { asked.push(args.join(' ')); return { tasks: [{ id: 'DH-7', title: 'Seven' }] }; };
+  const title = '<span class="run-title">Seven</span>';
+  assert.equal((await draw(list)).split(title).length - 1, 2, 'both rows');
+  assert.ok((await draw(list, 'run', SETTLED)).match(/<p class="run-summary">[\s\S]*?<\/p>/)[0].includes(`DH-7</a> ${title}`), 'the page of a run');
+  assert.deepEqual([...new Set(asked)], [`list --all --ref ${project.ledger} --no-fetch`], 'the list with every task, which the panel keeps');
+  for (const [name, read] of [['not there yet', () => new Promise(() => {})], ['not readable', async () => { throw new Error('no ledger'); }]]) {
+    for (const rest of [[], ['run', SETTLED]]) {
+      const html = await draw(read, ...rest);
+      assert.ok(html.includes('>DH-7</a>') && !html.includes('class="run-title"'), `a list that is ${name}`);
+    }
+  }
+});
+
 test('the Overview, the Workflows list and a task page draw the same run with the same six cells', async (t) => {
   const got = await pages(fixture(t));
   const shared = (id, pressed) => {

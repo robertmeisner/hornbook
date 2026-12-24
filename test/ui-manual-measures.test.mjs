@@ -46,7 +46,7 @@ test('each page has a section per panel, each with what it shows, the rule and h
 const COHORT = 'hornbook-task.implement=claude/claude-opus-5-5 high';
 const window = { since: '2026-11-24T00:00:00.000Z', until: '2026-12-01T00:00:00.000Z', rows: [{ measureId: 'runs.count', dimensions: {}, value: 3, sampleSize: 3, cohort: COHORT }] };
 const REPORT = { schemaVersion: 2, measures: { 'runs.count': { name: 'Runs', definition: 'Runs', unit: 'runs', source: 'runs.jsonl', observed: 'run' } },
-  projects: [{ project: '/p', coverage: {}, cohorts: [{ key: COHORT, workflow: 'hornbook-task', steps: [{ step: 'implement', provider: 'claude', model: 'claude-opus-5-5', class: 'frontier', effort: 'high' }] }],
+  projects: [{ project: '/p', coverage: {}, releases: [{ release: 'hornbook-0.12.299', at: '2026-11-26T10:00:00.000Z' }], cohorts: [{ key: COHORT, workflow: 'hornbook-task', steps: [{ step: 'implement', provider: 'claude', model: 'claude-opus-5-5', class: 'frontier', effort: 'high' }] }],
     cohortChange: { onlyCurrent: [], onlyPrevious: [] }, current: window, previous: window }] };
 const metrics = async (project, args) => (args.includes('--view') ? { schemaVersion: 2, projects: [{ project: '/p', columns: [] }] } : REPORT);
 
@@ -73,7 +73,7 @@ test('Workflows, a run, Metrics, Improvements, the Links layout and Setup link t
       [['<h2>Step graph</h2>', 'workflows#the-step-graph'], ['<h2>Steps</h2>', 'workflows#a-runs-steps']], []],
     ['/p/shop/metrics', '<h1>Metrics</h1>', 'metrics#metrics',
       [['<span class="label">Cohort</span>', 'metrics#the-model-cohort'], ['<h2>Median build time per day</h2>', 'metrics#the-build-time-chart'], ['<h2 class="all-measures">Measures</h2>', 'metrics#the-measure-tables']],
-      ['metrics#the-headline-tiles', 'metrics#the-six-week-trend-and-release-ticks']],
+      ['metrics#the-six-week-trend-and-release-ticks']],
     ['/p/shop/improvements', '<h1>Improvements</h1>', 'improvements#improvements',
       [['<h2>Optimisation log</h2>', 'improvements#the-optimisation-log'], ['<h2>Suggestions from runs</h2>', 'improvements#suggestions-from-runs'], ['<h2>Lessons on tasks</h2>', 'improvements#lessons-on-tasks']], []],
     ['/p/shop/tasks?links=1', '<h1>Tasks</h1>', 'connections#the-links-diagram', [], []],

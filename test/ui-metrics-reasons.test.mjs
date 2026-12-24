@@ -21,16 +21,16 @@ const question = { verdict: 'blocked', problems: ['review not started: a questio
 const limit = { verdict: 'blocked', stopped: { reason: 'cost' }, nodes: {} };
 const unclear = { verdict: 'blocked', nodes: {} };
 
-// A project whose journal names one run per entry { id, record, cohort, workflow, artifacts }, and its report: `first` and
+// A project whose journal names one run per entry { id, record, cohort, workflow, artifacts, journal: more fields of its row }, and its report: `first` and
 // `builds` are the first-time passes and the builds its first-pass rate counts.
 function projectOf(entries, { first, builds }) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'reasons-'));
-  const rows = entries.map(({ id, record, workflow = BUILD, artifacts = `artifacts/${id}` }, i) => {
+  const rows = entries.map(({ id, record, workflow = BUILD, artifacts = `artifacts/${id}`, journal }, i) => {
     if (record) {
       fs.mkdirSync(path.join(dir, 'artifacts', id), { recursive: true });
       fs.writeFileSync(path.join(dir, 'artifacts', id, 'run-record.json'), JSON.stringify({ run: id, workflow, ...record }));
     }
-    return { run: id, workflow, verdict: record?.verdict ?? 'blocked', at: new Date(NOW - (i + 1) * 3600000).toISOString(), ...(artifacts && { artifacts }) };
+    return { run: id, workflow, verdict: record?.verdict ?? 'blocked', at: new Date(NOW - (i + 1) * 3600000).toISOString(), ...(artifacts && { artifacts }), ...journal };
   });
   fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
   fs.writeFileSync(statePath(dir, 'runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
@@ -79,11 +79,22 @@ test('four reasons: the fold names the three most frequent with their numbers an
     { id: 'other-group', record: checks, cohort: OTHER },
     { id: 'a-groom', record: checks, workflow: 'hornbook-groom' }], { first: 1, builds: 12 });
   const { summary, body, runs } = foldOf(await settled(of));
-  assert.equal(summary, '11 builds did not pass at first: passed after a repair round (4), checks failed (3), stopped at a question (2)');
+  assert.equal(summary, '11 builds did not pass at first: passed after a repair round (4), checks failed (3), stopped at a question (2) and 2 others');
   assert.deepEqual(runs, misses.map((m) => m.id).sort(), 'every build that did not pass at first links its run, and no other');
   const order = ['Passed after a repair round', 'repair-1', 'Checks failed', 'checks-1', 'Stopped at a question', 'question-1', 'Reached a limit', 'limit-1'].map((part) => body.indexOf(part));
   assert.ok(order.every((at, i) => at >= 0 && at > (order[i - 1] ?? -1)), `by reason, the most frequent first: ${order}`);
   assert.match(text(body), /\b1 more build cannot be listed\b/, 'the build the rate counts and no record shows is named');
+});
+
+// DH-2897: src/ui-run-reason.mjs alone says whether somebody cancelled a run.
+test('a build somebody cancelled counts as cancelled, with and without a name, and one other group reads as one', async () => {
+  const cancelled = { verdict: 'blocked', status: 'cancelled', problems: ['run status is cancelled'], nodes: { implement: 'stopped' } };
+  const of = projectOf([{ id: 'named-1', record: checks, journal: { cancelledBy: 'human:sam' } }, { id: 'bare-1', record: { ...cancelled, verdict: 'cancelled' } },
+    { id: 'named-2', record: cancelled, journal: { cancelledBy: 'human:sam' } }, { id: 'checks-1', record: checks }, { id: 'checks-2', record: checks }, { id: 'findings-1', record: limit },
+    { id: 'question-1', record: question }], { first: 1, builds: 8 });
+  const { summary, body } = foldOf(await settled(of));
+  assert.equal(summary, '7 builds did not pass at first: cancelled (3), checks failed (2), stopped at a question (1) and 1 other');
+  assert.ok(body.indexOf('<h3>Cancelled</h3>') < body.indexOf('run/named-1"') && body.indexOf('run/bare-1"') < body.indexOf('<h3>Checks failed</h3>'));
 });
 
 test('no reason recorded: the fold gives the number and the links and guesses nothing', async () => {

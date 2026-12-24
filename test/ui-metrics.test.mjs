@@ -735,6 +735,20 @@ test('dashboard: a period without any run says once that nothing ran', async (t)
   });
 });
 
+// DH-2897: a count nobody could work out (null) comes from runs that are recorded, so the page does not say nothing ran.
+test('dashboard: runs whose records cannot be read here are named as such, with the way to them and no comparison of models', async (t) => {
+  await withPage(t, groupsReader([['unknown', null]]), async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics'));
+    assert.match(body, /<p class="empty">Runs of this period are recorded, but their records cannot be read on this computer\. <a href="\/p\/shop\/workflows">See them on Workflows<\/a><\/p>/);
+    for (const part of ['Nothing ran in this period', 'id="metrics-compare"', 'Model comparison', 'class="tile"']) assert.ok(!body.includes(part), `no ${part}`);
+  });
+  await withPage(t, groupsReader([['none', 0], ['unknown', 0]]), async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics'));
+    assert.match(body, /<p class="empty">Nothing ran in this period<\/p>/);
+    assert.ok(!body.includes('cannot be read on this computer'));
+  });
+});
+
 // DH-1339: the dashboard names only the shown cohort; the other real cohorts and the cohort key wait behind a closed toggle.
 const GPT = 'hornbook-task.review=codex/gpt-6.2-sol high';
 const withCohorts = (keys) => () => {

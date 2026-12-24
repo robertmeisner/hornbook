@@ -189,16 +189,22 @@ const report = () => ({
   }],
 });
 
-test('DH-1915 criterion 1: the Metrics how line keeps each label with its "?" in one group that does not wrap inside', async () => {
-  // Its own project key, so the view's kept report of the other cases never answers this one.
-  const project = { key: 'tiles', name: 'tiles', dir: '/nowhere' };
-  const metrics = await settled(() => METRICS_VIEW.route({ project, parts: ['p', 'tiles', 'metrics'], query: new URLSearchParams(), ctx: { now: NOW }, metrics: async () => report() }));
-  const line = metrics.match(/<p class="dash-how">([\s\S]*?)<\/p>/);
-  assert.ok(line, 'Metrics draws its how line');
-  const groups = [...line[1].matchAll(/<span class="how-pair">([^<]+)(<a class="how-link"[^>]*>\?<\/a>)<\/span>/g)].map((m) => m[1]);
-  assert.deepEqual(groups, ['Headline tiles', 'Six-week trend'], 'each label and its mark share one group');
-  assert.equal(anchors(line[1]).length, 2, 'no mark sits outside a group');
-  assert.match(rule(PAGE, '.dash-how .how-pair'), /white-space:nowrap/, 'a group never breaks inside');
+test('DH-2897: above the Metrics tiles stands only the sign of an activated release with the "?" of the trend, and only where a release was activated', async () => {
+  // Each case has its own project key, so the view's kept report of another never answers it.
+  const top = async (key, releases) => {
+    const project = { key, name: key, dir: '/nowhere' }, data = report();
+    data.projects[0].releases = releases;
+    const body = await settled(() => METRICS_VIEW.route({ project, parts: ['p', key, 'metrics'], query: new URLSearchParams(), ctx: { now: NOW }, metrics: async () => data }));
+    const at = body.indexOf('<div class="dash-tiles">');
+    assert.ok(at > 0, 'Metrics draws its tiles');
+    // What stands between the opening of the tiles' part and the tiles.
+    return body.slice(body.indexOf('<div id="metrics-trend"'), at);
+  };
+  assert.equal(anchors(await top('quiet', [])).length, 0, 'no line without a release');
+  const marked = await top('tiles', [{ release: 'hornbook-0.12.299', at: '2026-12-08T10:00:00.000Z' }]);
+  assert.doesNotMatch(marked, /Headline tiles|Six-week trend</);
+  assert.match(marked, /Release activated<\/span><a class="how-link" href="[^"]*#the-six-week-trend-and-release-ticks"/);
+  assert.equal(anchors(marked).length, 1);
 });
 
 // DH-2880: a card's first line is one sentence on what the view is for; a longer help text stays whole under More.

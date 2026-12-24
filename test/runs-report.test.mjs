@@ -432,3 +432,17 @@ test('a failed-state stop and a run without stops keep their full wall time', as
   const { quotaStops, ...none } = QUOTA_RUN;
   assert.deepEqual((await quotaRow(none)).wallMs, { value: 259320000, count: 1 });
 });
+
+// DH-2897: a run record keeps 1,000 characters of a step's error, enough for the cause at its end (the record hb writes is
+// checked in test/run-settled-check.test.mjs), and the report reads such a record as it reads an older one.
+test('a new run record keeps 1,000 characters of an error of 1,200, and hb runs report reads it as before', async () => {
+  const { nodeErrorsOf } = await import('../src/archon.mjs');
+  const { calculateReport } = await import('../src/runs.mjs');
+  const said = 'the lock file names a package nobody installed; '.repeat(25).slice(0, 1200);
+  const nodeErrors = nodeErrorsOf?.([{ nodeId: 'verify', state: 'failed', error: said }, { nodeId: 'implement', state: 'completed', error: 'no failure' }]);
+  assert.deepEqual(nodeErrors, { verify: said.slice(0, 1000) });
+  const report = (errors) => calculateReport(JSON.stringify({ run: 'r', workflow: 'hornbook-task', verdict: 'blocked' }),
+    new Map([['r', { ...QUOTA_RUN, nodes: { verify: 'failed' }, nodeErrors: errors }]]), { days: '1', end: '2026-11-07' });
+  assert.equal(report(nodeErrors).releases[0].builds, 1);
+  assert.deepEqual(report(nodeErrors), report({ verify: said.slice(0, 300) }));
+});

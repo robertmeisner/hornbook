@@ -204,8 +204,10 @@ export async function detailFixture(extra = {}) {
   ]);
   // DH-1739: the failed, cancelled and paused runs, each with its own verdict and start.
   for (const [i, { id, art }, verdict, end] of [[5, f.failed, 'blocked', 300], [6, f.cancelled, 'cancelled', 120], [7, f.paused, 'paused', 200], [8, f.finished, 'passed', 300]]) {
-    journal.push({ launch: `l${i}`, run: id, workflow: 'fixture-build', task: 'DH-1' },
-      { run: id, workflow: 'fixture-build', task: 'DH-1', verdict, artifacts: art, at: at(end), startedAt: at(0), ...(verdict === 'paused' ? {} : { completedAt: at(end) }), claudeConfig: { dir: claudeDir } });
+    // DH-2897: a stopped run with a newer run of its task shows that run in place of its advice, so the failed one has its own.
+    const task = i === 5 ? 'DH-6' : 'DH-1';
+    journal.push({ launch: `l${i}`, run: id, workflow: 'fixture-build', task },
+      { run: id, workflow: 'fixture-build', task, verdict, artifacts: art, at: at(end), startedAt: at(0), ...(verdict === 'paused' ? {} : { completedAt: at(end) }), claudeConfig: { dir: claudeDir } });
   }
   writeJsonl(statePath(dir, 'runs.jsonl'), journal);
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }], version: '0.17.1' });

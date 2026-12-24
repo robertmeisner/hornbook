@@ -8,6 +8,7 @@
 // each fact on a narrow window without a sideways scroll.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import test, { after, before, describe } from 'node:test';
 import { statePath } from '../src/names.mjs';
 import { drawn, findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
@@ -118,6 +119,32 @@ describe('the pages that show runs, drawn', { skip }, () => {
       problems.push(...found.map((line) => `${view} ${width}: ${line}`));
     }
     assert.deepEqual(problems, []);
+  });
+
+  test('the bars of Where the time went share both edges, and the chosen filter of Workflows lies in the window', async () => {
+    // A run of three lanes, whose times and shares are of different widths.
+    const run = ID(33), took = { prepare: 9_000, build: 4_000_000, review: 62_000 }, steps = Object.keys(took);
+    const file = path.join(f.dir, '.archon', 'workflows', 'hornbook', 'laned-build', 'laned-build.yaml'), art = path.join(f.ws, 'artifacts', 'runs', run);
+    for (const folder of [path.dirname(file), art]) fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(file, `name: laned-build\nnodes:\n${steps.map((id, i) => `  - id: ${id}\n    # hb:lane ${['Prepare', 'Builder', 'Independent reviewer'][i]}\n${i ? `    depends_on: [${steps[i - 1]}]\n` : ''}    bash: |\n      true\n`).join('')}`);
+    fs.writeFileSync(path.join(art, 'run-record.json'), JSON.stringify({ run, workflow: 'laned-build', status: 'completed', verdict: 'passed', startedAt: iso(0), completedAt: iso(4_100_000),
+      nodes: Object.fromEntries(steps.map((id) => [id, 'completed'])), stepUsage: Object.fromEntries(steps.map((id) => [id, { durationMs: took[id] }])) }));
+    fs.appendFileSync(statePath(f.dir, 'runs.jsonl'), [{ launch: 'l33', run, workflow: 'laned-build' }, { run, workflow: 'laned-build', verdict: 'passed', at: iso(4_100_000), artifacts: art }]
+      .map((row) => `${JSON.stringify(row)}\n`).join(''));
+    const wide = new URL(`/p/shop/workflows/run/${run}`, f.url).toString(), chosen = new URL('/p/shop/workflows?verdict=cancelled', f.url).toString();
+    for (const width of [390, 1440]) {
+      const bars = await inPage(browser, wide, { width, scheme: 'light' }, () => [...document.querySelectorAll('.lane-times .bar')].map((el) => {
+        const r = el.getBoundingClientRect();
+        return `${r.left.toFixed(1)} to ${r.right.toFixed(1)}`;
+      }));
+      assert.equal(bars.length, 3, 'one bar for each lane');
+      assert.equal(new Set(bars).size, 1, `at ${width} px the bars run from ${bars.join(', ')}`);
+      const chips = await inPage(browser, chosen, { width, scheme: 'light' }, () => [...document.querySelectorAll('.fchip[aria-current]')].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { name: el.textContent, inside: r.left >= 0 && r.right <= document.documentElement.clientWidth };
+      }));
+      assert.deepEqual(chips, [{ name: 'All', inside: true }, { name: 'Cancelled', inside: true }], `at ${width} px`);
+    }
   });
 
   test('on a narrow window every table of a run page shows each fact with its name and nothing scrolls sideways', async () => {

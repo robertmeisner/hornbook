@@ -631,11 +631,12 @@ test('no console running: no console line, the recorded history stays, no warnin
   assert.equal(s.stub.requests.length, 0, 'an unstarted console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
   assert.ok(run.includes(`${SIGN('done', 'Passed')}</h1>`), 'the recorded verdict stays, as the title badge (DH-1838)');
-  const graph = /<section class="panel graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
-  assert.match(graph, /<h2>Step graph<\/h2>/, 'the step graph section is drawn');
   assert.ok(!run.includes('no step graph is drawn') && !run.includes('class="muted idle"'), 'no console line in place of the graph');
   // The fixture's journal names an artifacts folder that is not this run's, so its record is refused and named, not read.
-  assert.match(graph, /Run record is unavailable: its artifacts folder is not this run&#39;s\./);
+  // DH-2897: with neither a record nor a console nobody knows its steps, so no graph is drawn.
+  assert.ok(!run.includes('graph-section'), 'no graph of steps nobody knows');
+  assert.equal(run.split('The details of this run are not on this computer.').length, 2, 'the page says so once');
+  assert.match(run, /Recorded sources are not read: its artifacts folder is not this run&#39;s\./);
   assert.ok(!run.includes('step graph is unavailable') && !run.includes('Archon console is unavailable'), 'no console warning on the run page');
   assert.equal(s.stub.requests.length, 0);
 });
@@ -863,7 +864,10 @@ nodes:
     const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
     const bar = barOf(html, step);
     assert.ok(bar, step);
-    assert.equal(bar.match(/<span class="model">([^<]+)</)?.[1] ?? null, expected, 'bar ' + n);
+    // DH-2897: a finished step's model stands in the list beside the graph, not in its box.
+    const named = html.split('<strong>' + step + '</strong> · ')[1]?.split('</div>')[0];
+    if (named) assert.doesNotMatch(bar, /class="model"/, 'no model in the box ' + n);
+    assert.equal((named ?? bar).match(/<span class="model">([^<]+)</)?.[1] ?? null, expected, 'bar ' + n);
     const card = html.split('data-card="' + step + '"')[1]?.split('</aside>')[0];
     if (expected) assert.ok(card?.includes(expected), 'card ' + n);
     else assert.doesNotMatch(card, /opus|gpt-6/);
@@ -1297,6 +1301,8 @@ test('today: runs settled today, pass rate and medians with their counts; earlie
   for (const q of ['', '?verdict=blocked&task=DH-9']) {
     const body = await page(s.url, `/p/shop/workflows${q}`);
     assert.equal(strip(body), `4 delivery runs today UTC 75% passed ${duration(20 * MIN)} median time · 3 runs $2.50 median cost · 4 runs`, `${q || 'no filter'}: the strip`);
+    const figures = [...body.split('<ul class="today"')[1].split('</ul>')[0].matchAll(/<b>([^<]*)<\/b>/g)].map((m) => m[1]);
+    assert.deepEqual(figures, ['4\u00a0delivery runs', '75%', '20\u00a0min 00\u00a0s', '$2.50'], 'a number and its unit share a line (DH-2897)');
   }
   writeJournal(s.dir, s.b, [{ run: ID(907), task: 'DH-1', verdict: 'passed', at: iso(-MIN), record: false, usd: 0 }]);
   const unmeasured = await page(s.url, '/p/shop/workflows');
@@ -1565,4 +1571,8 @@ test('narrow chips', () => {
   assert.doesNotMatch(label, /var\(--panel\)/);
   assert.match(chips, /(^|;)flex-wrap:nowrap(;|$)/, 'a chip group stays on one row');
   assert.match(chips, /(^|;)overflow-x:auto(;|$)/, 'the row scrolls sideways in its own box');
+  // DH-2897: the chosen filter stands first after its label.
+  const order = (css) => Number(/(?:^|;)order:(-?\d+)/.exec(css ?? '')?.[1] ?? 0);
+  const chosen = order(/\.fchip\[aria-current\]\{([^}]*)\}/.exec(narrow)?.[1]);
+  assert.ok(order(label) < chosen && chosen < 0, `label ${order(label)}, chosen ${chosen}, the other chips 0`);
 });

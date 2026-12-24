@@ -232,7 +232,7 @@ Before a launch starts Archon, after the day spend limit check, hb reads the fre
 disk: 40.0 GB free under ~/.archon/workspaces, 15.0 GB needed (disk.runGB), 25.0 GB left after the run
 ```
 
-- **Too little free space.** When less than `disk.runGB` is free, hb refuses with the same facts and `nothing launched` before it writes a run message or a delivery line and before Archon makes a worktree, for example `disk: 10.0 GB free under ~/.archon/workspaces, below the 15.0 GB one run needs (disk.runGB 15); free space there or lower disk.runGB in hornbook.json, then start the run again; nothing launched`. A refusal deletes nothing; free the space yourself and start the run again.
+- **Too little free space.** When less than `disk.runGB` is free, hb refuses with the same facts and `nothing launched` before it writes a run message or a delivery line and before Archon makes a worktree, for example `disk: 10.0 GB free under ~/.archon/workspaces, below the 15.0 GB one run needs (disk.runGB 15); free space there, or lower disk.runGB in hornbook.json, run hb build --bump patch and hb apply, and commit what hb apply lists; then start the run again; nothing launched`. A refusal deletes nothing; free the space yourself and start the run again.
 - **No setting.** Without `disk.runGB` the line gives the free space and says `disk.runGB is not set`, and the run starts as before.
 - **Unreadable.** When the free space cannot be read, the line names the folder and the read error, and the run starts as before.
 

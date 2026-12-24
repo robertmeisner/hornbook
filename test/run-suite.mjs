@@ -10,7 +10,7 @@ import { changedNames, usesNames } from './changed-names.mjs';
 import { collectLeaks } from './process-leaks.mjs';
 import { overBudget, readSeconds } from './test-seconds.mjs';
 import { diskRoot, fixturesFolder, prepareTestRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
-import { storeDir } from '../src/util.mjs';
+import { isMain, storeDir } from '../src/util.mjs';
 
 export { testRoot };
 // Every test may run for TEST_TIMEOUT_MS (DH-169): one that does not settle fails, and its file's other tests still run.
@@ -619,7 +619,7 @@ function realHome() {
   try { return os.userInfo().homedir; } catch { return os.homedir(); }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
   const given = process.argv.slice(2);
   // --part=<i>/<n> is a whole-suite run in everything but the files its main start takes (DH-2754).

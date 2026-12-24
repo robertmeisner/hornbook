@@ -660,7 +660,11 @@ export default {
         const before = current && normativeValues(current);
         const diff = before ? Object.keys(before).filter((k) => canonical(before[k]) !== canonical(newValues[k])) : [];
         const rolesOnly = diff.length > 0 && diff.every((k) => ROLE_FIELDS.includes(k));
-        const groomed = !!current && countedReceipts(model, id).valid.some((r) => r.type === 'draft' || r.type === 'migrated');
+        // A task at READY or later counts as groomed without a draft: an older release filed complete cards with none.
+        // CLOSED ranks above every stage but is no approval.
+        const stage = current && model.derived(id).stage;
+        const groomed = !!current && ((stage !== CLOSED && STAGE[stage] >= STAGE.READY)
+          || countedReceipts(model, id).valid.some((r) => r.type === 'draft' || r.type === 'migrated'));
         const named = current && { ...current, meta: { ...current.meta, owner: parsed.meta.owner ?? '' } };
         const bridges = rolesOnly && groomed && (coordinatorFor(model, current, actor.id) || roleFor(model, current, 'po', actor.id)
           || roleFor(model, current, 'owner', actor.id) || roleFor(model, named, 'owner', actor.id));
@@ -740,7 +744,8 @@ export default {
   // Replace a groomed, READY or claimed task's paths and record a path-change receipt binding the old and new versions.
   // The gates follow a verified chain of such receipts, so earlier grills, rechecks, adjudications, READY approvals and
   // the active claim keep counting. Only the coordinator or PO (or a recorded delegate) may change the paths; hand edits
-  // through hb task save keep their current behaviour and break the chain.
+  // through hb task save keep their current behaviour and break the chain. The stage alone decides whether a task is far
+  // enough: a card filed complete by an older release holds no draft receipt.
   paths(opts) {
     const [id, ...raw] = opts._;
     if (!id || !raw.length) throw new Error('paths needs a task and one or more repository file paths');
@@ -759,15 +764,11 @@ export default {
       const t = task(model, id);
       const kids = model.children.get(id);
       if (kids) throw refuse(`${id} is a parent task; change the paths of one of its children: ${kids.join(', ')}`);
-      const { valid } = countedReceipts(model, id);
-      if (!valid.some((r) => r.type === 'draft' || r.type === 'migrated')) throw refuse(`${id} has no saved grooming; run hb task save ${id} first`);
       const d = model.derived(id);
       if (d.stage === 'DONE') throw refuse(`${id} is DONE; its paths are history`);
       if (d.stage === 'IDEA') throw refuse(`${id} is IDEA; groom it before changing its paths`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; resume it before changing its paths`);
       if (!d.claim && d.stage !== 'READY' && d.stage !== 'REFINING') throw refuse(`${id} is ${d.stage} without an active claim; paths change only on a groomed, READY or claimed task`);
-      const globals = model.receipts.get('*') ?? [];
-      const roles = [...globals, ...valid];
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) {
         throw refuse(`${actor.id} may not change the paths of ${id}; only the coordinator (${t.meta.coordinator || 'unset'}), the PO (${t.meta.po || 'unset'}) or a delegate they recorded may`);
       }

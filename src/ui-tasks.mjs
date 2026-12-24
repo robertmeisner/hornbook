@@ -86,7 +86,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-pane .detail code{background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);padding:1px 5px;font:var(--text-sm) var(--font-mono)}
 .task-text pre{overflow:auto;padding:10px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius)}.task-text pre code{background:none;border:0;padding:0}
 .task-pane .doc-unlinked{color:var(--muted)}
-/* DH-2898: the title is part of the line, its end kept free for the question mark, so the mark never stands alone. */
+/* The title is part of the line, its end kept free for the question mark, so the mark never stands alone. */
 .pane-head{margin:0 0 16px}
 .pane-head>:not(.pane-title,.how-link){margin-top:var(--space-2)}
 .pane-title{display:inline;margin:0;padding-inline-end:calc(1.6*var(--text-xs) + var(--space-2));font-size:var(--text-xl);line-height:1.3;overflow-wrap:anywhere;text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
@@ -289,7 +289,7 @@ ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<sec
 ${emptyLine}
 ${loading || ctx?.loading ? '' : featured(project, journal, show.id, null, media)}
 ${history && !code ? waitingFor('Loading the code-review advice', { since: codeSince, now, cls: 'muted pane-loading' }) : ''}
-<div id="task-history"><section><h2>History</h2>${how('history')}${history ? historyCard(history.history, now, key) : waitingFor('Loading the history', { since: historySince, now, cls: 'muted pane-loading' })}</section></div>
+<section id="task-history"><h2>History</h2>${how('history')}${history ? historyCard(history.history, now, key) : waitingFor('Loading the history', { since: historySince, now, cls: 'muted pane-loading' })}</section>
 ${runsCard(project, show.id, history?.history, ctx, journal)}
 </div>`;
 }
@@ -473,7 +473,7 @@ export const PANE_SCRIPT = `(() => {
     return true;
   };
   // While a task is fetched the page's loading line shows, and a page that waits for its first report does not reload,
-  // which would lose the task (DH-2898).
+  // which would lose the task.
   const busy = (on) => {
     const line = document.getElementById?.('page-loading');
     if (line) line.hidden = !on;

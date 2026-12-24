@@ -153,7 +153,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   assert.ok(pane.includes('It works'), 'the pane shows the criteria');
   assert.ok(pane.includes('Open-Finding-Marker'), 'the pane shows the open finding');
   // DH-1389: History is a timeline of stage groups, with the raw receipts in a closed "All receipts" disclosure.
-  assert.match(pane, /<section><h2>History<\/h2><a class="how-link" href="\/p\/shop\/manual\/tasks#history" aria-label="How this works: history" title="How this works: history">\?<\/a><ol class="timeline"><li class="tl-stage" data-stage="[A-Z]+"><h3 class="tl-heading">[^]*?<details class="all-receipts"><summary>All receipts \(\d+\)<\/summary><ul class="history"><li class="history-row">/, 'the pane shows the history timeline and its raw receipts');
+  assert.match(pane, /<section id="task-history"><h2>History<\/h2><a class="how-link" href="\/p\/shop\/manual\/tasks#history" aria-label="How this works: history" title="How this works: history">\?<\/a><ol class="timeline"><li class="tl-stage" data-stage="[A-Z]+"><h3 class="tl-heading">[^]*?<details class="all-receipts"><summary>All receipts \(\d+\)<\/summary><ul class="history"><li class="history-row">/, 'the pane shows the history timeline and its raw receipts');
   assert.ok(pane.includes('grill'));
   assert.ok(pane.includes(QUESTION), 'the pane shows the full long question');
   assert.match(pane, /<a class="stable-link" href="\/p\/shop\/task\/DH-1" title="\/p\/shop\/task\/DH-1">Copy link<\/a>/, 'the stable link stays as the Copy link action (DH-1479)');
@@ -198,7 +198,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
     const pane = paneOf(body);
     assert.match(pane, /<h2 class="pane-title" title="DH-4 Task 4">DH-4 Task 4<\/h2>/, `${address}: the pane is DH-4's`);
     assert.ok(pane.includes('Do DH-4.') && pane.includes('It works'), `${address}: the pane shows the description and criteria`);
-    assert.match(pane, /<section><h2>History<\/h2><a class="how-link" href="\/p\/shop\/manual\/tasks#history" aria-label="How this works: history" title="How this works: history">\?<\/a><ol class="timeline"><li class="tl-stage" data-stage="[A-Z]+"><h3 class="tl-heading">[A-Z]+<\/h3><ul class="tl-entries"><li class="tl-entry/, `${address}: the pane shows its History timeline with events`);
+    assert.match(pane, /<section id="task-history"><h2>History<\/h2><a class="how-link" href="\/p\/shop\/manual\/tasks#history" aria-label="How this works: history" title="How this works: history">\?<\/a><ol class="timeline"><li class="tl-stage" data-stage="[A-Z]+"><h3 class="tl-heading">[A-Z]+<\/h3><ul class="tl-entries"><li class="tl-entry/, `${address}: the pane shows its History timeline with events`);
     assert.ok(!/<script\b/i.test(view), `${address}: the Tasks body holds no script element`);
     assert.deepEqual(switchOf(body), { Board: ['/p/shop/tasks?task=DH-4&layout=board', true], List: ['/p/shop/tasks?task=DH-4&layout=list', false], Links: ['/p/shop/tasks?task=DH-4', false] }, `${address}: the switch keeps the chosen task`);
   }

@@ -81,7 +81,7 @@ async function heldThenFull(t, address) {
   assert.match(pane, /<span class="stage-chip" data-stage="[A-Z]+">[A-Z]+<\/span>/, 'the stage chip');
   assert.ok(pane.includes('Pane-One-Description'), 'the description');
   // DH-1686: the loading line sits in the waiting place, with its sliding bar, clock and countdown.
-  assert.match(pane, /<section><h2>History<\/h2>[\s\S]*?<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="muted pane-loading">Loading the history[\s\S]*?<\/p><\/div><\/section>/, 'the History heading with its loading line');
+  assert.match(pane, /<section id="task-history"><h2>History<\/h2>[\s\S]*?<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="muted pane-loading">Loading the history[\s\S]*?<\/p><\/div><\/section>/, 'the History heading with its loading line');
   assert.equal(pane.split(LOADING).length, 2, 'one loading line');
   assert.ok(!pane.includes('<h2>Code-review advice</h2>') && !pane.includes('Code-Advice-Marker'), 'no Code-review advice section');
   assert.ok(!/<p class="muted empty-sections">[^<]*code-review advice/.test(pane), 'no code-review advice on the empty line');

@@ -119,7 +119,7 @@ async function paneFor(show, history = [], dir = '/nonexistent-hb-dh-1735') {
     : args[0] === 'show' ? show : args[0] === 'history' ? { history } : {});
   return paneOf(await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(`task=${show.id}`), ctx: { now: Date.parse(AT) }, read }));
 }
-const section = (pane, heading) => new RegExp(`<section><h2>${heading}</h2>([\\s\\S]*?)</section>`).exec(pane)?.[1] ?? '';
+const section = (pane, heading) => new RegExp(`<section[^>]*><h2>${heading}</h2>([\\s\\S]*?)</section>`).exec(pane)?.[1] ?? '';
 
 test('Workflow runs case: a passed run in the History is listed once, beside the journal\'s runs, newest first', async (t) => {
   // The journal records RUN (also named by the History) and an older run; the History alone names a newer one.

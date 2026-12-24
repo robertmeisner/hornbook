@@ -99,7 +99,7 @@ test('folds: the description past its first paragraph, answered questions and th
 test('empty sections: no findings or advice is one muted line; one finding shows its section alone', () => {
   const empty = pane(showOf());
   for (const title of ['Open findings', 'Review advice', 'Code-review advice']) assert.ok(!headings(empty).includes(title), `no empty ${title} section`);
-  assert.ok(!/<li class="empty">/.test(empty.split('<section><h2>History')[0]), 'no empty card');
+  assert.ok(!/<li class="empty">/.test(empty.split('<section id="task-history"><h2>History')[0]), 'no empty card');
   const muted = empty.match(/<p class="muted empty-sections">[^<]*<\/p>/g) ?? [];
   assert.equal(muted.length, 1, 'one muted line');
   for (const name of ['open findings', 'review advice', 'code-review advice']) assert.ok(muted[0].includes(name), `the line names ${name}: ${muted[0]}`);
@@ -176,7 +176,7 @@ test('criteria: past 5 the rest fold behind Show N more criteria; 5 show with no
 });
 
 // DH-1512: the findings and advice lists show their first 3 items and fold the rest behind a closed `Show N more ...`.
-const sectionOf = (html, title) => new RegExp(`<section><h2>${title}</h2>([\\s\\S]*?)</section>`).exec(html)?.[1] ?? '';
+const sectionOf = (html, title) => new RegExp(`<section[^>]*><h2>${title}</h2>([\\s\\S]*?)</section>`).exec(html)?.[1] ?? '';
 const listItems = (html, cls) => html.match(new RegExp(`<li class="${cls}">[^]*?</li>`, 'g')) ?? [];
 const markers = (lis) => lis.map((li) => /\w+-\d+-Marker/.exec(li)?.[0]);
 
@@ -511,7 +511,7 @@ test('loading pane: the history read shows the sliding bar, a clock from its sta
   const render = (now) => tasksView(own, { read, selected: 'DH-5', ctx: { now }, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'list', ...over }) });
   render(at);
   const body = render(at + 7000);
-  const section = /<section><h2>History<\/h2>([\s\S]*?)<\/section>/.exec(body)?.[1] ?? assert.fail(`no history section: ${body}`);
+  const section = /<section id="task-history"><h2>History<\/h2>([\s\S]*?)<\/section>/.exec(body)?.[1] ?? assert.fail(`no history section: ${body}`);
   assert.match(section, /<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span>/, 'the sliding bar');
   assert.match(section, /Loading the history: <time class="ticking" datetime="2026-12-10T10:00:00\.000Z">7 s<\/time> so far/, 'the clock counts from the first request that found the read running');
   assert.match(section, /this page looks again in <time class="countdown" datetime="PT5S">5 s<\/time>/, 'the countdown');
@@ -784,7 +784,7 @@ test('DH-2898: a finished task says in its heading what the review said, when it
   const said = (history) => told(history)?.replace(/<[^>]+>/g, '');
   assert.equal(said(all), 'Review approved · landed 4 h ago · accepted 1 h ago · History');
   const [, target] = /<a href="#([^"]+)">History<\/a>$/.exec(told(all)) ?? assert.fail(told(all));
-  assert.match(shown(all), new RegExp(`id="${target}"[^>]*><section><h2>History</h2>`), 'the link leads to the history of the same page');
+  assert.match(shown(all), new RegExp(`<section id="${target}"><h2>History</h2>`), 'the link leads to the history of the same page');
   assert.equal(said(all.slice(1)), 'Landed 4 h ago · accepted 1 h ago · History', 'no review is recorded');
   assert.equal(said([row('review', '2026-12-24T06:00:00Z', 'changes'), row('recheck', '2026-12-24T07:00:00Z', 'approve'), row('verify', '2026-12-24T08:00:00Z', 'failed'), row('landing', '2026-12-24T11:00:00Z')]), 'Review approved · History', 'the last word of the review; a failed landing check and a later arrival elsewhere are no landing');
   assert.equal(told([]), undefined, 'nothing is recorded');

@@ -452,7 +452,7 @@ function pan(box, dx, dy, scale) {
     if (node && (e.ctrlKey || e.shiftKey || e.metaKey || e.button > 0)) return;
     // Enter clicks with detail 0; the keyboard has no other way to open a card, so it follows the card's address.
     if (node && e.detail === 0) return;
-    // DH-2898: a second click or touch anywhere on the chosen card follows the card's own address.
+    // A second click or touch anywhere on the chosen card follows the card's own address.
     if (node && node === chosen) return;
     if (node) e.preventDefault();
     pick(node);

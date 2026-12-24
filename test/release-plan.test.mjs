@@ -173,6 +173,7 @@ test('DH-2854 AC 1: a new release id and digest change no workflow; one changed 
   assert.deepEqual(releasePlan(first, same).other.workflows, {});
   assert.deepEqual(releasePlan(first, changed).other.workflows, { 'b.yaml': 'changed' });
   assert.match(hbDiff(first, same), /^ {2}a\.yaml: unchanged\n {2}b\.yaml: unchanged$/m);
+  assert.deepEqual(JSON.parse(hbDiff(first, changed, '--json')).workflows, { 'a.yaml': 'unchanged', 'b.yaml': 'changed' });
 });
 
 test('DH-2854 AC 2: a changed limit is listed with both values, without equal settings or empty headings', () => {

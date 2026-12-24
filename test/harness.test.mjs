@@ -154,7 +154,8 @@ test('diff compares built releases in text and JSON', async () => {
   const json = JSON.parse(execFileSync(process.execPath, [cli, 'diff', first.dir, second.dir, '--json'], { encoding: 'utf8', windowsHide: true }));
   assert.ok(json.components.some((line) => line.startsWith('- mine ')));
   assert.equal(json.policy, 'changed');
-  assert.ok(Object.values(json.workflows).includes('changed'));
+  // No step differs between the two releases, only the release id and digest the build writes into every workflow.
+  assert.deepEqual([...new Set(Object.values(json.workflows))], ['unchanged']);
   assert.deepEqual(json.checks.ok, { from: 'node -e 0', to: 'new check' });
   assert.deepEqual(json.archon.model, { from: 'm', to: 'new-model' });
   const output = execFileSync(process.execPath, [cli, 'diff', first.dir, second.dir], { encoding: 'utf8', windowsHide: true });

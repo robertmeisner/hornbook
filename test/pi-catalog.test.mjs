@@ -75,7 +75,7 @@ test('unpriced: missing and zero rates warn without blocking', () => {
 test('unknown: match the vendor and full id, not an unrelated workflow', () => {
   catalog({ input: 8, output: 40 }, { id: 'org', cost: { input: 1, output: 2 } });
   for (const text of reports()) {
-    assert.match(text, /local\/org\/model.*cannot confirm.*bundled.*models.json.*docs\/guide\/models.md.*What guards a Pi step/);
+    assert.match(text, /local\/org\/model.*cannot confirm.*bundled.*models.json.*see hb guide models#what-guards-a-pi-step\./);
     assert.doesNotMatch(text, /unrelated|openai|\$0/);
   }
 });

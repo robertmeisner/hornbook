@@ -1537,6 +1537,16 @@ test('measured', async (t) => {
   assert.match(aboutLine(tidy), /<span class="wf-usual">not measured yet<\/span>/);
 });
 
+// DH-2873: a project that uses hb has no docs/guide/run-records.md to link, so the note names the command.
+test('a damaged journal line names the guide section to read, without a link', async (t) => {
+  const s = await start(t);
+  journalOf(s.dir, [{ launch: 'l-1', run: ID(1), workflow: 'hornbook-task', host: 'h' }]);
+  fs.appendFileSync(statePath(s.dir, 'runs.jsonl'), Buffer.concat([Buffer.alloc(64), Buffer.from('\n')]));
+  const note = /<p class="unavailable">Journal line 2 [\s\S]*?<\/p>/.exec(await page(s.url, '/p/shop/workflows'))?.[0];
+  assert.ok(note?.endsWith('How to review a gap: hb guide run-records#review-a-gap-without-changing-history</p>'), note);
+  assert.ok(!note.includes('<a'), note);
+});
+
 // DH-1487: the shell's `.main{overflow-wrap:anywhere}` broke `Shipped` in a squeezed Source cell; the page resets it.
 test('source word', () => {
   const rules = [...WORKFLOWS_VIEW.style.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selectors: m[1].split(',').map((s) => s.trim()), body: m[2] }));

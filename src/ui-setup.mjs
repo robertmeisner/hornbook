@@ -24,7 +24,7 @@ import path from 'node:path';
 import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
 import { BUILD_MODEL } from '../components/backlog/lib/format.mjs';
 import { PARALLEL_DEFAULTS } from '../components/backlog/lib/groom.mjs';
-import { taskSizeText } from '../components/backlog/lib/task-size-line.mjs';
+import { taskSizeFacts } from '../components/backlog/lib/task-size-line.mjs';
 import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
 import { lockPath, manifestPath, statePath } from './names.mjs';
 import { releasePath } from './project.mjs';
@@ -248,21 +248,19 @@ const GUIDE = {
   roles: [['docs/guide/roles.md', 'Roles and the skill of each role']],
 };
 
-// A link to the Documents view's address for a guide heading that exists at the pinned commit; otherwise the file or
-// heading the project does not have is named, never linked.
+// A link to the Documents view's address for a guide heading that exists at the pinned commit; otherwise the command that
+// prints the section, which every project has.
 function guideLinks(project, links) {
   const docs = project.docs;
   project.guideIds ??= new Map();
   return links.map(([file, heading]) => {
-    if (!docs || docs.error) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: the committed documents cannot be read${docs?.error ? ` (${esc(docs.error)})` : ''}</span>`;
     if (!project.guideIds.has(file)) {
-      try { project.guideIds.set(file, headingIds(docs, file)); } catch (e) { project.guideIds.set(file, { error: oneLine(e) }); }
+      let ids = null;
+      try { if (docs && !docs.error) ids = headingIds(docs, file); } catch { /* unreadable: the command serves */ }
+      project.guideIds.set(file, ids);
     }
-    const ids = project.guideIds.get(file);
-    if (!ids) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} is not in this project's committed documents</span>`;
-    if (ids.error) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} cannot be read (${esc(ids.error)})</span>`;
     const id = slug(heading);
-    if (!ids.has(id)) return `<span class="guide-missing">Guide &ldquo;${esc(heading)}&rdquo;: ${esc(file)} has no such heading</span>`;
+    if (!project.guideIds.get(file)?.has(id)) return `<span class="guide-missing">${esc(heading)}: <code>hb guide ${path.basename(file, '.md')}#${id}</code></span>`;
     return `<a class="guide-link" href="${esc(addressOf(project.key, file))}#${esc(encodeURIComponent(id))}">${esc(heading)}</a>`;
   }).join('');
 }
@@ -599,6 +597,14 @@ function modelsPart(project, { release, profiles, journal, doctor, work }) {
   return part(project, { id: 'models', title: 'Models', def: 'Who does each job: the provider, model and effort each workflow step runs on.', sources: [release, profiles, journal, doctor], body });
 }
 
+const number = (n) => (typeof n === 'number' ? n.toLocaleString('en-US', { maximumFractionDigits: 20 }) : plain(n));
+
+// The task size's numbers in force, one per line, in a closed fold under its word.
+function sizeFold({ problem, numbers }) {
+  if (problem) return `; ${esc(problem)}`;
+  return `<details class="about-fold"><summary>Numbers in force</summary><dl class="facts">${numbers.map((n) => `<dt>${n.name}</dt><dd>${esc(n.value)}</dd>`).join('')}</dl></details>`;
+}
+
 function settingsPart(project, { release, manifest, settings, brief }) {
   const m = obj(manifest.value);
   const hb = settings.value ? obj(settings.value) : null;
@@ -608,7 +614,7 @@ function settingsPart(project, { release, manifest, settings, brief }) {
     rows.push(['Jev mode', m.jev === undefined ? 'not set' : m.jev ? 'on' : 'off', from(manifest)]);
     rows.push(['Model set', plain(m.modelSet) || 'not set', from(manifest)]);
     const limits = Object.entries(obj(m.limits));
-    if (limits.length) for (const [k, val] of limits) rows.push([`Spend limit ${k}`, plain(val), from(manifest)]);
+    if (limits.length) for (const [k, val] of limits) rows.push([`Spend limit ${k}`, number(val), from(manifest)]);
     else rows.push(['Spend limits', 'not set; the defaults apply', from(manifest)]);
     rows.push(['Checks', m.checks === 'none' ? 'none declared' : Object.entries(obj(m.checks)).map(([k, c]) => `${k}: ${plain(c)}`).join('; ') || 'not set', from(manifest)]);
     rows.push(['LFS in runs', plain(obj(m.lfs).runs) || 'content (default)', from(manifest)]);
@@ -617,7 +623,8 @@ function settingsPart(project, { release, manifest, settings, brief }) {
     const f = fastLaneSettings(hb);
     rows.push(['Fast lane', f.enabled ? `on; auto selection ${f.auto ? 'on' : 'off'}` : `off (${f.reason})`, from(settings)]);
     const builder = obj(release.value).buildModels?.default;
-    rows.push(['Task size', taskSizeText({ ...hb, ...(typeof builder?.model === 'string' && { [BUILD_MODEL]: builder }) }), from(!hb.taskSize && builder ? release : settings)]);
+    const size = taskSizeFacts({ ...hb, ...(typeof builder?.model === 'string' && { [BUILD_MODEL]: builder }) }, number);
+    rows.push(['Task size', `${size.word} (${size.source})`, from(!hb.taskSize && builder ? release : settings), sizeFold(size)]);
     const max = obj(hb.parallel).max;
     rows.push(['Parallel places', max === undefined ? `${PARALLEL_DEFAULTS.max} (default)` : plain(max), from(settings)]);
   }
@@ -629,7 +636,7 @@ function settingsPart(project, { release, manifest, settings, brief }) {
     const value = typeof set.value === 'boolean' ? (set.value ? 'on' : 'off') : plain(set.value);
     rows.push([name, `${value || 'unknown'} (${plain(set.source) || 'unknown'}${set.problem ? `: ${plain(set.problem)}` : ''})`, from(brief)]);
   }
-  const body = rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src]) => [`<strong>${esc(k)}</strong>`, esc(v), src])) : '<p class="empty">No settings source could be read.</p>';
+  const body = rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src, fold = '']) => [`<strong>${esc(k)}</strong>`, esc(v) + fold, src])) : '<p class="empty">No settings source could be read.</p>';
   return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body });
 }
 
@@ -743,6 +750,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .about-fold{margin:4px 0 0;font-size:var(--text-xs)}
 .setup .about-fold>summary{cursor:pointer;color:var(--muted);font-weight:600}
 .setup .about-fold>summary:hover{color:var(--text)}
+.setup .about-fold .facts{margin-top:6px;font-size:var(--text-sm)}
 .setup .about{min-width:260px;max-width:560px;margin:6px 0 0;padding:8px 10px;border-radius:var(--radius-sm);background:var(--glass-2);font-size:var(--text-xs);font-weight:400;white-space:normal}
 .setup .about dt{margin:4px 0 0;font-weight:600;color:var(--muted)}
 .setup .about dt:first-child{margin-top:0}

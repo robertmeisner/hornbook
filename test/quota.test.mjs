@@ -39,7 +39,7 @@ const row = (fields) => ({ account: 'codex', usedPercent: 85, remainingPercent: 
 
 const profiles = { status: 'ok', default: 'usual', allowed: ['usual', 'alternate-plan'], profiles: [] };
 function checkRecovery(text) {
-  const advice = text.split('\n').filter((line) => line.includes('docs/guide/models.md#subscription-reset'));
+  const advice = text.split('\n').filter((line) => line.includes('; hb guide models#subscription-reset'));
   assert.equal(advice.length, 1, 'only the stop gets advice');
   assert.ok(advice[0].includes(`wait until ${RESET}`));
   assert.match(advice[0], /alternate-plan/);

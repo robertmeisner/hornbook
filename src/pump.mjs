@@ -39,7 +39,7 @@ import { readActive, releasePath } from './project.mjs';
 import { readProjectManifest } from './manifest.mjs';
 import { integrationBranch } from './session.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
-import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneConflicts, unsteadyLine } from './lane.mjs';
+import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { pluginListTimedOut, refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
@@ -1781,10 +1781,11 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const flaky = !!check.bisect?.possiblyFlaky && suspects.includes(check.bisect.task);
       const start = (!suspects.length && !base) || flaky ? result.steps?.[0]?.base ?? null : null;
       hold(held, base ?? start);
+      const rebuild = `hb lane prep ${held.join(' ')}, hb lane check and hb lane land --as ${actor}`;
       const done = `the checks of the lane ${ids.join(' ')} failed and the lane was dropped; nothing was pushed.`;
       if (base) {
         // DH-2802: an unsteady file is no sign of a broken branch; the tasks are held all the same, and a person may retry at once.
-        const why = check.bisect.unsteady ? `${unsteadyLine(check.bisect)}; nothing shows that the integration branch or a task needs a repair. To try the same tasks again at once, best when the computer is less busy, run hb lane prep ${held.join(' ')}, hb lane check and hb lane land --as ${actor}; if the test stays unsteady, give it a task of its own. Otherwise`
+        const why = check.bisect.unsteady ? `${unsteadyLine(check.bisect)}; nothing shows that the integration branch or a task needs a repair. To try the same tasks again at once, best when the computer is less busy, run ${rebuild}; if the test stays unsteady, give it a task of its own. Otherwise`
           : `${check.bisect.file} already fails alone at the lane's base ${base.slice(0, 12)}, so the integration branch itself fails its checks and needs a repair task; no task of the lane is named.`;
         need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}:base:${base}`, `${done} ${why} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until the integration branch moves from ${base.slice(0, 12)} or ${held.length === 1 ? 'its' : 'a'} reviewed head changes`);
         return false;
@@ -1792,7 +1793,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       // A possibly flaky task gets the lane's `possibly flaky:` line in place of a reject route.
       const repairs = (check.lines ?? []).filter((l) => l.startsWith(flaky ? 'possibly flaky: ' : 'repair: '));
       const unnamed = check.bisectSkipped ? `the bisect of ${check.bisectSkipped.file} did not run: ${check.bisectSkipped.reason}; run ${check.bisectSkipped.file} alone at the lane's base to tell a broken integration branch from a lane task; ` : 'no single task is named by the failing output; ';
-      need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}${start ? `:base:${start}` : ''}`, `${done} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${start ? `the integration branch moves from ${start.slice(0, 12)} or ` : ''}${held.length === 1 ? 'its' : 'their'} reviewed head changes${repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane`);
+      const late = check.timedOut ? `${timeLimitLine(check.timedOut)}. To try the same tasks again, run ${rebuild}. Otherwise ` : '';
+      need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}${start ? `:base:${start}` : ''}`, `${done} ${late}${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${start ? `the integration branch moves from ${start.slice(0, 12)} or ` : ''}${held.length === 1 ? 'its' : 'their'} reviewed head changes${late ? '' : repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane`);
       return false;
     };
     if (!(await checked(prep))) return;

@@ -277,6 +277,9 @@ function groupHasOthers() {
 // The owner waits for the gate's start message, so the gate can record the owner in the heavy-check slot before any
 // check runs; a gate that dies first leaves no check tree behind (DH-636).
 async function superviseCheck(command) {
+  // Linux with session groups weighs whole sessions: this check's own session takes its niceness too (DH-2852). 'r+' never makes the file.
+  const nice = os.getPriority();
+  if (nice > 0) try { fs.writeFileSync(path.join(process.env.HB_TEST_PROC_ROOT || '/proc', 'self/autogroup'), String(nice), { flag: 'r+' }); } catch { /* no session groups */ }
   let child = null;
   let started = false;
   let finishing = false;

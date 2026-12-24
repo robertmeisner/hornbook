@@ -9,7 +9,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
-import { beginTaskAttempt, spawnTaskArchon } from '../src/task-launch.mjs';
+import { beginTaskAttempt, spawnGated, spawnTaskArchon, startLowered } from '../src/task-launch.mjs';
 import * as archon from '../src/archon.mjs';
 
 const n = os.getPriority();
@@ -75,3 +75,42 @@ test('Windows: a build keeps hb\'s own priority', { skip: process.platform !== '
   assert.equal((await once(child, 'close'))[0], 0);
   assert.equal(Number(out.trim()), n);
 });
+
+// DH-2852: Linux with session groups shares the processor between sessions, so a session of its own takes the lowered
+// niceness as its session value too. HB_TEST_PROC_ROOT is a stand-in for /proc, so these cases need no such kernel.
+const windows = process.platform === 'win32' && 'Windows has no niceness and no session groups';
+const standIn = (t) => {
+  const proc = fs.mkdtempSync(path.join(TEST_TMP, 'proc-')), before = process.env.HB_TEST_PROC_ROOT;
+  process.env.HB_TEST_PROC_ROOT = proc;
+  t.after(() => { if (before === undefined) delete process.env.HB_TEST_PROC_ROOT; else process.env.HB_TEST_PROC_ROOT = before; });
+  return (pid, make = true) => {
+    const file = path.join(proc, String(pid), 'autogroup');
+    fs.mkdirSync(path.dirname(file));
+    if (make) fs.writeFileSync(file, '');
+    return file;
+  };
+};
+
+test('a run in a session of its own gets the lowered niceness as session value; hb\'s own session and a missing file are left alone', { skip: windows }, async (t) => {
+  const group = standIn(t);
+  for (const [detached, make, want] of [[true, true, String(lowered(n))], [false, true, ''], [true, false, null]]) {
+    const child = spawnGated(process.execPath, ['-e', ''], { ...opts, detached });
+    const file = group(child.pid, make);
+    startLowered(child);
+    assert.equal((await once(child, 'close'))[0], 0);
+    assert.equal(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null, want, `detached ${detached}, file ${make}`);
+  }
+});
+
+const gate = path.join(import.meta.dirname, '../components/workflows/.shared/gate.mjs');
+for (const nice of [Math.max(n, 5), 0]) {
+  test(`a check started at niceness ${nice} ${nice ? 'gives that to its session' : 'leaves its session alone'}`, { skip: windows || (nice < n && `this process already runs at niceness ${n}`) }, async (t) => {
+    const file = standIn(t)('self');
+    const child = spawn('nice', ['-n', String(nice - n), process.execPath, gate, 'check-supervisor', JSON.stringify([process.execPath, '-e', ''])],
+      { cwd: project, env: process.env, detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true });
+    const ended = once(child, 'close');
+    child.on('message', (m) => { if (m.ready) child.send({ start: true }); });
+    await ended;
+    assert.equal(fs.readFileSync(file, 'utf8'), nice ? String(nice) : '');
+  });
+}

@@ -68,10 +68,11 @@ async function checkLedger(project, active, candidate) {
   const order = new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
   const expected = [...files.keys()].filter((p) => /^tasks\/[^/]+\.md$/.test(p));
   // The answers kept on disk, read only: a reader's own, or another version's (DH-2000, DH-2004), whose `o` and `v` answers
-  // (state.mjs, pointKey) are lent only by the same deciding code (DH-2333). Each reader keeps its own new answers.
+  // (state.mjs, pointKey) are lent only by the same deciding code (DH-2333), and its `d` answers by the same read mark
+  // (DH-2852). Each reader keeps its own new answers.
   const store = (dir) => {
     const own = new Map();
-    const kept = readAnswers(commonDir(project), hashOf(dir), route.key, markOf(answerMark, dir));
+    const kept = readAnswers(commonDir(project), hashOf(dir), route.key, markOf(answerMark, dir), markOf(readMark, dir));
     return { answer: (k) => (own.has(k) ? own.get(k) : kept.answer(k)), remember: (k, v) => own.set(k, v) };
   };
   const stages = (reader, kept = null, derive = true) => {

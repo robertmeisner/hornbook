@@ -1,4 +1,7 @@
 // The gated child stays alive for the lifetime of the background run so hb can supervise it.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
 import { failure, oneLine, registeredProject, refusal, workflowArgs } from './archon-cli.mjs';
@@ -54,6 +57,22 @@ if (!resume && answer.ok && !id && answer.status === 'pending' && answer.receipt
   id = await preparedRun(answer.receiptId);
 if (!answer.ok || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) throw new Error('Archon did not confirm a run id');
 console.log('hb archon run ' + id);
+// The engine runs the workflow in a session of its own, so that session gets this lowered process's niceness too, on
+// Linux with session groups. The run names its process when it leaves pending; a failed read or write changes nothing.
+async function lowerRunSession() {
+  const proc = process.env.HB_TEST_PROC_ROOT || '/proc';
+  if (!fs.existsSync(path.join(proc, 'self', 'autogroup'))) return;
+  for (const end = performance.now() + 300000; performance.now() < end; await delay(1000)) {
+    try {
+      const run = JSON.parse(spawnSync(bin, ['workflow', 'get', id, '--json'], { encoding: 'utf8', windowsHide: true, timeout: 30000 }).stdout);
+      if (run.status === 'pending') continue;
+      const owner = run.metadata?.execution_owner;
+      if (owner?.host === os.hostname()) fs.writeFileSync(path.join(proc, String(owner.pid), 'autogroup'), String(os.getPriority()), { flag: 'r+' });
+    } catch { /* the run keeps its share */ }
+    return;
+  }
+}
+await lowerRunSession();
 let stalled = false;
 for (;;) {
   // Without a deadline the 0.20.2 binary can exit before it writes a wait result.

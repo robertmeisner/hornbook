@@ -270,6 +270,21 @@ test('a failed check with a skipped bisect gives the reason it did not run', asy
   assert.doesNotMatch(p.needs()[0], /no single task is named/);
 });
 
+// DH-2852: the pump dropped the lane, so its request names the way back to the same lane besides the setting.
+test('a check that ran out of time names the limit, the setting and the commands that rebuild the lane, in order', async () => {
+  const failing = () => ({ ok: false, suspects: [], timedOut: { name: 'test', seconds: 3600, output: 'host-checks/lane-1/a.log' }, lines: [] });
+  const p = project({ verify: ['DH-1', 'DH-2'], checks: [failing()] });
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane drop']);
+  const [need, ...more] = p.needs();
+  assert.deepEqual(more, []);
+  for (const part of ['checkLimitSeconds', '3600 s', 'host-checks/lane-1/a.log', 'hb apply']) assert.ok(need.includes(part), `${part}: ${need}`);
+  const at = ['hb lane prep DH-1 DH-2', 'hb lane check', 'hb lane land'].map((c) => need.indexOf(c));
+  assert.ok(at[0] >= 0 && at[0] < at[1] && at[1] < at[2], `${at}: ${need}`);
+  assert.doesNotMatch(need, /no single task is named by the failing output|fix the cause first/);
+  await unnamedRetry(failing());
+});
+
 // DH-2351: a failed check that names no task, with no bisect at the base, holds the lane's tasks against the lane start,
 // the base of its first prep step, and they join a lane again once origin's integration head moves from it.
 const unnamedRetry = async (failing) => {

@@ -126,6 +126,17 @@ describe('delivered-diff answers and file lists lent between script versions (DH
     for (const f of lists(versionDir(state.project))) assert.notEqual(deserialize(fs.readFileSync(path.join(versionDir(state.project), f))).format, 99, f);
   });
 
+  // DH-2852: a report reads the backlog without writing; its own version has no folder yet, and it makes none.
+  test('a report of a new version takes the d answers of a sibling with an equal read mark only, and writes nothing', () => {
+    for (const [mark, lends] of [[ownMark(), true], [`${'f'.repeat(64)}\n`, false]]) {
+      const state = warmed();
+      const other = asSibling(state, mark);
+      const report = counted(state.project, ['report', '--json']);
+      assert.equal(count(report.cmds, 'diff') === 0, lends, `${count(report.cmds, 'diff')} diffs, ${lends ? 'an equal' : 'another'} read mark`);
+      assert.deepEqual(fs.readdirSync(cacheRoot(state.project)), [path.basename(other)]);
+    }
+  });
+
   test('in a copy of the script folder, altering lib/ledger.mjs or lib/fast-lane.mjs changes the read mark, and altering another file of the folder does not', () => {
     const readMark = taskScript.readMark;
     assert.equal(typeof readMark, 'function', 'task.mjs exports readMark');

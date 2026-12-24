@@ -1,7 +1,9 @@
 // DH-2202: a ledger history read rewrites the kept replay only when none is usable or the ledger is `keepEvery` commits
 // past its tip; reads in between replay the newer commits in memory and answer as a fresh replay does.
 import assert from 'node:assert/strict';
+import cp from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
@@ -41,4 +43,35 @@ test('AC #2 with keepEvery 2, two new ledger commits rewrite the kept replay', (
   const again = fs.readFileSync(keptFile(f));
   assert.deepEqual(data(readLedgerHistory(f.project)), data(read));
   assert.ok(fs.readFileSync(keptFile(f)).equals(again), 'a read at the kept tip rewrites nothing');
+});
+
+test('DH-2885 a catch-up of one commit is kept when it was slow and not when it was quick', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { f } = moved('replay-keep-slow');
+  const catchUp = (ms) => {
+    const original = cp.spawnSync;
+    cp.spawnSync = function spawnSync(command, args, options) {
+      if (args[0] === 'log') t.mock.timers.tick(ms);
+      return original.call(this, command, args, options);
+    };
+    syncBuiltinESMExports();
+    try { return readLedgerHistory(f.project); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+  };
+  const before = fs.readFileSync(keptFile(f));
+  catchUp(5_000);
+  assert.ok(fs.readFileSync(keptFile(f)).equals(before), 'a quick catch-up is not kept');
+  const slow = catchUp(11_000);
+  assert.ok(!fs.readFileSync(keptFile(f)).equals(before), 'a slow catch-up is kept');
+  fs.rmSync(keptFile(f));
+  assert.deepEqual(data(slow), data(readLedgerHistory(f.project)));
+});
+
+test('DH-2885 a save removes a half-written replay two hours old and leaves one just written', () => {
+  const { f } = moved('replay-keep-half');
+  const [old, recent] = ['101.0', '102.0'].map((n) => `${keptFile(f)}.${n}.tmp`);
+  for (const file of [old, recent]) fs.writeFileSync(file, 'half');
+  const then = new Date(Date.now() - 2 * 3600_000);
+  fs.utimesSync(old, then, then);
+  readLedgerHistory(f.project, { keepEvery: 1 });
+  assert.deepEqual([old, recent].map((file) => fs.existsSync(file)), [false, true]);
 });

@@ -867,7 +867,7 @@ function handoverSelectionHolds(model, r) {
   const cache = (model.handoverSelections ??= new Map());
   // A stored list is checked at the frozen revision once per list and revision, an inline one once per selection.
   const list = r.selection.list;
-  const key = list === undefined ? canonical(r.selection) : `${list}:${r.selection.ledger}`;
+  const key = list === undefined ? selectionText(r.selection) : `${list}:${r.selection.ledger}`;
   try {
     if (r.commit && (!model.ask || model.ask.isAncestor(r.selection.ledger, r.commit) !== true)) return false;
     const stored = list === undefined ? null : storedList(model, list);
@@ -936,7 +936,11 @@ export function versionValues(model, version) {
 
 // The normative values of one version as the gates read them. The task file is the authority for its own version, which
 // is also the version a write is creating before its snapshot has joined the change set.
-const valuesFor = (model, task, version) => (task && version === task.version ? normativeValues(task) : versionValues(model, version));
+// DH-2885: worked out once for each object in this process: a task's values, their hashes and a selection's text.
+// shortcut: a read task file and a receipt are assumed unchanged, as handover.mjs assumes of its lists; an edit makes new ones.
+const once = (make) => { const made = new WeakMap(); return (from) => { if (!made.has(from)) made.set(from, make(from)); return made.get(from); }; };
+const taskValues = once(normativeValues), hashesOf = once(valueHashes), selectionText = once(canonical);
+const valuesFor = (model, task, version) => (task && version === task.version ? taskValues(task) : versionValues(model, version));
 
 const sameBut = (a, b, exempt) => {
   if (!a || !b) return false;
@@ -1602,7 +1606,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A naming receipt of another version still settles a finding that cites a section whose hash it recorded and the
   // current text has unchanged; a finding with no section, or a receipt without that hash, needs the current version (DH-727).
   // A version that came from another by exact words alone keeps both ways of the version the words went into.
-  const originHashes = [...origins].map((v) => valuesFor(model, task, v)).filter(Boolean).map(valueHashes);
+  const originHashes = [...origins].map((v) => valuesFor(model, task, v)).filter(Boolean).map(hashesOf);
   const settledBy = (list) => (r, f) => list.some((c) => c.order > r.order && refsOf(r, f.id).some((x) => c.rechecked.includes(x)) && !(c.findings ?? []).some((g) => g.id === f.id)
     && (origins.has(c.taskVersion) || (f.section !== undefined && originHashes.some((h) => h[f.section] === c.sections?.[f.section]))));
   const settled = settledBy(namers);
@@ -1639,7 +1643,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // card, for the note an approval prints (DH-2685). Empty when a reviewer read this version, when only its paths or
   // roles differ, on the fast lane, and when that reviewer's snapshot is missing.
   const readValues = !fastSelected && findingSources.length && !findingSources.some((r) => origins.has(r.taskVersion)) ? versionValues(model, last(findingSources).taskVersion) : null;
-  const nowValues = readValues && normativeValues(task);
+  const nowValues = readValues && taskValues(task);
   const unread = !readValues || sameBut(readValues, nowValues, ['paths', ...ROLE_FIELDS]) ? []
     : Object.keys(nowValues).filter((k) => canonical(readValues[k]) !== canonical(nowValues[k])).map((k) => SECTIONS[k]?.title ?? k);
   // The words that are in the text, whether they are all that parts it from a version that needs no other check, and every

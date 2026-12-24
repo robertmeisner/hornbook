@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NORMATIVE_SECTIONS, STATUSES, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
-import { commonDir, historyAnswers, isId, keptReplay } from './cache.mjs';
+import { commonDir, historyAnswers, isId, keptReplay, paced } from './cache.mjs';
 import { BRANCH } from './ledger.mjs';
 import { SELECTION_RECORD } from './handover.mjs';
 import { patchId as computePatchId } from './patch-id.mjs';
@@ -32,6 +32,9 @@ const UTC_MINUTE = /^(\d{4})-(\d{2})-(\d{2}) ([01]\d|2[0-3]):([0-5]\d)(?::([0-5]
 const ZONED_ISO = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d{1,9}))?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 const ORDINARY_MODES = new Set(['100644', '100755']);
 const BLOB_CHUNK = 2000;
+// How often a long replay is kept while it runs, and how long a catch-up takes before it is worth keeping (DH-2885).
+const KEEP_EVERY_MS = 120_000;
+const SLOW_MS = 10_000;
 
 export const NONTERMINAL_STAGES = STATUSES.filter((s) => !ended(s));
 
@@ -200,15 +203,17 @@ function readBlobsOffline(repo, oids) {
 const commitPresent = (repo, a) => offlineGit(repo, ['cat-file', '-e', `${a}^{commit}`]).ok;
 
 // `disk` (cache.mjs historyAnswers) answers from earlier reads and is given every kept answer; it keeps only the stable kinds.
-// `absent` holds the commits it found absent from the repository.
-function offlineAsker(repo, commitIndex, disk) {
+// `absent` holds the commits it found absent from the repository, those a kept replay found included: a question naming one
+// of them gets the answer git's failure gives, without a git process (DH-2885).
+function offlineAsker(repo, commitIndex, disk, known = []) {
   const store = new Map();
-  const absent = new Set();
+  const absent = new Set(known);
   const ask = (kind, a, b, query) => {
     const key = isId(a) && isId(b) ? `${kind}:${a}:${b}` : null;
     if (key && store.has(key)) return store.get(key);
     const saved = key ? disk.answer(key) : undefined;
     if (saved !== undefined) { store.set(key, saved); return saved; }
+    if (key && (absent.has(a) || absent.has(b))) return kind === 'e' || kind === 'a' ? false : null;
     const { value, keep } = query();
     if (key && keep) { store.set(key, value); disk.remember(key, value); }
     return value;
@@ -359,24 +364,33 @@ let ownCode = null;
 const replayCode = () => (ownCode ??= sha256(fs.readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort()
   .map((f) => `${f}\0${sha256(fs.readFileSync(path.join(LIB, f)))}\n`).join('')));
 
+// Whether every one of these commits is still missing here, asked in one git process.
+function stillAbsent(project, ids) {
+  if (!ids.length) return true;
+  const res = offlineGit(project, ['cat-file', '--batch-check'], { input: ids.map((id) => `${id}^{commit}\n`).join('') });
+  const lines = res.out.split('\n');
+  return res.ok && lines.length === ids.length && lines.every((line) => line.endsWith(' missing'));
+}
+
 function reusable(project, saved, route) {
   return saved?.code === replayCode() && saved.route === route.alias && isId(saved.tip)
     && Array.isArray(saved.result?.commits) && saved.result.commits.at(-1)?.sha === saved.tip
     && saved.state?.trackers instanceof Map && saved.model?.tasks instanceof Map && saved.model.receipts instanceof Map
     && saved.taskPointLog instanceof Map && Array.isArray(saved.configTextLog)
-    && Array.isArray(saved.absent) && saved.absent.every((a) => isId(a) && !commitPresent(project, a));
+    && Array.isArray(saved.absent) && saved.absent.every(isId) && stillAbsent(project, saved.absent);
 }
 
 // saveEvery: new git answers after which the answers file is saved, so a stopped read keeps what it asked.
 // keepEvery: new ledger commits past the kept replay's tip after which the replay is written again; reads in between
 // replay those commits in memory, so a read does not rewrite the large kept file each time the ledger moves (DH-2202).
-export function readLedgerHistory(project, { saveEvery = 2000, keepEvery = 200 } = {}) {
+// A catch-up that was slow is kept however few its commits. progress(read, total) tells how many commits are replayed.
+export function readLedgerHistory(project, { saveEvery = 2000, keepEvery = 200, progress } = {}) {
   const common = commonDir(project);
   const answers = historyAnswers(common, saveEvery);
-  try { return replayLedger(project, answers, keptReplay(common), keepEvery); } finally { answers.save(); }
+  try { return replayLedger(project, answers, keptReplay(common), keepEvery, progress); } finally { answers.save(); }
 }
 
-function replayLedger(project, answers, kept, keepEvery) {
+function replayLedger(project, answers, kept, keepEvery, progress) {
   const inRepo = offlineGit(project, ['rev-parse', '--git-common-dir']);
   if (!inRepo.ok || !inRepo.out) return emptyHistory('missing');
 
@@ -395,10 +409,11 @@ function replayLedger(project, answers, kept, keepEvery) {
   const tip = tipRes.out;
   let saved = kept.read();
   if (!reusable(project, saved, route)) saved = null;
+  const began = Date.now();
   if (saved?.tip === tip) {
     const { result, model, configTextLog, taskPointLog } = saved;
     const index = new Map(result.commits.map((c, idx) => [c.sha, idx]));
-    return { ...result, tipModel: tipModelOf(model, offlineAsker(project, index, answers), replayPoint(index, configTextLog, taskPointLog), route) };
+    return { ...result, tipModel: tipModelOf(model, offlineAsker(project, index, answers, saved.absent), replayPoint(index, configTextLog, taskPointLog), route) };
   }
 
   const log = (range) => offlineGit(project, [
@@ -486,8 +501,7 @@ function replayLedger(project, answers, kept, keepEvery) {
   const offset = commitTimes.length;
   const commitIndex = new Map(commitTimes.map((c, idx) => [c.sha, idx]));
   commits.forEach((c, idx) => commitIndex.set(c.sha, offset + idx));
-  const ask = offlineAsker(project, commitIndex, answers);
-  for (const sha of saved?.absent ?? []) ask.absent.add(sha);
+  const ask = offlineAsker(project, commitIndex, answers, saved?.absent);
   const { configTextLog = [], taskPointLog = new Map() } = saved ?? {};
   const point = replayPoint(commitIndex, configTextLog, taskPointLog);
 
@@ -652,8 +666,65 @@ function replayLedger(project, answers, kept, keepEvery) {
     return [prevTask, data.task];
   };
 
+  // The history up to the last replayed commit. Open-ended intervals continue from their start through any later window or
+  // cutoff; they join copies, so the replay can go on after it.
+  const historyNow = () => {
+    const open = { stage: [], wait: [], authority: [], branch: [] };
+    for (const [id, tr] of trackers) {
+      if (tr.openStage !== null) open.stage.push({ task: id, stage: tr.openStage, start: tr.openStageStart, end: null });
+      if (tr.openWait) open.wait.push({ task: id, start: tr.openWaitStart, end: null });
+      if (tr.openAuthorityGap) open.authority.push([tr.openAuthorityGapStart, null]);
+      if (tr.openBranchGap) open.branch.push([tr.openBranchGapStart, null]);
+    }
+    return {
+      coverage: {
+        status: 'readable',
+        tip: commitTimes.at(-1).sha,
+        route: route.alias,
+        commits: commitTimes.length,
+        incompleteHistory,
+        missingObjects: missingBlobs.size,
+        parseErrors,
+        branchFactGaps,
+        authorityGaps,
+        backwardTimestamps,
+      },
+      firstCommitAt: commitTimes[0].at,
+      lastCommitAt: commitTimes.at(-1).at,
+      commits: commitTimes,
+      completions,
+      regressions,
+      stageIntervals: [...stageIntervals, ...open.stage],
+      waitIntervals: [...waitIntervals, ...open.wait],
+      dataGapSpans: openDataGapStart === null ? dataGapSpans : [...dataGapSpans, [openDataGapStart, null]],
+      authorityGapSpans: [...authorityGapSpans, ...open.authority],
+      branchGapSpans: [...branchGapSpans, ...open.branch],
+      backwardSpans,
+    };
+  };
+  // The point log keeps of each task file what a point read uses: its fields and normative sections.
+  const pointTask = (t) => t && { meta: t.meta, sections: Object.fromEntries(NORMATIVE_SECTIONS.map((k) => [k, t.sections[k]])) };
+  const keep = (result) => kept.keep({
+    code: replayCode(),
+    tip: result.coverage.tip,
+    route: route.alias,
+    absent: [...ask.absent],
+    state: { fileToTaskId, fileToReceipt, receiptOrder, nextReceiptIndex, versionUsers, hbSubPaths,
+      brokenPaths, prevStage, trackers, configText, defaultsError, openDataGapStart },
+    result,
+    model: Object.fromEntries(MODEL_DATA.map((k) => [k, model[k]])),
+    configTextLog,
+    taskPointLog: new Map([...taskPointLog].map(([id, log]) => [id, log.map((e) => ({ ...e, task: pointTask(e.task) }))])),
+  });
+  // A replay that could not read the whole log or every blob is not kept: a later read may read more.
+  const keepable = logRes.ok && !missingBlobs.size;
+  // A long replay is kept on its way too, so a stopped one goes on from there (DH-2885).
+  const keepNow = paced(KEEP_EVERY_MS, () => keep(historyNow()));
+
   for (const c of commits) {
     const i = commitTimes.length;
+    progress?.(i - offset, commits.length);
+    if (keepable && i > offset) keepNow();
     const rawAt = BigInt(c.sec) * NS_PER_SEC;
     let at = rawAt;
     if (prevAt !== null && rawAt < prevAt) {
@@ -1049,56 +1120,8 @@ function replayLedger(project, answers, kept, keepEvery) {
     }
   }
 
-  // Open-ended intervals continue from their start through any later window or cutoff.
-  for (const [id, tr] of trackers) {
-    if (tr.openStage !== null) stageIntervals.push({ task: id, stage: tr.openStage, start: tr.openStageStart, end: null });
-    if (tr.openWait) waitIntervals.push({ task: id, start: tr.openWaitStart, end: null });
-    if (tr.openAuthorityGap) authorityGapSpans.push([tr.openAuthorityGapStart, null]);
-    if (tr.openBranchGap) branchGapSpans.push([tr.openBranchGapStart, null]);
-  }
-  if (openDataGapStart !== null) dataGapSpans.push([openDataGapStart, null]);
-
-  const result = {
-    coverage: {
-      status: 'readable',
-      tip,
-      route: route.alias,
-      commits: commitTimes.length,
-      incompleteHistory,
-      missingObjects: missingBlobs.size,
-      parseErrors,
-      branchFactGaps,
-      authorityGaps,
-      backwardTimestamps,
-    },
-    firstCommitAt: commitTimes[0]?.at ?? null,
-    lastCommitAt: commitTimes[commitTimes.length - 1]?.at ?? null,
-    commits: commitTimes,
-    completions,
-    regressions,
-    stageIntervals,
-    waitIntervals,
-    dataGapSpans,
-    authorityGapSpans,
-    branchGapSpans,
-    backwardSpans,
-  };
-  // A replay that could not read the whole log or every blob is not kept: a later read may read more.
-  if (logRes.ok && !missingBlobs.size && (!saved || commits.length >= keepEvery)) {
-    // The point log keeps of each task file what a point read uses: its fields and normative sections.
-    const pointTask = (t) => t && { meta: t.meta, sections: Object.fromEntries(NORMATIVE_SECTIONS.map((k) => [k, t.sections[k]])) };
-    kept.keep({
-      code: replayCode(),
-      tip,
-      route: route.alias,
-      absent: [...ask.absent],
-      state: { fileToTaskId, fileToReceipt, receiptOrder, nextReceiptIndex, versionUsers, hbSubPaths,
-        brokenPaths, prevStage, trackers, configText, defaultsError, openDataGapStart },
-      result,
-      model: Object.fromEntries(MODEL_DATA.map((k) => [k, model[k]])),
-      configTextLog,
-      taskPointLog: new Map([...taskPointLog].map(([id, log]) => [id, log.map((e) => ({ ...e, task: pointTask(e.task) }))])),
-    });
-  }
+  progress?.(commits.length, commits.length);
+  const result = historyNow();
+  if (keepable && (!saved || commits.length >= keepEvery || Date.now() - began > SLOW_MS)) keep(result);
   return { ...result, tipModel: model };
 }

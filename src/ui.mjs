@@ -183,15 +183,16 @@ async function idle(state) {
   }
 }
 
-// The paths Tasks owns, which answer while the project's start report still runs (DH-1578).
-const TASK_PATHS = new Set(['tasks', 'task']);
+// The paths that answer while the project's start report still runs: Tasks (DH-1578) and Metrics, which reads its own
+// reports (DH-2885).
+const AT_ONCE = new Set(['tasks', 'task', 'metrics']);
 
-// The projects whose start reads a path waits for: none for Tasks, else its project (every project, for the Overview of
+// The projects whose start reads a path waits for: none for those, else its project (every project, for the Overview of
 // All projects), while their start report runs.
-const startsFor = (state, project, parts) => (TASK_PATHS.has(parts[2]) ? [] : parts[0] === 'overview' ? state.projects : [project])
+const startsFor = (state, project, parts) => (AT_ONCE.has(parts[2]) ? [] : parts[0] === 'overview' ? state.projects : [project])
   .filter((p) => state.starting.has(p));
 
-// DH-1578: every request but Tasks waits for its start reports (startsFor); it is not in flight meanwhile, so the report's
+// DH-1578: every request but those of AT_ONCE waits for its start reports (startsFor); it is not in flight meanwhile, so the report's
 // move to a newer revision, which waits for no request in flight, does not wait for it. The warm reads do not wait.
 // DH-1641: with `state.startWaitMs` set it waits at most that long; returns the projects still being read.
 async function started(state, project, parts) {

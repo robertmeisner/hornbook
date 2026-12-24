@@ -4,6 +4,20 @@ The Metrics view shows how fast and how well delivery goes for one model [cohort
 
 The page is read-only and computes no measure: every figure is what `hb metrics --json` reports. It only sets a value beside the previous period's to say lower, higher or same, and whether that is better or worse.
 
+## How old the numbers are
+
+### What it shows
+
+The line above the numbers says when they were read, such as `Read 12 min ago · a new report is being made`. It counts from the start of the oldest report on the page. It also names another hb version that made a report, and why the last try for a new one failed. With no report yet, the page says that one is being computed and how much of it is read, or that it waits its turn.
+
+### The rule
+
+The last finished reports are kept, also when hb ui is restarted. Opening the page has a new report made when the last try ended ten minutes ago or more. Two reports are read at a time, never two of one project. The open page then changes its numbers and their age together, without a reload. A report that makes no progress for 15 minutes is stopped, and the next one goes on from what was read.
+
+### How to use it
+
+Read the age before you compare figures with somebody. You can keep reading while a new report is being made: the old numbers stay as they are until the new ones are complete.
+
 ## The model cohort
 
 ### What it shows
@@ -40,7 +54,7 @@ A line as wide as each tile with a round point for its value in each of the last
 
 ### The rule
 
-When you open the page it reads `hb metrics --json` three more times, one report at a time, for two-week spans ending tomorrow, and each tile plots the same figure for the shown cohort in each week. A week whose read is pending or failed, or in which the cohort has no value, is a gap in the line, never a zero. With fewer than two weeks with a value the finding gives no direction. While a read is pending the page says so, with a clock counting from the read's start and, once hb ui has finished a read of the project, how long a read usually takes (`usually about 2 min`). The page does not reload: the part fills in where it stands when its read is done, so a fold you opened stays open.
+When you open the page it reads `hb metrics --json` three more times, one after the other, for two-week spans ending tomorrow, and each tile plots the same figure for the shown cohort in each week. A week whose read is pending or failed, or in which the cohort has no value, is a gap in the line, never a zero. With fewer than two weeks with a value the finding gives no direction. While a read is pending the page says so, with a clock counting from the request for it and, once a read of the project is known, how long a read usually takes (`usually about 2 min`). The page does not reload: the part fills in where it stands when its read is done, so a fold you opened stays open.
 
 ### How to use it
 

@@ -7,7 +7,10 @@
 // reads nothing; the first request that needs a report reads it (test/ui-metrics-demand.test.mjs covers the queue).
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
 import { METRICS_VIEW, readMetrics } from '../src/ui-metrics.mjs';
@@ -84,7 +87,7 @@ const TREND = [['--since', '2026-11-25', '--until', '2026-12-02'], ['--since', '
 async function ready(url) {
   for (let i = 0; i < 200; i++) {
     const page = await fetchPage(url);
-    if (!page.body.includes(NOTICE)) return page;
+    if (!page.body.includes(NOTICE) && !page.body.includes('The report waits its turn')) return page;
     await new Promise((r) => setTimeout(r, 10));
   }
   throw new Error(`${url} still answers the notice`);
@@ -410,6 +413,28 @@ test('the default reader runs hb metrics --json for the project checkout and nam
   await assert.rejects(readMetrics({ dir }, [], AbortSignal.abort()), { name: 'AbortError' }, 'an aborted signal ends the child');
 });
 
+// DH-2885: the reader stops a silent program and not a slow one. The clock is a mock, moved only when the program speaks.
+const program = (name, code) => { const file = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'ui-metrics-program-')), `${name}.mjs`); fs.writeFileSync(file, code); return { file, dir: path.dirname(file) }; };
+test('a program that says nothing for the silence limit is stopped, and the page says so in plain words', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { file, dir } = program('silent', "console.error('hb metrics: read 1 of 9 runs'); setInterval(() => {}, 1000);");
+  const progress = () => t.mock.timers.tick(5 * 60000);
+  const said = await readMetrics({ dir }, [], undefined, { silenceMs: 5 * 60000, program: file, progress }).then(() => 'a report', (e) => e.message);
+  assert.match(said, /made no progress for 5 min/);
+  assert.match(said, /next look goes on from what was read/);
+  assert.doesNotMatch(said, /SIG[A-Z]+|read 1 of 9/);
+});
+
+test('a program that keeps reporting longer than the silence limit is not stopped', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { file, dir } = program('slow', "for (let i = 1; i <= 4; i++) console.error(`hb metrics: read ${i} of 4 runs`); console.log('{\"ok\":true}');");
+  const seen = [];
+  const progress = (...args) => { seen.push(args); t.mock.timers.tick(4 * 60000); };
+  const got = await readMetrics({ dir }, [], undefined, { silenceMs: 5 * 60000, program: file, progress }).catch((e) => e.message);
+  assert.deepEqual(got, { ok: true });
+  assert.deepEqual(seen, [1, 2, 3, 4].map((n) => [n, 4, 'runs']), 'sixteen minutes, never five without a word');
+});
+
 // ---- the dashboard (DH-1264) ----------------------------------------------------------------------------------------
 
 const HOUR = 3600000;
@@ -461,7 +486,7 @@ const change = (html) => html.match(/<span class="tile-change">((?:<span[^>]*>[^
 async function settled(url) {
   for (let i = 0; i < 200; i++) {
     const page = await fetchPage(url);
-    if (!page.body.includes('being computed')) return page;
+    if (!page.body.includes('being computed') && !page.body.includes('waits its turn')) return page;
     await new Promise((r) => setTimeout(r, 10));
   }
   throw new Error(`${url} is still being computed`);

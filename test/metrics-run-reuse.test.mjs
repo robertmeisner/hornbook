@@ -111,3 +111,45 @@ test('AC 3: the report from a warm read equals the one from a read without the k
   assert.equal(report(readMetricSources(f.project)), warm);
   assert.equal(report(readMetricSources(f.project)), warm, 'the corrupt kept file was replaced by a usable one');
 });
+
+// DH-2885: two more finished runs beside the fixture's, each with a record of its own.
+function moreRuns(f) {
+  const journal = path.join(f.project, '.hornbook', 'runs.jsonl');
+  const rows = fs.readFileSync(journal, 'utf8').trim().split('\n').map((row) => JSON.parse(row));
+  const { artifacts } = rows[1];
+  for (const n of [2, 3]) {
+    const [run, dir] = [`run-reuse-${n}`, path.join(path.dirname(artifacts), `run-reuse-${n}`)];
+    write(path.join(dir, 'run-record.json'), fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8').replaceAll('"run-reuse-1"', JSON.stringify(run)));
+    fs.appendFileSync(journal, jsonl(rows.map((row) => ({ ...row, run, ...(row.artifacts && { artifacts: dir }) }))));
+  }
+}
+
+test('DH-2885: the readings of the runs already read are on disk before the last run is read', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const f = fixture('interval');
+  moreRuns(f);
+  let atLast = null;
+  readMetricSources(f.project, undefined, { progress(read, total) {
+    if (read === total - 1) atLast = fs.existsSync(f.kept) ? Object.keys(JSON.parse(fs.readFileSync(f.kept, 'utf8')).runs) : [];
+    t.mock.timers.tick(11_000);
+  } });
+  assert.deepEqual(atLast, ['run-reuse-1', 'run-reuse-2']);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(f.kept, 'utf8')).runs), ['run-reuse-1', 'run-reuse-2', 'run-reuse-3']);
+});
+
+test('DH-2885: a report in a linked worktree, which knows no run, leaves the kept readings alone while the run\'s files exist', () => {
+  const f = fixture('linked');
+  const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: f.project, windowsHide: true }).status, 0);
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  const linked = path.join(path.dirname(f.project), 'linked');
+  git('worktree', 'add', '-q', linked);
+  readMetricSources(f.project);
+  const kept = fs.readFileSync(f.kept, 'utf8');
+  assert.equal(readMetricSources(linked).runs.length, 0, 'the worktree has no run records');
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(f.kept, 'utf8')).runs), ['run-reuse-1']);
+  assert.equal(fs.readFileSync(f.kept, 'utf8'), kept);
+  // Once the run's files are gone, a checkout that does not know it drops its reading.
+  for (const file of [f.transcript, f.log]) fs.rmSync(file);
+  readMetricSources(linked);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.kept, 'utf8')).runs, {});
+});

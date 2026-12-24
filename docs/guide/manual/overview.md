@@ -97,7 +97,7 @@ Closed, one line with a link that opens it (`?quality=1`). Open, each project's 
 
 ### The rule
 
-The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models and the rate and cost are never summed across projects. They are read only when the section is opened, one report at a time, and kept; the closed section and a page no one looks at read nothing. Each pending figure and trend shows `Loading…` while the page refreshes automatically. Measured figures, including `0%` and `$0.00`, link to Metrics. Screen readers announce the project, measure, period and value. An unavailable figure says `Cannot read` without a link. A failed weekly read leaves a gap and a note.
+The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models and the rate and cost are never summed across projects. They are read only when the section is opened, two reports at a time and never two of one project, and kept, also when hb ui is restarted. From ten minutes on, a line under the trend says how old they are and whether a new report is being made; the closed section and a page no one looks at read nothing. Each pending figure and trend shows `Loading…` while the page refreshes automatically. Measured figures, including `0%` and `$0.00`, link to Metrics. Screen readers announce the project, measure, period and value. An unavailable figure says `Cannot read` without a link. A failed weekly read leaves a gap and a note.
 
 ### How to use it
 

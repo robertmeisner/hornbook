@@ -32,7 +32,7 @@ const DOCS = {
 const PAGES = {
   overview: ['Overview shows Needs you cards', 'a Running now table', 'the tasks landed in the last 24 hours'],
   // DH-1442: the Connections page folded into the Tasks page's Links layout.
-  tasks: ['`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`?layout=list`', 'one `git grep` of the page\'s ledger revision',
+  tasks: ['`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`?layout=list`', 'gives as `stageSince`',
     '`?links=1`', '`/p/<project>/connections`', '`?focus=<id>`', 'highlights the whole path'],
   documents: ['`/p/<project>/docs/<path>`', '`hb task docs refresh`'],
   decisions: ['`/p/<project>/decisions`', 'decisions are still made in the chat'],

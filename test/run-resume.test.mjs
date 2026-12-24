@@ -191,7 +191,8 @@ describe('continuing a stopped task run', () => {
     await within(() => state().runs.find((x) => x.id === ADOPTED)?.status === 'completed', 'the adopted run to finish publishing');
     const adopted = state().runs.find((x) => x.id === ADOPTED);
     assert.deepEqual([adopted.working_path, adopted.user_message, adopted.adopted_from_run_id], [r.wt, r.text, r.run]);
-    assert.deepEqual(calls('run').at(-1).slice(0, 4), ['run', 'hornbook-task', r.text, '--adopt']);
+    const argv = calls('run').at(-1);
+    assert.deepEqual([...argv.slice(0, 4), argv[5]], ['run', 'hornbook-task', r.text, '--config', '--adopt']);
     const source = attempts(r.run);
     assert.deepEqual([source.at(-1).state, source.at(-1).continuedBy], ['started', ADOPTED]);
     const fresh_ = attempts(ADOPTED);

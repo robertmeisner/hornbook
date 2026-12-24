@@ -15,6 +15,7 @@ const argv = process.versions.bun ? process.argv : process.report.getReport().he
 require('node:fs').writeSync(1, JSON.stringify(argv.slice(1)));
 process.exit(0);
 `);
+const CONFIG = path.join(import.meta.dirname, '../src/step-run-config.yaml');
 const env = { ...process.env, NODE_OPTIONS: '--require=' + JSON.stringify(shim) };
 
 async function checkArgs(engine, args, expected) {
@@ -38,6 +39,7 @@ for (const engine of ['0.18.0', '0.19.0', '0.20.0']) {
     ['run', 'hornbook-task', 'message', '--adopt', 'source'], ['resume', 'source']]) {
     test(engine + ' workflow ' + args.join(' '), async () => {
       const expected = ['workflow', ...args];
+      if (args[0] === 'run') expected.splice(args.includes('--adopt') ? 4 : 3, 0, '--config', CONFIG);
       if (args[0] === 'run' && engine !== '0.18.0') expected.push('--no-wait');
       await checkArgs(engine, ['workflow', ...args], expected);
     });

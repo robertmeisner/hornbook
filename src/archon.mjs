@@ -2759,30 +2759,64 @@ function workflowEffort(text, release) {
   return parseNodes(text).lines.map((line) => line.match(/^effort:\s*(\S+)/)).find(Boolean)?.[1] ?? release.archon?.effort;
 }
 
-function runEffort(project, release, selection, task, level) {
-  if (level) return { level, source: `task ${task}` };
+// The text a run starts from: the selected profile's compiled variant, or the release's own workflow.
+const releaseText = (releaseDir, workflow, profile) =>
+  profile ? variantText(releaseDir, profile, workflow) : fs.readFileSync(workflowFile(releaseDir, workflow), 'utf8');
+
+// A card's level is the build's; `review` is the level the review has beside it in the text that will be launched.
+function runEffort(project, release, selection, workflow, task, level) {
+  if (level) {
+    const text = releaseText(releasePath(project, release.id), workflow, selection?.id);
+    return { level, source: `task ${task}`, review: reviewEffort(rewriteEffort(text, { from: workflowEffort(text, release), to: level }), level) };
+  }
   if (selection) {
     const text = variantText(releasePath(project, release.id), selection.id, selection.workflow);
     return { level: workflowEffort(text, release), source: `profile ${selection.id}` };
   }
   return { level: release?.archon?.effort ?? null, source: 'manifest' };
 }
-const effortLine = ({ level, source }) => `effort: ${level} (${source})`;
+const effortLine = ({ level, source, review }) => `effort: ${level} (${source})${review && review !== level ? `; review at ${review}` : ''}`;
+
+const lineValue = (line) => scalar((line.match(/:\s*(.*)$/) ?? [])[1]);
+// A review round of the built workflow, or its fresh twin. A loop step has no effort of its own, so it is never one.
+const isReview = (node) => node.ai && !node.loop && node.id.replace(/-r\d+$/, '').replace(/-fresh$/, '') === 'review';
+const effortKey = (node) => node.keys.find((k) => k.name === 'effort' && !k.claudeOnly);
+
+function reviewEffort(text, fallback) {
+  const { lines, nodes } = parseNodes(text);
+  const review = nodes.find(isReview);
+  const key = review && effortKey(review);
+  return key ? lineValue(lines[key.line]) : fallback;
+}
 
 // The release's rendered hornbook-task YAML with one run's effort: the top-level effort and every AI step whose value is the
-// workflow's own effort carry `to`, while a step a model mapping or an effort hint gave another effort keeps it. Only the
-// replaced effort values change.
-export function rewriteEffort(text, { from, to }) {
+// workflow's own effort carry `to`, while a step a model mapping or an effort hint gave another effort keeps it. A lower
+// level never reaches the review (DH-2834): it keeps `from`, written on it where it had no line of its own. Only effort
+// lines change. `keepReview: false` is the form of the runs started before DH-2834.
+export function rewriteEffort(text, { from, to, keepReview = true }) {
   const { lines, nodes } = parseNodes(text);
-  const value = (line) => scalar((line.match(/:\s*(.*)$/) ?? [])[1]);
+  const keeps = keepReview && EFFORTS.indexOf(to) < EFFORTS.indexOf(from);
   const replace = (line) => line.slice(0, line.indexOf(':') + 1) + ` ${to}`;
   const top = lines.findIndex((line) => /^effort:/.test(line));
-  if (top >= 0 && value(lines[top]) === from) lines[top] = replace(lines[top]);
-  for (const node of nodes.filter((n) => n.ai)) {
-    const key = node.keys.find((k) => k.name === 'effort' && !k.claudeOnly);
-    if (key && value(lines[key.line]) === from) lines[key.line] = replace(lines[key.line]);
+  if (top >= 0 && lineValue(lines[top]) === from) lines[top] = replace(lines[top]);
+  // Last node first, so an added line moves no line still to be read.
+  for (const node of nodes.filter((n) => n.ai).reverse()) {
+    const key = effortKey(node);
+    if (keeps && isReview(node)) {
+      if (!key) lines.splice(node.keys[0].line, 0, `${' '.repeat(node.keyIndent)}effort: ${from}`);
+    } else if (key && lineValue(lines[key.line]) === from) lines[key.line] = replace(lines[key.line]);
   }
   return lines.join('\n');
+}
+
+// The text of an earlier run whose card set a level, found by the digest it was launched with, or null. Runs started before
+// DH-2834 had the review lowered with the build, so both forms are tried.
+export function launchedText(text, { from, source }) {
+  for (const to of EFFORTS) for (const keepReview of [true, false]) {
+    const rewritten = rewriteEffort(text, { from, to, keepReview });
+    if (sha256(rewritten) === source) return rewritten;
+  }
+  return null;
 }
 
 // A temporary workflow source (the folder `--workflow-source` reads) holding one workflow with a run's own changes: the
@@ -2790,7 +2824,7 @@ export function rewriteEffort(text, { from, to }) {
 // never edited; the caller removes the folder when the run ends. Returns the folder and the digest of the text written.
 export function writeWorkflowSource(project, release, workflow, { level = null, profile = null } = {}) {
   const releaseDir = releasePath(project, release.id);
-  const text = profile ? variantText(releaseDir, profile, workflow) : fs.readFileSync(workflowFile(releaseDir, workflow), 'utf8');
+  const text = releaseText(releaseDir, workflow, profile);
   const from = workflowEffort(text, release);
   const composed = level ? rewriteEffort(text, { from, to: level }) : text;
   const dir = profile ? writeProfileWorkflowSource(releaseDir, workflow, composed) : fs.mkdtempSync(path.join(os.tmpdir(), 'hb-workflow-source-'));
@@ -3008,7 +3042,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       // The same line a launch prints when a groom the pump started finds the task no longer waiting (DH-2241).
       if (checked.noWork) lines.push(checked.noWork.message);
       // The same line the run preparation prints: the effort this task's hornbook-task run would apply and its source.
-      if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(project, release, selection, task, checked.effortCard)));
+      if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(project, release, selection, workflow, task, checked.effortCard)));
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     }
   } catch (err) {
@@ -3403,7 +3437,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The effort this run starts with, for every launch: the provenance gate records it from HB_RUN_EFFORT (DH-2274). Only a
   // hornbook-task run with a card applies the card's level, and only that run prints the line.
   const cardTask = kind === 'hornbook-task' && task;
-  const started = runEffort(project, release, selection, task, cardTask ? pre.effortCard : null);
+  const started = runEffort(project, release, selection, workflow, task, cardTask ? pre.effortCard : null);
   const effort = cardTask ? started : null;
   // The provider profile this fresh run selected, and the model facts of its compiled variant: the run's keys, routing,
   // charge mode and steps are judged for the variant it will actually run, not the conventional render (DH-1170).

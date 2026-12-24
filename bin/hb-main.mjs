@@ -677,7 +677,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       refuseShared(project, 'build', retryArgs());
       const b = opts['dry-run'] ? await dryRunBuild(project) : await buildRelease(project, { bump: opts.bump });
       if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
-      if (opts['dry-run']) return show({ dryRun: true, release: b.id });
+      if (opts['dry-run']) return show({ dryRun: true, release: b.id, setup: b.setup.lines, ...(b.setup.refused.length && { refused: b.setup.refused }) });
       if (b.guideDiffers) console.error(`hb: ${b.id} is already built and keeps its guide; its guide documents differ. Bump the version (hb build --bump patch) to ship them.`);
       show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
     },

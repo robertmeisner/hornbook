@@ -189,6 +189,12 @@ const TEXT_READERS = [
   [/^src\/(?:ui-shell\.mjs|ui-assets\/trails-dark\.webp)$/, 'site'], // the page wears the Dark theme and its photo
   [/^(?:CONTRIBUTING\.md|CHANGELOG\.md|\.github\/ISSUE_TEMPLATE\/.+|docs\/guide\/maintainers\.md)$/, 'community-files'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
+  // DH-2892: these read the handbook, the stage and the library as text, import them by an address, or open them in a browser.
+  ['THIRD-PARTY-NOTICES.md', 'fun-stage-library'],
+  [/^components\/fun-worlds\/three\//, 'fun-stage-drawn fun-stage-library'],
+  [/^components\/fun-worlds\/(?:WORLD|STATE)\.md$/, 'fun-stage-handbook'],
+  [/^components\/fun-worlds\/(?:sample\.js|stage\/|worlds\/)/, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-stage-labels fun-stage-library'],
+  [/^test\/fixtures\/fun-stage\//, 'fun-stage-drawn'],
   ['AGENTS.md', 'dh-996-backlog-thinning groom-facts'],
   ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator'],
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session|identity|cli-origin|session|dashboard-status|brief))\.mjs$/, 'hb-help-light'],

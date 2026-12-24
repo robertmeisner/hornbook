@@ -8,6 +8,7 @@ import { dateText, dash, escapeHtml as esc, howLink, panel, signIcon, taskLink }
 import { checkProgress, phaseTimes } from './lane-progress.mjs';
 import { medianMs } from './metrics-flow.mjs';
 import { duration } from './ui-numbers.mjs';
+import { namesTask } from './ui-run-reason.mjs';
 import { runCells, usualBar, workflowLink } from './ui-run-row.mjs';
 import { closedLanes, failedTestOf, landedTasks, laneState } from './lane.mjs';
 import { pumpReleaseOn } from './pump.mjs';
@@ -198,7 +199,7 @@ export function closedLandings(project) {
 }
 
 // Whether a landing record is shown under the Workflows filters ({ task, workflow, verdict }).
-export const landingMatches = (f, r) => (!f.task || r.tasks.includes(f.task)) && (!f.workflow || f.workflow === 'landing') && (!f.verdict || f.verdict === r.verdict);
+export const landingMatches = (f, r) => (!f.task || r.tasks.some((task) => namesTask(f.task, task))) && (!f.workflow || f.workflow === 'landing') && (!f.verdict || f.verdict === r.verdict);
 
 // A landing's six run cells (src/ui-run-row.mjs): its tasks in the Task cell and its landing page as the workflow link.
 export function landingCells(project, r, now) {

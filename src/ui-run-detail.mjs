@@ -26,10 +26,10 @@ const real = (p) => fs.realpathSync.native(p);
 
 // The selected run's sources, or `refused` naming why none is read. `row` is the run's verdict row in the project's journal.
 export function runSources(project, id, row, readRecord, env = process.env) {
-  if (!row || typeof row.artifacts !== 'string') return { refused: 'the run journal names no artifacts folder for this run yet' };
+  if (!row || typeof row.artifacts !== 'string') return { refused: 'the run journal names no artifacts folder for this run yet', absent: true };
   const recorded = path.resolve(project.dir, row.artifacts);
   let dir;
-  try { dir = real(recorded); } catch (e) { return { refused: `its artifacts folder is ${e.code === 'ENOENT' ? 'missing' : 'unreadable'}` }; }
+  try { dir = real(recorded); } catch (e) { return { refused: `its artifacts folder is ${e.code === 'ENOENT' ? 'missing' : 'unreadable'}`, absent: e.code === 'ENOENT' }; }
   if (path.basename(dir) !== id || path.basename(path.dirname(dir)) !== 'runs' || path.basename(path.dirname(path.dirname(dir))) !== 'artifacts') {
     return { refused: 'its artifacts folder is not this run\'s' };
   }
@@ -56,12 +56,7 @@ export function runSources(project, id, row, readRecord, env = process.env) {
 // ---- DH-1739: why a run stopped and what to do next, from its own records ----
 
 const texts = (xs) => xs.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
-// A long text shows its first line; the rest sits in a fold, so nothing is cut off.
-const foldText = (s) => {
-  const [first, ...rest] = s.split('\n');
-  return rest.length ? `<details class="more"><summary>${esc(first)}</summary><pre>${esc(rest.join('\n'))}</pre></details>` : esc(s);
-};
-const whyList = (xs) => (xs.length ? `<ul class="why-list">${xs.map((x) => `<li>${foldText(x)}</li>`).join('')}</ul>` : null);
+const whyList = (xs) => (xs.length ? `<ul class="why-list">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : null);
 // Each hb command in a sentence as code: its words up to a comma, a semicolon or a joining word.
 const COMMAND = /(\bhb [a-z][\w-]*(?: (?!(?:for|to|then|and|or|with|before|after|if|once)\b)[^\s,;]*[^\s,;.])*)/;
 const commandText = (s) => s.split(COMMAND).map((part, i) => (i % 2 ? `<code>${esc(part)}</code>` : esc(part))).join('');
@@ -100,17 +95,18 @@ function diagnosticWhy(d) {
   return whyList(texts(rest.length ? rest : head));
 }
 
-// A stopped or paused run's `why` (HTML, or null when nothing names it) and `next` (the first clause of its records that
-// names an hb command, as HTML, or null). `nodeReason` is the failed or stopped step's own line, read from the step graph.
-export function runStop(sources, nodeReason = null) {
+// A stopped or paused run's `why` (HTML, or null when nothing names it): the whole of what its records say, folded below the
+// page's one sentence (DH-2878), and `next` (the first clause of its records that names an hb command, as HTML, or null).
+// `nodeReason` is the failed or stopped step's own line, read from the step graph; `messages` those of runReason
+// (src/ui-run-reason.mjs).
+export function runStop(sources, nodeReason = null, messages = []) {
   const record = object(sources?.record) ? sources.record : {};
   const found = sources?.dir ? readDiagnostic(sources.dir) : null;
   const diagnostic = found && found.ok !== true ? found : null;
   const problems = Array.isArray(record.problems) ? texts(record.problems) : [];
-  const own = problems.filter((p) => !/^gate \S+ is \w+$/.test(p));
-  const said = label(record.stopped) ? [record.stopped]
-    : label(record.cause) ? [`stopped from outside${label(record.signal) ? ` (${record.signal})` : ''}: ${record.cause}`] : null;
-  const why = said ? whyList(said) : (diagnostic && diagnosticWhy(diagnostic)) || whyList(nodeReason ? [nodeReason, ...own] : problems);
+  const outside = label(record.stopped) || label(record.cause);
+  const why = (!outside && diagnostic && diagnosticWhy(diagnostic))
+    || whyList([!outside && nodeReason, ...messages.filter((m) => outside || !nodeReason?.includes(m))].filter(Boolean));
   const clauses = texts([record.nextAction, ...(diagnostic ? diagnosticParts(diagnostic).head : []), nodeReason, ...problems.map((p) => p.split('\n')[0])])
     .flatMap((t) => t.split(/;\s+|\n/)).map((c) => c.trim());
   const next = clauses.find((c) => COMMAND.test(c));
@@ -466,25 +462,29 @@ function entryBody(e) {
 // newest FOLDED entries; the full log the newest DETAIL_LIMITS.entries, and it names the earlier ones it leaves out.
 const FOLDED = 200;
 const many = (n) => n.toLocaleString('en-US');
-function logSection(detail, q, full) {
-  const needle = q.toLowerCase();
-  const hits = needle ? detail.entries.filter((e) => entryText(e).toLowerCase().includes(needle)) : detail.entries;
+// DH-2878: a step's name leaves only the lines of that step (`only`); the search and the full log keep it.
+function logSection(detail, q, full, only) {
+  const needle = q.toLowerCase(), picked = Boolean(needle || only);
+  const hits = detail.entries.filter((e) => (!only || e.step === only) && (!needle || entryText(e).toLowerCase().includes(needle)));
   const shown = hits.slice(-(full ? DETAIL_LIMITS.entries : FOLDED));
-  const count = needle ? `${many(hits.length)} of ${many(detail.entries.length)} entries match` : `${many(detail.entries.length)} entries`;
+  const count = picked ? `${many(hits.length)} of ${many(detail.entries.length)} entries ${only ? `are of ${only}${needle ? ' and match' : ''}` : 'match'}` : `${many(detail.entries.length)} entries`;
   const left = hits.length - shown.length;
-  const href = `?${needle ? `q=${encodeURIComponent(q)}&` : ''}log=full#log`;
+  const link = (step, whole = full) => { const query = new URLSearchParams({ ...(needle && { q }), ...(step && { logstep: step }), ...(whole && { log: 'full' }) }).toString(); return esc(`?${query}#log`); };
   const cut = !left ? '' : full ? `<p class="muted">The newest ${many(shown.length)} entries are shown; the earlier ${many(left)} entries are not shown.</p>`
-    : `<p class="muted">The newest ${many(shown.length)} entries are shown. <a href="${esc(href)}">Show the full log</a></p>`;
+    : `<p class="muted">The newest ${many(shown.length)} entries are shown. <a href="${link(only, true)}">Show the full log</a></p>`;
   const sources = detail.reads.map((r) => `<li class="${r.coverage === 'complete' ? 'ok' : 'unavailable'}">${esc(r.source)}: ${esc(r.status)}${r.skipped ? `, ${r.skipped} unreadable lines` : ''}${r.missing ? `, ${r.missing} sessions missing` : ''}</li>`).join('');
   return panel('Log', `<ul class="sources">${sources}</ul>
-<form class="search" method="get" action="#log"><input type="search" name="q" value="${esc(q)}" placeholder="Search the log" aria-label="Search the log"><button type="submit">Search</button></form>
-<details class="log-fold"${needle || full ? ' open' : ''}><summary>${esc(count)}</summary>${cut}<ol class="log">${shown.map((e) => `<li class="e e-${esc(e.kind)}" data-step="${esc(e.step)}" data-kind="${esc(e.kind)}"><time>${clock(e.at)}</time><span class="e-step">${esc(e.step)}</span><div class="e-body">${entryBody(e)}</div></li>`).join('')}</ol></details>`, 'run-detail', { id: 'log' });
+<form class="search" method="get" action="#log"><input type="search" name="q" value="${esc(q)}" placeholder="Search the log" aria-label="Search the log">${only ? `<input type="hidden" name="logstep" value="${esc(only)}">` : ''}<button type="submit">Search</button></form>
+${only || shown.length ? `<p class="log-links">${only ? `<a href="${link(null)}">All steps</a>` : ''}${shown.length ? '<a href="#log-end">Go to the end</a>' : ''}</p>` : ''}
+<details class="log-fold"${picked || full ? ' open' : ''}><summary>${esc(count)}</summary>${cut}<ol class="log">${shown.map((e) => `<li class="e e-${esc(e.kind)}" data-step="${esc(e.step)}" data-kind="${esc(e.kind)}"><time>${clock(e.at)}</time><a class="e-step" href="${link(e.step)}" title="Only the lines of this step">${esc(e.step)}</a><div class="e-body">${entryBody(e)}</div></li>`).join('')}</ol><p class="log-end muted" id="log-end">End of the log</p></details>`, 'run-detail', { id: 'log' });
 }
 
-// DH-1473: the files sit in a closed fold; transcript and summary files lead, the rest keep their name order.
-const lead = (f) => (/transcript|summary/i.test(path.basename(f.rel)) ? 0 : 1);
+// DH-1473: the files sit in a closed fold. DH-2878: reviews lead, then checks, then transcript and summary files, then the
+// rest, and the engine's own `.archon/` files come last, each group in name order.
+const RANKS = [/^reviews\//, /^(?:check-|checks\b|quick-checks|test-results)[^/]*$/, /(?:transcript|summary)[^/]*$/i];
+const rank = (f) => { const i = f.rel.startsWith('.archon/') ? RANKS.length + 1 : RANKS.findIndex((r) => r.test(f.rel)); return i < 0 ? RANKS.length : i; };
 function artifactsSection(project, id, listing, named, now, stepLink) {
-  const rows = [...listing.files.values()].sort((a, b) => lead(a) - lead(b)).map((f) => {
+  const rows = [...listing.files.values()].sort((a, b) => rank(a) - rank(b)).map((f) => {
     const step = named.get(f.rel);
     return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : ago(f.mtime, now, 'Modified')}</td><td>${step ? stepLink(step) : '<span class="muted">unattached</span>'}</td></tr>`;
   });
@@ -493,9 +493,12 @@ function artifactsSection(project, id, listing, named, now, stepLink) {
   return panel('Artifacts', `${list}${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}`, 'run-detail', { id: 'artifacts' });
 }
 
-// The detail sections under a run's page. `row` is the run's verdict row; `q` the log search; `full` asks for the full log.
-export function runDetail(project, id, { row, readRecord, q = '', full = false, now = Date.now() }) {
+// The detail sections under a run's page. `row` is the run's verdict row; `q` the log search; `full` asks for the full log,
+// `only` for the lines of one step. `working`: the run is at work, so a folder that is not there yet is no fault.
+export function runDetail(project, id, { row, readRecord, q = '', full = false, only = '', working = false, now = Date.now() }) {
   const sources = runSources(project, id, row, readRecord);
+  if (sources.absent && working) return { reason: 'No artifacts yet',
+    html: panel('Log', '<p class="muted">The log can be read once the engine has made this run\'s folder.</p>', 'run-detail', { id: 'log' }) };
   if (sources.refused) return {
     reason: typeof row?.artifacts === 'string' ? 'Run artifacts unavailable' : 'No artifacts yet',
     html: panel('Run detail', `<p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p>`, 'run-detail'),
@@ -509,10 +512,10 @@ export function runDetail(project, id, { row, readRecord, q = '', full = false, 
   const sections = stepSections(project, id, detail, attached, steps);
   const stepLink = (s) => steps.has(s) ? `<a href="#step-${esc(s)}">${esc(s)}</a>` : esc(s);
   const html = `${panel('Steps', `${howLink(project.key, 'workflows', 'a-runs-steps')}${record}${stepsTable(detail, stepLink)}${totals(detail)}${sections}`, 'run-detail', { id: 'steps' })}
-${logSection(detail, q, full)}${artifactsSection(project, id, listing, named, now, stepLink)}
+${logSection(detail, q, full, only)}${artifactsSection(project, id, listing, named, now, stepLink)}
 <script id="step-links">(() => {
   function reveal(hash) {
-    if (!hash.startsWith('#step-')) return;
+    if (!hash.startsWith('#step-') && hash !== '#log-end') return;
     let id;
     try { id = decodeURIComponent(hash.slice(1)); } catch { return; }
     const target = document.getElementById(id);
@@ -625,7 +628,7 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .calls{margin:6px 0;padding-left:0;list-style:none;font-size:var(--text-xs)}.calls>li,.calls summary,.e-body details.tool>summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .calls>li{padding:2px 0}
 .calls pre{margin:4px 0;padding:8px 10px;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:480px;overflow:auto}
-.calls summary,.why-list .more>summary{cursor:pointer}.why-list .more>summary{max-width:100%}.why-list{margin:4px 0 0;padding-left:20px}.why-list .more pre{white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:320px;overflow:auto}.calls li.failed code,.o-blocked,.o-failed{color:var(--bad)}.o-rewrote{color:var(--accent)}
+.calls summary{cursor:pointer}.why-list{margin:4px 0 0;padding-left:20px;max-height:320px;overflow:auto}.why-list li{white-space:pre-wrap;overflow-wrap:anywhere}.calls li.failed code,.o-blocked,.o-failed{color:var(--bad)}.o-rewrote{color:var(--accent)}
 .loaded,.attached,.step-facts{font-size:var(--text-sm);margin:6px 0}.step-facts{font-variant-numeric:tabular-nums}
 .sources{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:var(--text-xs)}.sources li{padding:2px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2)}.sources li.unavailable{margin:0;border-color:transparent}
 .search{display:flex;gap:8px;margin:0 0 10px}.search input{flex:1;min-width:0;max-width:420px;padding:6px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--text);font:inherit}
@@ -633,6 +636,7 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .search button:hover{border-color:color-mix(in srgb,var(--accent) 55%,transparent);box-shadow:var(--glow)}
 .log{list-style:none;margin:0;padding:4px 12px;font-size:var(--text-sm);background:var(--panel);border:1px solid var(--glass-line);border-radius:var(--radius)}.log .e{display:grid;grid-template-columns:70px 160px minmax(0,1fr);gap:10px;padding:6px 0;border-bottom:1px solid var(--glass-line)}
 .log .e:last-child{border-bottom:0}
+.log-links{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0 0 10px;font-size:var(--text-sm)}.log-end{margin:8px 0 0}
 .log time{color:var(--muted);font-family:var(--font-mono);font-size:var(--text-xs);font-variant-numeric:tabular-nums}.e-step{font-family:var(--font-mono);font-size:var(--text-xs);overflow-wrap:anywhere;color:var(--accent)}
 .e-body p{margin:0}.msg{white-space:pre-wrap}.thought{white-space:pre-wrap;color:var(--muted);font-style:italic}
 .e-body pre,.viewer pre{margin:6px 0 0;padding:8px 10px;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:480px;overflow:auto}

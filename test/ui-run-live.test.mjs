@@ -26,7 +26,7 @@ function installDefinition(dir) {
 
 // A project with the definition and a launch row for the run, its stub console (`up`: opened) and a started page whose
 // run list names the run in progress with `status`, and whose run read is `runRead`.
-async function start(t, { up = false, status = 'running', runRead, clock = () => NOW }) {
+async function start(t, { up = false, status = 'running', runRead, listed = {}, clock = () => NOW }) {
   const b = box('live');
   const dir = install(shop());
   const checkout = fs.realpathSync(dir);
@@ -35,13 +35,13 @@ async function start(t, { up = false, status = 'running', runRead, clock = () =>
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
   t.after(() => stub.close());
   const run = runObject({ id: ID, status, origin: checkout, codebase: stub.codebases[0], startedAt: 0 });
-  const runList = async () => ({ runs: [{ ...run, current_step_name: 'implement' }] });
+  const runList = async () => ({ runs: [{ ...run, current_step_name: 'implement', ...listed }] });
   const out = output();
   const signals = new EventEmitter();
   startUi(t, [dir], optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(clock()), runList, ...(runRead ? { runRead } : {}) } }));
   const url = await pageUrl(out);
   if (up) await openConsole(url);
-  return { url, stub, run };
+  return { url, stub, run, checkout };
 }
 
 // Archon's `workflow get --verbose --json` answer: five steps done, `implement` started 4 minutes before the page clock.
@@ -105,4 +105,24 @@ test("a step that ends while none is at work changes the page's live part", asyn
   const then = await read();
   assert.deepEqual([first[0], then[0]], ['6 of 8 steps done', '8 of 8 steps done'], 'both answers have no step at work');
   assert.notEqual(then[1], first[1], 'the names differ, so the open page is read anew');
+});
+
+// DH-2878: Archon names a working run's log; hb ui reads it from the folder the engine writes to.
+test('a run at work shows its log, or one line that says when it can be read', async (t) => {
+  const ws = path.join(process.env.ARCHON_HOME, 'hornbook-engines', '0.17.1', 'workspaces', 'o', 'live-log');
+  const log = path.join(ws, 'logs', `${ID}.jsonl`), listed = { transcript_path: log };
+  const before = await start(t, { listed, runRead: async () => ({ ...answer('running'), ...listed }) });
+  const waiting = await page(before.url, `/p/shop/workflows/run/${ID}`);
+  assert.equal((waiting.match(/The log can be read once the engine has made this run(?:'|&#39;)s folder\./g) ?? []).length, 1, 'one plain line');
+  assert.ok(!waiting.includes('Recorded sources are not read'), 'not the words for a refused folder');
+
+  fs.mkdirSync(path.join(ws, 'artifacts', 'runs', ID), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'artifacts', 'runs', ID, 'plan.md'), '# Live-Artifact-Marker\n');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  fs.writeFileSync(log, [{ type: 'workflow_start', workflow_id: ID }, { type: 'node_start', step: 'implement', ts: iso(8 * MIN) },
+    { type: 'provider_event', step: 'implement', attemptId: 'a1', ts: iso(9 * MIN), event: { type: 'agent_message_chunk', text: 'Live-Log-Marker' } }].map((r) => `${JSON.stringify(r)}\n`).join(''));
+  const body = await page(before.url, `/p/shop/workflows/run/${ID}`);
+  assert.ok(body.includes('Live-Log-Marker'), 'the log of the run at work');
+  assert.ok(!body.includes('The log can be read once'));
+  assert.ok((await page(before.url, `/p/shop/workflows/run/${ID}/artifact/plan.md`)).includes('Live-Artifact-Marker'), 'its listed files open');
 });

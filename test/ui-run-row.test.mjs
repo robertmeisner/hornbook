@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { setEnv } from './archon-homes-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { RUN_HEADERS, runCells, settledRow, taskRunsTable } from '../src/ui-run-row.mjs';
 import { duration } from '../src/ui-flow.mjs';
@@ -185,4 +186,22 @@ test('both lists follow the verified launch across parallel steps with detail on
   const of = (page) => reads.filter(([from]) => from === page).map(([, ...read]) => read);
   assert.deepEqual(of('workflows'), [['shop', ACTIVE], ['shop', ACTIVE]], 'one selected run per Workflows render');
   assert.deepEqual(of('overview'), [['shop', ACTIVE], ['shop', ACTIVE]], 'and the run once per Overview');
+});
+
+// DH-2878: a build whose second review failed, as hb records one: of the third round only the closing check ran.
+test('a stopped build names the round its last review ran in and the step it failed at', async (t) => {
+  const { project, ctx } = fixture(t);
+  setEnv(t, 'ARCHON_HOME', project.dir);
+  const run = 'cccccccc-bbbb-4ccc-8ddd-eeeeffff0000', artifacts = path.join(project.dir, 'artifacts', 'runs', run);
+  const nodes = { implement: 'completed', 'review-r1': 'completed', 'fix-r1': 'completed', 'review-cycle-check-r1': 'completed', 'review-r2': 'failed', 'fix-r2': 'skipped', 'review-cycle-check-r2': 'failed',
+    'review-r3': 'skipped', 'fix-r3': 'skipped', 'review-cycle-check-r3': 'failed', 'review-cycle': 'failed' };
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run, workflow: 'hornbook-task', status: 'failed', nodes }));
+  fs.appendFileSync(path.join(project.dir, '.hornbook', 'runs.jsonl'), [{ launch: 'l-3', run, workflow: 'hornbook-task', task: 'DH-7' }, { run, workflow: 'hornbook-task', verdict: 'blocked', at: new Date(AT).toISOString(), artifacts }].map((r) => `${JSON.stringify(r)}\n`).join(''));
+  const got = await pages({ project, ctx });
+  for (const page of ['workflows', 'task']) assert.equal(cellsOf(got[page], run)[3], '<td class="run-step">review-r2</td>', `${page}: the failed step stands where a dash was`);
+  assert.match(cellsOf(got.workflows, SETTLED)[3], /class="dash"/, 'a passed run is at no step');
+  const body = await WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows', 'run', run], query: new URLSearchParams(), ctx });
+  const summary = text(body.match(/<p class="run-summary">([\s\S]*?)<\/p>/)[1]);
+  assert.match(summary, /^Build of DH-7 · round 2\b/, 'round 3 did not run');
 });

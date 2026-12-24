@@ -7,7 +7,6 @@
 // rate and cost and the six-week trend of DH-1438) is read only on `?quality=1`, from the Metrics view's kept reads.
 import fs from 'node:fs';
 import path from 'node:path';
-import { stepCause } from '../components/backlog/lib/continuation.mjs';
 import { errorView, listArgs } from './ui-backlog.mjs';
 import { readPreview } from './clean-preview.mjs';
 import { ALL_RUNS, ago, MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
@@ -23,6 +22,7 @@ import { runRecordReader } from './runs.mjs';
 import { overviewMedia } from './ui-media.mjs';
 import { mediaIcons } from './ui-media-icons.mjs';
 import { FOLD_AT, RUN_HEADERS, idTitle, runCells, runList, workflowLink as runLink } from './ui-run-row.mjs';
+import { UNSUCCESSFUL, runReason, saysMore, stoppedStep, taskOfRun } from './ui-run-reason.mjs';
 import { SYSTEMS, reports } from './ui-run-sources.mjs';
 import { LIMITS, NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
 import { TRACK_SCRIPT, TRACK_STYLE, aboutSentence, definitionsOf, drawnSteps, laneRow, trackRow } from './ui-overview-tracks.mjs';
@@ -161,76 +161,15 @@ function doneRows(p, titles, journal, media, tag) {
 }
 
 // DH-1695: the attempts that ended without success in the 24 hours before `now`, newest first, from the run journal's
-// verdict rows (any workflow) and their run records: the step that failed, the run's start and one reason (attemptReason).
+// verdict rows (any workflow) and their run records: the step that failed, the run's start and one reason (src/ui-run-reason.mjs).
 const DAY = 86400000;
-const UNSUCCESSFUL = new Set(['failed', 'blocked', 'interrupted']);
 const FAILED_COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason'];
-const firstText = (list) => (Array.isArray(list) ? list.find((x) => typeof x === 'string' && x.trim()) : undefined);
-function coordinatorItem(dir, artifacts) {
-  if (typeof artifacts !== 'string') return undefined;
-  try { return firstText(JSON.parse(fs.readFileSync(path.resolve(dir, artifacts, 'implement-stop.json'), 'utf8')).coordinatorItems); } catch { return undefined; }
-}
-function reviewDefect(dir, artifacts) {
-  if (typeof artifacts !== 'string') return;
-  try {
-    const reviews = path.resolve(dir, artifacts, 'reviews');
-    if (!fs.lstatSync(reviews).isDirectory()) return;
-    const last = fs.readdirSync(reviews).filter(name => /^\d+\.json$/.test(name))
-      .sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).at(-1);
-    if (!last) return;
-    const file = path.join(reviews, last);
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.size > 1 << 20) return;
-    const { findings } = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return findings.find(f => f?.severity === 'blocker' && typeof f.text === 'string' && f.text.trim())?.text.trim();
-  } catch { return undefined; }
-}
-
-// The flattened log can start inside a passed test name or its duration.
-function passedOnly(text) {
-  const lines = text.trim().replace(/^[^✔\r\n]*?\dms\)\s*(?=✔)/, '').split(/\r?\n/);
-  return lines.every(line => /^\s*✔/.test(line)) && !/[✖✗]|\bFAIL\b/.test(text);
-}
-
-// DH-1935: the cause the run recorded, not the final gate's summary; for a merge hb refused, its own reason (DH-2743): a first problem that is no gate summary (hb puts
-// provider refusals and conflict hand-offs first), the outside stop, the failed check, the Step column's own error, a
-// later problem, the coordinator item, the gate summary; a cancelled run says so.
-const GATE_SUMMARY = /^gate \S+ is \S+$/;
-function attemptReason(record, row, step, dir, cancelledBy) {
-  const problems = Array.isArray(record?.problems) ? record.problems.filter((x) => typeof x === 'string' && x.trim()) : [];
-  const told = (x) => (typeof x === 'string' && x.trim() ? x.trim() : null);
-  const cause = told(row.cause) ?? told(record?.cause), signal = told(row.signal) ?? told(record?.signal), by = told(row.by);
-  if (cancelledBy) return { text: cause || signal || 'hb run --cancel' };
-  if (row.refusal) return { text: row.refusal.reason };
-  const outside = row.verdict === 'interrupted' && (cause || signal || by)
-    ? `stopped from outside${signal ? ` (${signal})` : ''}${cause ? `: ${cause}` : ''}${by ? `, recorded by ${by}` : ''}` : null;
-  const check = firstText(record?.failedChecks?.filter?.((x) => !/evidence unavailable/.test(x)));
-  const error = told(stepCause(record?.nodeErrors?.[step]));
-  const stepError = error && error !== 'no diagnostic output' ? error : null;
-  const passed = stepError && passedOnly(stepError);
-  const reason = (GATE_SUMMARY.test(problems[0]?.trim()) ? null : problems[0]) ?? outside ?? check
-    ?? (passed ? null : stepError) ?? problems.find((x) => !GATE_SUMMARY.test(x.trim()))
-    ?? coordinatorItem(dir, row.artifacts) ?? problems[0] ?? stepError;
-  const cancelled = record?.status === 'cancelled';
-  if (!reason) return cancelled ? { text: 'Run cancelled' } : null;
-  const text = cancelled ? `${reason.trim()} (run cancelled)` : reason.trim();
-  if (cancelled && /^worktree .+ is gone; surfaces not verified$/i.test(reason.trim())) {
-    return { text, summary: 'Run cancelled' };
-  }
-  if (/review \d+: changes\b|stopped by review/i.test(reason)) {
-    const defect = reviewDefect(dir, row.artifacts);
-    if (defect) return { text: `${text}\n${defect}`, summary: `Review found a defect: ${defect}` };
-  }
-  if (passed && reason !== stepError) return { text: `${text}\n${stepError}`, summary: text };
-  return { text };
-}
 function failedAttempts(p, { journal, listed, active }, now) {
   const inWindow = (at) => at > now - DAY && at <= now;
-  const failures = journal.verdicts.filter((v) => UNSUCCESSFUL.has(v.verdict) && inWindow(Date.parse(v.at)));
+  // A run recorded as cancelled outright is not counted here (DH-2876 owns the counts).
+  const failures = journal.verdicts.filter((v) => v.verdict !== 'cancelled' && UNSUCCESSFUL.has(v.verdict) && inWindow(Date.parse(v.at)));
   if (!failures.length) return [];
   const readRecord = runRecordReader(p.dir);
-  const launchTask = (launch) => launch?.task ?? launch?.deliveryLaunch?.task;
-  const recordedTask = (record) => record?.provenance?.criteriaSnapshot?.id ?? taskIdInRun(record?.provenance?.task);
   const latest = new Map();
   function remember(task, workflow, run, at, label) {
     if (!task || !workflow || !inWindow(at)) return;
@@ -240,22 +179,20 @@ function failedAttempts(p, { journal, listed, active }, now) {
   for (const v of journal.verdicts) {
     if (v.verdict !== 'passed' || !inWindow(Date.parse(v.at))) continue;
     const launch = journal.launches.get(v.run);
-    const task = launchTask(launch), workflow = launch?.workflow ?? v.workflow;
-    const record = task && workflow ? null : readRecord(v.artifacts).record;
-    remember(task ?? recordedTask(record), workflow ?? record?.workflow, v.run, Date.parse(v.at), 'Passed later');
+    const workflow = launch?.workflow ?? v.workflow;
+    const record = taskOfRun(launch, v) && workflow ? null : readRecord(v.artifacts).record;
+    remember(taskOfRun(launch, v, record), workflow ?? record?.workflow, v.run, Date.parse(v.at), 'Passed later');
   }
   for (const [i, r] of listed.entries()) {
     if (r.verdict !== 'running') continue;
     const launch = journal.launches.get(r.run);
-    const task = launchTask(launch) ?? r.task ?? taskIdInRun(active[i].user_message);
+    const task = taskOfRun(launch) ?? r.task ?? taskIdInRun(active[i].user_message);
     remember(task, r.workflow ?? launch?.workflow, r.run, r.started, 'Running now');
   }
   return failures.map((v) => {
     const record = readRecord(v.artifacts).record;
-    const nodes = record?.nodes && typeof record.nodes === 'object' ? Object.entries(record.nodes) : [];
-    const step = (nodes.find(([, state]) => state === 'failed') ?? nodes.find(([, state]) => state === 'stopped'))?.[0] ?? null;
     const launch = journal.launches.get(v.run);
-    const task = launchTask(launch) ?? recordedTask(record), workflow = launch?.workflow ?? record?.workflow ?? v.workflow ?? null;
+    const task = taskOfRun(launch, v, record), workflow = launch?.workflow ?? record?.workflow ?? v.workflow ?? null;
     const next = latest.get(`${task}:${workflow}`);
     const failedAt = Date.parse(v.at);
     const done = task && p.done?.some(d => d.id === task && Date.parse(d.at) > failedAt);
@@ -265,26 +202,15 @@ function failedAttempts(p, { journal, listed, active }, now) {
     const waiting = (p.needsYou ?? []).find((item) => item.id === task) ?? (p.agentQueue ?? []).find((item) => item.id === task);
     return {
       run: v.run, verdict: v.verdict, task, workflow, later, waitsOn: waiting?.waitsOn,
-      step, started: Date.parse(record?.startedAt),
-      reason: attemptReason(record, v, step, p.dir, cancelledBy),
+      step: stoppedStep(record), started: Date.parse(record?.startedAt),
+      reason: runReason({ row: v, record, dir: typeof v.artifacts === 'string' ? path.resolve(p.dir, v.artifacts) : null }),
     };
   });
 }
 
-// A reason as one line, cut at a word near 120 characters; a longer or multi-line one opens in full on a click.
-function reasonCell(reason) {
-  if (!reason) return '<td class="ov-reason">no reason recorded</td>';
-  const { text, summary = text } = reason;
-  const compact = summary.replace(/(^|[\s("'=])((?:[A-Za-z]:)?[\\/]?(?:[\w.@~-]+[\\/])+)([^\s/\\]+)/g,
-    (match, space, dir, name) => /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/.test(dir) || /\.\w+/.test(name) ? space + name : match);
-  const lead = text.length <= 120 ? compact : compact.replace(/^check .+? failed \(log: .+?\): (?=failing test:)/i, '');
-  const line = lead.split(/\r?\n|(?<=failed);\s/i, 1)[0];
-  const prefix = line.split(/\s+run: checks?\b/i, 1)[0];
-  const first = /^gate failed:$/i.test(prefix) ? text.match(/\bFAIL [^\r\n]+/)?.[0] ?? line : prefix;
-  if (first === text && text.length <= 120) return `<td class="ov-reason">${esc(text)}</td>`;
-  const cut = first.length <= 120 ? first : first.slice(0, 120).replace(/\s+\S*$/, '');
-  return `<td class="ov-reason"><details><summary>${esc(cut)}…</summary><div class="ov-reason-full">${esc(text)}</div></details></td>`;
-}
+// DH-2878: the sentence the run's own page opens with; the whole message opens on a click when it says more.
+const reasonCell = ({ sentence, full }) => `<td class="ov-reason">${saysMore(full, sentence)
+  ? `<details><summary>${esc(sentence)}</summary><div class="ov-reason-full">${esc(full)}</div></details>` : esc(sentence)}</td>`;
 
 function attemptState(p, a) {
   if (a.later?.cancelledBy) return esc(a.later.cancelledBy);

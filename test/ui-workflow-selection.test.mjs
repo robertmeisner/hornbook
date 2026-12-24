@@ -42,8 +42,8 @@ const preload = `
   window.chose = (i, depth) => [new URL(location.href).searchParams.get('inspect') === rows()[i].dataset.key, history.length === depth];
   window.rows = () => [...document.querySelectorAll('tr[data-run]')];
   window.pick = i => rows()[i].querySelector('button');
-  window.graphVisible = () => {
-    const rect = document.querySelector('.graph-section').getBoundingClientRect();
+  window.panelVisible = () => {
+    const rect = document.querySelector('.run-panel').getBoundingClientRect();
     return rect.top >= document.querySelector('.topbar').getBoundingClientRect().bottom && rect.top < innerHeight;
   };
   window.snapshot = () => [
@@ -109,8 +109,8 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     await evaluate('window.late = tick(); pick(2).click(); pick(3).focus()');
     await enter(browser, sessionId);
     await evaluate('answer(3)');
-    assert.equal(await evaluate('glided.then(graphVisible)'), true, 'keyboard Inspect reveals the graph');
-    assert.deepEqual(await evaluate(`[...chose(3, ${depth}), original === document]`), [true, true, true], 'Inspect names its run in place');
+    assert.equal(await evaluate('glided.then(panelVisible)'), true, 'keyboard Inspect reveals the panel');
+    assert.deepEqual(await evaluate(`[...chose(3, ${depth + 2}), original === document]`), [true, true, true], 'each Inspect has its own history entry');
     await evaluate('scrollTo(0, 100); answer(2)');
     await evaluate('answer(1).then(() => late)');
     assert.equal(await evaluate('scrollY'), 100, 'late replies leave the page alone');
@@ -124,13 +124,13 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     }
     await evaluate('pick(3).click(); answer(9)');
     assert.deepEqual(await evaluate('snapshot()'), expected(10, 'done-'));
-    assert.equal(await evaluate('glided.then(graphVisible)'), true, 'repeat Inspect glides to the graph');
+    assert.equal(await evaluate('glided.then(panelVisible)'), true, 'repeat Inspect glides to the panel');
     assert.deepEqual(await evaluate('scrolls'), ['smooth', 'smooth']);
     records.splice(0, 4);
     save();
     await evaluate('window.next = tick(); answer(10).then(() => next)');
     assert.deepEqual(await evaluate('snapshot()'), expected(1, 'live-'));
-    assert.deepEqual(await evaluate(`[location.href, history.length === ${depth}]`), [url, true], 'a gone choice leaves the address');
+    assert.deepEqual(await evaluate(`[location.href, history.length === ${depth + 8}]`), [url, true], 'a gone choice leaves the address');
   });
   const filtered = url + '?task=DH-1&page=2';
   const still = { width: 390, preload, features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] };
@@ -155,9 +155,9 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     assert.deepEqual(await evaluate(`[marker, history.length, document.querySelector('.run-filter input').value,
       document.querySelector('.run-more').open, document.activeElement === pick(9), scrollY]`), [depth, depth, 'draft', true, true, 140]);
     await evaluate('pick(9).click(); answer(2)');
-    assert.equal(await evaluate('graphVisible()'), true, 'Inspect the selected run');
+    assert.equal(await evaluate('panelVisible()'), true, 'Inspect the selected run');
     await evaluate('scrollTo(0, 140); pick(9).click(); answer(3)');
-    assert.equal(await evaluate('graphVisible()'), true, 'repeat Inspect');
+    assert.equal(await evaluate('panelVisible()'), true, 'repeat Inspect');
     assert.deepEqual(await evaluate('[location.href, marker, history.length, scrolls]'), [chosen, depth, depth, ['instant', 'instant']]);
     await evaluate('scrollTo(0, 140); window.next = tick(); answer(4).then(() => next)');
     assert.equal(await evaluate('scrollY'), 140, 'refresh does not repeat Inspect');
@@ -326,4 +326,60 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
         'scrolling back releases the extra height');
     });
   }
+});
+
+// DH-2878: a run page and the list drawn at a wide window, in a project of its own.
+test('Inspect keeps its panel in view and Back returns to the run chosen before; a run page follows its step names and shows that its graph goes on', { skip: binary ? false : reason }, async t => {
+  const b = box('step-links');
+  setEnv(t, 'HB_HOME', path.join(b.root, 'home'));
+  setEnv(t, 'ARCHON_HOME', b.root);
+  const dir = install(setup(1));
+  const steps = Array.from({ length: 24 }, (_, i) => `step-${String(i).padStart(2, '0')}`);
+  const file = path.join(dir, '.archon', 'workflows', 'hornbook', 'wide-build', 'wide-build.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `name: wide-build\nnodes:\n${steps.map((step, i) => `  - id: ${step}\n${i ? `    depends_on: [${steps[i - 1]}]\n` : ''}    prompt: |\n      do it\n`).join('')}`);
+  const rows = Array.from({ length: 6 }, (_, i) => {
+    const run = id(i + 60), artifacts = path.join(b.root, 'artifacts', 'runs', run);
+    fs.mkdirSync(artifacts, { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run, workflow: 'wide-build', nodes: Object.fromEntries(steps.map(s => [s, 'completed'])), nodeTimes: Object.fromEntries(steps.map(s => [s, { durationMs: MIN }])) }));
+    return { run, workflow: 'wide-build', task: 'DH-1', verdict: 'passed', at: iso(-i * MIN), record: false, rowExtra: { artifacts } };
+  });
+  writeJournal(dir, b, rows);
+  fs.mkdirSync(path.join(b.root, 'logs'), { recursive: true });
+  fs.writeFileSync(path.join(b.root, 'logs', `${id(60)}.jsonl`), ['step-00', 'step-01', 'step-00'].map((step, i) => JSON.stringify({ type: 'exec_output', step, ts: iso(i), exit_code: 0, stdout_tail: `line ${i}` })).join('\n') + '\n');
+  const out = output();
+  const server = startUi(t, [dir], optionsFor(b, out, { signals: new EventEmitter(), version: null, extra: { now: () => new Date(T0) } }));
+  t.after(() => server);
+  const url = new URL(route, await pageUrl(out)).href;
+  const browser = await openBrowser(binary);
+  t.after(() => browser.close());
+  await withPage(browser, url, { width: 1440, preload, features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, async ({ evaluate }) => {
+    const panelInView = `(() => { const r = document.querySelector('.run-panel').getBoundingClientRect(); return r.top >= document.querySelector('.topbar').getBoundingClientRect().bottom && r.top < innerHeight; })()`;
+    const depth = await evaluate('history.length');
+    await evaluate('scrollTo(0, 200); pick(1).click(); answer(0)');
+    assert.deepEqual(await evaluate(`[snapshot()[0], ${panelInView}, ...chose(1, ${depth + 1})]`), [[id(61)], true, true, true], 'Inspect shows its panel and has its own history entry');
+    await evaluate('pick(3).click(); answer(1)');
+    assert.deepEqual(await evaluate(`[snapshot()[0], ...chose(3, ${depth + 2})]`), [[id(63)], true, true]);
+    await evaluate('history.back(); new Promise(done => addEventListener("popstate", () => setTimeout(done), { once: true })).then(() => answer(2))');
+    assert.deepEqual(await evaluate(`[snapshot()[0], snapshot()[1], new URL(location.href).searchParams.get('inspect') === rows()[1].dataset.key]`), [[id(61)], id(61), true], 'Back returns to the run chosen before');
+  });
+  await withPage(browser, `${url}/run/${id(60)}?log=full`, { width: 1440 }, async ({ evaluate }) => {
+    const lines = `[...document.querySelectorAll('#log li[data-step]')].map(e => e.dataset.step)`;
+    assert.deepEqual(await evaluate(lines), ['step-00', 'step-01', 'step-00']);
+    const box = `document.querySelector('.flow-scroll')`;
+    assert.deepEqual(await evaluate(`(async () => {
+      const seen = [], frame = () => new Promise(done => setTimeout(done, 100));
+      seen.push(getComputedStyle(${box}).maskImage !== 'none');
+      ${box}.scrollLeft = ${box}.scrollWidth; await frame();
+      return [...seen, getComputedStyle(${box}).maskImage !== 'none'];
+    })()`), [true, false], 'the graph fades out where it goes on, and no longer at its end');
+    const [only, end] = await evaluate(`[document.querySelector('#log li[data-step="step-01"] a.e-step')?.href, document.querySelector('#log a[href="#log-end"]')?.textContent]`);
+    assert.equal(end, 'Go to the end');
+    await evaluate(`document.querySelector('#log a[href="#log-end"]').click()`);
+    assert.ok(await evaluate(`(() => { const r = document.getElementById('log-end').getBoundingClientRect(); return r.top >= 0 && r.top <= innerHeight; })()`), 'the link leads to the end of the log');
+    const html = await page(url, only);
+    const shown = html.slice(html.indexOf('id="log"')).split('</section>')[0];
+    assert.deepEqual([...shown.matchAll(/<li class="e [^>]*data-step="([^"]+)"/g)].map(m => m[1]), ['step-01'], 'a step name leaves only its lines');
+    assert.match(shown, /All steps/, 'and a way back to every line');
+  });
 });

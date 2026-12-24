@@ -516,9 +516,9 @@ test('only acceptance after a blocked conflict repair settles it without a retry
   }
 });
 
-test('a short I/O error stays visible unchanged', async () => {
+test('a short I/O error stays visible, unfolded', async () => {
   const panel = await failedPanel('I/O error');
-  assert.ok(panel.includes('<td class="ov-reason">I/O error</td>'));
+  assert.ok(panel.includes('<td class="ov-reason">I/O error.</td>'));
 });
 
 const folder = '/home/' + 'long-folder/'.repeat(12);
@@ -531,18 +531,18 @@ const truncated = 'ession, divided, with the option (0.170837ms) ✔ the scan pa
 const scaleTitle = 'a chain too tall for the box at 11/12 is drawn at 11/12 with the selected task centred';
 const review = 'review 1: changes, 1 finding(s) GATE FAILED: fast lane stopped by review';
 for (const [name, recordExtra, visible, full, files] of [
-  ['cancellation', { status: 'cancelled', problems: [goneTree] }, /^Run cancelled/, goneTree],
+  ['cancellation', { status: 'cancelled', problems: [goneTree] }, /^Cancelled; who did it was not recorded\.$/, goneTree],
   ['failed test', { failedChecks: [failedCheck] }, new RegExp(testName), failedCheck],
   ['problem after passed checks', { problems: ['gate verify is failed', problem], nodes: { implement: 'failed' },
-    nodeErrors: { implement: passed } }, /^review not started: fast lane check failed/, problem],
+    nodeErrors: { implement: passed } }, /^A check of the fast lane failed, so the review did not start\.$/, problem],
   ['problem after a truncated test name', { problems: ['gate verify is failed', problem], nodes: { implement: 'failed' },
-    nodeErrors: { implement: truncated } }, /^review not started: fast lane check failed/, truncated],
+    nodeErrors: { implement: truncated } }, /^A check of the fast lane failed, so the review did not start\.$/, truncated],
   ['scale in a test title', { failedChecks: [failedCheck.replace(testName, scaleTitle)] }, new RegExp(scaleTitle), scaleTitle],
-  ['review defect', { problems: [review] }, /^Review found a defect: Missing validation/, review, {
+  ['review defect', { problems: [review] }, /^The review of round 2 found a blocker: Missing validation\.$/, review, {
     'reviews/01.json': { findings: [{ severity: 'blocker', text: 'Old defect' }] },
     'reviews/02.json': { findings: [{ severity: 'should', text: 'Advice' }, { severity: 'blocker', text: 'Missing validation' }] },
   }],
-  ['shortened path', { problems: [`could not read ${folder}report.json`] }, /^could not read report.json/, folder],
+  ['shortened path', { problems: [`could not read ${folder}report.json`] }, /^Could not read report\.json\.$/, folder],
 ]) {
   test(`failed attempt shows ${name} and keeps the original detail`, async () => {
     const panel = await failedPanel(null, null, { recordExtra, files });
@@ -564,13 +564,13 @@ for (const retry of ['adopted', 'manual']) {
 test('the collapsed gate warning identifies the failed check', async () => {
   const panel = await failedPanel('GATE FAILED: run: checks gate: checks key 66eb check limit 9000 s FAIL test (npm run test:quick)');
   const visible = panel.match(/<td class="ov-reason">(?:<details><summary>)?([^<]*)/)[1];
-  assert.match(visible, /FAIL test/);
+  assert.match(visible, /The check test failed/);
 });
 
 test('a passing check before the failure stays in the full gate log without hiding the failed check', async () => {
   const reason = 'GATE FAILED: run: checks gate: checks key 66eb1234567890123456789012345678 check limit 9000 s pass lint (npm run lint) FAIL test (npm run test:quick)';
   const panel = await failedPanel(reason);
-  assert.match(panel.match(/<summary>([^<]*)<\/summary>/)[1], /FAIL test/);
+  assert.match(panel.match(/<summary>([^<]*)<\/summary>/)[1], /The check test failed/);
   assert.ok(panel.includes(`<div class="ov-reason-full">${reason}</div>`));
 });
 
@@ -635,25 +635,26 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
   assert.match(text(bare[2]), /Open · claude:coord/);
   assert.ok(bare[2].includes(`href="/p/shop/workflows/run/${runId(5)}"`));
   assert.ok(retry[2].includes(`href="/p/shop/workflows/run/${runId(9)}">Running now</a>`));
-  assert.match(retry[5], /<summary>review not started: fast lane check failed…<\/summary>/);
+  assert.match(retry[5], /<summary>A check of the fast lane failed, so the review did not start\.<\/summary>/);
   assert.ok(retry[5].includes(noisy));
-  assert.deepEqual([blocked[0], blocked[1], blocked[3], blocked[5]].map(text), ['DH-1', 'Title DH-1', 'verdict-gate', 'checks failed'], 'a blocked build: task, title, the step where it stopped and its first problem that is not a gate summary (DH-1935)');
+  assert.deepEqual([blocked[0], blocked[1], blocked[3], blocked[5]].map(text), ['DH-1', 'Title DH-1', 'verdict-gate', 'The step verdict-gate failed: checks failed.'], 'a blocked build: task, title, the step where it stopped and its first problem that is not a gate summary (DH-1935)');
   assert.ok(blocked[2].includes(`href="/p/shop/workflows/run/${runId(1)}"`) && blocked[2].includes('<span class="sign sign-failed"><span class="sign-icon" aria-hidden="true">✕</span>Blocked</span>'), 'the workflow links the run and names how it ended');
   assert.equal(timeOf(blocked[4]).datetime, iso(-70 * MIN), 'Started is the run start');
   assert.equal(text(groom[2]).startsWith('groom'), true, 'the workflow reads without hornbook- (DH-1837)');
   const fold = /^<details><summary>([^<]*)<\/summary><div class="ov-reason-full">([\s\S]*)<\/div><\/details>$/.exec(groom[5]);
   assert.ok(fold, 'a long reason folds behind its first line');
-  assert.ok(fold[1].length <= 121 && fold[1].endsWith('…') && !fold[1].includes('second line'), 'the summary is one short line');
+  assert.ok(fold[1].startsWith('The step implement did not finish: the suite kept failing'));
+  assert.ok(fold[1].length <= 260 && / (?:the|suite|kept|failing|on|a|shared|lock)…$/.test(fold[1]) && !fold[1].includes('second line'), 'the summary is one short line that ends after a whole word');
   assert.equal(fold[2], LONG, 'opening it shows the reason in full');
-  assert.equal(text(stopped[5]), 'coordinator: approve the new path', 'with no problem recorded, the pending coordinator item is the reason');
+  assert.match(text(stopped[5]), /^The run waits for an answer: approve the new path\./, 'with no problem recorded, the pending coordinator item is the reason');
   assert.equal(text(stopped[3]), '—', 'a record with no failed step shows a dash');
-  assert.equal(text(bare[5]), 'no reason recorded');
+  assert.equal(text(bare[5]), 'No reason was recorded.');
   assert.match(OVERVIEW_VIEW.style, /tr\.ov-failed>td:first-child\{[^}]*var\(--trouble\)/, 'a failed row is marked in the trouble colour of the light and dark palettes');
 });
 
 // DH-1935: the reason is the cause the run recorded, not the final gate's summary: the failed step's error, the failed
-// check or the outside stop, and a cancelled run says so.
-test('a failed attempt names the failed step, the failed check or the outside stop, and a cancelled run says so', async () => {
+// check or the outside stop. DH-2878: as one sentence, the one the run's own page opens with.
+test('a failed attempt names the failed step, the failed check or the outside stop', async () => {
   const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const dir = box('reasons').root;
   const run = (n, task, verdict, extra = {}) => ({ run: runId(n), task, verdict, startedAt: iso(-n * MIN - 10 * MIN), completedAt: iso(-n * MIN), at: iso(-n * MIN), ...extra });
@@ -681,14 +682,15 @@ test('a failed attempt names the failed step, the failed check or the outside st
   assert.equal(failed.length, 5);
   const [groom, build, checked, stopped, silent] = failed;
   assert.equal(text(groom[3]), 'refine-cycle', 'the Step column is unchanged');
-  assert.equal(text(groom[5]), 'refine-cycle reached its limit of 3 rounds without settling (run cancelled)', 'the failed step\'s error, without Archon\'s prefix');
+  assert.equal(text(groom[5]), 'The step refine-cycle failed: refine-cycle reached its limit of 3 rounds without settling.', 'the failed step\'s error, without Archon\'s prefix');
   assert.equal(text(build[3]), 'save-review-r1');
   const fold = /<div class="ov-reason-full">([\s\S]*)<\/div>/.exec(build[5]);
   assert.ok(fold, 'the long review error folds');
-  assert.equal(unescape(fold[1]), `${REVIEW} (run cancelled)`, 'the failed step\'s error, then the cancelled note');
-  assert.equal(text(checked[5]), 'check test failed (log: test.log): failing test: x', 'the failed check comes before the step error');
-  assert.equal(text(stopped[5]), 'stopped from outside (SIGTERM): archon process exited, recorded by claude:dh-coordinator');
-  assert.equal(text(silent[5]), 'worktree left', 'a step that left no output is no reason, so the next problem is');
+  assert.equal(unescape(fold[1]), REVIEW, 'the failed step\'s error in full');
+  assert.match(checked[5], /<summary>The check test failed; first failing test: x\.<\/summary>/, 'the failed check comes before the step error');
+  assert.match(stopped[5], /<summary>The run was stopped from outside \(SIGTERM\): archon process exited\.<\/summary>/);
+  assert.match(stopped[5], /stopped from outside \(SIGTERM\): archon process exited, recorded by claude:dh-coordinator/);
+  assert.equal(text(silent[5]), 'The step final-gate failed: worktree left.', 'a step that left no output is no reason, so the next problem is');
 });
 
 // ---- DH-1438: the trend, in the Quality and cost section opened by ?quality=1 (DH-1603), from an injected metrics reader---------------------------------------------------

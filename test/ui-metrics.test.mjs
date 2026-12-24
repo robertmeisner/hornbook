@@ -13,7 +13,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
-import { METRICS_VIEW, readMetrics } from '../src/ui-metrics.mjs';
+import { METRICS_VIEW, overviewHeadline, overviewTrend, readMetrics } from '../src/ui-metrics.mjs';
 
 const fixture = () => snapshot('ui-metrics', () => setup(1));
 
@@ -473,9 +473,9 @@ const providerReport = () => viewOf('provider', [
 ], { class: 'frontier' });
 const dashReader = (compare = providerReport) => fakeReader((args) => (args.includes('--view') ? compare(args) : dashReport()));
 const dash = (body) => body.slice(0, body.indexOf('<h2 class="all-measures">'));
-// DH-1852: a tile from its opening tag, so its hover `title` is part of it.
+// DH-1852: a tile from its opening tag, so its hover `title` is part of it. DH-2884: two labels also say whose they are.
 const tile = (body, label) => {
-  const at = body.indexOf(`<span class="label">${label}</span>`);
+  const at = [label, `${label} of this cohort`].map((name) => body.indexOf(`<span class="label">${name}</span>`)).find((i) => i >= 0) ?? -1;
   assert.ok(at >= 0, `the dashboard has the ${label} tile`);
   return body.slice(body.lastIndexOf('<div class="tile"', at), body.indexOf('</div>', at));
 };
@@ -499,7 +499,7 @@ test('dashboard tiles: six labelled tiles of the busiest cohort, each its report
     assert.match(top, /<div class="picker dash-cohort"><span class="label">Cohort<\/span><a class="how-link" href="\/p\/shop\/manual\/metrics#the-model-cohort" aria-label="How this works: the model cohort" title="How this works: the model cohort">\?<\/a><a [^>]*class="on" aria-current="true"[^>]*>Builds · claude-opus-5-5 high<\/a>/, 'the cohort with the most runs is named');
     const labels = [...top.matchAll(/<div class="tile"[^>]*><span class="label">([^<]+)<\/span>/g)].map((m) => m[1]);
     // DH-1747: the Spend tile joins the five, before Suite time.
-    assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task', 'Spend', 'Suite time']);
+    assert.deepEqual(labels, ['Median lead time', 'First-pass build rate', 'Median review rounds', 'Cost per task of this cohort', 'Spend of this cohort', 'Suite time']);
     const value = (label) => tile(top, label).match(/<span class="tile-value">(.*?)<\/span>(?:<span class="tile-change">|<figure|$)/)[1];
     assert.equal(value('Median lead time'), '2\u00a0h 30\u00a0min');
     assert.equal(value('First-pass build rate'), '64%', 'the whole-cohort row, not the release row');
@@ -693,16 +693,45 @@ test('period selector: 14 and 30 days read from the UTC date that many days befo
   }, { now: () => new Date('2026-12-01T15:00:00Z') });
 });
 
-test('dashboard: a period with no real cohort says so', async (t) => {
-  const reader = fakeReader((args) => (args.includes('--view') ? providerReport() : reportOf({ current: [row('runs.count', 'none', 2), row('runs.count', 'unknown', 4)], previous: [] })));
-  await withPage(t, reader, async ({ at }) => {
+// DH-2884: a report whose groups are `counts` ([cohort, runs]), each other row given in `rows`.
+const groupsReport = (counts, rows = [], previous = []) => {
+  const report = reportOf({ current: [...counts.map(([cohort, runs]) => row('runs.count', cohort, runs)), ...rows], previous });
+  report.projects[0].cohorts = counts.map(([key]) => ({ key, steps: [] }));
+  return report;
+};
+const groupsReader = (...of) => fakeReader((args) => (args.includes('--view') ? providerReport() : groupsReport(...of)));
+
+test('dashboard: runs of an unknown setup show their numbers, their share of all runs and every group in the panel', async (t) => {
+  await withPage(t, groupsReader([['none', 43], ['unknown', 30]], [row('quality.first_pass_builds', 'unknown', 0.4), row('task.usd', 'mixed', 7)]), async ({ at }) => {
     const { body } = await settled(at('/p/shop/metrics'));
-    assert.match(body, /<p class="empty">No model cohort ran in this period<\/p>/);
-    assert.ok(!body.includes('class="line-chart"'));
-    // DH-1390: the fold stays empty unless a group is asked for.
-    assert.ok(!body.includes('<section class="cohort"'), 'the fold holds no section');
-    const unknown = (await settled(at('/p/shop/metrics?cohort=unknown'))).body;
-    assert.deepEqual([...unknown.matchAll(/<section class="cohort" data-cohort="([^"]*)"/g)].map((m) => m[1]), ['unknown'], '?cohort=unknown shows that group');
+    const top = dash(body);
+    assert.equal(top.match(/<div class="tile"/g)?.length, 6, 'six tiles');
+    assert.match(tile(top, 'First-pass build rate'), /<span class="tile-value">40%<\/span>/);
+    assert.match(cohortPicker(top), /class="on" aria-current="true"[^>]*>Model setup unknown<\/a>/, 'the group is named');
+    assert.equal(top.split('30 of 73 runs').length - 1, 1, 'its share of all runs, once');
+    const panel = panelOf(top, 'cohort-chart');
+    assert.deepEqual([...panel.matchAll(/<span class="cohort-model">([^<]+)<\/span>[\s\S]*?<span class="value">([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]), [['No model cohort', '43'], ['Model setup unknown', '30']], 'the bars add up to the same number');
+    assert.deepEqual(sections(body), ['unknown'], 'the measure tables are those of the same group');
+    const none = (await settled(at('/p/shop/metrics?cohort=none'))).body;
+    assert.ok(none.includes('43 of 73 runs'), 'another group shows its own share');
+    const mixed = (await settled(at('/p/shop/metrics?cohort=mixed'))).body;
+    assert.deepEqual(sections(mixed), ['mixed'], 'a group without runs keeps its tables');
+    assert.ok(mixed.includes('30 of 73 runs'), 'and the tiles stay with the group the page opens on');
+  });
+});
+
+test('dashboard: the page opens on runs without model work only when nothing else ran, and a known setup comes before both', async (t) => {
+  for (const [counts, share] of [[[['none', 2]], '2 of 2 runs'], [[['none', 9], ['unknown', 5], [OPUS, 1]], '1 of 15 runs']]) {
+    await withPage(t, groupsReader(counts), async ({ at }) => assert.ok(dash((await settled(at('/p/shop/metrics'))).body).includes(share), share));
+  }
+});
+
+test('dashboard: a period without any run says once that nothing ran', async (t) => {
+  await withPage(t, groupsReader([['none', 0]], [row('task.usd', OPUS, 3)], [row('runs.count', OPUS, 8)]), async ({ at }) => {
+    const { body } = await settled(at('/p/shop/metrics'));
+    assert.match(body, /<p class="empty">Nothing ran in this period<\/p>/);
+    assert.equal(body.match(/\bran in\b/g)?.length, 1, 'once');
+    for (const part of ['class="tile"', 'class="line-chart"', 'dash-cohort"', '<section class="cohort"']) assert.ok(!body.includes(part), `no ${part}`);
   });
 });
 
@@ -714,14 +743,15 @@ const withCohorts = (keys) => () => {
   report.projects[0].cohorts = [...report.projects[0].cohorts, ...extra].filter((c) => keys.includes(c.key));
   // DH-1390: a cohort is offered only when it ran.
   report.projects[0].current.rows.push(row('runs.count', GPT, 1));
+  report.projects[0].current.rows = report.projects[0].current.rows.filter((r) => r.measureId !== 'runs.count' || keys.includes(r.cohort));
   return report;
 };
 // The cohort toggles only: the page's About this page toggle (DH-1319) is not the picker's.
-const cohortPicker = (html) => html.slice(html.indexOf('<div class="picker dash-cohort">'), html.indexOf('<div class="dash-charts">'));
+const cohortPicker = (html) => html.slice(html.indexOf('<div class="picker dash-cohort">'), html.indexOf('<div class="dash-tiles">'));
 const toggles = (html) => [...cohortPicker(html).matchAll(/<details([^>]*)>([\s\S]*?)<\/details>/g)].filter(([, attrs]) => attrs.includes('class="more"')).map(([, attrs, inner]) => ({ attrs, inner }));
 const picked = (key) => `${new URLSearchParams([['cohort', key]])}"`;
 
-test('cohort picker: the shown cohort is named, the two other real cohorts and the key sit in one closed Other cohorts (2) toggle', async (t) => {
+test('cohort picker: the shown cohort is named, the other groups that ran and the key sit in one closed Other cohorts (3) toggle', async (t) => {
   const reader = fakeReader((args) => (args.includes('--view') ? providerReport() : withCohorts([OPUS, SONNET, GPT, 'none'])()));
   await withPage(t, reader, async ({ at }) => {
     const top = dash((await settled(at('/p/shop/metrics'))).body);
@@ -733,9 +763,9 @@ test('cohort picker: the shown cohort is named, the two other real cohorts and t
     assert.ok(more, 'the dashboard has a toggle');
     assert.equal(rest.length, 0, 'one toggle');
     assert.ok(!/\bopen\b/.test(more.attrs), 'the toggle is closed');
-    assert.match(more.inner, /^<summary>Other cohorts \(2\)<\/summary>/);
+    assert.match(more.inner, /^<summary>Other cohorts \(3\)<\/summary>/);
     for (const key of [SONNET, GPT]) assert.ok(more.inner.includes(picked(key)), `${key} is linked inside the toggle`);
-    assert.ok(!more.inner.includes(picked('none')), 'no link to a cohort that is not real');
+    assert.ok(more.inner.includes(picked('none')), 'the runs without model work are offered too (DH-2884)');
     assert.ok(more.inner.includes(`<p class="cohort-key"><code>${OPUS}</code></p>`), 'the key line is inside the toggle');
   });
 });
@@ -841,10 +871,10 @@ test('dashboard questions: the cohort panel bars each cohort by its own runs and
     const panel = panelOf(top, 'cohort-chart');
     assert.match(panel, /<h2>Which cohort did the work\?<\/h2>/);
     assert.ok(top.indexOf('class="cohort-chart"') > top.indexOf('class="bar-chart"'), 'the panel follows the charts');
-    assert.equal(panel.match(/<span class="cohort-bar" /g)?.length, 2, 'one bar per cohort that ran');
-    assert.deepEqual([...panel.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['5', '3']);
-    assert.match(panel, /class="finding">[^<]*most runs[^<]*<span [^>]*>Builds · claude-opus-5-5 high<\/span>/i);
-    assert.ok(!/\b8\b/.test(panel.replace(/<[^>]*>/g, ' ')), 'no total across cohorts');
+    assert.equal(panel.match(/<span class="cohort-bar" /g)?.length, 3, 'one bar per group that ran');
+    assert.deepEqual([...panel.matchAll(/<span class="value">([^<]+)<\/span>/g)].map((m) => m[1]), ['9', '5', '3']);
+    assert.match(panel, /class="finding">[^<]*most runs[^<]*<span>No model cohort<\/span> \(9\)/i);
+    assert.ok(!/\b(?:8|17)\b/.test(panel.replace(/<[^>]*>/g, ' ')), 'no total across cohorts');
     const steps = panelOf(top, 'bar-chart');
     assert.match(steps, /<h2>Median wall time per workflow step<\/h2><a class="how-link" href="\/p\/shop\/manual\/metrics#the-build-time-chart" aria-label="How this works: the build time chart" title="How this works: the build time chart">\?<\/a><p class="question">Where does the time go\?<\/p>/);
     assert.match(steps, /class="finding">[^<]*implement[^<]*10 min/);
@@ -1008,6 +1038,50 @@ test('trend direction and releases: the first-to-last change in one word with it
       assert.deepEqual(trendOf(tile(top, label)).ticks, [['0.12.300', 0], ['0.12.310', 2], ['0.12.320', 4], ['0.12.321', 5], ['0.12.322', 5]], `${label} marks each release once on its week`);
     }
   }, FIXED);
+});
+
+// DH-2884: what the marks of activated releases are is said in words, once per place, and only where there are marks.
+test('release marks: the word stands once at the six small lines, once in the build-time chart and once in the Overview trend', async (t) => {
+  const WORD = 'Release activated';
+  const weeks = Array.from({ length: 6 }, (_, i) => full(i));
+  // The text a person sees: no tag, no hover title.
+  const seen = (html) => html.replace(/<title>[\s\S]*?<\/title>/g, '').replace(/<[^>]*>/g, ' ');
+  const times = (html) => seen(html).split(WORD).length - 1;
+  const at7 = Date.parse('2026-12-01T15:00:00Z');
+  const trendAnswer = async (reader) => {
+    const project = { key: 'shop', dir: '/nowhere' };
+    for (let i = 0; i < 100; i++) {
+      const answer = overviewTrend(project, reader.read, at7);
+      if (!answer.pending) return [answer.title, ...answer.figures.map((f) => f.html), answer.note].join(' ');
+      await new Promise((r) => setImmediate(r));
+    }
+    throw new Error('the trend is still being read');
+  };
+  const marked = () => trendReader(weeks, { releases: [[{ release: 'hornbook-0.12.320', at: '2026-11-19T10:00:00.000Z' }]] });
+  await withPage(t, marked(), async ({ at }) => {
+    const top = dash((await trended(at('/p/shop/metrics'))).body);
+    const line = panelOf(top, 'line-chart');
+    assert.equal(times(line), 1, 'once in the build-time chart');
+    assert.equal(times(top.replace(line, '')), 1, 'once at the six small lines');
+  }, FIXED);
+  assert.equal(times(await trendAnswer(marked())), 1, "once under the Overview's trend");
+  const unmarked = () => {
+    const { read } = trendReader(weeks);
+    return fakeReader(async (args) => { const report = await read(null, args); if (!args.length) report.projects[0].releases = []; return report; });
+  };
+  await withPage(t, unmarked(), async ({ at }) => {
+    assert.doesNotMatch(seen(dash((await trended(at('/p/shop/metrics'))).body).split('<h1>Metrics</h1>')[1]), /release/i, 'no mark, no word');
+  }, FIXED);
+  assert.ok(!/release/i.test(seen(await trendAnswer(unmarked()))), 'nor under the Overview trend');
+});
+
+test('Overview headline: a project whose runs all have an unknown setup gets its rate and its cost', async () => {
+  const report = groupsReport([['none', 9], ['unknown', 4]], [row('quality.first_pass_builds', 'unknown', 0.75)]);
+  report.projects[0].current.headline = { unknown: { leadTime: { value: null }, usdPerTask: { value: 2.5, sampleSize: 4 }, buildDays: [] } };
+  const project = { key: 'shop', dir: '/nowhere' };
+  overviewHeadline(project, async () => report, Date.now());
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(overviewHeadline(project, async () => report, Date.now()), { rate: '75%', cost: '$2.50', noBuilds: false });
 });
 
 test('trend reads pending or failed: the tiles and charts stay, a pending read is noted, a failed one is named once', async (t) => {

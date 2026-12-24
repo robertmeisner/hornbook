@@ -15,7 +15,7 @@ import path from 'node:path';
 import test, { after, before, describe } from 'node:test';
 import { makeReady, refine, setup, snapshot, task } from './backlog-helpers.mjs';
 import { drawn, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
-import { bigLedger, boxFor, install, optionsFor, output, readyUrl, startUi } from './ui-page-helpers.mjs';
+import { bigLedger, boxFor, install, optionsFor, output, readPage, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath } from '../src/names.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -70,13 +70,28 @@ const MEASURES = {
 const row = (measureId, cohort, value) => ({ measureId, dimensions: {}, value, sampleSize: 4, eligibleCount: 4, sourceCoverage: 'complete', cohort });
 const steps = (model, effort, cls) => [{ step: 'review', provider: 'claude', model, class: cls, effort }];
 const window = (since, until, rows) => ({ since, until, rows });
+// DH-2884: builds that did not pass at first, for three reasons, so the fold under the tiles has its longest line.
+const MISSED = [
+  { verdict: 'passed', nodes: { 'review-r1': 'completed', 'review-r2': 'completed' } },
+  { verdict: 'blocked', failedChecks: ['test'], nodes: {} },
+  { verdict: 'blocked', problems: ['review not started: a question is open'], nodes: { 'implement-result': 'failed' } },
+].map((record, i) => ({ run: `0000000${i}-0000-4000-8000-000000000001`, workflow: 'hornbook-task', ...record }));
+function withMissed(dir) {
+  const rows = MISSED.map(({ run, workflow, verdict }) => ({ run, workflow, task: 'DH-3', verdict, at: '2026-11-28T10:00:00.000Z', artifacts: path.join(dir, 'artifacts', run) }));
+  for (const [i, { artifacts }] of rows.entries()) writeJson(path.join(artifacts, 'run-record.json'), MISSED[i]);
+  fs.writeFileSync(statePath(dir, 'runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  return dir;
+}
 const report = () => ({
   schemaVersion: 2, measures: MEASURES,
   projects: [{
     project: '/p', coverage: { journal: { status: 'readable', invalid: 0 }, ledger: { status: 'readable', commits: 9 } },
     cohorts: [{ key: OPUS, workflow: 'hornbook-task', steps: steps('claude-opus-5-5', 'high', 'frontier') }, { key: SONNET, workflow: 'hornbook-task', steps: steps('claude-sonnet-5-5', 'medium', 'mid') }],
     cohortChange: { onlyCurrent: [], onlyPrevious: [] },
-    current: window('2026-11-24T00:00:00.000Z', '2026-12-01T00:00:00.000Z', [row('quality.first_pass_builds', OPUS, 0.5), row('step.usd', OPUS, 12.5), row('timing.suite.ms', 'none', 61000)]),
+    current: {
+      ...window('2026-11-24T00:00:00.000Z', '2026-12-01T00:00:00.000Z', [row('runs.count', OPUS, 6), { ...row('quality.first_pass_builds', OPUS, 0.5), sampleSize: 3, eligibleCount: 6 }, row('step.usd', OPUS, 12.5), row('timing.suite.ms', 'none', 61000)]),
+      rollups: { runs: MISSED.map(({ run, workflow }) => ({ run, workflow, task: 'DH-3', cohort: OPUS })) },
+    },
     previous: window('2026-11-17T00:00:00.000Z', '2026-11-24T00:00:00.000Z', [row('quality.first_pass_builds', OPUS, 0.75)]),
   }],
 });
@@ -122,9 +137,12 @@ describe('every view, drawn', { skip }, () => {
     const out = output();
     const signals = new EventEmitter();
     const options = optionsFor(boxFor('drawn'), out, { signals, extra: { taskRead: manyRows, metrics, setup: { doctor, env: {} } } });
-    const done = openUi([install(fixture(), { name: 'shop' })], options);
+    const done = openUi([withMissed(install(fixture(), { name: 'shop' }))], options);
     done.catch((e) => { out.failed = e; });
     page = { signals, done, url: await readyUrl(out) };
+    // The reports and the run records are read behind the page; the drawn page has them all.
+    const metricsAt = new URL('/p/shop/metrics', page.url).toString();
+    for (let tries = 0; !(await readPage(metricsAt)).includes('did not pass at first: '); tries += 1) assert.ok(tries < 2000, 'Metrics fills in its fold of builds');
   });
   after(async () => {
     if (page) { page.signals.emit('SIGTERM'); await page.done.catch(() => {}); }

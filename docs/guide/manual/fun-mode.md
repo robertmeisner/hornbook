@@ -44,6 +44,20 @@ The numbers follow the backlog, which the panel reads again about once a minute 
 
 Many tasks at one station show where work piles up. Point at a task to read its title and what comes next.
 
+## Finished, day by day
+
+### What it shows
+
+A strip of all days since the first finished task, each with the number of tasks finished on it, and a search. A chosen day lists its tasks with title and time. Tasks without a recorded time stand under one line of their own with their number.
+
+### The rule
+
+The time of a task is that of its last recorded acceptance decision, in the time zone of your computer. Without one, no day is guessed. The search covers the numbers and titles of finished and open tasks, not their text; a task that was closed without being finished is not here.
+
+### How to use it
+
+Click or touch a day, or walk through the days with the arrow keys; Home and End go to the first day and to today, and Escape closes the day. To find one task, type its number, with or without the letters, or a word of its title. Each task opens its page.
+
 ## Landing
 
 ### What it shows

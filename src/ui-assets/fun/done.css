@@ -17,6 +17,7 @@
 .fun-day i{flex:0 1 auto;min-height:0;border-radius:var(--space-1) var(--space-1) 0 0;background:var(--done)}
 .fun-day:not(.none) i{min-height:3px}
 .fun-day-date,.fun-day.none{color:var(--muted)}
+.fun-day:focus-visible{outline-offset:-2px;box-shadow:none}
 .fun-day:hover{background:var(--glass-2)}
 .fun-day[aria-expanded=true]{background:var(--accent-soft)}
 .fun-day[aria-expanded=true] i{background:var(--accent)}
@@ -29,8 +30,9 @@
 .fun-opened button:hover:enabled{border-color:var(--accent)}
 .fun-opened button:disabled{opacity:.4;cursor:default}
 .fun-opened [data-close]{margin-left:auto;padding:0 var(--space-3)}
-.fun-opened-top+*{margin-top:var(--space-3)}
+.fun-opened .fun-opened-top{margin-bottom:var(--space-3)}
 .fun-dids{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:var(--space-1) var(--space-3)}
 .fun-did{display:block;height:100%;padding:var(--space-2) var(--space-3);border-left:3px solid var(--done);border-radius:0 var(--radius-sm) var(--radius-sm) 0;background:var(--glass);color:var(--text);text-decoration:none;overflow-wrap:anywhere}
+.fun-did[data-open]{border-left-color:var(--accent)}
 .fun-did:hover{background:var(--glass-2)}
 .fun-did b{white-space:nowrap}

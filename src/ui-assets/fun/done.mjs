@@ -12,13 +12,13 @@ const plainDay = written({ day: 'numeric', month: 'long', year: 'numeric', timeZ
 const longMonth = written({ month: 'long', year: 'numeric', timeZone: 'UTC' });
 const month = written({ month: 'short', year: 'numeric', timeZone: 'UTC' });
 const clock = written({ hour: '2-digit', minute: '2-digit' });
-const dayAndClock = written({ day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const dayAndClock = written({ day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const number = (n) => n.toLocaleString('en');
 const tasks = (n) => `${number(n)} ${n === 1 ? 'task' : 'tasks'}`;
 
 function rows(items, several, says) {
   if (!items.length) return '';
-  return `<ul class="fun-dids">${items.map((t) => `<li data-key="did:${escape(`${t.project}:${t.id}`)}"><a class="fun-did" href="${escape(taskPage(t.project, t.id))}"><b>${escape(t.id)}</b> <span>${escape(t.title ?? 'Its title is not on record')}</span> <span class="fun-quiet">${escape([several && t.name, says(t)].filter(Boolean).join(' · '))}</span></a></li>`).join('')}</ul>`;
+  return `<ul class="fun-dids">${items.map((t) => `<li data-key="did:${escape(`${t.project}:${t.id}`)}"><a class="fun-did"${'station' in t ? ' data-open' : ''} href="${escape(taskPage(t.project, t.id))}"><b>${escape(t.id)}</b> <span>${escape(t.title ?? 'Its title is not on record')}</span> <span class="fun-quiet">${escape([several && t.name, says(t)].filter(Boolean).join(' · '))}</span></a></li>`).join('')}</ul>`;
 }
 const list = (key, items, several, says) => folded(key, items, SHOWN, (some) => rows(some, several, says));
 const when = (t) => ('station' in t ? `open${t.station ? `, at ${t.station}` : ''}` : t.at ? `finished ${dayAndClock(t.at)}` : 'finished, no recorded time');
@@ -26,7 +26,7 @@ const when = (t) => ('station' in t ? `open${t.station ? `, at ${t.station}` : '
 function search(all, text, several) {
   const wish = text.trim(), found = find(all, text);
   const says = !wish ? '' : found.length ? `${tasks(found.length)} found` : `No task has “${escape(wish)}” in its number or title.`;
-  return `<label class="fun-seek" data-key="seek"><span>Find a task</span><input type="search" id="fun-find" placeholder="Its number or a word of its title" maxlength="200" autocomplete="off" spellcheck="false"></label>`
+  return `<label class="fun-seek" data-key="seek"><span>Find a task</span><input type="search" id="fun-find" placeholder="Number or title word" maxlength="200" autocomplete="off" spellcheck="false"></label>`
     + `<div class="fun-found" data-key="found"><p class="fun-quiet" role="status">${says}</p>${found.length ? list('found', found, several, when) : ''}</div>`;
 }
 

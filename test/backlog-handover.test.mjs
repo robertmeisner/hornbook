@@ -353,13 +353,13 @@ test('lane landing and give-up use effective PO authority and refuse the retired
   // The original coordinator performs the authorized push before its authority is replaced.
   pushedWithoutRecord(p);
   passed(handover(p.project, ['DH-1', 'DH-2'], { tasks: ['DH-1', 'DH-2'], roles: ['po'] }));
-  assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-1', actor: 'human:robert' })), /not the coordinator.*PO/);
+  assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-1', actor: 'human:robert' })), /not the coordinator.*PO \(codex:new\)/);
   const given = laneDrop(p.project, { giveUp: 'DH-1', actor: next });
   assert.equal(given.ok, true);
   const q = laneFixtureCopy();
   prepared(q);
   passed(handover(q.project, ['DH-1', 'DH-2'], { tasks: ['DH-1', 'DH-2'], roles: ['po', 'coordinator'] }));
-  assert.match(message(() => laneLand(q.project, { actor: old })), /not the coordinator.*PO/);
+  assert.match(message(() => laneLand(q.project, { actor: old })), /not the coordinator.*PO \(codex:new\)/);
   // Passing role admission still does not confer target permission.
   assert.match(message(() => laneLand(q.project, { actor: next })), /integration\.allow does not name/);
 });

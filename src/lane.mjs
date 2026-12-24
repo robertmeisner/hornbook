@@ -16,7 +16,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { lockFingerprint } from './resolve.mjs';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
-import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, sourceChecks, targetLock, targetTip, withLock } from './integrate.mjs';
+import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, leadsText, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, sourceChecks, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
 import { freshChecks, quickCoverage, reportProof, tierDigest } from './lane-report-proof.mjs';
 import { reusedSelection, selectChecks, selectionLine, selectionLines, selectionOf } from './lane-selection.mjs';
@@ -1126,7 +1126,7 @@ export function laneLand(project, { actor }) {
       // The authority rule of hornbook-integrate, read from the ledger now and before anything is written.
       const readShow = (s) => {
         const show = readLedgerOf(['show', s.task, '--json']);
-        if (!(show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])]).includes(actor)) throw new Error(`${actor} is not the coordinator (${show.meta.coordinator || 'none'}) or PO (${show.meta.po || 'none'}) of ${s.task}; nothing is pushed or recorded`);
+        if (!(show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])]).includes(actor)) throw new Error(`${actor} is not the ${leadsText(show)} of ${s.task}; nothing is pushed or recorded`);
         return show;
       };
       if (!pushed && !lane.recorded) requireLaneHead(project, lane);
@@ -1514,7 +1514,7 @@ function giveUpTask(project, lane, task, actor, lines) {
   const { owed } = owedOf(project, lane, lines);
   if (!owed.includes(task)) throw new Error(`the lane owes no verify receipt to ${task}${owed.length ? `; it owes ${owed.join(' ')}` : ''}`);
   const { meta, coordinators = [], roles } = fresh(project, ['show', task, '--json']);
-  if (!(roles ? [...roles.coordinator.actors, ...roles.po.actors] : [meta.coordinator, meta.po, ...coordinators]).includes(actor)) throw new Error(`${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}; nothing is given up`);
+  if (!(roles ? [...roles.coordinator.actors, ...roles.po.actors] : [meta.coordinator, meta.po, ...coordinators]).includes(actor)) throw new Error(`${actor} is not the ${leadsText({ roles, meta })} of ${task}; nothing is given up`);
   const s = lane.steps.find((x) => x.task === task);
   const why = lane.partial?.left.find((l) => l.task === task)?.why ?? 'its receipt was not recorded';
   lane.givenUp = [...(lane.givenUp ?? []), { task, by: actor, at: now(), why }];

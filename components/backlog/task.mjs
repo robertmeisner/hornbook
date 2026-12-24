@@ -244,8 +244,10 @@ export const roleReceipts = (model, t) => [...(model.receipts.get('*') ?? []), .
 const appointedFor = (model, t, id) => !!id && delegated(roleReceipts(model, t).filter((r) => r.type === 'handover' || r.type === 'appointment' || (r.type === 'delegation' && r.role === 'owner')), 'coordinator', { id }, withOwner(model, t));
 export const roleFor = (model, t, role, id) => !!id && holdsRole(roleReceipts(model, t), role, { id, kind: id.startsWith('human:') ? 'human' : 'agent' }, withOwner(model, t));
 export const coordinatorFor = (model, t, id) => roleFor(model, t, 'coordinator', id);
-// The owner in force: the owner field (or the project default), as an accepted handover since moved it (DH-1110).
-export const ownerHolder = (model, t) => roleHolder(roleReceipts(model, t), 'owner', withOwner(model, t));
+// Who holds a role now: the task's field (for the owner also the project default), as an accepted handover since moved it
+// (DH-1110, DH-2767). Every refusal that names a role holder reads it here; '' when nobody holds the role.
+export const holderOf = (model, t, role) => roleHolder(roleReceipts(model, t), role, withOwner(model, t));
+export const ownerHolder = (model, t) => holderOf(model, t, 'owner');
 
 // --- writing ---
 
@@ -745,7 +747,7 @@ export function stepView(model, id, actor) {
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
   return {
     id, stage: d.stage, paused: d.condition === 'PAUSED', children: model.children.get(id) ?? [], actor: actor?.id ?? null, roles, via, lead, canResume, handoverOwner,
-    po: projection.po.holder, owner, coordinator: projection.coordinator.holder, appointmentOwner: actor && appointedFor(model, t, actor.id) ? owner : null, implementer: projection.implementer.holder, claimant: d.claim?.actor.id ?? null,
+    po: projection.po.holder, owner, coordinator: projection.coordinator.holder, appointmentOwner: actor && appointedFor(model, t, actor.id) ? owner : null, implementer: projection.implementer.holder, builderByHandover: !!projection.implementer.via[actor?.id], claimant: d.claim?.actor.id ?? null,
     // No role default and no task naming a po, owner or coordinator: the first setup has not happened (role-default's test).
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
@@ -898,8 +900,8 @@ export function decides(model, id, actor, roles, verb) {
   if (roles.includes('owner') && !named.meta.owner) throw new Error(`${id} has no owner yet: ${NO_OWNER}`);
   if (roles.some((role) => roleFor(model, t, role, actor.id))) return;
   if (roles.length === 1 && roles[0] === 'owner') throw refuse(`${actor.id} may not ${verb} ${id}; ${onlyOwner(model, named)}`);
-  if (roles.length === 1 && roles[0] === 'po' && !named.meta.po) throw refuse(`${actor.id} may not ${verb} ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
-  const who = roles.map((role) => `${role === 'po' ? 'the PO' : `the ${role}`} (${named.meta[role] || 'unset'})`);
+  if (roles.length === 1 && roles[0] === 'po' && !holderOf(model, t, 'po')) throw refuse(`${actor.id} may not ${verb} ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
+  const who = roles.map((role) => `${role === 'po' ? 'the PO' : `the ${role}`} (${holderOf(model, t, role) || 'unset'})`);
   throw refuse(`${actor.id} may not ${verb} ${id}; only ${who.join(' or ')} or a delegate ${who.length > 1 ? 'either' : 'it'} recorded may`);
 }
 
@@ -927,7 +929,7 @@ export function chatLimits(model, id, actor, said, role, verb) {
   const t = task(model, id);
   if (actor.kind !== 'agent' || !coordinatorFor(model, t, actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for ${id}; only an agent holding the coordinator role on ${id} (its coordinator field, a handover, a delegation or an appointment) may; nothing recorded`);
   if (role && !roleFor(model, t, role, said.person)) {
-    const holder = role === 'owner' ? ownerHolder(model, t) : t.meta.po;
+    const holder = holderOf(model, t, role);
     throw refuse(`limit (b): ${said.person} may not ${verb} ${id}; the decision needs the ${role === 'po' ? 'PO' : role} (${holder || 'unset'}) or a delegate it recorded; nothing recorded`);
   }
 }

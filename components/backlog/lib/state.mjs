@@ -1451,6 +1451,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const v = roleValuesFor(model, task, r);
     return v ? { ...task, meta: { ...task.meta, po: v.po ?? '', coordinator: v.coordinator ?? '', implementer: v.implementer ?? '' } } : task;
   };
+  // Who held the role when the receipt was written, by the rule holdsRole judges it with (DH-2767).
+  const heldBy = (role, r) => roleHolder(delegations, role, at(r), r.order) || 'none named';
 
   // A migrated stage belongs to the version the migration imported, and a fast-lane selection to the version it
   // inspected; both must keep counting across a verified path-only or role-only chain, as the READY approval and the
@@ -1549,7 +1551,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
       else {
         if (decision.order < (last(taskAdjudications)?.order ?? -1)) reasons.push('the PO approval predates the last adjudication');
-        if (!holdsRole(delegations, 'po', decider(decision), at(decision), decision.order)) reasons.push(`${decider(decision).id} is not the PO (${task.meta.po}) or a delegate`);
+        if (!holdsRole(delegations, 'po', decider(decision), at(decision), decision.order)) reasons.push(`${decider(decision).id} is not the PO (${heldBy('po', decision)}) or a delegate`);
       }
     } else {
       const grills = of('grill');
@@ -1573,7 +1575,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
         else {
           if (decision.order < lastAdj) reasons.push('the PO approval predates the last adjudication');
-          if (!holdsRole(delegations, 'po', decider(decision), at(decision), decision.order)) reasons.push(`${decider(decision).id} is not the PO (${task.meta.po}) or a delegate`);
+          if (!holdsRole(delegations, 'po', decider(decision), at(decision), decision.order)) reasons.push(`${decider(decision).id} is not the PO (${heldBy('po', decision)}) or a delegate`);
         }
       }
     }
@@ -1606,7 +1608,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       else {
         if (!held.legacy && !reaches(held.taskVersion)) reasons.push('the claim is for another version');
         if (held.branch !== `hb/task/${id}`) reasons.push(`the claim names branch ${held.branch}, not hb/task/${id}`);
-        if (!held.legacy && !holdsRole(delegations, 'implementer', held.actor, at(held), held.order)) reasons.push(`${held.actor.id} does not match implementer ${task.meta.implementer}`);
+        if (!held.legacy && !holdsRole(delegations, 'implementer', held.actor, at(held), held.order)) reasons.push(`${held.actor.id} does not match implementer ${heldBy('implementer', held)}`);
       }
       ok = gate('IMPLEMENTING', reasons);
     }

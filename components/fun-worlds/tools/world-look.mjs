@@ -51,10 +51,12 @@ function goodPose(v) {
   const aims = v.holds ? v.holds.length > 0 && v.holds.every((p) => p.every(number)) : v.at?.length === 3 && v.at.every(number) && v.dist > 0;
   return aims && number(v.az ?? 0) && number(v.el ?? 0);
 }
+const viewOf = (act) => { const ty = Math.tan(act.fov * Math.PI / 360); return { tx: ty * (act.tall ? 0.46 : 1.6), ty }; };
+/** Where the eye stands for an answer of view(), with every number a pose has; null when the answer is none. */
+export const poseOf = (act, answer) => (answer && goodPose(answer) ? fit(answer, answer.holds ?? [], viewOf(act), answer.room) : null);
 /** The stations that lie outside of the picture when the eye stands at `pose`. */
 function outside(act, pose) {
-  const ty = Math.tan(act.fov * Math.PI / 360), view = { tx: ty * (act.tall ? 0.46 : 1.6), ty };
-  const p = pose.holds ? fit(pose, pose.holds, view, pose.room) : pose, from = eye(p), { right, up, back } = axes(p);
+  const view = viewOf(act), p = poseOf(act, pose), from = eye(p), { right, up, back } = axes(p);
   return act.live.things().filter((t) => t.id.startsWith('station:') && t.at && !t.hidden).filter(({ at }) => {
     const d = [at.x - from[0], at.y - from[1], at.z - from[2]], along = (a) => d[0] * a[0] + d[1] * a[1] + d[2] * a[2], deep = -along(back) * 1.02;
     return deep <= 0 || Math.abs(along(right)) > deep * view.tx || Math.abs(along(up)) > deep * view.ty;

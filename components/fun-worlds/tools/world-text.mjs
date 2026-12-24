@@ -3,9 +3,20 @@
 // It finds what somebody does without thinking of it. Who wants to hide something can hide it from a reader of text: what keeps a world in its place
 // is the frame and its policy (policy.mjs), not this.
 
+import { posix } from 'node:path';
+
 const KB = 1024, WHOLE = 1024 * KB, PICTURE = 25 * KB, LINES = 600, WIDE = 160;
-/** ASIDE: what an author keeps beside a world and a page never loads: notes, tests, pictures from trying it out. */
-const OWN = /\.(js|jpg|png)$/, ASIDE = /(^|\/)(pics|critic)\/|\.(md|txt)$|\.test\.mjs$/i;
+const OWN = /\.(js|jpg|png)$/;
+/** What an author keeps beside a world and a page never loads: notes, a licence, tests, pictures from trying it out, and what begins with a dot. */
+const ASIDE = /(^|\/)((pics|critic)\/|\.|LICENSE$)|\.(md|txt)$|\.test\.mjs$/i;
+/** Lies this file only beside the world? It is not counted, so the world may not load it either. */
+export const isAside = (name) => ASIDE.test(name);
+/** Where a relative address in the file `name` of a world leads: { own } to a file of the world, { kit } to one of the kit, {} to anywhere else. */
+export function aimOf(name, address) {
+  const at = posix.join('worlds/own', posix.dirname(name), address.split(/[?#]/)[0]);
+  if (at.startsWith('worlds/own/')) return { own: at.slice('worlds/own/'.length) };
+  return /^stage\/kit\/[\w-]+\.js$/.test(at) ? { kit: at.slice('stage/kit/'.length) } : {};
+}
 
 /** Words that reach out of a world, with what to do instead. A word that the file uses as a name of its own is left alone. */
 const REACH = [
@@ -49,16 +60,30 @@ export function strip(text) {
   }
   return { all, code };
 }
-/** Does the file use this word as a name of its own: a constant, a part of one that is taken apart, something handed in, a method? */
-const declares = (code, word) => [`\\b(?:const|let|var|function|class)\\s+(?:[{[][^=;]{0,300})?\\b${word}\\b`, `,\\s*${word}\\s*=[^=]`,
+/** Is the word a later name of a list: `let a = f(1, 2), top;`? Commas within brackets separate something else. */
+function isListed(code, word) {
+  const name = new RegExp(`^,\\s*${word}(?![\\w$])`);
+  for (const { index } of code.matchAll(/\b(?:const|let|var)\s/g)) {
+    for (let i = index, deep = 0; i < code.length && deep >= 0 && (deep || code[i] !== ';'); i++) {
+      if ('([{'.includes(code[i])) deep++; else if (')]}'.includes(code[i])) deep--;
+      else if (!deep && code[i] === ',' && name.test(code.slice(i, i + 200))) return true;
+    }
+  }
+  return false;
+}
+/** Does the file use this word as a name of its own: a constant, a part of one that is taken apart, something imported or handed in, a method? */
+const declares = (code, word) => isListed(code, word) || [
+  `\\bimport\\b[^;'"]{0,600}?\\b${word}\\s*(?:[,}]|from\\b)`,
+  `\\b(?:const|let|var|function|class)\\s+(?:[{[][^=;]{0,300})?\\b${word}\\b`, `,\\s*${word}\\s*=[^=]`,
   `\\([^()]{0,200}\\b${word}\\b[^()]{0,200}\\)\\s*(?:=>|\\{)`, `\\b${word}\\s*(?:=>|\\([^()]{0,200}\\)\\s*\\{)`].some((p) => new RegExp(p).test(code));
 
+const BESIDE = 'What lies in pics/ or critic/, tests, notes and names with a dot in front are no part of a world. Move the file, or give it another name.';
 /** Everything in one script that reaches out of the world. */
 function reaches(name, text) {
   const { all, code } = strip(text), found = [], at = (index) => `${name}:${code.slice(0, index).split('\n').length}`;
   for (const [words, advice] of REACH) for (const word of words.split('|')) {
     const m = new RegExp(`(?<![.#\\w$])${word}(?![\\w$]|\\s*:)`).exec(code);
-    if (m && !declares(code, word)) found.push(`${at(m.index)}: \`${word}\` ${advice}.`);
+    if (m && !declares(code, word)) found.push(`${at(m.index)}: \`${word}\` ${advice}, or, if it is a name of your own, choose another one.`);
   }
   for (const m of code.matchAll(/(?<![.\w$])document\b(?!\s*\.\s*createElement\s*\()/g)) found.push(`${at(m.index)}: \`document\` reaches for the page. `
     + 'Only document.createElement(\'canvas\') is allowed, to draw a picture of your own.');
@@ -66,13 +91,17 @@ function reaches(name, text) {
     found.push(`${at(m.index)}: only 'canvas' may be created; labels and pages are made by the stage.`);
   }
   for (const m of all.matchAll(/(?:https?|wss?|ftp|file):\/\/(?!www\.w3\.org\/)[^\s'"`)]*|(?<=['"`])\/\/[\w.-]+\.\w+/g)) {
-    found.push(`${at(m.index)}: the address ${m[0].slice(0, 60)} lies outside the folder and cannot be loaded. Put the file into the folder.`);
+    found.push(`${at(m.index)}: the address ${m[0].slice(0, 60)} lies outside the folder and cannot be loaded. `
+      + 'Put the file into the folder, or leave the address out.');
   }
   if (/(?<![.\w$])import\s*\(/.test(code)) found.push(`${name}: loads code while it runs. Use a plain import at the top of the file.`);
   for (const m of all.matchAll(/^[ \t]*(?:import\s+(?:[^'"`;]{0,600}?\sfrom\s+)?|export\s+(?:\*|\{[^}]*\})[^'"`;]{0,60}?\sfrom\s+)['"]([^'"\n]+)['"]/gm)) {
-    const from = m[1]; if (from === 'three' || /^\.\/(?!.*\.\.)/.test(from) || /^\.\.\/\.\.\/stage\/kit\/[\w-]+\.js$/.test(from)) continue;
-    if (/^\.\.\//.test(from) && name.includes('/') && !from.startsWith('../../')) continue;     // from a folder inside the world to its neighbour
-    found.push(`${at(m.index)}: imports ${from}. A world may import 'three', files of its own folder and ../../stage/kit/*.js.`);
+    const from = m[1], { own, kit } = /^\.\.?\//.test(from) ? aimOf(name, from) : {}; if (from === 'three' || kit || (own && !isAside(own))) continue;
+    found.push(own ? `${at(m.index)}: imports ${from}. ${BESIDE}` : `${at(m.index)}: imports ${from}. A world may import 'three', files of its own folder and `
+      + `${'../'.repeat(name.split('/').length + 1)}stage/kit/*.js.`);
+  }
+  for (const m of all.matchAll(/\bnew\s+URL\s*\(\s*(['"`])([^'"`\n]+)\1\s*,\s*import\.meta\.url/g)) {
+    if (isAside(aimOf(name, m[2]).own ?? '')) found.push(`${at(m.index)}: loads ${m[2]}. ${BESIDE}`);
   }
   return found;
 }
@@ -90,7 +119,7 @@ export function sizeOfJpeg(bytes) {
 
 /** files: [{ name, bytes }], names from the folder on. Answers { must, better }, sentences that say what to do, and runs: may its code be played? */
 export function readFiles(files) {
-  const must = [], better = [], aside = files.filter((f) => ASIDE.test(f.name)), own = files.filter((f) => !ASIDE.test(f.name));
+  const must = [], better = [], aside = files.filter((f) => isAside(f.name)), own = files.filter((f) => !isAside(f.name));
   let runs = own.some((f) => f.name === 'index.js'); if (!runs) must.push('There is no index.js. Copy worlds/_template/index.js and change it.');
   for (const f of own) {
     if (!OWN.test(f.name)) { must.push(`${f.name}: only .js, .jpg and .png are loaded. Take it out, or write what it holds into a .js file.`); continue; }

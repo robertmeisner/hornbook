@@ -45,19 +45,20 @@ The look page shows the invented bakery of [sample.js](sample.js). You choose th
 The frame has no network, no storage and no way to the page around it. That protects everybody who tries a world made by somebody else, and it sets the rules:
 
 - A world imports `three`, the files of its own folder, and the small files in `../../stage/kit/`, and nothing else. `../../stage/kit/ease.js` holds number helpers and needs no
-  browser, so your own files and their tests can use it.
+  browser, so your own files and their tests can use it. A file in a folder of your own needs one step more: `../../../stage/kit/ease.js`.
 - It asks for nothing: no `fetch`, no address on the internet, no storage, no `window`. Of `document` it uses only `document.createElement('canvas')`, to draw a picture of its own.
 - A picture comes from your own folder: `new THREE.TextureLoader().load(new URL('./sail.png', import.meta.url).href)`.
 - It starts no clock and listens to nothing: no `setTimeout`, no `requestAnimationFrame`, no `addEventListener`. Compare with `kit.now` instead. The stage tells you what is pointed at.
 - Titles of tasks are written by people. Draw them as text and never use them as code or as a page.
 - A world that throws an error, hangs, or draws nothing for ten seconds is closed, and the page says so.
 - What a world says to the page is cut to plain text: the words of a surprise after 80 letters in `head` and 200 in `text`, a line of the legend after 300, the legend after 24 signs.
-- The folder holds `index.js`, other `.js` files, `.jpg` and `.png` pictures, and `thumb.jpg`: 320 × 200 pixels and at most 25 KB. All together that is at most 1 MB. Notes
-  (`.md`, `.txt`) and tests (`.test.mjs`) may lie beside them; the page never loads them.
+- The folder holds `index.js`, other `.js` files, `.jpg` and `.png` pictures, and `thumb.jpg`: 320 × 200 pixels and at most 25 KB. All together that is at most 1 MB.
+- Some things may lie beside them that are no part of the world: notes (`.md`, `.txt`), a `LICENSE`, tests (`.test.mjs`), pictures from trying it out in folders named `pics` or `critic`,
+  and whatever has a name that begins with a dot. The check does not count them, and your world may not load them.
 
 **What the check does.** `tools/check-world.mjs` reads your files for these rules. Then it plays every sample moment, changes from one to the next and the whole day to your world, with a
 stand-in for the drawing: on a wide page and on a phone, dark and light, and with reduced motion. It lists what must be changed and what would be better, and ends with 1 while something
-must be changed. It does not see the picture, so a shader that fails or an ugly colour is for you to find.
+must be changed. It does not see the picture, so a shader that fails, a picture file that is not there or an ugly colour is for you to find.
 
 **What the check is not.** It is a fence and not the wall that the frame is. It finds what somebody does without thinking, and a stranger can hide things from it. So look at a world you
 do not trust in the frame and do not check it on your computer.

@@ -1,23 +1,29 @@
-// world-play.mjs <folder> <three>: the part of check-world.mjs in which the world runs. Its last line is { must, better, told }.
+// world-play.mjs <folder> <three>: the part of check-world.mjs in which the world runs. Its last line is { must, better, unread, told };
+// unread: a file could not be loaded, and nobody knows where the mistake is.
 import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { aimOf, isAside } from './world-text.mjs';
 
 const [folder, three] = process.argv.slice(2), SHARED = path.dirname(path.dirname(fileURLToPath(import.meta.url))), say = console.log, { exit } = process;
-const ROOTS = [folder, SHARED, path.dirname(three)], KIT = '../../stage/kit/', urlOf = (file) => pathToFileURL(file).href;
+const ROOTS = [folder, SHARED, path.dirname(three)], urlOf = (file) => pathToFileURL(file).href;
 const inside = (url) => url.startsWith('file:') && ROOTS.some((root) => fileURLToPath(url).startsWith(root + path.sep));
 registerHooks({
   resolve(name, context, next) {
     if (name === 'three') return { url: urlOf(three), shortCircuit: true };
-    // a world may lie anywhere while it is checked: the kit is the one of these tools
-    if (name.startsWith(KIT) && context.parentURL?.startsWith(urlOf(folder))) return next(urlOf(path.join(SHARED, 'stage/kit', name.slice(KIT.length))));
+    // a world may lie anywhere while it is checked: the kit is the one of these tools, seen from the place of the file that asks
+    if (/^\.\.?\//.test(name) && context.parentURL?.startsWith(`${urlOf(folder)}/`)) {
+      const { own, kit } = aimOf(path.relative(folder, fileURLToPath(context.parentURL)).split(path.sep).join('/'), name);
+      if (kit) return next(urlOf(path.join(SHARED, 'stage/kit', kit)));
+      if (!own || isAside(own)) throw new Error(`the import of ${name} leads to no part of the world`);
+    }
     const found = next(name, context); if (!inside(found.url)) throw new Error(`the import of ${name} leads out of the folder`);
     return found;
   },
 });
 const THREE = await import('three'), { Act } = await import('../stage/act.js'), { Echo } = await import('../stage/echo.js');
 const { finishedWork } = await import('../stage/finished.js'), { day, moments } = await import('../sample.js');
-const { lookAtExports, lookAtEye, lookAtFinished, lookAtThings } = await import('./world-look.mjs');
+const { lookAtExports, lookAtEye, lookAtFinished, lookAtThings, poseOf } = await import('./world-look.mjs');
 const said = { must: new Set(), better: new Set() }, { must, better } = said;
 
 // ----- stand-ins: a page that can only make a canvas, and a renderer that counts -----
@@ -35,6 +41,10 @@ globalThis.document = { createElement: canvas, createElementNS: () => quiet({}) 
 for (const name of ['setTimeout', 'setInterval', 'requestAnimationFrame', 'fetch', 'WebSocket', 'addEventListener']) {
   Object.defineProperty(globalThis, name, { configurable: true, value: () => { must.add(`It called ${name} while it was played. Take that out.`); } });
 }
+globalThis.Path2D = function Path2D() { return quiet({}); };
+globalThis.ImageData = function ImageData(a, b, c) {                 // new ImageData(width, height) or new ImageData(bytes, width, height)
+  return typeof a === 'number' ? pixels(a, b, 0) : { width: b, height: c ?? a.length / 4 / b, data: a };
+};
 // what breaks while a world goes is only written to the console: here it counts
 console.error = (e) => { if (e instanceof Error) must.add(`dispose(): it stopped with “${e.message}”${whereOf(e, ' at ')}.`); };
 delete globalThis.process;
@@ -93,6 +103,8 @@ class Session {
     const when = `${this.name}, “${key}”`, { act } = this, { live, kit } = act, { state, finished } = sample;
     this.tell(sample); this.run(2, state.work); told.moments++;
     lookAtThings(live, sample, said, when); lookAtEye(act, sample, said, when); lookAtFinished(live, sample, said, when);
+    const pose = poseOf(act, live.view(null)); if (pose) live.guard?.(pose);        // as the stage does in every picture
+    for (const { at } of live.things()) if (at) live.hides?.(new THREE.Vector3(at.x, at.y, at.z));
     live.finished([finished.list.at(-1)?.id ?? 'task:nobody', 'task:nobody']); kit.hover = state.tasks[0]?.id ?? null; live.touched?.(kit.hover);
     this.run(0.3, state.work); live.finished(null); live.touched?.(null); kit.hover = null;
   }
@@ -127,9 +139,9 @@ class Session {
   }
 }
 
-let def = null;
+let def = null, unread = false;
 try { def = (await import(urlOf(path.join(folder, 'index.js')))).default; } catch (e) {
-  must.add(`index.js cannot be loaded: ${e.message}${whereOf(e, ' at ')}.`);
+  const where = whereOf(e, ' at '); must.add(`index.js cannot be loaded: ${e.message}${where}.`); unread = !where;
 }
 const many = (n) => n.toLocaleString('en');
 if (!must.size && lookAtExports(def, said)) {
@@ -141,5 +153,5 @@ if (!must.size && lookAtExports(def, said)) {
 }
 const story = `It was shown ${told.moments} moments in ${many(told.pictures)} pictures; `
   + `the fullest one takes ${most.calls} draw calls and ${many(most.triangles)}`;
-say(JSON.stringify({ must: [...must], better: [...better], told: told.pictures ? `${story} triangles.` : null }));
+say(JSON.stringify({ must: [...must], better: [...better], unread, told: told.pictures ? `${story} triangles.` : null }));
 exit(0);

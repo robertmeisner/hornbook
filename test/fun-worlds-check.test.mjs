@@ -2,13 +2,16 @@
 // for each copy, so that a sentence cannot come from another fault. No browser and no network.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { day, moments } from '../components/fun-worlds/sample.js';
 import { playCommand } from '../components/fun-worlds/tools/play-command.mjs';
+import { runChild } from '../components/fun-worlds/tools/run-child.mjs';
 import { readFiles, sizeOfJpeg, strip } from '../components/fun-worlds/tools/world-text.mjs';
 
 const FUN = path.join(path.dirname(fileURLToPath(import.meta.url)), '../components/fun-worlds'), TEMPLATE = path.join(FUN, 'worlds/_template');
@@ -26,7 +29,9 @@ function check({ change: [from, to] = ['', ''], files = {} } = {}) {
   assert.ok(source.includes(from), `the example no longer holds: ${from}`);
   const folder = path.join(TEST_TMP, `world ${++made}`); fs.mkdirSync(folder);             // a space in the path, as many people have one
   const all = { 'index.js': source.replace(from, () => to), 'thumb.jpg': picture, ...files };
-  for (const [name, bytes] of Object.entries(all)) if (bytes !== null) fs.writeFileSync(path.join(folder, name), bytes);
+  for (const [name, bytes] of Object.entries(all)) if (bytes !== null) {
+    const file = path.join(folder, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes);
+  }
   return run(folder);
 }
 const SHOW = 'this.state = state; this.seats', LOOK = 'setLook() {}';
@@ -58,6 +63,13 @@ const FAULTS = [
   ['another export', { change: ['create: (given)', 'made: (given)'] }, /index\.js must `export default \{ legend, create/],
   ['a thing without a place', { change: ["{ id: 'landing', at: this.spots.landing", "{ id: 'landing', at: null"] }, /landing has no place\. Give it/],
   ['finished work nobody can find', { change: ['finishedAt() {', 'finishedAt() { return null;'] }, /finishedAt\(\) still answers null after two seconds/],
+  ['a mistake in guard()', { change: [LOOK, `${LOOK} guard() { this.nobody.x = 1; }`] }, /“quiet”: it stopped with “.*index\.js:\d+/],
+  ['a mistake in hides()', { change: [LOOK, `${LOOK} hides(place) { return place.nobody.x > 1; }`] }, /“quiet”: it stopped with “.*index\.js:\d+/],
+  ['a mistake of grammar in a file of its own', { change: ['const GOLDEN', "import './parts/boat.js';\nconst GOLDEN"],
+    files: { 'parts/boat.js': 'export const a = 1;\nlet = = 3;\n' } }, /- parts\/boat\.js:2: Unexpected .+\. The file cannot be read as JavaScript/],
+  ['the kit from the wrong place, which only shows itself when it is loaded', { change: ['const GOLDEN', "import './parts/boat.js';\nconst GOLDEN"],
+    files: { 'parts/boat.js': "import{near}from'../../stage/kit/ease.js';\nnear(1, 2, 3, 4);\n" } },
+  /cannot be loaded: the import of \.\.\/\.\.\/stage\/kit\/ease\.js leads to no part of the world/],
   ['it breaks when it goes', { change: [LOOK, `${LOOK} dispose() { this.nobody.x = 1; }`] }, /dispose\(\): it stopped with “.*index\.js:\d+/],
 ];
 
@@ -68,9 +80,18 @@ test('the example to copy keeps the rules: the check ends with 0 and says where 
 });
 test('a world may take three.js and the scene from the kit and ask Cast.moving without a cast', async () => {
   const uses = [['const GOLDEN', "import { Cast } from '../../stage/kit/cast.js';\nconst GOLDEN"], ['constructor({ THREE, scene, kit,', 'constructor({ kit,'],
-    ['Object.assign(this, {', 'const { THREE, scene } = kit; Object.assign(this, {'], ['const big = (a) => a.show', 'const big = (a) => a.show * (1 + 0.2 * Cast.moving(a))']];
+    ['Object.assign(this, {', 'const { THREE, scene } = kit; Object.assign(this, {'],
+    ['const big = (a) => a.show', 'const big = (a) => a.show * (1 + 0.2 * Cast.moving(a))']];
   const text = uses.reduce((all, [from, to]) => { assert.ok(all.includes(from), from); return all.replace(from, to); }, source);
   const { code, out } = await check({ files: { 'index.js': text } }); assert.equal(code, 0, out);
+});
+test('a world may have folders of its own, a licence, and pictures it paints itself; what begins with a dot is left alone', async () => {
+  const { code, out } = await check({ change: ['const GOLDEN', "import { sail } from './parts/boat.js';\nsail();\nconst GOLDEN"], files: {
+    'parts/boat.js': "import { near } from '../../../stage/kit/ease.js';\nimport { wide } from '../wide.js';\nexport function sail() {\n"
+      + "  const pen = document.createElement('canvas').getContext('2d'), way = new Path2D(); way.lineTo(near(0, wide, 1, 1), 0); pen.stroke(way);\n"
+      + '  const some = new ImageData(4, 2), same = new ImageData(some.data, 4); if (same.height !== 2) throw new Error(`${same.height} high`);\n}\n',
+    'wide.js': 'export const wide = 3;\n', LICENSE: 'MIT', '.DS_Store': 'x', '.git/config': 'x' } });
+  assert.equal(code, 0, out); assert.match(out, /: 4 files, /);
 });
 for (const [fault, how, sentence] of FAULTS) {
   test(`a copy with a fault (${fault}) is told in words what to change, and the check ends with 1`, async () => {
@@ -105,9 +126,34 @@ test('elsewhere the player gets no part of the environment', () => {
   assert.deepEqual(options.env, {});
 });
 
+/** Starts a process that says its number to this test and then hangs. Answers { number, ended }: the promise that it is gone, told by its connection. */
+async function hanging(start) {
+  const server = net.createServer(); await once(server.listen(0, '127.0.0.1'), 'listening');
+  start(['-e', `const s = require('net').connect(${server.address().port}, '127.0.0.1', () => s.write(String(process.pid), () => { for (;;); }))`]);
+  const [line] = await once(server, 'connection'); line.on('error', () => {}); const number = Number(String((await once(line, 'data'))[0]));
+  return { number, ended: once(line, 'close').then(() => server.close()) };
+}
+test('a world that hangs is ended at the limit', { timeout: 60000 }, async () => {
+  let answer; const { ended } = await hanging((args) => { answer = runChild(process.execPath, args, { timeout: 2000 }); });
+  assert.equal((await answer).late, true); await ended;
+});
+test('a check that is ended from outside ends the world it plays first', { skip: process.platform === 'win32' && 'Windows ends a process without telling it',
+  timeout: 60000 }, async () => {
+  const tool = pathToFileURL(path.join(FUN, 'tools/run-child.mjs')).href;
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    let check; const { number, ended } = await hanging((args) => {
+      const text = `import { runChild } from '${tool}'; await runChild(process.execPath, ${JSON.stringify(args)});`;
+      check = spawn(process.execPath, ['--input-type=module', '-e', text], { stdio: 'ignore', windowsHide: true });
+    });
+    const gone = once(check, 'exit'); check.kill(signal); assert.deepEqual(await gone, [null, signal]);
+    let left = false; const late = setTimeout(() => { left = true; process.kill(number, 'SIGKILL'); }, 10000);
+    await ended; clearTimeout(late); assert.equal(left, false, `${signal}: the world went on`);
+  }
+});
+
 // ----- reading the text -----
 const file = (name, text) => ({ name, bytes: Buffer.from(text) }), thumb = { name: 'thumb.jpg', bytes: picture };
-const said = (text) => readFiles([file('index.js', text), thumb]).must;
+const said = (text, name = 'index.js') => readFiles([file(name, text), ...(name === 'index.js' ? [] : [file('index.js', '')]), thumb]).must;
 test('comments and words in strings do not count as code, and lines keep their numbers', () => {
   const { all, code } = strip("a(); // fetch(1)\n/* top.x\n */ b('fetch(2)', `x ${top.y} fetch`); const q = /['\"]/; c();");
   assert.equal(code.split('\n').length, 3); assert.ok(!code.includes('fetch')); assert.ok(code.includes('top.y')); assert.ok(code.includes('c()'));
@@ -116,13 +162,34 @@ test('comments and words in strings do not count as code, and lines keep their n
 test('what reaches out of the folder is named with its line', () => {
   for (const [text, word] of [['\nfetch("a")', 'index.js:2: `fetch`'], ['a;\r\nfetch("a")', 'index.js:2: `fetch`'], ['top.location', '`top`'],
     ['localStorage.x = 1', '`localStorage`'], ['document.body.x()', '`document`'], ['document.createElement("iframe")', "only 'canvas'"],
-    ['const f = () => import(name)', 'plain import'], ['a = eval("1")', '`eval`']]) {
+    ['const f = () => import(name)', 'plain import'], ['let a = f(1, top);', '`top`'], ["import { top as a } from './b.js'; top.x();", '`top`'],
+    ['a = eval("1")', '`eval`']]) {
     assert.ok(said(text).some((m) => m.includes(word)), `${text}: ${said(text)}`);
   }
+});
+test('a word that reaches out may be a name of your own, and the sentence says so', () => {
+  assert.match(said('top.x()')[0], /take this out, or, if it is a name of your own, choose another one\.$/);
+});
+test('an address is followed from the place of the file it stands in', () => {
+  const kit = (up) => `import { near } from '${up}stage/kit/ease.js';`;
+  assert.deepEqual(said(kit('../../'), 'index.js'), []); assert.deepEqual(said(kit('../../../'), 'parts/boat.js'), []);
+  assert.match(said(kit('../../'), 'parts/boat.js')[0], /imports \.\.\/\.\.\/stage.* and \.\.\/\.\.\/\.\.\/stage\/kit\/\*\.js\.$/);
+  assert.match(said(kit('../../../'), 'index.js')[0], /imports .* and \.\.\/\.\.\/stage\/kit\/\*\.js\.$/);
+  assert.deepEqual(said("import '../wide.js';", 'parts/boat.js'), []);
+  assert.match(said("import '../../reef/map.js';", 'parts/boat.js')[0], /A world may import/);
+});
+test('what is not counted may not be loaded either', () => {
+  for (const text of ["import { a } from './pics/a.js';", "import { a } from './critic/a.js';", "import { a } from './wide.test.mjs';", "import './.old/a.js';",
+    "load(new URL('./pics/sky.png', import.meta.url).href);", 'load(new URL("critic/sky.png", import.meta.url));']) {
+    assert.match(said(text)[0] ?? 'nothing', /index\.js:1: (imports|loads) .+ are no part of a world\. Move the file/, text);
+  }
+  assert.deepEqual(said("load(new URL('./sky.png', import.meta.url).href);"), []);
 });
 test('names of its own, methods and what the kit is for are left alone', () => {
   for (const text of ['const top = 3; f(top.x)', 'const { parent } = a; parent.x()', 'class A { window(n) { return n; } get top() { return 1; } }',
     'mesh.parent.add(x); a.top = 1', "document.createElement('canvas')",
+    'let a = f(1, 2), top; top = a;', 'const a = [1, 2],\n  parent = 3, self = 4; f(parent, self);',
+    "import { parent } from './b.js'; parent.x();", "import { a as top, b } from './b.js'; top();", "import top from './b.js'; top();",
     "import { near } from '../../stage/kit/ease.js'; import { a } from './b.js'; import * as THREE from 'three';",
     "const l = [{ sign: '●', means: 'x' }]; export default { legend: [{ sign: '●' }] };"]) assert.deepEqual(said(text), [], text);
 });

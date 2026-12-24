@@ -1,6 +1,6 @@
 ---
 name: hb-guide
-description: How to work in a dev-harness project. Covers task delivery, release, workflows, checks, commands, roles and recovery. Load before work and after a refusal or blocked run.
+description: This project uses Hornbook (hb), and work goes through hb and the installed workflows. Covers task delivery, release, workflows, checks, commands, roles and recovery. Load before work and after a refusal or blocked run.
 ---
 
 # Working in a dev-harness project
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.741`.
-- Lock fingerprint: `28c04cfbd4030d406c23cd9a322e4b1887ba740f6e54cdd36f479d19fceaf582`.
-- Builder version: `0.12.741`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.742`.
+- Lock fingerprint: `336d7da933333773e2ac3248d4118b3793c6f9f6371736f4b3fb33112c902fbe`.
+- Builder version: `0.12.742`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -86,12 +86,12 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `pi`: tool, version 1.11.0, enabled.
 - `ponytail`: plugin, version 5.4.0, enabled.
 - `egm`: plugin, version 0.2.0, enabled.
-- `core`: plugin, version local-81ff22f4db74, enabled.
+- `core`: plugin, version local-b7deebd61408, enabled.
 - `read-guard`: plugin, version local-d7173ae875e2, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-fa0a3789390d, enabled.
-- `backlog`: backlog, version local-325e33a198b1, enabled.
-- `delivery`: plugin, version local-b9858727e989, enabled.
+- `backlog`: backlog, version local-e7e61b605da7, enabled.
+- `delivery`: plugin, version local-692e18372ad8, enabled.
 - `workflows`: workflows, version local-c6129944aa18, enabled.
 - `authoring`: skills, version local-e674bdc018c1, enabled.
 

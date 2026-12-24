@@ -429,6 +429,8 @@ function startOf(loaded, actor, store) {
   const roles = {
     coordinator: count('coordinator'), po: count('po'), owner: count('owner'), claims: views.filter((v) => v.roles.has('claimant')).map((v) => v.id),
     build: views.filter((v) => v.stage === 'READY' && v.roles.has('implementer') && claimable(v)).length,
+    // The building role a handover gave, also while none of its tasks can be claimed (DH-2767).
+    handedBuild: views.filter((v) => v.builderByHandover).length,
     // Only delegations that count on an open task: made by the role's human holder (delegated()).
     delegations: [...new Set(views.flatMap((v) => [...v.via]))],
     delegators: Object.fromEntries(['po', 'owner', 'coordinator'].map((role) => [role, [...new Set(views.filter((v) => v.via.has(role) && !(role === 'coordinator' && v.appointmentOwner)).map((v) => v[role]))]]).filter(([, names]) => names.length)),
@@ -444,11 +446,11 @@ function startOf(loaded, actor, store) {
   const also = others.filter(({ v }) => !first.v.peers.includes(v.id)).map(({ v }) => ({ task: v.id, stage: v.stage }));
   // hb-guide first for everyone, then the required skill of every role the actor holds.
   const holds = (role) => roles[role] > 0 || roles.delegations.includes(role) || roles.defaults.includes(role);
-  const builds = roles.claims.length > 0 || roles.build > 0 || (!!defaults.implementer && matchesResponsibility(actor, defaults.implementer));
-  // DH-2394: an agent no role field, default, claim, delegation or appointment names by its own id (a pool: value alone
-  // does not) has no settled role, though a pool may let it claim; it is not handed the builder's skill as its own.
+  const builds = roles.claims.length > 0 || roles.build > 0 || roles.handedBuild > 0 || (!!defaults.implementer && matchesResponsibility(actor, defaults.implementer));
+  // DH-2394: an agent no role field, default, handover, claim, delegation or appointment names by its own id (a pool:
+  // value alone does not) has no settled role, though a pool may let it claim; it is not handed the builder's skill as its own.
   const unsettled = actor.kind === 'agent' && !noneNamed && !roles.claims.length && !roles.delegations.length && !roles.appointmentOwners.length
-    && !Object.values(fields).flat().some((field) => String(field).split(',').map((s) => s.trim()).includes(actor.id));
+    && ![...Object.values(fields), ...Object.values(named)].flat().some((field) => String(field).split(',').map((s) => s.trim()).includes(actor.id));
   // An agent that holds none of the three roles reads how to take them over once a person says so (DH-2565). The person is
   // the project's human owner, else the one person the open tasks name as owner.
   const people = fields.owner.filter((id) => /^human:/.test(id));
@@ -508,6 +510,7 @@ const whoText = (r) => [
   ...Object.entries(r.delegators ?? {}).map(([role, names]) => `${ROLE_NAME[role]} by delegation of ${names.join(', ')}`),
   r.defaults?.length && `the default ${r.defaults.join(', ')} of new tasks`,
   r.claims.length && `holds the claim on ${r.claims.join(', ')}`,
+  r.handedBuild && `implementer by handover of ${r.handedBuild} open task(s)`,
   r.build && `may claim ${r.build} READY task(s)`,
 ].filter(Boolean).join('; ') || 'no open task names you and you hold no claim';
 

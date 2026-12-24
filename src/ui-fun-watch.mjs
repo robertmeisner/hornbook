@@ -79,10 +79,10 @@ export function journalReader(dir) {
 export const pauseReason = (row) => (row.metadata?.wait?.kind === 'quota' ? LIMIT : ANSWER);
 
 // One run's log: the step or steps it is at, when the last of them began, whether the run has come to its end, and the
-// last sign of life. Between two steps the last one stands.
+// last sign of life. Between two steps the last one stands. `moves` counts the lines that begin, end or skip a step.
 export function logReader(file) {
   const open = new Map();
-  let last = null, ended = false;
+  let last = null, ended = false, moves = 0;
   const look = addedLines(file, {
     begin: () => { open.clear(); last = null; ended = false; },
     line: (text) => {
@@ -93,25 +93,30 @@ export function logReader(file) {
       if (type === 'workflow_start' || type === 'workflow_resume') { open.clear(); ended = false; }
       if (type === 'workflow_complete') ended = true;
       if (typeof step !== 'string') return;
+      moves++;
       if (type === 'node_start') { open.set(step, ts); last = { step, at: ts }; ended = false; }
       else open.delete(step);
     },
   });
   return () => {
     const stat = look();
-    return stat && { step: [...open.keys()].join(', ') || last?.step || null, at: last?.at ?? null, ended, seen: stat.mtimeMs };
+    return stat && { step: [...open.keys()].join(', ') || last?.step || null, at: last?.at ?? null, ended, moves, seen: stat.mtimeMs };
   };
 }
 
 const RECEIPT = /^receipts\/([A-Za-z][A-Za-z0-9]*-\d+)\/(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z-(.+)-[0-9a-f]+\.json$/;
+// The records of tasks the backlog has at `to` and had not at `from` (all of them without one), [{ task, step, at }], from
+// their file names alone.
+export function recordNames(dir, from, to) {
+  const diff = from && git(dir, ['diff', '--name-only', '--no-renames', '--diff-filter=A', from, to, '--', 'receipts'], { allowFail: true });
+  const names = (diff?.ok ? diff : git(dir, ['ls-tree', '-r', '--name-only', to, '--', 'receipts'])).out.split('\n');
+  return names.map((name) => RECEIPT.exec(name)).filter(Boolean).map(([, task, y, mo, d, h, mi, s, ms, step]) => ({ task, step, at: `${y}-${mo}-${d}T${h}:${mi}:${s}.${ms}Z` }));
+}
+
 // The steps of tasks recorded lately, [{ task, step, at }], from the names of the files each new tip of the backlog adds.
 // Git is asked only when the ref moved, and no receipt is opened. `span` is how far back they reach.
 export function stepsReader(dir, now, span = LATELY_MS) {
   let route, refs, stamp, tipSeen = null, steps = [];
-  const names = (from, to) => {
-    const diff = from && git(dir, ['diff', '--name-only', '--no-renames', '--diff-filter=A', from, to, '--', 'receipts'], { allowFail: true });
-    return (diff?.ok ? diff : git(dir, ['ls-tree', '-r', '--name-only', to, '--', 'receipts'])).out.split('\n');
-  };
   return () => {
     if (!refs) { route = runRoute(dir); refs = [route.ref(BRANCH), 'packed-refs'].map((ref) => path.join(commonDir(dir), ref)); }
     const seen = refs.map(stampOf).join();
@@ -120,9 +125,8 @@ export function stepsReader(dir, now, span = LATELY_MS) {
       staleRefs(dir);
       const at = tip(dir, route);
       if (at && at !== tipSeen) {
-        const added = names(tipSeen, at).map((name) => RECEIPT.exec(name)).filter(Boolean).map(([, task, y, mo, d, h, mi, s, ms, step]) => ({ task, step, at: `${y}-${mo}-${d}T${h}:${mi}:${s}.${ms}Z` }));
         const known = new Set(steps.map((x) => JSON.stringify(x)));
-        steps = [...steps, ...added.filter((x) => recent(x) && !known.has(JSON.stringify(x)))];
+        steps = [...steps, ...recordNames(dir, tipSeen, at).filter((x) => recent(x) && !known.has(JSON.stringify(x)))];
         tipSeen = at;
       }
       stamp = seen;

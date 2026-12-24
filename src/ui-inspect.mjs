@@ -37,14 +37,17 @@ export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', hom
 
 // Starts the browser with a fresh profile folder made under `profileIn` and returns { pid, profile, send, on, close,
 // commandMs }. Every command fails at its deadline or when the browser exits, so a hung browser fails instead of hanging.
-// close waits `helperMs` for the browser's helpers after the browser itself has ended.
-export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000, helperMs = 5000 } = {}) {
+// close waits `helperMs` for the browser's helpers after the browser itself has ended. `software3d` lets pages draw 3D
+// (WebGL) on the processor, for a test that asks for it; without it a page gets no 3D at all.
+export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000, helperMs = 5000, software3d = false } = {}) {
   const profile = fs.mkdtempSync(path.join(profileIn, prefix));
   // --disable-gpu alone still starts Chrome's software 3D renderer, which loads the system's graphics drivers before the
-  // first frame; --disable-software-rasterizer leaves it out (DH-2753).
+  // first frame; --disable-software-rasterizer leaves it out (DH-2753). The software 3D a test asks for is SwiftShader,
+  // which comes with the browser and needs no graphics card (DH-2892).
+  const drawing = software3d ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--disable-gpu', '--disable-software-rasterizer'];
   const child = spawn(binary, [
     '--headless', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
-    '--disable-gpu', '--disable-software-rasterizer', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync',
+    ...drawing, '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-default-apps', '--mute-audio', '--hide-scrollbars', '--no-proxy-server', 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true });
   let stderr = '';

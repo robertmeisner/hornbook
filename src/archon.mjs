@@ -344,6 +344,14 @@ function databaseMarks(home, platform) {
   } catch (e) { return e.code === 'ENOENT' ? [] : null; }
 }
 const hasDatabase = (marks) => marks.some(([name]) => name === DATABASE);
+// DH-2896: the databases' marks of every home a run list can come from (`named` are the homes the project's run journal
+// names), as one text to compare, or null where they prove nothing: a home without a database holds no run, but when none
+// holds one the runs are kept somewhere hb does not look.
+export function runListMarks(named = [], platform = process.platform) {
+  const homes = new Set([...engineHomes().map((h) => h.home), ...named].map((home) => path.resolve(home)));
+  const marks = [...homes].map((home) => [home, databaseMarks(home, platform)]);
+  return marks.every(([, m]) => m) && marks.some(([, m]) => hasDatabase(m)) ? JSON.stringify(marks) : null;
+}
 const sameMarks = (saved, marks) => marks !== null && JSON.stringify(saved) === JSON.stringify(marks);
 export function runMarks(home, platform = process.platform) {
   const marks = databaseMarks(home, platform);

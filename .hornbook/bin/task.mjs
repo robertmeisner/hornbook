@@ -91,8 +91,9 @@ export function harness() {
 const ownHash = () => (call.scriptHash ??= scriptHash());
 const ownMark = () => (call.answerMark ??= answerMark());
 const ownReadMark = () => (call.readMark ??= readMark());
-// HB_TASK_CACHE=read (the hb clean listing, DH-1906) reads the stored disk cache and writes no cache file.
-export const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: call.env.HB_TASK_CACHE === 'read', mark: ownMark(), readMark: ownReadMark(), long: longRead }));
+// HB_TASK_CACHE=read (the hb clean listing, DH-1906) reads the stored disk cache and writes no cache file. So does a command
+// that opens the call's cache with readOnly before anything else does (sizes without --counts, DH-2886).
+export const cache = ({ readOnly = false } = {}) => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: readOnly || call.env.HB_TASK_CACHE === 'read', mark: ownMark(), readMark: ownReadMark(), long: longRead }));
 export const routeRef = (branch) => call.route.ref(branch);
 export const routeName = () => call.route.alias;
 export const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });
@@ -221,7 +222,8 @@ function modelAt(files, order, blobs, opts) {
 // The size of a ledger task's run message against the ledger's budget.
 export const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 
-// The last fetched ledger, read without a fetch, a ref update or a cache write: the repository does not change.
+// The last fetched ledger, read without a fetch, a ref update or a cache write: the repository does not change. For
+// hb report and init; hb task sizes loads through the cache instead, read-only without --counts (DH-2886).
 // DH-2799: only the report of the hb ui reader worker takes the kept model, or builds it from the stored texts and keeps
 // it for the lists that follow, and stores its answers as they do: lists that share its derived tasks ask git nothing, so
 // answers left in memory would never be stored. A report that names another revision than the tip it reads keeps nothing,
@@ -1046,7 +1048,8 @@ const HELP = `usage: task.mjs <command> [args]
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
                                        --counts <file> keeps the delivered counts of each verified range in <file> and diffs
-                                       only the ranges not kept there; it writes that file and nothing else
+                                       only the ranges not kept there; it writes that file and refreshes hb's cache folder,
+                                       so the next call works out only what changed; without --counts nothing is written
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
   reads [--json] [--no-fetch] -- <read> [-- <read>]...

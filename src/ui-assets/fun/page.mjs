@@ -3,6 +3,7 @@
 // a person points at. The history of the last days comes in a question of its own, now and then (DH-2889): with it the
 // flow is drawn, and the handle or the replay shows an earlier time. It only reads: every link opens a page of the panel.
 import { asker } from './ask.mjs';
+import { finishedWork } from './done-page.mjs';
 import { draw, escape } from './draw.mjs';
 import { moments } from './now.mjs';
 import { merged, moves, stateAt } from './past.mjs';
@@ -28,7 +29,7 @@ function morph(old, next) {
     const key = node.dataset?.key, same = key ? kept.get(key) : here && !here.dataset?.key && here.nodeName === node.nodeName ? here : null;
     if (!same) { old.insertBefore(node, here); continue; }
     if (same === here) here = here.nextSibling; else old.insertBefore(same, here);
-    if (same.nodeType === Node.ELEMENT_NODE) morph(same, node); else if (same.nodeValue !== node.nodeValue) same.nodeValue = node.nodeValue;
+    if (same.nodeType === Node.ELEMENT_NODE) { if (!('own' in same.dataset)) morph(same, node); } else if (same.nodeValue !== node.nodeValue) same.nodeValue = node.nodeValue;
   }
   while (here) { const gone = here; here = here.nextSibling; gone.remove(); }
 }
@@ -175,3 +176,4 @@ async function askHistory() {
 const hidden = () => document.hidden, asking = [asker({ ask, hidden }), asker({ ask: askHistory, hidden, everyMs: HISTORY_MS })];
 document.addEventListener('visibilitychange', () => asking.forEach((a) => a.seen()));
 asking.forEach((a) => a.start());
+finishedWork({ box: byId('fun-done'), state: () => state, morph });

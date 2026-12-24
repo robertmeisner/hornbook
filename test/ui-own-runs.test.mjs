@@ -11,6 +11,7 @@ import { T0, box, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 import * as own from '../src/ui-own-runs.mjs';
 import { ownRunsReader } from '../src/ui-own-runs.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import * as archon from '../src/archon.mjs';
 import { runWorkflow } from '../src/archon.mjs';
 import { writeJson } from '../src/util.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
@@ -28,6 +29,8 @@ function project(launched = []) {
   if (launched.length) writeJournal(dir, box('own-runs-journal'), launched.map((run) => ({ run, task: 'DH-1' })));
   return { dir, key: 'shop', name: 'shop' };
 }
+// One more line in the project's run journal, as hb writes when a run starts, stops or ends.
+const journalLine = (p, row = { run: ID(9) }) => { fs.mkdirSync(path.dirname(statePath(p.dir, 'runs.jsonl')), { recursive: true }); fs.appendFileSync(statePath(p.dir, 'runs.jsonl'), `${JSON.stringify(row)}\n`); };
 const at = (dir, id, status, startedAt = 0, extra = {}) => runObject({ id, status, origin: dir, codebase: cb, startedAt, ...extra });
 
 test('the reader keeps the runs in progress of this checkout, paused ones included, newest start first', async () => {
@@ -75,6 +78,7 @@ test('one read serves 15 seconds; a list slower than the bound is an error now a
   await read(p);
   assert.equal(calls, 1, 'reused within 15 seconds of its answer');
   clock += 1;
+  journalLine(p);
   assert.deepEqual((await read(p)).runs.map((x) => x.id), [ID(1)], 'the last list answers while the new one is read');
   answer({ runs: [] });
   await new Promise(setImmediate);
@@ -237,6 +241,7 @@ for (const seconds of [20, 180]) {
     };
     assert.ok((await load()).includes(runHref(p, ID(1))));
     t.mock.timers.tick(seconds * 1000);
+    journalLine(p);
     const pending = load();
     if (seconds === 20) {
       const first = await soon(pending, 10000);
@@ -274,6 +279,7 @@ test('a page answers at once with a last list of two minutes or less while the n
   const ids = (answer) => answer.runs?.map((x) => x.id) ?? answer;
   assert.deepEqual([ids(await page(p)), ids(await checker(p))], [[ID(1)], [ID(1)]]);
   t.mock.timers.tick(119000);
+  journalLine(p);
   assert.deepEqual(ids(await soon(page(p))), [ID(1)], 'the page needs no timer');
   const waits = checker(p);
   assert.equal(await soon(waits), 'still waiting', 'the update checker takes no earlier list');
@@ -311,6 +317,136 @@ test('failed refreshes preserve only this project’s last success through two m
   await new Promise(setImmediate);
   clock++;
   assert.deepEqual(await read(p), { error: 'offline', last: { runs: [], ageMs: 120001 } }, 'older than two minutes it is an error, with the last list for the counter');
+});
+
+// DH-2896: the page looks at the run journal and at the databases of the Archon homes first, and reads the list again only
+// when one of them says that something can have changed. The journal names a home of the test's own, whose database is a
+// stand-in file; the clock is the test's, and the list counts its readings.
+function quiet({ list, ...options } = {}) {
+  const p = project(), home = path.join(p.dir, 'own-home'), db = path.join(home, 'archon.db');
+  fs.mkdirSync(home);
+  fs.writeFileSync(db, 'rows');
+  journalLine(p, { run: ID(1), launch: 'l-1', archonHome: home });
+  const w = { p, db, clock: T0, calls: 0, listed: { runs: [at(p.dir, ID(1), 'running')] } };
+  const read = ownRunsReader({ now: () => w.clock, list: list ? () => list(w) : async () => { w.calls++; return w.listed; }, ...options });
+  w.look = async (ms = 0) => { w.clock += ms; const answer = await read(p); await read.settled(); return answer; };
+  // A page looks every two seconds; the answers of `seconds` of it.
+  w.open = async (seconds) => { const seen = []; for (let s = 0; s < seconds; s += 2) seen.push(await w.look(2000)); return seen; };
+  return w;
+}
+
+test('while nothing changes an open page has the list read once, and the list is not called old', async () => {
+  const w = quiet();
+  await w.look();
+  const seen = await w.open(600);
+  assert.equal(w.calls, 1, 'ten minutes of looks, one reading');
+  assert.deepEqual(seen.at(-1), w.listed, 'known to be unchanged: no age and no error');
+  assert.deepEqual(await w.look(3600000), w.listed, 'nor after an hour in which nobody looked');
+  assert.equal(w.calls, 1);
+});
+
+test('a new line in the run journal has the list read again 15 seconds after the last reading, not before', async () => {
+  const w = quiet();
+  await w.look();
+  await w.look(2000);
+  journalLine(w.p);
+  await w.look(12999);
+  assert.equal(w.calls, 1, 'not before 15 seconds');
+  await w.look(1);
+  assert.equal(w.calls, 2, 'the first look after them');
+  await w.open(60);
+  assert.equal(w.calls, 2, 'and once only');
+  journalLine(w.p);
+  await w.look(2000);
+  assert.equal(w.calls, 3, 'a line after a quiet minute is followed at once');
+});
+
+test('a line written while a reading is under way leads to one more reading', async () => {
+  const w = quiet({ list: async (s) => { if (++s.calls === 1) journalLine(s.p); return s.listed; } });
+  await w.look();
+  await w.open(120);
+  assert.equal(w.calls, 2);
+});
+
+// hb writes its line when Archon names the run, seconds before Archon starts it; the start itself is only in the database.
+for (const status of ['pending', 'queued']) {
+  test(`a run hb has just launched, listed as ${status}, shows as running after 15 seconds without another journal line`, async () => {
+    const w = quiet();
+    await w.look();
+    await w.open(60);
+    w.listed = { runs: [at(w.p.dir, ID(1), status, 60000)] };
+    journalLine(w.p);
+    await w.look(2000);
+    assert.equal((await w.look(2000)).runs[0].status, status, 'read before the run began');
+    w.listed = { runs: [at(w.p.dir, ID(1), 'running', 60000)] };
+    fs.appendFileSync(w.db, 'more');
+    await w.look(12999);
+    assert.equal(w.calls, 2, 'not before 15 seconds');
+    await w.look(1);
+    assert.deepEqual([w.calls, (await w.look(2000)).runs[0].status], [3, 'running']);
+    fs.appendFileSync(w.db, 'more');
+    await w.open(100);
+    assert.equal(w.calls, 3, 'once it runs, the database alone is followed after two minutes again');
+  });
+}
+
+test('a pending run that never started does not have the list read every 15 seconds', async () => {
+  const w = quiet();
+  w.listed = { runs: [at(w.p.dir, ID(1), 'pending', -archon.NEVER_STARTED_MS - 1000)] };
+  await w.look();
+  fs.appendFileSync(w.db, 'more');
+  await w.open(118);
+  assert.equal(w.calls, 1);
+});
+
+for (const [what, change, options] of [
+  ['the database', (w) => fs.appendFileSync(w.db, 'more')],
+  ['the log beside the database', (w) => fs.appendFileSync(`${w.db}-wal`, 'more')],
+  // Windows tells nothing about a log that holds something.
+  ['marks that prove nothing', (w) => fs.appendFileSync(`${w.db}-wal`, 'more'), { marks: (homes) => archon.runListMarks(homes, 'win32') }],
+]) {
+  test(`a change without a journal line is read after two minutes: ${what}`, async () => {
+    const w = quiet(options);
+    if (options) change(w);
+    await w.look();
+    if (!options) change(w);
+    const seen = await w.open(118);
+    assert.equal(w.calls, 1, 'not before two minutes');
+    assert.ok(seen.every((answer) => !answer.error && answer.ageMs === undefined), 'and the list is not called old meanwhile');
+    assert.deepEqual(await w.look(2000), w.listed, 'the page waits for nothing');
+    assert.equal(w.calls, 2, 'one reading after them');
+    await w.open(118);
+    assert.equal(w.calls, 2);
+    await w.look(2000);
+    assert.equal(w.calls, options ? 3 : 2, options ? 'what proves nothing is read every two minutes' : 'then it is quiet again');
+  });
+}
+
+test('after ten quiet minutes a failed reading is called old from the last look that found nothing changed, and is tried again', async () => {
+  const w = quiet({ list: async (s) => { if (++s.calls > 1 && s.broken) throw new Error('offline'); return s.listed; } });
+  w.broken = true;
+  await w.look();
+  await w.open(600);
+  journalLine(w.p);
+  await w.look(2000);
+  assert.deepEqual(await w.look(2000), { runs: w.listed.runs, staleAt: T0 + 600000, ageMs: 4000 }, 'the reading failed: the list has an age');
+  assert.equal(w.calls, 3, 'tried again at the next look, as before');
+  assert.deepEqual(await w.look(120000), { error: 'offline', last: { runs: w.listed.runs, ageMs: 124000 } }, 'and is an error after two minutes');
+  w.broken = false;
+  await w.look(2000);
+  assert.deepEqual(await w.look(2000), w.listed, 'read again: no age');
+});
+
+test('after ten quiet minutes a reading that is late still has an age', async () => {
+  const w = quiet();
+  const reader = ownRunsReader({ now: () => w.clock, list: () => (++w.calls === 1 ? w.listed : new Promise(() => {})) });
+  const look = (ms) => { w.clock += ms; return reader(w.p); };
+  await look(0);
+  for (let s = 0; s < 600; s += 2) await look(2000);
+  journalLine(w.p);
+  assert.deepEqual(await look(2000), w.listed, 'the reading has just begun');
+  assert.deepEqual(await look(3000), { runs: w.listed.runs, staleAt: T0 + 600000, ageMs: 5000 });
+  assert.equal(w.calls, 2);
 });
 
 test('a known landing survives an unavailable run list alone and in a partial total', async () => {

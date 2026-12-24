@@ -62,6 +62,20 @@ How much goes on is one number made of the agents at work and the moves of the h
 
 Press **Play the last day** to see it in about 75 seconds, up to now. **Pause** holds it and **Play on** goes on from there. Or move the handle: with the mouse or a finger, with the arrow keys by ten minutes, with Page Up and Page Down by an hour, and with Home and End to the start of the day and to now. While the page shows an earlier time, that time stands at the top. **Back to now** ends it.
 
+## Finished, day by day
+
+### What it shows
+
+A strip of all days since the first finished task, each with the number of tasks finished on it, and a search. A chosen day lists its tasks with title and time. Tasks without a recorded time stand under one line of their own with their number.
+
+### The rule
+
+The time of a task is that of its last recorded acceptance decision, in the time zone of your computer. Without one, no day is guessed. The search covers the numbers and titles of finished and open tasks, not their text; a task that was closed without being finished is not here.
+
+### How to use it
+
+Click or touch a day, or walk through the days with the arrow keys; Home and End go to the first day and to today, and Escape closes the day. To find one task, type its number, with or without the letters, or a word of its title. Each task opens its page.
+
 ## Landing
 
 ### What it shows

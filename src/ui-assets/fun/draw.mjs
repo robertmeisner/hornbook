@@ -114,7 +114,11 @@ function machine(state) {
   return `<footer class="fun-foot" data-key="part:foot">${versions.join('')}${facts.length ? `<span>${facts.join(' · ')}</span>` : ''}</footer>`;
 }
 
-const PARTS = [attention, flow, agents, landings, lately, machine];
+// The finished work (DH-2890) is drawn by done.mjs, in the browser alone: it has its own answer and what a person has
+// chosen or typed in it. `data-own` keeps the page's own drawing out of it.
+const finished = () => part('done', 'Finished, day by day', '<div id="fun-done" data-own><p class="fun-rest">Reading what was finished…</p></div>');
+
+const PARTS = [attention, flow, agents, finished, landings, lately, machine];
 const past = (view) => (view.at ?? null) !== null;
 // `view` is what the page adds to the state (flow.mjs names it); without it the state of now is drawn alone.
 export function draw(state, view = {}) {

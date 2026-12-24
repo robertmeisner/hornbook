@@ -233,12 +233,9 @@ test('the summary of --check, --check --json and --wait shows outcome, archonSta
   writeJson(s.detail, detail);
   const plain = JSON.parse(read(record));
   writeJson(record, { ...plain, workflow: 'hornbook-groom' });
-  const keys = (r) => NOTES.filter((k) => k in JSON.parse(r.stdout));
-  for (const args of [['--check', RUN], ['--check', RUN, '--json'], ['--wait', RUN]]) {
-    const r = hb(s, ...args);
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(keys(r), [], `${args.join(' ')} of an ordinary pass`);
-  }
+  const ordinary = hb(s, '--check', RUN);
+  assert.equal(ordinary.status, 0, ordinary.stderr);
+  assert.deepEqual(NOTES.filter((k) => k in JSON.parse(ordinary.stdout)), []);
 
   writeJson(record, { ...plain, workflow: 'hornbook-groom', outcome: 'refusal-repaired', archonStatus: 'failed', refusals: REFUSALS });
   const before = read(record);

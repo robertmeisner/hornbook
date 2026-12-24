@@ -6,7 +6,7 @@ import path from 'node:path';
 import { plainTextFindings } from '../lib/plain-text.mjs';
 import { privateEmails } from '../lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from '../lib/fixes.mjs';
-import { CHECKLIST, EFFORTS, appendNote, canonical, markerGaps, normativeValues, parseTask, renderSkeleton, setField, taskFileName, taskVersion } from '../lib/format.mjs';
+import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normativeValues, parseTask, renderSkeleton, setField, taskFileName, taskVersion } from '../lib/format.mjs';
 import { RECOVERY, assertCheckoutRoute, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
 import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, refuse, withAdditive } from '../lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from '../lib/split.mjs';
@@ -639,6 +639,16 @@ export default {
       // versioned fields, so setting it keeps the version, grill, reviews and READY approval as they are.
       const effort = parsed.meta.effort === undefined || parsed.meta.effort === null ? '' : String(parsed.meta.effort).trim();
       if (effort && !EFFORTS.includes(effort)) throw new Error(`${id} names effort ${JSON.stringify(parsed.meta.effort)} on its card; use one of ${EFFORTS.join(', ')}; nothing was written`);
+      // The card's optional word taskSize wins over the project's (DH-2820). It stays outside the version like effort, but it
+      // widens what the fast lane lets through, so only the coordinator, the PO or a delegate they recorded changes it.
+      const size = cardSize(parsed.meta);
+      if (size !== cardSize(current?.meta)) {
+        if (size && !Object.hasOwn(TASK_SIZES, size)) throw new Error(`${id} names taskSize ${JSON.stringify(size)} on its card; taskSize must be small or large; nothing was written`);
+        const judged = current ?? { ...parsed, id };
+        if (!coordinatorFor(model, judged, actor.id) && !roleFor(model, judged, 'po', actor.id)) {
+          throw refuse(`${actor.id} may not change taskSize of ${id}; only the coordinator (${judged.meta.coordinator || 'unset'}), the PO (${judged.meta.po || 'unset'}) or a delegate they recorded may`);
+        }
+      }
       const words = ownerWrite(model, actor, id, ownerOf(model, current), ownerOf(model, parsed), opts.channel);
       // expected_children restrains the claim (DH-269): from READY on only the PO, the coordinator or a delegate they
       // recorded may change it, so the claimant cannot lift the refusal that restrains it.

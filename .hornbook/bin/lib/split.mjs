@@ -2,7 +2,7 @@
 // drafts are rewritten with real ids and the receipts are rebuilt as the run's own node actors produced them.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CHECKLIST, appendNote, parseTask, setField, sha256, taskFileName, taskVersion } from './format.mjs';
+import { CHECKLIST, appendNote, cardSize, parseTask, setField, sha256, taskFileName, taskVersion } from './format.mjs';
 import { currentWorkflow } from './names.mjs';
 
 export const GRILLS = ['grill-structure', 'grill-risk'];
@@ -85,7 +85,10 @@ export function childTask(raw, { id, parent, ordinal, ids, parentRaw }) {
   const answered = parentRaw ? parseTask(parentRaw).sections.questions.split('\n').map((l) => l.match(CHECKLIST)).filter((m) => m && m[1] !== ' ') : [];
   const noted = answered.reduce((text, m) => appendNote(text, `- Answered on parent ${parent}: ${m[2]}`), raw);
   const rewritten = rewritePlaceholders(noted, parent, ids);
-  const text = setField(setField(setField(rewritten, 'id', id), 'parent_task_id', parent), 'ordinal', ordinal);
+  let text = setField(setField(setField(rewritten, 'id', id), 'parent_task_id', parent), 'ordinal', ordinal);
+  // The word taskSize is the parent's: a drafting model never chooses it.
+  const size = parentRaw ? cardSize(parseTask(parentRaw).meta) : '';
+  if (size || cardSize(parseTask(text).meta)) text = setField(text, 'taskSize', size);
   const task = parseTask(text);
   return { text, file: taskFileName(id, task.meta.title ?? ''), version: taskVersion(task) };
 }

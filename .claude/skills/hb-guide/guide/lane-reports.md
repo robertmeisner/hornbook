@@ -38,6 +38,7 @@ Short means setup, the required individual tests, the quick checks and the repor
 
 - **Before you wait.** `hb lane prep`, `hb lane refresh` and `hb lane split` print it just above the lane head. This is a forecast.
 - **While the checks run and after the landing.** `hb lane check` decides again and saves that decision before its first command. This one counts. `hb lane status` shows it from then on, also for the last closed lane, and `--json` carries it as `selection` (`checks`, `reason`, `head`, `release`), or `last.selection` with no open lane. A lane head that already passed keeps its saved decision.
+- **No check ran.** A lane of [one unchanged task](parallel.md#integrating-several-tasks-in-one-batch) can stand on the passed checks of its build. The line then reads `no check ran: the passed checks of build <run> at <commit> are used, because the lane holds exactly its reviewed files`, and the saved decision has `checks: reused`. The lane ran no full checks itself, so it cannot serve as the full pass a later report-only lane starts from: that lane runs the full checks.
 - **Not decided.** No decision was saved for this lane head, for example because an older hb recorded the landing.
 
 A full line names the first of these causes that applies:
@@ -48,7 +49,7 @@ A full line names the first of these causes that applies:
 | the integration branch is no longer at the lane's start, or cannot be read | Another change landed first, or the remote did not answer. For a moved branch, `hb lane refresh` rebuilds the lane. |
 | an earlier short pass no longer holds, or an earlier short check stopped | Saved evidence of this lane changed, its quick pass could not be proven, or its setup failed. |
 | the lane changes no file, or a named file is not a new report | The named file is the first that does not qualify under [What qualifies](#what-qualifies). |
-| the starting commit has no usable full pass | No landed lane pushed it (a release activation, for example), another release or check policy checked it, it landed on a short pass itself, or its saved evidence is incomplete or no longer matches. |
+| the starting commit has no usable full pass | No landed lane pushed it (a release activation, for example), another release or check policy checked it, it landed on a short pass itself, it used its build's checks and ran none itself, or its saved evidence is incomplete or no longer matches. |
 | deciding failed | An unexpected error, named in the line. The full checks run. |
 
 Run `hb lane check` as usual. Setup, admission, required individual tests and quick checks still apply. The report commands then replace the changed and full stages. Look for the base lane, commit and release followed by the fresh commands in the output or `hb lane status`. The lane result and each task's existing verify receipt store that reference in `reportBase`. The result's `records` and the receipt's `checks` contain the fresh checks with their setup. They claim no full run on the new head.

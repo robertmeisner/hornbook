@@ -10,6 +10,7 @@ const SEEN = 40;                                                    // so many o
 
 export class Pace {
   #still; #gaps = []; #n = 0; #asked = 0; #last = 0; #until = 0; #clock = 0; #mean = LEAST; #bad = 0; #good = 0; #wary = 600; #step = 0; #screen = LEAST;
+  #full = 0; #floor = 0;                                            // the pace at full resolution before it got coarser; the pace that coarser pictures did not beat
   constructor(still = false) { this.#still = still; this.count = 0; this.changed = false; }
   /** Pictures a second, the share of the full pixel ratio, and the milliseconds the stage wants between two pictures. */
   get fps() { return 1000 / this.#mean; }
@@ -35,11 +36,21 @@ export class Pace {
     if (gap > 200 || gap <= 0) return; this.#gaps[this.#n++ % SEEN] = gap; if (this.#n > 12 && this.#n % 10) return;
     this.#screen = Math.min(LEAST, [...this.#gaps].sort((a, b) => a - b)[Math.floor(this.#gaps.length * 0.3)]);
   }
-  /** Coarser after about a second of late pictures; finer only after a long good time, and more rarely each time that did not last. */
+  /**
+   * Coarser after about a second of late pictures; finer only after a long good time, and more rarely each time that did not last. When even the coarsest
+   * pictures are not 5 % quicker, drawing is not what takes the time: some browsers give 30 pictures a second and no more. Then all steps are taken back,
+   * and only a pace that is slower still counts as late. Every step is tried first, because a screen may show a gain only with the second one.
+   */
   #judge(every) {
-    if (this.#mean > every * LATE) { this.#bad++; this.#good = 0; } else { this.#bad = 0; this.#good = this.#mean < every * GOOD ? this.#good + 1 : 0; }
-    if (this.#bad > 50 && this.#step < STEPS.length - 1) { this.#set(this.#step + 1); this.#wary = Math.min(20000, this.#wary * 2); this.#mean = every; }
-    else if (this.#good > this.#wary && this.#step > 0) this.#set(this.#step - 1);
+    if (this.#mean > Math.max(every, this.#floor) * LATE) { this.#bad++; this.#good = 0; }
+    else { this.#bad = 0; if (this.#mean < every * GOOD) { this.#good++; this.#floor = 0; } else this.#good = 0; }
+    if (this.#step === STEPS.length - 1) {
+      if (this.#bad > 70 && this.#mean > this.#full * 0.95) { this.#floor = this.#full; this.#set(0); }
+    } else if (this.#bad > 50) {
+      if (!this.#step) this.#full = this.#mean;
+      this.#set(this.#step + 1); this.#wary = Math.min(20000, this.#wary * 2); this.#mean = every;
+    }
+    if (this.#good > this.#wary && this.#step > 0) this.#set(this.#step - 1);
   }
   #set(step) { this.#step = step; this.#bad = this.#good = 0; this.changed = true; }
 }

@@ -94,12 +94,12 @@ test('the free part of the page: a strip below, two parts above, a small card do
   assert.deepEqual(freeArea([[1000, 80, 1430, 780]], 1440, 900), [0, 0, 1000, 900]);
 });
 
-/** The stage's clock on a screen of so many pictures a second. late: milliseconds a drawn picture holds up the next call. Answers with the times. */
-function watch(hz, { seconds = 12, late = 0, still = false, ask = () => ({}) } = {}) {
+/** The stage's clock on a screen of so many pictures a second. late(quality): milliseconds a drawn picture holds up the next call. Answers with the times. */
+function watch(hz, { seconds = 12, late = null, still = false, ask = () => ({}) } = {}) {
   const pace = new Pace(still), step = 1000 / hz, drawn = [], fine = []; let t = 1;
   for (let i = 0; t < seconds * 1000; i++) {
     const jitter = ((i * 7) % 5 - 2) * 0.12, due = pace.next(t + jitter, ask(t)); if (due) { drawn.push(t); fine.push(pace.quality); }
-    t += due && late ? Math.ceil(late / step) * step : step;                              // a screen waits for its next turn
+    t += due && late ? Math.max(1, Math.ceil(late(pace.quality) / step)) * step : step;                              // a screen waits for its next turn
   }
   return { pace, drawn, fine, in: (from, to) => drawn.filter((x) => x >= from && x < to).length };
 }
@@ -118,8 +118,17 @@ test('a hidden page gets no picture, and goes on when it is seen again', () => {
     const w = watch(hz, { ask: (t) => ({ hidden: t > 3000 && t < 6000 }) }); assert.equal(w.in(3010, 6000), 0); assert.ok(w.in(7000, 8000) >= 30);
   }
 });
+const pixels = (ms) => (quality) => ms * quality ** 2;              // a graphics card that needs so long for all pixels, and less for fewer
 test('pictures that come late get coarser, on slow and on fast screens', () => {
-  for (const hz of SCREENS) { const w = watch(hz, { late: 45, seconds: 20 }); assert.ok(w.pace.quality < 1, `still fine at ${hz} Hz`); }
+  for (const hz of SCREENS) { const w = watch(hz, { late: pixels(45), seconds: 20 }); assert.ok(w.pace.quality < 1, `still fine at ${hz} Hz`); }
+});
+test('coarser pictures stay where they help, also when the first step shows nothing yet', () => {
+  const w = watch(60, { late: pixels(30), seconds: 20 }); assert.ok(w.pace.quality < 1); assert.equal(w.in(18000, 19000), 60);
+  const slow = watch(60, { late: pixels(120), seconds: 60 }); assert.equal(slow.pace.quality, 0.54, 'late to the end, and yet quicker than at first');
+});
+test('a browser that gives only 30 even pictures a second is not slow: they stay at full resolution', () => {
+  const w = watch(30, { seconds: 20 }); assert.equal(w.pace.quality, 1); close(w.pace.fps, 30, 1);
+  const more = watch(30, { seconds: 60 }); assert.ok(more.fine.slice(600).every((q) => q === 1), 'and are not tried again and again');
 });
 test('reduced motion rests, but wakes when something happens or a hand moves the eye', () => {
   const rest = watch(60, { still: true }); assert.ok(rest.in(2000, 3000) < 16 && rest.in(2000, 3000) > 5);

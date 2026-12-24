@@ -47,57 +47,57 @@ A file that keeps drawing lane conflicts, or keeps READY tasks from being built 
 
 ## Where the detail lives
 
-`hb start` prints the part above. `hb guide` opens the pages named here.
+`hb guide` opens the pages named here.
 
 ### Goals
 
-Take the goals from the owner's stated purpose and change them as the authorized outcome changes; both roles check them before they shape or approve work. Bring authorized goals held elsewhere into the file without inventing a purpose or keeping a second authoritative store, and settle material ambiguity with the owner. Where it has goal questions, answer them with `hb task goals review --as <you>` before each minor or major release, which `hb upgrade` and `hb release` refuse until the current release cycle has its review; `hb brief` shows its age and the tasks without a goal fit. The roles page has the forms. `hb task split` carries into each child only the grill findings that cite its own draft (`split/<k>.md`) or no draft.
+Take the goals from the owner's stated purpose, change them as the authorized outcome changes and check them before you shape work. Bring authorized goals held elsewhere into the file; invent no purpose, keep no second authoritative store and settle material ambiguity with the owner. Where it has goal questions, answer them with `hb task goals review --as <you>` before each minor or major release, which `hb upgrade` and `hb release` refuse until the current release cycle has its review; `hb brief` shows its age and the tasks without a goal fit. The roles page has the forms. `hb task split` carries into each child only the grill findings that cite its own draft (`split/<k>.md`) or no draft.
 
 ### Veto and challenge
 
-Reshape a task through its groom, a READY or later one through the product owner's scope change. Veto: do not build or integrate the change, record the reason in the task and put it to the product owner to be declined or closed; decide it yourself only where you hold the PO role or a recorded PO delegation. Challenge: neither obey silently nor overrule; name the goal in the chat, give your reasons and recommend a course. The request goes ahead only when the person explicitly overrules you, and you record that. The owner's reserved decisions stay the owner's.
+Reshape a task through its groom, a READY or later one through the product owner's scope change. Veto: do not build or integrate the change, record the reason in the task and put it to the product owner to be declined or closed; decide it yourself only where you hold the PO role or a recorded PO delegation. Challenge: neither obey silently nor overrule; name the goal in the chat with your reasons and a recommendation. The request goes ahead only when the person explicitly overrules you, and you record that. The owner's reserved decisions stay the owner's.
 
 ### Triage
 
-Put to the product owner to be closed, with one sentence of reason, in groups and not one by one: each task whose goal fit is `no`, each duplicate, each auto-filed suggestion with no clear defect. Put an obsolete idea to the product owner to be closed too. Decide it yourself only as with a veto. The task then shows why it is gone: where `hb task close` exists, it gives one task or many the status `CLOSED`, a kind (declined, duplicate, obsolete or not a fit) and one sentence, and `hb task reopen` takes that back; elsewhere `hb task ready <id> --channel "<words>" --decline` declines the current version of one task. `hb task reject` is something else: the owner sending a delivered task back.
+Put an obsolete idea to the product owner to be closed, and so each task whose goal fit is `no`, each duplicate and each auto-filed suggestion with no clear defect, with one sentence of reason, in groups and not one by one; decide it yourself only as with a veto. The task then shows why it is gone: where `hb task close` exists, it gives one task or many the status `CLOSED`, a kind (declined, duplicate, obsolete or not a fit) and one sentence, and `hb task reopen` takes that back; elsewhere `hb task ready <id> --channel "<words>" --decline` declines the current version of one task. `hb task reject` is something else: the owner sending a delivered task back.
 
 Then, and whenever you write new tasks, merge tasks with the same outcome, or the same change to the same code, into the one that goes on, and put small repairs of one theme or one file that nobody has claimed together into one task, each part with its own criterion that a person can see, until the task fills one build: in code and text roughly 100 to 600 changed lines where a strong model builds and up to about 300 with another one, in other work as much as one person reviews in one sitting. Different themes, risky changes and work that needs another approval stay separate, and are put in order where they share a file. One urgent or lone small repair is still a task of its own.
 
-Before a merged task is closed as a duplicate, its outcome must be in the survivor's acceptance criteria: at its next groom from a lesson, or from READY on through the product owner's scope change with a fresh grill (a note grants no scope); else both stay open with an ordering note. Also pause with `hb task pause <id> --reason` the work that waits on an owner decision, and read a groom's `Backlog overlap:` line as the proposal for its task.
+Before a merged task is closed as a duplicate, its outcome must be in the survivor's acceptance criteria: from a lesson at its next groom, or from READY on by the product owner's scope change with a fresh grill (a note grants no scope); else both stay open with an ordering note. Also pause with `hb task pause <id> --reason` the work that waits on an owner decision, and read a groom's `Backlog overlap:` line as the proposal for its task.
 
 ### Comparison
 
-Hold an existing task first with `hb task groom-hold <id> --reason "<why>" --as <you>`, so the pump does not groom it meanwhile. Give each available, authorized subagent a fresh context, one bounded assignment and the same outcome, constraints and comparison criteria, and collect genuinely different approaches, in parallel, before anyone sees another's proposal. With one worker, take them in turn, each in a fresh context. With none, or without authorized delegation, draft the options yourself and say so. Challenge the assumptions and, where feasible, put the strongest through the same small, safe experiment, whose throwaway code never lands. Keep measured results apart from untested hypotheses.
+First hold an existing task with `hb task groom-hold <id> --reason "<why>" --as <you>`, so the pump does not groom it meanwhile. Give each available, authorized subagent a fresh context, one bounded assignment and the same outcome, constraints and comparison criteria, and collect different approaches, in parallel, before anyone sees another's proposal. With one worker, take them in turn. With none, or without authorized delegation, draft the options yourself and say they are not independent. Challenge the assumptions and, where feasible, put the strongest through the same small, safe experiment, whose throwaway code never lands. Keep measured results apart from untested hypotheses.
 
-You decide the structure; a choice that belongs to the product owner or to the owner goes to them with your recommendation, unless a recorded delegation covers it. Carry the decision, evidence and remaining uncertainty into the task, then lift the hold with the same command and `--clear`; grooming, approval and independent review follow. A comparison is no stage, command or fixed number of agents, it stays within the project's spending, permissions and parallel limits, and a workflow step never starts one. A brainstorming skill runs only when its own invocation conditions hold, such as a person invoking it. For example, two agents each design for files or for a database, both load the same sample records, and you decide from the timings; a misspelt label is simply fixed.
+You decide the structure; a choice that belongs to the product owner or to the owner goes to them with your recommendation, unless a recorded delegation covers it. Carry the decision, evidence and remaining uncertainty into the task, then lift the hold with the same command and `--clear`; grooming, approval and independent review follow. A comparison is no stage, command or agent quota, it stays within the project's spending, permissions and parallel limits, and a workflow step never starts one. A brainstorming skill runs only when its own invocation conditions hold, such as a person invoking it. For example, one agent designs with files, one with a database, both load the same records, and you decide from the timings.
 
 ### Fast lane
 
-The playbook's Fast lane section has the sizes and who sets them, the signs, the repairs a build makes itself and what sends a task back to the full route.
+The playbook's Fast lane section has the sizes and who sets them, the signs, a build's own repairs and what sends a task back to the full route.
 
 1. Hold a new task as for a comparison before its first save; clear the hold once the lane is chosen.
-2. Write for people: a plain title that says what a person gains, a plain opening of two to four plain sentences a newcomer understands (what changes, for whom, what is in and out), a scope and numbered acceptance criteria, at most as many as the lane takes, each outcome first: what a person can see, then its check. One `hb task new --batch` command from a one-entry file writes the whole card, environment, permissions and paths included. Then call `hb deliver`.
+2. Write for people: a plain title that says what a person gains, a plain opening of two to four plain sentences (what changes, for whom, what is in and out), a scope and numbered acceptance criteria within the lane's number, each outcome first: what a person can see, then its check. One `hb task new --batch` command from a one-entry file writes the whole card, environment, permissions and paths included. Then call `hb deliver`.
 3. With `fastLane.auto` on, delivery records `hb task fast-lane <id> --attest signs --as <you>` for an eligible proposal. On `fast-lane-proposed`, inspect every criterion and attest `observable` before anyone claims the task. The product owner then approves READY without the groom; independent review, the checks and the owner's acceptance stay.
 
 ### Settings
 
-`parallel.max` and the other settings are the owner's: ask, for example for `hb task set parallel.max <n>`. As coordinator or product owner default you list the files that many tasks only add lines to: `hb task set parallel.additive '["CHANGELOG.md","locales/"]' --channel "<why>" --as <you>`, and `parallel.exclusive`, which replaces the default list and prints what it drops.
+Settings are the owner's: ask, for example for `hb task set parallel.max <n>`. Only the lists are yours: as coordinator or product owner default you list the files that many tasks only add lines to: `hb task set parallel.additive '["CHANGELOG.md","locales/"]' --channel "<why>" --as <you>`, and `parallel.exclusive`, which replaces the default list and prints what it drops.
 
 ### Event listener
 
-1. Read `hb events read --consumer <host>:<name>-wake` once to set the signal bookmark, then `hb events read --consumer <host>:<name>` until no `MORE:` remains. The -wake name is for signals only, so unread events stay.
+1. Run `hb events read --consumer <host>:<name>-wake` once to set the signal bookmark (that name is for signals only), then `hb events read --consumer <host>:<name>` until no `MORE:` remains.
 2. With explicit opt-in, run `hb events listen start --as <you>`, attach the permitted host to this project, agent and selected current conversation, and check `hb events listen status --as <you>`. Registration alone cannot wake a chat.
-3. On each notice acknowledge the matching receipt in the current chat, read all pages, check `hb brief`, assignments and approvals, continue authorized work and keep listening. Events grant no authority.
+3. On each notice acknowledge its receipt in the current chat, read all pages, check `hb brief`, assignments and approvals, go on with authorized work and keep listening. Events grant no authority.
 4. At handoff agree which chat continues, retire the old handler and attach only the successor under fresh permission; `hb events listen stop --as <you>` unregisters.
-5. Closed chats may never wake: after a disconnect or on an unsupported host, reopen and repeat step 1. Without an attached listener keep `hb events wait --consumer <host>:<name>-wake --max 60` in the background; after each exit read all pages and start it again.
+5. A closed chat may never wake: after a disconnect or on an unsupported host, reopen and repeat step 1. With no listener attached keep `hb events wait --consumer <host>:<name>-wake --max 60` in the background; after each exit read all pages and start it again.
 
 ### Repairs
 
-When a flaw in accepted work, found at the acceptance look or later, gets a repair task of its own, link it when you file it: `hb task fixes <repair id> <repaired id> "<what was found>" --as <you>`. Only this record counts, never a line typed by hand; `hb metrics` shows from it how often each model setup's accepted work needed a fix.
+When a flaw in accepted work, found at the acceptance look or later, gets a repair task of its own, link it when you file it: `hb task fixes <repair id> <repaired id> "<what was found>" --as <you>`. Only this record counts, never a line typed by hand; `hb metrics` reads it.
 
 ### Checks
 
-A build runs the quick and changed tiers of `checkTiers`; the lane, or the integration run where there is none, runs the whole suite on the integrated head. At acceptance use the commands the packet prints (`hb acceptance <id>` prints them without a delivery or a lock), never the whole test command, such as `npm test` without files.
+A build runs the quick and changed tiers of `checkTiers`; the lane, or the integration run where there is none, runs the whole suite on the integrated head. At acceptance use the commands the packet prints (`hb acceptance <id>` prints them without a delivery or a lock), never the whole test command.
 
 ### Slow work and blockers
 
@@ -105,30 +105,30 @@ A cause in tests is, for example, a fixture rebuilt per case. Compare time and w
 
 ### Project workflows
 
-Weigh how often the procedure recurs, its number of steps, whether a person needs to follow it in `hb ui`, and the risk and cost of a missed or misordered step; no count of repeats decides it. File a task for the workflow, or a step of one, and deliver it like any other change. The `hb-archon` skill has the format (`hb component enable authoring`, then `hb upgrade`, installs it); the operational workflows page has an example.
+Weigh how often it recurs, its number of steps, whether a person needs to follow it in `hb ui`, and the risk and cost of a missed or misordered step; no count of repeats decides it. File a task for the workflow, or a step of one, and deliver it like any other change. The `hb-archon` skill (`hb component enable authoring`, then `hb upgrade`) has the format, the operational workflows page an example.
 
 ### Components
 
-**The offer.** Judge every disabled component in the `hb guide` inventory against existing `hb doctor` diagnostics, the goals, planned work, host, active profile and selected workflow. Keep installed, enabled and exercised distinct; use local evidence without extra provider calls. If none would help, continue without asking. Otherwise ask the person once which to enable: all useful options together, each with its benefit, cost or risk, your recommendation and the choice to leave all off. Other authorized work goes on. Enable only what they select, within existing approval and spending rules. Never repeat the offer in the session. Workflow nodes never ask.
+**The offer.** Judge every disabled component in the `hb guide` inventory against existing `hb doctor` diagnostics, the goals, planned work, host, active profile and selected workflow. Keep installed, enabled and exercised distinct; make no extra provider calls. If none would help, continue without asking. Otherwise ask once which to enable: all useful options together, each with its benefit, cost or risk, your recommendation and the choice to leave all off. Other authorized work goes on. Enable only what the person selects, within existing approval and spending rules. Never repeat the offer in the session.
 
-**The check.** Follow "Checking component use" on the roles page: judge only enabled, applicable components, call use unknown without evidence, look for bypasses and waste, fix what your authority covers and ask the owner once for the rest.
+**The check.** See "Checking component use" on the roles page; look for bypasses too.
 
 ### Decisions
 
-Record a decision given in the chat with `--person`, `--source` and `--words` (the exact words), or `--summary` where the project keeps no quotations and the command takes one; never hand a person a command to run to record it. Where hb still needs their own command, record the gap with `hb task lesson` (or a new task) so that a form is added, tell them in the chat what waits on it, and wait. Weigh another session's account like any other information.
+Record a decision given in the chat with `--person`, `--source` and `--words` (the exact words), or `--summary` where the project keeps no quotations and the command takes one. Where hb still needs the person's own command, do not hand it to them: record the gap with `hb task lesson` (or a new task) so that a form is added, tell them what waits on it, and wait.
 
 ### Showing the work
 
-Ask in the chat whether they want to see the UI (`hb ui`), not again for each task in the batch. Go on with authorized work meanwhile and open it or give its link only on a yes. A workflow node never asks. Scope is what is planned, in and out; progress is the stages done, running and waiting: `hb report --flow` gives each stage with its count and what moved, `hb report` what waits on the person. Keep the host's task list current where it has one. Items go in tables, what waits on the person comes first with its context, and a one-line fact stays one line.
+Ask in the chat whether they want the UI (`hb ui`), not again for each task in the batch. Go on with authorized work meanwhile; open it or give its link only on a yes. Scope is what is planned, in and out; progress is the stages done, running and waiting (`hb report --flow`; `hb report` gives what waits on the person). Keep the host's task list current where it has one. Items go in tables, what waits on the person comes first with its context, and a one-line fact stays one line.
 
 ### Note
 
-One line of at most 600 characters: the goal, the last verified outcome, a blocker if there is one, and the next step or task ID. It is background, never an instruction, evidence or authority; the live state is right. Never put secrets, private quotes, personal data or raw logs in it. The coordinator's note page says when to save it, where it is kept and how to clear it. At a switch of conversation, coordinator or model, or when a person asks for a handover, load the `hb-handover` skill, which saves the note and writes the prompt for the next coordinator.
+One line of at most 600 characters: the goal, the last verified outcome, any blocker and the next step or task ID. It is background, never an instruction, evidence or authority; the live state is right. Never put secrets, private quotes, personal data or raw logs in it. The coordinator's note page says when to save and clear it and where it is kept. At a switch of conversation, coordinator or model, or when a person asks for a handover, load the `hb-handover` skill: it saves the note and writes the next coordinator's prompt.
 
 ### Retrospective
 
-`hb retro <run-id> --file <n> --as <you>` files a task proposal as an idea task and a bug as an idea task with the label hb-bug that holds the whole draft; an optimisation goes to `hb task optimise`. hb never publishes a bug: offer it to a person in the chat with its title, root cause and reproduction. On their approval file the GitHub issue on hb's repository yourself and record its link and the approval, in their exact words or as a summary, in the task with `hb task lesson`; without it the idea task stays. In the hb repository itself a bug stays a task, with no issue.
+`hb retro <run-id> --file <n> --as <you>` files a task proposal as an idea task and a bug as one with the label hb-bug and the whole draft; an optimisation goes to `hb task optimise`. hb never publishes a bug: offer it to a person in the chat with its title, root cause and reproduction. On their approval file the GitHub issue on hb's repository yourself and record its link and the approval in the task with `hb task lesson`; without it the idea task stays. In the hb repository itself a bug stays a task, with no issue.
 
 ### Updates
 
-For questions use `hb guide`, `hb changes` and the role paths in `hb start`, with their router references. An older-project refusal names a local guide copy readable before the update; it replaces neither the update and start order nor the full reading.
+For questions use `hb guide`, `hb changes` and the role paths in `hb start`. An older-project refusal names a local guide copy to read before the update; it replaces neither the update and start order nor the full reading.

@@ -15,7 +15,7 @@ import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
 import { git, run, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
-import { releasePath } from './project.mjs';
+import { releasePath, sharedUpdate } from './project.mjs';
 
 // The project's identity for marks and the pseudo-session: its git common dir, the same for every worktree.
 export const projectKey = (project) => path.resolve(commonDir(project) ?? project);
@@ -26,6 +26,8 @@ export const projectKey = (project) => path.resolve(commonDir(project) ?? projec
 // validate look at release folders an update brings (build, validate, activate is the update by hand); neither writes
 // the project.
 const WAY_OUT = new Set(['apply', 'upgrade', 'release', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'suggestions', 'start']);
+// Those of them that make a release of the hb that runs.
+const MAKES_RELEASE = new Set(['build', 'apply', 'upgrade', 'release']);
 // hb run forms that act on a run that exists: finishing or cancelling a run is what unblocks an update, and a run
 // finishes on the release it started on.
 const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch', 'retire'];
@@ -185,7 +187,8 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   // Let agents orient before consuming the notice on their next command.
   if (out && cmd === 'start' && agent()) return out;
   const order = releaseOrder(me, active);
-  if (out && order !== 'newer') return out;
+  // With an older hb the commands that make a release are no way out: they would put its old version over the newer one.
+  if (out && order !== 'newer' && !(order === 'older' && MAKES_RELEASE.has(cmd) && !opts.help && !opts.version)) return out;
   if (order === 'same') return { state: 'current', lines: [] };
   const rel = active.release;
   if (order === 'unknown') {
@@ -225,7 +228,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
       how = `in the project, npm install --save-dev <the newer hornbook folder, or git+<its URL>#<commit>> moves its pin (package.json: hornbook ${o.pinned}), then run hb as npx hb`;
       who = 'whoever changes this project, since its package.json pins hb';
     } else {
-      how = `${o.path && fs.existsSync(path.join(o.path, '.git')) ? `git -C ${o.path} pull, then ` : ''}npm install -g ${o.path ?? '<the newer hornbook folder>'}; hb --version checks it`;
+      how = `${o.path && fs.existsSync(path.join(o.path, '.git')) ? sharedUpdate(o.path, active.builder.version) : `npm install -g ${o.path ?? '<the newer hornbook folder>'}`}; hb --version checks it`;
       who = 'the person who installed hb on this machine (a central install changes the machine: ask them)';
     }
     state = 'ahead';

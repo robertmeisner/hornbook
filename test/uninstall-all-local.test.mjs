@@ -477,6 +477,21 @@ test('a worktree with uncommitted changes keeps itself, its branch and the works
   assert.equal(fs.existsSync(f.bare), false, 'the later steps ran');
 });
 
+test('a worktree with an ignored repository of its own stays', () => {
+  const f = fixture();
+  fs.appendFileSync(path.join(f.p, '.git/info/exclude'), 'renders/\n');
+  const film = path.join(f.wt.W2, 'renders/film');
+  repo(film);
+  const sha = git(film, 'rev-parse', 'HEAD');
+  const r = hb(f, { yes: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.existsSync(film), true, 'the repository is gone');
+  assert.equal(git(film, 'cat-file', '-t', sha), 'commit');
+  assert.match(clean(r.stdout), new RegExp(`^kept worktree ${esc(f.wt.W2)}: .*"renders/film"`, 'm'));
+  assert.match(clean(r.stdout), new RegExp(`${esc(f.wt.W2)} on .*, no uncommitted changes, .*; kept: .*"renders/film"`));
+  assert.deepEqual([f.wt.W1, f.wt.W3].map((w) => fs.existsSync(w)), [false, false], 'the other worktrees are removed');
+});
+
 test('an entry under worktrees/ this repository does not list keeps the workspace folder, which names it; the listed clean worktrees go', () => {
   const f = fixture();
   const stray = path.join(f.ws, 'worktrees/stray');

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask, parseYaml } from './format.mjs';
 import { identityGone, processStart } from './heavy-checks.mjs';
+import { joinEdit } from './merge-card.mjs';
 import { manifestPath } from './names.mjs';
 import { forgetRemoteMemo, originRoute, pushWorkflowRefs, remoteGitEnv } from './remotes.mjs';
 import { connectionLost, fetchFailure, heldLock, heldLockRefusal, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
@@ -836,7 +837,8 @@ export const RECOVERY = (file, route = originRoute) => `copy your edit of backlo
 
 // Moves backlog/ to the ledger tip past this write's own changes and keeps every other unsaved edit.
 // `saved` maps checkout paths to the content this write committed (null for a deletion). Another unsaved file the
-// ledger also changed, or a saved file edited again since it was read, keeps the checkout where it is.
+// ledger also changed, or a saved file edited again since it was read, keeps the checkout where it is, unless it is a
+// task file whose edit an earlier save has brought to the ledger already (DH-2679).
 // `cache` gives the checkout's own copies of the saved files without starting git when it holds that commit.
 // Returns { state: 'absent' | 'current' | 'behind', conflicts: [path] }.
 // `target` is the commit to move to, the ledger's remote-tracking ref unless a write could not update that ref.
@@ -863,8 +865,8 @@ export function syncCheckout(repo, saved = new Map(), { cache, route = originRou
   for (const [f, bytes] of kept) put(f, bytes);
   // Refused: the full check, which names the unsaved edits in the way.
   const dirty = dirtyFiles(dir);
-  const ours = dirty.filter((f) => saved.has(f) && read(f) === saved.get(f));
   const changed = new Set(git(dir, ['diff', '--name-only', '-z', 'HEAD', target]).out.split('\0').filter(Boolean));
+  const ours = dirty.filter((f) => (saved.has(f) && read(f) === saved.get(f)) || (changed.has(f) && onLedger(dir, f, read(f), target)));
   const conflicts = dirty.filter((f) => changed.has(f) && !ours.includes(f));
   if (conflicts.length) return { state: 'behind', conflicts };
   const raw = new Map(ours.map((f) => [f, rawOf(f)]));
@@ -876,6 +878,17 @@ export function syncCheckout(repo, saved = new Map(), { cache, route = originRou
   if (res.ok) { staleRefs(repo); return { state: 'current', conflicts: [] }; }
   for (const f of ours) put(f, raw.get(f));
   return { state: 'behind', conflicts: dirty.filter((f) => res.err.includes(f)) };
+}
+
+// Whether the card at `target` holds everything the unsaved edit of a task file says: joining the edit changes nothing.
+function onLedger(dir, file, typed, target) {
+  if (!file.startsWith('tasks/') || typed === null) return false;
+  const [seen, ledger] = ['HEAD', target].map((at) => git(dir, ['show', `${at}:${file}`], { allowFail: true, raw: true }).out.replace(/\r\n/g, '\n'));
+  if (!seen || !ledger) return false;
+  try {
+    const { text, clashes } = joinEdit(seen, ledger, typed);
+    return !clashes.length && text === ledger;
+  } catch { return false; } // a card that cannot be read is an unsaved edit
 }
 
 // The checkout HEAD's content of each path (null when HEAD has no such file): from the cached snapshot of that

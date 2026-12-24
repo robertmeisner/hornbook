@@ -103,19 +103,39 @@ export function mergeCard(loaded, ledger, proposed) {
   return text;
 }
 
-// Lines in blocks: a line at the margin with the indented and blank lines under it, so a note keeps its details.
-const blocksOf = (lines) => (lines.length ? lines.join('\n').split(/\n(?=\S)/) : []);
-const missingFrom = (have, blocks) => blocks.filter((b) => !have.some((h) => h.trimEnd() === b.trimEnd()));
+// Lines in blocks: a line at the margin with the blank lines before it and the indented ones under it, so a note keeps
+// its details. A fenced text is one block, and so are the rows of a table.
+function blocksOf(lines) {
+  const blocks = [];
+  let fenced = false;
+  for (const line of lines) {
+    const last = blocks.at(-1);
+    const row = line.startsWith('|') && last?.at(-1).startsWith('|');
+    if (!last) blocks.push([line]);
+    else if (fenced || row || !/^\S/.test(line) || !last.some((l) => l.trim())) last.push(line);
+    else blocks.push([...last.splice(last.findLastIndex((l) => l.trim()) + 1), line]);
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+  }
+  return blocks;
+}
+// The blocks whose lines do not stand together in any of these runs of lines.
+const missingFrom = (runs, blocks) => {
+  const flat = (lines) => lines.map((l) => l.trimEnd()).join('\n');
+  return blocks.filter((b) => !runs.some((run) => `\n${flat(run)}\n`.includes(`\n${flat(b).replace(/^\n+|\n+$/g, '')}\n`)));
+};
 const openText = (line) => { const [, mark, text] = line.match(CHECKLIST) ?? []; return mark === ' ' ? text.trim() : null; };
 const answersTo = (lines, text) => lines.filter((l) => CHECKLIST.test(l) && openText(l) === null && isAsked([l], text));
 
-// Notes or questions of an edit: the lines of both sides stay, the ledger's first, and a block both added stands once.
+// Notes or questions of an edit: the lines of both sides stay, the ledger's first, and a block both added stands once,
+// wherever the ledger added it: a second save of the same edit finds its lines at another place. Indented lines belong to
+// the line above them, so they are compared only with what the ledger added there.
 // `clash` says that both sides changed the same question in different ways.
 function joinEditLines(key, base, ledger, edit) {
   const [ours, theirs] = [edits(base, ledger), edits(base, edit)];
   const lines = [...base, null].flatMap((line, i) => {
-    const have = blocksOf(ours.added[i]);
-    return [...[...have, ...missingFrom(have, blocksOf(theirs.added[i]))].flatMap((block) => block.split('\n')), ...(i < base.length && ours.kept[i] && theirs.kept[i] ? [line] : [])];
+    const there = [ours.added[ours.kept.slice(0, i).lastIndexOf(true) + 1]];
+    const mine = blocksOf(theirs.added[i]).filter((block) => missingFrom(/^\S/.test(block.find((l) => l.trim()) ?? '') ? ours.added : there, [block]).length);
+    return [...ours.added[i], ...mine.flat(), ...(i < base.length && ours.kept[i] && theirs.kept[i] ? [line] : [])];
   });
   if (key !== 'questions') return { lines, clash: false };
   const [a, b] = [ours, theirs].map((side) => side.added.flat());
@@ -124,7 +144,7 @@ function joinEditLines(key, base, ledger, edit) {
     const text = line.match(CHECKLIST)?.[2].trim();
     const [x, y] = [a, b].map((added) => (text ? answersTo(added, text) : []));
     // Without an answer that begins with the question, the sides agree when one holds all that the other added.
-    return x.length || y.length ? canonical(x) !== canonical(y) : missingFrom(a, b).length > 0 && missingFrom(b, a).length > 0;
+    return x.length || y.length ? canonical(x) !== canonical(y) : missingFrom([a], b.map((l) => [l])).length > 0 && missingFrom([b], a.map((l) => [l])).length > 0;
   });
   // A question one side added is dropped where the other side added its answer.
   const settled = (line) => { const text = openText(line); return text && [[a, b], [b, a]].some(([asks, answers]) => asks.includes(line) && !answers.includes(line) && answersTo(answers, text).length); };
@@ -132,7 +152,8 @@ function joinEditLines(key, base, ledger, edit) {
 }
 
 // Joins the edit of a card with the ledger's card, both made from the card `seen`, by parts: a section or a front matter
-// field that one side changed takes that side; the status is the ledger's; text outside the sections is the edit's.
+// field that one side changed takes that side; the status and the ticks of a checklist, which hb writes itself, are the
+// ledger's; text outside the sections is the edit's.
 // Returns { text, taken: the parts from the ledger, clashes: the parts both sides changed }.
 export function joinEdit(seen, ledger, edit) {
   if (edit === seen) return { text: ledger, taken: [], clashes: [] };
@@ -147,9 +168,11 @@ export function joinEdit(seen, ledger, edit) {
   let text = edit;
   if (canonical(meta) !== canonical(theirs)) text = withFront(text, canonical(meta) === canonical(ours) ? ledger.match(FRONT)[0].replace(/^\uFEFF?---\n/, '') : stringifyYaml(meta));
   const plain = (inner) => (inner ?? '').replace(/^\n+|\s+$/g, '');
-  for (const [key, { title }] of Object.entries(SECTIONS)) {
+  const unticked = (part) => part.replace(/^- \[[xX]\]/gm, '- [ ]');
+  for (const [key, { title, list }] of Object.entries(SECTIONS)) {
     const inner = sectionInner(ledger, key);
     const [b, o, t] = [sectionInner(seen, key), inner, sectionInner(edit, key)].map(plain);
+    if (list && o !== t && unticked(o) === unticked(t)) { text = setSection(text, key, inner); continue; }
     if (o === b || o === t) continue;
     let joined = o;
     if (key === 'questions' || key === 'notes') {

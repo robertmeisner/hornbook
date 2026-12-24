@@ -2,6 +2,7 @@
 // Shared state and helpers come from task.mjs, which imports this module: read them only inside functions, never at load.
 import { declinesOf } from '../lib/declines.mjs';
 import { fastLaneSettings } from '../lib/fast-lane.mjs';
+import { taskSizeText } from '../lib/task-size-line.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STATUSES, openQuestions, settleLine, shellArg, sizeWord, runBudget, taskAims, taskCheckFinding } from '../lib/format.mjs';
@@ -272,12 +273,12 @@ function receiptsInOrder(model) {
     .sort((a, b) => a.r.order - b.r.order || (a.r.file < b.r.file ? -1 : a.r.file > b.r.file ? 1 : 0));
 }
 
-// The fast lane's state and caps, for hb brief and the start screen of whoever may select the lane.
+// The fast lane's state, for hb brief and the start screen of whoever may select the lane.
 function fastLaneLine(model) {
   const f = fastLaneSettings(model.hb);
-  return f.enabled ? `fast lane: enabled; task size ${sizeWord(model.hb)}, up to ${f.maxCriteria} criteria; source maxFiles ${f.maxFiles}, maxLines ${f.maxLines}; support (tests and docs) maxSupportFiles ${f.maxSupportFiles}, maxSupportLines ${f.maxSupportLines}${f.auto ? '; auto selection on' : ''}`
-    : `fast lane: off (${f.reason})`;
+  return f.enabled ? `fast lane: enabled${f.auto ? '; auto selection on' : ''}` : `fast lane: off (${f.reason})`;
 }
+const taskSizeLine = (model) => `task size: ${taskSizeText(model.hb)}`;
 
 // The full brief of the backlog: the JSON of acceptance point #1, its text and its short form. With `ended`, the store of
 // finished tasks (lib/brief-ended.mjs, DH-2294), every helper reads the model through its view and the store is saved once.
@@ -332,7 +333,7 @@ export function briefOf(base, { ended } = {}) {
   const planText = `claim ${ids(plan.claim)}; parallel ${ids(plan.parallel)}; refine ${ids(plan.refine)}`;
   const shortLine = (part, entries, count = entries.length) => `${part}: ${count}${count ? ` — ${entries.slice(0, 3).join('; ')}` : ''}`;
   const text = [
-    'backlog', `  ledger ${String(model.commit).slice(0, 12)}`, `  admission: ${admission.value} (${admission.source})`, `  pumpConfirm: ${pumpConfirm.value} (${pumpConfirm.source}${pumpConfirm.problem ? `: ${pumpConfirm.problem}` : ''})`, `  ${fastLaneLine(model)}`,
+    'backlog', `  ledger ${String(model.commit).slice(0, 12)}`, `  admission: ${admission.value} (${admission.source})`, `  pumpConfirm: ${pumpConfirm.value} (${pumpConfirm.source}${pumpConfirm.problem ? `: ${pumpConfirm.problem}` : ''})`, `  ${fastLaneLine(model)}`, `  ${taskSizeLine(model)}`,
     'stages', ...(stagesShown.length ? stagesShown.map((s) => `  ${s}`) : ['  none']),
     ...(direct.length ? [`direct ${direct.length}, delivered outside the workflows: ${direct.join(', ')}`] : []),
     'claims', ...(claims.length ? claims.map((c) => `  ${c.task} ${c.actor.id} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`) : ['  none']),
@@ -463,7 +464,7 @@ function startOf(loaded, actor, store) {
   const missingSkills = wanted.filter((skill) => !installedSkill(skill));
   const load = ['hb-delivery (the stages and gates)', ...(holds('coordinator') ? ['hb-batch (several tasks at once)'] : []),
     ...(builds ? ['hb-testing (tests)'] : []), 'hb-review (when you review a change you did not build)'];
-  return { ...base, appointmentScope, ...(unsettled && { unsettled: { coordinator: named.coordinator, po: named.po, owner: named.owner } }), ...(takeover && { takeover }), roles: { ...roles, implementer: builds }, ...((holds('coordinator') || holds('po')) && { fastLane: fastLaneLine(model) }), next: first ? { task: first.v.id, stage: first.v.stage, lines: first.step.lines } : null, also, required, missingSkills, load };
+  return { ...base, appointmentScope, ...(unsettled && { unsettled: { coordinator: named.coordinator, po: named.po, owner: named.owner } }), ...(takeover && { takeover }), roles: { ...roles, implementer: builds }, ...((holds('coordinator') || holds('po')) && { fastLane: fastLaneLine(model), taskSize: taskSizeLine(model) }), next: first ? { task: first.v.id, stage: first.v.stage, lines: first.step.lines } : null, also, required, missingSkills, load };
 }
 
 // Whether the project's active release installed a skill, on either surface: the CLI may know skills the project's
@@ -561,7 +562,7 @@ function startText(s) {
     if (s.roles.po || s.roles.delegations.includes('po') || s.roles.defaults.includes('po')) {
       lines.push('your decisions as product owner: approve READY (hb task ready), decline a version (ready --decline), change scope (hb task scope-change), delegate (hb task delegate), close what the project will not do (hb task close) and bring it back (hb task reopen)');
     }
-    if (s.fastLane) lines.push(s.fastLane);
+    if (s.fastLane) lines.push(s.fastLane, s.taskSize);
     if (s.next) lines.push(`next, for ${s.next.task} at ${s.next.stage}:`, ...s.next.lines.map((l) => `  ${l}`));
     else if (!roleless && s.openTasks) lines.push('next: nothing waits on you now', `  hb brief shows every task and run; hb task new "<title>" --as ${s.actor} adds work`);
     if (s.also.length) lines.push(`also yours: ${s.also.slice(0, 8).map((a) => `${a.task} ${a.stage}`).join(', ')}${s.also.length > 8 ? `, and ${s.also.length - 8} more` : ''}`);
@@ -818,7 +819,7 @@ export default {
     // aside), computed for that task alone so an unfiltered read keeps its cost (DH-811).
     const counted = only && only !== '*' ? new Set(countedReceipts(model, only).valid.map((r) => r.file)) : null;
     const adjudication = (r) => r.type === 'adjudication' && { run: r.run ?? null, ...(counted && { counted: counted.has(r.file) }) };
-    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.storedType ?? r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }), ...(r.storedType && { summary: { owner: r.authorization?.owner, text: r.authorization?.summary, source: r.authorization?.source } }), ...(r.reason != null && { reason: r.reason }), ...(r.type === 'owner-decision' && r.outcome === 'reject' && { returnTo: r.returnTo ?? null }), ...adjudication(r), ...(r.type === 'recheck' && { subject: r.subject, head: r.head }) })))
+    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.storedType ?? r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.said && { said: r.said }), ...(r.storedType && { summary: { owner: r.authorization?.owner, text: r.authorization?.summary, source: r.authorization?.source } }), ...(r.reason != null && { reason: r.reason }), ...(r.type === 'owner-decision' && r.outcome === 'reject' && { returnTo: r.returnTo ?? null }), ...adjudication(r), ...(r.type === 'recheck' && { subject: r.subject, head: r.head }), ...(r.type === 'fast-lane' && r.limits && { taskSize: r.taskSize, limits: r.limits }) })))
       .filter((r) => (!only || r.task === only) && (!opts.actor || r.actor?.id === opts.actor))
       .sort((a, b) => a.order - b.order || (a.receipt < b.receipt ? -1 : 1)).map(({ order, ...r }) => r);
     print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''}${r.said ? ` for ${r.said.person} said ${JSON.stringify(r.said.words)} (${r.said.source})` : ''}${r.summary ? ` summary of ${r.summary.owner}'s decision: ${JSON.stringify(r.summary.text)} (${r.summary.source})` : ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');

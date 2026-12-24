@@ -1,17 +1,20 @@
 import { createHash } from 'node:crypto';
 import { relative, resolve, sep } from 'node:path';
-import { TASK_SIZES, openQuestions, sizeWord } from './format.mjs';
+import { TASK_SIZES, openQuestions, sizeNumbers, sizeWord } from './format.mjs';
 import { git } from './ledger.mjs';
 import { LOCK_NAMES, STATE_DIRS } from './names.mjs';
 
+// The lane's part of a size's numbers, under the names a selection records.
+const laneOf = (n) => ({ maxCriteria: n.laneCriteria, maxFiles: n.sourceFiles, maxLines: n.sourceLines, maxSupportFiles: n.supportFiles, maxSupportLines: n.supportLines });
 // The highest number `fastLane` itself may name, under both words of taskSize: an older release calls a higher one invalid
 // and switches the lane off.
-const { maxCriteria: _, ...LIMITS } = TASK_SIZES.small.lane;
+const { maxCriteria: _, ...LIMITS } = laneOf(TASK_SIZES.small);
 const HARNESS_DIRS = [...STATE_DIRS, '.agents', '.claude', '.archon'];
 const SENSITIVE_PATH = /schema|migration|auth|contract|security|safety|secret|credential|permission/i;
 
-// The lane's limits for one word of taskSize: the project's, unless the caller names the word of a card or a selection.
-export function fastLaneSettings(hb = {}, size = sizeWord(hb)) {
+// The lane's limits for one word of taskSize: the project's, unless the caller names the word of a card. The project's
+// `fastLane` numbers only lower them. `recorded` gives the numbers instead of the project's own (selectedLane).
+export function fastLaneSettings(hb = {}, size = sizeWord(hb), recorded) {
   const value = hb.fastLane;
   if (value === undefined) return { enabled: false, reason: 'fast lane is not configured' };
   if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -19,15 +22,24 @@ export function fastLaneSettings(hb = {}, size = sizeWord(hb)) {
     || typeof value.enabled !== 'boolean') return { enabled: false, reason: 'invalid fast lane settings' };
   const auto = Object.hasOwn(value, 'auto') ? value.auto : false;
   if (typeof auto !== 'boolean') return { enabled: false, reason: 'invalid fast lane settings' };
-  const limits = { ...TASK_SIZES[size].lane };
+  let limits = recorded;
+  if (!limits) try { limits = laneOf(sizeNumbers(hb, size)); } catch (e) { return { enabled: false, reason: e.message }; }
   for (const [key, max] of Object.entries(LIMITS)) {
     if (!Object.hasOwn(value, key)) continue;
     const set = value[key];
     if (!Number.isInteger(set) || set < 1 || set > max) return { enabled: false, reason: 'invalid fast lane limits' };
-    limits[key] = set;
+    limits[key] = Math.min(limits[key], set);
   }
   if (!value.enabled) return { enabled: false, reason: 'fast lane is disabled' };
   return { enabled: true, auto, ...limits };
+}
+
+// The lane of a task that was selected for it: the numbers its selection recorded, so no later taskLimits, taskSize or
+// card moves them. A number an older release did not record is hb's own for the selection's word (without a word, small).
+export function selectedLane(hb, selection) {
+  const size = sizeWord({}, selection);
+  const recorded = Object.entries(selection?.limits ?? {}).filter(([, n]) => Number.isInteger(n) && n > 0);
+  return fastLaneSettings(hb, size, { ...laneOf(TASK_SIZES[size]), ...Object.fromEntries(recorded) });
 }
 
 // Classes come from the path alone; the coordinator still inspects the exact diff before attesting.
@@ -44,7 +56,7 @@ export function fastLanePathClass(file, { planned = false } = {}) {
 export function fastLaneCriteriaProblem(task, max) {
   const { description, scope, acceptance } = task.sections;
   if (!description.trim() || !scope.trim()) return 'description and scope are required';
-  if (acceptance.length < 1 || acceptance.length > max || acceptance.some((c) => !c.text.trim())) return `one to ${{ 3: 'three', 8: 'eight' }[max]} nonempty acceptance criteria are required`;
+  if (acceptance.length < 1 || acceptance.length > max || acceptance.some((c) => !c.text.trim())) return `one to ${max} nonempty acceptance criteria are required`;
   const block = task.body.match(/<!-- AC:BEGIN -->([\s\S]*?)<!-- AC:END -->/)?.[1] ?? '';
   const lines = block.split('\n').filter((line) => /^- \[([ xX])\]/.test(line));
   if (lines.length !== acceptance.length || lines.some((line, i) => !new RegExp(`^- \\[([ xX])\\] #${i + 1} \\S`).test(line))) return 'acceptance criteria must be numbered consecutively';

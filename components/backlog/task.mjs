@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { maskValue, privateEmails } from './lib/private-email.mjs';
-import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskSize } from './lib/format.mjs';
+import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskSize, BUILD_MODEL } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, expectedChildren, leaseOf, parallelSettings, pausedRuns, proposeSet, refuse } from './lib/groom.mjs';
@@ -193,6 +193,7 @@ function wrap(model, commit, opts, { memo = new Map(), refs: listed = refs(call.
   model.commit = commit;
   model.now = now;
   model.route = call.route;
+  if (model.hb) model.hb[BUILD_MODEL] = defaultBuilder();
   // The project's real root: the claim check classifies a task's paths as inside or outside it (DH-1723).
   model.root = fs.realpathSync(call.project);
   model.refs = listed;
@@ -827,6 +828,19 @@ export function activeRelease() {
   } catch { return null; }
 }
 
+// The model that builds by default and its class, { model, class }, as the active release records it (DH-2821); undefined
+// without the record. A linked worktree holds no release of its own and reads the main checkout's. Read once per command.
+function defaultBuilder() {
+  if (!('builder' in call)) call.builder = [call.project, mainCheckout()].map((root) => {
+    try {
+      const { release } = JSON.parse(fs.readFileSync(statePath(root, 'active.json'), 'utf8'));
+      const { model, class: cls } = JSON.parse(fs.readFileSync(statePath(root, 'releases', release, 'release.json'), 'utf8')).buildModels.default;
+      return typeof model === 'string' ? { model, class: cls } : undefined;
+    } catch { return undefined; }
+  }).find(Boolean);
+  return call.builder;
+}
+
 // The active release's declaration that no internal check runs, from the release copy in the state folder; null when it
 // has none. On such a release a receipt can neither record nor claim check evidence.
 export function checksNoneDeclaration() {
@@ -873,7 +887,7 @@ export const commands = Object.fromEntries([...ORDER, ...COMMAND_GROUPS.flatMap(
 // --- result cache (DH-1272) ---
 
 // list, show and status, run as the command itself, print a stored result when nothing it depends on changed: the script,
-// the ledger commit, the project and route, the options, every listed ref and the release files the fast-lane proposal reads.
+// the ledger commit, the project and route, the options, every listed ref, the release files the fast-lane proposal reads and the model that builds by default.
 // An explicit --now, a --ref that is not a full commit id (DH-1578) or --out, and a status a write prints, are read afresh;
 // loadLocal readers are never cached. A --ref commit is its own ledger commit; the listed refs key its ancestry check.
 // shortcut: the git object store is not in the key, so an object fetched without any ref moving is seen only after a ref moves.
@@ -885,7 +899,7 @@ function cachedRead(name, read, opts) {
   // Shared derived tasks are stored under the refs they were derived from, never under those of a branch that moved since.
   const listed = [...(keptModel(ledger)?.shared?.refs ?? refs(call.project, call.route))].map(([ref, sha]) => `${sha} ${ref}`).sort().join('\n');
   const options = Object.entries(opts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const key = sha256(JSON.stringify([ownHash(), ledger, call.project, call.route.key ?? null, name, options, sha256(listed), checksNoneSources()]));
+  const key = sha256(JSON.stringify([ownHash(), ledger, call.project, call.route.key ?? null, name, options, sha256(listed), checksNoneSources(), defaultBuilder() ?? null]));
   const store = cache();
   let hit = store.result(key, Date.now());
   // A status --json from the store shows the time of this read; the lease limit keeps its expired flag true to it.
@@ -1093,13 +1107,17 @@ const HELP = `usage: task.mjs <command> [args]
   fast-lane-diff <id> [--attest eligible --digest SHA256 [--reason "<why>"]]
                                        inspect the reviewed diff, then attest its eligible contents and exact digest; a
                                        support-cap overage needs --reason, a source-cap overage cannot be attested
-  set parallel.max|integration|fastLane|maxRunChars <value> [--channel "<why>"]
+  set parallel.max|integration|fastLane|taskLimits|maxRunChars <value> [--channel "<why>"]
                                        backlog-wide settings in the ledger's hb.json; a person, the owner (an agent owner
                                        default) or a ledger-wide owner delegate changes every setting; an agent passes --channel
                                        and the commit names its role or delegation; any other agent is refused
-  set taskSize small|large             small when unset; large raises how many criteria and checks a draft aims at and what the
-                                       fast lane lets through; a card's own taskSize wins (docs/guide/task-size.md); who may:
-                                       a person, the owner, or a holder of any ledger-wide delegation, as for fastLane
+  set taskSize small|large             how large a task may be; unset, it follows the model that builds: large for a frontier
+                                       model, else small; a card's own taskSize wins (docs/guide/task-size.md); who may: a
+                                       person, the owner, or a holder of any ledger-wide delegation, as for fastLane
+  set taskLimits '{"large":{"supportFiles":60}}'
+                                       the project's own numbers for small, large or both, any of criteria, checks, planSteps,
+                                       sourceFiles, sourceLines, supportFiles, supportLines, characters; it replaces the whole
+                                       setting, a name left out has hb's number and {} removes all; who may: as for taskSize
   set legacyIntegration <branch>       fence the branch's own task from new claims (same authority as above)
   set legacyRetiredHead <head> --min-release <release>  record the drained legacy branch's full frozen head, once
   set goalFit warn|required            whether ready warns about or refuses a task without a goal-fit line (as above)

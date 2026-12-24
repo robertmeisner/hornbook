@@ -11,16 +11,49 @@ export const STATUSES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 
 // The thinking efforts a task card may name, the same levels model mappings and the build accept (DH-1032).
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-// The two words of `taskSize` (DH-2820) and every number they set: the criteria and checks a draft aims at, the criteria
-// or plan steps above which it is split, and what the fast lane lets through.
+// The two words of `taskSize` (DH-2820) and every number they set (docs/guide/task-size.md). A project changes the eight
+// named by SIZE_NAMES with `taskLimits`; `splitAbove` and `laneCriteria` follow its `criteria`.
 export const TASK_SIZES = {
-  small: { criteria: 5, checks: 10, splitAbove: 6, lane: { maxCriteria: 3, maxFiles: 3, maxLines: 300, maxSupportFiles: 6, maxSupportLines: 600 } },
-  large: { criteria: 8, checks: 20, splitAbove: 8, lane: { maxCriteria: 8, maxFiles: 10, maxLines: 900, maxSupportFiles: 18, maxSupportLines: 1800 } },
+  small: { criteria: 5, checks: 10, planSteps: 6, sourceFiles: 3, sourceLines: 300, supportFiles: 6, supportLines: 600, characters: 40000, splitAbove: 6, laneCriteria: 3 },
+  large: { criteria: 8, checks: 40, planSteps: 12, sourceFiles: 20, sourceLines: 900, supportFiles: 40, supportLines: 1800, characters: 80000, splitAbove: 8, laneCriteria: 8 },
 };
+export const SIZE_NAMES = ['criteria', 'checks', 'planSteps', 'sourceFiles', 'sourceLines', 'supportFiles', 'supportLines', 'characters'];
+// The model that builds by default, { model, class }, as the active release records it. The task script puts it on the
+// ledger's settings under this symbol, so every reader of a size finds it and no write stores it in hb.json.
+export const BUILD_MODEL = Symbol('build model');
 // The word a card names, or empty text.
 export const cardSize = (meta) => String(meta?.taskSize ?? '').trim();
-// The word that counts for a task: its card's (or a fast-lane selection's), else the project's. A word nobody knows is small.
-export const sizeWord = (hb, meta) => ((cardSize(meta) || hb?.taskSize) === 'large' ? 'large' : 'small');
+// The word that counts for a task: its card's (or a fast-lane selection's), else the project's, else the one that fits the
+// model that builds. A word nobody knows is small.
+export const sizeWord = (hb, meta) => ((cardSize(meta) || hb?.taskSize || (hb?.[BUILD_MODEL]?.class === 'frontier' && 'large')) === 'large' ? 'large' : 'small');
+
+const isMap = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+// What is wrong with a value of taskLimits, or null.
+export function taskLimitsProblem(value) {
+  const list = `it holds small, large or both, each with any of ${SIZE_NAMES.join(', ')} as a positive whole number`;
+  if (!isMap(value)) return `taskLimits needs a JSON object, not ${JSON.stringify(value)}; ${list}`;
+  for (const [word, own] of Object.entries(value)) {
+    if (!Object.hasOwn(TASK_SIZES, word)) return `taskLimits knows no size ${JSON.stringify(word)}; ${list}`;
+    if (!isMap(own)) return `taskLimits ${word} needs a JSON object, not ${JSON.stringify(own)}; ${list}`;
+    for (const [name, number] of Object.entries(own)) {
+      if (!SIZE_NAMES.includes(name)) return `taskLimits ${word} knows no number ${JSON.stringify(name)}; ${list}`;
+      if (!Number.isInteger(number) || number <= 0) return `taskLimits ${word} ${name} cannot be ${JSON.stringify(number)}; ${list}`;
+    }
+  }
+  return null;
+}
+
+// The numbers of one size in a project: hb's own under its taskLimits. `characters` is where a run is refused, `tighten`
+// where shortening is advised, `own` what the project set itself.
+export function sizeNumbers(hb, word) {
+  const problem = hb?.taskLimits !== undefined && taskLimitsProblem(hb.taskLimits);
+  if (problem) throw new Error(`hb.json ${problem}`);
+  const base = TASK_SIZES[word], own = hb?.taskLimits?.[word] ?? {};
+  // Every new ledger once stored 40000, so exactly that number is hb's old default and nobody's choice.
+  const refusal = own.characters ?? (hb?.maxRunChars === undefined || hb.maxRunChars === 40000 ? base.characters : hb.maxRunChars);
+  return { ...base, ...own, ...(own.criteria && { splitAbove: own.criteria, laneCriteria: own.criteria }),
+    characters: refusal, tighten: Math.min(refusal, Math.floor((own.characters ?? base.characters) / 2)), own };
+}
 
 // Section key -> heading and Backlog.md sentinel id. Checklists use AC/DOD markers. `hint` is the line under the heading
 // of a new task's form; the parser never reads it.
@@ -405,14 +438,11 @@ export function runMessage({ id, version, title, sections, meta }, { batchBaseli
     ...runBlocks(sections, meta).map((b) => b.text), notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
 }
 
-// Above this many characters grooming advises tightening the task; only the configured budget refuses a run.
-export const RUN_TEXT_WARN = 20000;
-
-// The run-text budget from the ledger's hb.json, 40000 when it names none.
-export function runBudget(hb = {}) {
-  const budget = hb?.maxRunChars === undefined ? 40000 : hb.maxRunChars;
-  if (!Number.isInteger(budget) || budget <= 0) throw new Error('hb.json maxRunChars must be a positive integer');
-  return budget;
+// The characters above which the text of a task is refused; an invalid maxRunChars or taskLimits throws.
+export function runBudget(hb = {}, meta) {
+  const budget = hb?.maxRunChars;
+  if (budget !== undefined && (!Number.isInteger(budget) || budget <= 0)) throw new Error('hb.json maxRunChars must be a positive integer');
+  return sizeNumbers(hb, sizeWord(hb, meta)).characters;
 }
 
 // Size classes, smallest first. A task is in the first class whose four bounds all hold: run-text characters, acceptance
@@ -427,8 +457,7 @@ const PLAN_STEP = /^\s*(\d+\.|-)\s/;
 // A task's size is its run message with a 40-character baseline stand-in, its integration branch (main when empty, as
 // preflightRun sends it) and no notes. task: { id, version, title, sections, paths?, integration? }; without its own
 // paths or integration, the front matter in task.meta counts; paths count 0 when there are none.
-export function taskSize(task, hb = {}) {
-  const budget = runBudget(hb);
+export function taskSize(task, hb = {}, budget = runBudget(hb, task.meta)) {
   const integration = (task.integration ?? task.meta?.integration) || 'main';
   const chars = runMessage(task, { batchBaseline: '0'.repeat(40), integration }).length;
   const largest = runBlocks(task.sections, task.meta).map((b) => ({ section: b.name, chars: b.text.length }))
@@ -442,11 +471,15 @@ export function taskSize(task, hb = {}) {
 }
 
 // What a draft of the task aims at. A project's own maxTaskCriteria or maxTaskChecks only lowers an aim: a higher number
-// moves just the advice of taskCheckFinding, and null turns that advice off.
+// moves just the advice of taskCheckFinding, and null turns that advice off. `advice` holds the numbers above which a
+// split or a shorter text is advised; a small task has none, and keeps the advice by size class, until the project sets
+// criteria, planSteps or characters for it.
 export function taskAims(hb, meta) {
-  const word = sizeWord(hb, meta), { criteria, checks, splitAbove } = TASK_SIZES[word];
-  const own = (value, aim) => (Number.isInteger(value) && value > 0 ? Math.min(value, aim) : aim);
-  return { taskSize: word, criteria: own(hb.maxTaskCriteria, criteria), checks: own(hb.maxTaskChecks, checks), splitAbove };
+  const word = sizeWord(hb, meta), { criteria, checks, splitAbove, planSteps, tighten: characters, own } = sizeNumbers(hb, word);
+  const lower = (value, aim) => (Number.isInteger(value) && value > 0 ? Math.min(value, aim) : aim);
+  const advice = (word === 'large' || own.criteria || own.planSteps || own.characters)
+    && { criteria: hb.maxTaskCriteria === undefined ? criteria : hb.maxTaskCriteria, checks: hb.maxTaskChecks === undefined ? checks : hb.maxTaskChecks, planSteps, characters };
+  return { taskSize: word, criteria: lower(hb.maxTaskCriteria, criteria), checks: lower(hb.maxTaskChecks, checks), splitAbove, planSteps, characters, ...(advice && { advice }) };
 }
 
 // Quoted interface text and code spans count as one piece of a check, whatever punctuation they hold. A span opens
@@ -464,7 +497,7 @@ export function taskCheckFinding(task, hb = {}) {
     if (value !== null && (!Number.isInteger(value) || value <= 0)) throw new Error(`hb.json ${key} must be a positive integer or null`);
     return value;
   };
-  const size = TASK_SIZES[sizeWord(hb, task.meta)];
+  const size = sizeNumbers(hb, sizeWord(hb, task.meta));
   const criteriaLimit = limit('maxTaskCriteria', size.criteria), checksLimit = limit('maxTaskChecks', size.checks);
   const enforcement = hb.taskSizeEnforcement === undefined ? 'warn' : hb.taskSizeEnforcement;
   if (!['warn', 'refuse'].includes(enforcement)) throw new Error('hb.json taskSizeEnforcement must be warn or refuse');

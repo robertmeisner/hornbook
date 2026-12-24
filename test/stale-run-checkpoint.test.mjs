@@ -4,7 +4,7 @@
 // A temporary git repository with real worktrees, the Archon stand-in, and a task script that answers one status call; the
 // stand-in's abandon removes the worktree as Archon 0.14.0 does, so a wrong order would lose the edits. The project and the
 // run worktrees share one repository, as a managed run's do, and its origin holds the claimed hb/task/DH-7 branch.
-import { after, beforeEach, describe, test } from 'node:test';
+import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createHmac, randomBytes } from 'node:crypto';
@@ -14,10 +14,11 @@ import net from 'node:net';
 import { localSocket } from '../src/local-socket.mjs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
-import { abandonAdvice, cancelRun, prepareRun, waitRun } from '../src/archon.mjs';
+import { abandonAdvice, cancelRun, prepareRun, waitRun, withRecordLock } from '../src/archon.mjs';
 import { cancelDetached } from '../src/detach.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -34,6 +35,8 @@ const repo = p; // the run worktrees share the project's repository, as a manage
 const origin = path.join(root, 'origin.git');
 const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
+// The same stand-in where hb looks for Archon 0.20.2, whose cancel refuses a paused run.
+const operatorBin = path.join(home, '.dev-harness/tools/archon/0.20.2', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
 
 const sh = (cwd, ...args) => {
@@ -46,6 +49,8 @@ const write = (dir, rel, data) => { const f = path.join(dir, rel); fs.mkdirSync(
 // The project hb runs in: an active release with the stand-in Archon, and a task script that answers `status DH-7`.
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 placeStandIn(bin);
+fs.mkdirSync(path.dirname(operatorBin), { recursive: true });
+placeStandIn(operatorBin);
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
 fs.mkdirSync(path.join(p, '.harness/bin'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
@@ -84,12 +89,18 @@ sh(repo, 'branch', 'hb/task/DH-7', 'main');
 sh(repo, 'push', '-q', 'origin', 'hb/task/DH-7');
 
 // The stand-in, with two additions: `get --verbose` fails on get.fail-verbose, and abandon removes the run's worktree with
-// its uncommitted files and keeps the branch, as Archon 0.14.0 does.
+// its uncommitted files and keeps the branch, as Archon 0.14.0 does. Under tools/archon/0.20.2 a stop names its run with
+// --run, and a cancel of a paused run is refused.
 const PRELUDE = `(() => {
   const fs = require('fs'), path = require('path');
   if (!/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) return;
+  if (process.argv[3] === '--run') process.argv.splice(3, 1);
   const [sub, id] = process.argv.slice(2);
   const has = (n) => fs.existsSync(path.join(${JSON.stringify(STATE)}, n));
+  if (sub === 'cancel' && /[\\\\/]0\\.20\\.2[\\\\/]/.test(process.execPath)) {
+    fs.writeSync(1, JSON.stringify({ ok: false, refusal: { code: 'not_running', message: "Cannot cancel run with status 'paused'." } }));
+    process.exit(2);
+  }
   if (sub === 'get' && process.argv.includes('--verbose') && has('get.fail-verbose')) process.exit(1);
   if (sub === 'abandon' && !has('abandon.keep')) {
     const run = JSON.parse(fs.readFileSync(path.join(${JSON.stringify(STATE)}, 'state.json'), 'utf8')).runs.find((r) => r.id === id);
@@ -452,6 +463,21 @@ describe('cancelRun', () => {
     assert.deepEqual(subs().slice(3), ['get', 'cancel', 'get', 'get --verbose', 'abandon', 'get']);
   });
 
+  test('an engine that refuses to cancel a paused run still abandons it on an explicit cancel', () => {
+    const { wt, branch } = worktree({ 'src/a.txt': 'paused edit\n' });
+    prove(branch);
+    runs(taskRun(wt, { status: 'paused' }));
+    const cancel = (options) => cancelRun(operatorBin, p, UUID, process.env, 30000, options);
+    // No person asked: the refusal is the answer and the run stays as it is.
+    const refused = cancel();
+    assert.equal(refused.status, 'paused');
+    assert.match(refused.text, /^Archon refused: not_running/);
+    assert.ok(!subs().includes('abandon'));
+    assert.deepEqual(dirty(wt), ['src/a.txt']);
+    assert.deepEqual(cancel({ explicit: true }), { status: 'cancelled', text: delivered(commitLine(branch)) });
+    assert.ok(!fs.existsSync(wt));
+  });
+
   test('checkpoints before it abandons, and the branch keeps the work after the worktree is gone', () => {
     flag('cancel.keep');
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n', 'src/new.txt': 'new\n' });
@@ -586,6 +612,80 @@ describe('the messages that give the abandon command', () => {
     console.error = (m) => said.push(String(m));
     try { prepareRun(p, 'hornbook-selftest', 'x', { noWorktree: true }); } finally { console.error = log; }
     assert.deepEqual(said.filter((m) => /marked running/.test(m)), [`hb: run ${UUID} (hornbook-task) is marked running but its owner, process ${DEAD_PID} on this machine, has gone; release it with: "${bin}" workflow abandon ${UUID}. hb committed the run's uncommitted work as ${head(wt)} on branch ${branch}. ${delivered(commitLine(head(wt)))} ${EFFECT}`]);
+  });
+});
+
+// DH-2790: nobody listens on the run's socket any more, so hb run --cancel gives the paused run up itself.
+describe('hb run --cancel on a paused run whose supervisor has ended', () => {
+  const base = process.env.ARCHON_HOME;
+  before(() => { process.env.ARCHON_HOME = path.join(root, 'archon-home'); });
+  after(() => { if (base === undefined) delete process.env.ARCHON_HOME; else process.env.ARCHON_HOME = base; });
+  beforeEach(() => flag('cancel.keep'));
+  const started = (extra = {}) => fs.appendFileSync(RUNS_FILE, JSON.stringify({ launch: 'gone', run: UUID, host: os.hostname(), token: randomBytes(12).toString('hex'), ...extra }) + '\n');
+  const cancel = () => cancelDetached(p, UUID, { actor: 'claude:coord' });
+  const refusal = () => cancel().then((r) => assert.fail(`the run was given up: ${JSON.stringify(r)}`), (e) => e.message);
+  const givenUpBy = () => fs.readFileSync(RUNS_FILE, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.cancelLaunch).map((l) => [l.run, l.cancelLaunch, l.cancelledBy]);
+
+  test('a paused build whose supervisor has ended is given up, its edits on the task branch', async () => {
+    const { wt, branch } = worktree({ 'src/a.txt': 'paused edit\n' });
+    prove(branch);
+    started();
+    runs(taskRun(wt, { status: 'paused' }));
+    const answer = await cancel();
+    assert.equal(answer.status, 'cancelled');
+    assert.equal(answer.text, delivered(commitLine(branch)));
+    assert.equal(sh(origin, 'show', 'hb/task/DH-7:src/a.txt'), 'paused edit');
+    assert.ok(!fs.existsSync(wt));
+    assert.deepEqual(givenUpBy(), [[UUID, 'gone', 'claude:coord']]);
+  });
+
+  test('a paused build with a file outside its claim stays paused, and the answer names the file and what to do', async () => {
+    const { wt, branch } = worktree({ 'src/a.txt': 'paused edit\n', 'notes.txt': 'outside\n' });
+    prove(branch);
+    started();
+    runs(taskRun(wt, { status: 'paused' }));
+    const message = await refusal();
+    assert.ok(message.includes(listed(wt, ['notes.txt'])), message);
+    assert.ok(message.includes(`workflow abandon ${UUID}`), message);
+    assert.equal(message.split(EFFECT).length, 2, `what abandon does is said once: ${message}`);
+    assert.equal(fs.readFileSync(path.join(wt, 'notes.txt'), 'utf8'), 'outside\n');
+    assert.ok(!subs().includes('abandon'));
+    assert.deepEqual(givenUpBy(), []);
+  });
+
+  test('a paused groom with a clean worktree is given up', async () => {
+    const { wt } = worktree();
+    started();
+    runs(taskRun(wt, { status: 'paused', workflow_name: 'hornbook-groom' }));
+    assert.equal((await cancel()).status, 'cancelled');
+    assert.deepEqual(givenUpBy(), [[UUID, 'gone', 'claude:coord']]);
+  });
+
+  test('a run another hb command holds and sets running is waited for and left alone', async () => {
+    const { wt, branch } = worktree();
+    prove(branch);
+    started();
+    runs(taskRun(wt, { status: 'paused' }));
+    // The holder lets go only after the cancel has read the run as paused.
+    const held = withRecordLock(p, UUID, async () => {
+      while (!subs().includes('get')) await delay(20);
+      runs(taskRun(wt, { metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } }));
+    });
+    await refusal();
+    await held;
+    assert.deepEqual(subs().filter((s) => s === 'cancel' || s === 'abandon'), []);
+    assert.ok(fs.existsSync(wt));
+    assert.deepEqual(givenUpBy(), []);
+  });
+
+  test('a paused run started on another computer is not touched', async () => {
+    const { wt, branch } = worktree({ 'src/a.txt': 'paused edit\n' });
+    prove(branch);
+    started({ host: 'another-computer' });
+    runs(taskRun(wt, { status: 'paused' }));
+    assert.match(await refusal(), /^supervisor ownership is missing, ambiguous or remote/);
+    assert.deepEqual(subs().filter((s) => s === 'cancel' || s === 'abandon'), []);
+    assert.deepEqual(dirty(wt), ['src/a.txt']);
   });
 });
 

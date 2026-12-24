@@ -8,7 +8,7 @@ import { preloadArgs, syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { RECOVERY, casWrite, clearRefs, gitPath } from '../components/backlog/lib/ledger.mjs';
+import { casWrite, clearRefs, gitPath } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, makeProject, run, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
@@ -232,7 +232,7 @@ describe('backlog writes', () => {
     const bytes = checkoutFiles(project);
     const res = ok(run(project, ['save', 'DH-1'], { as: 'claude:coord' }));
     const file = path.relative(path.join(project, 'backlog'), taskFile(project, 'DH-2')).replaceAll('\\', '/');
-    assert.equal(res.stderr, `note: backlog/ stays at ${head.slice(0, 12)} because unsaved edits also changed on the ledger: ${file}. To update: ${RECOVERY(file)}\n`);
+    assert.equal(res.stderr, `note: backlog/ stays at ${head.slice(0, 12)} because unsaved edits also changed on the ledger: ${file}. To update: hb task save DH-2 --as <who made the edit>, which joins the edit with the ledger\n`);
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), head);
     assert.deepEqual(checkoutFiles(project), bytes);
   });

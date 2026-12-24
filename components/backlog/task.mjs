@@ -433,13 +433,20 @@ export function write(opts, actor, prepare, saved, fetched) {
   if (sync.state === 'behind') {
     const head = git(path.join(call.project, 'backlog'), ['rev-parse', 'HEAD']).out.slice(0, 12);
     out('stderr', `${sync.conflicts.length
-      ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map((file) => RECOVERY(file, call.route)).join('; ')}`
+      ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map(updateStep).join('; ')}`
       : `note: backlog/ stays at ${head} because it cannot fast-forward to the ledger tip`}\n`);
   }
   res.checkout = sync.state;
   res.after = last?.after ?? null;
   res.viewed = last?.viewed ?? new Set();
   return res;
+}
+
+// How an unsaved edit that also changed on the ledger is brought up to date: saving a task joins the two (DH-2679).
+function updateStep(file) {
+  let id;
+  try { if (file.startsWith('tasks/')) id = parseTask(fs.readFileSync(path.join(call.project, 'backlog', file), 'utf8')).meta.id; } catch { /* deleted or unreadable: the steps by hand */ }
+  return id ? `hb task save ${id} --as <who made the edit>, which joins the edit with the ledger` : RECOVERY(file, call.route);
 }
 
 // Refuses a write that adds a private e-mail address to the backlog (DH-2187), naming where it is but never the address.
@@ -597,14 +604,14 @@ export const mismatchText = (m) => `${m.task} ${m.field} is ${m.actual}; configu
 
 // A new IDEA task with the next id and ordinal: { id, change: [file, content] }. Its four roles are the project's role
 // defaults, as `new` gives them, because hb pump acts only on a task whose coordinator or PO is its actor.
-export function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask }) {
+export function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask, source }) {
   const prefix = model.config.task_prefix ?? 'TASK';
   const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
   const id = `${prefix}-${Math.max(0, ...ids) + 1}`;
   const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
   const { po = '', owner = '', coordinator = '', implementer = '' } = model.defaults;
   const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels, dependencies: [],
-    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po, owner, coordinator, implementer, ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '' };
+    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po, owner, coordinator, implementer, ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '', source };
   return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
 }
 
@@ -943,7 +950,7 @@ const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--initial-prefix DH] [--adopt]
                                        create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating
-  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?, scope?, excluded?, plan?, acceptance?, dod?, environment?, permissions?, paths?} (priority: high, medium or low; acceptance, dod and paths: arrays of one-line strings)
+  new --batch FILE [--po A] [--owner A] [--coordinator A] [--implementer A] --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?, scope?, excluded?, plan?, acceptance?, dod?, environment?, permissions?, paths?, dependencies?} (priority: high, medium or low; acceptance, dod, paths and dependencies: arrays of one-line strings; dependencies: ids of tasks the backlog has), its roles set for every card by flags or project defaults
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>;
                                        Open Questions and Implementation Notes are edited and saved without a new task version

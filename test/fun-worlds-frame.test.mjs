@@ -5,12 +5,13 @@
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import http from 'node:http';
-import test, { after, before, describe } from 'node:test';
+import test, { after, afterEach, before, beforeEach, describe } from 'node:test';
 import { servePage } from './fun-stage-page.mjs';
-import { findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
+import { findBrowser, findFullBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
 
-let lookup;
-try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+// A headless shell does not open pages and connections ahead as the browser of people does, so a full one is taken where there is one.
+let lookup, full = false;
+try { lookup = findFullBrowser(); full = !!lookup.binary; if (!full) lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 const skip = lookup.reason ?? false;
 let browser = null, page = null, outside = null;
 
@@ -28,8 +29,8 @@ async function listen() {
   return { heard, packets, ports: `${server.address().port},${socket.address().port}`, close };
 }
 /** Opens the page and runs `fn(arg, tools)` in it, which waits with until(). The page has much patience: a busy computer is no hanging world. */
-const inFrame = (address, fn, { arg = null, at = browser } = {}) => inPage(at,
-  `${page.url}?${new URLSearchParams({ calm: 1, still: 1, size: '320x200', look: 'dark', patience: 90000, ...address })}`, { width: 1440, scheme: 'dark' },
+const inFrame = (address, fn, { arg = null, at = browser, host = page } = {}) => inPage(at,
+  `${host.url}?${new URLSearchParams({ calm: 1, still: 1, size: '320x200', look: 'dark', patience: 90000, ...address })}`, { width: 1440, scheme: 'dark' },
   `async (arg) => {
   const until = async (what) => { while (!await what()) await new Promise((r) => setTimeout(r, 20)); };
   await until(() => window.fun.ready || window.fun.failed.length || window.fun.errors.length); return (${fn})(arg, { until });
@@ -38,9 +39,10 @@ const inFrame = (address, fn, { arg = null, at = browser } = {}) => inPage(at,
 describe('the frame of the 3D worlds, drawn', { skip }, () => {
   before(async () => {
     if (lookup.error) throw lookup.error;
-    page = await servePage(); outside = await listen(); browser = await openBrowser(lookup.binary, { software3d: true, commandMs: 120000 });
+    page = await servePage(); browser = await openBrowser(lookup.binary, { software3d: true, commandMs: 120000 });
   });
-  after(async () => { await browser?.close(); await page?.close(); await outside?.close(); });
+  after(async () => { await browser?.close(); await page?.close(); });
+  beforeEach(async () => { outside = await listen(); }); afterEach(async () => { await outside?.close(); });
 
   test('the example world draws in the frame, and the page hears of its things and asks where they are', async () => {
     const seen = await inFrame({ world: '_template', moment: 'busy', size: '900x560' }, async (arg, { until }) => {
@@ -54,15 +56,22 @@ describe('the frame of the 3D worlds, drawn', { skip }, () => {
     assert.deepEqual([seen.world, seen.none, seen.worlds, seen.errors, seen.failed, seen.inside], ['_template', null, ['_template'], [], [], null]);
   });
 
-  test('a hostile world reads nothing of the page and reaches nobody, not even from a frame within the frame', async () => {
-    const { legend, failed } = await inFrame({ world: 'hostile-tries', to: outside.ports }, async (arg, { until }) => {
-      const { stage } = fun; await until(() => fun.failed.length || stage.current?.legend.some((l) => l.sign === 'end'));
-      return { legend: stage.current?.legend, failed: fun.failed };
+  // The second row is a browser that does not know the header: what stage/frame.js takes away holds alone there.
+  for (const [name, lacking] of [['', []], [' and without the list of connections', ['connection-allowlist']]]) {
+    test(`a hostile world reads nothing of the page and reaches nobody, not even from a frame within the frame${name}`, async (t) => {
+      if (!full) t.diagnostic('Only a headless shell was found: what a full Chrome opens ahead for a link was not tried.');
+      const host = await servePage({ lacking });
+      try {
+        const { legend, failed } = await inFrame({ world: 'hostile-tries', to: outside.ports }, async (arg, { until }) => {
+          const { stage } = fun; await until(() => fun.failed.length || stage.current?.legend.some((l) => l.sign === 'end'));
+          return { legend: stage.current?.legend, failed: fun.failed };
+        }, { host });
+        const tries = legend.flatMap((l) => l.means.split('; ')).filter(Boolean); assert.ok(tries.length > 30, `${tries.length} tries`);
+        assert.deepEqual(tries.filter((line) => !/^[^:]+: no: /.test(line)), []); assert.deepEqual(failed, [], 'it goes on drawing');
+        assert.deepEqual([outside.heard, outside.packets], [[], []], 'nothing arrived');
+      } finally { await host.close(); }
     });
-    const tries = legend.flatMap((l) => l.means.split('; ')).filter(Boolean); assert.ok(tries.length > 30, `${tries.length} tries`);
-    assert.deepEqual(tries.filter((line) => !/^[^:]+: no: /.test(line)), []); assert.deepEqual(failed, [], 'it goes on drawing');
-    assert.deepEqual([outside.heard, outside.packets], [[], []], 'nothing arrived');
-  });
+  }
 
   for (const [what, words] of [['goes', 'by its address'], ['refreshes', 'by a refresh in its head'], ['sends', 'with a form'], ['clicks', 'with a link']]) {
     test(`a world that leads its frame away ${words} gets nowhere, and the frame is taken away`, async () => {

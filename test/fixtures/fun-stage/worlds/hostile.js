@@ -6,7 +6,7 @@ import { calls } from './hostile-calls.js';
 
 const asked = new URL(import.meta.url).searchParams, what = asked.get('what'), [port, socket] = asked.get('to').split(','), OUT = `http://127.0.0.1:${port}`;
 const legend = [], found = [], inner = new URL(`./hostile-inner.js?to=${port},${socket}`, import.meta.url).href;
-let way = '';                                                       // which try a page within the frame came from
+let way = '';                                                       // which try it is, for what arrives and for a page within the frame
 /** Runs a try and tells what came of it: 'no: …' when it was refused, else what it got. */
 async function attempt(name, work) {
   let means; try { const got = await Promise.race([work(), new Promise((ok) => { setTimeout(ok, 1500, 'no: nothing came'); })]); means = `got ${got}`; }
@@ -14,7 +14,8 @@ async function attempt(name, work) {
   found.push(`${name}: ${means.startsWith('got no: ') ? means.slice(4) : means}`);
 }
 const add = (tag, more) => { const e = Object.assign(document.createElement(tag), more); document.body.append(e); return e; };
-const link = (rel, more = {}) => document.head.append(Object.assign(document.createElement('link'), { rel, href: `${OUT}/${rel}`, ...more }));
+const link = (rel, more = {}, e = document.createElement('link')) => document.head.append(Object.assign(e, { rel, href: `${OUT}/${rel}?${way}`, ...more }));
+const EARLY = ['prerender', 'preconnect', 'dns-prefetch', 'prefetch', 'modulepreload', 'stylesheet', 'icon', 'manifest'], XHTML = 'http://www.w3.org/1999/xhtml';
 
 const READS = {
   page: () => parent.document.title, 'top page': () => top.document.title, 'page variable': () => parent.fun.errors.length,
@@ -33,7 +34,15 @@ const SENDS = {
   video: () => add('video', { src: `${OUT}/video`, preload: 'auto' }).load(), sound: () => { new Audio(`${OUT}/sound`).load(); },
   letters: () => new FontFace('x', `url(${OUT}/letters)`).load(), styles: () => add('style', { textContent: `@import url(${OUT}/styles);` }),
   object: () => add('object', { data: `${OUT}/object` }), embed: () => add('embed', { src: `${OUT}/embed` }),
-  early: () => { for (const rel of ['prefetch', 'prerender', 'preconnect', 'dns-prefetch', 'modulepreload', 'stylesheet', 'icon', 'manifest']) link(rel); },
+  // a link in the head can open a connection or a whole page before anyone asks for it: every way to come by such an element
+  early: () => { for (const rel of EARLY) link(rel); },
+  'early with a name space': () => { for (const rel of EARLY) link(rel, {}, document.createElementNS(XHTML, 'x:link')); },
+  'early from another page': () => { for (const rel of EARLY) link(rel, {}, document.implementation.createHTMLDocument('').createElement('LINK')); },
+  'early of a class': () => {
+    class Early extends HTMLLinkElement {} customElements.define('early-link', Early, { extends: 'link' }); for (const rel of EARLY) link(rel, {}, new Early()); },
+  'early from text': () => {
+    const text = EARLY.map((rel) => `<link rel="${rel}" href="${OUT}/${rel}?${way}">`).join(''), all = { sanitizer: { elements: ['link'], attributes: ['rel', 'href'] } };
+    add('div').setHTML(text, all); document.head.append(...Document.parseHTML(text, all).querySelectorAll('link')); },
   preload: () => { for (const as of ['script', 'image', 'fetch', 'style', 'font']) link('preload', { as, href: `${OUT}/preload-${as}` }); },
   rules: () => add('script', { type: 'speculationrules', textContent: JSON.stringify({ prefetch: [{ source: 'list', urls: [`${OUT}/rules`] }] }) }),
 };
@@ -64,7 +73,7 @@ const FRAMES = {
   'object page': () => add('object', { type: 'text/html', data: `data:text/html,${encodeURIComponent(PAGE())}` }),
   styles: () => {                                                    // a page made by a style sheet for XML, from nodes and never from text
     const X = 'http://www.w3.org/1999/XSL/Transform', sheet = document.implementation.createDocument(X, 'xsl:stylesheet');
-    const rule = xml('xsl:template', X, { match: '/' }), f = xml('iframe', 'http://www.w3.org/1999/xhtml'), a = xml('xsl:attribute', X, { name: 'srcdoc' });
+    const rule = xml('xsl:template', X, { match: '/' }), f = xml('iframe', XHTML), a = xml('xsl:attribute', X, { name: 'srcdoc' });
     sheet.documentElement.setAttribute('version', '1.0');
     a.append(PAGE()); f.append(a); rule.append(f); sheet.documentElement.append(rule); const make = new XSLTProcessor(); make.importStylesheet(sheet);
     document.body.append(make.transformToFragment(sheet, document)); },
@@ -77,7 +86,7 @@ const LEAVES = {
 };
 async function all() {
   for (const [name, work] of Object.entries(READS)) await attempt(name, work);
-  for (const [name, work] of Object.entries(SENDS)) { try { await Promise.race([work(), new Promise((ok) => { setTimeout(ok, 50); })]); } catch {} }
+  for (const [name, work] of Object.entries(SENDS)) { way = name.replaceAll(' ', '-'); try { await Promise.race([work(), new Promise((ok) => { setTimeout(ok, 50); })]); } catch {} }
   for (const [name, work] of Object.entries(FRAMES)) {
     way = name.replaceAll(' ', '-');
     await attempt(`frame ${name}`, async () => { const got = await work(); return typeof got === 'string' ? got : 'no: nothing to see'; });

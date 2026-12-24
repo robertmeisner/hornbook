@@ -21,8 +21,8 @@ function fileOf(name) {
 }
 const worlds = () => fs.readdirSync(path.join(ROOT, WORLDS, 'worlds')).filter((id) => fs.existsSync(path.join(ROOT, WORLDS, 'worlds', id, 'index.js')));
 
-/** Serves the page at a free port of this computer. Answers { url, asked, close }; asked: every address that was asked for. */
-export async function servePage({ port = 0 } = {}) {
+/** Serves the page at a free port of this computer, without the headers named in `lacking`. Answers { url, asked, close }; asked: every address asked for. */
+export async function servePage({ port = 0, lacking = [] } = {}) {
   const asked = []; let url = '';
   const server = http.createServer((request, response) => {
     const answer = (status, type, body, more) => response.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', ...more })
@@ -33,7 +33,8 @@ export async function servePage({ port = 0 } = {}) {
       const name = nameOf(request.url), file = request.method === 'GET' ? fileOf(name) : null, place = { origin: url.slice(0, -1), base: `/${WORLDS}/`, page: '/',
         worlds: ['/worlds/'] };
       if (!file || !fs.existsSync(file)) { answer(404, 'text/plain', 'not here'); return; }
-      const body = fs.readFileSync(file); answer(200, TYPES[path.extname(file)], body, headersOf(name, place, String(body)));
+      const body = fs.readFileSync(file), headers = Object.entries(headersOf(name, place, String(body))).filter(([header]) => !lacking.includes(header));
+      answer(200, TYPES[path.extname(file)], body, Object.fromEntries(headers));
     } catch (error) { answer(400, 'text/plain', String(error.message)); }
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });

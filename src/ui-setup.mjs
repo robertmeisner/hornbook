@@ -718,6 +718,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .about-fold{margin:4px 0 0;font-size:var(--text-xs)}
 .setup .about-fold>summary{cursor:pointer;color:var(--muted);font-weight:600}
 .setup .about-fold>summary:hover{color:var(--text)}
+.setup .about-fold .facts{margin-top:6px;font-size:var(--text-sm)}
 .setup .about{min-width:260px;max-width:560px;margin:6px 0 0;padding:8px 10px;border-radius:var(--radius-sm);background:var(--glass-2);font-size:var(--text-xs);font-weight:400;white-space:normal}
 .setup .about dt{margin:4px 0 0;font-weight:600;color:var(--muted)}
 .setup .about dt:first-child{margin-top:0}

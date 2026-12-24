@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fetchBranch, taskScript } from './archon.mjs';
 import { showState, statePath } from './names.mjs';
 import { readActive, readRelease } from './project.mjs';
+import { originPushOff } from './origin-push.mjs';
 import { holds } from './promote.mjs';
 import { soak, soakLines } from './soak.mjs';
 import { exists, git, run } from './util.mjs';
@@ -169,7 +170,8 @@ function cutting(project, { commit, release, since, workFault = [], urgent, now 
   const file = repository && notesFile(notes);
   const commands = [
     `git tag -a ${tag} ${commit} -m ${tag}`,
-    `git push origin ${tag}`,
+    // While hb keeps a push to origin off, the owner pushes to origin's address; Bash and PowerShell both fill it in.
+    `git push ${originPushOff(project) ? '"$(git remote get-url origin)"' : 'origin'} ${tag}`,
     // Bash and PowerShell both read either quoted form as written; double quotes only for a path with an apostrophe.
     ...(file ? [`gh release create ${tag} --verify-tag --title ${tag} --notes-file ${file.includes("'") ? `"${file}"` : `'${file}'`}`] : []),
   ];

@@ -57,6 +57,7 @@ import { builderTools, hostPlatform, pinnedRtk, platformRefusal, providerGap, su
 import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 import { localRemoteLine, localRemoteStatus } from './local-remote-status.mjs';
+import { originPushLine, originPushStatus } from './origin-push.mjs';
 import { manifestName, showState, statePath, stateRel, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
 
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
@@ -882,6 +883,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
   report.localRemote = localRemoteStatus(project);
+  // On a private route, whether a push to origin is off in this clone (DH-2683); null on the default route.
+  report.originPush = originPushStatus(project);
   const { available, reason, provider, providers } = protectedAdmission(project, env, admission);
   report.stepBoundary = { available, ...(reason && { reason }), provider, providers };
   // DH-1731: whether runs here get a temp folder in memory, its free space or the reason they do not.
@@ -1185,7 +1188,8 @@ export function printDoctor(r) {
   if (r.probeReminder) console.log(r.probeReminder);
   if (r.archonProjects) console.log(`archon projects unavailable: ${r.archonProjects.unavailable}`);
   if (r.remotes) console.log(r.remotes.unavailable ? `remotes unavailable: ${r.remotes.unavailable}` : `remotes ${r.remotes.map((x) => `${x.alias}: ${x.role}`).join('; ')}`);
-  if (r.localRemote) console.log(localRemoteLine(r.localRemote));
+  if (r.originPush) console.log(originPushLine(r.originPush));
+  else if (r.localRemote) console.log(localRemoteLine(r.localRemote));
   // A hand-built report may predate this line; doctor's own report always has it.
   if (r.harnessGitConfig) console.log(r.harnessGitConfig.unavailable
     ? `harness git config unavailable: ${r.harnessGitConfig.unavailable}`

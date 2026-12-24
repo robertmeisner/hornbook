@@ -1,5 +1,7 @@
 // DH-2175: the changed tier selects a test that names a scripts/<name>.mjs file when that script, or a src/, bin/ or
 // components/ module the script imports directly, changes: such a test runs the script as a process and imports none of it.
+// DH-2813: a changed module that no test imports selects the test of its name, the tests that name its path and the tests of
+// the modules that import it, one step and no further.
 // DH-2796: the first check stage holds only checks of texts and source, so its named list may only get shorter.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -29,6 +31,17 @@ write('src/other.mjs', 'export const other = 1;\n');
 write('test/other.test.mjs', "import { other } from '../src/other.mjs';\n");
 write('test/pad-a.test.mjs', '\n');
 write('test/pad-b.test.mjs', '\n');
+// No test imports these four: far <- part <- whole <- through.test, a hook a test starts by path, and behind <- hub <- 101 tests.
+write('src/far.mjs', 'export const far = 1;\n');
+write('src/part.mjs', "import { far } from './far.mjs';\nexport const part = far;\n");
+write('src/whole.mjs', "import { part } from './part.mjs';\nexport const whole = part;\n");
+write('test/part.test.mjs', '\n');
+write('test/through.test.mjs', "import { whole } from '../src/whole.mjs';\n");
+write('components/core/hooks/greet.mjs', 'console.log(1);\n');
+write('test/starts.test.mjs', "const HOOK = 'components/core/hooks/greet.mjs';\n");
+write('src/behind.mjs', 'export const behind = 1;\n');
+write('src/hub.mjs', "import { behind } from './behind.mjs';\nexport const hub = behind;\n");
+for (let i = 0; i < 101; i++) write(`test/hub-${i}.test.mjs`, "import { hub } from '../src/hub.mjs';\n");
 git(dir, 'init', '-q');
 git(dir, 'add', '-A');
 git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
@@ -56,6 +69,21 @@ test('a change to the script itself selects the test that runs it', () => {
 test('a change to a module no script imports leaves the script test out', () => {
   const selection = changeOnly('src/other.mjs', 'export const other = 2;\n');
   assert.deepEqual(selection.files, ['test/other.test.mjs']);
+});
+
+test('a module that no test imports selects the test of its name and the tests of what imports it', () => {
+  const files = (name, text) => changeOnly(name, text).files;
+  assert.deepEqual({
+    part: files('src/part.mjs', "import { far } from './far.mjs';\nexport const part = far + 1;\n"),
+    started: files('components/core/hooks/greet.mjs', 'console.log(2);\n'),
+    twoStepsAway: files('src/far.mjs', 'export const far = 2;\n'),
+    behindWide: files('src/behind.mjs', 'export const behind = 2;\n'),
+  }, {
+    part: ['test/part.test.mjs', 'test/through.test.mjs'],
+    started: ['test/starts.test.mjs'],
+    twoStepsAway: [],
+    behindWide: [],
+  });
 });
 
 // DH-2796: 31 is the four scans and the 27 names left in the list. Lower it with every name taken out; never raise it.

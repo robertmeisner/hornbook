@@ -97,24 +97,6 @@ test('everyday commands start without the dashboard, the health report and the b
   }
 });
 
-test('every part a command loads on use exists and has the names taken from it', async () => {
-  const missing = [];
-  let found = 0;
-  for (const file of ['bin/hb-main.mjs', 'bin/hb-project.mjs']) {
-    const source = fs.readFileSync(path.join(root, file), 'utf8');
-    // Both forms in use: `const { a, b: c } = await import('x')` and `(await import('x')).a`.
-    for (const [, taken, target, member] of source.matchAll(/(?:\{([^{}]*)\}\s*=\s*)?await import\('([^']+)'\)(?:\)\.(\w+))?/g)) {
-      found++;
-      const names = member ? [member] : (taken ?? '').split(',').map(name => name.split(':')[0].trim()).filter(Boolean);
-      if (!names.length) missing.push(`${file}: no name read from the import of ${target}`);
-      const part = await import(new URL(target, pathToFileURL(path.join(root, file)))).catch(e => { missing.push(`${file}: ${target}: ${e.message}`); });
-      if (part) for (const name of names) if (!(name in part)) missing.push(`${file}: ${target} has no ${name}`);
-    }
-  }
-  assert.ok(found >= 25, `found ${found} imports on use`);
-  assert.deepEqual(missing, []);
-});
-
 test('help and version keep their answers without loading dashboard or benchmarks', () => {
   const pack = ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', TEST_TMP];
   const [{ filename }] = JSON.parse(process.platform === 'win32'

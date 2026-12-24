@@ -305,7 +305,8 @@ export function importersOf(cwd) {
 
 // The tests a changed src/, bin/ or components/ module selects directly: the test files whose own text names it in a
 // relative import or export ... from specifier (DH-1239). A test that reaches it only through another module is not
-// selected, and a deleted module still selects its direct importers, because their text still names it.
+// among them (changedSelection takes one step more for a module without such a test), and a deleted module still selects
+// its direct importers, because their text still names it.
 // DH-2746: of a module that more than WIDE_MODULE test files import, only the importers that use what changed since the
 // base commit, or all of them when names cannot settle it. `narrowed` holds each such module with all its importers.
 // src/ui.mjs is never narrowed: the rule for views adds it without a change of its own.
@@ -335,6 +336,9 @@ function directTests(cwd, roots, graph, base) {
 // components/ `.mjs` file; a deleted module is such a root, and its importers still name it.
 // DH-2175: a test that runs a script as a process imports none of it, so a test whose text names `scripts/<name>.mjs` is
 // selected when that script changes or the graph shows the script importing a changed root directly.
+// DH-2813: a changed root always selects the test of its own name. One that no test imports and no reader line names also
+// selects the tests whose text names its path and the tests of the modules that import it: one step, and none for an
+// importer with more than WIDE_MODULE test files. The guide-architecture line names folders only, so it does not count.
 // The base is the gate's HB_FULL_PASS_HEAD (the head of a proven whole-suite pass of the run), else its HB_CHANGED_BASE (the
 // run's last passing changed-tier head, else the newest merged integration commit, else the claim baseline the gate checked
 // against the host's launch record, DH-969, DH-1239): a base is never the run's start, which a resumed build is past.
@@ -350,16 +354,21 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   const fields = diff.stdout.split('\0');
   const selected = new Set();
   const roots = [];
-  const scripts = new Set();
+  const scripts = new Set(); // the files whose path selects the tests that name it
+  const named = new Set();
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const status = fields[i];
     const file = fields[i + 1];
     if (status !== 'D') selected.add(file);
-    if (/^(?:src|bin|components)\/.+\.mjs$/.test(file)) roots.push(file);
+    if (/^(?:src|bin|components)\/.+\.mjs$/.test(file)) {
+      roots.push(file);
+      selected.add(`test/${path.posix.basename(file, '.mjs')}.test.mjs`);
+    }
     if (/^scripts\/[^/]+\.mjs$/.test(file)) scripts.add(file);
     for (const [input, names] of TEXT_READERS) {
       if (typeof input === 'string' ? input === file : input.test(file)) {
         for (const name of names.split(' ')) selected.add(`test/${name}.test.mjs`);
+        if (names !== 'guide-architecture') named.add(file);
       }
     }
   }
@@ -371,6 +380,15 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   const imported = [...direct.tests].sort();
   for (const file of imported) selected.add(file);
   for (const root of roots) for (const importer of graph.get(root) ?? []) if (/^scripts\/[^/]+\.mjs$/.test(importer)) scripts.add(importer);
+  const testsOf = (module) => [...graph.get(module) ?? []].filter(testFile);
+  for (const root of roots) {
+    if (named.has(root) || testsOf(root).length) continue;
+    scripts.add(root);
+    for (const importer of graph.get(root) ?? []) {
+      const tests = testsOf(importer);
+      if (tests.length <= WIDE_MODULE) for (const file of tests) selected.add(file);
+    }
+  }
   if (scripts.size) {
     for (const file of mjsFiles(cwd, 'test').filter(testFile)) {
       const text = fs.readFileSync(path.join(cwd, file), 'utf8');

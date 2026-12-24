@@ -18,12 +18,13 @@ It works in any project that uses hb and releases its work in versions, code or 
 
 ## What it checks
 
-It fetches origin's integration branch (the ledger's `integration` setting), lists origin's tags and reads the ledger. Its fetches move only remote-tracking refs and follow no tags; it changes no branch, tag, state folder or ledger, and no file of the project: the one file it writes is the notes file in the system's temporary folder. It exits 1 with every cause, and prints no command to run, when:
+It fetches origin's integration branch (the ledger's `integration` setting), and the same branch of a [private workflow remote](getting-started.md#a-private-workflow-remote) when the project has one, lists origin's tags and reads the ledger. Its fetches move only remote-tracking refs and follow no tags; it changes no branch, tag, state folder or ledger, and no file of the project: the one file it writes is the notes file in the system's temporary folder. It exits 1 with every cause, and prints no command to run, when:
 
 - the commit is not on origin's integration branch;
 - the state folder's `active.json` committed at that commit does not name the release as the active one, or the release cannot be read here;
 - tag `v<version>` already exists on origin or in this clone;
 - origin has no `v<x.y.z>` tag and no `--since` is given;
+- on a private workflow remote, no private commit has the files of the start of the list, so hb cannot tell where it begins; name a private commit with `--since`;
 - the release has not soaked, naming each unmet condition, unless `--urgent` is given.
 
 Plain `x.y.z` tags, which some projects push for every release, are not published versions and are ignored.
@@ -35,6 +36,11 @@ hb looks for the version's entry in `CHANGELOG.md` in the project's main folder,
 When origin is a github.com repository, links that work inside the project also work on the release page: `[Use](docs/use.md)` leads to that file at the tag `v<version>`, and a picture such as `![Screen](docs/screen.png)` is shown. Full addresses and `#` links stay as they are. For any other origin, links stay as written. hb does not convert reference-style links, HTML tags and link targets in angle brackets, so read the notes in the output before you publish.
 
 Without text for the version the notes are the list of tasks, and when the project has a `CHANGELOG.md` one line says so. The list names each task once, by id and title, when the integrated commit of its last `verify` or `direct` receipt is reachable from the commit and not from the start of the range.
+
+**On a private workflow remote** the tasks are integrated on the private branch, and a version published as [one release commit](#publish-the-accepted-commit-first) has none of that history behind it. hb therefore lists the tasks between two commits of the private integration branch, one for the last version (or `--since`) and one for the commit to tag. Each is the commit itself when the private branch holds it, else the newest private commit with exactly the same files. When there is none:
+
+- for the start, hb refuses and asks for `--since`, because the list would otherwise name every task ever delivered;
+- for the commit to tag, for example because the release commit leaves out a file, the notes stay as they are and a `warning:` line beside them says that the list may lack tasks.
 
 With `--urgent` the reason comes first in either form.
 
@@ -49,6 +55,27 @@ The soak report and the notes. When the notes come from `CHANGELOG.md`, the list
 `<file>` holds the notes. Each call writes a new one, `notes.md` in a new folder `hb-cut-...` in the system's temporary folder, and the first line of the output names it. hb does not remove it.
 
 Each command runs without a prompt, as copied, in Bash and in PowerShell.
+
+## Publish the accepted commit first
+
+`hb cut` takes a commit that is already on origin's integration branch. On a private workflow remote the owner brings it there by hand, after the checks in the next section, in one of two ways. hb runs neither. The commands are for a POSIX shell (on Windows, use Git Bash) and for an integration branch called `main`. `<commit>` is the full hash of the accepted private commit. They name origin's address because a push to `origin` by name is [off](origin-push.md) in such a clone.
+
+**With its private history.** This publishes every private commit behind `<commit>`, with its message and files:
+
+```bash
+git push "$(git remote get-url origin)" <commit>:refs/heads/main
+```
+
+**As one release commit.** This publishes the same files as one new commit on top of the last published one, and none of the private history:
+
+```bash
+git fetch origin
+r=$(git commit-tree "<commit>^{tree}" -p origin/main -m "Release v<version>") && git push "$(git remote get-url origin)" "$r:refs/heads/main"
+```
+
+Keep the `&&`: if the first step fails, `$r` is empty, and a push of `:refs/heads/main` would delete the public branch.
+
+Then run `git fetch origin` and give `hb cut` the full hash that `git rev-parse origin/main` prints.
 
 ## What it leaves to the coordinator
 

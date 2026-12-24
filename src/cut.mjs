@@ -1,12 +1,13 @@
 // hb cut: the commands and release notes that publish a soaked version. It checks the soak, lists the tasks delivered since
 // the previous published version (the newest v<x.y.z> tag on origin) and prints the tag, push and GitHub release commands.
 // The notes are the version's entry in CHANGELOG.md at the commit, else that list of tasks; the GitHub command names a file
-// with them in the system's temporary folder. It tags, pushes and publishes nothing; its fetches move only origin's
-// remote-tracking refs, as every hb read does. A refusal names every cause and prints no command to run.
+// with them in the system's temporary folder. It tags, pushes and publishes nothing; its fetches move only remote-tracking
+// refs, as every hb read does. A refusal names every cause and prints no command to run.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fetchBranch, taskScript } from './archon.mjs';
+import { originRoute } from '../components/backlog/lib/remotes.mjs';
+import { fetchBranch, runRoute, taskScript } from './archon.mjs';
 import { showState, statePath } from './names.mjs';
 import { readActive, readRelease } from './project.mjs';
 import { originPushOff } from './origin-push.mjs';
@@ -62,6 +63,15 @@ function readReceipts(project, ledger, files) {
   });
 }
 
+// The commit of the private integration branch that stands for `commit`: itself when that branch holds it, else the newest
+// one with the same files (a release commit has no private history behind it), or null. An older match would lose tasks.
+function privateCommit(project, ref, commit) {
+  if (holds(project, ref, commit) === true) return commit;
+  const tree = git(project, 'rev-parse', '--verify', '--quiet', `${commit}^{tree}`).stdout.trim();
+  const log = tree && git(project, 'log', '--date-order', '--format=%H %T', ref).stdout.split('\n').find((l) => l.endsWith(` ${tree}`));
+  return log ? log.split(' ')[0] : null;
+}
+
 // Runs fn with every git process this one starts, the task script's ledger fetches and the soak's included, set to follow
 // no tags: git's tag following would create local tags, and this command changes no tag or branch ref.
 function followingNoTags(fn) {
@@ -97,14 +107,21 @@ function cutting(project, { commit, release, since, workFault = [], urgent, now 
   const integration = listed.settings?.integration;
 
   // The commit: on origin's integration branch, holding the named release as the active one.
+  const route = runRoute(project);
+  const fetched = (from) => {
+    const f = fetchBranch(project, integration, from);
+    if (!f.ref) causes.push(f.missing ? `${from.alias} has no branch ${integration}` : f.invalid ? `${integration} is not a branch name` : `cannot fetch ${integration} from ${from.alias}: ${f.error}`);
+    return f.ref;
+  };
+  let privateRef = null;
   if (!integration) causes.push('the ledger names no integration branch (its integration setting)');
   else {
-    const f = fetchBranch(project, integration);
-    if (!f.ref) causes.push(f.missing ? `origin has no branch ${integration}` : f.invalid ? `${integration} is not a branch name` : `cannot fetch ${integration} from origin: ${f.error}`);
-    else {
-      const on = holds(project, f.ref, commit);
+    const ref = fetched(originRoute);
+    if (ref) {
+      const on = holds(project, ref, commit);
       if (on !== true) causes.push(on === false ? `${commit} is not on origin/${integration}` : `cannot compare ${commit} with origin/${integration}: ${on}`);
     }
+    if (route.key) privateRef = fetched(route);
   }
   const id = release ?? readActive(project).release;
   let version = null;
@@ -137,6 +154,13 @@ function cutting(project, { commit, release, since, workFault = [], urgent, now 
     else causes.push(`the previous published version ${p.name} names commit ${p.commit}, which this clone does not hold; fetch it or name the start with --since`);
   } else if (tags.published) causes.push('origin has no published version (no v<x.y.z> tag); name the start of the notes with --since <commit-or-tag>');
 
+  // On a private route the integrated commits lie on the private branch, so the range runs between its commits. Without one
+  // for the end the notes stay as they are, with a warning; without one for the start alone they would name every task.
+  const privateBranch = `${route.alias}/${integration}`;
+  const end = privateRef && privateCommit(project, privateRef, commit);
+  const start = end && from && privateCommit(project, privateRef, from.commit);
+  if (end && from && !start) causes.push(`no commit of ${privateBranch} has the files of ${from.label} (${short(from.commit)}), so the start of the notes is unknown; name one of its commits with --since <commit-or-tag>`);
+
   let soaked = null;
   if (id) {
     try { soaked = soak(project, { release: id, workFault, now }); } catch (e) { causes.push(e.message.split('\n')[0]); }
@@ -144,8 +168,8 @@ function cutting(project, { commit, release, since, workFault = [], urgent, now 
   }
   if (causes.length) return { ok: false, causes };
 
-  // Each task once, by its last verify or direct receipt, when its integrated commit lies in from..commit.
-  const range = git(project, 'rev-list', `${from.commit}..${commit}`);
+  // Each task once, by its last verify or direct receipt, when its integrated commit lies in the range.
+  const range = git(project, 'rev-list', `${start || from.commit}..${end || commit}`);
   if (!range.ok) return { ok: false, causes: [`cannot list the commits from ${from.label} to ${short(commit)}: ${why(range)}`] };
   const inRange = new Set(range.stdout.split('\n').filter(Boolean));
   const last = new Map();
@@ -186,6 +210,7 @@ function cutting(project, { commit, release, since, workFault = [], urgent, now 
       `version ${tag} of release ${id}, notes from ${entry ? `CHANGELOG.md at ${short(commit)}:` : `${from.label} (${short(from.commit)}) to ${short(commit)}:`}`, '', notes, '',
       ...(entry ? ['not part of the notes, for comparison:', ...tasks.split('\n'), ''] : []),
       ...(unreadable.length ? [`warning: not in the list of tasks, their last verify or direct receipt names no readable integrated commit: ${unreadable.join(', ')}`, ''] : []),
+      ...(privateRef && !end ? [`warning: the list of tasks may leave out delivered ones: no commit of ${privateBranch} has the files of ${short(commit)}`, ''] : []),
       "on the owner's current instruction to publish, run:",
       ...commands, '',
       'not checked here; the coordinator does these before publishing:',

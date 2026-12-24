@@ -399,7 +399,7 @@ test('--changed omits quick files that already passed on this tree', () => {
 const missedReaders = [
   ['docs/guide/maintainers.md', 'scan/document-texts', '\nFormerly harness-task.\n',
     'active source and documentation use the current workflow names', /docs\/guide\/maintainers\.md/],
-  ['bin/hb.mjs', 'next-step', ['Only the coordinator or PO of every task may land', 'Any actor may land'],
+  ['bin/hb.mjs', 'command-help', ['Only the coordinator or PO of every task may land', 'Any actor may land'],
     'hb help <command> prints the usage and one example', /Only the coordinator or PO of every task may land/],
   ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'scan/backlog-texts', ['**baseline:**', '**baseline**'],
     'the docs define the fields|the guide and the hb-delivery backlog section define each field', /hb-delivery defines baseline with an example/],

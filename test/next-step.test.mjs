@@ -169,11 +169,11 @@ const TABLE = [
   ['VERIFY, coordinator by delegation', { stage: 'VERIFY', actor: 'claude:delegate', roles: ['coordinator'], lead: false }, false, [DELEGATE('integrate it')]],
   ['VERIFY, the builder', { stage: 'VERIFY', actor: 'codex:w1', roles: ['claimant'] }, false, ['APP-1 waits for its coordinator (claude:coord) to integrate it']],
   ['ACCEPTANCE, owner', { stage: 'ACCEPTANCE', actor: 'human:pat', roles: ['po', 'owner'] }, true, [
-    'check the integrated result on main against the acceptance criteria (hb task show APP-1), then:',
+    'check the integrated result on main against the acceptance criteria (hb task show APP-1; hb acceptance APP-1 prints their test commands and any answers of the build review), then:',
     `hb task accept APP-1 --expect-version ${V} --expect-verify ${R} --expect-integrated ${I} --channel "<the decision and where it was said>" --as human:pat`,
     'or, to send it back instead:', 'hb task reject APP-1 --to <STAGE> --reason "<why>" --channel "<your words>" --as human:pat']],
   ['ACCEPTANCE, coordinator', { stage: 'ACCEPTANCE', roles: ['coordinator'] }, true, [
-    'check the integrated result on main against the acceptance criteria (hb task show APP-1), then ask human:pat in the chat whether they accept it, and record their answer under your own name:',
+    'check the integrated result on main against the acceptance criteria (hb task show APP-1; hb acceptance APP-1 prints their test commands and any answers of the build review), then ask human:pat in the chat whether they accept it, and record their answer under your own name:',
     `hb task accept APP-1 --expect-version ${V} --expect-verify ${R} --expect-integrated ${I} ${WORDS('human:pat')}`,
     'or, if they send it back:', `hb task reject APP-1 --to <STAGE> --reason "<why>" ${WORDS('human:pat')}`]],
   ['ACCEPTANCE, coordinator by delegation', { stage: 'ACCEPTANCE', actor: 'claude:delegate', roles: ['coordinator'], lead: false }, false,
@@ -219,7 +219,7 @@ const SOLO_TABLE = [
   ['REVIEW with open code findings, another actor holds the claim: the weighing lines', { ...SOLO, stage: 'REVIEW', openCode: true, claimant: 'codex:w1' }, true, ADJUDICATE('code').map((l) => l.replaceAll('claude:coord', 'human:pat'))],
   ['VERIFY alone, holding the claim', { ...SOLO, stage: 'VERIFY', claimant: 'human:pat', roles: [...FOUR, 'claimant'] }, true, [DELIVER()]],
   ['ACCEPTANCE: the owner\'s lines', { ...SOLO, stage: 'ACCEPTANCE' }, true, [
-    'check the integrated result on main against the acceptance criteria (hb task show APP-1), then:',
+    'check the integrated result on main against the acceptance criteria (hb task show APP-1; hb acceptance APP-1 prints their test commands and any answers of the build review), then:',
     `hb task accept APP-1 --expect-version ${V} --expect-verify ${R} --expect-integrated ${I} --channel "<the decision and where it was said>" --as human:pat`,
     'or, to send it back instead:', 'hb task reject APP-1 --to <STAGE> --reason "<why>" --channel "<your words>" --as human:pat']],
   // Under admission auto the argument is left out of the new lines and of the IMPLEMENTING and VERIFY lines.

@@ -2135,8 +2135,10 @@ function saveReview(outDir, raw, contract = 'legacy') {
     review = { n, head: now, tree, verdict: out.verdict, findings: out.findings ?? [], ...(out.coverage !== undefined && { coverage: out.coverage }) };
   } else {
     const strict = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join(',') === 'id,text' && typeof x.id === 'string' && x.id.trim() && typeof x.text === 'string' && x.text.trim();
-    if (contract !== 'defects-only-v1' || out.policy !== contract || Object.keys(out).sort().join(',') !== 'advice,blockers,coverage,policy' || !Array.isArray(out.blockers) || !Array.isArray(out.advice) || !Array.isArray(out.coverage) || !out.blockers.every(strict) || !out.advice.every(strict) || new Set([...out.blockers, ...out.advice].map((f) => f.id)).size !== out.blockers.length + out.advice.length) die('round: invalid defects-only-v1 review output');
-    review = { n, head: now, tree, policy: out.policy, verdict: out.blockers.length ? 'changes' : 'approve', findings: out.blockers.map((f) => ({ ...f, severity: 'blocker' })), advice: out.advice, coverage: out.coverage };
+    // DH-2864: the answers per criterion are saved as given and decide nothing, so no shape of them is refused.
+    const { criteria, ...form } = out;
+    if (contract !== 'defects-only-v1' || out.policy !== contract || Object.keys(form).sort().join(',') !== 'advice,blockers,coverage,policy' || !Array.isArray(out.blockers) || !Array.isArray(out.advice) || !Array.isArray(out.coverage) || !out.blockers.every(strict) || !out.advice.every(strict) || new Set([...out.blockers, ...out.advice].map((f) => f.id)).size !== out.blockers.length + out.advice.length) die('round: invalid defects-only-v1 review output');
+    review = { n, head: now, tree, policy: out.policy, verdict: out.blockers.length ? 'changes' : 'approve', findings: out.blockers.map((f) => ({ ...f, severity: 'blocker' })), advice: out.advice, coverage: out.coverage, ...(criteria !== undefined && { criteria }) };
   }
   const bad = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (bad) die(`round: the review output ${bad}`);

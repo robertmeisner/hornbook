@@ -555,8 +555,8 @@ test('waits for host integration and returns the packet the acting delegate asse
 });
 
 // DH-1348: the packet names the criteria's test files and one command each, so acceptance runs only those files.
-function criteriaFixture(acceptance, singleTest, dod) {
-  const f = fixture();
+function criteriaFixture(acceptance, singleTest, dod, opts) {
+  const f = fixture(opts);
   const task = f.deps.task;
   f.deps.task = (...args) => {
     const result = task(...args);
@@ -590,6 +590,18 @@ test('criteria naming no test file give no files and a note that the lane ran th
   assert.match(result.packet.acceptanceChecks.note, /lane ran the whole suite/);
   assert.match(result.packet.acceptanceChecks.note, /quick and changed tiers/);
   assert.match(result.nextAction, /acceptanceChecks/);
+});
+
+// DH-2864: the packet and hb acceptance show the same list (src/acceptance-checks.mjs, reviewAnswers).
+test('the packet shows what the review answered per criterion, the open ones first', async () => {
+  const REVIEW = 'receipts/DH-1/review/01.json', HEAD = 'r'.repeat(40);
+  const review = { type: 'review', run: 'source-1', head: HEAD, findings: [], criteria: [{ criterion: 1, answer: 'met', place: 'docs/a.md:1' }, { criterion: 2, answer: 'not met', place: 'docs/b.md:2' }] };
+  const f = criteriaFixture([{ checked: false, text: 'The guide names the option.' }, { checked: false, text: 'The page is short.' }], undefined, undefined, {
+    receipts: { [REVIEW]: review }, history: [{ task: 'DH-1', type: 'review', receipt: REVIEW }, { task: 'DH-1', type: 'verify', receipt: VERIFY }] });
+  assert.deepEqual((await completeDelivery(f)).packet.reviewAnswers, [
+    { criterion: 2, answer: 'not met', place: 'docs/b.md:2', commit: HEAD },
+    { criterion: 1, answer: 'met', place: 'docs/a.md:1', commit: HEAD },
+  ]);
 });
 
 // DH-1406: a criterion or Definition of Done line starting with after-landing: is listed as an open check, not a blocker.

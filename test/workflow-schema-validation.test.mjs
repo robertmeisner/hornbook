@@ -40,7 +40,7 @@ test('candidate workflows validate with pinned Archon and all review properties 
     const reviews = workflow.nodes.filter((node) => /^review-r[123]$/.test(node.id));
     assert.equal(reviews.length, 3);
     for (const review of reviews) {
-      assert.deepEqual([...review.output_format.required].sort(), ['advice', 'blockers', 'coverage', 'policy']);
+      assert.deepEqual([...review.output_format.required].sort(), ['advice', 'blockers', 'coverage', 'criteria', 'policy']);
       assert.match(review.prompt, /For each blocker in an earlier round/);
       assert.match(review.prompt, /Return coverage: \[\] only when there are neither accepted code findings nor blockers from earlier rounds/);
     }
@@ -66,12 +66,12 @@ test('candidate workflows validate with pinned Archon and all review properties 
   missingObject.nodes.find((node) => node.id === 'review-r1').output_format.properties.coverage = { type: 'object' };
   assert.throws(() => checkSchemas(missingObject));
   const reordered = structuredClone(workflow);
-  reordered.nodes.find((node) => node.id === 'review-r1').output_format.required = ['advice', 'blockers', 'coverage', 'policy'];
-  const equivalents = ['[advice, blockers, coverage, policy]', '\n      - advice\n      - blockers\n      - coverage\n      - policy'].map((required) =>
+  reordered.nodes.find((node) => node.id === 'review-r1').output_format.required = ['advice', 'blockers', 'coverage', 'criteria', 'policy'];
+  const equivalents = ['[advice, blockers, coverage, criteria, policy]', '\n      - advice\n      - blockers\n      - coverage\n      - criteria\n      - policy'].map((required) =>
     `nodes:\n  - id: review-r1\n    prompt: ${JSON.stringify(review.prompt)}\n    output_format:\n      type: object\n      properties: ${JSON.stringify(review.output_format.properties)}\n      required: ${required}\n`);
   const schema = JSON.stringify(review.output_format.properties);
   const schemas = [];
-  for (const required of ['[advice, blockers, coverage, policy]', "\n      - advice\n      - 'blockers'\n      - \"coverage\"\n      - policy"]) {
+  for (const required of ['[advice, blockers, coverage, criteria, policy]', "\n      - advice\n      - 'blockers'\n      - \"coverage\"\n      - criteria\n      - policy"]) {
     const fixture = `nodes:\n  - output_format:\n      type: object\n      properties: ${schema}\n      required: ${required}\n`;
     schemas.push(fixture, fixture.replace("type: object", "type: 'object'"), fixture);
   }

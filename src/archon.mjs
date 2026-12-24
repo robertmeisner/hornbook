@@ -21,7 +21,7 @@ import { creditsLine, creditsOf } from '../components/backlog/lib/provider-credi
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
-import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
+import { oneLine, timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { capsLine, capStop, chargeMode, dailyListing, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
@@ -5913,7 +5913,10 @@ export function reviewContract(workflow) {
   const schemas = nodes.map((node) => node[1].match(/^    output_format:\s*\n([\s\S]*?)(?=^    [A-Za-z_][A-Za-z0-9_]*:)/m)?.[1]);
   if (schemas.some((schema) => !schema || schema !== schemas[0])) return null;
   const schema = schemas[0];
-  if (schema.trim() === "type: object\n      properties:\n        policy: { type: string, enum: [defects-only-v1] }\n        blockers:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              text: { type: string }\n            required: [id, text]\n            additionalProperties: false\n        advice:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              text: { type: string }\n            required: [id, text]\n            additionalProperties: false\n        coverage:\n          type: array\n          items:\n            type: object\n            properties:\n              receipt: { type: string }\n              finding: { type: string }\n              result: { type: string, enum: [resolved, unresolved] }\n            required: [receipt, finding, result]\n            additionalProperties: false\n      required: [policy, blockers, advice, coverage]\n      additionalProperties: false") return 'defects-only-v1';
+  const form = "type: object\n      properties:\n        policy: { type: string, enum: [defects-only-v1] }\n        blockers:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              text: { type: string }\n            required: [id, text]\n            additionalProperties: false\n        advice:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              text: { type: string }\n            required: [id, text]\n            additionalProperties: false\n        coverage:\n          type: array\n          items:\n            type: object\n            properties:\n              receipt: { type: string }\n              finding: { type: string }\n              result: { type: string, enum: [resolved, unresolved] }\n            required: [receipt, finding, result]\n            additionalProperties: false\n      required: [policy, blockers, advice, coverage]\n      additionalProperties: false";
+  // DH-2864: the same form since the reviewer also answers each criterion; older releases have it without.
+  const asked = form.replace('\n      required: [policy, blockers, advice, coverage]', "\n        criteria:\n          type: array\n          items:\n            type: object\n            properties:\n              criterion: { type: integer }\n              answer: { type: string, enum: [met, not met, cannot tell from here] }\n              place: { type: string }\n            required: [criterion, answer, place]\n            additionalProperties: false\n      required: [policy, blockers, advice, coverage, criteria]");
+  if ([form, asked].includes(schema.trim())) return 'defects-only-v1';
   if (["type: object\n      properties:\n        verdict: { type: string, enum: [approve, changes] }\n        findings:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              severity: { type: string, enum: [blocker, should, nit] }\n              text: { type: string }\n            required: [id, severity, text]\n            additionalProperties: false\n      required: [verdict, findings]\n      additionalProperties: false", "type: object\n      properties:\n        verdict: { type: string, enum: [approve, changes] }\n        findings:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              severity: { type: string, enum: [blocker, should, nit] }\n              text: { type: string }\n            required: [id, severity, text]\n            additionalProperties: false\n        coverage:\n          type: array\n          items:\n            type: object\n            properties:\n              receipt: { type: string }\n              finding: { type: string }\n              result: { type: string, enum: [resolved, unresolved] }\n            required: [receipt, finding, result]\n            additionalProperties: false\n      required: [verdict, findings, coverage]\n      additionalProperties: false"].includes(schema.trim())) return 'legacy';
   return null;
 }
@@ -5973,7 +5976,7 @@ export function reviewProblems(nodes, reviews, events, runId, contract = 'legacy
             const keys = (o) => o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o).sort().join(',') : '';
             const item = (x) => keys(x) === 'id,text' && typeof x.id === 'string' && x.id.trim() && typeof x.text === 'string' && x.text.trim();
             const coverage = (x) => keys(x) === 'finding,receipt,result' && typeof x.receipt === 'string' && !!x.receipt && typeof x.finding === 'string' && !!x.finding && ['resolved', 'unresolved'].includes(x.result);
-            if (!duplicate && keys(value) === 'advice,blockers,coverage,policy' && value.policy === contract && Array.isArray(value.blockers) && Array.isArray(value.advice) && Array.isArray(value.coverage) && value.blockers.every(item) && value.advice.every(item) && value.coverage.every(coverage) && new Set([...value.blockers, ...value.advice].map((f) => f.id)).size === value.blockers.length + value.advice.length) {
+            if (!duplicate && ['advice,blockers,coverage,policy', 'advice,blockers,coverage,criteria,policy'].includes(keys(value)) && value.policy === contract && Array.isArray(value.blockers) && Array.isArray(value.advice) && Array.isArray(value.coverage) && value.blockers.every(item) && value.advice.every(item) && value.coverage.every(coverage) && new Set([...value.blockers, ...value.advice].map((f) => f.id)).size === value.blockers.length + value.advice.length) {
               actual = value;
               verdict = value.blockers.length ? 'changes' : 'approve';
             }
@@ -5982,7 +5985,7 @@ export function reviewProblems(nodes, reviews, events, runId, contract = 'legacy
       } catch { /* malformed or absent evidence */ }
       if (!verdict) problems.push(`review unconfirmed: cannot confirm output of ${node.nodeId}`);
       else if (verdict !== r.verdict) problems.push(`review mismatch: review ${r.n} says ${r.verdict}, which node review-r${r.n} did not output`);
-      else if (contract === 'defects-only-v1' && (r.policy !== contract || JSON.stringify(r.findings) !== JSON.stringify(actual.blockers.map((f) => ({ ...f, severity: 'blocker' }))) || JSON.stringify(r.advice) !== JSON.stringify(actual.advice) || JSON.stringify(r.coverage) !== JSON.stringify(actual.coverage))) problems.push('review mismatch: saved review content differs from the completed node output');
+      else if (contract === 'defects-only-v1' && (r.policy !== contract || JSON.stringify(r.findings) !== JSON.stringify(actual.blockers.map((f) => ({ ...f, severity: 'blocker' }))) || JSON.stringify(r.advice) !== JSON.stringify(actual.advice) || JSON.stringify(r.coverage) !== JSON.stringify(actual.coverage) || JSON.stringify(r.criteria) !== JSON.stringify(actual.criteria))) problems.push('review mismatch: saved review content differs from the completed node output');
     }
   }
   return problems;
@@ -6330,10 +6333,13 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       const [ref, ...finding] = typeof c?.receipt === 'string' ? c.receipt.split('#') : [];
       return attempt > 0 && own.has(ref) ? { ...c, receipt: [`run:${record.run}@${attempt}:${ref.slice(`run:${record.run}:`.length)}`, ...finding].join('#') } : c;
     };
+    // DH-2864: what reaches the ledger of the reviewer's answers: each well-formed one, its place as one clean line.
+    const answers = (list) => (Array.isArray(list) ? list : []).filter((c) => Number.isInteger(c?.criterion) && ['met', 'not met', 'cannot tell from here'].includes(c.answer))
+      .map((c) => ({ criterion: c.criterion, answer: c.answer, place: oneLine(c.place) }));
     reviews.forEach((r, i) => {
       // Only a passing run proves both session independence and deferred checks for the repair.
       if (i > 0 && status.fastLane?.selected && r.verdict === 'approve' && record.verdict !== 'passed') return;
-      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.policy === 'defects-only-v1' && { policy: r.policy, advice: r.advice }), ...(r.coverage !== undefined && { coverage: Array.isArray(r.coverage) ? r.coverage.map(mapped) : r.coverage }) };
+      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.policy === 'defects-only-v1' && { policy: r.policy, advice: r.advice }), ...(r.criteria !== undefined && { criteria: answers(r.criteria) }), ...(r.coverage !== undefined && { coverage: Array.isArray(r.coverage) ? r.coverage.map(mapped) : r.coverage }) };
       // Keep new blockers, but a reviewer sharing a builder's session cannot resolve earlier ones.
       if (i > 0 && status.fastLane?.selected && record.problems?.some((p) => p.startsWith('session mismatch:')) && Array.isArray(common.coverage)) {
         common.coverage = common.coverage.filter((c) => c?.result !== 'resolved');

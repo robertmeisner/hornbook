@@ -407,7 +407,7 @@ test('a killed check and a planned test without a result keep the check failed, 
 
 // DH-2785: every test fails on the old code (no head file) and passes alone on the new one unless FAIL_ALONE lists it. The old
 // code also writes a failed entry for a file it does not have, and no entry for the test NO_RESULT names. SINGLES logs each single run.
-test('a test that passes alone on the new code goes on without a run on the old code, unless the change adds its file', (t) => {
+test('a test that passes alone on the new code goes on without a run on the old code, unless the old code lacks its file', (t) => {
   const kept = 'test/kept.test.mjs', broken = 'test/broken.test.mjs', added = 'test/added.test.mjs';
   const files = { ...suiteFiles, [kept]: '// kept\n', [broken]: '// broken\n', 'one.cjs': `const fs=require('fs'),id=process.argv[2],head=fs.existsSync('head'); fs.appendFileSync(process.env.SINGLES,(head?'new ':'old ')+id+'\\n'); const failing=!head||(process.env.FAIL_ALONE||'').split(',').includes(id); if(head||process.env.NO_RESULT!==id)fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id,status:failing?'failed':'passed'}])); process.exit(failing?1:0)` };
   const s = scratch(t, 'hb-alone-first-', { full: { full: 'node suite.cjs A' } }, files);
@@ -436,11 +436,16 @@ test('a test that passes alone on the new code goes on without a run on the old 
   assert.deepEqual([r.status, r.labels, r.runs], [0, [['a plain name', 'suite-only']], ['new a plain name', 'old a plain name']], r.out);
   r = round({ A: 'no result', NO_RESULT: 'no result' });
   assert.deepEqual([r.status, r.labels], [1, [['no result', 'unknown']]], r.out);
-  // A file the change adds still stops the build, although the old code reports it as failed.
+  // A file the claim baseline does not have still stops the build, although its run there reports it as failed.
   s.commit({ [added]: '// added\n' }, 'add a test');
   r = round({ A: added });
   assert.deepEqual([r.status, r.labels, r.runs], [1, [[added, 'unknown']], [`new ${added}`, `old ${added}`]], r.out);
-  assert.match(r.evidence[0].reason, /change adds this test file/);
+  assert.match(r.evidence[0].reason, /claim baseline has no such test file/);
+  // Without a claim baseline nothing says who added a file, so the reason names what is missing.
+  fs.writeFileSync(path.join(s.out, 'provenance.json'), '{}');
+  r = round({ A: kept });
+  assert.deepEqual([r.status, r.labels, r.runs], [1, [[kept, 'unknown']], [`new ${kept}`]], r.out);
+  assert.match(r.evidence[0].reason, /no usable claim baseline/);
 });
 
 test('an isolated run that exits 0 without a passed entry of its own is unknown and keeps the check failing', (t) => {

@@ -454,7 +454,6 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-tag{padding:1px 8px;border-radius:var(--radius-pill);background:var(--chroma-soft);color:var(--text);font-size:var(--text-xs);font-weight:var(--weight-strong)}
 table.ov-table td>.ov-tag{display:inline-block}
 :is(#running-now,#done) td:has(>.ov-tag){white-space:normal}
-#running-now td:has(>.ov-tag)~td:not(.ov-title){overflow-wrap:break-word}
 @media (min-width:761px){table.ov-table td>.ov-tag{min-width:max-content}}
 .ov-card .task-link{text-decoration:none}
 .ov-title{overflow-wrap:anywhere}

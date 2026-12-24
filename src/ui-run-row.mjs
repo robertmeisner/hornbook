@@ -81,10 +81,12 @@ export const taskRunsTable = (project, rows, now) => (rows.length
 // a usual-time note may put it under the time (DH-1945; the settled-cell rule stands alone, so a browser without :has()
 // drops only it). Wider, every cell but Title, Step and Reason stays on one line; :where() gives these exceptions no
 // weight, so a page's own rule for a cell still wins, as the Overview's wrapping outcome does (DH-2760).
+// DH-2743: a step wraps between its words: `break-word` keeps the longest word as the column's least width, while
+// `anywhere` let the table narrow it to a few letters.
 export const RUN_LIST_STYLE = `
 .run-fold:has(>details.run-more:not([open])) tbody.run-rest{display:none}
 details.run-more>summary{margin:8px 0 0}
-table.run-list td.run-step{white-space:normal;overflow-wrap:anywhere}
+table.run-list td.run-step{white-space:normal;overflow-wrap:break-word}
 @media (min-width:761px){table.run-list td:where(:not(.ov-title):not(.ov-reason):not(.run-step)){white-space:nowrap}}
 @media (max-width:760px){
 table.run-list,table.run-list tbody,table.run-list tr{display:block}

@@ -1089,6 +1089,7 @@ details.fold{margin:8px 0 0}
 .runs-main table.runs{font-size:var(--text-sm)}
 .runs-main table.runs td:last-child{width:1%;padding-right:8px}
 .runs-main .ov-over{max-width:10ch;white-space:normal}
+.runs-main table.runs td:nth-child(2){white-space:normal}
 .runs-main .ov-usual{display:grid;grid-template-columns:minmax(4em,max-content)}
 }
 .runs a.run-results{display:inline-block;white-space:nowrap;padding:3px 7px;border-radius:var(--radius-pill);background:var(--accent-soft);color:var(--text);font-weight:700;text-decoration:underline}

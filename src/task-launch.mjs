@@ -477,6 +477,9 @@ export function startLowered(child) {
 export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached, engine }) {
   // The installed binary identifies the engine of the checkout this launch registers.
   const version = toolVersion(bin);
+  // workflowArgs reads the message from the last place, or from the first when --adopt <id> ends the line.
+  if (args[0] === 'workflow' && args[1] === 'run')
+    args = args.toSpliced(args.at(-2) === '--adopt' ? -2 : 3, 0, '--config', path.join(builderRoot, 'src/step-run-config.yaml'));
   if (operatorCli(version) && args[0] === 'workflow' && ['run', 'resume'].includes(args[1])) {
     args = [path.join(builderRoot, 'src/archon-follow.mjs'), bin, version, ...args];
     bin = process.execPath;

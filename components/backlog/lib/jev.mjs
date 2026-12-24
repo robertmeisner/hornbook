@@ -640,7 +640,11 @@ const SECRETS = [
 const PATHS = [
   [/(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'"`<>|]*/g, '<path>'],
   [/\\\\[^\s\\'"`]+\\[^\s'"`]*/g, '<path>'],
-  [/(?<![\w.:/~-])\/[\w.@-]+\/[^\s'"`]*/g, '<path>'],
+  // A home folder or a mounted drive, also behind an alias, a variable, a bracket, a colon, file:// or a written-out \n.
+  [/(?:(?<![\w.~-]|:\/)|(?<=\\[nrt]))\/(?:[A-Za-z]\/Users|home|Users|root|mnt|media|Volumes)\/[^\s'"`]+/g, '<path>'],
+  // Any other path from a root, except the null device, a bin program, an /api route, a one-word regular expression and a
+  // placeholder as the second part; behind @ } ) ] a relative path goes on.
+  [/(?<![\w.:/~@})\]-])\/(?!dev\/null\b|(?:usr\/(?:local\/)?)?bin\/|api\/|[\w-]+\/(?:[dgimsuvy]*(?:[\s'"`),;\]}]|\.[a-z]+\(|$)|[:{$<]))[\w.@-]+\/[^\s'"`]*/g, '<path>'],
   [/~\/[^\s'"`]*/g, '<path>'],
 ];
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;

@@ -14,8 +14,9 @@ const LOCK_MS = 10000;
 const PAUSE_MS = 50;
 const slash = (p) => (WIN ? p.replaceAll('\\', '/') : p);
 const storeGit = (env) => path.join(storeDir(env), 'git');
-const INCLUDE = /^\s*\[include\]\s*$/i;
 const HEADER = /^\s*\[/;
+const SAFE = /^\s*\[safe\]/i;
+const OTHER_KEY = /^\s*(?!directory\s*(=|$))[a-z]/i;
 const WORKTREE = /\/workspaces\/[^/]+\/[^/]+\/worktrees\//;
 // A stale entry is removed only from a harness that has not been written for this long: a freshly written entry may be
 // waiting for the folder its run is creating.
@@ -170,16 +171,21 @@ function withoutStaleDirectories(text, stale) {
   return out.join('\n');
 }
 
-// The include sections and the header are regenerated each run; everything else in the harness is kept.
-function withoutIncludes(text) {
+// What belongs in the harness besides the header and the include sections, which are regenerated each run: the lines before
+// the first section and the `directory` entries of [safe], with their comments. Anything else a run set there is left out.
+// Lines keep their ends, so a dropped last section never leaves the file without its final newline.
+// shortcut: reads one setting per line, as Git writes them; read continued lines if a person ever writes one here.
+function onlySafeDirectories(text) {
   const out = [];
-  let skipping = false;
-  for (const line of text.split('\n')) {
+  let keeping = true;
+  let safe = false;
+  for (const line of text.split(/(?<=\n)/)) {
     if (line.startsWith(SOURCES_LINE)) continue;
-    if (HEADER.test(line)) skipping = INCLUDE.test(line);
-    if (!skipping) out.push(line);
+    if (HEADER.test(line)) keeping = safe = SAFE.test(line);
+    else if (safe && OTHER_KEY.test(line)) continue;
+    if (keeping) out.push(line);
   }
-  return out.join('\n');
+  return out.join('');
 }
 
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -205,8 +211,9 @@ function acquire(lock, clock, waitMs = LOCK_MS) {
 
 // Brings the harness up to date and returns its path. Writes nothing when the content is unchanged. Runs under the lock:
 // duplicates of the person's entries are removed from the harness copy, stale Archon worktree entries of folders that are
-// gone go from a harness left quiet for a minute, the include sections are rewritten, and the copy is renamed over the
-// harness. Include sections a run adds to the harness are lost on the next rewrite (a known limit).
+// gone go from a harness left quiet for a minute, the include sections are rewritten, every other setting a run left there
+// goes (all runs read this file, so a name set for one run's trial would sign the commits of the others), and the copy is
+// renamed over the harness. A run already going reads such a setting until the next start (a known limit).
 export function harnessGitConfig(env = process.env, clock = realClock) {
   const sources = personalSources(env);
   const files = sources.filter((f) => fs.existsSync(f));
@@ -247,7 +254,7 @@ export function harnessGitConfig(env = process.env, clock = realClock) {
       text = edited;
     }
     const sections = files.map((f) => `[include]\n\tpath = ${JSON.stringify(f)}\n`).join('');
-    const next = `${SOURCES_LINE}${JSON.stringify(sources)}\n${sections}${withoutIncludes(text).replace(/^\n+/, '')}`;
+    const next = `${SOURCES_LINE}${JSON.stringify(sources)}\n${sections}${onlySafeDirectories(text).replace(/^\n+/, '')}`;
     if (next === old) return file;
     fs.writeFileSync(lock, next);
     const until = clock.now() + LOCK_MS;

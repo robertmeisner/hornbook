@@ -454,6 +454,43 @@ test('a version by the PO with no blocker open passes READY without a new rechec
   assert.match(reasons(open.project), /no recheck/);
 });
 
+// The note lines of an approval, which has to pass, about parts no independent reviewer has read (DH-2685).
+const unreadNotes = (project) => {
+  const ready = run(project, ['ready', 'DH-1', '--channel', 'chat: approved'], { as: 'human:robert' });
+  assert.equal(ready.status, 0, ready.stderr);
+  return ready.stderr.split('\n').filter((l) => l.startsWith('note: DH-1:') && l.includes('independent reviewer'));
+};
+
+test('an approval names the parts that only their author has read', () => {
+  const { project } = settledOnSections();
+  edit(project, 'Do DH-1.', 'Do DH-1, again.', 'human:robert');
+  const notes = unreadNotes(project);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /: Description;/);
+  assert.doesNotMatch(notes[0], /Scope|Excluded|Acceptance Criteria|Definition of Done|Implementation Plan|paths|environment/);
+  assert.match(notes[0], /hb task record DH-1 recheck/);
+});
+
+test('an approval says nothing about unread parts when a reviewer read the version', () => {
+  const { project } = settledOnSections();
+  assert.deepEqual(unreadNotes(project), [], 'as reviewed');
+  edit(project, 'Do DH-1.', 'Do DH-1, again.', 'human:robert');
+  recheck(project, []);
+  assert.deepEqual(unreadNotes(project), [], 'rechecked by hand');
+  // Saved as a new version, so no path-change receipt joins it to the reviewed one.
+  const versionNow = () => task(project, ['status', 'DH-1', '--json']).version;
+  const before = versionNow();
+  edit(project, '  - src/dh-1\n', '  - src/dh-1\n  - extra\n', 'human:robert');
+  assert.notEqual(versionNow(), before);
+  assert.deepEqual(unreadNotes(project), [], 'only the paths differ');
+  edit(project, 'Do DH-1, again.', 'Do DH-1, once more.', 'human:robert');
+  assert.equal(unreadNotes(project).length, 1, 'unread');
+  edit(project, 'Do DH-1, once more.', 'Do DH-1, at last.', 'human:robert');
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  assert.deepEqual(unreadNotes(project), [], 'fast lane');
+});
+
 // Read from the gate, not written down here, so a change of either side alone fails.
 test('the coordinator playbook names the recheck exemption of a PO\'s or PO delegate\'s own version while the READY gate has it', () => {
   const { project } = settledOnSections();

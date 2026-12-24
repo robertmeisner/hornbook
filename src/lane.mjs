@@ -16,10 +16,10 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { lockFingerprint } from './resolve.mjs';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
-import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, leadsText, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
+import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, leadsText, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, sourceChecks, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
 import { freshChecks, quickCoverage, reportProof, tierDigest } from './lane-report-proof.mjs';
-import { selectChecks, selectionLine, selectionLines, selectionOf } from './lane-selection.mjs';
+import { reusedSelection, selectChecks, selectionLine, selectionLines, selectionOf } from './lane-selection.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -580,8 +580,22 @@ export const checkLine = (name, r, tier) => {
 const reportLine = ({ lane, commit, release }, records) =>
   `full suite from landed lane ${lane} at ${commit} under ${release}. Fresh checks: ${records.map(c => c.command).join(', ')}`;
 
+// DH-2738: the passed checks of the reviewed build for a lane of exactly one merged task, by the single-task integration's
+// own rule, or null. A release with an afterFix tier leaves the whole suite to the lane, so its builds are not asked.
+function buildChecks(project, lane, candidate, release, opts) {
+  if (lane.steps.length !== 1 || containedOf(lane).length) return null;
+  try { if (tierCommands(readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {})?.afterFix).length) return null; } catch { return null; }
+  const [{ task, reviewedHead }] = lane.steps, { batchBaseline } = fetched(project, ['show', task, '--json']).derived;
+  return sourceChecks(project, { release, task, reviewedHead, batchBaseline, checks: checksOf(project, release), checkSetup: setupOf(project, release) }, candidate, opts);
+}
+
+// Whether the lane's result is a build's, which its records name instead of a kept log of the lane's own (DH-2738).
+const fromBuild = (result) => !!result?.records?.length && result.records.every((c) => c?.sourceRun);
+
 function lanePass(project, lane, candidate, release, execution) {
   const { result } = lane;
+  // The build's evidence is proven again each time, and quietly: the caller says what it means.
+  if (fromBuild(result)) return isDeepStrictEqual(buildChecks(project, lane, candidate, release, { quiet: true }), result.records);
   if (result.reportBase) return !!reportProof(project, lane, candidate, release, closedLanes, true);
   return Array.isArray(result.records) && !result.records.some(c => c?.timing?.tier === 'report')
     && keptPass(project, lane.id, result.records, { checks: result.checks, candidate, release, execution });
@@ -657,11 +671,20 @@ export function laneCheck(project, request = null) {
       for (const [i, range] of startupRanges(project, selected).entries()) {
         if (!range.ok) lines.push(`${selected[i].task} cannot land yet: ${range.problems.join('; ')}`);
       }
-      if (reusable(project, lane, candidate, release, execution, tip, k)) {
+      // A build's result is asked for below on every check, so its evidence is read once and a refusal is said (DH-2738).
+      if (!fromBuild(lane.result) && reusable(project, lane, candidate, release, execution, tip, k)) {
         lines.push(selectionLine(selectionOf(lane)));
         if (lane.result.reportBase) lines.push(reportLine(lane.result.reportBase, lane.result.records));
         const reusedSensitive = loadSensitiveOf(lane.result.records);
         return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
+      }
+      const built = buildChecks(project, lane, candidate, release);
+      if (built) {
+        lane.selection = reusedSelection(built[0], candidate, release);
+        lines.push(selectionLine(lane.selection), `the build's checks stand for the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`);
+        lane.result = { head: candidate, release, checks, checkSetup, setup: null, records: built, at: now(), onOrigin: k > 0, ...(tiers?.reportOnly && { tierDigest: tierDigest(tiers) }), lines: [...lines] };
+        save(project, lane);
+        return { ok: true, head: candidate, checks: built, reused: true, lines };
       }
       // A failed reader is run again. A damaged short pass instead requires the ordinary suite. The decision is saved beside the
       // result, which a detached check deletes, with the attempt below.
@@ -1121,7 +1144,8 @@ export function laneLand(project, { actor }) {
       if (!result || result.head !== T) throw new Error(`the checks have not run on ${at}; run hb lane check`);
       const stale = result.release !== release ? `the active release changed to ${release} since the checks ran on ${result.release}; run hb lane check again`
         : !lanePass(project, lane, T, release, checkExecution(project, release))
-          ? `the checks did not pass on ${at}, the release's check commands changed, the \`node\` on PATH or the check time limit changed, or a retained log no longer matches its record; run hb lane check` : null;
+          ? fromBuild(result) ? `the passed checks of build ${result.records[0].sourceRun} no longer prove ${at}; nothing is pushed or recorded; run hb lane check`
+            : `the checks did not pass on ${at}, the release's check commands changed, the \`node\` on PATH or the check time limit changed, or a retained log no longer matches its record; run hb lane check` : null;
       if (stale) {
         // Origin holds the head now, and this lane's own push proof names it: the pass that push stood on (checked
         // under this lock before it) stays the evidence, so a release or a retained log changed later asks for no new run.

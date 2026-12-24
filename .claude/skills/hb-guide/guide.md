@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.732.
+Applies to builder 0.12.736.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -49,6 +49,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
     - [Before you start](guide/getting-started.md#before-you-start)
     - [Install and initialise](guide/getting-started.md#install-and-initialise)
     - [Projects that use Git LFS](guide/getting-started.md#projects-that-use-git-lfs)
+    - [See what setup adds first](guide/getting-started.md#see-what-setup-adds-first)
     - [What hb adds and never touches](guide/getting-started.md#what-hb-adds-and-never-touches)
     - [Checks](guide/getting-started.md#checks)
     - [Python and Go fixture checks](guide/getting-started.md#python-and-go-fixture-checks)
@@ -488,6 +489,17 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [The file](guide/accept-batch.md#the-file)
   - [When it refuses](guide/accept-batch.md#when-it-refuses)
   - [Running the same file again](guide/accept-batch.md#running-the-same-file-again)
+- [`guide/cloud-session.md`](guide/cloud-session.md): In a container that a service makes for one session, most of hb works without anybody's AI account: a project that already uses Hornbook can read its backlog and land finished work there. Only building and reviewing with an AI model need a login, which a person provides.
+  - [From an empty folder to a landed task](guide/cloud-session.md#from-an-empty-folder-to-a-landed-task)
+  - [What hb refuses, and the way out](guide/cloud-session.md#what-hb-refuses-and-the-way-out)
+  - [What goes with the container, and what stays](guide/cloud-session.md#what-goes-with-the-container-and-what-stays)
+- [`guide/task-size.md`](guide/task-size.md): One word, `taskSize`, says whether a project's tasks are small or large; it sets how many criteria hb aims at when it refines a task and how much the fast lane lets through.
+  - [What each word sets](guide/task-size.md#what-each-word-sets)
+  - [Setting it for the project](guide/task-size.md#setting-it-for-the-project)
+  - [Setting it for one task](guide/task-size.md#setting-it-for-one-task)
+  - [When a task is already in the fast lane](guide/task-size.md#when-a-task-is-already-in-the-fast-lane)
+  - [With the project's own limits](guide/task-size.md#with-the-projects-own-limits)
+  - [In a project that also runs an older release](guide/task-size.md#in-a-project-that-also-runs-an-older-release)
 
 ## Subscription quota
 

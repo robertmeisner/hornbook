@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, machineSnapshot, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, psGroupMembers, whenReady } from './process-tree.mjs';
+import { reproductionFault } from './reproduction.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
 import { PROSE, wordMergeFile } from './wordmerge.mjs';
@@ -3864,6 +3865,15 @@ function ownRegressions(file, earlier) {
   return labels.includes('regression') && labels.every((x) => ['regression', 'suite-only', 'known'].includes(x));
 }
 
+// The fault of the build's reproduction.json (DH-2694), or null. Only the implement loop of hornbook-task can send a builder
+// back: the try after a coordinator's answer, which still has its stop pending, runs once and a resumed run has no builder,
+// so there the reviewer judges the record. The commits gate has already read the provenance and the integration branch.
+function unprovenBuild(outDir, resumed) {
+  if (resumed || pendingStop(outDir)) return null;
+  const { workflow, claimBaseline } = readJson(path.join(outDir, 'provenance.json'));
+  return currentWorkflow(workflow) === 'hornbook-task' ? reproductionFault(outDir, claimBaseline, routeRef(process.env.HB_INTEGRATION_BRANCH.trim())) : null;
+}
+
 async function implementComplete(outDir, final = false, maxTries = '5') {
   checkTaskContext(outDir);
   const file = path.join(outDir, 'implement-status.json');
@@ -3933,11 +3943,13 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   if (!decisions.length && !error && status.complete) {
     writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running', checks: 'not-run' });
     const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
+    let unproven = null;
     if (result.status !== 0) items.push(`run: commits gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
     else if (notClean()) items.push('run: the worktree is not clean: commit the remaining changes, then report complete again');
     // A declared `checks: none` release has no check to run: the stop check records the gate not applicable and runs no
     // suite, setup or heavy-check slot.
     else if (notApplicable(outDir, 'implement')) checksState = 'not-applicable';
+    else if ((unproven = unprovenBuild(outDir, resumed))) items.push(`run: ${unproven}`);
     else {
       fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
       const before = blockedChecks(outDir);

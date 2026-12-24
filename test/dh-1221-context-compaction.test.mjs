@@ -1,7 +1,8 @@
 // DH-1221: a workflow step compacts its context at about 200,000 tokens instead of growing to 300,000-480,000.
 // stepEnv sets CLAUDE_AUTOCOMPACT_PCT_OVERRIDE to 20 unless the run's environment already holds a non-blank value.
 // The real-engine case shows the pinned Archon hands the percentage to a step while dropping the
-// CLAUDE_CODE_* window controls at startup; it is opt-in, model-free and uses a fresh home under TEST_TMP.
+// CLAUDE_CODE_* window controls at startup, and that hb's run config (DH-2824) hands it the switch that keeps a flagged
+// step on its model, which the environment cannot; it is opt-in, model-free and uses a fresh home under TEST_TMP.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -60,6 +61,7 @@ test('the pinned Archon hands the percentage to a step and drops the CLAUDE_CODE
     '      set -euo pipefail',
     '      echo "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-unset}"',
     '      echo "CLAUDE_CODE_AUTO_COMPACT_WINDOW=${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset}"',
+    '      echo "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=${CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK:-unset}"',
   ].join('\n') + '\n');
   const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
   git('init', '-q', '-b', 'main');
@@ -68,17 +70,23 @@ test('the pinned Archon hands the percentage to a step and drops the CLAUDE_CODE
   fs.writeFileSync(path.join(project, 'a.txt'), 'x\n');
   git('add', '-A');
   git('commit', '-qm', 'fixture');
-  // The environment hb builds for a run's steps, with a window control set the pinned engine must strip.
-  const base = { ...process.env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' };
+  // The environment hb builds for a run's steps, with two controls set the pinned engine must strip.
+  const base = { ...process.env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000', CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: '1' };
   delete base.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
   const env = stepEnv({
     ...base, HB_HOME: path.join(root, 'hb-home'), ARCHON_HOME: archonHome, HOME: archonHome, USERPROFILE: archonHome, DO_NOT_TRACK: '1',
   }, { preview: true });
-  const run = spawnSync(BIN, workflowArgs(PIN, ['workflow', 'run', 'dh1221', '--dry-run', '--json', '--exec-code']), {
-    cwd: project, env, encoding: 'utf8', windowsHide: true, timeout: 120000,
-  });
-  assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
-  const output = JSON.parse(run.stdout).trace.map((node) => node.output ?? '').join('\n');
+  const step = (...config) => {
+    const run = spawnSync(BIN, workflowArgs(PIN, ['workflow', 'run', 'dh1221', '--dry-run', '--json', '--exec-code', ...config]), {
+      cwd: project, env, encoding: 'utf8', windowsHide: true, timeout: 120000,
+    });
+    assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+    return JSON.parse(run.stdout).trace.map((node) => node.output ?? '').join('\n');
+  };
+  const output = step('--config', path.join(import.meta.dirname, '../src/step-run-config.yaml'));
   assert.match(output, /CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=20/, output);
   assert.match(output, /CLAUDE_CODE_AUTO_COMPACT_WINDOW=unset/, output);
+  assert.match(output, /CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1/, output);
+  const bare = step();
+  assert.match(bare, /CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=unset/, bare);
 });

@@ -181,7 +181,7 @@ test('current groom authoring example matches the admitted workflow', () => {
   const groom = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/^[ \t]*(?:#hb-(?:no)?jev[ \t]+)?# hb:(?:about|lane) .*\n/gm, '');
   assert.match(section, /current/i);
   assert.ok(groom.includes(excerpt), 'groom excerpt matches source');
-  assert.match(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8'), /#hb-claude skills: \[hb-guide\]/);
+  assert.match(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8'), /#hb-claude skills: \[my-skill\]/);
 });
 
 test('DH-1421: the skill tells authors to describe each step and the workflow with # hb:about and names the optional # hb:lane', () => {

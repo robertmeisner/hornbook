@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { scrub } from '../components/backlog/lib/jev.mjs';
 import { readsOnly } from '../src/session.mjs';
 import { fixtures, ledgerTip, run, task, tmp } from './backlog-helpers.mjs';
 
@@ -77,6 +78,52 @@ test('sensitive evidence is refused without its value', () => {
   assert.match(res.stderr, /line 3/);
   assert.match(res.stderr, /credential/);
   assert.ok(!`${res.stdout}${res.stderr}`.includes(token), 'the refusal printed the token');
+});
+
+// DH-2823: a slash behind an alias, a variable or a bracket goes on a relative path; a home folder or a drive never does.
+test('ordinary code is kept', () => {
+  const lines = [
+    'import { list } from "@/lib/catalog";', 'const file = `${root}/_shared/file.ts`;', 'import Edit from "@/app/[id]/edit/page";',
+    'import Cart from "@/app/(shop)/cart/page";', 'ls $(pwd)/a/b', "getByRole('button', { name: /save/i })", 'expect(text).toMatch(/saved/);',
+    "await get('/api/users/1');", "const route = '/users/:id/posts';", '#!/usr/bin/env bash', 'command >/dev/null 2>&1',
+  ];
+  for (const line of lines) assert.equal(scrub(line), line);
+  const p = fixtures.claimed();
+  task(p.project, ['evidence', 'DH-1', '--file', put(`${lines.join('\n')}\n`, 'page.test.ts')], { as: 'claude:coord' });
+  assert.equal(task(p.project, ['evidence', 'DH-1', '--json']).evidence[0].name, 'page.test.ts');
+});
+
+test('a home folder or a drive is refused wherever it stands', () => {
+  const name = 'zoe-private';
+  // Joined here, so this file holds no home folder of its own.
+  const folders = [['', 'home', name, 'plan.txt'], ['', 'Users', name, 'plan.txt'], ['', 'root', name, 'plan.txt'], ['', 'mnt', 'c', 'Users', name, 'plan.txt']].map((parts) => parts.join('/'));
+  const before = ['', '@', '${root}', '$(pwd)', '[id]', 'PATH=$PATH:', 'at file://', String.raw`"stderr": "failed\n`];
+  const windows = ['C:', 'Users', name, 'plan.txt'];
+  const texts = [
+    ...folders.flatMap((folder) => before.map((b) => `${b}${folder}`)),
+    windows.join('\\'), windows.join('\\\\'), `file:///${windows.join('/')}`,
+    ['', '', 'server', name, 'plan.txt'].join('\\'), ['', 'srv', name, 'plan.txt'].join('/'),
+  ];
+  for (const text of texts) {
+    const clean = scrub(text);
+    assert.ok(clean.includes('<path>') && !clean.includes('zoe'), `${text} came back as ${clean}`);
+  }
+  const p = fixtures.claimed();
+  const res = refused(p, ['evidence', 'DH-1', '--file', put(`const a = 1;\nconst file = \`\${root}${folders[0]}\`;\n`, 'home.ts')]);
+  assert.match(res.stderr, /home\.ts: line 2 holds what looks like an absolute path/);
+  assert.ok(!`${res.stdout}${res.stderr}`.includes('zoe'), 'the refusal printed the name');
+});
+
+test('a refused picture is told at once that evidence is text and where it goes', () => {
+  const p = fixtures.claimed();
+  for (const [size, name] of [[300 * 1024, 'large.png'], [100, 'small.png']]) {
+    const res = refused(p, ['evidence', 'DH-1', '--file', put(Buffer.alloc(size, 0xff), name)]);
+    assert.match(res.stderr, /text only/, name);
+    assert.match(res.stderr, /hb deliverables protect/, name);
+  }
+  const help = run(p.project, ['help', 'evidence']).stdout;
+  assert.match(help, /text only/);
+  assert.match(help, /hb deliverables protect/);
 });
 
 test("only the task's coordinator, PO, owner or their delegate may add", () => {

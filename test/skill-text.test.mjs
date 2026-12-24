@@ -76,6 +76,7 @@ const contains = (text, body) => {
 const skillsLine = (text) => text.match(/^\s+skills: \[(.*)\]\s*$/m)?.[1].split(',').map((s) => s.trim()).filter(Boolean) ?? null;
 const providerOf = (text) => text.match(/^\s+provider: (\w+)\s*$/m)?.[1] ?? null;
 const mentions = (text) => new Set([...text.matchAll(/the ([\w-]+) skill|\$([\w-]+)/g)].map((m) => m[1] ?? m[2]).filter((n) => SKILLS.includes(n)));
+const label = (name) => `The \`${name}\` skill follows, complete: do not load it again.`;
 // The first line of at least 60 characters that appears in no other skill's body.
 const uniqueSentence = (name) => normal(bodies[name]).find((l) => l.length >= 60 && SKILLS.every((o) => o === name || !bodies[o].includes(l)));
 
@@ -148,6 +149,26 @@ test('DH-984: every built review round names its round and holds the round-3 par
   assert.match(workflows['hornbook-task'], /required: \[policy, blockers, advice, coverage\]/);
 });
 
+// DH-2825: a step sees which skills it holds already, so it does not try to load them.
+test('DH-2825: the label with the skill name stands directly before each inlined skill of the build, review and draft steps', () => {
+  const rounds = (id) => [1, 2, 3].map((r) => `${id}-r${r}`);
+  for (const [set, build] of Object.entries(builds)) {
+    for (const [workflow, ids, names] of [
+      ['hornbook-task', ['implement', 'implement-continue', ...rounds('fix'), ...rounds('review')], SKILLS],
+      ['hornbook-groom', rounds('draft'), ['hb-engineering', 'hb-project-shape', 'hb-testing']],
+    ]) {
+      const nodes = nodesOf(yamlOf(build.dir, workflow));
+      for (const id of ids) {
+        const text = nodes[id].split('\n').map((l) => l.trim()).join('\n');
+        for (const name of names) {
+          const body = bodies[name].split('\n').map((l) => l.trim()).join('\n');
+          assert.equal(text.split(`\n${label(name)}\n${body}\n`).length, 2, `${set} ${id} holds the labelled ${name} skill once`);
+        }
+      }
+    }
+  }
+});
+
 test('AC 2: no built node on Claude names a rule skill as a skill that its skills line does not allow', () => {
   const refused = [];
   for (const [set, build] of Object.entries(builds)) {
@@ -198,30 +219,28 @@ test('skill list naming detects whole names in prompt forms', () => {
 // Archon loads a Claude step's skills only from the project's and the user's skill folders, never from inside a plugin, and
 // `archon validate` refuses a node that names another one (DH-880). The release says which skills it installs for Claude.
 test('a skills line on a Claude node names only skills the release installs for Claude as folders of their own', () => {
-  let checked = 0;
+  const notInstalled = (text, installed) => (skillsLine(text) ?? []).filter((name) => !installed[name]?.surfaces?.includes('claude'));
   for (const [set, build] of Object.entries(builds)) {
     const installed = JSON.parse(fs.readFileSync(path.join(build.dir, 'release.json'), 'utf8')).skills;
     for (const w of WORKFLOWS) {
       for (const [id, text] of Object.entries(nodesOf(yamlOf(build.dir, w)))) {
         if (providerOf(text) !== 'claude') continue;
-        for (const name of skillsLine(text) ?? []) {
-          checked++;
-          assert.ok(installed[name]?.surfaces?.includes('claude'), `${set} ${w} ${id} names ${name}, which the release does not install as a Claude skill folder`);
-        }
+        assert.deepEqual(notInstalled(text, installed), [], `${set} ${w} ${id} names a skill the release does not install as a Claude skill folder`);
       }
     }
+    // No shipped step has a skills line (DH-2825), so a made-up step proves the search.
+    assert.deepEqual(notInstalled('  skills: [hb-guide, hb-engineering]\n', installed), ['hb-engineering'], `${set}: the guide is a folder of its own, a skill inside a plugin is not`);
   }
-  assert.ok(checked > 0, 'some node on Claude has a skills line');
   // The draft still gets the engineering rules: they are in its prompt.
   const draft = nodesOf(yamlOf(builds['claude-only'].dir, 'hornbook-groom'))['draft-r1'];
   assert.ok(contains(draft, bodies['hb-engineering']), 'the draft prompt holds the hb-engineering rules');
 });
 
-test('AC 3: no node mapped to Codex has a skills line', () => {
+test('AC 3: no draft or review step and no node mapped to Codex has a skills line', () => {
   const claude = builds['claude-only'];
   for (const [workflow, ids] of Object.entries({ 'hornbook-groom': ['draft-r1', 'draft-r2', 'draft-r3'] })) {
     const nodes = nodesOf(yamlOf(claude.dir, workflow));
-    for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['hb-guide'], `${workflow} ${id}`);
+    for (const id of ids) assert.equal(skillsLine(nodes[id]), null, `${workflow} ${id}`);
     for (const [id, text] of Object.entries(nodes)) if (id.startsWith('review-')) assert.equal(skillsLine(text), null, `${workflow} ${id}`);
   }
   for (const [set, build] of Object.entries(builds)) {
@@ -243,8 +262,8 @@ writeSkill('template', 'Use {{x}} here.\n');
 const wf = (token) => `nodes:\n  - id: implement\n    loop:\n      prompt: |\n        Start.\n${token}\n        End.\n`;
 const inline = (text, allowed = ['good', 'dollar', 'template', 'missing']) => inlineSkillRules(text, 'wf.yaml', { allowed, releaseDir });
 
-test('AC 4: the token inlines the body without front matter, indented to its line, and fails naming node and skill', () => {
-  assert.equal(inline(wf('        {{skill-rules:good}}')), 'nodes:\n  - id: implement\n    loop:\n      prompt: |\n        Start.\n        Good line one.\n\n          Indented line.\n        End.\n');
+test('AC 4: the token inlines the label and the body without front matter, indented to its line, and fails naming node and skill', () => {
+  assert.equal(inline(wf('        {{skill-rules:good}}')), `nodes:\n  - id: implement\n    loop:\n      prompt: |\n        Start.\n        ${label('good')}\n        Good line one.\n\n          Indented line.\n        End.\n`);
   assert.throws(() => inline(wf('        {{skill-rules:nope}}')), /wf\.yaml: implement: skill nope is not in archon\.workflowSkills/);
   assert.throws(() => inline(wf('        {{skill-rules:dollar}}')), /wf\.yaml: implement: skill dollar text contains a dollar sign/);
   assert.throws(() => inline(wf('        {{skill-rules:template}}')), /wf\.yaml: implement: skill template text contains a template token/);

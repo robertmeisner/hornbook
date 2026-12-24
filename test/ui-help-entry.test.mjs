@@ -1,5 +1,5 @@
 // DH-1846: each hb ui page explains itself through one Help entry. A section's manual link is one quiet "?" whose
-// accessible name is "How this works"; the sentences that only said what a page is moved into the manual; Help and the
+// accessible name is "How this works: <section>"; the sentences that only said what a page is moved into the manual; Help and the
 // Manual list the views in the sidebar's order; the Tasks Links layout's manual page is called Links. Every page is
 // rendered in-process from its view's route with stubbed reads: no server, console or browser.
 import assert from 'node:assert/strict';
@@ -76,7 +76,7 @@ async function pages() {
 const manual = (page) => fs.readFileSync(path.join(MANUAL_DIR, `${page}.md`), 'utf8');
 const anchors = (html) => html.match(/<a class="how-link"[^>]*>[\s\S]*?<\/a>/g) ?? [];
 
-test('criterion 1: every manual link shows a quiet "?" and keeps the accessible name How this works', async () => {
+test('criterion 1: every manual link shows a quiet "?" and says How this works and what it explains', async () => {
   const all = await pages();
   for (const id of ['overview', 'tasks', 'metrics', 'setup', 'run']) {
     const html = all[id];
@@ -84,8 +84,8 @@ test('criterion 1: every manual link shows a quiet "?" and keeps the accessible 
     assert.ok(links.length >= 1, `${id} has a manual link`);
     for (const a of links) {
       assert.match(a, />\?<\/a>$/, `${id}: the link shows "?": ${a}`);
-      assert.match(a, / aria-label="How this works"/, `${id}: a screen reader hears How this works: ${a}`);
-      assert.match(a, / title="How this works"/, `${id}: hovering it says How this works: ${a}`);
+      assert.match(a, / aria-label="How this works: [^"]+"/, `${id}: a screen reader hears How this works: ${a}`);
+      assert.match(a, / title="How this works: [^"]+"/, `${id}: hovering it says How this works: ${a}`);
     }
     assert.ok(!html.includes('>How this works<'), `${id} shows no visible How this works text`);
   }

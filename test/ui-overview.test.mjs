@@ -218,8 +218,8 @@ test('Running now lists the active runs of this checkout with task, title, workf
   const silent = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { up: false });
   const quiet = await read(silent.url, '/p/shop/overview');
   assert.ok(quiet.includes('<span class="counter running">0 runs</span>'), 'an empty run list counts 0');
-  assert.equal(section(quiet, 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works" title="How this works">?</a><span class="ov-none">Nothing running.</span></div>');
-  assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works" title="How this works">?</a><span class="ov-none">Nothing running.</span></div>', 'one line serves All projects');
+  assert.equal(section(quiet, 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works: running now" title="How this works: running now">?</a><span class="ov-none">Nothing running.</span></div>');
+  assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works: running now" title="How this works: running now">?</a><span class="ov-none">Nothing running.</span></div>', 'one line serves All projects');
   assert.ok(!quiet.includes('No console is running'), 'no console notice');
   assert.equal(cards(quiet).length, 3, 'Needs you still serves');
   section(quiet, 'ov-done');
@@ -851,7 +851,7 @@ test('with nothing waiting and nothing running, one line says so as the first pa
     assert.doesNotMatch(body, /href="#failed-attempts"/);
     // DH-1846: no lead, so the first section follows the title and its "?".
     const first = /<h1>Overview<\/h1><a class="how-link"[^>]*>\?<\/a>\s*(<section[^>]*>[\s\S]*?<\/section>)/.exec(body)?.[1];
-    assert.equal(first, '<section class="panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you" aria-label="How this works" title="How this works">?</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the title`);
+    assert.equal(first, '<section class="panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you" aria-label="How this works: needs you" title="How this works: needs you">?</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the title`);
     assert.ok(!body.includes('ov-running') && body.split('id="running-now"').length === 2, 'no Running now panel, one running-now anchor');
   }
   assert.match(OVERVIEW_VIEW.style, /^\.ov-line\{(?:[^}]*;)?display:flex[;}]/m, 'the heading and its link sit side by side');

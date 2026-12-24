@@ -6,9 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
 import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, projectArg, spacedProject, get, install, optionsFor, output, pageUrl } from './ui-workflow-helpers.mjs';
 import { statePath } from '../src/names.mjs';
@@ -58,7 +60,7 @@ test('banner: a newer active release shows on every page with both releases and 
   for (const rel of ['/p/shop/backlog', '/p/shop/help']) {
     const page = await at(url, rel);
     assert.equal(page.status, 200);
-    const banner = /<[^>]*id="release-banner"[^>]*>([\s\S]*?)<\/p>/.exec(page.body)?.[1];
+    const banner = /<[^>]*id="release-banner"[^>]*>([\s\S]*?)<\/details><\/div>/.exec(page.body)?.[1];
     assert.ok(banner, `${rel} shows the newer-release banner`);
     assert.match(banner, /rel-1/, 'it names the running release');
     assert.match(banner, /rel-2/, 'it names the active release');
@@ -155,7 +157,7 @@ test('route banner: /hb-ui/release answers the fresh page banner once a newer re
   const answer = await read();
   assert.equal(answer.release, 'rel-2');
   const page = (await at(url, '/p/shop/help')).body;
-  const fresh = /<p class="release-banner"[\s\S]*?<\/p>/.exec(page)?.[0];
+  const fresh = /<div class="release-banner"[\s\S]*?<\/details><\/div>/.exec(page)?.[0];
   assert.ok(fresh, 'a fresh page shows the banner');
   assert.equal(answer.banner, fresh, 'the answer carries the same banner as a fresh page');
   assert.doesNotMatch(answer.banner, /<script/i, 'the answer carries no script');
@@ -181,7 +183,7 @@ function openPage(served, poll, { fresh = false } = {}) {
   return { main, inserted, reloads: () => reloads, tick: async () => { tick(); for (let i = 0; i < 3; i += 1) await new Promise((r) => setImmediate(r)); } };
 }
 
-const BANNER_HTML = '<p class="release-banner" id="release-banner" role="status">This page runs release <code>rel-1</code>, but release <code>rel-2</code> is now active.</p>';
+const BANNER_HTML = '<div class="release-banner" id="release-banner" role="status"><span>Release <code>rel-2</code> is active</span></div>';
 const answers = (...list) => { let n = 0; return () => { const next = list[Math.min(n++, list.length - 1)]; return next instanceof Error ? Promise.reject(next) : Promise.resolve({ ok: true, json: () => Promise.resolve(next) }); }; };
 
 test('open page: the banner arrives once before the main part when a newer release is active, with no reload', async () => {
@@ -264,4 +266,34 @@ test('Setup distinguishes a second project activation from its snapshot until ma
   now += 5000;
   assert.match(await page(), BANNER);
   assert.match(await page('shop'), /Snapshot release<\/dt><dd>rel-1/);
+});
+
+let lookup;
+try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+
+// DH-2877: the notice took 159 px of a phone's 844 with two projects in its command.
+test('on a phone the notice takes at most a tenth of the screen, and its command is one tap away with and without the button', { skip: lookup.reason ?? false }, async (t) => {
+  if (lookup.error) throw lookup.error;
+  const browser = await openBrowser(lookup.binary);
+  t.after(() => browser.close());
+  const project = { key: 'shop', name: 'Shop' };
+  const command = 'hb ui --project /srv/work/projects/shop --project /srv/work/projects/spring-catalogue --port 3091';
+  for (const owned of [true, false]) for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
+    const file = path.join(TEST_TMP, `notice-${owned}.html`);
+    fs.writeFileSync(file, uiShell.shell([project], project, 'overview', '<h1>Overview</h1>', { views: [], pagePort: 3091, running: 2, boot: 'b', notice: { running: '0.12.757', active: '0.12.758', command, token: 'tok', owned } }));
+    const seen = await inPage(browser, pathToFileURL(file).href, { width, scheme }, async () => {
+      const banner = document.getElementById('release-banner'), code = [...banner.querySelectorAll('code')].at(-1);
+      const out = { height: banner.getBoundingClientRect().height, folded: !code.checkVisibility(), button: Boolean(document.getElementById('restart-button')?.checkVisibility()) };
+      const tap = banner.querySelector('summary');
+      out.tap = tap?.getBoundingClientRect().height;
+      tap?.click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const box = code.getBoundingClientRect();
+      return { ...out, command: code.checkVisibility() && box.left >= 0 && box.right <= innerWidth ? code.textContent : '', sideways: document.documentElement.scrollWidth > innerWidth };
+    });
+    const what = `${width} ${scheme} ${owned ? 'with' : 'without'} the button`;
+    assert.ok(seen.height <= 84, `${what}: the notice is ${seen.height} px high`);
+    assert.deepEqual({ folded: seen.folded, button: seen.button, command: seen.command, sideways: seen.sideways }, { folded: true, button: owned, command, sideways: false }, what);
+    if (width === 390) assert.ok(seen.tap >= 32, `${what}: the word that opens the command is ${seen.tap} px high`);
+  }
 });

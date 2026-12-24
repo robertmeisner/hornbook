@@ -49,7 +49,7 @@ function request(url, { method = 'GET', path: rel = '/hb-ui/restart', headers = 
 }
 
 const restartPost = (url, token, origin = new URL(url).origin) => request(url, { method: 'POST', headers: { origin, ...(token === undefined ? {} : { 'x-hb-restart-token': token }) } });
-const bannerOf = (body) => /<p[^>]*id="release-banner"[^>]*>[\s\S]*?<\/p>/.exec(body)?.[0] ?? null;
+const bannerOf = (body) => /<div[^>]*id="release-banner"[^>]*>[\s\S]*?<\/details><\/div>/.exec(body)?.[0] ?? null;
 const tokenOf = (banner) => /data-restart-token="([^"]+)"/.exec(banner ?? '')?.[1];
 
 // A page over `dir` with an injected clock; `extra` adds openUi options. Returns its url, run, output and ended children.

@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { statePath } from '../src/names.mjs';
-import { runningCount } from '../src/ui-own-runs.mjs';
+import { ownRunsReader, runningCount } from '../src/ui-own-runs.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { writeJson } from '../src/util.mjs';
+import { REGISTERED } from '../src/ui-views.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { T0, runObject } from './ui-workflow-helpers.mjs';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-counter-'));
@@ -27,12 +29,12 @@ function fixture(t) {
 const idle = { runs: [] };
 const missing = { error: 'unavailable' };
 
-test('partial and stale totals keep known runs and distinguish zero from idle', async t => {
+test('partial and earlier totals keep known runs and distinguish zero from idle', async t => {
   const { bar } = fixture(t);
   assert.match(await bar(idle, missing), /0 runs partial/);
-  assert.match(await bar({ ...idle, ageMs: 0 }), /0 runs stale/);
+  assert.match(await bar({ ...idle, ageMs: 0 }), /0 runs(?! stale)/);
   const cached = { ageMs: 90000, runs: [{ status: 'running' }, { status: 'paused' }] };
-  assert.match(await bar(cached, missing), /1 run partial stale.*1 paused/);
+  assert.match(await bar(cached, missing), /1 run partial1 paused/, 'a list of 90 s shows its counts alone');
 });
 
 test('only a live local upgrade appears in the project and combined headers', async t => {
@@ -50,4 +52,40 @@ test('only a live local upgrade appears in the project and combined headers', as
   await check(true);
   writeJson(marker, { pid: 2147483647 });
   await check(false);
+});
+
+// DH-2877: the word "stale" beside working runs read as a state of the runs. A list of two minutes or less now shows its
+// count alone; an older one its last known count and its age, and nothing else on the page is taken from it.
+test('a list of 20 seconds shows only its count, one of 5 minutes its last known count and its age', async t => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-counter-age-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const shop = { key: 'shop', name: 'shop', dir }, lab = { key: 'lab', name: 'lab', dir: path.join(dir, 'lab') };
+  const run = (n, status) => runObject({ id: `0000000${n}-0000-4000-8000-000000000001`, status, origin: dir, codebase: { id: 'cb1' }, startedAt: 0 });
+  let clock = T0, broken = false;
+  const read = ownRunsReader({ now: () => clock, list: () => { if (broken) throw new Error('archon exited 1'); return { runs: [run(1, 'running'), run(2, 'running'), run(3, 'paused')] }; } });
+  const page = async () => {
+    await read(shop);
+    await new Promise(setImmediate);
+    const html = shell([shop], shop, 'overview', '', { views: REGISTERED, pagePort: 1, running: await runningCount([shop], read) });
+    return { bar: /<div class="counters"[^>]*>(.*?)<\/div>/s.exec(html)[1], cue: /<a class="section-link" href="\/p\/shop\/workflows">.*?<\/a>/s.exec(html)[0] };
+  };
+  const words = (html) => html.replace(/<[^>]+>/g, '');
+  await page();
+  broken = true;
+  clock = T0 + 20000;
+  const fresh = await page();
+  assert.equal(words(fresh.bar), '2 runs1 paused0 need you');
+  assert.match(fresh.bar, /live-dot/);
+  assert.match(fresh.cue, /nav-cue/);
+  clock = T0 + 300000;
+  const old = await page();
+  assert.equal(words(old.bar), '2 runs, list 5 min old0 need you', 'the last known count and its age, and no paused counter');
+  assert.match(old.bar, /title="[^"]*archon exited 1[^"]*"/, 'its hover says why no newer list came');
+  assert.doesNotMatch(old.bar, /live-dot|stale/, 'nothing pulses beside an old list');
+  assert.doesNotMatch(old.cue, /nav-cue/, 'the menu shows no cue from an old list');
+  // Under All projects the oldest list gives the age, and the projects that answered still count.
+  const both = await runningCount([shop, lab], async (p) => (p === shop ? read(shop) : { runs: [run(4, 'running'), run(5, 'paused')] }));
+  const all = shell([shop, lab], shop, 'overview', '', { views: REGISTERED, pagePort: 1, all: true, running: both });
+  assert.equal(words(/<div class="counters"[^>]*>(.*?)<\/div>/s.exec(all)[1]), '3 runs, list 5 min old1 paused0 need you');
+  assert.doesNotMatch(all, /<span class="counter running[^>]*><span class="live-dot"/);
 });

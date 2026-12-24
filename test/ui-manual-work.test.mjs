@@ -49,9 +49,9 @@ function fixture() {
 }
 
 // Every "How this works" link of a body as `page#anchor`, and the one that sits right after `after` (an end tag).
-const links = (html) => [...html.matchAll(/<a class="how-link" href="\/p\/shop\/manual\/([^"#]+)(?:#([^"]*))?" aria-label="How this works" title="How this works">\?<\/a>/g)].map((m) => `${m[1]}#${m[2] ?? ''}`);
+const links = (html) => [...html.matchAll(/<a class="how-link" href="\/p\/shop\/manual\/([^"#]+)(?:#([^"]*))?" aria-label="(How this works: [^"]+)" title="\3">\?<\/a>/g)].map((m) => `${m[1]}#${m[2] ?? ''}`);
 const after = (html, close) => {
-  const m = new RegExp(`${close}\\s*<a class="how-link" href="/p/shop/manual/([^"#]+)(?:#([^"]*))?" aria-label="How this works" title="How this works">\\?</a>`).exec(html);
+  const m = new RegExp(`${close}\\s*<a class="how-link" href="/p/shop/manual/([^"#]+)(?:#([^"]*))?" aria-label="(How this works: [^"]+)" title="\\3">\\?</a>`).exec(html);
   return m && `${m[1]}#${m[2] ?? ''}`;
 };
 

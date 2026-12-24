@@ -669,6 +669,12 @@ export const readText = (file, what) => {
   return fs.readFileSync(path.resolve(call.cwd, file), 'utf8');
 };
 
+// A JSON file an option names; the parser's own words alone do not say which file is broken (DH-2848).
+export const readJson = (file, what) => {
+  const text = readText(file, what);
+  try { return JSON.parse(text); } catch (e) { throw new Error(`--${what} ${file} is not valid JSON: ${e.message}`); }
+};
+
 // The person whose resume of a paused task counts beyond its po, owner and PO delegates: the human owner its own accepted
 // handover names while agents hold po and owner (DH-1021), else, for one such task, the project's human owner (DH-1071).
 // `project` is the one hb pins into the resume receipt.

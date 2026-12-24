@@ -1367,6 +1367,9 @@ export function activeClaim(valid, legacy) {
   return { claim, superseded, released };
 }
 
+// The command that brings back the history a clone made with --depth lacks, from the remote the ledger is on.
+const fetchHistory = (model) => `git fetch --unshallow ${(model.route ?? originRoute).alias}`;
+
 // What a task says whose recorded landing git cannot confirm in a clone with cut-off history (DH-2740); `fetch` is the
 // command that brings the history back, the derived task's historyFetch.
 export const historyFetchText = (fetch) => `this clone's history is cut off, so hb cannot confirm the recorded landing; run ${fetch} and ask again`;
@@ -1707,7 +1710,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const count = ask().revCount(batchBaseline, taskHead, adopted ? integrationTip : null);
       if (count === null) {
         if (historical) historicalGaps.push('missing-branch-fact');
-        else reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
+        // A shallow clone lacks the baseline (DH-2848). A counted landing shows there was work, and ACCEPTANCE asks for the
+        // fetch; a task that is not landed asks for it here.
+        else if (!ask().shallow?.()) reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
+        else if (!of('verify').length) reasons.push(`cannot compare ${batchBaseline}..${taskHead}: this clone's history is cut off; run ${fetchHistory(model)} and ask again`);
       } else if (count === 0) reasons.push('no commits after the batch baseline');
     }
     ok = gate('REVIEW', reasons);
@@ -1846,7 +1852,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         // Asked only when a reason stands. In a shallow clone none of them can be told from the missing history, so the
         // fetch takes their place; a record that is really wrong shows its reason after it.
         if (landing.length && ask().shallow?.()) {
-          historyFetch = `git fetch --unshallow ${(model.route ?? originRoute).alias}`;
+          historyFetch = fetchHistory(model);
           reasons.push(historyFetchText(historyFetch));
         } else {
           reasons.push(...landing);

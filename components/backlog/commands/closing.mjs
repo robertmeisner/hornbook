@@ -7,7 +7,7 @@ import { buildSplits, splitWarning } from '../lib/build-split.mjs';
 import { gapText, landingGaps, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, ownerOf, ownerWide, quotesProblem, validateReceipt, withOwner } from '../lib/state.mjs';
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
-import { call, chatLimits, chatWords, commands, decides, EMPTY_PO, holderOf, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readText, roleFor, roleReceipts, task, write } from '../task.mjs';
+import { call, chatLimits, chatWords, commands, decides, EMPTY_PO, holderOf, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readJson, roleFor, roleReceipts, task, write } from '../task.mjs';
 
 // A person's decision recorded from the chat (DH-1114): --person, --words and --source come together, or not at all; the
 // words and source are kept as given, as evidence. Null when none is given.
@@ -100,7 +100,7 @@ function acceptEntryProblem(entry, i, entries) {
 
 function acceptBatch(opts) {
   if (opts._.length || ONE_TASK.some((key) => opts[key] !== undefined)) throw new Error('usage: accept --batch FILE --as <actor>; each entry of the file names its own task, values and words, so no task id and no option that decides for one task goes with it; nothing recorded');
-  const entries = JSON.parse(readText(opts.batch, 'batch'));
+  const entries = readJson(opts.batch, 'batch');
   if (!Array.isArray(entries) || !entries.length) throw new Error('batch must be a nonempty array of acceptances; nothing recorded');
   const faults = entries.flatMap((entry, i) => {
     const problem = acceptEntryProblem(entry, i, entries);
@@ -244,7 +244,7 @@ export default {
   },
   handover(opts) {
     const actor = makeActor(opts, call.env);
-    const authorization = JSON.parse(readText(opts.authorization, 'authorization'));
+    const authorization = readJson(opts.authorization, 'authorization');
     const problems = authorizationProblems(authorization);
     if (problems.length) throw refuse(problems.join('; '));
     if (actor.kind !== 'agent' || actor.id !== authorization.delegate) throw refuse('only the appointed agent records its own handover');

@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const load = (file) => import(file).catch((e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; });
-const { first, moments, sentence, stations } = await load('../src/ui-assets/fun/now.mjs');
-const { asker } = await load('../src/ui-assets/fun/ask.mjs');
+const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; };
+const { first, moments, sentence, stations } = await import('../src/ui-assets/fun/now.mjs').catch(missing);
+const { asker } = await import('../src/ui-assets/fun/ask.mjs').catch(missing);
 const made = (fn, what) => assert.equal(typeof fn, 'function', `the model of Fun mode says ${what}`);
 
 const run = (id, more = {}) => ({ id, workflow: 'hornbook-task', kind: 'Build', task: 'DH-1', title: 'One', steps: ['implement', 'verify'], step: 'implement', stepMinutes: 1, minutes: 2, quietMinutes: 0, model: null, effort: null, stopped: null, ...more });

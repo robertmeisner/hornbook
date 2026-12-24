@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
 import test, { after } from 'node:test';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { syncBuiltins } from './runtime-fakes.cjs';
 import { ID, clock, project, row, serve } from './ui-fun-fixture.mjs';
 
 after(() => setGitSpawn());
@@ -92,7 +92,7 @@ test('twenty looks within fifteen seconds read no more than one look at the Over
   shop.landing('lane-1', ['DH-2']);
   shop.results('lane-1', 'results-bb.json.live', { 'test/a.test.mjs': 'passed' });
   const git = [];
-  setGitSpawn({ spawn: (cmd, args, opts) => { git.push(args.join(' ')); return childProcess.spawnSync(cmd, args, opts); } });
+  setGitSpawn({ spawn: (cmd, args, opts) => { git.push(args.join(' ')); return childProcess.spawnSync(cmd, args, { ...opts, windowsHide: true }); } });
   t.after(() => setGitSpawn());
   const other = clock(), shelf = project('shelf', other, { tasks: TASKS });
   shelf.work(1, 'DH-1');
@@ -107,13 +107,30 @@ test('twenty looks within fifteen seconds read no more than one look at the Over
   shop.receipt('DH-3', 'verify');
   assert.equal((await page.project('shop')).lately.length, 1, 'the second look finds the receipt by its name');
   const seen = { spawned: 0, read: [] };
-  const names = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'fork'];
-  const spies = names.map((name) => { const real = childProcess[name]; return t.mock.method(childProcess, name, (...a) => { seen.spawned += 1; return real(...a); }); });
-  spies.push(...['readFileSync', 'openSync', 'readSync'].map((name) => { const real = fs[name]; return t.mock.method(fs, name, (...a) => { seen.read.push(`${name} ${a[0]}`); return real(...a); }); }));
-  syncBuiltinESMExports();
-  for (let i = 0; i < 18; i += 1) { time.forward(0.6); await page.project('shop'); }
-  for (const spy of spies) spy.mock.restore();
-  syncBuiltinESMExports();
+  const began = () => { seen.spawned += 1; throw new Error('a quiet look starts no process'); };
+  const spawnWas = childProcess.spawn;
+  const spawnSyncWas = childProcess.spawnSync;
+  const execFileWas = childProcess.execFile;
+  const execFileSyncWas = childProcess.execFileSync;
+  const forkWas = childProcess.fork;
+  const spies = ['readFileSync', 'openSync', 'readSync'].map((name) => { const real = fs[name]; return t.mock.method(fs, name, (...a) => { seen.read.push(`${name} ${a[0]}`); return real(...a); }); });
+  try {
+    childProcess.spawn = began;
+    childProcess.spawnSync = began;
+    childProcess.execFile = began;
+    childProcess.execFileSync = began;
+    childProcess.fork = began;
+    syncBuiltins();
+    for (let i = 0; i < 18; i += 1) { time.forward(0.6); await page.project('shop'); }
+  } finally {
+    childProcess.spawn = spawnWas;
+    childProcess.spawnSync = spawnSyncWas;
+    childProcess.execFile = execFileWas;
+    childProcess.execFileSync = execFileSyncWas;
+    childProcess.fork = forkWas;
+    for (const spy of spies) spy.mock.restore();
+    syncBuiltins();
+  }
   assert.deepEqual(seen, { spawned: 0, read: [] }, 'a look that finds nothing new');
   for (const what of ['runList', 'runRead', 'taskRead']) assert.ok(page.counts[what] - mine[what] <= cost[what], `${what}: ${page.counts[what] - mine[what]} for twenty looks, ${cost[what]} for one Overview`);
   assert.deepEqual(git.filter((line) => /receipts\/\S+\.json|cat-file/.test(line)), [], 'no receipt file is opened');

@@ -10,16 +10,22 @@ export const PLACES = [...STATIONS.map((s) => s.name), 'Done'];
 const [IDEA, REFINEMENT, READY, BUILD, WAITING, LANDING, ACCEPT, DONE] = PLACES;
 const placeOf = (stage) => (stage === 'DONE' ? DONE : STATIONS.find((s) => s.stages.includes(stage))?.name ?? null);
 const stageOf = (place) => (place === DONE ? 'DONE' : STATIONS.find((s) => s.name === place).stages[0] ?? 'VERIFY');
-const time = (at) => Date.parse(at), byTime = (a, b) => time(a.at) - time(b.at);
+// A replay asks for the same few thousand times at each picture, so each is worked out once.
+const times = new Map();
+const time = (at) => { if (!times.has(at)) times.set(at, Date.parse(at)); return times.get(at); };
+const byTime = (a, b) => time(a.at) - time(b.at);
 const once = (events) => [...new Map(events.map((e) => [JSON.stringify(e), e])).values()].sort(byTime);
 
-// One history from the one at hand and a later answer, which holds only what is new or lies over its end.
+// One history from the one at hand and a later answer, which holds only what is new or lies over its end. A project of
+// which nothing changed stays the same object, so nothing is worked out for it again.
 export function merged(old, next) {
   const from = time(next.at) - KEPT;
-  return { at: next.at, projects: next.projects.map((p) => {
+  const projects = next.projects.map((p) => {
     const had = old?.projects.find((o) => o.key === p.key);
-    return { ...p, events: once([...(had?.events ?? []), ...p.events]).filter((e) => time(e.at) > from), tasks: { ...had?.tasks, ...p.tasks } };
-  }) };
+    const now = { ...p, events: once([...(had?.events ?? []), ...p.events]).filter((e) => time(e.at) > from), tasks: { ...had?.tasks, ...p.tasks } };
+    return had && JSON.stringify(had) === JSON.stringify(now) ? had : now;
+  });
+  return { at: next.at, projects: old && projects.every((p, i) => p === old.projects[i]) ? old.projects : projects };
 }
 
 const STEP = { draft: REFINEMENT, grill: REFINEMENT, 'po-decision': READY, verify: ACCEPT, direct: ACCEPT };

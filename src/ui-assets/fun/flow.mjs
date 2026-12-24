@@ -1,0 +1,110 @@
+// The flow of tasks and the time strip of Fun mode (DH-2889) as HTML, beside the parts of draw.mjs. A station is a tank
+// that fills with the tasks standing there; a way between two stations is a bed as wide as what went it in the last day,
+// with dots that run closer and faster the more went it in the last hour. The page is given `view`: the history, the
+// time shown (null is now), the way whose tasks are listed and whether the replay plays.
+import { STATIONS, stations, working } from './now.mjs';
+import { escape, folded, landingPage, minutes, page, part, several, taskPage, thing } from './draw.mjs';
+import { DAY, HOUR, PLACES, amount, ways } from './past.mjs';
+
+const SHOWN = 8;
+const tasksIn = (n) => (n ? `${n} ${n === 1 ? 'task' : 'tasks'}` : 'No task');
+export const clockOf = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const agoOf = (t, now) => `${minutes(Math.max(0, Math.round((now - t) / 60000)))} ago`;
+export const nowOf = ({ history }) => Date.parse(history.at);
+
+// What it means that a task went a way, where the names of the two stations do not say it.
+const MEANS = {
+  'Idea:Refinement': 'Somebody began to work out their goal, limits and checks.', 'Refinement:Ready': 'They were approved.', 'Ready:Build': 'An agent began to build them.', 'Build:Waiting to land': 'Their build passed.',
+  'Waiting to land:Landing': 'A landing took them in.', 'Landing:To accept': 'They are in the project.', 'To accept:Done': 'Their result was accepted.', 'Idea:Ready': 'Small repairs that needed no refinement.',
+  'Build:Ready': 'Their build ended without passing, so they wait for another one.', 'Landing:Waiting to land': 'Their landing was given up or left them out.',
+};
+
+// The ways that pass stations by run as bridges, those forward above the stations and those back below, each in the
+// first row where it crosses no other.
+function bridges(all) {
+  const rows = [];
+  const placed = all.map((way) => ({ way, a: Math.min(way.a, way.b), b: Math.max(way.a, way.b) })).sort((x, y) => (x.b - x.a) - (y.b - y.a));
+  for (const x of placed) {
+    let row = rows.findIndex((r) => r.every((o) => o.b <= x.a || x.b <= o.a));
+    if (row < 0) row = rows.push([]) - 1;
+    rows[row].push(x);
+    x.way.row = row;
+  }
+  return rows.length;
+}
+
+function wayLink(way, chosen) {
+  const { key, from, to, a, b, hour, day, row } = way, back = b < a, level = [1, 3, 6, 12, 24].filter((n) => hour.length >= n).length;
+  const about = `The way ${back ? 'back ' : ''}from ${from} to ${to}. ${tasksIn(hour.length)} went it in the last hour and ${day.length || 'none'} in the last day. ${MEANS[key] ?? (back ? 'They were sent back.' : 'They passed the stations between.')} ${day.length ? 'Press to see which.' : ''}`.trim();
+  return thing(`fun-way${back ? ' back' : ''}${row === undefined ? '' : ' bridge'}${day.length ? '' : ' none'}${chosen ? ' chosen' : ''}`, `way:${key}`, '#part-way', about,
+    `<span class="fun-to">${back ? 'back to' : 'to'} ${escape(to)}</span><span class="fun-bed"><i></i></span><span class="fun-count"><b>${hour.length}</b> · ${day.length}</span>`,
+    ` data-way="${escape(key)}" data-level="${level}" aria-label="${escape(`${from} to ${to}: ${hour.length} in the last hour, ${day.length} in the last day`)}" style="--a:${Math.min(a, b)};--b:${Math.max(a, b)};--row:${row ?? 0};--wide:${Math.min(14, 4 + Math.round(Math.sqrt(day.length) * 0.7))}px"${chosen ? ' aria-current="true"' : ''}`);
+}
+
+function went(state, way) {
+  const items = [...way.day].reverse(), now = Date.parse(state.at);
+  const ul = (rows) => `<ul class="fun-events">${rows.map((m) => `<li data-key="${escape(`went:${m.project}:${m.task}:${m.at}`)}">${thing('fun-event', `went:${m.project}:${m.task}:${m.at}`, taskPage(m.project, m.task), `It went from ${way.from} to ${way.to} at ${clockOf(m.at)}. Its page shows it with everything before it.`,
+    `<b>${escape(m.task)}</b> ${escape(m.title ?? '')} <span class="fun-quiet">${agoOf(Date.parse(m.at), now)}</span>`)}</li>`).join('')}</ul>`;
+  return `<div class="fun-went" data-key="went"><h3>${escape(way.from)} to ${escape(way.to)}</h3>${items.length ? folded('went', items, SHOWN, ul) : '<p class="fun-rest">No task went this way in the last day.</p>'}</div>`;
+}
+
+export function flow(state, view) {
+  const all = state.projects.map((project) => ({ project, at: stations(project), busy: new Set(working(project).map((r) => r.task)) })), known = all.filter(({ at }) => at[0].tasks);
+  const one = several(state) ? null : state.projects[0];
+  const list = view.history ? ways(view.history, Date.parse(state.at)).map((w) => ({ ...w, a: PLACES.indexOf(w.from), b: PLACES.indexOf(w.to) })) : [];
+  const far = list.filter((w) => Math.abs(w.a - w.b) > 1), above = bridges(far.filter((w) => w.b > w.a)), below = bridges(far.filter((w) => w.b < w.a));
+  const net = (place) => list.reduce((n, w) => n + (w.to === place ? w.hour.length : 0) - (w.from === place ? w.hour.length : 0), 0);
+  const station = (name, i, { what, next, stages }, tasks, count, href) => {
+    const more = name === 'Done' ? 0 : net(name), key = `station:${name}`;
+    const token = ({ id, title, stage, priority, holder, project, busy }) => `<li data-key="task:${escape(project.key)}:${escape(id)}">${thing(`fun-token${busy ? ' busy' : ''}`, `task:${project.key}:${id}`, taskPage(project.key, id),
+      `${title ? `${title}. ` : ''}A task${several(state) ? ` of ${project.name}` : ''} at the station ${name}: ${what}.${priority ? ` Its priority is ${priority}.` : ''}${holder ? ` ${holder} holds it.` : ''} Next, ${next}.`,
+      escape(id), ` data-stage="${escape(stage ?? 'VERIFY')}"`)}</li>`;
+    const ul = (items) => (items.length ? `<ul class="fun-tokens">${items.map(token).join('')}</ul>` : '');
+    const about = `A station in the life of a task: ${what}.${next ? ` Next, ${next}.` : ''}${count === null ? ' How many tasks stand here is not known.' : ''}${more > 0 ? ` ${more} more than an hour ago.` : ''}`;
+    const stop = thing('fun-stop', key, href, about, `<b>${count ?? '–'}</b> <span class="fun-name">${name}</span>${more > 1 ? `<span class="fun-more-here">+${more} in the last hour</span>` : ''}`, ` style="--fill:${Math.min(100, Math.round(16 * Math.sqrt(count ?? 0)))}%"`);
+    return `<li class="fun-station${count ? '' : ' empty'}" data-key="${key}" data-stage="${stages[0] ?? 'VERIFY'}" style="--i:${i}">${stop}${list.filter((w) => w.from === name).map((w) => wayLink(w, w.key === view.way)).join('')}<div class="fun-here">${folded(name, tasks, SHOWN, ul)}</div></li>`;
+  };
+  const rows = STATIONS.map((s, i) => {
+    const tasks = known.flatMap(({ project, at, busy }) => at[i].tasks.map((task) => ({ ...task, project, busy: busy.has(task.id) }))).sort((a, b) => b.busy - a.busy);
+    const landing = s.name === 'Landing' && state.projects.find((p) => p.landing);
+    return station(s.name, i, s, tasks, known.length ? tasks.length : null, landing ? landingPage(landing.key, landing.landing.id) : one ? page(one.key, 'tasks') : '/overview');
+  });
+  const done = view.history ? list.filter((w) => w.to === 'Done').reduce((n, w) => n + w.day.length, 0) : null;
+  rows.push(station('Done', STATIONS.length, { what: 'its result was accepted in the last day', next: '', stages: ['DONE'] }, [], done, one ? page(one.key, 'tasks') : '/overview'));
+  const chosen = list.find((w) => w.key === view.way);
+  return part('way', 'The way of a task', `<p class="fun-quiet fun-key">${view.history ? 'On each way: tasks in the <b>last hour</b> · in the last day' : 'What moved between the stations is still being read.'}</p>
+<ol class="fun-stations" style="--above:${above};--below:${below};--rows:${'30px '.repeat(above)}92px ${'30px '.repeat(below)}auto">${rows.join('')}</ol>${chosen ? went(state, chosen) : ''}`);
+}
+
+// What the strip of the last day shows, worked out again when the history changes or ten minutes have passed.
+const kept = new WeakMap();
+function lastDay(history, now) {
+  const slot = Math.floor(now / 600000), had = kept.get(history.projects);
+  if (had?.slot === slot) return had;
+  const bars = Array.from({ length: 48 }, (_, i) => amount(history, now - DAY + ((i + 1) * HOUR) / 2)), seen = new Set();
+  const marks = history.projects.flatMap((p) => p.events.flatMap((e) => {
+    if (e.kind === 'version') return [{ kind: 'version', at: e.at }];
+    if (e.kind === 'landing-ended') return [{ kind: e.outcome === 'given up' ? 'failure' : 'landing', at: e.at }];
+    if (e.kind !== 'run-ended' || seen.has(e.id)) return [];
+    seen.add(e.id);
+    return ['passed', 'cancelled'].includes(e.verdict) ? [] : [{ kind: 'failure', at: e.at }];
+  })).filter((m) => Date.parse(m.at) > now - DAY);
+  const value = { slot, bars, marks };
+  kept.set(history.projects, value);
+  return value;
+}
+
+const SIGNS = [['landing', 'landing'], ['version', 'new version'], ['failure', 'failure']];
+export function strip(view) {
+  if (!view.history) return '';
+  const now = nowOf(view), { bars, marks } = lastDay(view.history, now), most = Math.max(10, ...bars), past = view.at !== null && view.at !== undefined;
+  const value = past ? Math.round((view.at - now) / 60000) : 0, said = past ? `${clockOf(view.at)}, ${agoOf(view.at, now)}` : 'Now';
+  const left = (t) => `${(100 * (1 - (now - t) / DAY)).toFixed(2)}%`;
+  return `<section class="fun-time" data-key="part:time" aria-label="The last day">
+<button type="button" class="fun-play" data-key="do:play" data-do="play">${view.playing ? 'Pause' : past ? 'Play on' : 'Play the last day'}</button>
+<div class="fun-strip" data-key="strip"><span class="fun-bars" aria-hidden="true">${bars.map((n) => `<i style="height:${Math.round((n / most) * 100)}%"></i>`).join('')}</span>
+<span class="fun-marks" aria-hidden="true">${marks.map((m) => `<i class="${m.kind}" style="left:${left(Date.parse(m.at))}"></i>`).join('')}</span>
+<input type="range" id="fun-handle" data-key="handle" aria-label="The time shown" min="-1440" max="0" step="1" value="${value}" aria-valuetext="${escape(said)}"></div>
+<span class="fun-when" data-key="when">${past ? `<button type="button" class="fun-play" data-key="do:now" data-do="now">Back to now</button>` : 'Now'}</span>
+<p class="fun-signs" data-key="signs"><span>a day ago</span>${SIGNS.map(([kind, name]) => `<span><i class="${kind}" aria-hidden="true"></i>${name}</span>`).join('')}<span>how much went on<i class="bar" aria-hidden="true"></i></span></p></section>`;
+}

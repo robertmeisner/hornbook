@@ -153,7 +153,7 @@ test('the page draws each way with its tasks of the last hour and day, says it i
   const now = live({ tasks: [{ id: 'DH-2', title: 'Two', stage: 'IMPLEMENTING' }] });
   const way = (html, key) => new RegExp(`<a [^>]*data-key="way:${key}"[\\s\\S]*?</a>`).exec(html)?.[0].replace(/&gt;/g, '>') ?? '';
   const html = draw(now, { history });
-  assert.match(way(html, 'Ready:Build'), /aria-description="[^"]*1 task[^"]*last hour[^"]*5 [^"]*last day/, 'four starts of three tasks and the newest one');
+  assert.match(way(html, 'Ready:Build'), /aria-description="[^"]*1 task[^"]*last hour[^"]*4 [^"]*last day/, 'the three builds of the day and the newest one');
   assert.match(way(html, 'Build:Ready'), /aria-description="[^"]*back[^"]*"/i, 'the way back says so');
   assert.match(way(html, 'To accept:Done'), /No task/, 'a way nobody went says so too');
   assert.doesNotMatch(html, /Back to now/);

@@ -110,7 +110,7 @@ Read it for improvements worth a follow-up. The coordinator may file a follow-up
 
 ### What it shows
 
-The task's records over time as a timeline grouped by the stage each record moved it to, with the time since each. A review says whether it approved the work or asked for changes, and a workflow run's records are one line that links the run, as `Build passed` and `Build blocked` do. Every record is told in words. Decisions, returns, pauses and the landing are marked, and a rejection, a return or a pause says why. Equal records that follow each other are one entry with their number. All receipts opens the full list.
+The task's records over time as a timeline grouped by the stage each record moved it to, with the time since each. A review says whether it approved the work or asked for changes, and a workflow run's records are one line that links the run, as `Build passed`, `Build blocked` and `Build cancelled` do. Whether a build was cancelled comes from the run journal of this computer; a build run on another computer is named as its record says. Every record is told in words. Decisions, returns, pauses and the landing are marked, and a rejection, a return or a pause says why. Equal records that follow each other are one entry with their number. All receipts opens the full list.
 
 ### The rule
 

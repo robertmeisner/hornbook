@@ -364,8 +364,8 @@ test('Done lists every project\'s tasks by the time they were finished, newest f
   assert.match(OVERVIEW_VIEW.style, /^@media \(max-width:760px\)\{[^@]*\.ov-label\{display:inline\}/m, 'a phone shows it');
 });
 
-// DH-2876: a run a person or agent stopped is no failure; every recorded cancel counts, one with no name supplied too.
-test('a run stopped on purpose is counted apart from the failed ones, in grey, and one whose journal names nobody is shown as before', async () => {
+// DH-2876: a run a person or agent stopped is no failure; every recorded cancel counts, one without a name too (DH-2908).
+test('a run stopped on purpose is counted apart from the failed ones, in grey, and one without a name says so', async () => {
   const dir = box('stopped-apart').root;
   const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const heading = (panel) => /<h2>([\s\S]*?)<\/h2>/.exec(panel)[1];
@@ -376,20 +376,17 @@ test('a run stopped on purpose is counted apart from the failed ones, in grey, a
     return section(await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns }, projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics }), 'ov-done');
   };
   const row = (panel, n) => new RegExp(`<tr[^>]*data-key="failed:shop:${runId(n)}"[^>]*>[\\s\\S]*?</tr>`).exec(panel)[0];
-  for (const by of ['human:pat', 'name not supplied']) {
+  for (const [by, said] of [['human:pat', 'human:pat'], ['name not supplied', 'no name recorded'], ['', 'no name recorded']]) {
     const panel = await panelOf(null, by);
     assert.equal(text(heading(panel)), 'Done, last 24 hours 0 1 open · 1 failed · 1 cancelled', 'what still needs work comes first');
     assert.match(heading(panel), /<span class="badge ov-failed-badge"[^>]*>1 open · 1 failed<\/span>/, 'the red part counts the failed run alone');
     assert.match(row(panel, 1), /sign-failed[\s\S]*Blocked[\s\S]*<strong>Open<\/strong>/);
-    assert.match(row(panel, 2), new RegExp(`data-settled[\\s\\S]*<span class="sign sign-stopped">[\\s\\S]*?Cancelled</span></span> · ${by}</td>`));
+    assert.match(row(panel, 2), new RegExp(`data-settled[\\s\\S]*<span class="sign sign-stopped">[\\s\\S]*?Cancelled</span></span> · ${said}</td>`));
     assert.doesNotMatch(row(panel, 2), /sign-failed|Blocked/, 'no red sign');
     const only = await panelOf(by);
     assert.equal(text(heading(only)), 'Done, last 24 hours 0 1 cancelled');
     assert.doesNotMatch(heading(only), /ov-failed-badge/, 'nothing in the heading is red');
   }
-  const unnamed = await panelOf('');
-  assert.equal(text(heading(unnamed)), 'Done, last 24 hours 0 1 open · 1 failed', 'a stop nobody is named for is counted as before');
-  assert.match(row(unnamed, 1), /sign-failed[\s\S]*<strong>Open<\/strong>/);
 });
 
 // DH-2898: a count of failed attempts is a call for help only while one is open.

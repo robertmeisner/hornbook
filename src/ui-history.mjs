@@ -120,12 +120,14 @@ function entry(rows, now, project) {
 const same = (a, b) => ['type', 'outcome', 'reason', 'returnTo', 'finished', 'attestation'].every((k) => (a[k] ?? null) === (b[k] ?? null)) && a.actor?.id === b.actor?.id && sessionOf(a) === sessionOf(b);
 
 // rows: the history rows in the order they were written; now: the current time in ms; project: its key, for the links
-// to its runs. Returns the card's inner HTML.
-export function historyCard(rows, now, project = null) {
+// to its runs; cancelled: whether the build of a `run` row was cancelled, which the timeline then says (DH-2908), while
+// the raw list keeps the record's own word. Returns the card's inner HTML.
+export function historyCard(rows, now, project = null, cancelled = () => false) {
   if (!rows?.length) return '<ul class="history"><li class="empty">No receipts.</li></ul>';
   const groups = [];
   let stage = 'REFINING';
-  for (const r of rows) {
+  for (const row of rows) {
+    const r = sessionOf(row) && cancelled(row) ? { ...row, outcome: 'cancelled' } : row;
     stage = stageOf(r, stage);
     if (groups.at(-1)?.stage !== stage) groups.push({ stage, entries: [] });
     const entries = groups.at(-1).entries;

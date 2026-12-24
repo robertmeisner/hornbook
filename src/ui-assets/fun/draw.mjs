@@ -3,7 +3,7 @@
 // in `data-key` and says in `aria-description` what it is and what comes next (page.mjs shows those words in a bubble).
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { agoOf, clockOf, flow, nowOf, strip } from './flow.mjs';
-import { first, sentence, told, working } from './now.mjs';
+import { first, sentence, told, working, worthTelling } from './now.mjs';
 import { amount } from './past.mjs';
 
 const SHOWN = { waits: 3, lately: 6 };
@@ -97,7 +97,7 @@ function landings(state) {
 const NEXT = { run: 'Its page shows each step and how it ended.', landing: 'Its page shows what landed and how the checks went.', version: 'New runs start on this version.', accepted: 'The task is done.', step: 'The task’s page shows it with everything before it.' };
 function lately(state, view) {
   const seen = new Set();
-  const items = state.projects.flatMap((project) => project.lately.map((event) => ({ event, project }))).sort((a, b) => (a.event.at < b.event.at ? 1 : -1))
+  const items = state.projects.flatMap((project) => project.lately.filter(worthTelling).map((event) => ({ event, project }))).sort((a, b) => (a.event.at < b.event.at ? 1 : -1))
     // The records of one task are one line, the newest.
     .filter(({ event, project }) => {
       if (event.kind !== 'step' && event.kind !== 'accepted') return true;

@@ -74,7 +74,7 @@ The tasks accepted in the last 24 hours, the newest on top, also across projects
 
 Under them come the failed attempts of the same 24 hours: each run that ended without success, with its task, title, workflow (linked to its run), the step where it stopped, when it started and the reason in one line; on a phone the row reads as two lines, the reason last. The reason is one plain sentence, the same one the run's own page opens with. It says what actually stopped the run, not a summary such as "gate final-gate is failed": the review and its first blocking finding, the check that failed and its first failing test, the limit hb stopped it at, the question that waits for an answer, or the step that failed and what it said. A cancelled run says who cancelled it, or that this was not recorded, and names a step that had failed before. When there is more to read, the sentence opens the full message on a click. While one is still open, the heading shows the open ones first and then all that failed, the open ones among them, in red, for example `1 open · 2 failed`. Once none is open it says so quietly, for example `14 failed, all settled`.
 
-A run somebody cancelled is not a failure. The heading counts it apart, for example `1 cancelled`, and its row has a grey sign followed by who cancelled it. A task accepted in the same window appears in both lists if it had a failed attempt.
+A run somebody cancelled is not a failure. The heading counts it apart, for example `1 cancelled`, and its row has a grey sign followed by who cancelled it, or by `no name recorded` when nobody recorded who did. A task accepted in the same window appears in both lists if it had a failed attempt.
 
 **Open** rows have a coloured stripe and name the person or agent the task waits on when Needs you or With agents lists them. A quieter row links to the latest retry in the same project with the same known task and workflow. **Passed later** means the retry passed after the failure. **Running now** means it started after the failure and is still running. Select the workflow name for the original run. The short reason keeps the failed check visible. Select a folded reason to read it in full.
 
@@ -82,7 +82,7 @@ A run somebody cancelled is not a failure. The heading counts it apart, for exam
 
 A task counts when it is DONE and its latest owner decision is an acceptance recorded in the 24 hours before the page's report was read. A rejected or older task is not listed.
 
-A failed attempt is a run of any workflow that ended failed, blocked or interrupted in the 24 hours before the page was read; a passed run or an older one is not listed. A run counts as cancelled when somebody cancelled it with `hb run --cancel`; a stopped run whose record names nobody counts as failed.
+A failed attempt is a run of any workflow that ended failed, blocked or interrupted in the 24 hours before the page was read; a passed run or an older one is not listed. A run counts as cancelled when the run journal names who cancelled it, or when its record says it was cancelled before anything in it failed. A run that hb stopped itself, for instance at a spending limit, counts as failed.
 
 ### How to use it
 

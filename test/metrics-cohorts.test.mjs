@@ -397,3 +397,26 @@ test('profiled builds and launches use verified historical variants across both 
   write(roster, {});
   assert.equal(sourcesOf(f.project).cohorts.ofRun('previous'), 'unknown');
 });
+
+test('DH-2885 a workflow file no run selected is checked against its bytes but not parsed, so it costs no other run its cohort', () => {
+  const f = fixture('unused-profile');
+  const release = 'rel-frontier', workflow = 'hornbook-task', now = '2026-11-16T08:00:00Z';
+  const dir = path.join(f.state, 'releases', release);
+  const file = path.join(dir, 'release.json');
+  const yamlOf = (id) => path.join(dir, 'provider-profiles', id, `${workflow}.yaml`);
+  const mappings = { astra: buildMapping('codex', 'gpt-6.3-astra', { work: 'low', review: 'high' }), opus: buildMapping('claude', 'claude-opus-5-5'), unused: buildMapping('claude', 'claude-haiku-5-5') };
+  const profiles = Object.entries(mappings).map(([id, steps]) => {
+    fs.mkdirSync(path.dirname(yamlOf(id)), { recursive: true });
+    fs.writeFileSync(yamlOf(id), 'nodes:\n' + Object.entries(steps).map(([name, b]) => `  - id: ${name}\n    provider: ${b.provider}\n    model: ${b.model}\n    effort: ${b.effort}\n    prompt: x\n`).join(''));
+    // The unused profile's recorded models are not those of its file.
+    return { id, variants: { [workflow]: hashFile(yamlOf(id)) }, models: { [workflow]: id === 'unused' ? mappings.astra : steps } };
+  });
+  const providerProfiles = { runtime: 'profile-selection', profiles };
+  write(file, { ...JSON.parse(fs.readFileSync(file)), providerProfiles });
+  write(path.join(dir, 'provider-profiles.json'), providerProfiles);
+  for (const { id, variants } of profiles.slice(0, 2)) f.run(id, now, { record: { profile: { id, workflow, variant: variants[workflow] } } });
+  const cohorts = () => { const s = sourcesOf(f.project); return ['astra', 'opus'].map((id) => s.cohorts.ofRun(id)); };
+  assert.deepEqual(cohorts(), [key('codex/gpt-6.3-astra', 'low', 'high'), FRONTIER]);
+  fs.appendFileSync(yamlOf('unused'), '# changed\n');
+  assert.deepEqual(cohorts(), ['unknown', 'unknown'], 'a file whose bytes changed makes the release\'s profiles unverifiable');
+});

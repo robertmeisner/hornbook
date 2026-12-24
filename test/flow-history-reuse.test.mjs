@@ -238,3 +238,25 @@ test('AC #4 a corrupt kept file or one of another format is ignored and replaced
     assertSame(warm.history, expected);
   }
 });
+
+test('DH-2885 a replay stopped before its last commit goes on from there and equals a fresh one', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const f = ledger('reuse-stopped');
+  const head = f.makeCodeCommit(f.c1, 'last');
+  const last = f.ledger.commit('2026-11-02T03:00:00Z', [
+    f.ledger.receipt('APP-2', 'run', 'codex:w1', 'implementer', '2026-11-02T03:00:00Z', { run: 'r-2', head, verdict: 'passed' }),
+    f.ledger.receipt('APP-2', 'review', 'claude:rev', 'coordinator', '2026-11-02T03:00:00Z', { base: f.baseCommit, head, findings: [] }),
+  ]);
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
+    // Each question about the delivered commit takes three minutes; the one about the last commit's head stops the replay.
+    if (args.join(' ').includes(head)) throw new Error('stopped');
+    if (args.join(' ').includes(f.c1)) t.mock.timers.tick(180_000);
+    return original.call(this, command, args, options);
+  };
+  syncBuiltinESMExports();
+  try { assert.throws(() => readLedgerHistory(f.project), /stopped/); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+  const next = read(f);
+  assert.deepEqual(next.logs, [[last]], 'only the last commit is read');
+  assertSame(next.history, fresh(f));
+});

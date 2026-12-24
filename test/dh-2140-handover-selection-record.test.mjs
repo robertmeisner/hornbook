@@ -30,12 +30,12 @@ const added = (repo, commit) => git(repo, 'diff-tree', '--no-commit-id', '--name
   .map((file) => [file, git(repo, 'show', `${commit}:${file}`)]);
 const show = (p, id) => task(p.project, ['show', id, '--json']);
 
-// A ledger of N tasks owned by human:robert, DH-1 claimed (so path-ownership has a claim to answer for) and DH-2 to DH-N
+// A ledger of N (or `count`) tasks owned by human:robert, DH-1 claimed (so path-ownership has a claim to answer for) and DH-2 to the last
 // written in one imported commit that carries the task script's trailers, as hb task verify requires.
-function ledger() {
+function ledger(count = N) {
   const p = fixtures.claimed();
   importCommits(p.remote, ref, [{ message: 'tasks\n\nHb-Actor: claude:coord\nHb-Release: test\nHb-Script: test',
-    files: Object.fromEntries(Array.from({ length: N - 1 }, (_, i) => taskFile(`DH-${i + 2}`))) }]);
+    files: Object.fromEntries(Array.from({ length: count - 1 }, (_, i) => taskFile(`DH-${i + 2}`))) }]);
   return p;
 }
 
@@ -164,4 +164,25 @@ test('AC3: a receipt whose shared list is missing, altered or lacks its task is 
     'receipts/DH-3/copied-handover.json': JSON.stringify(copied),
   } }]);
   ignored(absent.p, 'DH-3', 'receipts/DH-3/copied-handover.json');
+});
+
+// DH-2885: a named handover keeps its task list in each receipt; a replay works that list out once per receipt.
+test('DH-2885: a replay writes out the task list of a named handover once per receipt, however often the configuration changes', (t) => {
+  const p = ledger(20);
+  const ids = Array.from({ length: 20 }, (_, i) => `DH-${i + 1}`);
+  const words = { ...authorization('Appoint codex:new to all four roles for these twenty tasks.'), tasks: ids };
+  const handed = run(p.project, ['handover', ...ids, '--authorization', writeJsonFile(tmp(), 'authorization.json', words), '--json'], { as: next, cli: true });
+  assert.equal(handed.status, 0, handed.stderr);
+  importCommits(p.remote, ref, [1, 2, 3].map((n) => ({ files: { 'hb.json': JSON.stringify({ integration: `main-${n}` }) } })));
+  git(p.project, 'fetch', '-q', 'origin', `+${ref}:refs/remotes/origin/hb/backlog`);
+  const stringify = JSON.stringify;
+  let written = 0;
+  t.mock.method(JSON, 'stringify', (value, ...rest) => {
+    if (value && typeof value === 'object' && Array.isArray(value.requested) && Array.isArray(value.tasks) && value.ledger) written += 1;
+    return stringify(value, ...rest);
+  });
+  const { tipModel } = readLedgerHistory(p.project);
+  t.mock.restoreAll();
+  for (const id of ids) assert.equal(effectiveRoles(tipModel, tipModel.tasks.get(id)).coordinator.holder, next, id);
+  assert.equal(written, 20, 'once per receipt');
 });

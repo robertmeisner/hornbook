@@ -183,3 +183,38 @@ test('DH-1809 AC #2 saved answers, patch ids included, stay warm after an older 
   assert.deepEqual(warm.history, cold.history);
   assert.deepEqual(warm.gates, []);
 });
+
+// DH-2885: a kept replay's missing commits are asked about together. APP-1 to APP-3 are verified on commits the repository lacks.
+test('DH-2885 commits a kept replay found missing are checked in one git process, and none is asked about again', () => {
+  const f = makeLedgerFixture('missing-together');
+  f.ledger.init('2026-11-01T00:00:00Z');
+  const missing = ['a', 'b', 'c'].map((c) => c.repeat(40));
+  const tasks = missing.map((head, i) => ({ head, ...f.ledger.taskSpec(`APP-${i + 1}`, { created_date: '2026-11-02 00:00' }) }));
+  f.ledger.commit('2026-11-02T01:00:00Z', tasks.flatMap((t) => [
+    [t.file, t.raw],
+    f.ledger.receipt(t.id, 'draft', 'claude:drafter', 'coordinator', '2026-11-02T00:00:00Z', { taskVersion: t.version }),
+    f.ledger.receipt(t.id, 'grill', 'codex:rev', 'coordinator', '2026-11-02T00:00:00Z', { taskVersion: t.version, findings: [] }),
+    f.ledger.receipt(t.id, 'po-decision', 'human:alice', 'po', '2026-11-02T00:00:00Z', { outcome: 'approve', taskVersion: t.version, channel: 'ok' }),
+    f.ledger.receipt(t.id, 'claim', 'codex:w1', 'implementer', '2026-11-02T00:00:00Z', { taskVersion: t.version, branch: `hb/task/${t.id}`, baseline: f.baseCommit }),
+    f.ledger.receipt(t.id, 'run', 'codex:w1', 'implementer', '2026-11-02T01:00:00Z', { run: `r-${t.id}`, head: t.head, verdict: 'passed' }),
+    f.ledger.receipt(t.id, 'review', 'claude:rev', 'coordinator', '2026-11-02T01:30:00Z', { base: f.baseCommit, head: t.head, findings: [] }),
+    f.ledger.receipt(t.id, 'verify', 'claude:coord', 'coordinator', '2026-11-02T02:00:00Z', {
+      integrated: t.head, integration: 'main', range: { base: f.baseCommit, head: t.head }, reviewedHead: t.head, checks: [{ name: 'test', exitCode: 0 }],
+    }),
+  ]));
+  read(f);
+  // A configuration change works every task out again, so each missing commit comes up again.
+  f.ledger.commit('2026-11-02T03:00:00Z', [['config.yml', 'project_name: changed\ntask_prefix: APP\n']]);
+  const naming = [];
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
+    if (command === 'git' && missing.some((sha) => `${args.join(' ')} ${options?.input ?? ''}`.includes(sha))) naming.push(args.slice(0, 2).join(' '));
+    return original.call(this, command, args, options);
+  };
+  syncBuiltinESMExports();
+  let continued;
+  try { continued = readLedgerHistory(f.project); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+  assert.equal(naming.length, 1, `one git process names the missing commits, not ${naming.join(', ')}`);
+  const { tipModel, ...history } = continued;
+  assert.deepEqual(history, read(f).history, 'the history is that of a fresh replay');
+});

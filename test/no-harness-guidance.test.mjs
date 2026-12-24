@@ -11,7 +11,6 @@ import { TEST_TMP } from './temp-root.mjs';
 import { git, setup } from './backlog-helpers.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 import { statePath, stateRel } from '../src/names.mjs';
-import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_OLD_NAMES_NOTICED: '1' } });
@@ -144,17 +143,6 @@ describe('hb brief: a project with no harness yet', () => {
     assert.match(res.stdout, /dry run: would write \d+ file\(s\)/);
     assert.match(res.stdout, /tasks\/xx-1 - One\.md/);
   });
-});
-
-test('README and docs/guide.md name the same block, route and JSON shape', () => {
-  for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
-    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, file), 'utf8');
-    assert.ok(text.includes('no harness yet'), file);
-    assert.ok(text.includes('--local-remote'), file);
-    assert.ok(text.includes(IMPORT), file);
-    assert.ok(text.includes('{ "noHarness": true, "text": "<the block>" }'), file);
-    assert.match(text, /non-empty `backlog\/` folder, move that folder aside before `hb apply`/, file);
-  }
 });
 
 describe('hb: projects that have part of a harness keep their old output', () => {

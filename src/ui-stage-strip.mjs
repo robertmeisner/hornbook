@@ -1,7 +1,8 @@
 // DH-1886: the stage strip hb ui draws on a project's Overview (and per project on All projects), one row of tiles IDEA to
 // ACCEPTANCE, each the stage's task count and a link to that stage's column on the Tasks board (`?layout=board`, DH-2344). The in-flight stages
 // (REFINING to ACCEPTANCE) carry a bar scaled to the largest of their counts, and the stage flow-pace's pileUp names piles
-// up with its reason (DH-2196). The shell adds STAGE_STRIP_STYLE to every page once, so both views draw it alike.
+// up with its reason (DH-2196). DH-2876: All projects draws the compact form, one line per project: quiet zeros, no bars, and
+// the reason as the mark's hover text. The shell adds STAGE_STRIP_STYLE to every page once, so both views draw it alike.
 import { STAGES, escapeHtml as esc } from './ui-components.mjs';
 
 const OPEN = STAGES.slice(0, -1);
@@ -9,7 +10,7 @@ const FLIGHT = OPEN.slice(1);
 
 // `list` is the page's task list `{ tasks }`, or `{ error }` when it cannot be read: then the strip says missing with the
 // reason, never zeros. `pile` is pileUp's `{ stage, note }`, or null when no stage piles up or the history cannot be read.
-export function stageStrip(projectKey, list, pile = null) {
+export function stageStrip(projectKey, list, pile = null, { compact = false } = {}) {
   if (list.error) return `<p class="strip-none">Tasks per stage: <span class="gap">missing</span> (the task list cannot be read: ${esc(list.error)})</p>`;
   const count = new Map(OPEN.map((s) => [s, 0]));
   for (const t of list.tasks ?? []) if (count.has(t.stage)) count.set(t.stage, count.get(t.stage) + 1);
@@ -17,10 +18,11 @@ export function stageStrip(projectKey, list, pile = null) {
   const base = `/p/${encodeURIComponent(projectKey)}/tasks?layout=board#stage-`;
   const tiles = OPEN.map((s) => {
     const n = count.get(s), on = s === pile?.stage;
-    const bar = FLIGHT.includes(s) ? `<span class="strip-bar"><span style="width:${max ? Math.round((n / max) * 100) : 0}%"></span></span>` : '';
-    return `<li data-stage="${s}" data-key="${esc(`stage:${projectKey}:${s}`)}"><a class="strip-tile${on ? ' strip-pile' : ''}" href="${base}${s}"><span class="strip-name">${s}</span><span class="strip-count">${n}</span>${bar}${on ? `<span class="strip-note">piles up here</span><span class="strip-why">${esc(pile.note)}</span>` : ''}</a></li>`;
+    const bar = !compact && FLIGHT.includes(s) ? `<span class="strip-bar"><span style="width:${max ? Math.round((n / max) * 100) : 0}%"></span></span>` : '';
+    const note = !on ? '' : compact ? `<span class="strip-note" title="${esc(pile.note)}">piles up here</span>` : `<span class="strip-note">piles up here</span><span class="strip-why">${esc(pile.note)}</span>`;
+    return `<li data-stage="${s}" data-key="${esc(`stage:${projectKey}:${s}`)}"><a class="strip-tile${on ? ' strip-pile' : ''}${compact && !n ? ' strip-zero' : ''}" href="${base}${s}"><span class="strip-name">${s}</span><span class="strip-count">${n}</span>${bar}${note}</a></li>`;
   });
-  return `<ol class="stage-strip" aria-label="Tasks per stage">${tiles.join('')}</ol>`;
+  return `<ol class="stage-strip${compact ? ' strip-compact' : ''}" aria-label="Tasks per stage">${tiles.join('')}</ol>`;
 }
 
 // Keep each track inside its tile and let long pile-up reasons wrap without widening the column.
@@ -39,5 +41,8 @@ export const STAGE_STRIP_STYLE = `
 .strip-pile .strip-bar>span{background:linear-gradient(90deg,transparent,var(--warn) 60%);box-shadow:0 0 10px color-mix(in srgb,var(--warn) 70%,transparent)}
 .strip-note{font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--warn)}
 .strip-why{contain:inline-size;font-size:var(--text-xs);color:var(--muted)}
+.strip-compact .strip-tile{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:6px 10px}
+.strip-compact .strip-count{font-size:var(--text-md)}
+.strip-zero .strip-count{color:var(--muted);font-weight:var(--weight-text)}
 .strip-none{margin:0;color:var(--muted)}
 `;

@@ -348,16 +348,17 @@ test('Done lists every project\'s tasks by the time they were finished, newest f
     project('lab', [['DH-1', 30]], [build(4, 'DH-1', 'passed', 45, 35)]),
   ];
   const page = (all) => OVERVIEW_VIEW.route({ project: projects[0], parts: all ? ['overview'] : ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns }, projects, read: async () => ({ tasks: [] }), metrics: noMetrics });
-  const landed = section(await page(true), 'ov-done');
+  const finished = (html) => section(html, 'ov-done').split('id="failed-attempts"')[0];
+  const landed = finished(await page(true));
   assert.deepEqual(head(landed), COLUMNS);
   assert.deepEqual([...landed.matchAll(/<tr data-key="done:([^"]*)"/g)].map((m) => m[1]), ['shop:DH-2', 'lab:DH-1', 'shop:DH-1'], 'newest on top, across projects');
-  for (const [i, [finished, started, spent]] of [[-10, -200, '3 h 10 min'], [-30, -45, '15 min 00 s'], [-50, -90, '40 min 00 s']].entries()) {
+  for (const [i, [ended, started, spent]] of [[-10, -200, '3 h 10 min'], [-30, -45, '15 min 00 s'], [-50, -90, '40 min 00 s']].entries()) {
     const cells = rows(landed)[i];
-    assert.deepEqual([timeOf(cells[0]).datetime, timeOf(cells[5]).datetime, text(cells[6])], [iso(finished * MIN), iso(started * MIN), spent], `row ${i + 1}: Started is the first build's start, and Elapsed runs from it to Finished`);
+    assert.deepEqual([timeOf(cells[0]).datetime, timeOf(cells[5]).datetime, text(cells[6])], [iso(ended * MIN), iso(started * MIN), spent], `row ${i + 1}: Started is the first build's start, and Elapsed runs from it to Finished`);
     assert.match(cells[0], /^<span class="ov-label">Finished <\/span><time/, 'a phone, which has no header row, names the date');
     assert.match(cells[5], /^<span class="ov-label">Started <\/span><time/);
   }
-  const own = section(await page(false), 'ov-done');
+  const own = finished(await page(false));
   assert.deepEqual(rows(own).map((r) => text(r[1])), ['DH-2', 'DH-1'], 'a project\'s own page is ordered the same way');
   assert.match(OVERVIEW_VIEW.style, /^\.ov-label\{display:none\}$/m, 'a wide window has the header row and shows no label');
   assert.match(OVERVIEW_VIEW.style, /^@media \(max-width:760px\)\{[^@]*\.ov-label\{display:inline\}/m, 'a phone shows it');

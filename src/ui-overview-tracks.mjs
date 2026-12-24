@@ -1,10 +1,11 @@
 // DH-1779: the Overview's Running now shows all work in motion. Under each run's row one track of its steps in order,
 // each the shared step-state sign: from the step graph the page drew (the newest active runs a console draws), else
-// from the workflow's installed definition with only the step Archon's run list names given a state. A run with no task
+// from the workflow's installed definition with the step Archon's run list names and, for the newest runs, the states the
+// Overview's own background reading brought (DH-2876, src/ui-run-state.mjs). A run with no task
 // is titled by the first sentence of its workflow's about, and the open lane gets its own Landing row from laneState.
 import { runStep } from './run-step.mjs';
 import { SIGNS, chip, dash, escapeHtml as esc, signOf, taskLink } from './ui-components.mjs';
-import { duration, stateWord } from './ui-flow.mjs';
+import { SCRIPT, duration, stateWord } from './ui-flow.mjs';
 import { laneState } from './lane.mjs';
 import { landingHref, landingStep } from './ui-landing.mjs';
 import { readDefinition } from './workflow-definitions.mjs';
@@ -21,14 +22,56 @@ export function definitionsOf(dir) {
 // The first sentence of a workflow's about, or '' without one.
 export const aboutSentence = (definition) => definition?.about?.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? definition?.about ?? '';
 
-// A run's steps as [{ id, state, about }] (state null where it was not read; about the drawn node's, else the
+// The page drew this run's steps from a console, so no other reading is needed.
+export const drawnSteps = (drawn) => Boolean(drawn && !drawn.summary.unread && drawn.summary.graph.nodes.length);
+
+const SETTLED = new Set(['completed', 'skipped', 'failed']);
+const MOVING = new Set(['running', 'waiting']);
+
+// DH-2876: the state of step `id` from the run list's `named` steps and the `states` a background reading brought, which
+// can be some seconds older or newer than the list. The list says what is on the move unless the reading saw that step
+// end; a step only the reading calls running counts when the reading is the newer one. Anything else stays null, unknown.
+function stateOf(id, run, named, states) {
+  const read = states && Object.hasOwn(states, id) ? states[id] : null;
+  const moving = run.status === 'paused' ? 'waiting' : 'running';
+  if (SETTLED.has(read)) return read;
+  if (named.includes(id)) return moving;
+  if (MOVING.has(read)) return !named.length || named.some((n) => SETTLED.has(states[n])) ? moving : null;
+  return read === 'pending' ? read : null;
+}
+
+// A run's steps as [{ id, state, about, kind }] (state null where it was not read; about the drawn node's, else the
 // definition's, else null), or null when neither source can say.
-function stepsOf(run, drawn, definition) {
-  const about = new Map((definition?.nodes ?? []).map((n) => [n.id, n.about ?? null]));
-  if (drawn && !drawn.summary.unread && drawn.summary.graph.nodes.length) return drawn.summary.graph.nodes.map((n) => ({ id: n.id, state: n.state, about: n.about ?? about.get(n.id) ?? null }));
+function stepsOf(run, drawn, definition, states) {
+  const known = new Map((definition?.nodes ?? []).map((n) => [n.id, n]));
+  if (drawnSteps(drawn)) return drawn.summary.graph.nodes.map((n) => ({ id: n.id, state: n.state, about: n.about ?? known.get(n.id)?.about ?? null, kind: known.get(n.id)?.kind ?? n.kind }));
   if (!definition?.nodes?.length) return null;
-  const named = runStep(run)?.split(', ');
-  return definition.nodes.map((n) => ({ id: n.id, state: named?.includes(n.id) ? (run.status === 'paused' ? 'waiting' : 'running') : null, about: n.about ?? null }));
+  const named = runStep(run)?.split(', ') ?? [];
+  return definition.nodes.map((n) => ({ id: n.id, state: stateOf(n.id, run, named, states), about: n.about ?? null, kind: n.kind }));
+}
+
+// DH-2876: the track as a phone's one line, 'Step 4 of 9', or '' when the numbers are not known. It counts the steps a
+// person knows, those an AI or a person does; scripts only prepare, check or clean up, and count only in a workflow of
+// scripts alone. An active script takes the number of the last counted step before it. Review rounds count once they have
+// started, so the total grows with a new round and never goes back; while it is unknown whether a later round started
+// before the active step, there is no line.
+const roundOf = (id) => Number(/-r(\d+)$/.exec(id)?.[1] ?? 0);
+function shortLine(run, steps) {
+  const named = runStep(run)?.split(', ') ?? [], ids = new Set(steps.map((s) => s.id));
+  const at = (test) => steps.flatMap((s, i) => (test(s) ? [i] : []));
+  const moving = at((s) => MOVING.has(s.state));
+  // Between two steps nothing moves: the run is still at the step the list names.
+  const active = moving.length ? moving : at((s) => named.includes(s.id));
+  if (!active.length || named.some((id) => !ids.has(id))) return '';
+  const round = Math.max(0, ...steps.filter((s) => ![null, 'pending', 'skipped'].includes(s.state)).map((s) => roundOf(s.id)));
+  const told = new Set(steps.filter((s) => s.state !== null).map((s) => roundOf(s.id)));
+  if (steps.slice(0, active.at(-1)).some((s) => roundOf(s.id) > round && !told.has(roundOf(s.id)))) return '';
+  const scripts = steps.every((s) => SCRIPT.has(s.kind));
+  const counted = at((s) => (scripts || !SCRIPT.has(s.kind)) && roundOf(s.id) <= round);
+  const numbers = [...new Set(active.map((a) => counted.filter((i) => i <= a).length))].filter(Boolean);
+  if (!numbers.length) return '';
+  const said = numbers.length === 1 ? `Step ${numbers[0]}` : `Steps ${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
+  return `<span class="ov-steps-short">${said} of ${counted.length}</span>`;
 }
 
 // One step: the shared sign icon, the step id its accessible name; the step on the move names itself.
@@ -91,11 +134,12 @@ export const TRACK_SCRIPT = `(() => {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const d of tips()) d.open = false; });
 })();`;
 
-// The track row under a run's row, spanning `columns`; '' when its steps cannot be read.
-export function trackRow(key, run, drawn, definition, columns) {
-  const steps = stepsOf(run, drawn, definition);
+// The track row under a run's row, spanning `columns`; '' when its steps cannot be read. `states` is what the background
+// reading last said of the run's steps, { id: state }, or null.
+export function trackRow(key, run, drawn, definition, columns, states = null) {
+  const steps = stepsOf(run, drawn, definition, states);
   if (!steps) return '';
-  return `<tr class="ov-track" data-key="${esc(`track:${key}:${run.id}`)}"><td colspan="${columns}"><ol class="ov-steps" aria-label="Steps of ${esc(run.workflow_name ?? 'the run')}">${steps.map(step).join('')}</ol></td></tr>`;
+  return `<tr class="ov-track" data-key="${esc(`track:${key}:${run.id}`)}"><td colspan="${columns}"><ol class="ov-steps" aria-label="Steps of ${esc(run.workflow_name ?? 'the run')}">${steps.map(step).join('')}</ol>${shortLine(run, steps)}</td></tr>`;
 }
 
 // The open lane of a project as its Landing row: { row } (none without an open lane) or { note } when its state cannot be
@@ -120,6 +164,8 @@ export const TRACK_STYLE = `
 table.ov-table tr:has(+tr.ov-track)>td{border-bottom:0}
 table.ov-table tr.ov-track>td{padding-top:0}
 .ov-steps{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;row-gap:4px;font-size:var(--text-xs);color:var(--muted)}
+.ov-steps-short{display:none}
+@media (max-width:760px){.ov-steps{display:none}.ov-steps-short{display:inline}table.ov-table tr.ov-track:not(:has(.ov-steps-short)){display:none}}
 .ov-step{display:inline-flex;align-items:center;gap:4px}
 .ov-step+.ov-step::before{content:"";width:14px;height:2px;margin:0 4px;border-radius:var(--radius-sm);background:var(--glass-line)}
 .ov-step.ov-unread .sign-icon{opacity:.5}

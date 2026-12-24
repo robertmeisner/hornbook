@@ -101,12 +101,11 @@ test('each project is one compact row: zeros are quiet, and the stage where work
 
 test('the page never waits for the history: it is drawn without the mark, which a later page shows', async () => {
   const { historyReader } = await import('../src/ui-overview-history.mjs').catch((e) => assert.fail(`the Overview reads the history beside its own reads: ${e.message}`));
-  let clock = 0;
-  const calls = [];
-  const history = historyReader({ now: () => clock, read: (p, args) => new Promise((resolve, reject) => { calls.push({ key: p.key, args, resolve, reject }); }) });
+  const calls = [], projects = [project('shop'), project('lab')];
+  const history = historyReader({ read: (p, args) => new Promise((resolve, reject) => { calls.push({ key: p.key, args, resolve, reject }); }) });
   const queued = [];
   const read = (p, args) => { queued.push(args[0]); return PILED(p); };
-  const marks = async () => strips(panel(await render([project('shop'), project('lab')], read, history))).filter((s) => s.strip.includes('strip-pile')).map((s) => s.name);
+  const marks = async () => strips(panel(await render(projects, read, history))).filter((s) => s.strip.includes('strip-pile')).map((s) => s.name);
   assert.deepEqual(await marks(), [], 'drawn at once, without a mark');
   await marks();
   assert.deepEqual(calls.map((c) => [c.key, c.args]), [['shop', ledgerHistory({ ledger: 'abc' })]], 'one history is read at a time, at the page\'s revision');
@@ -116,7 +115,6 @@ test('the page never waits for the history: it is drawn without the mark, which 
   assert.deepEqual(calls.map((c) => c.key), ['shop', 'lab'], 'then the next project\'s');
   calls[1].reject(new Error('history unreadable'));
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
-  clock += 60000;
   assert.deepEqual(await marks(), ['shop'], 'a history that cannot be read leaves its project without a mark');
   assert.equal(calls.length, 2, 'and is not read again at once');
   assert.ok(!queued.includes('history'), 'the reader that serves tasks and the board is never asked for it');

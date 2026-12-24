@@ -15,7 +15,7 @@ test('one link named Fun mode at the foot of the menu opens a page of its own wi
     const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(body)[1];
     const links = [...foot.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].filter((m) => text(m[2]) === 'Fun mode');
     assert.deepEqual(links.map((m) => m[1]), ['/fun'], `${rel}: one link at the foot`);
-    assert.ok(!/<nav class="sections"[\s\S]*?Fun mode[\s\S]*?<\/nav>/.test(body), `${rel}: the main menu leaves it out`);
+    assert.ok(!/<nav class="sections"[\s\S]*?<\/nav>/.exec(body)[0].includes('Fun mode'), `${rel}: the main menu leaves it out`);
   }
   const fun = await page.get('/fun');
   assert.equal(fun.status, 200);

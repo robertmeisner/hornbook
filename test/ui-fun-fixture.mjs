@@ -37,7 +37,7 @@ export function project(name, time, { tasks = [], needsYou = [], done = [] } = {
       p.journal({ launch: `l-${n}`, run: ID(n), workflow, task, at: time.iso(minutes) });
       const row = { ...runObject({ id: ID(n), workflow, status: 'running', origin: dir, codebase: { id: 'cb1' }, message: `Backlog task ${task} (version abc): Task` }), started_at: time.iso(minutes), transcript_path: path.join(root, 'logs', `${ID(n)}.jsonl`) };
       if (listed) p.runs.push(row);
-      steps.forEach((step, i) => p.log(n, ...(i ? [{ type: 'node_complete', step: steps[i - 1] }] : []), { type: 'node_start', step, ts: time.iso(minutes - 1) }));
+      steps.forEach((step, i) => p.log(n, ...(i ? [{ type: 'node_complete', step: steps[i - 1] }] : []), { type: 'node_start', step, ts: time.iso(Math.max(0, minutes - 1)) }));
     },
     end: (n, verdict = 'passed') => p.journal({ run: ID(n), workflow: 'hornbook-task', verdict, artifacts: path.join(root, 'artifacts', 'runs', ID(n)), at: time.iso() }),
     // The open landing `id` at its check, which another live process (the test's parent) runs.

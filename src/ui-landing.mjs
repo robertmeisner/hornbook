@@ -54,7 +54,7 @@ const STAGES = {
   'checks passed': ['Checks passed', 1, 'passed'], 'checks failed': ['Checks failed', 1, 'failed'], 'check interrupted': ['Checks stopped without a result', 1, 'interrupted'],
   pushed: ['Changes pushed', 2, 'running'], 'landed in part': ['Landing partly recorded', 2, 'blocked'], landed: ['Landing recorded', 2, 'passed'],
 };
-const STEPS = ['Merge', 'Full check', 'Land'];
+export const STEPS = ['Merge', 'Full check', 'Land'];
 
 // The stage a person sees: a pushed or partly recorded lane whose checks run again, stopped or failed shows them.
 function shownStage({ stage, since, checks, checking }) {

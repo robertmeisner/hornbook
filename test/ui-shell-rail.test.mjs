@@ -16,8 +16,8 @@ import { REGISTERED } from '../src/ui-views.mjs';
 const project = { key: 'shop', name: 'shop', menu: [{ title: 'Wiki', url: 'https://example.invalid/wiki' }], needsYou: [] };
 const render = () => shell([project], project, 'tasks', '<h1>Tasks</h1>', { views: REGISTERED, pagePort: 4000, running: 2, stop: { token: 'tok', command: 'hb ui' } });
 const styleOf = (html) => html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
-// The names every link of the menu should keep: the views in the nav and the four footer links.
-const LINKS = ['Overview', 'Tasks', 'Workflows', 'Help', 'Manual', 'Archon console', 'Backlog.md'];
+// The names every link of the menu should keep: the views in the nav and the five footer links.
+const LINKS = ['Overview', 'Tasks', 'Workflows', 'Help', 'Manual', 'Archon console', 'Backlog.md', 'Fun mode'];
 
 test('the fold button sits by the logo, named Fold the menu, and the head applies a stored fold before the body', () => {
   const html = render();

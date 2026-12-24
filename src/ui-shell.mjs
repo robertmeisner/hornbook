@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { NAV_ORDER, dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
+import { FUN_VIEW } from './ui-fun.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { HOST_LOAD_STYLE, hostLoadHtml } from './host-load.mjs';
 import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
@@ -468,13 +469,13 @@ function switcher(projects, current, view, views, all) {
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${every}${options}</select></label>`;
 }
 
-// DH-1259: the nav reads in the mockup order (NAV_ORDER, src/ui-components.mjs); any other labelled view follows. Help and the Manual (DH-1462) sit in the footer.
+// DH-1259: the nav reads in the mockup order (NAV_ORDER, src/ui-components.mjs); any other labelled view follows. Help, the Manual (DH-1462) and Fun mode (DH-2888) sit in the footer.
 // DH-1262 registers Tasks; DH-1440 folds Board and Backlog into Tasks, DH-1442 Connections.
 // On All projects the Overview links `/overview` and every other entry the first named project.
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
 function nav(views, view, key, all, cues = {}) {
-  const listed = views.filter((v) => v.label && v.id !== 'help' && v.id !== 'manual');
+  const listed = views.filter((v) => v.label && !['help', 'manual', 'fun'].includes(v.id));
   const byId = new Map(listed.map((v) => [v.id, v]));
   const entries = [...NAV_ORDER.map((id) => byId.get(id)).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
   return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
@@ -565,6 +566,24 @@ const reloadAfter = (seconds) => `<script id="waiting-reload">(() => {
   wait();
 })();</script>\n`;
 
+// A page up to its body's own parts: the head with the theme, and the backdrop. `title` is HTML.
+const opening = ({ title, scene, style, head = '' }) => `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>${title} — Hornbook</title>
+<link rel="icon" type="image/png" href="${BRAND_MARK}">
+${NOTICE}
+${THEME_SCRIPT}
+${REST_SCRIPT}
+<style>${style}</style>${head}</head>
+<body>
+<div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
+`;
+const bootScripts = (boot) => (boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : '');
+// DH-2888: a page of its own in the panel's look, without the menu and the top bar (Fun mode).
+export const barePage = ({ title, scene, head, body, boot }) => `${opening({ title: escape(title), scene, style: BASE_STYLE, head })}${body}${bootScripts(boot)}</body></html>`;
+
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
 // sidebar lays out as before. DH-1844: on a phone the button and the top bar share one header row and the brand, the
 // project switcher and the views open over the page; the button reads Close while the menu is open.
@@ -605,19 +624,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // DH-1859: the view family names the scene: the backdrop's hue and the photo behind the title; All projects has its own.
   const family = all ? 'all' : views.find((v) => v.label && isOn(v, view))?.id ?? view;
   const scene = SCENES[family] ?? 'figure';
-  return `<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<title>${record ? `${record} · ` : ''}${escape(here)} · ${place} — Hornbook</title>
-<link rel="icon" type="image/png" href="${BRAND_MARK}">
-${NOTICE}
-${THEME_SCRIPT}
-${REST_SCRIPT}
-<style>${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}</style></head>
-<body>
-<div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
-<div class="app">
+  return `${opening({ title: `${record ? `${record} · ` : ''}${escape(here)} · ${place}`, scene, style: `${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}` })}<div class="app">
 <aside class="sidebar">
 <button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="var o=this.parentNode.classList.toggle('open');this.setAttribute('aria-expanded',o);this.querySelector('.menu-label').textContent=o?'Close':'Menu'">${ICONS.menu} <span class="menu-label">Menu</span></button>
 <div class="side-body" id="side-body">
@@ -633,6 +640,7 @@ ${load}<footer class="side-foot">
 ${outwardLink('console', 'Archon console')}
 ${outwardLink('board', 'Backlog.md')}
 ${starLink(REPOSITORY)}
+<a class="foot-link" href="/fun">${FUN_VIEW.icon} Fun mode</a>
 ${THEME_SWITCH}
 <div class="foot-row"><span class="address">127.0.0.1:${pagePort}</span>${stop ? `<button type="button" class="stop-button" id="stop-button" data-stop-token="${escape(stop.token)}">Turn off</button>` : ''}</div>
 ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><script id="stop-page">${stopScript(stop.token, stop.command)}</script>` : ''}
@@ -644,5 +652,5 @@ ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><scrip
 ${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content.replace(REFRESH_TAG, '<noscript>$&</noscript>')}</main>
 </div>
 </div>
-${refresh ? reloadAfter(refresh[1]) : ''}${TICKING.test(content) || live || load ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
+${refresh ? reloadAfter(refresh[1]) : ''}${TICKING.test(content) || live || load ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${bootScripts(boot)}</body></html>`;
 }

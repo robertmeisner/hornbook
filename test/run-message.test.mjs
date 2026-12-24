@@ -687,11 +687,6 @@ test('#7 --message-file reads UTF-8, strips only a BOM and trailing line breaks,
   const check = run('--check', randomUUID(), '--message-file', file);
   assert.equal(check.status, 1);
   assert.equal(check.stderr.trim(), 'hb: --message-file goes with a new run; --check reads the message Archon recorded');
-  // The usage text lists the option.
-  const help = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8', windowsHide: true });
-  assert.match(help.stdout, /run <workflow> --message-file <path>/);
-  const runHelp = spawnSync(process.execPath, [cli, 'run', '--help'], { encoding: 'utf8', windowsHide: true });
-  assert.match(runHelp.stdout, /--message-file path/);
   // A hornbook-task run puts the file's text where the words would go: the coordinator's run input.
   const taskProject = project('cli-task', { workflow: ['hornbook-task'], task: true });
   const text = 'from the file\r\nwith its own line breaks';

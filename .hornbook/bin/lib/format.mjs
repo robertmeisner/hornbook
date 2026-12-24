@@ -135,7 +135,7 @@ export function stringifyYaml(data) {
 
 // --- task files ---
 
-const normalizeText = (s) => String(s ?? '').replace(/^﻿/, '').replace(/\r\n?/g, '\n').normalize('NFC')
+export const normalizeText = (s) => String(s ?? '').replace(/^﻿/, '').replace(/\r\n?/g, '\n').normalize('NFC')
   .split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').replace(/^\n+|\n+$/g, '');
 
 // A checklist line, as Acceptance Criteria, Definition of Done and Open Questions hold them.

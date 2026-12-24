@@ -399,7 +399,7 @@ test('--changed omits quick files that already passed on this tree', () => {
 const missedReaders = [
   ['docs/guide/maintainers.md', 'scan/document-texts', '\nFormerly harness-task.\n',
     'active source and documentation use the current workflow names', /docs\/guide\/maintainers\.md/],
-  ['bin/hb.mjs', 'next-step', ['Only the coordinator or PO of every task may land', 'Any actor may land'],
+  ['bin/hb.mjs', 'command-help', ['Only the coordinator or PO of every task may land', 'Any actor may land'],
     'hb help <command> prints the usage and one example', /Only the coordinator or PO of every task may land/],
   ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'scan/backlog-texts', ['**baseline:**', '**baseline**'],
     'the docs define the fields|the guide and the hb-delivery backlog section define each field', /hb-delivery defines baseline with an example/],
@@ -492,7 +492,7 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'check-tiers groom-baseline groom-facts hb-archon'],
     ['components/policy/policy.md', 'dh-776-node-policy'],
     ...['bin/hb', 'bin/hb-main', 'bin/hb-project', 'bin/hb-gates', 'src/help-text', 'src/agent-session']
-      .map(file => [`${file}.mjs`, `delivery-entry dh-455-cli-identity hb-help-light${file.startsWith('bin/') ? ' store' : ''}`]),
+      .map(file => [`${file}.mjs`, `command-help dh-455-cli-identity hb-help-light${file.startsWith('bin/') ? ' store' : ''}`]),
     ['src/identity.mjs', 'hb-help-light'],
     ['src/dashboard-status.mjs', 'hb-help-light'],
     ['test/fixtures/hb-help-light.json', 'hb-help-light'],

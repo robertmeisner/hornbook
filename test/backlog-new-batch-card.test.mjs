@@ -178,3 +178,32 @@ test('the refusal names the command that records the draft', () => {
   record(id, 'draft', CO, {});
   assert.doesNotMatch(task(p.project, ['status', id]), /no draft receipt/);
 });
+
+test('a batch card can depend on an earlier card of the same file', () => {
+  const [known] = create([FIX]);
+  const [first, second] = create([{ ...FULL, title: 'Comes first', alias: 'the-first' }, { ...FULL, title: 'Waits', dependencies: ['the-first', known] }]);
+  assert.deepEqual(task(p.project, ['show', second, '--json']).meta.dependencies, [first, known]);
+  for (const id of [first, second]) assert.doesNotMatch(card(id), /the-first|alias/);
+  const draft = task(p.project, ['history', '--task', second, '--json']).history.find((r) => r.type === 'draft').receipt;
+  assert.equal(JSON.parse(git(p.remote, 'show', `hb/backlog:${draft}`)).taskVersion, task(p.project, ['status', second, '--json']).version);
+});
+
+test('a bad alias refuses the whole batch and names the entry', () => {
+  const [last] = create([FIX]);
+  const next = (n) => `DH-${Number(last.slice(3)) + n}`;
+  const tip = ledgerTip(p.remote);
+  for (const [name, entries, message] of [
+    ['used twice', [{ alias: 'a' }, { alias: 'a' }], /batch entry 2: alias a /],
+    ['like an id', [{}, { alias: 'dh-900' }], /batch entry 2: alias dh-900 looks like a task id/],
+    ['blank', [{}, { alias: ' ' }], /batch entry 2: alias must be/],
+    ['of a later entry', [{ dependencies: ['b'] }, { alias: 'b' }], /batch entry 1: dependencies names b, .*put entry 2 before it/],
+    ['of each other', [{ alias: 'a', dependencies: ['b'] }, { alias: 'b', dependencies: ['a'] }], /batch entry 1: dependencies names b, .*put entry 2 before it/],
+    ['its own', [{}, { alias: 'a', dependencies: ['a'] }], /batch entry 2: dependencies names a, its own alias/],
+    ['a guessed id', [{ alias: 'a' }, { dependencies: [next(1)] }], new RegExp(`batch entry 2: dependencies names ${next(1)}`)],
+  ]) {
+    const res = run(p.project, ['new', '--batch', batch(entries.map((entry) => ({ ...FIX, ...entry })))], { as: CO });
+    assert.equal(res.status, 1, `${name}: ${res.stdout}`);
+    assert.match(res.stderr, message, name);
+    assert.equal(ledgerTip(p.remote), tip, name);
+  }
+});

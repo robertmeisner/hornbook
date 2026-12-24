@@ -25,6 +25,7 @@ test('save and init in a linked worktree name the folder with the task files', (
     assert.ok(slashes(res.stderr).includes(slashes(path.join(main, 'backlog'))), res.stderr);
     assert.ok(slashes(res.stderr).includes(`--project "${slashes(main)}"`), res.stderr);
     assert.doesNotMatch(res.stderr, /run hb task init|already used by worktree/);
+    assert.match(res.stderr, /hb task edit <id> --file/);
   }
   assert.equal(ledgerTip(remote), tip);
   assert.equal(fs.existsSync(path.join(dir, 'backlog')), false);

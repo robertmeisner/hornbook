@@ -1,4 +1,4 @@
-// hb task commands for writing task text: new, split, improvement, intake, lesson, answer, goal-fit, fixes, save, paths and path-ownership (DH-2298).
+// hb task commands for writing task text: new, split, improvement, intake, lesson, answer, goal-fit, fixes, save, edit, paths and path-ownership (DH-2298).
 // Shared state and helpers come from task.mjs, which imports this module: read them only inside functions, never at load.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,7 +6,7 @@ import path from 'node:path';
 import { plainTextFindings } from '../lib/plain-text.mjs';
 import { privateEmails } from '../lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from '../lib/fixes.mjs';
-import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normativeValues, parseTask, renderSkeleton, setField, taskFileName, taskVersion } from '../lib/format.mjs';
+import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normalizeText, normativeValues, parseTask, renderSkeleton, SECTIONS, setField, taskFileName, taskVersion } from '../lib/format.mjs';
 import { RECOVERY, assertCheckoutRoute, assertNotElsewhere, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
 import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, refuse, withAdditive } from '../lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from '../lib/split.mjs';
@@ -16,7 +16,7 @@ import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
 import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
-import { joinEdit } from '../lib/merge-card.mjs';
+import { joinEdit, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { unknownGoals } from '../lib/goals.mjs';
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
@@ -125,14 +125,15 @@ function parentGuard(model, after) {
   }
 }
 
-// A `new --batch` entry's keys are the card's own section and field keys (DH-2361). Text sections take any text, list
-// sections, paths and dependencies take nonblank one-line items, environment and permissions one nonblank line.
+// A `new --batch` entry's keys are the card's own section and field keys (DH-2361), and so are those of `edit` (DH-2847).
+// Text sections take any text, list sections, paths and dependencies take nonblank one-line items, environment and
+// permissions one nonblank line.
 const BATCH_TEXT = ['description', 'scope', 'excluded', 'plan'];
 const BATCH_LISTS = ['acceptance', 'dod', 'paths', 'dependencies'];
 const BATCH_LINES = ['environment', 'permissions'];
 const BATCH_KEYS = ['title', 'priority', ...BATCH_TEXT, ...BATCH_LISTS, ...BATCH_LINES];
-// Section marker text in a new section would make the card read back with the wrong sections; the description keeps
-// its earlier allowance.
+// Section marker text in a new section would make the card read back with the wrong sections; the title and description
+// of a new card keep their earlier allowance.
 const SECTION_MARKER = /<!--\s*[^>]*?\s*:\s*(BEGIN|END)\s*-->/i;
 const nonblankLine = (v) => typeof v === 'string' && v.trim() !== '' && !/[\r\n]/.test(v);
 
@@ -144,13 +145,16 @@ function checkRoleOptions(opts) {
   }
 }
 
-// What is wrong with one batch entry, naming the key, or null.
-function batchEntryProblem(entry) {
+// What is wrong with one batch entry, or with an `edit` of a card, naming the key, or null. An edit names only the parts
+// it changes, and an empty text empties any of them but the title.
+function entryProblem(entry, edit = false) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return 'must be an object';
-  const unknown = Object.keys(entry).find((key) => !BATCH_KEYS.includes(key));
-  if (unknown !== undefined) return `unknown key ${JSON.stringify(unknown)}; the keys are ${BATCH_KEYS.join(', ')}`;
-  if (typeof entry.title !== 'string' || !entry.title.trim()) return 'title must be a nonblank string';
-  if (entry.priority !== undefined && !['high', 'medium', 'low'].includes(entry.priority)) return `priority must be high, medium or low, not ${JSON.stringify(entry.priority)}`;
+  const keys = edit ? BATCH_KEYS : [...BATCH_KEYS, 'alias'];
+  const unknown = Object.keys(entry).find((key) => !keys.includes(key));
+  if (unknown !== undefined) return `unknown key ${JSON.stringify(unknown)}; the keys are ${keys.join(', ')}`;
+  const given = (key) => entry[key] !== undefined && !(edit && entry[key] === '');
+  if ((!edit || entry.title !== undefined) && (typeof entry.title !== 'string' || !entry.title.trim())) return 'title must be a nonblank string';
+  if (given('priority') && !['high', 'medium', 'low'].includes(entry.priority)) return `priority must be high, medium or low, not ${JSON.stringify(entry.priority)}`;
   for (const key of BATCH_TEXT) if (entry[key] !== undefined && typeof entry[key] !== 'string') return `${key} must be a string`;
   for (const key of BATCH_LISTS) {
     if (entry[key] === undefined) continue;
@@ -158,9 +162,66 @@ function batchEntryProblem(entry) {
     const i = entry[key].findIndex((item) => !nonblankLine(item));
     if (i >= 0) return `${key} item ${i + 1} must be a nonblank one-line string`;
   }
-  for (const key of BATCH_LINES) if (entry[key] !== undefined && !nonblankLine(entry[key])) return `${key} must be a nonblank one-line string`;
-  const marked = BATCH_KEYS.filter((key) => !['title', 'description'].includes(key)).find((key) => [entry[key] ?? []].flat().some((v) => SECTION_MARKER.test(v)));
+  for (const key of [...BATCH_LINES, 'alias']) if (given(key) && !nonblankLine(entry[key])) return `${key} must be a nonblank one-line string`;
+  const marked = BATCH_KEYS.filter((key) => edit || !['title', 'description'].includes(key)).find((key) => [entry[key] ?? []].flat().some((v) => SECTION_MARKER.test(v)));
   return marked ? `${marked} holds section marker text (<!-- NAME:BEGIN --> or <!-- NAME:END -->)` : null;
+}
+
+// The ids a batch entry waits for. A name is the alias of an entry before it, else a task the backlog has; never one of
+// the ids this file is about to get, which somebody could only have guessed. `aliases` holds every entry's alias.
+function batchDependencies(model, entry, i, aliases, ids) {
+  return (entry.dependencies ?? []).map((name) => {
+    const wanted = name.trim();
+    const at = aliases.indexOf(wanted);
+    if (at >= 0 && at < i) return ids[at];
+    if (at === i) throw new Error(`batch entry ${i + 1}: dependencies names ${wanted}, its own alias; nothing was written`);
+    if (at > i) throw new Error(`batch entry ${i + 1}: dependencies names ${wanted}, the alias of entry ${at + 1}; put entry ${at + 1} before it; nothing was written`);
+    if (!model.tasks.has(wanted)) throw new Error(`batch entry ${i + 1}: dependencies names ${wanted}, which the backlog does not have; nothing was written`);
+    return wanted;
+  });
+}
+
+// One card's text with the parts `entry` names replaced, each written as `new --batch` writes it. The result is read back
+// before it counts: on a card with damaged marker lines a new text can land in, or swallow, another part.
+function editedCard(t, entry) {
+  const raw = t.raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const before = parseTask(raw);
+  const want = { meta: { ...before.meta }, sections: { ...before.sections } };
+  let text = raw;
+  for (const key of BATCH_KEYS.filter((k) => entry[k] !== undefined)) {
+    const section = SECTIONS[key];
+    const value = Array.isArray(entry[key]) ? entry[key].map((item) => item.trim()) : section ? normalizeText(entry[key]) : BATCH_LINES.includes(key) ? entry[key].trim() : entry[key];
+    const now = section?.list ? before.sections[key].map((item) => item.text) : (section ? before.sections : before.meta)[key];
+    // A part that reads so already keeps its bytes, the ticks of a list included.
+    if (canonical(now ?? '') === canonical(value)) continue;
+    if (section) {
+      want.sections[key] = section.list ? value.map((item) => ({ checked: false, text: item })) : value;
+      const body = section.list ? value.map((item, i) => `- [ ] #${i + 1} ${item}`).join('\n') : value;
+      text = setSection(text, key, body ? `\n${body}\n` : '\n');
+    } else {
+      want.meta[key] = value;
+      text = setMetaField(text, key, value);
+    }
+  }
+  if (text === raw) return null;
+  const after = parseTask(text);
+  // A section that lost its marker lines is damage too, even an empty one, which reads the same without them.
+  const lost = (key) => sectionInner(raw, key) !== null && sectionInner(text, key) === null;
+  const wrong = [
+    ...Object.keys(SECTIONS).filter((key) => lost(key) || canonical(after.sections[key]) !== canonical(want.sections[key])).map((key) => SECTIONS[key].title),
+    ...[...new Set([...Object.keys(want.meta), ...Object.keys(after.meta)])].filter((key) => canonical(after.meta[key]) !== canonical(want.meta[key])),
+  ];
+  if (wrong.length) {
+    throw refuse(`${t.id} would not read right after this edit: ${wrong.join(', ')}; nothing was written. The marker lines of its file are probably damaged. To repair it: in backlog/${t.file} give every section its <!-- NAME:BEGIN --> line and, after its own text and before the next heading, its <!-- NAME:END --> line, run hb task save ${t.id} --as <actor>, then edit again`);
+  }
+  return { text, card: after };
+}
+
+// Says, without refusing, where a card's title or opening is not in plain words (DH-1690).
+function notePlainWords(id, card) {
+  for (const f of plainTextFindings(card.meta.title, card.sections.description)) {
+    out('stderr', `note: ${id}: the ${f.where} holds ${f.holds.join(' and ')}; write it in plain words for a person and keep technical detail after the opening\n`);
+  }
 }
 
 export default {
@@ -172,9 +233,12 @@ export default {
       const entries = readJson(opts.batch, 'batch');
       if (!Array.isArray(entries) || !entries.length) throw new Error('batch must be a nonempty array of task entries');
       entries.forEach((entry, i) => {
-        const problem = batchEntryProblem(entry);
+        const problem = entryProblem(entry);
         if (problem) throw new Error(`batch entry ${i + 1}: ${problem}`);
       });
+      const aliases = entries.map((entry) => entry.alias?.trim());
+      const twice = aliases.findIndex((alias, i) => alias !== undefined && aliases.indexOf(alias) < i);
+      if (twice >= 0) throw new Error(`batch entry ${twice + 1}: alias ${aliases[twice]} is the alias of entry ${aliases.indexOf(aliases[twice]) + 1} already; nothing was written`);
       const actor = makeActor(opts, call.env);
       const res = write(opts, actor, (model, files) => {
         const defaults = roleDefaults(files);
@@ -187,10 +251,12 @@ export default {
         const prefix = model.config.task_prefix ?? 'TASK';
         const result = entries.map((_, i) => `${prefix}-${first + i}`);
         assertRemoteBranch(creationBranches(model).integration);
+        // An alias that could be a task's id would leave a reader, and hb, to guess which of the two a dependency means.
+        const like = aliases.findIndex((alias) => alias !== undefined && (model.tasks.has(alias)
+          || (alias.toLowerCase().startsWith(`${prefix}-`.toLowerCase()) && /^[\d.]+$/.test(alias.slice(prefix.length + 1)))));
+        if (like >= 0) throw new Error(`batch entry ${like + 1}: alias ${aliases[like]} looks like a task id; use another name; nothing was written`);
         const changes = entries.flatMap((entry, i) => {
-          const dependencies = (entry.dependencies ?? []).map((id) => id.trim());
-          const unknown = dependencies.find((id) => !model.tasks.has(id));
-          if (unknown) throw new Error(`batch entry ${i + 1}: dependencies names ${unknown}, which the backlog does not have; nothing was written`);
+          const dependencies = batchDependencies(model, entry, i, aliases, result);
           const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies, ordinal: ordinal + i, ...roles, ...creationBranches(model), environment: '', paths: [], permissions: '' };
           if (entry.priority !== undefined) meta.priority = entry.priority;
           for (const key of BATCH_LINES) if (entry[key] !== undefined) meta[key] = entry[key].trim();
@@ -625,9 +691,7 @@ export default {
     const typedText = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
     for (const g of markerGaps(typedText)) out('stderr', `note: section ${g.title} lacks ${g.missing.join(' and ')} under its heading, so its text may not be read\n`);
     const typed = parseTask(typedText);
-    for (const f of plainTextFindings(typed.meta.title, typed.sections.description)) {
-      out('stderr', `note: ${id}: the ${f.where} holds ${f.holds.join(' and ')}; write it in plain words for a person and keep technical detail after the opening\n`);
-    }
+    notePlainWords(id, typed);
     const head = checkoutHead(call.project, dir);
     const snap = cache().snapshot(head);
     const saved = new Map([[rel, typedText]]);
@@ -742,6 +806,37 @@ export default {
     tellTaken();
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
+    if (!res.unchanged) printNext(opts, [id], actor, res.after ?? undefined);
+  },
+
+  // Replaces the parts of one card that a JSON file names, straight on the ledger, so it needs no backlog/ folder (DH-2847).
+  // In everything else it is the save of the same edit made by hand. Its keys reach no field that `save` guards by role.
+  edit(opts) {
+    const id = opts._[0];
+    if (!id || typeof opts.file !== 'string') throw new Error('usage: edit <id> --file changes.json [--expect-version <version>] --as <actor>');
+    let entry;
+    try { entry = JSON.parse(fs.readFileSync(opts.file, 'utf8')); } catch (e) { throw new Error(`edit: cannot read the file of changes: ${e.message}; nothing was written`); }
+    const problem = entryProblem(entry, true) ?? (Object.keys(entry).length ? null : `names no part to change; the keys are ${BATCH_KEYS.join(', ')}`);
+    if (problem) throw new Error(`edit: the file of changes: ${problem}; nothing was written`);
+    const actor = makeActor(opts, call.env);
+    let card, version;
+    const prepare = (model) => {
+      const t = task(model, id);
+      if (opts.expectVersion !== undefined && t.version !== opts.expectVersion) throw refuse(`${id} is at version ${t.version}, not the expected ${opts.expectVersion}; read it again with hb task show ${id}; nothing was written`);
+      for (const name of (entry.dependencies ?? []).map((d) => d.trim())) {
+        if (name === id) throw new Error(`edit: dependencies names ${id} itself; nothing was written`);
+        if (!model.tasks.has(name)) throw new Error(`edit: dependencies names ${name}, which the backlog does not have; nothing was written`);
+      }
+      const edited = editedCard(t, entry);
+      card = edited?.card ?? t;
+      version = taskVersion(card);
+      if (!edited) return null;
+      const draft = version === t.version ? [] : [newReceipt('draft', id, { taskVersion: version }, actor, 'drafter')];
+      return { message: `Edit ${id}`, result: version, changes: [[t.file, edited.text], ...draft] };
+    };
+    let res;
+    try { res = write(opts, actor, prepare); } finally { if (card) notePlainWords(id, card); }
+    print(opts, { id, version, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `edited ${id}`);
     if (!res.unchanged) printNext(opts, [id], actor, res.after ?? undefined);
   },
 

@@ -32,6 +32,8 @@ export function oneLine(text) {
 }
 const answerOf = (result) => { try { return JSON.parse(result.stdout); } catch { return null; } };
 
+// The code a decision reads; refusal() below is the text for people.
+export const refusalCode = (result) => (result.status === 2 && answerOf(result)?.refusal?.code) || null;
 export function refusal(result) {
   if (result.status !== 2) return null;
   const { code, message } = answerOf(result)?.refusal ?? {};

@@ -131,6 +131,13 @@ if (process.argv.includes('--supervise')) {
     if (['cancel', 'abandon', 'resume'].includes(sub)) {
       if (id !== '--run' || args[1] !== uuid) refuse('unknown_run');
       if (has('refuse')) refuse('not_permitted');
+      // cancel.codes lists the refusal codes of the next cancels; once it is empty a cancel succeeds as without the file.
+      const codes = sub === 'cancel' && has('cancel.codes') ? JSON.parse(text('cancel.codes')) : [];
+      if (codes.length) {
+        const code = codes.shift();
+        fs.writeFileSync(f('cancel.codes'), JSON.stringify(codes));
+        refuse(code);
+      }
       if (sub !== 'cancel') set(uuid, sub === 'resume' ? 'running' : 'cancelled');
       reply({ ok: true, runs: [{ runId: uuid, workflowName: 'demo' }] });
     }

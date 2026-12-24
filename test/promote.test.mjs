@@ -254,22 +254,6 @@ describe('hb promote on the command line', () => {
     assert.equal(fs.existsSync(g.mark), false);
   });
 
-  test('without a task or --to it exits 2 with the usage; it is in hb --help and has its own help', () => {
-    for (const args of [['promote', '--to', 'main'], ['promote', 'DH-1']]) {
-      const res = hb(args, tmp());
-      assert.equal(res.status, 2, args.join(' '));
-      assert.equal(res.stdout, '');
-      assert.equal(res.stderr, 'hb: usage: hb promote <task>... --to <branch>\n');
-    }
-    const all = hb(['--help'], tmp());
-    assert.equal(all.status, 0);
-    assert.match(all.stdout, /^ {2}promote <task>\.\.\. --to <branch> /m);
-    const one = hb(['promote', '--help'], tmp());
-    assert.equal(one.status, 0);
-    assert.match(one.stdout, /^usage: hb promote <task>\.\.\. --to <branch>$/m);
-    assert.match(one.stdout, /^example: hb promote APP-3 APP-4 --to main$/m);
-  });
-
   test('counts as a read in the agent-session gate', () => {
     assert.equal(readsOnly('promote', [], {}), true);
     assert.equal(readsOnly('promote', ['DH-1'], { to: 'main' }), true);

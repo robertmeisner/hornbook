@@ -1,0 +1,126 @@
+export function parseTaskArgs(argv, older) {
+  const opts = parse(argv, {}, older);
+  // Only goals takes --answer and --add-to many times, evidence --file, and interpret --criterion and --answer (paired in order).
+  if (opts._[0] === 'evidence') return parse(argv, { file: [] }, older);
+  if (opts._[0] === 'interpret') return parse(argv, { criterion: [], answer: [] }, older);
+  return opts._[0] === 'goals' ? parse(argv, { answer: [], addTo: [] }, older) : opts;
+}
+
+const SWITCHES = new Set(['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift', 'unlessHeld', 'yes', 'sameTree']);
+
+// The options as they were typed, for checkTaskArgs; a symbol, so code that lists the keys of opts does not meet it.
+const TYPED = Symbol('typed');
+
+// `older` reads the words as a task script from before DH-2700 does: no equals sign and no double dash.
+function parse(argv, lists, older = false) {
+  const opts = { _: [], stage: [], claim: [], image: [], ...lists, [TYPED]: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--' && !older) { opts._.push(...argv.slice(i + 1)); break; }
+    if (!a.startsWith('--')) { opts._.push(a); continue; }
+    const eq = older ? -1 : a.indexOf('=');
+    const name = eq < 0 ? a : a.slice(0, eq);
+    const key = name.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    opts[TYPED].push({ name, key, valued: eq >= 0 });
+    // A switch given a value is left unset: checkTaskArgs refuses it, and no reader takes --dry-run=false for a dry run.
+    if (SWITCHES.has(key)) { if (eq < 0) opts[key] = true; continue; }
+    const value = eq < 0 ? argv[++i] : a.slice(eq + 1);
+    if (value === undefined) { checkTaskArgs(opts); throw new Error(`${name} needs a value`); }
+    if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
+  }
+  return opts;
+}
+
+// What each command reads: the most words after its name (after its subcommand for optimise, decision and goals), the
+// options, and a usage line where the command has one for a wrong word. A command that gets a new option names it here.
+const ANY = Infinity;
+const DECIDED = 'person words source';
+const READS = {
+  // setup
+  docs: [1, 'commit'], init: [0, 'prefix initialPrefix adopt'], 'role-default': [ANY, `clear channel ${DECIDED} summary`],
+  set: [2, 'channel minRelease'], redact: [0, 'strings yes'], verify: [0, ''], rejoin: [0, 'trustedSource trustedDestination integration confirm'],
+  // no word limit: the import line hb brief prints holds a literal ... for further --stage pairs
+  migrate: [ANY, 'manifest stage claim po owner coordinator integration date'],
+  // editing
+  new: [ANY, 'batch sourceTask priority po owner coordinator implementer description ordinal channel'], split: [1, 'run'],
+  improvement: [0, 'title body cause run sourceTask judge'], intake: [0, 'events'], lesson: [ANY, 'task sourceTask answers'],
+  answer: [1, `question decision ${DECIDED}`], 'goal-fit': [ANY, ''], fixes: [ANY, ''], save: [1, 'channel'], edit: [1, 'file expectVersion'], paths: [ANY, ''], 'path-ownership': [ANY, ''],
+  // grooming and review
+  record: [2, 'file example role'], 'record-batch': [0, 'file'], findings: [1, 'subject'], 'jev-check': [1, 'for subject image'],
+  adjudicate: [1, 'run subject proposal digest artifacts'], 'fast-lane': [1, 'full attest'], 'fast-lane-diff': [1, 'attest digest reason'],
+  interpret: [1, 'run question criterion answer done widenScope'], 'recheck-target': [1, 'subject head covered expectVersion'],
+  'confirm-recheck': [1, 'run subject target proposal digest artifacts node nodeHost nodeModel'],
+  ready: [1, `channel decline expectVersion unlessHeld ${DECIDED}`], 'scope-change': [1, 'reason regrill channel role'],
+  'groom-hold': [1, 'reason clear'], override: [1, 'dependency reason channel role'], groom: [ANY, ''],
+  // delivery
+  claim: [1, ''], next: [0, 'parallel economyPlaces'], heartbeat: [1, ''], release: [1, 'reason'], refresh: [1, 'drift noPush'],
+  direct: [1, 'range from implementer checks channel repo branch', 'direct <id> --range <base>..<head> --implementer <actor> --checks <file> --channel "<words>"'],
+  landed: [ANY, 'on commit pr channel sameTree'], pause: [1, 'reason role'], resume: [1, `channel role ${DECIDED}`], 'start-hold': [1, 'reason until clear'],
+  'integration-fence': [0, 'base attempt'], 'integration-check': [1, 'base head batch'], evidence: [1, 'file show'],
+  // closing
+  close: [ANY, 'kind reason of'], reopen: [ANY, 'channel'], accept: [1, `batch expectVersion expectVerify expectIntegrated channel scope residuals ${DECIDED}`],
+  'backfill-acceptance': [0, ''], reject: [1, `to reason channel ${DECIDED}`], handover: [ANY, 'authorization'],
+  'appoint-coordinator': [1, 'delegate channel'], delegate: [1, `role delegate channel ${DECIDED}`],
+  // reading
+  reads: [0, ''], brief: [0, 'short'], start: [0, ''], 'next-step': [ANY, ''], list: [0, 'closed all status'], sizes: [0, 'counts'], report: [0, 'since'],
+  show: [1, 'related'], status: [1, ''], who: [0, ''], history: [1, 'task actor', 'history [<id> | --task <id>] [--actor A]'],
+  // the optimisation log, decisions and goals; the bare names answer a missing or unknown subcommand
+  optimise: [ANY, 'option effect evidence status rule date expectNext reason'], 'optimise add': [0, 'option effect evidence status rule date expectNext'],
+  'optimise confirm': [1, 'evidence status effect rule date'], 'optimise archive': [1, 'reason'], 'optimise list': [0, ''],
+  decision: [ANY, 'title status task supersedes partlySupersedes replaces context decision consequences'],
+  'decision record': [0, 'title status task supersedes partlySupersedes replaces context decision consequences'], 'decision list': [0, ''], 'decision show': [1, ''],
+  goals: [ANY, 'answer addTo'], 'goals show': [0, ''], 'goals review': [0, 'answer addTo'],
+};
+const EVERY = ['as', 'json', 'dryRun', 'noFetch', 'ref', 'now', 'out', 'session', 'model', 'host', 'kind', 'help'];
+
+const flags = (keys) => keys.map((key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(', ');
+
+// Refuses the first option or word the command does not read. A name that is no command has no row and is left to its caller.
+export function checkTaskArgs(opts) {
+  const [cmd, sub] = opts._;
+  const group = Object.hasOwn(READS, `${cmd} ${sub}`);
+  const name = group ? `${cmd} ${sub}` : cmd;
+  if (!Object.hasOwn(READS, name ?? '')) return;
+  const [most, own, usage] = READS[name];
+  const keys = own.split(' ').filter(Boolean);
+  const refuse = (text) => { throw new Error(`${text}; nothing was written${usage ? `; usage: ${usage}` : ''}`); };
+  for (const o of opts[TYPED]) {
+    if (!keys.includes(o.key) && !EVERY.includes(o.key)) {
+      refuse(`${name} has no option ${o.name}; it takes ${keys.length ? `${flags(keys)} and, as every command, ` : ''}${flags(EVERY.filter((key) => !keys.includes(key)))}; a text that begins with dashes goes after a separate --`);
+    }
+    if (o.valued && SWITCHES.has(o.key)) refuse(`${o.name} is a switch and takes no value`);
+  }
+  const words = opts._.slice(group ? 2 : 1);
+  if (words.length > most) refuse(`${name} takes ${['no word', 'one word', 'two words'][most]} after its name, so it does not read ${words.slice(most).join(' ')}`);
+}
+
+const LEDGER_WRITES = new Set([
+  'accept', 'adjudicate', 'answer', 'appoint-coordinator', 'backfill-acceptance', 'claim', 'close', 'confirm-recheck',
+  'delegate', 'direct', 'edit', 'fast-lane', 'fixes', 'goal-fit', 'handover', 'heartbeat', 'improvement', 'intake', 'interpret',
+  'landed', 'lesson', 'migrate', 'new', 'override', 'paths', 'pause', 'ready', 'record-batch', 'reject',
+  'release', 'reopen', 'resume', 'role-default', 'save', 'scope-change', 'set', 'split',
+]);
+
+// The host also forwards to older pinned task scripts, so do not rely on their write guards, and count a call that only
+// they would read as a write: they take the word after --task=APP-1 as its value, a --dry-run included.
+export const taskWritesWorkflowRefs = (args) => writes(args, false) || writes(args, true);
+
+function writes(args, older) {
+  let opts;
+  try { opts = parseTaskArgs(args, older); } catch { return false; }
+  const [cmd, sub] = opts._;
+  if (opts.help || opts.dryRun) return false;
+  if (cmd === 'rejoin') return opts.confirm !== undefined;
+  if (cmd === 'init') return !opts.adopt || opts.prefix !== undefined;
+  if (cmd === 'refresh') return !opts.noPush;
+  if (cmd === 'next') return opts.parallel === undefined;
+  if (cmd === 'record') return opts.example === undefined;
+  if (cmd === 'fast-lane-diff') return opts.attest !== undefined || opts.digest !== undefined;
+  if (cmd === 'optimise') return sub === 'add' || sub === 'confirm' || sub === 'archive';
+  if (cmd === 'decision') return sub === 'record';
+  if (cmd === 'docs') return sub === 'refresh';
+  if (cmd === 'goals') return sub === 'review';
+  if (cmd === 'evidence') return opts.file.length > 0;
+  if (cmd === 'redact') return !!opts.yes;
+  return LEDGER_WRITES.has(cmd);
+}

@@ -133,10 +133,10 @@ test('a relay-only session is refused; no session, an unreadable tree and a work
   assert.doesNotMatch(hb(env('agent', { HB_READONLY: remote }), 'task', 'list', '--as', 'human:pat').stderr, REFUSED);
 });
 
- test('fresh projects and version or help refuse a person before any writes', () => {
+ test('fresh projects and version refuse a person before any writes', () => {
   const fresh = tmp('fresh');
   const run = (e, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', fresh], { encoding: 'utf8', env: e, windowsHide: true, timeout: 60000 });
-  for (const args of [['start'], ['init'], ['task', 'list'], ['--version'], ['--help'], ['help']]) {
+  for (const args of [['start'], ['init'], ['task', 'list'], ['--version']]) {
     const result = run(env('agent'), ...args, '--as', 'human:pat');
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, REFUSED);

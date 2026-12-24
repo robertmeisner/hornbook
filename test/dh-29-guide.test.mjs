@@ -295,7 +295,7 @@ test('AC5: the map gives the task prefix location, how to read it, and the four 
 
 test('AC6: the map sends the reader to hb help instead of copying the usage text, and the map follows the release', async () => {
   // The guide stops growing with the product: hb help <command> prints each command's usage and an example
-  // (test/next-step.test.mjs checks that for every command).
+  // (test/command-help.test.mjs checks that for every command).
   const usage = fs.readFileSync(hbBin, 'utf8').match(/const USAGE = `([\s\S]*?)`;/)[1];
   const first = skillOf(base.release);
   const commands = first.split('### Commands')[1];

@@ -133,7 +133,8 @@ export function identityGone(identity) {
   return Number.isFinite(start) && start !== identity.start;
 }
 
-// True only when no process group led by pid is left, or only ended members of it. On Windows there are no POSIX groups; the process is the tree.
+// True only when no process group led by pid is left, or only ended members of it. On Windows there are no POSIX groups;
+// the process is the tree.
 export function groupGone(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (process.platform === 'win32') return !alive(pid);

@@ -56,7 +56,7 @@ test('only visible, launch-authorized selections get shortcuts, using manifests 
   assert.equal(network.mock.callCount(), 0);
 });
 
-test('Results stays keyboard accessible through refresh alongside Inspect', async t => {
+test('Results stays keyboard accessible through refresh beside the Steps button', async t => {
   const { binary, reason } = findBrowser();
   if (!binary) return t.skip(reason);
   const f = await detailFixture();
@@ -78,9 +78,11 @@ test('Results stays keyboard accessible through refresh alongside Inspect', asyn
         const current = a.closest('tr');
         current.querySelector('td').click();
         if (!current.matches('.selected')) return false;
-        const inspect = current.querySelector('button.run-pick');
-        inspect.click();
-        if (inspect.getAttribute('aria-pressed') !== 'true') return false;
+        const steps = current.querySelector('button.run-pick');
+        if (steps.getAttribute('aria-expanded') !== 'true') return false;
+        // DH-2917: a click on the open row's button closes it.
+        steps.click();
+        if (steps.getAttribute('aria-expanded') !== 'false') return false;
         return a.textContent.trim() === '★ Results' && a.getAttribute('aria-label').includes('${ID(5)}')
           && a.hash === '#featured-results' && box.width > 0 && box.left >= 0 && box.right <= innerWidth
           && document.documentElement.scrollWidth <= innerWidth && !performance.getEntriesByType('resource').some(r => r.name.includes('/media/'));

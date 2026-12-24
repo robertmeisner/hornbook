@@ -49,7 +49,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   const signals = new EventEmitter();
   startUi(t, [dir], optionsFor(b, out, { signals, port: stub.port, version: '0.17.1', extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
   const url = await pageUrl(out);
-  for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs', 'run-panel', 'run-graph']],
+  for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs', 'run-panel']],
     ['/p/shop/tasks?layout=board', ['stages', 'board']], ['/p/shop/tasks?layout=list', ['rows']]]) {
     const body = await page(url, address);
     assert.deepEqual(parts(body), want, `${address} has its live part`);
@@ -170,10 +170,12 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
     const build = { ...run, id: ID.slice(0, -1) + '5', status: 'running', current_step_name: 'implement' };
     const agent = { state: 'running', provider: 'codex', model: 'astra', effort: 'low', ms: MIN };
     const review = { ...agent, effort: 'high' };
+    // DH-2917: the graph is drawn only in the row of the opened run.
+    const opened = new URL('/p/shop/workflows?' + new URLSearchParams({ inspect: `run:${build.id}:0` }), url).href;
     for (const width of [1440, 390]) for (const value of ['light', 'dark']) {
       const features = [{ name: 'prefers-color-scheme', value }];
       stub.runs.set(build.id, { run: build, events: eventsFor({ implement: agent }) });
-      await withPage(browser, new URL('/p/shop/workflows', url).href, { width, features, preload }, async ({ evaluate }) => {
+      await withPage(browser, opened, { width, features, preload }, async ({ evaluate }) => {
         const link = `tr[data-run="${build.id}"] a[href$="/${build.id}"]`;
         assert.equal(await evaluate(`(() => {
           document.querySelector('.fm-time').click();
@@ -226,7 +228,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
     stub.runs.set(build.id, { run: build, events: eventsFor({ review, audit: { ...review, model: 'other' } }) });
     for (const width of [1440, 1280, 390]) for (const value of ['light', 'dark']) {
       const features = [{ name: 'prefers-color-scheme', value }];
-      await withPage(browser, new URL('/p/shop/workflows', url).href, { width, features, preload }, async ({ evaluate }) => {
+      await withPage(browser, opened, { width, features, preload }, async ({ evaluate }) => {
         const bars = await evaluate(`Array.from(document.querySelectorAll('tr.selected .ov-bar, tr.selected .ov-bar > span'),
           el => [el.offsetWidth, el.offsetHeight])`);
         assert.equal(bars.length, 2, 'selected row has an elapsed bar and fill');
@@ -245,7 +247,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
             const link = row.querySelector('.run-link').getBoundingClientRect();
             return button.left >= row.cells[7].getBoundingClientRect().right && link.bottom > button.top &&
               link.top < button.bottom && row.getBoundingClientRect().height <= button.height + 22;
-          })`), true, 'finished rows have one line with Inspect after Cost');
+          })`), true, 'finished rows have one line with Steps after Cost');
           assert.ok(layout[3] >= (width === 1440 ? 150 : 120), JSON.stringify(layout));
           assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().left >=
             document.querySelector('.runs-main').getBoundingClientRect().right`), true);

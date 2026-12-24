@@ -36,9 +36,11 @@ export function workflowSelection(update) {
     change();
     const now = row && rowOf(row.dataset.key), moved = now ? topOf(now) - before : 0;
     if (Math.abs(moved) < 1) return;
-    if (scrollY + moved > 0) document.body.style.minHeight = Math.ceil(room + moved) + 'px';
+    // The place comes first: a new height can make the browser move the page.
+    const top = scrollY + moved;
+    if (top > 0) document.body.style.minHeight = Math.ceil(room + moved) + 'px';
     window.addEventListener('scroll', holdPosition);
-    scrollBy({ top: moved, behavior: 'instant' });
+    scrollTo({ top, behavior: 'instant' });
   }
   // Scrolls just enough to show the opened row's heading and first steps, and never the run's own row out of sight.
   function reveal() {

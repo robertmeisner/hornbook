@@ -98,15 +98,15 @@ test('the Workflows list and the page of a run name the task once its list is th
 
 test('the Overview, the Workflows list and a task page draw the same run with the same six cells', async (t) => {
   const got = await pages(fixture(t));
-  const shared = (id, pressed) => {
+  const shared = (id) => {
     const cells = cellsOf(got.workflows, id);
-    const control = `<button type="button" class="run-pick" aria-pressed="${pressed}" aria-label="Inspect run ${id}">Inspect</button>`;
+    const control = `<button type="button" class="run-pick" aria-expanded="false" aria-label="Steps of run ${id}">Steps</button>`;
     assert.ok(cells.pop().includes(control));
     return cells;
   };
-  const active = shared(ACTIVE, true).slice(0, 6);
+  const active = shared(ACTIVE).slice(0, 6);
   assert.deepEqual(cellsOf(got.overview, ACTIVE), active, 'Running now and the Workflows list draw the running run alike');
-  const settled = shared(SETTLED, false);
+  const settled = shared(SETTLED);
   assert.deepEqual(cellsOf(got.task, SETTLED).slice(0, 6), settled.slice(0, 6), 'the task page and the Workflows list draw the settled run alike');
   assert.equal(settled.length, 8, 'the Workflows list adds Tokens and Cost after the six cells');
   assert.match(got.task, /<table class="runs task-runs run-list"><thead><tr><th>Task<\/th><th>Workflow<\/th><th>State<\/th><th>Step<\/th><th>When<\/th><th>Elapsed<\/th><\/tr>/, 'the task page lists its runs as a table');

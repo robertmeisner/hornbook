@@ -62,6 +62,8 @@ const buildDef = definition('hornbook-task', [
   ['final-gate', ['fix-r3'], { kind: 'exec', trigger_rule: 'all_done' }],
 ]);
 const NODE_IDS = buildDef.nodes.map((n) => n.id);
+// DH-2917: the list draws a run's graph only in its opened row, so a case that reads the graph there opens the run.
+const opened = (run) => `/p/shop/workflows?inspect=${encodeURIComponent(`run:${run}:0`)}`;
 const claude = { provider: 'claude', model: 'sonnet', effort: 'high', tokens: { input: 1200, output: 340, cacheRead: 900 }, cost: 0.4321 };
 
 test('active: a running run shows its status, round, step and elapsed time on reload', async (t) => {
@@ -81,7 +83,7 @@ test('active: a running run shows its status, round, step and elapsed time on re
   assert.ok(row(ID(1)).includes(RUNNING));
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1">DH-1<\/a>/, 'the run links to its task');
   assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}" title="hornbook-task · Run ${ID(1)} · Archon status: running">task<`), 'the Workflow cell links the run page, its full name, id and status on hover');
-  assert.match(body, /class="flow-bar pos w kind-ai sign-running[^"]*"[^>]*data-node="review-r2"/, 'the chart draws the running step');
+  assert.match(await page(s.url, opened(ID(1))), /class="flow-bar pos w kind-ai sign-running[^"]*"[^>]*data-node="review-r2"/, 'the chart of the opened run draws the running step');
   assert.match(body, /Workflows<\/a>/, 'the sidebar links the view');
   assert.ok(s.stub.requests.every((r) => r.method === 'GET'), 'only GETs reach the console');
   assert.match(s.stub.requests.find((r) => r.path === '/api/dashboard/runs').query, /codebaseId=cb1&limit=100/, 'the list is project-scoped and bounded');
@@ -110,10 +112,10 @@ test('settled: recorded rows match the journal and records, name unknown cost, a
   assert.match(row(ID(1)), /class="run-link" href="[^"]*" title="hornbook-task · Run 00000001-0000-4000-8000-000000000001 · Archon status: completed">/, "Archon's status sits with the run id in the workflow link's tooltip");
   assert.match(row(ID(2)), /Blocked/);
   assert.match(row(ID(2)), /1 min 00 s/);
-  assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>\s*<td><button [^>]+>Inspect<\/button><\/td>$/, 'a recorded zero is not a measured cost');
+  assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>\s*<td><button [^>]+>Steps<\/button><\/td>$/, 'a recorded zero is not a measured cost');
   assert.match(row(ID(3)), /Paused/);
   assert.match(row(ID(3)), /<td class="run-elapsed"><span class="dash" title="no run record \(missing\)">—<\/span><\/td>/, 'a missing record is named in the Elapsed cell, not filled in');
-  assert.match(row(ID(3)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>\s*<td><button [^>]+>Inspect<\/button><\/td>$/);
+  assert.match(row(ID(3)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>\s*<td><button [^>]+>Steps<\/button><\/td>$/);
   assert.match(row(ID(4)), /hornbook-groom/);
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1"/);
   const task = await page(s.url, '/p/shop/task/DH-1');
@@ -176,7 +178,7 @@ test('run page: no list of other runs and no run panel; the list panel has its f
   assert.ok(!body.includes('<tr data-run=') && !body.includes('class="runs-section"'), 'no list of the 26 other runs');
   assert.ok(body.includes('<p class="crumb"><a href="/p/shop/workflows">Workflows</a>'), 'the breadcrumb link to Workflows stays');
   assert.ok(!body.includes('<section class="panel run-panel"'), 'no run panel on the run page');
-  const list = await page(s.url, '/p/shop/workflows');
+  const list = await page(s.url, opened(ID(60)));
   // DH-1882: the run's side panel and the Step graph section are the shared panel, on the list and on the run page.
   assert.ok(list.includes(`<section class="panel run-panel" data-panel="${ID(60)}"><h2>`), 'the run panel is the shared panel');
   for (const [where, html] of [['list', list], ['run page', body]]) {
@@ -420,9 +422,9 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   assert.ok(!old.includes('Hide bookkeeping steps'));
   const chosen = await page(s.url, `/p/shop/workflows/run/${ID(70)}?step=prep`);
   assert.match(chosen, /data-node="prep"[^>]*aria-current="step"/, 'a selected bookkeeping step is marked');
-  // The list page draws the newest active run's chart the same way, its bars linking that run's transcripts.
+  // The list page draws an opened run's chart the same way, its bars linking that run's transcripts.
   s.add(runObject({ id: ID(71), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: def.nodes.map((n) => n.id) }), eventsFor({ prep: { state: 'completed' }, tidy: { state: 'running' } }), def);
-  const list = await page(s.url, '/p/shop/workflows');
+  const list = await page(s.url, opened(ID(71)));
   const graph = list.slice(list.indexOf('<section class="panel graph-section">'));
   assert.deepEqual(drawnIds(graph).sort(), ['check', 'prep', 'publish', 'tidy', 'work'], 'the list page draws every step');
   assert.deepEqual(markIds(graph), [['prep', 'completed'], ['check', 'pending'], ['publish', 'pending']], 'the quiet script steps as marks');
@@ -459,7 +461,7 @@ test('run page cards', async (t) => {
   assert.equal((open.match(/class="flow-bar [^>]*aria-current="step"/g) ?? []).length, 1, 'one bar is marked');
 });
 
-test('run page order: the header card leads, the chart follows at full width, the step cards sit in the pinned panel and no runs table follows (DH-1473, DH-1584, DH-1794, DH-1838); the list page keeps the table first', async (t) => {
+test('run page order: the header card leads, the chart follows at full width, the step cards sit in the pinned panel and no runs table follows (DH-1473, DH-1584, DH-1794, DH-1838); the list page opens a graph inside its table', async (t) => {
   const s = await start(t);
   const run = runObject({ id: ID(61), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 0, nodeIds: NODE_IDS });
   s.add(run, eventsFor({ provenance: { state: 'completed', ms: 1000 }, implement: { state: 'running', ms: 0, ...claude } }), buildDef);
@@ -471,9 +473,9 @@ test('run page order: the header card leads, the chart follows at full width, th
   assert.ok(!body.includes('<section class="panel run-panel"'), 'the run page has no run panel');
   assert.ok(chart < cards && !body.slice(0, cards).includes('<aside class="step-card"'), 'the step cards follow it, in the pinned panel, not above the chart');
   assert.ok(!body.includes('<table class="runs run-list"') && !body.includes('<tr data-run='), 'the run page lists no other runs');
-  const list = await page(s.url, '/p/shop/workflows');
-  const [listTable, listGraph, listPanel] = where(list, '<table class="runs run-list"', '<section class="panel graph-section">', '<section class="panel run-panel"');
-  assert.ok(listTable < listGraph && listTable < listPanel, 'the Workflows list page keeps the table first');
+  const list = await page(s.url, opened(ID(61)));
+  const [listTable, listGraph, listEnd, listPanel] = where(list, '<table class="runs run-list"', '<section class="panel graph-section">', '</table>', '<section class="panel run-panel"');
+  assert.ok(listTable < listGraph && listGraph < listEnd && listEnd < listPanel, 'the Workflows list page keeps the table first, the opened graph inside it (DH-2917)');
 });
 
 test('skipped round: a round whose steps were skipped but for its completed check is one line with no band', async (t) => {
@@ -730,7 +732,7 @@ test('later reads: a failing list or detail read keeps the recorded rows and nam
   installDefinition(s.dir, 'hornbook-task', [['a', [], { kind: 'agent' }], ['b', ['a'], { kind: 'agent' }]]);
   s.add(runObject({ id: ID(40), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: ['a', 'b'] }), eventsFor({ a: { state: 'completed', kind: 'agent' }, b: { state: 'running' } }), definition('hornbook-task', [['a'], ['b', ['a']]]));
   journalOf(s.dir, recordedRun(s, ID(1), { steps: { a: { state: 'completed', ms: MIN }, b: { state: 'completed', ms: MIN } } }));
-  const ok = await page(s.url, '/p/shop/workflows');
+  const ok = await page(s.url, opened(ID(40)));
   assert.ok(ok.includes('data-node="b"'));
   s.stub.failing = { '/api/workflows/runs/': 500 };
   const detail = await page(s.url, '/p/shop/workflows');
@@ -747,7 +749,7 @@ test('later reads: a failing list or detail read keeps the recorded rows and nam
   assert.ok(!recorded.includes('step graph is unavailable') && !recorded.includes('no step graph is drawn'));
   s.stub.failing = {};
   s.stub.definitions.length = 0;
-  const noDef = await page(s.url, '/p/shop/workflows');
+  const noDef = await page(s.url, opened(ID(40)));
   assert.ok(!noDef.includes('Archon workflow definition is unavailable'), 'the installed definition is read, so the console\'s is not missed');
   assert.ok(noDef.includes('data-node="a"') && noDef.includes('data-node="b"'), 'the graph is drawn');
   assert.ok(noDef.includes('<g class="edge" data-from="a" data-to="b">'), 'with the dependencies of the installed definition');

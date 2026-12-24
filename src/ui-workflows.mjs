@@ -1167,11 +1167,14 @@ details.fold{margin:8px 0 0}
 .run-pick[aria-expanded=true]{background:var(--accent-soft);border-color:var(--accent)}
 .run-pick[aria-expanded]::after{content:"";display:inline-block;width:5px;height:5px;margin:0 1px 2px 6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:45deg}
 .run-pick[aria-expanded=true]::after{margin-bottom:-1px;rotate:225deg}
-/* DH-2917: the opened run's graph, and a strip, take the list's width and never widen its columns. */
+/* DH-2917: the opened run's graph, and a strip, never widen the list's columns; where the table is wider than the window's
+   list, the graph keeps the visible width (the list's borders and the cell's padding are the 30px) and stays in sight. */
+.runs-main{container-type:inline-size}.runs-main:has(.ov-tip[open]){position:relative;z-index:1}
 table.runs tr.selected:has(+.run-open)>td{border-bottom-color:transparent}
 table.runs tr.run-open>td{padding:14px 14px 16px;white-space:normal;box-shadow:inset 3px 0 0 var(--accent)}
 table.run-list tr.run-open.live-changed{outline:0;animation:none}
 :is(.run-open-in,.runs-main .ov-steps){contain:inline-size}
+.run-open-in{position:sticky;left:14px;width:calc(100cqw - 30px)}
 .run-open-in>.graph-section{margin:0;padding:0;border:0;background:none;box-shadow:none;animation:none}
 .run-open-in>p{margin:8px 0}
 @media (max-width:760px){table.run-list tr.run-open{padding:14px;border-top:0;box-shadow:inset 3px 0 0 var(--accent)}table.run-list tr.run-open>td{display:block;padding:0;font-size:var(--text-md);color:var(--text);box-shadow:none}}

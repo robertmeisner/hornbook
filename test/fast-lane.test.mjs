@@ -31,7 +31,7 @@ test('fast lane requires explicit valid settings and defaults to conservative li
 });
 
 import fs from 'node:fs';
-import { fixtures, task, taskPath, refine, tmp, writeJsonFile, commitOnTaskBranch, git } from './backlog-helpers.mjs';
+import { fixtures, snapshot, task, taskPath, refine, tmp, writeJsonFile, commitOnTaskBranch, git } from './backlog-helpers.mjs';
 
 test('a ledger-wide delegate of a person can configure the lane with a channel, another agent cannot, and a delegate of the owner role also sets other settings', () => {
   const { project } = fixtures.tasks(1);
@@ -190,8 +190,9 @@ test('diff evidence refuses unreadable, binary and over-limit changes', () => {
   assert.match(fastLaneDiff('repo', base, head, limits, () => { throw Error('bad'); }).reason, /read/);
 });
 
-// A reviewed fast-lane task at VERIFY whose branch changes `files`, one commit each.
-function claimedFastLane() {
+// Each kind of task below is made once, through the commands, and every case gets a copy of it.
+// A fast-lane task that codex:w1 has claimed.
+const claimedFastLane = () => snapshot('fast-lane-claimed', () => {
   const p = fixtures.tasks(1);
   const { project } = p;
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
@@ -199,41 +200,41 @@ function claimedFastLane() {
   task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   return p;
-}
+});
 
-function selectedAtVerify(files = ['docs/change.md']) {
-  const p = claimedFastLane();
-  const { project } = p;
-  let head;
-  for (const file of files) head = commitOnTaskBranch(project, 'DH-1', file);
+function recordReviewed(project, head) {
   task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
   const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
   task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
-  return p;
 }
 
-// A fast-lane task whose branch merged a main commit adding a generated skill file, as hb task refresh does, before its
-// run and review were recorded at that merge; `own` is the task's own commit. Returns the main commit and the merge.
-function refreshedAtVerify(own = 'docs/change.md') {
-  const p = fixtures.tasks(1);
+// The claimed task reviewed at VERIFY, whose branch changes `files`, one commit each.
+const selectedAtVerify = (files = ['docs/change.md']) => snapshot(`fast-lane-reviewed-${files}`, () => {
+  const p = claimedFastLane();
+  let head;
+  for (const file of files) head = commitOnTaskBranch(p.project, 'DH-1', file);
+  recordReviewed(p.project, head);
+  return p;
+});
+
+// Commits one file on the branch checked out in the project, also where a harness path is ignored.
+function commitFile(project, file, text, message) {
+  fs.mkdirSync(path.join(project, path.dirname(file)), { recursive: true });
+  fs.writeFileSync(path.join(project, file), text);
+  git(project, 'add', '-f', file);
+  git(project, 'commit', '-qm', message);
+}
+
+// The claimed task whose branch merged a main commit adding a generated skill file, as hb task refresh does, before its
+// run and review were recorded at that merge; `own` is one more file of the task's own. Returns the main commit and the merge.
+const refreshedAtVerify = (own = null) => snapshot(`fast-lane-refreshed-${own}`, () => {
+  const p = claimedFastLane();
   const { project } = p;
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
-  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
-  if (own !== 'docs/change.md') {
-    fs.mkdirSync(path.join(project, path.dirname(own)), { recursive: true });
-    fs.writeFileSync(path.join(project, own), 'own\n');
-    git(project, 'add', '-f', own);
-    git(project, 'commit', '-qm', 'own harness file');
-  }
+  if (own) commitFile(project, own, 'own\n', 'own harness file');
   git(project, 'checkout', '-q', 'main');
   git(project, 'pull', '-q', 'origin', 'main');
-  fs.mkdirSync(path.join(project, '.agents/skills/x'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.agents/skills/x/SKILL.md'), 'release\n');
-  git(project, 'add', '-f', '.agents/skills/x/SKILL.md');
-  git(project, 'commit', '-qm', 'activate a release');
+  commitFile(project, '.agents/skills/x/SKILL.md', 'release\n', 'activate a release');
   git(project, 'push', '-q', 'origin', 'main');
   const main = git(project, 'rev-parse', 'HEAD');
   git(project, 'checkout', '-q', 'work-DH-1');
@@ -241,10 +242,9 @@ function refreshedAtVerify(own = 'docs/change.md') {
   git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
   git(project, 'fetch', '-q', 'origin');
   const head = git(project, 'rev-parse', 'HEAD');
-  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
-  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base: task(project, ['status', 'DH-1', '--json']).batchBaseline, head, findings: [] })], { as: 'claude:reviewer' });
+  recordReviewed(project, head);
   return { ...p, main, head };
-}
+});
 
 // DH-1106: the lane's diff is the task's own patch, from the merge base of its reviewed head with the integration branch.
 test('a task refreshed before its review shows and attests its own patch, not the files main gained', () => {
@@ -340,9 +340,7 @@ test('a task branch refreshed by a clean merge of main can be attested with the 
   const probe = task(project, ['fast-lane-diff', 'DH-1', '--json']);
   git(project, 'checkout', '-q', 'main');
   git(project, 'pull', '-q', 'origin', 'main');
-  fs.writeFileSync(path.join(project, 'unrelated.txt'), 'unrelated\n');
-  git(project, 'add', 'unrelated.txt');
-  git(project, 'commit', '-qm', 'unrelated work');
+  commitFile(project, 'unrelated.txt', 'unrelated\n', 'unrelated work');
   git(project, 'push', '-q', 'origin', 'main');
   git(project, 'checkout', '-q', 'work-DH-1');
   git(project, 'merge', '-q', '--no-edit', 'main');
@@ -435,11 +433,7 @@ test('the coordinator cannot select the fast lane after a claim or reviewed sour
 });
 
 test('fast lane leaves review advice and nit findings for the notes, not adjudication, through VERIFY and ACCEPTANCE', () => {
-  const { project } = fixtures.tasks(1);
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
-  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const { project } = claimedFastLane();
   const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
   task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
   const { batchBaseline: base } = task(project, ['status', 'DH-1', '--json']);

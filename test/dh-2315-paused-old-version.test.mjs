@@ -145,14 +145,20 @@ async function supervisorsEnded(p) {
 const start = (f) => f.hb('run', 'hornbook-task', '--task', 'DH-1', '--as', ACTOR, '--json');
 const lastHb = (stderr) => stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? '';
 
-async function clearedLaunch(unlisted) {
-  const f = project();
-  const old = pausedRun(f, 1, { unlisted });
-  const before = f.origin();
-  const r = await start(f);
-  await supervisorsEnded(f.p);
-  return { f, old, before, r };
+// Each launch into a held checkout is played once; the cases that read another part of what it left share it.
+const launches = new Map();
+function launchInto(what, n, holder) {
+  if (!launches.has(what)) launches.set(what, (async () => {
+    const f = project();
+    const old = pausedRun(f, n, holder(f));
+    const before = f.origin();
+    const r = await start(f);
+    await supervisorsEnded(f.p);
+    return { f, old, before, r };
+  })());
+  return launches.get(what);
 }
+const clearedLaunch = (unlisted) => launchInto(`cleared ${unlisted}`, 1, () => ({ unlisted }));
 
 for (const unlisted of [false, true]) {
   test(`a paused run of an older task version is cleared and the fresh run starts${unlisted ? ' (named only by Archon)' : ''}`, async () => {
@@ -193,19 +199,17 @@ test('a cleared run is recorded as retired', async () => {
 
 // Each holder hb must not clear: an old-version run with an uncommitted file, an old-version run whose commit cannot be
 // handed to hb/task/DH-1, and a run of the current task version, listed or named only by Archon's refusal.
-const HOLDERS = [
-  ['an uncommitted file', { dirty: true }],
-  ['a refused commit delivery', { diverged: true }],
-  ['the current task version', { current: true }],
-  ['the current task version, named only by Archon', { current: true, unlisted: true }],
-];
+const HOLDERS = {
+  'an uncommitted file': { dirty: true },
+  'a refused commit delivery': { diverged: true },
+  'the current task version': { current: true },
+  'the current task version, named only by Archon': { current: true, unlisted: true },
+};
+const heldLaunch = (what) => launchInto(what, 2, (f) => ({ ...HOLDERS[what], version: HOLDERS[what].current ? f.version : 'v-old' }));
 
 test('a held checkout that cannot be cleared names the run', async () => {
-  for (const [what, opts] of HOLDERS) {
-    const f = project();
-    const old = pausedRun(f, 2, { ...opts, version: opts.current ? f.version : 'v-old' });
-    const r = await start(f);
-    await supervisorsEnded(f.p);
+  for (const what of Object.keys(HOLDERS)) {
+    const { f, old, r } = await heldLaunch(what);
     assert.equal(r.status, 1, `${what}: ${r.stdout}`);
     const line = lastHb(r.stderr);
     assert.ok(line.startsWith(`hb: ${old.id} (paused)`), `${what}: ${r.stderr}`);
@@ -217,10 +221,7 @@ test('a held checkout that cannot be cleared names the run', async () => {
 });
 
 test('the pump names the run holding the checkout', async () => {
-  const f = project();
-  const old = pausedRun(f, 3, { dirty: true });
-  const answer = await start(f);
-  await supervisorsEnded(f.p);
+  const { old, r: answer } = await heldLaunch('an uncommitted file');
   const lines = [];
   const io = {
     runs: () => [], recorded: () => new Map(), brief: () => ({ claims: [], next: [] }), launches: () => ({ tasks: [] }),

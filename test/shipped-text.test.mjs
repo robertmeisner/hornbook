@@ -110,10 +110,12 @@ test('AGENTS.md fits what Codex reads, keeps its documentation rule and states t
   assert.ok(read('docs/testing.md').includes('## Which files run'), 'docs/testing.md has the section AGENTS.md points to');
 });
 
-test('Claude Code imports both rule files, and AGENTS.md sends a coordinator in any other tool to the second one', () => {
-  const imports = read('CLAUDE.md').split('\n').filter((line) => line.startsWith('@'));
-  // hb doctor looks for @AGENTS.md alone on its line.
-  assert.deepEqual(imports, ['@AGENTS.md', '@docs/coordinator-rules.md']);
+test('a Claude step loads AGENTS.md alone, a Claude chat also the coordinator rules, and AGENTS.md sends a coordinator in any other tool to them', () => {
+  // Claude Code follows an @ path inside a sentence too, so the whole text counts. A workflow step reads no CLAUDE.local.md.
+  const imports = (file) => read(file).match(/@\S+/g);
+  assert.deepEqual(imports('CLAUDE.md'), ['@AGENTS.md']);
+  assert.match(read('CLAUDE.md'), /^@AGENTS\.md$/m, 'hb doctor looks for @AGENTS.md alone on its line');
+  assert.deepEqual(imports('CLAUDE.local.md'), ['@docs/coordinator-rules.md']);
   present(read('AGENTS.md').split('\n## ')[0], ['](docs/coordinator-rules.md)'], 'AGENTS.md before its first section');
   section(read('docs/coordinator-rules.md'), '## Current owner reservation on publication');
 });

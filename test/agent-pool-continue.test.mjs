@@ -118,7 +118,7 @@ test('setting: continue takes codex only, with both limits as whole numbers in r
   assert.equal(agentPoolProblem(ok), null);
   assert.doesNotThrow(() => validate({ name: 'x', version: '0.0.1', components: {}, agentPool: ok }));
   const refused = [
-    [{ claude: { idleSeconds: 240, contextTokens: 20000 } }, /^agentPool\.continue\.claude is refused: .*working folder/],
+    [{ claude: { idleSeconds: 240, contextTokens: 20000 } }, /^agentPool\.continue\.claude is refused: .*costs more than a fresh start/],
     [{ pi: { idleSeconds: 240, contextTokens: 20000 } }, /^agentPool\.continue has unknown provider pi; it takes codex only/],
     [{ codex: { idleSeconds: 0, contextTokens: 20000 } }, /^agentPool\.continue\.codex\.idleSeconds must be a whole number from 1 to 3600/],
     [{ codex: { idleSeconds: 240, contextTokens: 2000000 } }, /^agentPool\.continue\.codex\.contextTokens must be a whole number from 1000 to 1000000/],

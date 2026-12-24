@@ -167,7 +167,12 @@ function scanCustody(root, key, token, previous) {
         const environment = fs.readFileSync(path.join(root, name, 'environ')).toString();
         empty = environment.length === 0;
         matches = environment.split('\0').includes(`${CUSTODY_ENV}=${token}`);
-      } catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; } unreadable = true; }
+      } catch (e) {
+        if (e.code === 'ENOENT') { incomplete = true; continue; }
+        // Newer kernels answer ESRCH for a process without memory of its own (a kernel thread, an uncollected process) where
+        // older ones gave an empty text (DH-2695); its stat below tells it from one that vanished.
+        if (e.code === 'ESRCH') empty = true; else unreadable = true;
+      }
       if (!matches && !unreadable && !empty) { read.add(name); continue; }
       let fields;
       try {

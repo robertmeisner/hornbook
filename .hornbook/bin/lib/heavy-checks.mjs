@@ -31,6 +31,9 @@ export const STOP_WAIT_MS = 5000;
 
 export const storeDir = (env = process.env) => storePath(env.HB_HOME ?? os.homedir());
 export const lockDirectory = (env = process.env) => path.join(storeDir(env), ...SLOT_DIR);
+// The small places for a run of a few named tests (DH-2808, DH-2867), as the environment to take one under: one for every four
+// processor threads, in a slot folder of their own, so waiting, release and taking back a killed run's place are the slots' code.
+export const smallPlaces = (env = process.env, cores = os.availableParallelism()) => ({ ...env, HB_HOME: path.join(storeDir(env), 'named-tests'), HB_HEAVY_CHECKS: String(Math.max(1, Math.floor(cores / 4))) });
 export const slotName = (n) => `slot-${n}.lock`;
 // The number of slot files in the lock folder whose owner has not ended; null when the folder cannot be read.
 export function takenSlots(dir = lockDirectory()) {
@@ -286,10 +289,12 @@ function stateOf(file, slot, env) {
 // A slot without a start time whose holder is gone. Windows records none, and a check there can outlive its killed gate
 // unseen, so the slot is taken back only once its file is as old as a waiter waits before it starts beside it (DH-2695).
 // The file's time is when the slot was taken; `at` is when the holder arrived in the line. Only a reader on Windows knows
-// whether a Windows process still runs.
+// whether a Windows process still runs. A test command whose recorded command has ended too gives its place back at once
+// (DH-2867): what it may have left running is one test too many at most, and an agent's shell often ends such a command.
 function withoutStart(file, meta) {
   const { supervisor } = meta;
   if (process.platform === 'win32' && meta.version === 1 && (supervisor == null || !alive(supervisor.pid))) {
+    if (supervisor != null && meta.kind === 'test-command') return { state: 'reclaimable', meta };
     try { if (Date.now() - fs.statSync(file).mtimeMs >= WAIT_LIMIT_MS) return { state: 'reclaimable', meta }; }
     catch (e) { if (e.code === 'ENOENT') return { state: 'free' }; }
   }
@@ -856,9 +861,12 @@ export function acquireHeavyCheckSync(options = {}) {
   } finally { finishWait(mine, context); }
 }
 
-// A test runner by its command line (DH-2304): Node's --test, bun test, pytest, go test, cargo test, jest or vitest.
+// A test runner by its command line (DH-2304): Node's --test, bun test, pytest, go test, cargo test, jest or vitest. `hb slot`
+// in front of one is not a run itself (DH-2867): it may still wait, and the command it starts is a process of its own.
+const SLOT_COMMAND = /(^|[\s/\\])hb(\.mjs)? slot /;
 const RUNNER_TOOLS = /^(pytest|py\.test|jest|vitest)(\.[cm]?js)?$/;
 function isTestRunner(args) {
+  if (SLOT_COMMAND.test(args.join(' '))) return false;
   const tool = path.basename(args[0] ?? '').replace(/\.exe$/i, '');
   if (/^node(js)?$/.test(tool) && args.includes('--test')) return true;
   if (['bun', 'go', 'cargo'].includes(tool) && args[1] === 'test') return true;

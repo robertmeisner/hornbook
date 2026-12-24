@@ -62,7 +62,17 @@ test('a slot that another waiter takes back between two looks is looked at again
   assert.doesNotMatch(next.log, /reclaimed|cannot use/);
 });
 
+// DH-2867: a leftover of a killed test command is one test too many at most, so its place does not wait half an hour.
+test('the place of a killed test command whose command has ended too is taken back at once', () => {
+  const next = nextCheck({ kind: 'test-command', supervisor: GONE }, { age: 0 });
+  assert.equal(next.slot, 1, next.log);
+  assert.match(next.log, /reclaimed slot 1 from p \(run old\)/);
+});
+
 for (const [name, record, options] of [
+  ['belongs to a killed test command that recorded no command', { kind: 'test-command' }, { age: 5 }],
+  ['belongs to a killed test command whose command still runs', { kind: 'test-command', supervisor: { pid: process.pid, start: null } }],
+  ['belongs to a killed build check that ended five minutes ago', { kind: 'build', supervisor: GONE }, { age: 5 }],
   ['was taken five minutes ago', {}, { age: 5 }],
   ['has a supervisor that runs', { supervisor: { pid: process.pid, start: null } }],
   ['is read on another system than Windows', {}, { platform: 'linux' }],

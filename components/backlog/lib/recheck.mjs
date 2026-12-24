@@ -117,10 +117,13 @@ function mergesOf(repo, base, head) {
   return res.ok ? res.out.split('\n').filter(Boolean) : null;
 }
 
-// The integration-branch merges a code recheck may read instead of the whole change (DH-1205): the commits after the
-// newest independent review or code recheck head, newest first, when every commit on the head's first-parent line back
-// to that head is a two-parent merge whose second parent the fetched integration tip holds; null otherwise or when git
-// cannot answer. An implementer's own recheck never anchors it, as codeCoverage counts independence.
+// The merges a code recheck may read instead of the whole change (DH-1205): the commits after the newest independent
+// review or code recheck head, newest first, when every commit on the head's first-parent line back to that head is a
+// two-parent merge whose second parent the fetched integration tip holds; null otherwise or when git cannot answer.
+// The head itself may also be the merge a landing makes (DH-2842), built the other way round: its first parent, the line
+// of the landing, holds the integration tip, and the walk goes on from its second parent, the task branch. A first
+// parent that holds the reviewed head is a line of the task branch, whose commits nobody may have read.
+// An implementer's own recheck never anchors it, as codeCoverage counts independence.
 function mergeScopeOf(valid, legacy, { head, repo, batchBaseline, integrationTip }) {
   if (!repo || !head || !batchBaseline || !integrationTip) return null;
   const implementers = implementersOf(valid, legacy);
@@ -129,15 +132,21 @@ function mergeScopeOf(valid, legacy, { head, repo, batchBaseline, integrationTip
     ...valid.filter((r) => r.type === 'recheck' && r.subject === 'code'),
   ].filter((r) => !implementers.has(r.actor.id) && r.head && r.head !== head && isAncestor(repo, r.head, head)).sort(byOrder))?.head;
   if (!anchor) return null;
-  const res = git(repo, ['rev-list', '--first-parent', '--parents', `${anchor}..${head}`], { allowFail: true });
-  const line = res.ok ? res.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : null;
-  if (!line?.length) return null;
-  let next = head;
+  const lineTo = (commit) => {
+    const res = git(repo, ['rev-list', '--first-parent', '--parents', `${anchor}..${commit}`], { allowFail: true });
+    return res.ok ? res.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : null;
+  };
+  let line = lineTo(head);
+  const [, lane, side, ...others] = line?.[0] ?? [];
+  const landed = side && !others.length && isAncestor(repo, integrationTip, lane) && !isAncestor(repo, anchor, lane);
+  if (landed) line = lineTo(side);
+  if (!line) return null;
+  let next = landed ? side : head;
   for (const [commit, first, second, ...more] of line) {
     if (commit !== next || !second || more.length || !isAncestor(repo, second, integrationTip)) return null;
     next = first;
   }
-  return next === anchor ? { from: anchor, merges: line.map(([commit]) => commit) } : null;
+  return next === anchor ? { from: anchor, merges: [...(landed ? [head] : []), ...line.map(([commit]) => commit)] } : null;
 }
 
 // Why a code recheck is not proof that a reviewer read the whole batch-baseline-to-head change (DH-985), or null when it

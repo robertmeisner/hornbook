@@ -23,7 +23,7 @@ const git = (cwd, ...args) => {
 const criteria = (...commands) => commands.map((c) => ({ checked: false, text: c === null ? 'The guide names the option.' : `\`${c}\`: red before, green after.` }));
 
 // A real repository at ACCEPTANCE whose verify receipt names its HEAD; the ledger reads are stubbed.
-function fixture(acceptance, { files = {}, singleTest, limit, setup, integrated } = {}) {
+function fixture(acceptance, { files = {}, singleTest, limit, setup, lfs, integrated } = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'packet-'));
   git(project, 'init', '-q');
   for (const [file, body] of Object.entries({ 'test/x.test.mjs': '', ...files })) {
@@ -39,6 +39,7 @@ function fixture(acceptance, { files = {}, singleTest, limit, setup, integrated 
   writeJson(shared('checks.json'), { test: 'npm test' });
   if (limit) writeJson(shared('check-limit.json'), { seconds: limit });
   if (setup) writeJson(shared('check-setup.json'), setup);
+  if (lfs) writeJson(shared('lfs.json'), lfs);
   const receipts = {
     [VERIFY]: { task: 'DH-1', type: 'verify', run: 'source-1', integration: 'main', integrated: integrated ?? head, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }] },
     [DELEGATION]: { task: '*', type: 'delegation', role: 'owner', delegate: 'codex:worker', scope: '*', actor: { kind: 'human', id: 'human:owner' } },
@@ -188,6 +189,21 @@ test('a release check setup or an integrated commit missing locally shows every 
   assert.equal(m.status, 'not run');
   assert.match(m.reason, /not in the local repository/);
   assert.deepEqual([...setup.runs, ...missing.runs], []);
+});
+
+test('with a list of Git LFS files and no setup of the project the commands run when the list is empty, else the reason names the list', async () => {
+  const LIST = ['node', '.archon/workflows/hornbook/.shared/lfs-needs.mjs', 'setup'];
+  const first = async (options) => (await resultsOf(fixture(criteria('node --test test/x.test.mjs'), options)))[0];
+  const committed = (needs) => ({ files: { 'hornbook.json': JSON.stringify({ lfs: { needs } }) } });
+  const released = (needs) => ({ lfs: { runs: 'pointers', needs } });
+  assert.equal((await first({ setup: LIST, ...released([]) })).status, 'pass');
+  assert.equal((await first({ setup: LIST, ...released(['a.mp4']), ...committed([]) })).status, 'pass', 'the list is the one of the integrated commit');
+  for (const named of [released(['a.mp4']), { ...released([]), ...committed(['a.mp4']) }]) {
+    const r = await first({ setup: LIST, ...named });
+    assert.equal(r.status, 'not run');
+    assert.match(r.reason, /lfs\.needs/);
+  }
+  assert.match((await first({ setup: [...LIST, 'npm', 'ci'], ...released([]) })).reason, /configures a check setup/);
 });
 
 // DH-1716: a test file named without its folder is listed by the one path the integrated commit tracks with that name.

@@ -114,6 +114,9 @@ test('the own test file runs under the lane\'s slot', () => {
 // DH-2184: with no checkSetup the own test file may run with nothing set up, so its unknown and failed lines say so.
 const HINT = 'hb guide checks#check-setup';
 const withSetup = (p) => fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-setup.json'), JSON.stringify([process.execPath, '-e', '0']));
+// DH-2912: a project that only lists the Git LFS files its checks read has no check setup of its own.
+const NEEDS_SCRIPT = '.archon/workflows/hornbook/.shared/lfs-needs.mjs';
+const withListOnly = (p) => fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-setup.json'), JSON.stringify(['node', NEEDS_SCRIPT, 'setup']));
 
 test('an unknown own test file names the check setup only when the release sets none', () => {
   const p = lane();
@@ -124,14 +127,18 @@ test('an unknown own test file names the check setup only when the release sets 
   const set = line(checkWith(p, 'none'));
   assert.match(set, /; output \S+$/);
   assert.ok(!set.includes('Check setup'), set);
+  const listed = lane({ base: { [NEEDS_SCRIPT]: '' }, adds: ADDS });
+  withListOnly(listed);
+  const list = line(checkWith(listed, 'none'));
+  assert.ok(list.endsWith(`for want of a check setup (${HINT})`), list);
 });
 
 test('an own test file that already fails at the lane\'s base names the missing check setup', () => {
   const OLD = 'test/old.test.mjs';
   const bisectLine = `bisected: ${OLD} already fails alone at the lane's base`;
-  for (const setup of [false, true]) {
-    const p = lane({ base: { [OLD]: 'export {};\n' }, adds: { 'DH-2': { [OLD]: 'export const x = 1;\n' } } });
-    if (setup) withSetup(p);
+  for (const setup of [false, true, 'list only']) {
+    const p = lane({ base: { [OLD]: 'export {};\n', [NEEDS_SCRIPT]: '' }, adds: { 'DH-2': { [OLD]: 'export const x = 1;\n' } } });
+    if (setup) (setup === true ? withSetup : withListOnly)(p);
     const checked = checkWith(p, 'fail');
     const text = checked.lines.join('\n');
     assert.equal(checked.ok, false, text);
@@ -140,7 +147,7 @@ test('an own test file that already fails at the lane\'s base names the missing 
     assert.ok(stop >= 0, text);
     const bisected = checked.lines.find((l) => l.startsWith(bisectLine));
     const missing = `the lane ran ${OLD} with no check setup, so the failure can be a missing setup rather than the code (${HINT})`;
-    if (setup) {
+    if (setup === true) {
       assert.ok(bisected.endsWith('; the failure predates the lane, so no task of the lane is named'), text);
       assert.ok(!text.includes('Check setup'), text);
     } else {

@@ -13,7 +13,7 @@ import { boundaryLine } from './step-boundary.mjs';
 import { memoryTmpDecision, memoryTmpFacts, memoryTmpLine } from './run-memory-tmp.mjs';
 import { taskReads } from './task-reads.mjs';
 import { lfsEnv } from './integrate.mjs';
-import { checkSetupLine, lastCheckSetup } from './lfs-setup.mjs';
+import { checkSetupLine, lastCheckSetup, lfsTotal, size } from './lfs-setup.mjs';
 import { longPathsState } from './git-longpaths.mjs';
 import { runsInProgress } from './activation.mjs';
 import { HB_VAR, claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
@@ -1060,9 +1060,15 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.warnings.push(...catalog.warnings);
   report.models = { source, sets: modelSets(), file: MODELS_FILE };
   // DH-1137: information only; a project whose index holds no Git LFS file gets no lfs line.
-  const lfsFiles = git(project, 'ls-files', '-z', '--', ':(attr:filter=lfs)').stdout.split('\0').filter(Boolean).length;
+  const lfs = lfsTotal(project);
   const { lines, malformed } = readRuns(statePath(project, 'runs.jsonl'));
-  if (lfsFiles) report.lfs = { files: lfsFiles, runs: lfsEnv(project, active.release).GIT_LFS_SKIP_SMUDGE ? 'pointers' : 'content', setup: lastCheckSetup(lines) };
+  if (lfs) {
+    const pointers = (id) => !!lfsEnv(project, id).GIT_LFS_SKIP_SMUDGE;
+    const setup = lastCheckSetup(lines);
+    // A run of a release that gave the content had every file before its setup, so its record says nothing about the setup.
+    const everyFile = lfs.bytes > 0 && pointers(active.release) && pointers(setup?.release) && setup.exitCode === 0 && setup.lfs?.bytes >= lfs.bytes && setup.lfs.files >= lfs.files;
+    report.lfs = { ...lfs, runs: pointers(active.release) ? 'pointers' : 'content', setup, ...(everyFile && { everyFile }) };
+  }
   // An edit of checks or modelSet in the manifest reaches the workflows only in a new release.
   try {
     const manifest = loadManifest(project);
@@ -1202,11 +1208,12 @@ export function printDoctor(r) {
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   for (const line of r.piPrices ?? []) console.log(line);
   if (r.models) console.log(`models: ${r.models.source}; sets ${r.models.sets.join(', ')}; override file ${r.models.file}`);
+  const lfsSize = r.lfs?.bytes ? size(r.lfs.bytes) ?? `${r.lfs.bytes} bytes` : null;
   if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'
-    ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" }); checkSetup fills the files a check needs`
-    : `runs of ${r.active} get the LFS content; when worktree creation is slow or times out, try "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
+    ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" })${lfsSize ? ` in place of ${lfsSize} of content` : ''}; checkSetup fills the files a check needs`
+    : `runs of ${r.active} get the LFS content${lfsSize ? `: each run gets a full copy of ${lfsSize}` : ''}; to avoid that, or when worktree creation is slow or times out, set "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
   // DH-1560: a hand-built report may predate lfs.setup; doctor's own report always has it, null included.
-  if (r.lfs && r.lfs.setup !== undefined) console.log(checkSetupLine(r.lfs.setup));
+  if (r.lfs && r.lfs.setup !== undefined) console.log(checkSetupLine(r.lfs.setup, r.lfs.everyFile));
   if (r.longpaths) console.log(r.longpaths.source === 'hb' ? 'longpaths: runs get core.longpaths=true from hb; no Git config file is changed'
     : `longpaths: core.longpaths=${r.longpaths.value} from the environment is kept for runs`);
   if (r.checkWrites) console.log(`check writes: budget ${r.checkWrites.budget} MB per test file; ${r.checkWrites.measured ? 'measured' : 'unmeasured'} on ${r.checkWrites.platform}`);

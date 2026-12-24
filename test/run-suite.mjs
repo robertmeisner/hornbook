@@ -243,6 +243,8 @@ const TEXT_READERS = [
     'gate-machine-snapshot groom-split-state review-contract split-drafts-reach-steps test-proof'],
   // DH-2803: the refusal cases start the check supervisor by path; the queue file they import selects them itself.
   ['components/backlog/lib/heavy-check-run.mjs', 'heavy-check-refusals'],
+  // DH-2909: the silent-time cases start both check runners by path, and the runners load the picture.
+  [/^components\/(?:workflows\/\.shared\/(?:gate|quiet-picture)|backlog\/lib\/(?:heavy-check-run|quiet-picture))\.mjs$/, 'quiet-check-limit'],
   [/^components\/(?:workflows\/\.shared|backlog\/lib)\/leak-owners\.mjs$/, 'gate-leak-owner'],
   [/^components\/(?:workflows\/\.shared|backlog\/lib)\/wordmerge\.mjs$/, 'wordmerge'],
   ['components/workflows/.shared/context-pack.mjs', 'groom-context-pack'],

@@ -1137,7 +1137,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     if (manifest.disk !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/disk.json'), manifest.disk);
     if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/hornbook/.shared/test-budget.json'), manifest.testBudget ?? {});
-    writeJson(path.join(tmp, 'archon/hornbook/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
+    writeJson(path.join(tmp, 'archon/hornbook/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest), quiet: manifest.checkQuietSeconds });
     writeJson(path.join(tmp, 'archon/hornbook/.shared/identity.json'), {
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),

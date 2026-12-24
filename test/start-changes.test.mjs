@@ -228,6 +228,26 @@ test('the changed block never exceeds the cap: printing stops at the first file 
   assert.equal(screen.some((l) => l.startsWith('--- ')), false);
 });
 
+test('the whole output of a new chat stays below 30,000 characters: a policy that does not fit is listed, not printed', () => {
+  const lines = (word, n) => Array.from({ length: n }, (_, i) => `- ${word} ${i} ${'x'.repeat(85)}`);
+  const policy = `# Policy\n\n${lines('Rule', 140).join('\n')}\n`; // about 14,000 characters: within the cap of the changed text
+  const start = (n) => {
+    const duties = lines('Duty', n);
+    const text = { ...skillBoth('hb-coordinator', `${duties.join('\n')}\n`), '.claude/skills/hb-core/policy.md': policy };
+    const res = hbIn(twoReleases({ ...FIRST, ...text }, { ...SECOND, ...text }), envOf(agentTree))('start', '--as', 'claude:coord');
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stdout.includes(`\n${duties.join('\n')}\n`), 'the card is whole');
+    return { out: res.stdout, listed: listOf(res.stdout).some((l) => /^\d+\. \.claude\/skills\/hb-core\/policy\.md$/.test(l)) };
+  };
+  const long = start(200);
+  assert.ok(long.out.length < 30000, `${long.out.length} characters`);
+  assert.equal(long.out.includes('- Rule 0 '), false);
+  assert.ok(long.listed);
+  const short = start(20);
+  assert.ok(short.out.includes('- Rule 139 '), 'with a short card the policy is printed');
+  assert.equal(short.listed, false);
+});
+
 test('the guide\'s index and topic pages stay out of the list: one line above it says where they are, or which of them changed', () => {
   // Each page is longer than the printing limit, as the real guide is, in the Claude and the Codex folder.
   const long = (word) => `${`${word} ${'x'.repeat(90)}\n`.repeat(180)}`;

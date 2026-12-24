@@ -34,7 +34,7 @@ test('a release ships hb-coordinator byte-identical on the Claude and Codex surf
     assert.equal(rendered, read(SOURCE), surface);
     const rule = rendered.split('\n').find(line => line.includes('one safe command'));
     assert.ok(rule, 'missing guidance for a person who must run a command');
-    for (const file of ['docs/guide/roles.md', 'docs/coordinator-rules.md']) assert.ok(read(file).includes(rule), file);
+    assert.ok(read('docs/guide/roles.md').includes(rule), 'docs/guide/roles.md');
   }
   assert.deepEqual(readJson(path.join(built.dir, 'release.json')).skills['hb-coordinator'], { surfaces: ['codex'], component: 'delivery', reuse: false });
 });
@@ -114,22 +114,39 @@ test('the skill, the playbook and docs/testing.md say only the lane runs the who
   for (const f of [SOURCE, 'components/delivery/skills/hb-delivery/coordinator-playbook.md']) assert.match(read(f), /`acceptanceChecks`/, f);
 });
 
-// DH-2617: the shipped duty and this project's own rule carry the same limits, and neither offers a command for the comparison.
-// DH-2628: the one command both name holds an existing task from its groom before the proposals are asked for, and clears that hold.
-test('the skill and the coordinator rules have the coordinator compare independent solutions before an uncertain choice', () => {
-  const duty = read(SOURCE).split('\n').find((l) => l.startsWith('- **Compare independent solutions'));
-  const rule = read('docs/coordinator-rules.md').split('\n## ').find((s) => s.startsWith('Owner rule: compare independent solutions'));
-  for (const [where, text] of [[SOURCE, duty], ['docs/coordinator-rules.md', rule]]) {
-    assert.ok(text, `${where} has the rule`);
-    for (const phrase of [
-      'without waiting to be asked', 'obvious repair', 'same outcome, constraints and comparison criteria', "before anyone sees another's proposal",
-      'same small, safe experiment', 'untested hypotheses', 'With one worker', 'without authorized delegation', 'to the owner', 'recorded delegation',
-      'remaining uncertainty', 'independent review', 'workflow step never starts one', 'only when its own invocation conditions hold',
-    ]) assert.ok(text.includes(phrase), `${where}: ${phrase}`);
-    const hold = text.indexOf('`hb task groom-hold <id> --reason "<why>"');
-    assert.ok(hold >= 0 && hold < text.indexOf('same outcome, constraints'), `${where}: hold the task before asking for proposals`);
-    assert.ok(text.indexOf('`--clear`') > text.indexOf('remaining uncertainty'), `${where}: clear the hold once the decision is in the task`);
-    assert.doesNotMatch(text.replace(/`hb task groom-hold [^`]*`/g, ''), /`(?:hb|\/)/, `${where} names no command for the comparison`);
+// DH-2617: the shipped duty carries its limits, on its line or below the card, and offers no command for the comparison.
+// DH-2628: the one command it names holds an existing task from its groom before the proposals are asked for, and clears that hold.
+test('the skill has the coordinator compare independent solutions before an uncertain choice', () => {
+  const [card, detail = ''] = read(SOURCE).split('\n## Where the detail lives');
+  const duty = card.split('\n').find((l) => l.startsWith('- **Compare independent solutions'));
+  const text = `${duty}\n${detail.split('\n### ').find((s) => s.startsWith('Compar')) ?? ''}`;
+  for (const phrase of [
+    'without waiting to be asked', 'obvious repair', 'same outcome, constraints and comparison criteria', "before anyone sees another's proposal",
+    'same small, safe experiment', 'untested hypotheses', 'With one worker', 'without authorized delegation', 'to the owner', 'recorded delegation',
+    'remaining uncertainty', 'independent review', 'workflow step never starts one', 'only when its own invocation conditions hold',
+  ]) assert.ok(text.includes(phrase), phrase);
+  const hold = text.indexOf('`hb task groom-hold <id> --reason "<why>"');
+  assert.ok(hold >= 0 && hold < text.indexOf('same outcome, constraints'), 'hold the task before asking for proposals');
+  assert.ok(text.indexOf('`--clear`') > text.indexOf('remaining uncertainty'), 'clear the hold once the decision is in the task');
+  assert.doesNotMatch(text.replace(/`hb task groom-hold [^`]*`/g, ''), /`(?:hb|\/)/, 'no command for the comparison');
+  assert.match(text, /For example, /);
+});
+
+// DH-2871: what the shipped skill already says stands here once, as who set it and when, with only what this project adds.
+test("the project's rules name the skill's duties in one section, with this project's limits on new records, and ask for nobody's words", () => {
+  const rules = read('docs/coordinator-rules.md');
+  const sections = rules.split(/\n(?=##+ )/).filter((s) => s.includes('DH-2585'));
+  assert.equal(sections.length, 1, 'one section holds the rule on new records');
+  const [section] = sections;
+  for (const [duty, ...ids] of [
+    ['Offer useful disabled components', 'DH-2126', 'DH-2456'], ['When only a person can decide or act', 'DH-1114', 'DH-1115', 'DH-1116'], ['Listen for project events', 'DH-2453'],
+    ['Hornbook UI', 'DH-1545'], ['visually', 'DH-2306'], ['Keep every change in line with the goals', 'DH-2425'],
+    ['Compare independent solutions', 'DH-2617'], ['Keep watching every build until it settles', 'DH-1585'],
+  ]) {
+    const row = section.split('\n').find((l) => l.startsWith('|') && l.includes(duty));
+    for (const id of ids) assert.ok(row?.includes(id), `${duty}: ${id}`);
   }
-  assert.match(duty, /For example, /);
+  for (const phrase of ['Never infer authorization', '`--words`', '`--channel`', 'exact evidence', 'leave the gate and the dependent action pending', 'without quoting the conversation', '`keepQuotes`', 'guide/handover-summary.md', 'independent review requirements still apply'])
+    assert.ok(section.includes(phrase), phrase);
+  assert.doesNotMatch(rules, /record (?:their|a person's|the person's|its|the owner's) (?:exact )?words|with (?:their|its) (?:exact )?words/i);
 });

@@ -48,7 +48,7 @@ git('add', 'state');
 git('commit', '-qm', 'work');
 write(path.join(shared, 'checks.json'), '{}');
 write(path.join(shared, 'identity.json'), '{"release":"r1"}');
-write(quickScript, `const fs=require('fs'); fs.appendFileSync(${JSON.stringify(ran)}, 'x'); if (fs.existsSync(${JSON.stringify(quickFails)})) { console.error('QUICK-MARK missing option'); console.log(fs.readFileSync(${JSON.stringify(quickFails)}, 'utf8')); process.exit(1); }`);
+write(quickScript, `const fs=require('fs'); fs.appendFileSync(${JSON.stringify(ran)}, 'x'); if (fs.existsSync(${JSON.stringify(quickFails)})) { console.error('QUICK-MARK missing option'); const told = fs.readFileSync(${JSON.stringify(quickFails)}, 'utf8'); console.log(told); process.exit(told === 'exit 127' ? 127 : 1); }`);
 write(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { quick: `node ${JSON.stringify(quickScript)}` }, full: { full: 'node suite.cjs' }, afterFix: { after: 'node suite.cjs' }, singleTest: ['node', 'one.cjs', '{test}'] }));
 // The fast-lane task context, pinned by the provenance's Task context line as in test/implement-complete.test.mjs.
 const context = JSON.stringify({ id: 'DH-1', derived: { fastLane: { selected: true } } });
@@ -57,10 +57,10 @@ write(path.join(dir, 'task-context.json'), context);
 const task = `Backlog task DH-1 (version abcdef012345): Example\n\nAcceptance criteria:\n1. Works\n\nDefinition of done:\n1. Done\n\nClaim baseline: ${baseline}\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).`;
 write(path.join(dir, 'provenance.json'), JSON.stringify({ run: 'run-1', baseline, claimBaseline: baseline, task, criteriaSnapshot: { id: 'DH-1', version: 'abcdef012345', criteria: [{ number: 1, text: 'Works' }] } }));
 
-const evaluate = (status, ids = []) => {
+const evaluate = (status, ids = [], attempt) => {
   write(failing, JSON.stringify(ids));
   write(path.join(dir, 'implement-status.json'), JSON.stringify(status));
-  const r = spawnSync(process.execPath, [gate, 'implement-complete', dir], { cwd: repo, env, encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(process.execPath, [gate, 'implement-complete', dir], { cwd: repo, env: { ...env, ...(attempt && { HB_RESUME_ATTEMPT: String(attempt) }) }, encoding: 'utf8', windowsHide: true });
   return { ...r, diagnostic: JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8')) };
 };
 const labels = () => JSON.parse(fs.readFileSync(path.join(dir, 'classification/results.json'), 'utf8')).evidence.map((x) => [x.id, x.classification]);
@@ -145,8 +145,8 @@ test('an implement node that failed for another reason names no route', () => {
   } finally { fs.rmSync(quickFails, { force: true }); }
 });
 
-// DH-2739: hb run --resume runs implement-result again and never the implement step, so a stopped build can only go on when
-// that step repeats the checks on the unchanged commit.
+// DH-2739: after a check ended the build, hb run --resume runs implement-result again and not the finished implement step,
+// so the build can only go on when that step repeats the checks on the unchanged commit.
 const REPORT = { complete: true, remaining: ['verify: the Windows suite'] };
 const verdict = () => JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
 const runs = () => (fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8').length : 0);
@@ -203,4 +203,25 @@ test('a resume that still fails stops again and runs the checks once', () => dur
   const out = spent(1);
   assert.equal(out.checks, 0);
   assert.match(out.stderr, /implement incomplete after 5 tries/);
+}));
+
+// When the implement step itself failed, for example at a lost login, a resume runs its loop again with a builder in it.
+test('a try of the implement loop in a resumed run still goes to the next try after a failure of its own', () => during(() => {
+  newRun();
+  for (const cause of ['a regression', 'a failed quick check', 'a command that is missing']) {
+    if (cause === 'a failed quick check') write(quickFails, '');
+    if (cause === 'a command that is missing') write(quickFails, 'exit 127');
+    const r = evaluate(REPORT, cause === 'a regression' ? ['reg'] : [], 1);
+    assert.notEqual(r.status, 0, `${cause} leaves the builder its next try: ${r.diagnostic.message}`);
+    assert.deepEqual([r.diagnostic.blocked, r.diagnostic.cannotStart], [false, undefined], cause);
+    assert.doesNotMatch(r.diagnostic.message, /^fast lane check failed;/, cause);
+  }
+  fs.rmSync(quickFails, { force: true });
+  // A check the change did not break ends that loop too; the same attempt has just run it, so only the next resume repeats it.
+  assert.equal(evaluate(REPORT, ['base'], 1).diagnostic.blocked, true);
+  const before = runs();
+  assert.match(finalStop(null, 1).stderr, /GATE FAILED: fast lane check failed;/);
+  assert.equal(runs(), before, 'the attempt that ran the checks does not run them twice');
+  write(failing, '[]');
+  assert.equal(finalStop(null, 2).status, 0);
 }));

@@ -500,7 +500,9 @@ function youRows(you) {
   const has = (role) => r[role] > 0 || (r.delegations ?? []).includes(role) || (r.defaults ?? []).includes(role);
   const claims = r.claims ?? [];
   const titles = [has('coordinator') && 'the coordinator of this project', has('po') && 'the product owner of this project', has('owner') && "the owner who accepts this project's results",
-    claims.length ? `the implementer of ${claims.join(', ')}` : (r.implementer ?? r.build > 0) && 'an implementer who may claim READY tasks'].filter(Boolean);
+    claims.length ? `the implementer of ${claims.join(', ')}`
+      : r.handedBuild && !r.build ? `the implementer of ${r.handedBuild} open task(s) by handover, none ready for you to claim now`
+      : (r.implementer ?? r.build > 0) && 'an implementer who may claim READY tasks'].filter(Boolean);
   // One answer everywhere: hb-guide first, then the required skill of every role held (the task script's start screen).
   return [...changes, titles.length ? `  ${you.actor}: you are ${titles.join(' and ')}; load (required for your role): ${(you.required ?? ['hb-guide']).join(', ')}`
     : `  ${you.actor}: you hold no role here; load hb-guide first`, ...(titles.length ? [] : [you.noneNamed ? NONE : ASK]),

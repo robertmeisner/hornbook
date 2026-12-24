@@ -137,6 +137,19 @@ test('after a handover the start screen and the brief know the new holder', () =
   assert.match(text, /codex:new: you are the coordinator of this project/);
 
   assert.match(run(project, ['start'], { as: 'claude:newcomer' }).stdout, /claude:newcomer: your role here is not settled/);
+
+  // None of the builder's tasks can be claimed: DH-3 is not READY. Both still name the role and ask for none.
+  const fourth = 'codex:fourth';
+  handover(project, ['DH-3'], fourth, ['implementer']);
+  const waiting = run(project, ['start'], { as: fourth }).stdout;
+  assert.match(waiting, /\nyou: codex:fourth: implementer by handover of 1 open task\(s\)\n/);
+  assert.match(waiting, /load \(required for your role\): hb-guide, hb-implementer;/);
+  const you = briefText(brief(project, { fetch: false, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: fourth }));
+  assert.match(you, /codex:fourth: you are the implementer of 1 open task\(s\) by handover, none ready for you to claim now; load \(required for your role\): hb-guide, hb-implementer\n/);
+  for (const text of [waiting, you]) assert.doesNotMatch(text, /not settled|you hold no|ask the person you work for/);
+  // The role handed on is no longer theirs.
+  handover(project, ['DH-3'], third, ['implementer']);
+  assert.match(run(project, ['start'], { as: fourth }).stdout, /codex:fourth: your role here is not settled/);
 });
 
 test('an empty coordinator field still takes a goal-fit line and a repair link from any writer after a handover', () => {

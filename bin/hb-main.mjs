@@ -81,6 +81,7 @@ import { validateDomain } from '../src/domain-validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, hasFixedRoute, NO_FIXED_ROUTE, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { HELP } from '../src/help-text.mjs';
+import { guestOf, guestScreen } from '../src/guest-start.mjs';
 import { guardProject, withLocalGit } from './hb-gates.mjs';
 import { guardStagedGitContext, guardStagedWorkflow, inStateScripts, localOrientationGate, noTaskScript } from './hb-project.mjs';
 
@@ -162,13 +163,17 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // project has installed), what changed since this agent session last ran hb start here, and the mark that this session
   // now knows this hb and release. Printing it puts the rules into the agent's context; the skills hold the depth.
   // write: stdout, or stderr under --json, where stdout holds the start screen's JSON; mark: what markStart recorded.
-  function roleCard(script, write, plan, mark) {
+  // guest: the screen above was the guest's (src/guest-start.mjs), who holds no role, so no role is asked for or shown.
+  function roleCard(script, write, plan, mark, guest) {
     const active = readActive(project);
-    const env = { ...process.env, HB_PROJECT: project };
-    const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
     let required = ['hb-guide'];
-    try { required = JSON.parse(start.stdout).required ?? required; } catch { /* the screen above names them */ }
-    const lines = ['role card: the rules of your roles in this release (read them; the skills named hold the detail)'];
+    const lines = [];
+    if (!guest) {
+      const env = { ...process.env, HB_PROJECT: project };
+      const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
+      try { required = JSON.parse(start.stdout).required ?? required; } catch { /* the screen above names them */ }
+      lines.push('role card: the rules of your roles in this release (read them; the skills named hold the detail)');
+    }
     for (const skill of required.filter((s) => s !== 'hb-guide')) {
       // The copies the project really has, on either surface; the state folder's releases/ is absent in worktrees and fresh clones.
       const rel = [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`].find((r) => exists(path.join(project, r)));
@@ -1599,14 +1604,23 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         }
         return;
       }
+      // A clone that never had the private remote: its guest's screen takes the place of the start screen and counts as shown.
+      const guest = res.status === 1 ? guestOf(project, res.stderr) : null;
       // An agent session that knew another release (or none) is told what changed, counted on the first line and listed after the role card.
       const plan = opts.as ? changesPlan() : null;
-      const mark = opts.as && res.status === 0 ? markStart() : null;
+      const mark = opts.as && (res.status === 0 || guest) ? markStart() : null;
       const count = plan?.change ? countLine(plan.change) : null;
       // The first line says which hb ran: the project's own or the shared one, and which the project chose.
       const origin = hbOrigin(project);
       if (!opts.json) console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${count ? `; ${count}` : ''}${origin.warning ? `\nwarning: ${origin.warning}` : ''}`);
       else if (count) toStderr(count);
+      if (guest) {
+        const guidance = guestScreen(guest, opts.as);
+        if (opts.json) show({ release: readActive(project).release, backlog: { reachable: false, remote: guest }, guidance });
+        else console.log(guidance.join('\n'));
+        if (opts.as) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, true);
+        return;
+      }
       process.stdout.write(res.stdout ?? '');
       if (!opts.json && res.status === 0) for (const line of noteLines(project)) console.log(line);
       // A script older than this hb does not check which role skills its release installed: say so, with the update.

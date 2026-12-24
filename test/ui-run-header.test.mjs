@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { statePath } from '../src/names.mjs';
 import { renderTimeBlock } from '../src/ui-flow.mjs';
+import { runReason } from '../src/ui-run-reason.mjs';
 import { ID, detailFixture } from './ui-run-detail-helpers.mjs';
 import { MIN, iso, page, runObject } from './ui-workflow-helpers.mjs';
 
@@ -17,6 +18,9 @@ const writeJson = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: t
 // DH-2878: builds that stopped: at a review, at a failed check, at a limit, and at a step whose recorded error hb cut to 300
 // characters, so it starts and ends inside a word.
 const cutError = `Bash node 'implement' failed [exit 1] running 'bash': [stderr] ckages could not be built because the lock file names ${'a dependency nobody installed and '.repeat(9)}`.slice(0, 300);
+// The words hb records for a failed check whose output it could not read, and the output that still names the failing test.
+const unread = (name) => `check ${name} failed (log: /tmp/check-${name}.log): exit code 1; output unavailable`;
+const checkOutput = 'run: checks failed: checks key 66eb\ncheck limit 9000 s\nFAIL test (npm test)\n✔ a passing test (2.1ms)\n✖ failing tests:\n\ntest at test/cart.test.mjs:31:3\n✖ counts each item; the total follows (1335.76ms)\n  Error: 1 !== 2';
 const STOPS = [
   { n: 22, record: { nodes: { prepare: 'completed', 'review-r1': 'completed', 'fix-r1': 'completed', 'review-r2': 'completed', 'review-cycle': 'failed' },
     nodeErrors: { 'review-cycle': "Bash node 'review-cycle' failed [exit 1] running 'bash': review-cycle reached its limit of 2 rounds without settling" } },
@@ -25,6 +29,8 @@ const STOPS = [
   { n: 23, record: { nodes: { prepare: 'completed', implement: 'completed', checks: 'failed' }, failedChecks: ['check test failed (log: /tmp/check-test.log): failing test: keeps the last item of an order'], nodeErrors: { checks: "Bash node 'checks' failed [exit 1]: 1 check failed" } } },
   { n: 24, record: { status: 'cancelled', stopped: 'token limit reached: 5000000 of 4000000 tokens; step review is not allowed to start while over the limit', nodes: { prepare: 'completed', implement: 'completed', review: 'running' } } },
   { n: 25, record: { nodes: { prepare: 'completed', implement: 'failed' }, nodeErrors: { implement: cutError } } },
+  { n: 26, record: { nodes: { prepare: 'completed', implement: 'completed', checks: 'failed' }, failedChecks: [unread('test')], nodeErrors: { checks: "Bash node 'checks' failed [exit 1]: 1 check failed" } },
+    files: { 'implement-diagnostic.json': { ok: false, message: checkOutput } } },
 ];
 function stoppedRun({ n, record, files = {} }) {
   const art = path.join(f.ws, 'artifacts', 'runs', ID(n));
@@ -116,6 +122,7 @@ test('a stopped run says in one sentence why it stopped, and the Overview says t
   const said = {
     22: 'The review of round 2 found a blocker, F3: src/cart.mjs drops the last item of an order.',
     23: 'The check test failed; first failing test: keeps the last item of an order.',
+    26: 'The check test failed; first failing test: counts each item; the total follows.',
     24: 'hb stopped the run at a limit: token limit reached: 5000000 of 4000000 tokens.',
   };
   for (const [n, want] of Object.entries(said)) {
@@ -125,6 +132,17 @@ test('a stopped run says in one sentence why it stopped, and the Overview says t
   }
   const folded = why(await runPage(22));
   assert.ok(folded.indexOf('<details') > folded.indexOf('last item of an order.'), 'the whole message is folded below the sentence');
+});
+
+test('a listed check that names no test takes the first failing test from the other messages of the run', () => {
+  const said = (record) => runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', verdict: 'blocked', nodes: { checks: 'failed' }, failedChecks: [unread('test')], ...record } }).sentence;
+  const named = 'The check test failed; first failing test: counts each item; the total follows.';
+  const cut = `Bash node 'checks' failed [exit 1] running 'bash': est at test/cart.test.mjs:31:3 ✖ counts each item; the total follows (1335.76ms) Error: ${'1 is not 2 '.repeat(30)}`.slice(0, 300);
+  assert.equal(said({ nodeErrors: { checks: cut } }), named, 'the step error, cut inside a word');
+  assert.equal(said({ problems: ['gate checks is failed', `review not started: fast lane check failed; use the full route; ${checkOutput}`] }), named, 'a problem');
+  assert.equal(said({ failedChecks: [unread('lint'), 'check test failed (log: /tmp/t.log): failing test: counts each item; the total follows'] }), named, 'a later listed check');
+  assert.equal(said({ failedChecks: [unread('lint'), unread('test')], problems: [checkOutput.replace('FAIL test', 'FAIL lint (npm run lint)\nFAIL test')] }), named, 'the test goes with its own check');
+  assert.equal(said({ problems: ['FAIL test (npm test)\nno test is named here'] }), 'The check test failed: exit code 1.', 'the exit code when nothing names a test');
 });
 
 test('a sentence made of a cut message starts and ends between words', async () => {

@@ -124,14 +124,20 @@ const GONE = /^worktree .+ is gone/;
 const NOTE = /^(?:For each item of run |limit outcome: )/;
 const FAST_LANE = /^review not started: fast lane check failed/;
 
-// The check and the first failing test a check's own output names, as one sentence, or null.
-function checkSentence(text) {
+// The check, and the first failing test or else the cause, that a check's own output names; null when it names no check or test.
+function checkFailure(text) {
   const listed = /^check (.+?) failed \(log: .+?\): (.*)$/s.exec(text);
-  const test = listed ? /^failing test: (.+)/.exec(listed[2])?.[1] : /(?:^|\s)test at \S+?:\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)/.exec(text)?.[1];
-  const name = listed?.[1] ?? /(?:^|\s)FAIL ([\w.:-]+)/.exec(text)?.[1];
-  if (!name && !test) return null;
+  if (listed) return { name: listed[1], test: /^failing test: (.+)/.exec(listed[2])?.[1], cause: firstLine(listed[2].replace(/;\s*output unavailable$/, '')) };
+  // A cut step error can lack the first word of `test at <file>`.
+  const at = /(?:^|\s)at \S+?:\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)/.exec(text);
+  // Of several failed checks, a test belongs to the one named last before it.
+  const names = [...text.slice(0, at?.index).matchAll(/(?:^|\s)FAIL ([\w.:-]+)/g)].map((m) => m[1]);
+  const name = at ? names.at(-1) : names[0];
+  return name || at ? { name, test: at?.[1] } : null;
+}
+function checkSentence({ name, test, cause }) {
   const lead = name ? `The check ${name} failed` : 'A check failed';
-  return test ? ended(cutWords(`${lead}; first failing test: ${plain(test)}`)) : say(lead, listed && firstLine(listed[2].replace(/;\s*output unavailable$/, '')));
+  return test ? ended(cutWords(`${lead}; first failing test: ${plain(test)}`)) : say(lead, cause);
 }
 
 function reviewSentence(review, failed) {
@@ -179,10 +185,13 @@ export function runReason({ row, record, dir = null, node = null }) {
     return item ? say('The run waits for an answer', firstLine(item.replace(/^\s*coordinator:\s*/i, ''))) : null;
   };
   const failedCheck = () => {
-    if (checks.length) return checkSentence(checks[0]) ?? say('A check failed', firstLine(checks[0]));
-    const start = told(diagnostic?.cannotStart) ?? own.map((p) => /^checks cannot start at .*?\): (.*)$/s.exec(p)?.[1]).find(Boolean);
+    const listed = checks.map((c) => checkFailure(c) ?? { cause: firstLine(c) });
+    const start = !listed.length && (told(diagnostic?.cannotStart) ?? own.map((p) => /^checks cannot start at .*?\): (.*)$/s.exec(p)?.[1]).find(Boolean));
     if (start) return say('The checks could not start', firstLine(start));
-    const named = [told(diagnostic?.message), error?.text, message].map((t) => t && checkSentence(t)).find(Boolean);
+    const others = [diagnostic?.ok === true ? null : told(diagnostic?.message), error?.text, ...own, message].map((t) => t && checkFailure(t)).filter(Boolean);
+    const found = [...listed, ...others].find((c) => c.test) ?? listed[0] ?? others[0];
+    // A message cut before the check's name still speaks of the only check that failed.
+    const named = found && checkSentence({ ...found, name: found.name ?? (listed.length === 1 ? listed[0].name : undefined) });
     return named || (own.some((p) => FAST_LANE.test(p)) ? 'A check of the fast lane failed, so the review did not start.' : null);
   };
 

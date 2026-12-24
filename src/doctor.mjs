@@ -1079,7 +1079,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     const setup = lastCheckSetup(lines);
     // A run of a release that gave the content had every file before its setup, so its record says nothing about the setup.
     const everyFile = lfs.bytes > 0 && pointers(active.release) && pointers(setup?.release) && setup.exitCode === 0 && setup.lfs?.bytes >= lfs.bytes && setup.lfs.files >= lfs.files;
-    report.lfs = { ...lfs, runs: pointers(active.release) ? 'pointers' : 'content', setup, ...(everyFile && { everyFile }) };
+    let needs;
+    try { needs = readJson(shared('lfs.json'), {})?.needs; } catch { /* unreadable: no list, as for the setting */ }
+    report.lfs = { ...lfs, runs: pointers(active.release) ? 'pointers' : 'content', ...(needs && { needs }), setup, ...(everyFile && { everyFile }) };
   }
   // An edit of checks or modelSet in the manifest reaches the workflows only in a new release.
   try {
@@ -1223,10 +1225,10 @@ export function printDoctor(r) {
   if (r.models) console.log(`models: ${r.models.source}; sets ${r.models.sets.join(', ')}; override file ${r.models.file}`);
   const lfsSize = r.lfs?.bytes ? size(r.lfs.bytes) ?? `${r.lfs.bytes} bytes` : null;
   if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'
-    ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" })${lfsSize ? ` in place of ${lfsSize} of content` : ''}; checkSetup fills the files a check needs`
+    ? `runs of ${r.active} get pointer files${r.lfs.needs ? '' : ' ("lfs": { "runs": "pointers" })'}${lfsSize ? ` in place of ${lfsSize} of content` : ''}; ${r.lfs.needs ? 'lfs.needs names the files a check needs' : 'checkSetup fills the files a check needs'}`
     : `runs of ${r.active} get the LFS content${lfsSize ? `: each run gets a full copy of ${lfsSize}` : ''}; to avoid that, or when worktree creation is slow or times out, set "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
   // DH-1560: a hand-built report may predate lfs.setup; doctor's own report always has it, null included.
-  if (r.lfs && r.lfs.setup !== undefined) console.log(checkSetupLine(r.lfs.setup, r.lfs.everyFile));
+  if (r.lfs && r.lfs.setup !== undefined) console.log(checkSetupLine(r.lfs.setup, r.lfs.everyFile, r.lfs.needs ? 'lfs.needs' : undefined));
   if (r.longpaths) console.log(r.longpaths.source === 'hb' ? 'longpaths: runs get core.longpaths=true from hb; no Git config file is changed'
     : `longpaths: core.longpaths=${r.longpaths.value} from the environment is kept for runs`);
   if (r.checkWrites) console.log(`check writes: budget ${r.checkWrites.budget} MB per test file; ${r.checkWrites.measured ? 'measured' : 'unmeasured'} on ${r.checkWrites.platform}`);

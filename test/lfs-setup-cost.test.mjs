@@ -172,23 +172,25 @@ describe('the doctor line', () => {
 });
 
 // Windows cannot start such a stand-in from Git.
-test('the guide script gives Git LFS the files Git finds, and stops on a pattern without a file', { skip: process.platform === 'win32' }, () => {
-  const page = fs.readFileSync(path.join(ROOT, 'docs/guide/checks.md'), 'utf8');
-  const script = [...page.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]).find((block) => block.includes('checks/lfs-needs.txt'));
-  assert.ok(script, 'docs/guide/checks.md holds the setup script');
-  const dir = path.join(root, 'guide-script'), repo = path.join(dir, 'repo'), bin = path.join(dir, 'bin'), calls = path.join(dir, 'calls');
-  for (const name of ['a.wav', 'audio/a.wav', 'audio/c[1].wav', 'audio/sub/b.wav', 'audio/notes.txt', 'checks/lfs-needs.txt', 'scripts/lfs-restore.mjs']) {
-    fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
-    fs.writeFileSync(path.join(repo, name), name.endsWith('.mjs') ? script : 'content\n');
-  }
+test('the shipped script gives Git LFS the files Git finds, and stops on a pattern without a file', { skip: process.platform === 'win32' }, () => {
+  const dir = path.join(root, 'needs-script'), repo = path.join(dir, 'repo'), bin = path.join(dir, 'bin'), calls = path.join(dir, 'calls');
+  const shared = path.join(repo, '.archon/workflows/hornbook/.shared'), script = path.join(shared, 'lfs-needs.mjs');
+  const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${'0'.repeat(64)}\nsize 3\n`;
+  const media = ['a.wav', 'audio/a.wav', 'audio/c[1].wav', 'audio/sub/b.wav'];
+  fs.cpSync(path.join(ROOT, 'components/workflows/.shared'), shared, { recursive: true });
+  assert.ok(fs.existsSync(script), 'the workflows ship the script');
+  fs.mkdirSync(path.join(repo, 'audio/sub'), { recursive: true });
+  for (const [name, text] of [...media.map((m) => [m, pointer]), ['audio/notes.txt', 'content\n'], ['.gitattributes', '*.wav filter=lfs -text\n']]) fs.writeFileSync(path.join(repo, name), text);
   git(repo, 'init', '-q');
   git(repo, 'add', '.');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'git-lfs'), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${calls}"\n`, { mode: 0o755 });
+  // It records its arguments and fills every media file, as a store that holds them all.
+  fs.writeFileSync(path.join(bin, 'git-lfs'), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${calls}"\nfor f in ${media.map((m) => `'${m}'`).join(' ')}; do echo filled > "$f"; done\n`, { mode: 0o755 });
   const restore = (...needs) => {
     fs.rmSync(calls, { force: true });
-    fs.writeFileSync(path.join(repo, 'checks/lfs-needs.txt'), ['# needed', ...needs, ''].join('\n'));
-    const r = spawnSync(process.execPath, ['scripts/lfs-restore.mjs'], { cwd: repo, encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+    for (const name of media) fs.writeFileSync(path.join(repo, name), pointer);
+    fs.writeFileSync(path.join(repo, 'hornbook.json'), JSON.stringify({ lfs: { needs } }));
+    const r = spawnSync(process.execPath, [script, 'setup'], { cwd: repo, encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
     return { ...r, given: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trimEnd().split('\n') : null };
   };
   const found = restore('audio/*.wav');

@@ -116,7 +116,7 @@ Look for a sign first: the list at the top has the step that repairs it. Open Ab
 
 ### What it shows
 
-One row per setting, in words with its key in small type beside them, its value and the file it came from: Jev mode, the model set, the spend and token limits, the checks, large files in runs (Git LFS), the [fast lane](glossary.md#fast-lane), the task size (small or large) with where it comes from and every number in force, the builds at the same time, the check before new work starts (admission) and pump confirmation. A limit so high that nothing reaches it reads practically no limit; open it for its number.
+One row per setting, in words with its key in small type beside them, its value and the file it came from: Jev mode, the model set, the spend and token limits, the checks, large files in runs (Git LFS: fetched in full, or left as pointers except the files the checks read), the [fast lane](glossary.md#fast-lane), the task size (small or large) with where it comes from and every number in force, the builds at the same time, the check before new work starts (admission) and pump confirmation. A limit so high that nothing reaches it reads practically no limit; open it for its number.
 
 ### The rule
 

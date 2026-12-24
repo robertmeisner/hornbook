@@ -232,6 +232,9 @@ export function newProjectLimitsLine(dir) {
   return `spend limits: $${runUsd} a run, $${stepUsd} a step, $${dayUsd} a day; to raise them, edit limits in ${manifestName(dir)}, then run hb build --bump patch and hb apply`;
 }
 
+// DH-2912: a new project with Git LFS files starts with none of them in its runs, and says so in one line.
+const lfsNoteFor = (manifest) => `Git LFS: runs get pointer files and no media ("lfs": { "needs": [] } in ${manifest}); when a check reads media, name its files or their folder in lfs.needs, such as "clips/checks/*.mp4"`;
+
 // A person is human:<name> and an agent <host>:<name>; the same shape integration.allow accepts.
 const ACTOR = /^[a-z]+:\S+$/;
 
@@ -258,13 +261,15 @@ export function initProject(dir, { localRemote, platform = hostPlatform(), probe
   const name = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
   const detected = detectChecks(dir);
   const models = chooseModels(probe());
+  const media = git(dir, 'ls-files', '-z', '--', ':(attr:filter=lfs)').stdout !== '';
   writeJson(file, {
     name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS,
+    ...(media && { lfs: { needs: [] } }),
     ...(models.set && { modelSet: models.set }),
     // The setup actor may integrate the project's branches, so the first merge does not refuse (DH-1050).
     ...(as && { integration: { allow: [{ target: landingBranch(dir), actors: [as] }] } }),
   });
-  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), platforms, models };
+  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), ...(media && { lfsNote: lfsNoteFor(path.basename(file)) }), platforms, models };
 }
 
 export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {

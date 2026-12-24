@@ -10,6 +10,7 @@ import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimit
 import { MODELS_FILE, PROFILES_FILE, PROVIDER_SELECTION, RESUME, applyModels, checkGateRules, checkSessionRules, compileProfiles, keyValue, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, neverActivated, setupPreview, SETTINGS_FILE } from './project.mjs';
 import { modelClassOf } from './model-classes.mjs';
+import { LFS_NEEDS, needsSetup } from './lfs-setup.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
@@ -545,6 +546,7 @@ function designReferencesLine(folders, frames) {
 
 // DH-1559: a pointers release tells every step that LFS files are pointer texts until filled, so none judges a pointer as the file.
 function lfsPointerLine(lfs) {
+  if (lfs?.needs) return [`- Git LFS pointers: in run worktrees each Git LFS file is a pointer text starting \`version https://git-lfs.github.com/spec/v1\`. Only the files \`lfs.needs\` names are filled, and only when checks run. Before viewing, judging, hashing or comparing an LFS file, get its place in the shared store with \`node ${LFS_NEEDS} path <file>\` and read it there; never write there. Report a missing object rather than judging the pointer, and never treat a pointer as the file.`];
   if (lfs?.runs !== 'pointers') return [];
   return ['- Git LFS pointers: in run worktrees each Git LFS file is a pointer text starting `version https://git-lfs.github.com/spec/v1`. The project checkSetup command, if any, fills only the files it names and only when checks run. Before viewing, judging, hashing or comparing an LFS file, fill just the files you need with `git lfs checkout <path>`, report a missing object rather than judging the pointer, and never treat a pointer as the file.'];
 }
@@ -1127,8 +1129,11 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     // The whole built policy stays in the workflow folder; every AI step gets the node core in its text or its systemPrompt.
     writeFile(path.join(tmp, 'archon/hornbook/.shared/policy.md'), policy);
     writeJson(path.join(tmp, 'archon/hornbook/.shared/checks.json'), checksMap);
-    if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-setup.json'), manifest.checkSetup);
-    if (manifest.lfs !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/lfs.json'), manifest.lfs);
+    const needs = manifest.lfs?.needs;
+    if (needs && !exists(path.join(tmp, 'archon/hornbook/.shared', path.basename(LFS_NEEDS)))) throw new Error(`${manifestName(dir)}: lfs.needs needs a workflows component that ships ${path.basename(LFS_NEEDS)}; update the pinned one with hb upgrade`);
+    const checkSetup = needs ? needsSetup(manifest.checkSetup) : manifest.checkSetup;
+    if (checkSetup !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-setup.json'), checkSetup);
+    if (manifest.lfs !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/lfs.json'), needs ? { runs: 'pointers', needs } : manifest.lfs);
     if (manifest.disk !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/disk.json'), manifest.disk);
     if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/hornbook/.shared/test-budget.json'), manifest.testBudget ?? {});

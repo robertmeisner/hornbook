@@ -1430,9 +1430,20 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
   return { reasons, open, samePatch: same };
 }
 
-// Whether the task has a counted goal-fit record of its own, for hb task list, which reads it from the derived state
-// (DH-2843); not enumerable, so status output stays as it was.
-const noteGoalFit = (result, valid) => Object.defineProperty(result, 'ownGoalFit', { value: valid.some((r) => r.type === 'goal-fit') });
+// What hb task list and hb task sizes read of the counted records from the derived state; not enumerable, so status output
+// stays as it was. ownGoalFit (DH-2843): whether the task has a counted goal-fit record of its own. delivery (DH-2886),
+// worked out when asked for: the range of the last verify, the groom rounds, and the review rounds of the runs with
+// recorded tokens, null without such a run.
+const noteRecords = (result, valid) => Object.defineProperties(result, {
+  ownGoalFit: { value: valid.some((r) => r.type === 'goal-fit') },
+  delivery: { get: () => {
+    const verify = valid.filter((r) => r.type === 'verify').at(-1);
+    const runs = [...new Map(valid.filter((r) => r.type === 'run').map((r) => [r.run, r])).values()].filter((r) => r.tokens);
+    const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
+    return { range: verify ? { base: verify.range.base, head: verify.range.head } : null,
+      groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };
+  } },
+});
 
 // The reviewed commits of other open tasks that base..head would newly bring to the integration branch at `tip`, one entry
 // per task, or null when git cannot list them (DH-2836). A review counts as recorded, also after a rejection withdrew it;
@@ -1485,7 +1496,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const stage = children.every((c) => c.stage === CLOSED) ? CLOSED : children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
     const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: task.version, gates: [], claim: null, released: null, superseded: [], ignored,
       batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [], owed: [] }, parent, children, ...(rejection && { rejection }), ...(paused && { paused: pauseOf(valid, paused) }) };
-    noteGoalFit(result, valid);
+    noteRecords(result, valid);
     stack.delete(id);
     memo.set(id, result);
     return result;
@@ -2097,7 +2108,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // The approval reads this for its note; not enumerable for the same reason.
   Object.defineProperty(result, 'unread', { value: unread });
   Object.defineProperty(result, 'exactWords', { value: exactWords });
-  noteGoalFit(result, valid);
+  noteRecords(result, valid);
   stack.delete(id);
   memo.set(id, result);
   return result;

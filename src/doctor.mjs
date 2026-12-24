@@ -532,7 +532,9 @@ export function gitConfigWarnings(counts, platform = process.platform) {
 }
 
 // Only the releases below were observed repairing a copied backlog fixture worktree; this is evidence, not a minimum.
-export function gitSnapshotWarnings(version) {
+// Those fixtures are Hornbook's own tests, so only a checkout of its source hears of them (DH-2722).
+export function gitSnapshotWarnings(version, project) {
+  if (!sourceCheckout(project)) return [];
   if (!version) return ['the Git version could not be read (git --version); copied backlog fixture worktrees were observed to fail on Git 2.43 and pass on Git 2.56, and no other release was measured'];
   const [, major, minor] = version.match(/^(\d+)\.(\d+)/) ?? [];
   if (Number(major) !== 2 || Number(minor) !== 43) return [];
@@ -999,7 +1001,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // hb never writes the project's instruction files; a missing pointer is an optional info line (DH-2270).
   const pointer = missingPointer(project);
   if (pointer) report.pointerMissing = pointer;
-  report.warnings.push(...gitSnapshotWarnings(gitVersion()));
+  report.warnings.push(...gitSnapshotWarnings(gitVersion(), project));
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp'), path.join(storeDir(), 'test-tmp'), path.join(storeDir({}), 'test-tmp')];

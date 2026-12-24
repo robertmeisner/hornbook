@@ -26,7 +26,7 @@ import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
 import { runsElsewhere } from './run-elsewhere.mjs';
-import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, quotaCustodyRefusal, recordLockHolder, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
+import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, quotaCustodyRefusal, recordLockHolder, releaseStaleRun, resolveTaskLaunch, resumeFirst, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
@@ -458,8 +458,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         try { out = await io.releaseStale(r.id); } catch (e) { out = { released: false, text: e.message }; }
         if (out?.ended) tell(`ended:${r.id}`, `run ${r.id}${of(r)} ended while this pump looked at it, so it was not released; this pump checks it again next cycle`);
         else if (out?.released) say(`released run ${r.id}${of(r)}: Archon showed this ${kind} running after its process was gone; its work is saved, and this pump starts the ${kind} again`);
-        else need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone, and this pump did not release it because not all of its work is saved: ${String(out?.text || 'no reason given').slice(0, 4000)}; save its commits and get the release command with: ${waitCommand(r.id, actor)}`);
-      } else need(`stale:${r.id}`, goneAnswer(r.id, r.task ? `${r.workflow}, ${r.task}` : r.workflow, actor));
+        else need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone, and this pump did not release it because not all of its work is saved: ${String(out?.text || 'no reason given').slice(0, 4000)}; ${resumeFirst(r.id, r.workflow)}save its commits and get the release command with: ${waitCommand(r.id, actor)}`);
+      } else need(`stale:${r.id}`, goneAnswer(r.id, r.workflow, actor, r.task));
     }
     if (r.status === 'paused') {
       if (recorded.get(r.id) === 'retired') continue;

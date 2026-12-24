@@ -3,7 +3,7 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
+import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, goneNext, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -220,13 +220,13 @@ function decisionOf(r, client) {
 
 // A paused run of a DONE or CLOSED task (`finished`, null when unread) owes no decision, and a pending run that never
 // started (DH-1707) will not run: each is stale and is retired. A running run whose process is gone is stale too, and
-// hb run --wait saves its commits (DH-1969), unless a live process holds its record lock (`recording(runId)`, DH-2257):
+// hb run --resume goes on with a build (DH-2801) and hb run --wait saves its commits (DH-1969), unless a live process holds its record lock (`recording(runId)`, DH-2257):
 // then hb is recording it and no command is owed. A failed read of the lock keeps the stale line. `why` says which.
 const retireNext = (r) => `hb run --retire ${r.id} --as <you> --reason "<why>"`;
 const holderOf = (recording, id) => { try { return recording?.(id) ?? null; } catch { return null; } };
 const goneOf = (r, recording) => {
   const holder = holderOf(recording, r.id);
-  return holder ? { recording: holder } : { stale: true, why: 'its process is gone', next: waitCommand(r.id) };
+  return holder ? { recording: holder } : { stale: true, why: 'its process is gone', next: goneNext(r.id, r.workflow_name) };
 };
 const staleRunOf = (r, finished, now, recording) => (r.status === 'running' && ownerGone(r)
   ? goneOf(r, recording)

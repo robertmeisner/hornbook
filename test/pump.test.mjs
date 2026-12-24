@@ -201,10 +201,10 @@ test('a run that cannot be recorded, a paused run and a stale run each need the 
   assert.equal(p.needs().length, 3);
   assert.match(p.needs().join('\n'), /run broken of DH-1 ended but could not be recorded: run broken has no readable provenance/);
   assert.match(p.needs().join('\n'), /run paused of DH-2 is paused/);
-  // DH-1969: the line names the one command that works for a dead run, never --cancel or --resume.
+  // DH-1969: the line names the commands that work for a dead build, never --cancel; the one that goes on is first (DH-2801).
   const stale = p.needs().find((l) => l.includes('run stale '));
-  assert.match(stale, /run stale \(hornbook-task, DH-3\) is shown as running but its process is gone; .*hb run --wait stale --as /);
-  assert.doesNotMatch(stale, /--cancel|--resume/);
+  assert.match(stale, /run stale \(hornbook-task, DH-3\) is shown as running but its process is gone; .*hb run --resume stale --as .*hb run --wait stale --as /);
+  assert.doesNotMatch(stale, /--cancel/);
 });
 
 // DH-1173: a typed quota pause that is still resumable keeps its own recovery. Nothing hb holds in custody is a pause, so

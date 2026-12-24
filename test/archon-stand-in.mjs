@@ -211,6 +211,29 @@ if (process.argv.includes('--supervise')) {
     return;
   }
   if (sub === 'abandon' && !has('abandon.keep')) set(id, 'cancelled');
+  // A run that is resumed while still shown as running (DH-2801): Archon changes only its owner. From 0.20 on resume names
+  // the run with --run and answers at once, and the wait that follows keeps the new owner alive.
+  const own = (run, pid) => { const s = state(); s.runs.find((x) => x.id === run).metadata = { execution_owner: { host: os.hostname(), pid } }; save(s); };
+  const stay = () => {
+    import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => fs.writeFileSync(f('resume.pid'), JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })));
+    setTimeout(() => process.exit(0), 60000);
+    require('module').runMain = () => {};
+  };
+  if (sub === 'wait' && has('resume.owner')) return stay();
+  if (sub === 'resume' && id === '--run') {
+    const run = process.argv[4];
+    // resume.live-owner: Archon refuses because another process has the run. A pid in the file is that process, which
+    // took the run a moment before this refusal.
+    if (has('resume.live-owner')) {
+      const pid = Number(fs.readFileSync(f('resume.live-owner'), 'utf8'));
+      if (pid) { own(run, pid); sleep(1000); }
+      out({ ok: false, refusal: { code: 'live_owner', message: 'the run still has a live owner' } });
+      process.exit(2);
+    }
+    if (has('resume.owner')) own(run, process.ppid);
+    out({ ok: true, runs: [{ runId: run }] });
+    process.exit(0);
+  }
   // resume: the same run id leaves its terminal state and keeps going, as Archon's blocking resume does.
   if (sub === 'resume') {
     // resume.copy names a file this resume copies to resume.copied as it starts, so a test sees what it found then.
@@ -234,14 +257,12 @@ if (process.argv.includes('--supervise')) {
     // resume.repauses: the usage limit still holds, so the run pauses again; only the id of its pause is new.
     if (has('resume.repauses')) { r.metadata.wait.pauseId += '-again'; save(s); process.exit(0); }
     if (has('resume.completes')) { r.status = 'completed'; r.completed_at = new Date().toISOString(); save(s); process.exit(0); }
+    if (has('resume.owner')) { own(id, process.pid); return stay(); }
     r.status = 'running';
     r.started_at = new Date().toISOString();
     save(s);
     // The resumed run records its own pid and start time, so a test cleanup ends it by that record.
-    import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => fs.writeFileSync(f('resume.pid'), JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })));
-    setTimeout(() => process.exit(0), 60000);
-    require('module').runMain = () => {};
-    return;
+    return stay();
   }
   if (sub === 'run') {
     if (has('ignore-term')) process.on('SIGTERM', () => {});

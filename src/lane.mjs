@@ -93,10 +93,10 @@ const remoteOf = (lane) => lane.remote ?? 'origin';
 const on = (lane) => `${remoteOf(lane)}'s ${lane.integration}`;
 const originTip = (project, lane) => targetTip(project, lane.integration, routeOf(project, lane));
 
-// What a command printed before it refused stays in front of its refusal.
+// What a command noted before it refused follows its refusal: hb pump shows only the first line, the one after `hb: `.
 function keepLines(lines, fn) {
   try { return fn(); } catch (e) {
-    if (lines.length && e instanceof Error) e.message = `${lines.join('\n')}\n${e.message}`;
+    if (lines.length && e instanceof Error) e.message = `${e.message}\nbefore that:\n${lines.join('\n')}`;
     throw e;
   }
 }

@@ -2297,9 +2297,9 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
 // The task branch check for a run cut from that branch. A branch one release behind no longer needs a hand merge: when hb's
 // own run records are readable and show no live or paused run of the task (runs of other tasks, or with no recorded task,
 // do not count), the project's own `hb task refresh` merges the integration branch into it once, and the strict check runs
-// again on the pushed result. A kept refusal adds one line saying why there was no refresh, or how the refresh failed (a
-// conflict names its files). `{ checked }`, plus a warning when the branch moved.
-function checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh }) {
+// again on the pushed result. A kept refusal adds one line saying why there was no refresh, or how the refresh failed. A
+// conflict names its files and, where hornbook-conflict can take the branch, that run as the only command. `{ checked }`, plus a warning when the branch moved.
+function checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh, profile }) {
   try {
     return { checked: checkTaskBranch(project, task, { integration, actor, route }) };
   } catch (err) {
@@ -2318,6 +2318,16 @@ function checkTaskBranchForRun(project, task, { integration, actor, route, reser
     try { refreshed = taskScript(project, ['refresh', task, '--as', actor, '--json'], { timeout: 5 * 60000 }); }
     catch (e) {
       const files = String(e.message).match(/conflicts in ([^;]+);/)?.[1];
+      if (files) {
+        let taken = false;
+        try { checkTaskBranch(project, task, { integration, actor, route, behind: 'allow' }); taken = true; } catch { /* the conflict workflow cannot take this branch */ }
+        if (taken) {
+          err.message = [err.message.split('\n')[0], `The automatic refresh conflicts in ${files}. This workflow resolves the conflict on the task branch:`,
+            `hb run ${CONFLICT} --task ${task} --as ${actor}${profile ? ` --profile ${profile}` : ''}`,
+            'Then start the build again once that run has passed.'].join('\n');
+          throw err;
+        }
+      }
       throw kept(files ? `The automatic refresh conflicts in ${files}. The manual route above resolves it.`
         : `The automatic refresh failed: ${String(e.message).split('\n')[0]}`);
     } finally { release?.(); }
@@ -2562,7 +2572,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     else {
       if (!branch) readRunJournal(project, task);
       const result = !branch && refreshStale
-        ? checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh })
+        ? checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh, profile })
         : { checked: checkTaskBranch(project, task, { integration, actor, route }) };
       const { checked } = result;
       if (result.warning) warnings.push(result.warning);
@@ -6459,6 +6469,10 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
     // with no launch proof (unmanaged) keeps its existing refusal of delivery.
     const changed = proof && routeChange(route, proof);
     if (changed) return { task: id, refused: `${changed}; nothing was delivered or recorded. Restore the workflow remote the run was launched on, then check it again: hb run --check ${record.run} --as <actor>` };
+    // A build that started before its task was corrected and claimed again judged the earlier text (DH-2660). A version
+    // that differs in paths or roles alone is still the same text.
+    if (proof?.version && proof.claimReceipt && status.claim && proof.version !== status.version && proof.claimReceipt !== status.claim.receipt
+      && !(taskScript(project, ['show', id, '--json']).continuesFrom ?? []).some((v) => proof.version.startsWith(v))) earlierText = proof.version;
     // Before the run head is read, so the delivered head holds the checkpoint.
     recovery?.verify();
     if (trustedId && record.verdict !== 'passed') checkpoint = checkpointWork(wt, record.run, runBranch, { problems: record.problems, paths: status.claim?.paths ?? [] });
@@ -6478,12 +6492,12 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   const claimedBy = String(message ?? '').match(new RegExp(`^${CLAIMED_LINE} (\\S+)$`, 'm'))?.[1];
   if (batch.proposal && claimedBy) batch.proposal.claimedBy = claimedBy;
   const deferred = [];
-    // A build that started before its task was corrected and claimed again judged the earlier text (DH-2660). A version
-    // that differs in paths or roles alone is still the same text.
-    if (proof?.version && proof.claimReceipt && status.claim && proof.version !== status.version && proof.claimReceipt !== status.claim.receipt
-      && !(taskScript(project, ['show', id, '--json']).continuesFrom ?? []).some((v) => proof.version.startsWith(v))) earlierText = proof.version;
   if (delivery) batch.receipts = batch.receipts.filter((receipt) => {
     if (receipt.type === 'run') return true;
+    if (earlierText) {
+      deferred.push(`review ${receipt.node} judged an earlier text of ${id} (version ${earlierText.slice(0, 12)}, now ${status.version.slice(0, 12)}), which was corrected and claimed again, so it does not count`);
+      return false;
+    }
     if (delivery.outcome !== 'refused' && receipt.head && ancestor(project, receipt.head, delivery.to) === true) return true;
     deferred.push(`review ${receipt.node} head ${receipt.head ?? '(missing)'} is not contained in the delivered task branch`);
     return false;
@@ -6503,10 +6517,6 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
     }
     if (prior) {
       const retry = ['pushed', 'unchanged'].includes(runReceipt.delivery?.outcome)
-    if (earlierText) {
-      deferred.push(`review ${receipt.node} judged an earlier text of ${id} (version ${earlierText.slice(0, 12)}, now ${status.version.slice(0, 12)}), which was corrected and claimed again, so it does not count`);
-      return false;
-    }
         && (prior.delivery?.outcome === 'refused' || (!prior.delivery && prior.verdict !== 'passed'));
       const fields = ['release', 'checkout_baseline', 'head', 'tree', 'verdict', 'claimant', 'implementers', 'stopped', 'originalActor', 'recovery'];
       const same = fields.every((k) => prior[k] === undefined || runReceipt[k] === undefined

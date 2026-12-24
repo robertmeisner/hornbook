@@ -39,6 +39,25 @@ async function readMissed(dir, runs, count) {
   return missed;
 }
 
+// DH-2897: whether the journal holds an ended run that started in the window, as the report counts runs: by the start in its
+// record, else by its first row. A journal that cannot be opened tells nothing, so its runs count as recorded.
+export function runRecorded(dir, { since, until }) {
+  const from = Date.parse(since), to = Date.parse(until), first = new Map(), ended = new Map();
+  let content;
+  try { content = readRunJournal(dir); } catch { return true; }
+  for (const { row } of runJournalRows(content)) {
+    if (typeof row?.run !== 'string') continue;
+    if (row.at && !first.has(row.run)) first.set(row.run, row.at);
+    if (row.verdict === 'passed' || row.verdict === 'blocked') ended.set(row.run, row);
+  }
+  const read = runRecordReader(dir);
+  return [...ended.values()].some((row) => {
+    if (Date.parse(row.at) < from) return false;
+    const start = Date.parse(read(row.artifacts).record?.startedAt ?? first.get(row.run));
+    return start >= from && start < to;
+  });
+}
+
 const counted = (n) => `${n} build${n === 1 ? '' : 's'}`;
 const line = (n) => (n ? `<p class="missed-line">${counted(n)} did not pass at first</p>` : '');
 

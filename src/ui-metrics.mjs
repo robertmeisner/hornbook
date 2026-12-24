@@ -27,7 +27,7 @@ import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
 import { ago, chip, details, escapeHtml as esc, howLink, label, panel, problems, table, tabs } from './ui-components.mjs';
 import { duration, money, percent, tokenText, tokens as tokenCount, unitsJoined } from './ui-numbers.mjs';
-import { missedBuilds } from './ui-metrics-reasons.mjs';
+import { missedBuilds, runRecorded } from './ui-metrics-reasons.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { NOUN } from './ui-workflows.mjs';
 
@@ -850,8 +850,8 @@ function dashboard(project, p, when, asked, compare, trend, picker) {
   const key = dashCohort(p, asked);
   // DH-2897: without a run journal every count is null as well, and there no run is recorded at all.
   if (!key && p.coverage?.journal?.status === 'missing') return `${picker}<p class="empty">No run is recorded on this computer yet.</p>`;
-  // DH-2897: with a journal, a count nobody could work out is of runs whose records are not on this computer, so there is nothing to compare.
-  if (!key && (p.current?.rows ?? []).some((r) => r.measureId === 'runs.count' && isWhole(r) && r.value === null)) {
+  // DH-2897: any gap, whenever it was, makes every count null, so the journal says whether this period has runs without a readable record.
+  if (!key && (p.current?.rows ?? []).some((r) => r.measureId === 'runs.count' && isWhole(r) && r.value === null) && runRecorded(project.dir, p.current)) {
     return `${picker}<p class="empty">Runs of this period are recorded, but their records cannot be read on this computer. <a href="/p/${encodeURIComponent(project.key)}/workflows">See them on Workflows</a></p>`;
   }
   if (!key) return `${picker}<p class="empty">Nothing ran in this period</p>${compare}`;

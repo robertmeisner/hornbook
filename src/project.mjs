@@ -648,16 +648,24 @@ function guardPayloadRouting(project, dir, id) {
 }
 
 // The update of a project's own hb clone, run by path: fetch its tags and move it to the release builder's plain version
-// tag, or a newer one, in that clone, then check with the clone's own CLI (DH-1140). Quoting follows the shell: Git
-// Bash's single quote, or PowerShell's doubled one.
-function cloneUpdate(clone, tag) {
+// tag, or a newer one, in that clone, then `last`: by default the check with the clone's own CLI (DH-1140). Quoting
+// follows the shell: Git Bash's single quote, or PowerShell's doubled one.
+function cloneUpdate(clone, tag, last = (quote) => `. Check with node ${quote(path.join(clone, 'bin', 'hb.mjs'))} --version`) {
   const commands = (escaped) => {
     const quote = (value) => `'${String(value).replaceAll("'", escaped)}'`;
-    return `git -C ${quote(clone)} fetch --tags, then git -C ${quote(clone)} checkout ${quote(tag)} (or a newer version tag). Check with node ${quote(path.join(clone, 'bin', 'hb.mjs'))} --version`;
+    return `git -C ${quote(clone)} fetch --tags, then git -C ${quote(clone)} checkout ${quote(tag)} (or a newer version tag)${last(quote)}`;
   };
   const gitBash = commands("'\\''");
   if (process.platform !== 'win32' || (!clone.includes("'") && !String(tag).includes("'"))) return gitBash;
   return `In Git Bash, ${gitBash}. In PowerShell, ${commands("''")}`;
+}
+
+// The update of a clone that is installed for the whole machine, for both refusals of an older hb: Git refuses a pull
+// on a version tag or a bare commit, which is where the release notes put a clone, so there it moves by tag (DH-2750).
+export function sharedUpdate(clone, tag) {
+  // Status 1 alone says that HEAD names no branch; a folder Git cannot read keeps the pull.
+  const detached = git(clone, 'symbolic-ref', '--quiet', 'HEAD').status === 1;
+  return detached ? cloneUpdate(clone, tag, (quote) => `, then npm install -g ${quote(clone)}`) : `git -C ${clone} pull, then npm install -g ${clone}`;
 }
 
 export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false, onSwitch = () => {}, expectedActive } = {}) {
@@ -683,7 +691,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
     try { origin = hbOrigin(project); } catch { /* the PATH probe failed: give the shared advice */ }
     const clone = origin?.kind === 'path' && exists(path.join(origin.path, '.git'));
     const how = clone ? cloneUpdate(origin.path, found.release.builder.version)
-      : exists(path.join(builderRoot, '.git')) ? `git -C ${builderRoot} pull, then npm install -g ${builderRoot}` : `install the newer hornbook where this one comes from (${builderRoot})`;
+      : exists(path.join(builderRoot, '.git')) ? sharedUpdate(builderRoot, found.release.builder.version) : `install the newer hornbook where this one comes from (${builderRoot})`;
     throw new Error(`release ${id} was built by hb ${hbId(found.release.builder)}, which is newer than this hb ${hbId(by)}; nothing was written. Update hb itself first (${how}${clone ? '' : '; hb --version checks it'}), then run this again`);
   }
   guardPayloadRouting(project, found.dir, id);

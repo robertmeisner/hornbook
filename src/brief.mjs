@@ -274,9 +274,8 @@ function hasProposal(project, row, client) {
   }
 }
 
-const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>';
-// Not a command for a claimed or READY task, hence "for a task still being refined" (DH-1326).
-export const registerHint = (id) => `Archon does not list this project yet; any first run registers it, for a task still being refined: hb run hornbook-groom --task ${id}`;
+// The run that makes a new engine know the project. Any first run does; the self-test fits every task and runs no model.
+export const REGISTER_FIX = 'Archon does not list this project yet; any first run registers it, and the self-test uses no AI model: hb run hornbook-selftest --as <you>';
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
@@ -782,7 +781,8 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
   read ??= batchReader(project, [briefRead(true, now), LIST_ALL]);
   const backlog = part(() => backlogOf(project, { fetch: true, now, read }));
   const tasks = part(() => new Map(read(LIST_ALL).tasks.map((t) => [t.id, t])));
-  const listing = runList(client);
+  let listing;
+  try { listing = runList(client); } catch (e) { throw e.unregistered ? new Error(`${e.message}; ${REGISTER_FIX}`) : e; }
   const unavailable = [backlog, tasks].filter((p) => p.unavailable).map((p) => `backlog: ${p.unavailable}`).slice(0, 1);
   const verdicts = checkedRuns(project);
   // A run the ledger names has its receipts; an assessment is confirmed only that way, as its inspection writes a verdict too.

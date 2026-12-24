@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { registerHint } from './brief.mjs';
+import { REGISTER_FIX } from './brief.mjs';
 import { currentWorkflow } from './names.mjs';
 import { processStart, windowsCreation, windowsStart } from './retrospect.mjs';
 import { sha256, writeJsonAtomic } from './util.mjs';
@@ -330,7 +330,7 @@ export function takeActivationLock(project, actor = 'activation', { waitMs = 300
 // An unregistered project gets a fallback run list; with a task id the refusal names the run that registers it (DH-1326).
 // A merged list refused over an older home brings its own reason, which no first run would fix (DH-2584).
 export const INVENTORY_REFUSAL = 'cannot establish complete Archon run inventory; nothing launched';
-export const inventoryRefusal = (res, id) => res?.refused ? `${INVENTORY_REFUSAL}; ${res.refused}` : `${INVENTORY_REFUSAL}${res?.scopeFallback === true && id ? `; ${registerHint(id)}` : ''}`;
+export const inventoryRefusal = (res, id) => res?.refused ? `${INVENTORY_REFUSAL}; ${res.refused}` : `${INVENTORY_REFUSAL}${res?.scopeFallback === true && id ? `; ${REGISTER_FIX}` : ''}`;
 
 export function taskLaunchInventory(project, id, read, { scopedOnly = false } = {}) {
   const own = repositoryOf(path.resolve(project));

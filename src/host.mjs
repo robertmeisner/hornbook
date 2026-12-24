@@ -289,7 +289,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   const ledger = at('ledger');
   if (!active?.release || ledger?.release !== active.release) refuse('baseline release and ledger do not agree');
   if (!provenance && !query) {
-    if (activeDrift(project, active)) throw deferredLaunch('active release differs from the project baseline; restore the recorded release and its baseline before retrying');
+    if (activeDrift(project, active)) throw deferredLaunch('active release differs from the project baseline; the change of the release is not committed here, and git status lists its files: commit and push them, then start again');
   } else if (provenance) {
     if (provenance.release !== active.release || provenance.lockFingerprint !== active.lockFingerprint || JSON.stringify(provenance.builder) !== JSON.stringify(active.builder)) refuse('run provenance differs from its baseline activation');
   }

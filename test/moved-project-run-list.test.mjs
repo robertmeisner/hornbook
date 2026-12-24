@@ -16,7 +16,7 @@ import { activeRelease, allRunsListing, engineListings, forgetSavedListing, othe
 import { engineHome } from '../src/archon-home.mjs';
 import { brief, defaultArchon, prefetchedArchon, runList } from '../src/brief.mjs';
 import { listedRow, ownRuns } from '../src/own-runs.mjs';
-import { pumpStartResult } from '../src/pump.mjs';
+import { listRuns, pumpStartResult } from '../src/pump.mjs';
 import { INVENTORY_REFUSAL, repositoryOf, taskLaunchInventory } from '../src/task-launch.mjs';
 import { HARNESS_GITIGNORE, treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -161,6 +161,52 @@ test('still refused: the message names the home, the reason and what to do', () 
     assert.equal(active.fix, undefined, `${name}: the overview suggests no first run`);
     assert.ok(spend.today.unavailable, `${name}: the day's spend is unavailable with the list`);
   }
+});
+
+test('a project the engine in use does not know yet: its runs are placed as in an older home', () => {
+  const home = engineHome(NEW, { ARCHON_HOME: base });
+  const without = PROJECTS.filter((p) => p.id !== 'cb-before');
+  const inUse = (runs, more = {}) => setHome(NEW, { scope: null, runs, projects: without, ...more });
+  const COMMANDS = [['hb task direct', () => listRuns(project), "Archon's run list for this project is incomplete"], ['hb deliver', deliveryRuns, INVENTORY_REFUSAL]];
+  // The stand-in home has no database whose change would end a saved list, so each home below starts unsaved.
+  const lists = (expected, why) => {
+    nothingSaved();
+    for (const [command, read] of COMMANDS) {
+      assert.equal(messageOf(read), 'no refusal', `${why}, ${command}`);
+      assert.deepEqual(ids(read()), expected, `${why}, ${command}`);
+    }
+  };
+  oldHome({ runs: [], projects: [] });
+  inUse([]);
+  lists([], 'an empty home');
+  inUse([theirs('run-theirs', { status: 'running' })]);
+  lists([], "a home with only another project's running run");
+  inUse([theirs('run-theirs', { status: 'running' }), run('run-mine', 'cb-before', { status: 'paused' })], { projects: PROJECTS });
+  lists(['run-mine'], "a paused run registered under the project's earlier folder");
+  inUse([]);
+  oldHome({ runs: [run('run-early', 'cb-before', { status: 'running' })] });
+  lists(['run-early'], 'an empty home in use beside an older one with a running run');
+
+  oldHome({ runs: [], projects: [] });
+  const stuck = run('run-stuck', 'cb-gone', { status: 'running' });
+  inUse([stuck]);
+  for (const [command, read, first] of COMMANDS) {
+    const message = messageOf(read);
+    assert.ok(message.startsWith(first), `${command}: ${message}`);
+    for (const part of [home, 'run-stuck', 'hb run hornbook-selftest --as <you>', 'no AI model']) assert.ok(message.includes(part), `${command}: ${part} is missing from: ${message}`);
+    assert.doesNotMatch(message.replaceAll(home, ''), /older|abandon|\n/, command);
+  }
+  // A first run registers the project, and the home then answers for it alone.
+  inUse([stuck, NOW_RUN], { scope: 'cb-now', projects: [...without, { id: 'cb-now', name: 'mine', default_cwd: project }] });
+  lists(['run-now'], 'once the home knows the project');
+
+  inUse([theirs('run-theirs')], { total: 5 });
+  for (const [command, read, first] of COMMANDS) {
+    const message = messageOf(read);
+    assert.ok(message.startsWith(first) && message.includes(home) && message.includes('listed 1 of 5 runs; try again'), `${command}: ${message}`);
+  }
+  const saved = path.join(state, 'engine-listings.json.whole');
+  assert.ok(!fs.existsSync(saved) || !(home in JSON.parse(fs.readFileSync(saved, 'utf8'))), 'the list of the engine in use is always read live');
 });
 
 test('a home that gives no total: a full answer is read again with a larger limit, and refused when it stays full', () => {

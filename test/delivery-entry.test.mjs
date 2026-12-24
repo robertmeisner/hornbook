@@ -1582,7 +1582,7 @@ test('a fallback inventory names the run that registers the project', async () =
   f.deps.runs = () => ({ runs: [], total: 0, scopeFallback: true });
   await assert.rejects(deliver(f.project, 'DH-1', 'codex:worker', f.deps), (e) => {
     assert.match(e.message, /inventory/);
-    assert.match(e.message, /hb run hornbook-groom --task DH-1/);
+    assert.match(e.message, /hb run hornbook-selftest --as <you>/);
     return true;
   });
   assert.deepEqual(f.calls, []);

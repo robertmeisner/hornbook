@@ -44,7 +44,7 @@ test('a first registration announces the providers, the engine home and the wait
   const { log, exec, announce } = recorder();
   await installTools(p, { exec, announce });
   assert.deepEqual(log, [
-    `hb: registering providers claude, codex, pi with Archon test in ${engineHome('test')}; a first install can take a few minutes`,
+    `hb: registering providers claude, codex, pi with Archon test in ${engineHome('test')}; each is a download about as large as Archon itself, and the next line can take several minutes`,
     'exec: provider add claude',
     'hb: registered provider claude (1 of 3)',
     'exec: provider add codex',

@@ -228,7 +228,8 @@ test('AC 6: hb release abandons its upgrade step on a replay refusal and runs no
       const results = Array.from({ length: shared ? 4 : 5 }, (_, i) => ({
         name: 'check' + (i + 1), ok: false, ...(shared ? { cause: 'common reason', detail: 'common reason' } : { detail: 'reason' + (i + 1) }),
       }));
-      const result = await up.upgrade(project(), { validate: () => ({ ok: false, results }) });
+      const folder = project();
+      const result = await up.upgrade(folder, { validate: () => ({ ok: false, results }) });
       assert.deepEqual(result.failed, results);
       const stopped = await release(p, { actor: 'claude:tester', io: { ...io, upgrade: async () => result } });
       assert.deepEqual(ran, []);
@@ -239,7 +240,15 @@ test('AC 6: hb release abandons its upgrade step on a replay refusal and runs no
           ...(shared ? ['common reason'] : ['reason1', 'reason2', 'reason3'])]) {
           assert.equal(text.split(word).length, 2, text);
         }
+        const [command, ...more] = text.split('\n').filter((line) => /hb validate \S+$/.test(line));
+        assert.ok(command && !more.length, `one line ends with the command that lists every failed check: ${text}`);
+        const built = command.match(/hb validate (\S+)$/)[1];
+        assert.doesNotMatch(built, /\\/);
+        assert.match(command, /in the project folder/);
+        assert.equal(JSON.parse(fs.readFileSync(path.resolve(folder, built, 'release.json'), 'utf8')).id, result.release);
       }
     });
   }
+  const three = [1, 2, 3].map((i) => ({ name: 'check' + i, ok: false, detail: 'reason' + i }));
+  assert.doesNotMatch(up.formatUpgrade(await up.upgrade(project(), { validate: () => ({ ok: false, results: three }) })), /hb validate/);
 });

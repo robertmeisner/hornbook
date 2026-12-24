@@ -1892,15 +1892,17 @@ export async function pumpLock(project, options) {
   });
 }
 
-// Every run of this project as projectRuns reads it, from Archon's whole list; throws when the list is not whole.
+// Every run of this project as projectRuns reads it, from Archon's whole list, before the project's first run too; throws
+// when the list is not whole, with the reason when a home gave one.
 export function listRuns(project) {
+  let res;
   for (let limit = 1000; limit <= 100000; limit *= 10) {
-    const res = allRunsJson(project, ['workflow', 'runs', '--limit', String(limit)]);
+    res = allRunsJson(project, ['workflow', 'runs', '--limit', String(limit)], { placeSelected: true });
     if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) break;
     if (res.runs.length === res.total) return projectRuns(res.runs, project);
     if (res.runs.length < limit) break;
   }
-  throw new Error("Archon's run list for this project is incomplete");
+  throw new Error(`Archon's run list for this project is incomplete${res?.refused ? `; ${res.refused}` : ''}`);
 }
 
 function reason(r) {

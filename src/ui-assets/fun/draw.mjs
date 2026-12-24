@@ -8,6 +8,8 @@ import { amount } from './past.mjs';
 
 const SHOWN = { waits: 3, lately: 6 };
 export const escape = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// A task's number stays on one line.
+export const unbroken = (html) => html.replace(/\b[A-Z][A-Z0-9]*-\d+/g, '<span class="fun-id">$&</span>');
 const words = (step) => String(step ?? '').replaceAll('-', ' ');
 export const several = (state) => state.projects.length > 1;
 const list = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
@@ -70,7 +72,7 @@ function attention(state, view) {
 
 function agents(state, view) {
   const cards = state.projects.flatMap((project) => working(project).map((run) => thing('fun-agent', `run:${run.id}`, runPage(project.key, run.id), aboutRun(run, project),
-    `${bot(run)}<span class="fun-words"><span class="fun-who"><b>${escape(run.kind)}${run.task ? ` of ${escape(run.task)}` : ''}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
+    `${bot(run)}<span class="fun-words"><span class="fun-who"><b>${escape(run.kind)}${run.task ? ` of ${unbroken(escape(run.task))}` : ''}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
     + `${run.title ? `<span class="fun-title">${escape(run.title)}</span>` : ''}<span class="fun-step">${run.step ? escape(words(run.step)) : past(view) ? '' : 'step not known'}</span>`
     + `<span class="fun-quiet">${[minutes(run.minutes) && `${minutes(run.minutes)} in all`, run.model && escape([run.model, run.effort].filter(Boolean).join(' '))].filter(Boolean).join(' · ')}</span>`
     + `${run.quietMinutes >= 10 ? `<span class="fun-still">no sign of life for ${minutes(run.quietMinutes)}</span>` : ''}</span>`)));
@@ -84,7 +86,7 @@ function landings(state) {
     const bar = l.all ? `<span class="fun-bar" aria-hidden="true"><i style="width:${Math.min(100, (l.done / l.all) * 100).toFixed(1)}%"></i></span>` : '';
     const about = `A landing brings finished tasks into ${project.name} together, after the checks have passed on all of them. ${l.failed ? 'Its check failed, so somebody repairs it before it goes on.' : next ? `Next step: ${next.toLowerCase()}.` : l.steps.length ? 'After this step the tasks are in the project.' : ''}${l.left === null && l.done !== null ? ' How long it still takes is not known.' : ''}`;
     return thing(`fun-lane${l.failed || l.failures.length ? ' trouble' : ''}`, `landing:${project.key}`, landingPage(project.key, l.id), about,
-      `<span class="fun-who"><b>${escape(list(l.tasks)) || 'No task yet'}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
+      `<span class="fun-who"><b>${unbroken(escape(list(l.tasks))) || 'No task yet'}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
       + `${l.steps.length ? `<span class="fun-steps">${l.steps.map((s, i) => `<span class="${i < at ? 'done' : i === at ? 'now' : ''}">${escape(s)}</span>`).join('')}</span>` : ''}`
       + `${l.doing ? `<span class="fun-step">${escape(l.doing)}</span>` : ''}${bar}`
       + `<span class="fun-quiet">${[files, minutes(l.minutes) && `${minutes(l.minutes)} so far`, l.left !== null && (l.left ? `about ${minutes(l.left)} left` : 'longer than the last one took')].filter(Boolean).join(' · ')}</span>`);
@@ -100,7 +102,7 @@ function lately(state, view) {
     const { text, kind, task } = told(event, project), key = `lately:${project.key}:${event.kind}:${event.id ?? event.task ?? event.release}:${event.at}`;
     const href = event.kind === 'run' ? runPage(project.key, event.id) : event.kind === 'landing' ? landingPage(project.key, event.id) : event.kind === 'version' ? page(project.key, 'setup') : taskPage(project.key, task);
     const ago = Math.max(0, Math.floor((Date.parse(state.at) - Date.parse(event.at)) / 60000));
-    return `<li data-key="${escape(key)}">${thing(`fun-event ${kind}`, key, href, `${several(state) ? `This happened in ${project.name}. ` : ''}${NEXT[event.kind]}`, `${escape(text)} <span class="fun-quiet">${ago ? `${minutes(ago)} ago` : 'just now'}</span>`)}</li>`;
+    return `<li data-key="${escape(key)}">${thing(`fun-event ${kind}`, key, href, `${several(state) ? `This happened in ${project.name}. ` : ''}${NEXT[event.kind]}`, `${unbroken(escape(text))} <span class="fun-quiet">${ago ? `${minutes(ago)} ago` : 'just now'}</span>`)}</li>`;
   };
   return part('lately', past(view) ? 'In the ten minutes before' : 'In the last ten minutes', folded('lately', items, SHOWN.lately, (rows) => (rows.length ? `<ul class="fun-events">${rows.map(row).join('')}</ul>` : '')));
 }

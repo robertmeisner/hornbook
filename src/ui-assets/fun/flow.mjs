@@ -3,7 +3,7 @@
 // with dots that run closer and faster the more went it in the last hour. The page is given `view`: the history, the
 // time shown (null is now), the way whose tasks are listed and whether the replay plays.
 import { STATIONS, stations, working } from './now.mjs';
-import { escape, folded, landingPage, minutes, page, part, several, taskPage, thing } from './draw.mjs';
+import { escape, folded, landingPage, minutes, page, part, several, taskPage, thing, unbroken } from './draw.mjs';
 import { DAY, HOUR, PLACES, amount, ways } from './past.mjs';
 
 const SHOWN = 8;
@@ -33,18 +33,19 @@ function bridges(all) {
   return rows.length;
 }
 
+// The count of a bridge stands between two stations, clear of the ends of other bridges.
 function wayLink(way, chosen) {
-  const { key, from, to, a, b, hour, day, row } = way, back = b < a, level = [1, 3, 6, 12, 24].filter((n) => hour.length >= n).length;
+  const { key, from, to, a, b, hour, day, row } = way, back = b < a, span = Math.abs(b - a), level = [1, 3, 6, 12, 24].filter((n) => hour.length >= n).length;
   const about = `The way ${back ? 'back ' : ''}from ${from} to ${to}. ${tasksIn(hour.length)} went it in the last hour and ${day.length || 'none'} in the last day. ${MEANS[key] ?? (back ? 'They were sent back.' : 'They passed the stations between.')} ${day.length ? 'Press to see which.' : ''}`.trim();
   return thing(`fun-way${back ? ' back' : ''}${row === undefined ? '' : ' bridge'}${day.length ? '' : ' none'}${chosen ? ' chosen' : ''}`, `way:${key}`, '#part-way', about,
     `<span class="fun-to">${back ? 'back to' : 'to'} ${escape(to)}</span><span class="fun-bed"><i></i></span><span class="fun-count"><b>${hour.length}</b> · ${day.length}</span>`,
-    ` data-way="${escape(key)}" data-level="${level}" aria-label="${escape(`${from} to ${to}: ${hour.length} in the last hour, ${day.length} in the last day`)}" style="--a:${Math.min(a, b)};--b:${Math.max(a, b)};--row:${row ?? 0};--wide:${Math.min(14, 4 + Math.round(Math.sqrt(day.length) * 0.7))}px"${chosen ? ' aria-current="true"' : ''}`);
+    ` data-way="${escape(key)}" data-level="${level}" aria-label="${escape(`${from} to ${to}: ${hour.length} in the last hour, ${day.length} in the last day`)}" style="--a:${Math.min(a, b)};--b:${Math.max(a, b)};--row:${row ?? 0};--at:${Math.round((100 * (Math.floor((span - 1) / 2) + 0.5)) / span)}%;--wide:${Math.min(14, 4 + Math.round(Math.sqrt(day.length) * 0.7))}px"${chosen ? ' aria-current="true"' : ''}`);
 }
 
 function went(state, way) {
   const items = [...way.day].reverse(), now = Date.parse(state.at);
   const ul = (rows) => `<ul class="fun-events">${rows.map((m) => `<li data-key="${escape(`went:${m.project}:${m.task}:${m.at}`)}">${thing('fun-event', `went:${m.project}:${m.task}:${m.at}`, taskPage(m.project, m.task), `It went from ${way.from} to ${way.to} at ${clockOf(m.at)}. Its page shows it with everything before it.`,
-    `<b>${escape(m.task)}</b> ${escape(m.title ?? '')} <span class="fun-quiet">${agoOf(Date.parse(m.at), now)}</span>`)}</li>`).join('')}</ul>`;
+    `<b>${unbroken(escape(m.task))}</b> ${escape(m.title ?? '')} <span class="fun-quiet">${agoOf(Date.parse(m.at), now)}</span>`)}</li>`).join('')}</ul>`;
   return `<div class="fun-went" data-key="went"><h3>${escape(way.from)} to ${escape(way.to)}</h3>${items.length ? folded('went', items, SHOWN, ul) : '<p class="fun-rest">No task went this way in the last day.</p>'}</div>`;
 }
 
@@ -61,7 +62,7 @@ export function flow(state, view) {
       escape(id), ` data-stage="${escape(stage ?? 'VERIFY')}"`)}</li>`;
     const ul = (items) => (items.length ? `<ul class="fun-tokens">${items.map(token).join('')}</ul>` : '');
     const about = `A station in the life of a task: ${what}.${next ? ` Next, ${next}.` : ''}${count === null ? ' How many tasks stand here is not known.' : ''}${more > 0 ? ` ${more} more than an hour ago.` : ''}`;
-    const stop = thing('fun-stop', key, href, about, `<b>${count ?? '–'}</b> <span class="fun-name">${name}</span>${more > 1 ? `<span class="fun-more-here">+${more} in the last hour</span>` : ''}`, ` style="--fill:${Math.min(100, Math.round(16 * Math.sqrt(count ?? 0)))}%"`);
+    const stop = thing('fun-stop', key, href, about, `<b>${count ?? '–'}</b> <span class="fun-name">${name}</span>${more > 1 ? `<span class="fun-more-here">+${more}<span> in the last hour</span></span>` : ''}`, ` style="--fill:${Math.min(100, Math.round(16 * Math.sqrt(count ?? 0)))}%"`);
     return `<li class="fun-station${count ? '' : ' empty'}" data-key="${key}" data-stage="${stages[0] ?? 'VERIFY'}" style="--i:${i}">${stop}${list.filter((w) => w.from === name).map((w) => wayLink(w, w.key === view.way)).join('')}<div class="fun-here">${folded(name, tasks, SHOWN, ul)}</div></li>`;
   };
   const rows = STATIONS.map((s, i) => {
@@ -94,17 +95,16 @@ function lastDay(history, now) {
   return value;
 }
 
-const SIGNS = [['landing', 'landing'], ['version', 'new version'], ['failure', 'failure']];
+const SIGNS = [['landing', 'landing'], ['version', 'new version'], ['failure', 'failure'], ['bar', 'how much goes on']];
 export function strip(view) {
   if (!view.history) return '';
   const now = nowOf(view), { bars, marks } = lastDay(view.history, now), most = Math.max(10, ...bars), past = view.at !== null && view.at !== undefined;
   const value = past ? Math.round((view.at - now) / 60000) : 0, said = past ? `${clockOf(view.at)}, ${agoOf(view.at, now)}` : 'Now';
   const left = (t) => `${(100 * (1 - (now - t) / DAY)).toFixed(2)}%`;
   return `<section class="fun-time" data-key="part:time" aria-label="The last day">
-<button type="button" class="fun-play" data-key="do:play" data-do="play">${view.playing ? 'Pause' : past ? 'Play on' : 'Play the last day'}</button>
+<div class="fun-do" data-key="do"><button type="button" class="fun-play" data-key="do:play" data-do="play">${view.playing ? 'Pause' : past ? 'Play on' : 'Play the last day'}</button>${past ? '<button type="button" class="fun-play" data-key="do:now" data-do="now">Back to now</button>' : ''}</div>
 <div class="fun-strip" data-key="strip"><span class="fun-bars" aria-hidden="true">${bars.map((n) => `<i style="height:${Math.round((n / most) * 100)}%"></i>`).join('')}</span>
 <span class="fun-marks" aria-hidden="true">${marks.map((m) => `<i class="${m.kind}" style="left:${left(Date.parse(m.at))}"></i>`).join('')}</span>
 <input type="range" id="fun-handle" data-key="handle" aria-label="The time shown" min="-1440" max="0" step="1" value="${value}" aria-valuetext="${escape(said)}"></div>
-<span class="fun-when" data-key="when">${past ? `<button type="button" class="fun-play" data-key="do:now" data-do="now">Back to now</button>` : 'Now'}</span>
-<p class="fun-signs" data-key="signs"><span>a day ago</span>${SIGNS.map(([kind, name]) => `<span><i class="${kind}" aria-hidden="true"></i>${name}</span>`).join('')}<span>how much went on<i class="bar" aria-hidden="true"></i></span></p></section>`;
+<p class="fun-signs" data-key="signs"><span class="fun-end">a day ago</span><span class="fun-legend">${SIGNS.map(([kind, name]) => `<span><i class="${kind}" aria-hidden="true"></i>${name}</span>`).join('')}</span><span class="fun-end">now</span></p></section>`;
 }

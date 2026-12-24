@@ -157,7 +157,8 @@ test('documented private setup, delivery, activation and landing keep every Horn
   // The owner's separate code-only publication, done by the fixture, then the landing record on the private ledger.
   const accepted = git(s.privateRepo, 'rev-parse', 'refs/heads/main');
   fs.renameSync(path.join(s.publicRepo, 'hooks/pre-receive'), path.join(s.publicRepo, 'hooks/pre-receive.off'));
-  git(s.project, 'push', '-q', 'origin', `${accepted}:refs/heads/main`);
+  // The owner's command, git push "$(git remote get-url origin)" <commit>:refs/heads/<branch>: a push to origin by name is off.
+  git(s.project, 'push', '-q', git(s.project, 'remote', 'get-url', 'origin'), `${accepted}:refs/heads/main`);
   fs.renameSync(path.join(s.publicRepo, 'hooks/pre-receive.off'), path.join(s.publicRepo, 'hooks/pre-receive'));
   const published = publicRefs(s);
   const ledger = git(s.privateRepo, 'rev-parse', 'refs/heads/hb/backlog');

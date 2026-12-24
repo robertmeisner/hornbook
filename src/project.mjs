@@ -13,6 +13,7 @@ import { hbOrigin } from './cli-origin.mjs';
 import { shellArg } from '../components/backlog/lib/format.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { removeOriginPush, syncOriginPush } from './origin-push.mjs';
 import { assertStoreSeparate, RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel, workflowLayout, sharedWorkflowFile } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
@@ -420,6 +421,7 @@ function applyLocal(project, release, dir, skipHook = hookInvalid(project, hookE
 
   setGitExclude(project, localExclude(project), true);
   writeJson(path.join(stateDir(project), 'local.json'), { entries, skipped });
+  syncOriginPush(project);
   return { skipped };
 }
 
@@ -745,6 +747,7 @@ export function uninstall(project, { removeRecords = false } = {}) {
   setGitExclude(project, localExclude(project), false);
   setGitExclude(project, '.codex/config.toml', false);
   setGitExclude(project, '.codex/hooks.json', false);
+  removeOriginPush(project);
   // Edited owned files under the state folder are kept and are not records; of the rest, the state files go, and the records only on request.
   const dir = stateDir(project);
   const edited = new Set(kept.filter((rel) => rel.startsWith(`${state}/`)).map((rel) => rel.slice(state.length + 1)));

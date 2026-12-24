@@ -14,6 +14,7 @@ import { readyIntegrations } from './integrate.mjs';
 import { ensureIntegrationAllow } from './manifest.mjs';
 import { providerProfileFacts } from './models.mjs';
 import { manifestName, OLD_WORKFLOW_LAYOUT, stateRel, WORKFLOW_LAYOUT, workflowLayout, workflowMigration, statePath } from './names.mjs';
+import { syncOriginPush } from './origin-push.mjs';
 import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
 import { enabledTools, installMissing, providerPlan, releaseProviders, toolPath } from './tools.mjs';
 import { exists, git, readJson, run, treeHash } from './util.mjs';
@@ -275,6 +276,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
               ...(ready && { setup: ready.setup, readiness: ready.lines }),
             };
           }
+          // Nothing is activated here, but the project's route may have changed since the last local setup.
+          if (activateNow) syncOriginPush(project);
           const ui = await observeUi(project, { health });
           return {
             upToDate: true, active: ui.active ?? active.release, pin: ui.pin, ui,

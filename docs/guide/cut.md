@@ -43,7 +43,7 @@ With `--urgent` the reason comes first in either form.
 The soak report and the notes. When the notes come from `CHANGELOG.md`, the list of tasks follows, marked as not part of the notes, so you can see what the entry leaves out. Then the commands to run on the owner's current instruction to publish:
 
 - `git tag -a v<version> <commit> -m v<version>`
-- `git push origin v<version>`
+- `git push origin v<version>`, or `git push "$(git remote get-url origin)" v<version>` in a clone where hb has [turned off pushes to origin by name](origin-push.md)
 - `gh release create v<version> --verify-tag --title v<version> --notes-file '<file>'`, only when origin is a github.com repository
 
 `<file>` holds the notes. Each call writes a new one, `notes.md` in a new folder `hb-cut-...` in the system's temporary folder, and the first line of the output names it. hb does not remove it.

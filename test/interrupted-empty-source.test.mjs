@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
+import { nextStep } from '../components/backlog/lib/next-step.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -151,4 +152,48 @@ test('deliver still stops for an older open question before a start that failed'
   assert.deepEqual(d.calls, []);
   assert.match(result.reason, /unanswered coordinator items: coordinator: decide/);
   assert.deepEqual(result.runs, [run]);
+});
+
+// DH-2765: the next step reads the journal only, so it knows a failed start from the line hb run --check records.
+const recordStart = (f) => {
+  f.rows.push({ run: unstarted, workflow: 'hornbook-task', verdict: 'launch-failed', cause: 'no workspace', workspace: null, by: 'codex:worker' });
+  f.journal();
+};
+const stepOf = (f) => nextStep({ id: 'DH-1', stage: 'IMPLEMENTING', actor: 'codex:worker', claimant: 'codex:worker', roles: new Set(['claimant', 'implementer']), continuation: f.select() });
+
+test('a recorded start that failed before its first step does not block the next step', () => {
+  const f = withoutRuns();
+  failedStart(f);
+  recordStart(f);
+  const { mine, lines } = stepOf(f);
+  assert.ok(lines.some((line) => line.includes('hb run hornbook-task --task DH-1')), lines.join('\n'));
+  assert.equal(mine, true);
+});
+
+test('a run without a result on record names its check', () => {
+  const f = withoutRuns();
+  failedStart(f);
+  const lines = stepOf(f).lines.join('\n');
+  assert.ok(lines.includes(`hb run --check ${unstarted} --as codex:worker`), lines);
+  assert.doesNotMatch(lines, /inspect /);
+});
+
+test('a recorded failed start hides neither a run that began nor an older open question', () => {
+  const began = withoutRuns(), { artifacts } = failedStart(began);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), '{}');
+  recordStart(began);
+  assert.equal(began.select()?.run, unstarted);
+  assert.match(began.select().reason, /the latest source has no usable run record/);
+  const asked = fixture(), question = 'coordinator: decide';
+  asked.write('artifacts/run-record.json', { ...asked.record, verdict: 'blocked' });
+  asked.rows.pop();
+  asked.proof.claimReceipt = claim.receipt;
+  asked.write('artifacts/implement-diagnostic.json', { blocked: true });
+  asked.write('artifacts/implement-stop.json', { remaining: [question], coordinatorItems: [question] });
+  asked.write('.harness/active.json', { release: 'next' });
+  failedStart(asked);
+  recordStart(asked);
+  assert.equal(asked.select()?.run, run);
+  assert.match(asked.select().reason, /unanswered coordinator items: coordinator: decide/);
 });

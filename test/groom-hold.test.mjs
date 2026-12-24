@@ -2,7 +2,7 @@
 // plan leave it alone until the hold is cleared.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixtures, ledgerTip, refine, task } from './backlog-helpers.mjs';
+import { fixtures, ledgerTip, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const COORD = 'claude:coord';
 const status = (p, id) => task(p, ['status', id, '--json']);
@@ -60,4 +60,30 @@ test('brief', () => {
   assert.deepEqual(refine(), ['DH-1', 'DH-2']);
   task(project, ['groom-hold', 'DH-1', '--reason', 'waits for the other project'], { as: COORD });
   assert.deepEqual(refine(), ['DH-2']);
+});
+
+// DH-2740: the next step and the start screen name the hold instead of proposing to refine the held task.
+test('the next step names the hold, and the start screen offers the next free task', () => {
+  const { project } = fixtures.tasks(2);
+  const PO = 'human:robert';
+  const step = (as, id = 'DH-1') => task(project, ['next-step', id], { as });
+  const hold = (id) => `${id} is held from grooming (waits for the other project); clear it with hb task groom-hold ${id} --clear --reason "<why>"`;
+  task(project, ['groom-hold', 'DH-1', '--reason', 'waits for the other project'], { as: COORD });
+  for (const as of [COORD, PO]) {
+    assert.ok(step(as).includes(`next: ${hold('DH-1')}`), step(as));
+    assert.doesNotMatch(step(as), /hornbook-groom|hb deliver|hb task close/, as);
+  }
+  const start = () => task(project, ['start'], { as: COORD });
+  assert.match(start(), /^next, for DH-2 at REFINING:$/m);
+  assert.doesNotMatch(start(), /DH-1/);
+  task(project, ['groom-hold', 'DH-2', '--reason', 'waits for the other project'], { as: COORD });
+  assert.ok(start().includes(`next, for DH-1 at REFINING:\n  ${hold('DH-1')}`), start());
+  // An implementer has no hold to clear, so none is named to it.
+  assert.doesNotMatch(task(project, ['start'], { as: 'codex:w1' }), /is held from grooming/);
+  // The hold is advice on refining alone: its end brings the command back, and a groomed text still asks for its approval.
+  task(project, ['groom-hold', 'DH-1', '--clear', '--reason', 'C'], { as: COORD });
+  assert.match(step(COORD), /hb run hornbook-groom --task DH-1/);
+  task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  assert.equal(status(project, 'DH-2').groomHold.reason, 'waits for the other project');
+  assert.match(step(PO, 'DH-2'), /^next: hb task ready DH-2 --channel /m);
 });

@@ -727,10 +727,12 @@ export function stepView(model, id, actor) {
   const gate = (into) => d.gates.find((g) => g.into === into);
   const verify = verifyOf(valid);
   const integration = liveBranch(model.hb, t.meta.integration) || 'main';
-  // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb lane land requires.
-  const peers = d.stage === 'VERIFY' && lead
+  // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb
+  // lane land requires; none that waits for its clone's missing history, which has landed already (DH-2740).
+  const landable = (x) => x.stage === 'VERIFY' && !x.historyFetch;
+  const peers = landable(d) && lead
     ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (liveBranch(model.hb, o.meta.integration) || 'main') === integration
-      && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && model.derived(o.id).stage === 'VERIFY').map((o) => o.id) : [];
+      && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && landable(model.derived(o.id))).map((o) => o.id) : [];
   let nextReady = null;
   const pausedRunIds = ['IDEA', 'REFINING'].includes(d.stage) ? pausedRunsOf(model).get(id) ?? [] : [];
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
@@ -742,7 +744,7 @@ export function stepView(model, id, actor) {
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, batchBaseline: d.batchBaseline, taskHead: d.inputs.taskBranch ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, pausedRuns: pausedRunIds, file: t.file ? `backlog/${t.file}` : null,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, pausedRuns: pausedRunIds, groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
   };

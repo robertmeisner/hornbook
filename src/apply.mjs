@@ -202,11 +202,11 @@ function createsLedger(project, route = originRoute) {
   try { return !exists(manifestPath(project)) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
 }
 
-// One message for a manifest with no checks: what is missing, an example to paste, and the monorepo's own case.
+// One message for a manifest with no checks: what is missing, both ways on, and the monorepo's own case.
 function noChecks(project) {
   let workspaces = false;
   try { workspaces = Boolean(readJson(path.join(project, 'package.json'), {}).workspaces); } catch { /* an unreadable package.json is no workspace */ }
-  return `no checks were found at the project root; add the command that runs your tests to ${manifestName(project)}, for example "checks": { "test": "<command>" }, then run hb apply again${workspaces ? '. This project has a workspaces field in package.json: hb does not detect the checks of workspace packages, so write the root command that runs them yourself' : ''}`;
+  return `no checks were found at the project root; add a command that checks this project to ${manifestName(project)}, for example "checks": { "test": "<command>" }, or write "checks": "none" when there is none: hb then runs no check and does not land the work itself (guide: Checks judged outside the harness). Then run hb apply again${workspaces ? '. This project has a workspaces field in package.json: hb does not detect the checks of workspace packages, so write the root command that runs them yourself' : ''}`;
 }
 
 // The check's runner is missing here, without running the project's test (DH-1050): a python module import, a
@@ -443,11 +443,12 @@ export function setupLines(setup) {
 
 const printSetup = (setup) => { for (const line of setupLines(setup)) console.log(line); };
 
-// The lines hb apply ends with: save the setup when there is some, then check the project.
+// The lines hb apply ends with: save, commit and push the setup when there is some, then check the project.
 export const applyNext = (result) => [
   ...(result.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []),
   // On a private route the saved setup goes to the private integration branch only (DH-1076); only the owner publishes to origin (DH-2230).
-  ...(result.privatePush ? [`next: commit the setup and push it to the private route only: git push ${result.privatePush.alias} ${result.privatePush.branch ?? '<branch>'}; hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)`] : []),
+  ...(result.privatePush ? [`next: commit the setup and push it to the private route only: git push ${result.privatePush.alias} ${result.privatePush.branch ?? '<branch>'}; hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)`]
+    : result.setup?.commands?.length ? ['next: commit the setup and push it: runs start from what is pushed'] : []),
   'next: hb doctor',
 ];
 

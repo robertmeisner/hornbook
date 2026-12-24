@@ -1,0 +1,88 @@
+// Fixtures of the Fun mode tests (DH-2888); not a test file. A page server over fixture projects whose clock, run list,
+// task list and report are given by the test, and a writer of the files Fun mode watches: run logs, the run journal, the
+// open landing with its test lists, and the backlog's own branch. No Archon, no model, no network.
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { importCommits, setup } from './backlog-helpers.mjs';
+import { boxFor, install, optionsFor, output, readyUrl, startUi } from './ui-page-helpers.mjs';
+import { runObject } from './ui-workflow-helpers.mjs';
+import { statePath } from '../src/names.mjs';
+
+export const T = Date.parse('2026-12-20T10:00:00.000Z');
+const MIN = 60000;
+export const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+export const row = (id, title, stage, more = {}) => ({ id, title, stage, priority: 'medium', claimant: null, ...more });
+
+export function clock(start = T) {
+  let at = start;
+  return { now: () => new Date(at), ms: () => at, iso: (minutesAgo = 0) => new Date(at - minutesAgo * MIN).toISOString(), forward: (seconds) => { at += seconds * 1000; } };
+}
+
+// What one project has on record. `runs` is what Archon's run list answers, `error` makes that list unreadable.
+export function project(name, time, { tasks = [], needsYou = [], done = [] } = {}) {
+  const dir = install(setup(0), { name });
+  const root = path.join(path.dirname(dir), `${name}-workspace`);
+  const write = (file, text, append) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (append) fs.appendFileSync(file, text); else fs.writeFileSync(file, text);
+    fs.utimesSync(file, time.now(), time.now());
+  };
+  const p = {
+    name, dir, tasks, needsYou, done, runs: [], error: null,
+    log: (n, ...lines) => write(path.join(root, 'logs', `${ID(n)}.jsonl`), lines.map((l) => `${JSON.stringify({ workflow_id: ID(n), ts: time.iso(), ...l })}\n`).join(''), true),
+    journal: (...rows) => write(statePath(dir, 'runs.jsonl'), rows.map((r) => `${typeof r === 'string' ? r : JSON.stringify(r)}\n`).join(''), true),
+    // A run at work: its launch in the journal, its row in the run list and the steps of its log.
+    work: (n, task, { minutes = 10, workflow = 'hornbook-task', listed = true, steps = ['implement'] } = {}) => {
+      p.journal({ launch: `l-${n}`, run: ID(n), workflow, task, at: time.iso(minutes) });
+      const row = { ...runObject({ id: ID(n), workflow, status: 'running', origin: dir, codebase: { id: 'cb1' }, message: `Backlog task ${task} (version abc): Task` }), started_at: time.iso(minutes), transcript_path: path.join(root, 'logs', `${ID(n)}.jsonl`) };
+      if (listed) p.runs.push(row);
+      steps.forEach((step, i) => p.log(n, ...(i ? [{ type: 'node_complete', step: steps[i - 1] }] : []), { type: 'node_start', step, ts: time.iso(minutes - 1) }));
+    },
+    end: (n, verdict = 'passed') => p.journal({ run: ID(n), workflow: 'hornbook-task', verdict, artifacts: path.join(root, 'artifacts', 'runs', ID(n)), at: time.iso() }),
+    // The open landing `id` at its check, which another live process (the test's parent) runs.
+    landing: (id, tasks, { minutes = 5, commands = [{ name: 'test', tier: 'full', at: time.iso(4) }], ...more } = {}) => write(statePath(dir, 'integration/lane/current.json'), JSON.stringify({
+      id, integration: 'main', at: time.iso(minutes), steps: tasks.map((task) => ({ task, merge: 'a'.repeat(40), samePatch: true })),
+      checking: { head: 'a'.repeat(40), pid: process.ppid, at: time.iso(4), timing: { setupAt: time.iso(4), queuedAt: time.iso(4), runningAt: time.iso(4) }, commands }, ...more,
+    })),
+    results: (id, name, list) => write(statePath(dir, 'integration/host-checks', id, name), JSON.stringify(Object.entries(list).map(([test, status]) => ({ id: test, status })))),
+    // A landing that has ended, as its record is kept.
+    landed: (id, tasks, { outcome = 'landed', ago = 60, tests = null, minutes = 20 } = {}) => {
+      fs.rmSync(statePath(dir, 'integration/lane/current.json'), { force: true });
+      const results = 'results-aa.json';
+      if (tests) p.results(id, results, Object.fromEntries(Array.from({ length: tests }, (_, i) => [`test/t${i}.test.mjs`, 'passed'])));
+      write(statePath(dir, 'integration/lane', id, 'lane.json'), JSON.stringify({
+        id, integration: 'main', outcome, at: time.iso(ago + minutes), closed: time.iso(ago), steps: tasks.map((task) => ({ task, merge: 'b'.repeat(40) })),
+        result: { head: 'b'.repeat(40), at: time.iso(ago), checks: { test: 'test' }, records: [{ name: 'test', exitCode: 0, durationMs: minutes * MIN, timing: { tier: 'full', ...(tests && { results }) } }] },
+      }));
+    },
+    // A receipt on the backlog's branch, as another hb command records one: only its file name may be read.
+    receipt: (task, kind) => importCommits(dir, 'refs/remotes/origin/hb/backlog', [{ files: { [`receipts/${task}/${time.iso().replace(/[-:.]/g, '')}-${kind}-37b9ad13.json`]: 'this text is never read' } }]),
+    release: (release) => write(statePath(dir, 'active.json'), JSON.stringify({ release, content: 'c', history: [{ action: 'activate', release, at: time.iso() }] })),
+  };
+  return p;
+}
+
+// The page server over these projects. `counts` holds what was read: the run list, run states and the task script.
+export async function serve(t, time, projects, extra = {}) {
+  const counts = { runList: 0, runRead: 0, taskRead: 0 };
+  const own = (dir) => projects.find((p) => p.dir === dir);
+  const out = output();
+  const options = optionsFor(boxFor('fun'), out, {
+    signals: new EventEmitter(),
+    extra: {
+      now: time.now, countMs: 60000,
+      runList: async (dir) => { counts.runList += 1; const p = own(dir); if (p.error) throw new Error(p.error); return { runs: structuredClone(p.runs) }; },
+      runRead: async () => { counts.runRead += 1; throw new Error('no run state in this test'); },
+      taskRead: async ({ dir }, args) => { counts.taskRead += 1; if (args[0] !== 'list') throw new Error('not read in this test'); return { tasks: own(dir).tasks }; },
+      reportRead: async (p) => ({ ledger: p.ledger, needsYou: own(p.dir).needsYou, done: own(p.dir).done }),
+      ...extra,
+    },
+  });
+  startUi(t, projects.map((p) => p.dir), options);
+  const url = await readyUrl(out);
+  const get = async (rel) => { const res = await fetch(new URL(rel, url), { redirect: 'manual' }); return { status: res.status, type: res.headers.get('content-type'), location: res.headers.get('location'), body: await res.text() }; };
+  // The answer of now.json, or {} where the server knows none, so a case fails on what it says and not on parsing.
+  const now = async (query = '') => { const { status, body } = await get(`/hb-ui/fun/now.json${query}`); return status === 200 ? JSON.parse(body) : {}; };
+  return { url, get, now, counts, project: async (key) => (await now()).projects?.find((p) => p.key === key) ?? {} };
+}

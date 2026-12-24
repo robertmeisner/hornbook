@@ -1,6 +1,7 @@
 // DH-126: the implement and fix prompts of hornbook-task.yaml name the failure evidence of an earlier try, run only the
-// checks closest to the change, one at a time, and never let a time finding weaken a test. The text is read from the
-// workflow source with whitespace collapsed; nothing is run and no file is written.
+// checks closest to the change, and never let a time finding weaken a test. DH-2831: they start one command at a time and
+// name the test files of the change together in it. The text is read from the workflow source with whitespace collapsed;
+// nothing is run and no file is written.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +30,8 @@ const SHARED = [
   'a time or speed finding never justifies removing or weakening an assertion or a case',
   'make the test faster instead',
   'closest to your change',
-  'one at a time',
+  'one command at a time',
+  'name them together in that command',
   'focused check',
   'full project checks',
   '$ARTIFACTS_DIR/checks.json',

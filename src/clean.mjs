@@ -4,15 +4,16 @@
 // stays), and removes them on --yes. A task's branch on the fetched backlog and any branch its receipts name
 // are always kept. Run records (Archon's artifacts, logs, runs.jsonl, last-run logs) are never touched, except as hb
 // clean --records archives a finished task's old runs (src/records-archive.mjs, DH-1651); the workflow copies of
-// finished runs go on --yes (src/clean-workflow-copies.mjs, DH-2320).
+// finished runs go on --yes (src/clean-workflow-copies.mjs, DH-2320). On a private workflow route only the folders of
+// landings go, each proven by the private remote; no branch and no ref does (DH-2562).
 import { operatorCli, refusal, toolVersion, workflowArgs } from './archon-cli.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { fetchLedger, git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { NET_RETRY_MS, pause } from '../components/backlog/lib/ref-lock.mjs';
-import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { activeRelease, allRunsJson, archonBin, archonEnv, archonTry, engineListings, appendRunsLine, engineOf, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
+import { pushWorkflowRefs, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, archonTry, engineListings, appendRunsLine, engineOf, fetchBranch, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { withLongPaths } from './git-longpaths.mjs';
@@ -345,12 +346,6 @@ export function innerRepository(dir) {
   return folder && `it holds a Git repository of its own in "${folder}" with commits or a stash that no remote is known to have: move that folder out of the worktree, or push its commits (a submodule keeps its history outside its folder: push it, or clone it elsewhere and then delete the folder here)`;
 }
 
-// The uncommitted and untracked files of checkout dir, read with long paths allowed on Windows; [] when git status fails.
-function changedFiles(dir) {
-  const st = worktreeGit(dir, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
-  return st.ok ? st.stdout.split('\n').filter(Boolean).map((l) => l.slice(3)) : [];
-}
-
 // What ended runs have left in this repository: its linked worktrees, the baseline checkouts among them, and its
 // local run branches. hb deliver prints these before it admits a new run.
 export function leftovers(project) {
@@ -389,10 +384,63 @@ export function worktreeRemoveCommand(dir, { force = false, platform = process.p
   return `git ${platform === 'win32' ? '-c core.longpaths=true ' : ''}worktree remove ${force ? '--force ' : ''}${dir}`;
 }
 
+// DH-2562: what the private workflow route proves about landings: target(branch) is { ref } or { problem }, receipts() is
+// { list } or { problem }; each is fetched once. When the route itself cannot be resolved, both give that error. A
+// problem is the reason a landing's folder stays: origin is never asked in the route's place.
+function privateProofs(project) {
+  const first = (e) => e.message.split('\n')[0];
+  let route;
+  try { route = runRoute(project); } catch (e) { return { target: () => ({ problem: first(e) }), receipts: () => ({ problem: first(e) }) }; }
+  const targets = new Map();
+  let read;
+  return {
+    route,
+    target(branch) {
+      if (!targets.has(branch)) targets.set(branch, privateTarget(project, route, branch));
+      return targets.get(branch);
+    },
+    receipts() {
+      if (!read) {
+        try {
+          const ledger = fetchLedger(project, route);
+          read = { list: ledger ? receipts(project, ledger) : [] };
+        } catch (e) { read = { problem: `cannot read the backlog on ${route.alias}: ${first(e)}` }; }
+      }
+      return read;
+    },
+  };
+}
+
+// The target branch of a landing, freshly fetched from the private route: { ref }, or { problem } without any URL.
+function privateTarget(project, route, branch) {
+  let got;
+  try { got = fetchBranch(project, branch, route); } catch (e) { return { problem: e.message.split('\n')[0] }; }
+  if (got.ref) return got;
+  return { problem: got.missing ? `integration target ${branch} is not on ${route.alias}` : got.error ? `cannot read ${branch} on ${route.alias}: ${route.detail(got.error)}` : `integration target ${branch} is not a branch name` };
+}
+
+const notOnPrivate = (project, route, branch, candidate, ref) => (git(project, 'merge-base', '--is-ancestor', candidate, ref).ok ? null
+  : `the candidate ${candidate} is not on ${route.alias} ${branch}, so it stays`);
+
+// Why the folder of a landing that is on the private target stays, or null when it may go. Its line names the two Git
+// commands only when nothing but the receipt is missing or files are left over: git worktree remove refuses leftover
+// files, so the line then names them and the forced form (DH-2226, DH-2234).
+function landedFolder(wt, { branch, landed, problem }) {
+  const st = worktreeGit(wt.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
+  if (!st.ok) return statusFailed(wt.path, st);
+  const missing = problem ? `${problem}; ` : '';
+  const inner = innerRepository(wt.path);
+  if (inner) return `${missing}${inner}`;
+  const files = st.stdout.split('\n').filter(Boolean).map((l) => l.slice(3));
+  if (files.length) return `${missing}${landed}, and the worktree holds ${files.length} uncommitted or untracked files that are not part of the landing (${files.slice(0, 3).join(', ')}): remove it and them with ${worktreeRemoveCommand(wt.path, { force: true })} and git branch -D ${branch}`;
+  return problem ? `${missing}${landed}: remove it with ${worktreeRemoveCommand(wt.path)} and git branch -D ${branch}` : null;
+}
+
 // What a finished integration's journal, verify receipt and freshly fetched target prove: { ok, ... } when the
 // worktree at this run is the integrated candidate on that target, { refused, ... } when it is the run branch of an
-// integration refused for good without a candidate, { problem } otherwise, null when no journal exists.
-function integrationEvidence(project, wt, run, { receipts: list, origin, route }) {
+// integration refused for good without a candidate, { problem } otherwise, null when no journal exists. proofs() is null
+// on origin; with a private route's, landed says that the candidate is on the target, also beside a missing receipt.
+function integrationEvidence(project, wt, run, { receipts: list, origin, proofs }) {
   const got = journal(project, run.id);
   if (!got) return null;
   if (got.problem) return got;
@@ -402,31 +450,33 @@ function integrationEvidence(project, wt, run, { receipts: list, origin, route }
   // No candidate means no receipt or ancestry to check; the branch, HEAD and cleanliness are rechecked before removal.
   if (got.refused) return { refused: true, branch, launch: j.launch, code: j.refusal.code };
   if (wt.sha !== j.candidate) return { problem: `integration candidate ${j.candidate} is not the worktree HEAD ${wt.sha}` };
-  // DH-2226: the receipts and target of a private route are not origin's; name what the landing left and how it goes.
-  const priv = route();
+  const proven = { branch, integration: j.integration, launch: j.launch, target: j.target, candidate: j.candidate };
+  const priv = proofs();
   if (priv) {
-    const stays = `hb does not clean up on the private workflow route ${priv.alias}`;
-    // A missing route ref fails the check too: the candidate then counts as not on the target.
-    if (!git(project, 'merge-base', '--is-ancestor', j.candidate, priv.ref(j.integration)).ok) return { problem: `${stays}; the candidate ${j.candidate} is not on ${priv.alias} ${j.integration}, so it stays` };
-    // DH-2234: a plain git worktree remove refuses leftover files, so the line names them and the forced form; a failed status keeps the plain form.
-    const files = changedFiles(wt.path);
-    const on = `${stays}; the candidate is on ${priv.alias} ${j.integration}`;
-    return { problem: files.length
-      ? `${on}, and the worktree holds ${files.length} uncommitted or untracked files that are not part of the landing (${files.slice(0, 3).join(', ')}): remove it and them with ${worktreeRemoveCommand(wt.path, { force: true })} and git branch -D ${branch}`
-      : `${on}: remove it with ${worktreeRemoveCommand(wt.path)} and git branch -D ${branch}` };
+    const target = priv.target(j.integration);
+    const problem = target.problem ?? notOnPrivate(project, priv.route, j.integration, j.candidate, target.ref);
+    if (problem) return { problem };
+    const { alias } = priv.route;
+    const read = priv.receipts();
+    if (read.problem) return read;
+    const unverified = verifyProblem(read.list, run.id, j, `the backlog on ${alias}`);
+    if (unverified && verifyReceipts(read.list, run.id).length) return { problem: unverified };
+    return { ...proven, landed: `the candidate is on ${alias} ${j.integration}`, ...(unverified ? { problem: unverified } : { ok: true, route: priv.route }) };
   }
   const unverified = verifyProblem(list, run.id, j);
   if (unverified) return { problem: unverified };
   const tip = origin.get(j.integration);
   if (!tip) return { problem: `integration target ${j.integration} is not on origin` };
   if (!git(project, 'merge-base', '--is-ancestor', j.candidate, tip).ok) return { problem: `integration candidate ${j.candidate} is not on the fetched origin ${j.integration}` };
-  return { ok: true, branch, integration: j.integration, launch: j.launch, target: j.target, candidate: j.candidate, tip };
+  return { ok: true, ...proven, tip };
 }
 
+const verifyReceipts = (list, id) => list.filter(([, r]) => r && typeof r === 'object' && r.type === 'verify' && r.run === id);
+
 // Why the receipts do not confirm integration run id's journal j (its integration, launch, target and candidate), or null.
-function verifyProblem(list, id, j) {
-  const found = list.filter(([, r]) => r && typeof r === 'object' && r.type === 'verify' && r.run === id);
-  if (!found.length) return `verify receipt for integration run ${id} is missing from the fetched backlog`;
+function verifyProblem(list, id, j, where = 'the fetched backlog') {
+  const found = verifyReceipts(list, id);
+  if (!found.length) return `verify receipt for integration run ${id} is missing from ${where}`;
   const confirms = ([, r]) => r.integration === j.integration && r.integrated === j.candidate && r.range?.base === j.target && r.range?.head === j.candidate && r.launch === j.launch;
   return found.every(confirms) ? null : `verify receipt for run ${id} does not confirm ${j.integration} at ${j.candidate}`;
 }
@@ -606,11 +656,13 @@ const goneKey = (gone) => (gone.length ? { gone } : {});
 /** Plan: { remove, keep, gone }, arrays of { kind, name, reason, sha, ... } (gone: worktrees whose folder is gone,
  * listed and never removed); throws when the plan cannot be made. With archive, a finished task's worktree kept only
  * for its own commits, changes, an unfinished journal or the several failed runs that share it is listed for removal
- * after an archive (DH-1540, DH-2681); now is the clock for that. */
+ * after an archive (DH-1540, DH-2681); now is the clock for that. On a private workflow route the plan covers the folders
+ * of landings only, and landingsOnly names the route (DH-2562). */
 export function cleanPlan(project, opts) {
-  const { remove, keep, gone, engines, estimates } = completePlan(project, opts);
-  return { remove, keep, ...goneKey(gone), engines, estimates };
+  const { remove, keep, gone, engines, estimates, landings } = completePlan(project, opts);
+  return { remove, keep, ...goneKey(gone), engines, estimates, ...landingsKey(landings) };
 }
+const landingsKey = (alias) => (alias ? { landingsOnly: alias } : {});
 
 // The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
 // re-read), the ledger commit the plan read, and the view of that commit a recheck starts from (origin's refs, task
@@ -621,8 +673,6 @@ export function cleanPlan(project, opts) {
 // (DH-2320) and the report of unused engine homes and programs (DH-2321, engines; it removes nothing) unread.
 function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read', only, completedWorktreesOnly = false } = {}) {
   if (completedWorktreesOnly && archive) throw new Error('completed worktrees cannot be combined with archive');
-  const releases = !only;
-  const planned = (kind, name) => !only || only({ kind, name, path: name });
   const phase = timer(progress);
   const url = git(project, 'remote', 'get-url', 'origin');
   if (!url.ok) throw new Error('no origin remote');
@@ -630,15 +680,25 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const listings = engineListings(project, { limit: LIST_LIMIT, fresh: completedWorktreesOnly });
   const runs = archonRuns(project, () => listings);
   phase('runs');
-  must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
+  const [main, ...others] = worktrees(project);
+  const byPath = new Map();
+  for (const r of runs) if (r.working_path) byPath.set(key(r.working_path), [...(byPath.get(key(r.working_path)) ?? []), r]);
+  // DH-2562: on a private workflow route the plan is for the folders of landings only, those of an integration run or of a
+  // run with an integration journal, and origin's branches and backlog say nothing about them. landings is the route then.
+  const { alias } = workflowConfig(project, routeGit);
+  const isLanding = (w) => (byPath.get(key(w.path)) ?? []).some((r) => currentWorkflow(r.workflow_name) === 'hornbook-integrate' || journal(project, r.id));
+  const asked = only && others.filter((w) => only({ kind: 'worktree', name: w.path, path: w.path }));
+  const landings = alias !== 'origin' && !archive && !completedWorktreesOnly && (!only || (asked.length > 0 && asked.every(isLanding))) ? alias : null;
+  const releases = !only && !landings;
+  const planned = (kind, name) => (!landings || kind === 'worktree') && (!only || only({ kind, name, path: name }));
+  if (!landings) must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
   phase('fetch');
   const { local, origin, defaultBranch } = refs(project);
-  const [main, ...others] = worktrees(project);
   const holds = holdsOf(project, runs);
   const latest = !archive && releases ? new Map() : null;
   const checked = verdicts(project, latest);
   const ledger = origin.get('hb/backlog');
-  const tasks = backlog(project, ledger, taskCache, Boolean(only));
+  const tasks = landings ? null : backlog(project, ledger, taskCache, Boolean(only));
   phase('backlog');
 
   // Kept names of rule (iii) with their reasons; a task's own stage wins over a baseline, integration or receipt reason.
@@ -716,27 +776,19 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     RETIRE.set(item, { mode: 'archive', tips, tasks: ids });
   };
 
-  // The private workflow route, or null on origin: resolved once per plan, only when a journal reaches it. A route that
-  // cannot be resolved keeps origin's checks, which keep the worktree without a receipt there.
-  let route;
-  const privateRoute = () => {
-    if (route === undefined) {
-      try { const r = runRoute(project); route = r.alias === 'origin' ? null : r; } catch { route = null; }
-    }
-    return route;
-  };
+  // The private route's proofs, or null on origin: resolved once per plan, only when a journal reaches them.
+  let priv;
+  const proofs = () => (alias === 'origin' ? null : priv ??= privateProofs(project));
   const estimates = !latest ? undefined : { successful: { count: 0, bytes: 0 }, failed: { count: 0, bytes: 0 } };
   const classify = estimates && outcomes(latest, runs);
   const successful = new Map();
-  const byPath = new Map();
-  for (const r of runs) if (r.working_path) byPath.set(key(r.working_path), [...(byPath.get(key(r.working_path)) ?? []), r]);
 
   const remove = [];
   const keep = [];
   const gone = [];
   const removedBranches = new Set();
   const decidedBranches = new Set();
-  for (const wt of others.filter((w) => !w.bare && planned('worktree', w.path))) {
+  for (const wt of others.filter((w) => !w.bare && planned('worktree', w.path) && (!landings || isLanding(w)))) {
     const hold = heldReason(holds, wt.path, wt.branch);
     if (hold) {
       keep.push({ kind: 'worktree', name: wt.path, reason: hold, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null });
@@ -759,7 +811,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     }
     // A journal speaks only for a finished integration; a failure with a journal that cannot prove one keeps it.
     const evidence = new Map();
-    for (const r of used) if (r.status === 'completed' || r.status === 'failed') evidence.set(r.id, integrationEvidence(project, wt, r, { receipts: tasks?.receipts ?? [], origin, route: privateRoute }));
+    for (const r of used) if (r.status === 'completed' || r.status === 'failed') evidence.set(r.id, integrationEvidence(project, wt, r, { receipts: tasks?.receipts ?? [], origin, proofs }));
     // archiving: a journal that is only not done is no problem, as --archive saves the worktree's work first.
     const problem = (r, archiving = false) => {
       const ev = evidence.get(r.id);
@@ -796,7 +848,14 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       mode = 'abandon';
       if (!wt.branch && !mergedInto(wt.sha)) reason = `detached HEAD: ${unmerged}`;
     } else if (!reason) { mode = 'complete'; reason = branchKeep(); }
-    if (!reason) {
+    // On a private route a landing's folder goes only as a proven or a refused landing, never as an ordinary run's.
+    if (landings && ['complete', 'abandon'].includes(mode)) {
+      const r = used.find((u) => !journal(project, u.id) && currentWorkflow(u.workflow_name) === 'hornbook-integrate');
+      reason = r ? `integration run ${r.id} has no landing record` : `the landing of run ${ids(used)} was cancelled, so nothing proves it`;
+    }
+    const landed = used.length === 1 && evidence.get(used[0].id);
+    if (landed?.landed && (!reason || reason === landed.problem)) reason = landedFolder(wt, landed);
+    else if (!reason) {
       const st = worktreeGit(wt.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
       reason = !st.ok ? statusFailed(wt.path, st) : st.stdout.trim() ? 'has uncommitted changes' : innerRepository(wt.path);
     }
@@ -837,7 +896,8 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       decidedBranches.add(wt.branch);
       const evidenceBranch = mode === 'integration' && RETIRE.get(item).evidence?.branch === wt.branch;
       const why = mode === 'refused' ? `record of refused integration run ${by.id} (${evidence.get(by.id).code}); always kept`
-        : retireBranchRule(wt.branch, wt.sha, evidenceBranch);
+        : RETIRE.get(item).evidence?.route ? `the branch of a finished landing stays on ${alias}; when nobody needs it, remove it with git branch -D ${wt.branch}`
+          : retireBranchRule(wt.branch, wt.sha, evidenceBranch);
       (why ? keep : remove).push({ kind: 'branch', name: wt.branch, sha: wt.sha, reason: why ?? `merged into ${mergedInto(wt.sha)}` });
     }
   }
@@ -902,7 +962,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       keep.push({ ...item, reason: 'outside successful selection; ' + item.reason });
     }
   }
-  return { estimates, successful, remove: completedWorktreesOnly ? [...successful.keys()] : order(remove), keep: order(keep), gone: order(gone), engines, remote: {
+  return { estimates, successful, remove: completedWorktreesOnly ? [...successful.keys()] : order(remove), keep: order(keep), gone: order(gone), engines, landings, remote: {
     path: isPath ? path.resolve(project, originPath) : null, ledger: ledger ?? null,
     view: { origin, files: tasks?.files ?? new Map(), receipts: tasks?.receipts ?? [] },
   } };
@@ -910,13 +970,14 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
 
 const line = (verb, i) => `${verb} ${i.kind} ${i.name}: ${i.reason}`;
 
-export function formatClean({ remove, keep, gone = [], removed = [], failed = [], engines, estimates }) {
+export function formatClean({ remove, keep, gone = [], removed = [], failed = [], engines, estimates, landingsOnly }) {
   const count = (k) => remove.filter((i) => i.kind === k).length;
   const sum = (k) => remove.filter((i) => i.kind === k).reduce((n, i) => n + (i.bytes ?? 0), 0);
   const bytes = sum('worktree');
   return [
     ...order([...remove.map((i) => ({ ...i, verb: 'remove' })), ...keep.map((i) => ({ ...i, verb: 'keep' })), ...gone.map((i) => ({ ...i, verb: 'gone' }))]).map((i) => line(i.verb, i)),
     ...Object.entries(estimates ?? {}).map(([name, g]) => `${name}: ${g.count} worktrees (${g.bytes} bytes)`),
+    ...(landingsOnly ? [`private workflow route ${landingsOnly}: only the folders of landings go here and nothing else is cleaned; branches, the folders of other runs, saved releases and workflow copies stay`] : []),
     `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}${count('release') ? `, ${count('release')} releases (${mb(sum('release'))} MB)` : ''}${count('build') ? `, ${count('build')} builds (${mb(sum('build'))} MB)` : ''}${count(COPY_KIND) ? `, ${count(COPY_KIND)} workflow copies (${mb(sum(COPY_KIND))} MB)` : ''}; keep ${keep.length} items${gone.length ? `; ${gone.length} gone` : ''}`,
     ...(engines ? engineLines(engines) : []), ...removed.map(removedLine), ...failed.map((i) => line('failed', i)),
   ].join('\n');
@@ -1029,6 +1090,10 @@ function changed(project, item) {
       const { j } = got;
       const ev = retire.evidence;
       if (j.integration !== ev.integration || j.launch !== ev.launch || j.candidate !== ev.candidate || j.target !== ev.target) return 'integration journal changed since the listing';
+      if (ev.route) {
+        const target = privateTarget(project, ev.route, ev.integration);
+        return target.problem ?? notOnPrivate(project, ev.route, ev.integration, ev.candidate, target.ref);
+      }
       const fetched = git(project, 'fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*');
       if (!fetched.ok) return `git fetch origin failed: ${tail(fetched)}`;
       const tip = refs(project).origin.get(ev.integration);
@@ -1070,11 +1135,12 @@ const LOCK_ATTEMPTS = 3;
 // a ledger write tries again after 1, 2 and 4 seconds, and a pause no longer than the hold can meet a hold each time.
 const HOLD_MS = 1000;
 const FREE_MS = 1000;
-// Whether a ledger move can keep the item, so that it goes only under the lock: the items recheck can give a reason for.
+// Whether a move of origin's ledger can keep the item, so that it goes only under the lock: the items recheck can give a
+// reason for. A landing on a private route has its proofs there, so origin's ledger does not judge it.
 const needsLock = (item) => {
   if (item.kind !== 'worktree') return ['branch', 'origin-branch'].includes(item.kind);
-  const mode = RETIRE.get(item)?.mode;
-  return mode ? ['archive', 'integration'].includes(mode) : !!item.branch;
+  const retire = RETIRE.get(item);
+  return retire ? retire.mode === 'archive' || (retire.mode === 'integration' && !retire.evidence.route) : !!item.branch;
 };
 
 // DH-1892: what a ledger move from commit from (null: none) to commit to changes for the planned items: Map item ->
@@ -1268,7 +1334,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
   const phase = timer(progress);
   // only: the items one caller may touch (retireRun's one run); every other item is neither examined, listed nor removed.
   const { remote, estimates, remove, keep, gone } = plan;
-  print(formatClean({ remove, keep, gone, estimates, engines: plan.engines }));
+  print(formatClean({ remove, keep, gone, estimates, engines: plan.engines, ...landingsKey(plan.landings) }));
   beforeRemove({ remove, keep });
   const removed = [];
   const failed = [];
@@ -1371,7 +1437,8 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
           : item.kind === 'branch' ? git(project, 'update-ref', '-d', `refs/heads/${item.name}`, item.sha)
             : pushWorkflowRefs(project, routeGit, [`--force-with-lease=refs/heads/${item.name}:${item.sha}`], [`:refs/heads/${item.name}`]);
         files = r.files ?? null;
-        if (!r.ok) why = tail(r) || `exited ${r.status}`;
+        // Git's last line on a locked folder advises to force the removal, so a landing's line takes the fatal one.
+        if (!r.ok) why = (plan.landings && /^fatal: .*[^;\s]/m.exec(r.stderr)?.[0]) || tail(r) || `exited ${r.status}`;
         else if (['worktree', 'baseline-checkout', 'temp-worktree'].includes(item.kind) && exists(item.path)) why = 'still present after removal';
         else if (item.kind === 'temp-worktree') {
           // Only its owner record and the emptied folder go, never recursively.
@@ -1390,5 +1457,5 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
     release?.();
   }
   phase('remove', ` (${removed.length} removed, ${failed.length} failed)`);
-  return { remove, keep, ...goneKey(gone), estimates, removed, failed, engines: plan.engines };
+  return { remove, keep, ...goneKey(gone), estimates, removed, failed, engines: plan.engines, ...landingsKey(plan.landings) };
 }

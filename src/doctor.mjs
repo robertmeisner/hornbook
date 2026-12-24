@@ -58,7 +58,7 @@ import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } fr
 import { gitVersion } from './git-version.mjs';
 import { localRemoteLine, localRemoteStatus } from './local-remote-status.mjs';
 import { originPushLine, originPushStatus } from './origin-push.mjs';
-import { manifestName, showState, statePath, stateRel, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
+import { manifestName, manifestPath, showState, statePath, stateRel, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
 
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
 const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
@@ -1331,6 +1331,7 @@ export function doctorNext(r) {
       ? `node bin/hb.mjs upgrade --locked --bump patch (this checkout's own hb, from its root) prepares the version records again and builds and activates a new release in place of the interrupted ${target}`
       : `hb activate ${target} finishes the interrupted activation`);
   }
-  if (!out.length) out.push('hb start --as <host>:<name>');
+  // With a manifest and no active release hb start would only refuse: the release comes first (DH-2722).
+  if (!out.length) out.push(!r.active && r.project && exists(manifestPath(r.project)) ? 'hb apply --as <host>:<name>' : 'hb start --as <host>:<name>');
   return [...new Set(out)];
 }

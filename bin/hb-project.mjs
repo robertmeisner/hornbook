@@ -101,6 +101,11 @@ export function guardStagedWorkflow(project, command, writesRefs = false) {
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 
+// Why hb start and hb task find no task script: no release is active yet, or the active one has no backlog component.
+export const noTaskScript = (project) => (readActive(project).release
+  ? `this project has no backlog component; add it to ${manifestName(project)} and activate`
+  : 'no active release in this project; run hb apply first');
+
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 export async function forwardTask(taskAt) {
   // --project may come before or after `task`; it is hb's option, so it is not passed on.
@@ -123,7 +128,7 @@ export async function forwardTask(taskAt) {
   if (staged) guardStagedWorkflow(projectDir, 'task', taskWritesWorkflowRefs(process.argv.slice(taskAt + 1)));
   if (!hasScript) {
     if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
-    console.error(`hb: this project has no backlog component; add it to ${manifestName(projectDir)} and activate`); process.exit(1);
+    console.error(`hb: ${noTaskScript(projectDir)}`); process.exit(1);
   }
   const drift = verify(projectDir).filter(inStateScripts);
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }

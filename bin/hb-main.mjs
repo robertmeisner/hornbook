@@ -82,7 +82,7 @@ import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, hasFixedRoute, NO_FIXED_ROUTE, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { HELP } from '../src/help-text.mjs';
 import { guardProject, withLocalGit } from './hb-gates.mjs';
-import { guardStagedGitContext, guardStagedWorkflow, inStateScripts, localOrientationGate } from './hb-project.mjs';
+import { guardStagedGitContext, guardStagedWorkflow, inStateScripts, localOrientationGate, noTaskScript } from './hb-project.mjs';
 
 export async function beforeProject(cmd, args, opts) {
   // One hb run command, its orientation gate included, asks git once for each committed release-state read it repeats;
@@ -1550,7 +1550,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       };
       if (noHarnessProject(project)) return console.log(NO_HARNESS_TEXT);
       const script = statePath(project, 'bin/task.mjs');
-      if (!exists(script)) throw new Error(`this project has no backlog component; add it to ${manifestName(project)} and activate`);
+      if (!exists(script)) throw new Error(noTaskScript(project));
       const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
         { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, ...startEnv({ ...process.env, HB_PROJECT: project }), windowsHide: true });
       const legacyHelp = fs.readFileSync(script, 'utf8').match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)?.[1];

@@ -27,13 +27,15 @@ export function byStamp() {
 }
 
 // Hands each whole line added to `file` since the last look to `line`; `begin` starts over when the file was replaced or
-// cut. The look answers the file's stat, or null without one. A last line without its end waits for the rest.
+// cut. The look answers the file's stat, or null without one, and throws where something else than a file stands. A last
+// line without its end waits for the rest.
 export function addedLines(file, { begin, line }) {
   let at = 0, ino = null, rest = Buffer.alloc(0);
   return () => {
     const stat = statOf(file);
     if (!stat) return null;
     if (stat.ino !== ino || stat.size < at) { at = 0; rest = Buffer.alloc(0); ino = stat.ino; begin(); }
+    if (!stat.isFile()) throw new Error('not a file'); // before the sizes are compared: a folder has none on Windows
     if (stat.size === at) return stat;
     const added = Buffer.alloc(stat.size - at), fd = fs.openSync(file, 'r');
     let read;

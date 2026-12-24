@@ -18,7 +18,9 @@ const HERE = fileURLToPath(import.meta.url);
 const BIN = process.env.HB_TEST_BIN;
 const LOG = process.env.HB_TEST_BIN_LOG;
 
-if (path.resolve(process.argv[1] ?? '') === HERE) {
+const real = (file) => { try { return fs.realpathSync(file); } catch { return null; } };
+
+if (real(process.argv[1]) === real(HERE)) {
   if (!BIN || !fs.statSync(BIN, { throwIfNoEntry: false })?.isFile()) {
     console.error(`test:bin: HB_TEST_BIN must name the compiled hb (node scripts/build-hb-binary.mjs builds it), not ${BIN ? `"${BIN}"` : 'nothing'}`);
     process.exit(1);
@@ -29,7 +31,6 @@ if (path.resolve(process.argv[1] ?? '') === HERE) {
 }
 
 const log = (o) => LOG && fs.appendFileSync(LOG, JSON.stringify({ in: (process.argv[1] ?? '-e').split(/[\\/]/).pop(), ...o }) + '\n');
-const real = (file) => { try { return fs.realpathSync(file); } catch { return null; } };
 const OWN = real(path.join(path.dirname(HERE), '..', 'bin', 'hb.mjs'));
 const isHb = (file, args, options) => {
   if (file !== process.execPath || !Array.isArray(args) || typeof args[0] !== 'string' || !/(^|\W)bin\Whb\.mjs$/.test(args[0])) return false;

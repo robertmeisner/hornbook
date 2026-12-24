@@ -23,6 +23,7 @@ import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs'
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
 import { oneLine, timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
+import { stoodStillSeen } from '../components/backlog/lib/quiet-picture.mjs';
 import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { capsLine, capStop, chargeMode, dailyListing, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
@@ -1072,6 +1073,7 @@ export function failedCheckDetails(workflow, nodes, artifacts) {
   if (!failures.length) return ['failed check evidence unavailable'];
   const line = (s, limit) => s.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, limit);
   return failures.map((r) => `check ${line(r.name, 100)} failed (log: ${line(r.log, 500)}): ${
+    Number.isFinite(r.quiet?.seconds) ? line(stoodStillSeen({ seconds: r.quiet.seconds, picture: typeof r.quiet.picture === 'string' && r.quiet.picture }), 600) :
     typeof r.failureDetail === 'string' && /^failing test: [^\r\n]{1,160}$/.test(r.failureDetail)
       ? line(r.failureDetail, 174) : r.exitCode === null ? 'no exit status; output unavailable' : `exit code ${r.exitCode}; output unavailable`}`);
 }

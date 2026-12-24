@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DETACHED, endTree, runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { remoteGitEnv } from '../components/backlog/lib/remotes.mjs';
 import { sweepRunRefs } from '../components/backlog/lib/run-refs.mjs';
@@ -21,6 +22,10 @@ export const hashBytes = bytes => sha256(bytes.toString('latin1').replace(/\r\n/
 export const hashFile = file => hashBytes(fs.readFileSync(file));
 
 export const exists = (p) => fs.existsSync(p);
+
+// Whether Node was started with the script at this import.meta.url. Node resolves links in import.meta.url but not in argv[1],
+// so both are compared resolved; a path that does not resolve is no direct start. A compiled hb asks `compiled` first.
+export const isMain = (url) => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(url)); } catch { return false; } };
 
 // One path segment, such as a release asset's file name: no separator, no drive or UNC form, and not `.` or `..`.
 export const bareFileName = (n) => typeof n === 'string' && !['', '.', '..'].includes(n) && !/[/\\]/.test(n) && !/^[A-Za-z]:/.test(n);

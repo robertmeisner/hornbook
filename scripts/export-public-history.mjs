@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain } from '../src/util.mjs';
 import { scanText, termMatcher } from './scan-private-material.mjs';
 
 const COSTS = 'docs/costs.md';
@@ -270,7 +270,7 @@ async function main(argv) {
   return findings.length ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => {
     console.error(`export-public-history: ${e instanceof Refusal ? e.message : `unexpected error (${e.code ?? e.name})`}`);
     process.exitCode = 2;

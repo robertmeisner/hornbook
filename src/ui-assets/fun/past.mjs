@@ -2,7 +2,7 @@
 // which tasks went from one station to another, what was going on at a time and how much. Pure, like now.mjs. A step
 // that does not say where its task went is decided by what follows it, then by the task's present stage; where these do
 // not tell either, no move is counted.
-import { STATIONS } from './now.mjs';
+import { STATIONS, worthTelling } from './now.mjs';
 
 export const HOUR = 3600000, DAY = 24 * HOUR;
 const KEPT = 3 * DAY, LATELY = 600000;
@@ -74,7 +74,7 @@ function read(project) {
   if (known.has(project)) return known.get(project);
   // A landing's record keeps when it began, so its start is an event as well.
   const began = [...project.events.filter((e) => e.kind === 'landing-ended'), ...(project.landing ? [project.landing] : [])].filter((l) => l.begun).map(({ id, tasks, begun }) => ({ kind: 'landing-started', id, tasks, at: begun }));
-  const events = once([...project.events, ...began]), tasks = new Map(), runs = new Map(), landings = new Map(), first = new Map();
+  const events = once([...project.events, ...began].filter(worthTelling)), tasks = new Map(), runs = new Map(), landings = new Map(), first = new Map();
   const add = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
   for (const e of events) {
     for (const id of e.tasks ?? (e.task ? [e.task] : [])) add(tasks, id, e);

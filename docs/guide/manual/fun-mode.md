@@ -52,7 +52,7 @@ Many tasks at one station show where work piles up. Point at a task to read its 
 
 ### What it shows
 
-The strip at the foot of the page is the last 24 hours, with now at the right end. A triangle is a [landing](glossary.md#landing), a diamond a new version of hb in the project, and a square a failure: a run that ended without passing, or a landing that was given up. The bars show how much went on.
+The strip at the foot of the page is the last 24 hours, with now at the right end. A triangle is a [landing](glossary.md#landing), a diamond a new version of hb in the project, and a square a failure: a run that ended without passing, or a landing that was given up. A landing that ended without a task in it has no mark. The bars show how much went on.
 
 ### The rule
 
@@ -94,7 +94,7 @@ Click it to open the landing's page with every step and check.
 
 ### What it shows
 
-What has just ended or moved: a run, a landing, a new version or a step of a task. The steps of one task are one line, the newest; a record that says nothing to a person is left out. While the page is open, the same events also appear for a few seconds where they happen, always above the strip of the last day.
+What has just ended or moved: a run, a landing, a new version or a step of a task. The steps of one task are one line, the newest; a record that says nothing to a person is left out, and so is a landing that held no task. While the page is open, the same events also appear for a few seconds where they happen, always above the strip of the last day.
 
 ### The rule
 

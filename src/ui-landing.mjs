@@ -4,13 +4,14 @@
 // its tasks, each with its merge state. Rows read local files only, with no fetch, process or ledger read: the open lane
 // (laneState), the closed lanes' records (closedLanes), the project's settings and its activation history. The page alone
 // reads each differing patch's history and code findings through the page's warmed `read`.
+import { stoodStill } from '../components/backlog/lib/quiet-picture.mjs';
 import { dateText, dash, escapeHtml as esc, howLink, panel, signIcon, taskLink } from './ui-components.mjs';
 import { checkProgress, phaseTimes } from './lane-progress.mjs';
 import { medianMs } from './metrics-flow.mjs';
 import { duration } from './ui-numbers.mjs';
 import { namesTask } from './ui-run-reason.mjs';
 import { runCells, usualBar, workflowLink } from './ui-run-row.mjs';
-import { closedLanes, failedTestOf, landedTasks, laneState } from './lane.mjs';
+import { closedLanes, failedTestOf, landedTasks, laneState, quietCheckOf } from './lane.mjs';
 import { pumpReleaseOn } from './pump.mjs';
 import { readActive } from './project.mjs';
 import { statePath } from './names.mjs';
@@ -130,6 +131,7 @@ export function openLane(project, now) {
     const lane = readJson(statePath(project.dir, 'integration/lane/current.json'), null), own = lane?.id === state.lane ? lane : null;
     state.at = own?.at ?? null;
     state.failedTest = failedTestOf(own);
+    state.quiet = quietCheckOf(own);
     // For partial landings laneState dates the receipts, not the failed rerun.
     if (state.stage === 'landed in part' && state.checks === 'failed') state.since = own?.result?.at ?? null;
     return state;
@@ -239,6 +241,9 @@ function failedRow(project, failed) {
   return `<dt>Failed test</dt><dd>${file ? `<code>${esc(file)}</code>` : 'Not named by the checks'}<br>${link}</dd>`;
 }
 
+// DH-2909: the check that stood still and where its picture lies, for a landing whose checks failed on it.
+const quietRow = (check) => (check ? `<dt>Silent check</dt><dd>${esc(`${check.name} ${stoodStill(check.quiet)}`)}${check.quiet.picture ? `<br>Picture: <code>${esc(check.quiet.picture)}</code>` : ''}</dd>` : '');
+
 // DH-2880: where the tasks of a dropped landing went: per task the first later landing that brought it in, from the closed
 // lanes this computer keeps.
 function broughtIn(project, { lane, outcome }) {
@@ -253,7 +258,7 @@ function broughtIn(project, { lane, outcome }) {
 
 // What /p/<project>/workflows/landing/<id> shows.
 export function landingView(project, record, { read, now, pump }) {
-  const { lane, open } = record, failed = failedRow(project, open ? lane.failedTest : failedTestOf(lane));
+  const { lane, open } = record, failed = quietRow(open ? lane.quiet : quietCheckOf(lane)) + failedRow(project, open ? lane.failedTest : failedTestOf(lane));
   const steps = stepsOf(record).map((s) => `<li class="ld-step${s.current ? ' ld-current' : ''}"${s.current ? ' aria-current="step"' : ''}>${signIcon(s.sign, s.text)}<span class="ld-name">${esc(s.name)}</span><span class="ld-state">${esc(s.text)}</span></li>`);
   // The outcome and the release stand on their steps; the facts add the times the lane recorded and where a dropped task went.
   const check = open ? null : closedCheck(lane);

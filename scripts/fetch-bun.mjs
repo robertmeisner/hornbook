@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain } from '../src/util.mjs';
 
 export const BUN = '1.4.5';
 const PACKAGE = `@oven/bun-linux-x64@${BUN}`;
@@ -48,7 +48,7 @@ export function fetchBun({ log = console.log } = {}) {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     const { dir, bun } = fetchBun({ log: (line) => console.error(line) });
     console.error(`remove ${dir} when done`);

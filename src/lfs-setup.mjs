@@ -3,6 +3,13 @@
 import path from 'node:path';
 import { git, readJson, run } from './util.mjs';
 
+// DH-2912: a release whose project lists the files its checks read (lfs.needs) fills them with this script, then runs the
+// project's own checkSetup, whose words follow `setup`.
+export const LFS_NEEDS = '.archon/workflows/hornbook/.shared/lfs-needs.mjs';
+export const needsSetup = (own = []) => ['node', LFS_NEEDS, 'setup', ...own];
+// Whether a release's setup holds a command the project set itself.
+export const ownSetup = (setup) => !!setup && !(setup.length === 3 && needsSetup().every((word, i) => setup[i] === word));
+
 // From runs.jsonl lines (oldest first), the newest run whose artifacts hold a readable check-setup.json, else null.
 export function lastCheckSetup(lines) {
   for (const line of [...lines].reverse()) {
@@ -36,7 +43,8 @@ export const size = (bytes) => {
   return null;
 };
 
-export function checkSetupLine(setup, everyFile = false) {
+// `from` is the setting that names the files the checks read.
+export function checkSetupLine(setup, everyFile = false, from = 'checkSetup') {
   if (!setup) return 'lfs check setup: unknown; no recorded run has a check setup record';
   const head = `lfs check setup: run ${setup.run} (${setup.workflow})`;
   const s = Number.isFinite(setup.durationMs) ? `${Math.round(setup.durationMs / 1000)} s` : 'an unknown time';
@@ -45,5 +53,5 @@ export function checkSetupLine(setup, everyFile = false) {
   const bytes = setup.lfs?.bytes;
   if (!Number.isFinite(bytes)) return `${head} took ${s}; LFS content in its worktree unknown (not recorded)`;
   const shown = size(bytes);
-  return `${head} took ${s}; ${bytes} bytes${shown ? ` (${shown})` : ''} of LFS content in its worktree${everyFile ? '; that is every LFS file: name in checkSetup only those a check reads' : ''}`;
+  return `${head} took ${s}; ${bytes} bytes${shown ? ` (${shown})` : ''} of LFS content in its worktree${everyFile ? `; that is every LFS file: name in ${from} only those a check reads` : ''}`;
 }

@@ -23,7 +23,7 @@ import { runRecordReader } from './runs.mjs';
 import { overviewMedia } from './ui-media.mjs';
 import { mediaIcons } from './ui-media-icons.mjs';
 import { FOLD_AT, RUN_HEADERS, idTitle, runCells, runList, workflowLink as runLink } from './ui-run-row.mjs';
-import { UNSUCCESSFUL, runReason, saysMore, stoppedStep, taskOfRun } from './ui-run-reason.mjs';
+import { UNSUCCESSFUL, cancellation, runReason, saysMore, stoppedStep, taskOfRun } from './ui-run-reason.mjs';
 import { SYSTEMS, reports } from './ui-run-sources.mjs';
 import { LIMITS, NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
 import { TRACK_SCRIPT, TRACK_STYLE, aboutSentence, definitionsOf, drawnSteps, laneRow, trackRow } from './ui-overview-tracks.mjs';
@@ -179,8 +179,7 @@ const DAY = 86400000;
 const FAILED_COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason'];
 function failedAttempts(p, { journal, listed, active }, now) {
   const inWindow = (at) => at > now - DAY && at <= now;
-  // A run recorded as cancelled outright is not counted here (DH-2876 owns the counts).
-  const failures = journal.verdicts.filter((v) => v.verdict !== 'cancelled' && UNSUCCESSFUL.has(v.verdict) && inWindow(Date.parse(v.at)));
+  const failures = journal.verdicts.filter((v) => UNSUCCESSFUL.has(v.verdict) && inWindow(Date.parse(v.at)));
   if (!failures.length) return [];
   const readRecord = runRecordReader(p.dir);
   const latest = new Map();
@@ -209,9 +208,8 @@ function failedAttempts(p, { journal, listed, active }, now) {
     const next = latest.get(`${task}:${workflow}`);
     const failedAt = Date.parse(v.at);
     const done = task && p.done?.some(d => d.id === task && Date.parse(d.at) > failedAt);
-    // A run a spend limit stopped (`stopped`) failed; a recorded cancel, its caller named or not, was on purpose.
-    const cancelledBy = !v.stopped && typeof v.cancelledBy === 'string' && v.cancelledBy.trim();
-    const later = cancelledBy ? { cancelledBy } : next?.at > failedAt ? next : done ? { done: true } : null;
+    const cancelled = cancellation(v, record);
+    const later = cancelled ? { cancelled } : next?.at > failedAt ? next : done ? { done: true } : null;
     const waiting = (p.needsYou ?? []).find((item) => item.id === task) ?? (p.agentQueue ?? []).find((item) => item.id === task);
     return {
       run: v.run, verdict: v.verdict, task, workflow, later, waitsOn: waiting?.waitsOn,
@@ -226,13 +224,13 @@ const reasonCell = ({ sentence, full }) => `<td class="ov-reason">${saysMore(ful
   ? `<details><summary>${esc(sentence)}</summary><div class="ov-reason-full">${esc(full)}</div></details>` : esc(sentence)}</td>`;
 
 function attemptState(p, a) {
-  if (a.later?.cancelledBy) return esc(a.later.cancelledBy);
+  if (a.later?.cancelled) return esc(a.later.cancelled.by ?? 'no name recorded');
   if (a.later?.done || a.later?.closed) return `<a href="/p/${encodeURIComponent(p.key)}/task/${encodeURIComponent(a.task)}">Task ${a.later.closed ? 'closed' : 'done'}</a>`;
   if (a.later) return `<a href="${runHref(p, a.later.run)}">${a.later.label}</a>`;
   return `<strong>Open</strong>${a.waitsOn ? ` · ${esc(a.waitsOn)}` : ''}`;
 }
 
-const failedRows = (p, attempts, titles, media, tag) => attempts.map((a, i) => `<tr class="ov-failed"${a.later ? ' data-settled' : ''}${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}${tag}</td>${titleCell(titles, a.task, i < FOLD_AT && media.run(a.run))}<td class="ov-outcome"><span class="ov-nowrap">${workflowLink(p, a.run, a.workflow)} ${a.later?.cancelledBy ? sign('stopped', 'Cancelled') : sign(a.verdict)}</span> · ${attemptState(p, a)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${timeCell('Started', a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
+const failedRows = (p, attempts, titles, media, tag) => attempts.map((a, i) => `<tr class="ov-failed"${a.later ? ' data-settled' : ''}${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}${tag}</td>${titleCell(titles, a.task, i < FOLD_AT && media.run(a.run))}<td class="ov-outcome"><span class="ov-nowrap">${workflowLink(p, a.run, a.workflow)} ${a.later?.cancelled ? sign('stopped', 'Cancelled') : sign(a.verdict)}</span> · ${attemptState(p, a)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${timeCell('Started', a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
 const WAIT = '<span class="ov-value ov-wait" aria-busy="true">Loading…</span>';
@@ -356,7 +354,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const done = readable.flatMap((p, i) => (once(p) ? doneRows(p, titles[i], runs[i].journal, media[i], tagOf(p)) : []))
     .sort((a, b) => newest(b.at) - newest(a.at) || 0).map((d) => d.html);
   const open = attempts.flat().filter((a) => !a.later).length;
-  const stopped = attempts.flat().filter((a) => a.later?.cancelledBy).length;
+  const stopped = attempts.flat().filter((a) => a.later?.cancelled).length;
   const failed = readable.flatMap((p, i) => failedRows(p, attempts[i], titles[i], media[i], tagOf(p)));
   const needs = readable.flatMap((p, i) => (once(p) ? (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i], media[i])) : []));
   // All projects links the manual through the first named project's address, as its idle line does.

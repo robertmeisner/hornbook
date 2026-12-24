@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMain } from '../src/util.mjs';
 
 const PROTECTED = 'docs/costs.md';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -193,7 +193,7 @@ export function verifyCandidate(candidate, expectedManifestSha256) {
   return { sourceCommit: manifest.sourceCommit, manifestSha256: expectedManifestSha256, entries: seen.size, verified: true };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     const [command, first, second, ...rest] = process.argv.slice(2);
     if (!first || !second || rest.length || !['export', 'verify'].includes(command)) {

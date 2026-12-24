@@ -21,6 +21,8 @@ const LOG = 'HB_TEST_SETUP_LOG';
 const GIT = 'HB_TEST_SETUP_GIT';
 const FILE = 'HB_TEST_SETUP_FILE';
 const SELF = fileURLToPath(import.meta.url);
+// Resolved, because Node resolves links in import.meta.url but not in argv[1]; built-ins only, because every counted process loads this file.
+const isMain = (() => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(SELF); } catch { return false; } })();
 const ROOT = path.resolve(path.dirname(SELF), '..');
 const MARK = '# hb-suite-setup-file ';
 const EVERY = 20;
@@ -92,7 +94,7 @@ function count(log) {
   syncBuiltinESMExports();
 }
 
-if (isMainThread && process.env[LOG] && process.argv[1] !== SELF) count(process.env[LOG]);
+if (isMainThread && process.env[LOG] && !isMain) count(process.env[LOG]);
 
 // ---- Reporter: one MARK line per test file with its counts, read back from the runner's stdout.
 export default async function* report(source) {
@@ -288,7 +290,7 @@ function summarize(files, counts, batches, log) {
   };
 }
 
-if (process.argv[1] === SELF) {
+if (isMain) {
   try {
     const out = profile(process.argv.slice(2));
     const opts = parseArgs(process.argv.slice(2));

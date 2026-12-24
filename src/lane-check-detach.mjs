@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process';
 import { laneCheck, laneCheckRequest } from './lane.mjs';
+import { isMain } from './util.mjs';
 
 // Before it answers, the background process reads the integration branch and the backlog from the remote and compares every
 // task of the batch, so the limit is as generous as a launch's; a process that exits or reports an error ends the wait at once.
@@ -27,7 +28,7 @@ export async function startLaneCheck(project) {
   }
 }
 
-if (process.argv[1] === import.meta.filename && process.send) {
+if (process.send && isMain(import.meta.url)) {
   const [, , project, lane, head, generation] = process.argv;
   // A launcher that times out can disconnect while admission is still running.
   const reply = result => {

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SESSION_CONTEXT_BUDGET, buildRelease, builderIdentity, builderRoot } from './build.mjs';
+import { buildRelease, builderIdentity, builderRoot, bytesOver, startupRulesLine } from './build.mjs';
 import { checkLimitSeconds, gitManifestPaths, loadManifest, parseGitRef } from './manifest.mjs';
 import { baseManifestPath, lockPath } from './names.mjs';
 import { compareVersions, pinRemote, snapshotGit } from './resolve.mjs';
@@ -64,15 +64,20 @@ function versionTag(domain, manifest) {
   return { name, ok: false, detail: `version ${version} is below the newest version tag v${newest}; ${raise}` };
 }
 
-// How much of the start text of a Claude session the harness uses (DH-2718); it only informs. A release without that text,
-// such as one for Codex alone, gives no result.
-function startupRules(releaseDir) {
-  const core = path.join(releaseDir, 'claude/hb-core/policy-core.md');
-  if (!fs.existsSync(core)) return [];
-  const used = fs.statSync(core).size;
-  const left = SESSION_CONTEXT_BUDGET - used;
+// Who uses the start text of a Claude session and what the harness leaves for its projects (DH-2718). It fails only when that is less than
+// the harness's own policy.reserveBytes (DH-2911). A release without that text, such as one for Codex alone, gives no result.
+function startupRules(shares, reserve = 0) {
+  if (!shares) return [];
   const n = (x) => x.toLocaleString('en-US');
-  return [{ name: 'startup rules', ok: true, detail: `${n(used)} of ${n(SESSION_CONTEXT_BUDGET)} bytes used; ${left > 0 ? n(left) : 'none'} left for the rules of a project that uses this harness` }];
+  const { room, used, base, leftOut } = shares;
+  const detail = startupRulesLine(shares, ' for the rules of a project that uses this harness') + (leftOut.length ? `; left out: ${leftOut.join(', ')}` : '');
+  // A reserve of 0 never fails, also when the rules do not fit: that is what policy.overflow decides.
+  const short = reserve > 0 ? reserve - (room - used) : 0;
+  if (short <= 0) return [{ name: 'startup rules', ok: true, detail }];
+  const why = room - base < reserve
+    ? `policy.reserveBytes ${n(reserve)} cannot be reached: the base alone uses ${n(base)} bytes (the policy text, the rules of a shipped profile and the lines hb adds for a setting), which leaves ${n(Math.max(room - base, 0))}; lower the reserve`
+    : `policy.reserveBytes keeps ${n(reserve)} bytes free for a project, and this harness uses ${bytesOver(short)}: shorten its policy.append or lower the reserve`;
+  return [{ name: 'startup rules', ok: false, detail: `${detail}. ${why}` }];
 }
 
 // The pins of the git bases a manifest extends, read before the manifest is checked, because loadManifest gives none for
@@ -129,7 +134,7 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
       pin(loadManifest(project).bases);
       built = await buildRelease(project);
       release = built.id;
-      results.push({ name: 'build', ok: true, detail: built.id }, ...startupRules(built.dir));
+      results.push({ name: 'build', ok: true, detail: built.id }, ...startupRules(built.startupRules, loadManifest(project).policy?.reserveBytes));
     } catch (e) {
       results.push({ name: 'build', ok: false, detail: e.message });
     }

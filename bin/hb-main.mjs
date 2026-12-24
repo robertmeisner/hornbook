@@ -24,7 +24,7 @@ import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { monitorStatus, monitorStatusText, probePump, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { quotaWays } from '../components/backlog/lib/continuation.mjs';
-import { clearNote, noteLines, saveNote } from '../src/coordinator-note.mjs';
+import { clearNote, markNoteRead, noteLines, noteList, saveNote } from '../src/coordinator-note.mjs';
 import { CAP, OUTPUT_LIMIT, changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
 import { agentSession, coordinatorOf, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
@@ -681,6 +681,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           : 'warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup. To keep the tasks private, set up a second, private remote before hb apply: see hb guide getting-started#a-private-workflow-remote.');
       }
       if (typeof result.checksNote === 'string') toStderr(result.checksNote);
+      if (result.lfsNote) toStderr(result.lfsNote);
       toStderr(platformLine(result.platforms));
       if (result.models) toStderr(modelsLine(result.models, manifestName(project)));
       if (result.manifest === 'created') {
@@ -715,9 +716,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       refuseShared(project, 'build', retryArgs());
       const b = opts['dry-run'] ? await dryRunBuild(project) : await buildRelease(project, { bump: opts.bump });
       if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
-      if (opts['dry-run']) return show({ dryRun: true, release: b.id, setup: b.setup.lines, ...(b.setup.refused.length && { refused: b.setup.refused }) });
+      if (opts['dry-run']) return show({ dryRun: true, release: b.id, startupRules: b.startupRules, setup: b.setup.lines, ...(b.setup.refused.length && { refused: b.setup.refused }) });
       if (b.guideDiffers) console.error(`hb: ${b.id} is already built and keeps its guide; its guide documents differ. Bump the version (hb build --bump patch) to ship them.`);
-      show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
+      show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, startupRules: b.startupRules, lockDiff: b.diff });
     },
     async upgrade() {
       const { formatUpgrade, upgrade, upgradeExitCode } = await import('../src/upgrade.mjs');
@@ -1526,15 +1527,23 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (harness) for (const line of noteLines(project)) console.log(line);
       }
     },
-    // The coordinator's one local note (DH-2614); hb start and hb brief show it, so there is no command to print it.
+    // The coordinator's one local note (DH-2614), its read mark and the notes before it (DH-2914).
     note() {
       const [sub, ...rest] = args;
-      if (!(sub === 'save' ? rest.length === 1 : sub === 'clear' && !rest.length) || Object.keys(opts).some((k) => !['project', 'as'].includes(k))) throw new Error(`usage: ${HELP.note}`);
-      const by = { as: opts.as, roles: (id) => taskScript(project, ['start', '--as', id, '--json', '--no-fetch']).roles };
+      if (!['save', 'read', 'list', 'clear'].includes(sub) || rest.length !== (sub === 'save' ? 1 : 0) || (opts.all && sub !== 'clear') || Object.keys(opts).some((k) => !['project', 'as', 'all'].includes(k))) throw new Error(`usage: ${HELP.note}`);
+      if (sub === 'list') return console.log(noteList(project).join('\n'));
+      const by = { as: opts.as, all: opts.all, roles: (id) => taskScript(project, ['start', '--as', id, '--json', '--no-fetch']).roles };
       if (sub === 'save') {
-        saveNote(project, rest[0], by);
-        console.log('coordinator note saved on this computer; hb start and hb brief show it in every worktree of this repository');
-      } else console.log(clearNote(project, by) ? 'coordinator note cleared' : 'there is no coordinator note to clear');
+        const reset = saveNote(project, rest[0], by);
+        console.log(`coordinator note saved on this computer; hb start and hb brief show it in every worktree of this repository${reset ? '; the earlier notes could not be used and are no longer listed' : ''}`);
+      } else if (sub === 'read') {
+        const read = markNoteRead(project, by);
+        console.log(!read ? 'there is no coordinator note to mark as read' : read.already ? `coordinator note already read by ${read.actor} at ${read.at}` : 'coordinator note marked as read; hb note list shows it again');
+      } else {
+        const { removed, unsure } = clearNote(project, by);
+        console.log(!removed ? 'there is no coordinator note to clear' : opts.all ? 'coordinator note and its history cleared'
+          : `coordinator note cleared${unsure ? '; the history of earlier notes cannot be read and may still hold its text: hb note clear --all removes it' : ''}`);
+      }
     },
     // Read only: waits for the next thing that needs the coordinator and exits, so a host waking on a finished command wakes it.
     async watch() {

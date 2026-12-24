@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { setImmediate as immediate, setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { readRelease } from '../../src/project.mjs';
-import { sha256 } from '../../src/util.mjs';
+import { isMain, sha256 } from '../../src/util.mjs';
 import { saveComparison } from './analysis.mjs';
 import { validateStagedInputs } from './dataset.mjs';
 import { localClaudeEnv } from './model.mjs';
@@ -605,7 +605,7 @@ async function execute(project, config, scorecards, probeOnly, signal) {
   return results.file;
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   const controller = new AbortController();
   const stop = () => controller.abort(new Error('Benchmark interrupted'));
   process.once('SIGINT', stop);

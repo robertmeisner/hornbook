@@ -6,7 +6,7 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.769] - 2026-12-24
+## [0.12.770] - 2026-12-24
 
 What you will notice compared with 0.12.722:
 
@@ -21,7 +21,7 @@ What you will notice compared with 0.12.722:
 
 ### Before you update
 
-- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.769`. **Until then, do not run `hb build`, `hb apply` or `hb upgrade` on that computer in a project that is already updated**: the hb of 0.12.722 takes it back to the older version without a warning.
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.770`. **Until then, do not run `hb build`, `hb apply` or `hb upgrade` on that computer in a project that is already updated**: the hb of 0.12.722 takes it back to the older version without a warning.
 - Let a landing (putting finished work on the main branch) finish first. Other builds may go on: they finish on the version they started with, and a build that waits for your answer can be answered afterwards. Only a build that waits at a usage limit, has failed or was cut off by a restart of the computer cannot go on after the update. Once hb itself is updated, but before `hb upgrade`, continue it with `hb run --resume <run-id> --as <claimant>` (whoever claimed the task). Or give it up and build the task again afterwards: end a paused one with `hb run --cancel <run-id> --as <you>`, a cut-off one with `hb run --wait <run-id> --as <you>` and the command it prints; both save its work. A failed one needs no command.
 - `hb lane check` and the merge of a single task now stop a check after an hour, or after 15 times your `testBudget.suiteSeconds` if that is longer. If your whole test suite takes longer than that, first set `checkLimitSeconds` in `hornbook.json` (7200 is two hours).
 - Then update each project once, on one computer: run `hb upgrade --bump patch` in its main folder, look at the files hb puts into the next commit, then commit and push (to your private remote, if you have one) before new work. Archon, which runs the workflows, stays at 0.20.2. On your other computers, pull and run `hb sync`. To go back, run `hb rollback` on the computer where you updated, then the Git commands it prints under "Setup files to save", then commit and push; on your other computers, pull and run `hb sync` again.
@@ -138,6 +138,7 @@ What you will notice compared with 0.12.722:
 - `hb upgrade` also works when a new version needs a newer Archon, and first checks your own workflows with it.
 - After `hb rollback`, hb names the Git commands that save the setup; before, an ordinary commit left out a folder, and nobody else could set up the project. If that happened to you, `hb sync` now takes the folder back from the project's history.
 - A new project gets its own main branch in its settings, also when that is not called `main`. When checks or a tool are missing, or a setup broke off, hb says what to do.
+- Two projects set up at the same moment on one computer no longer get in each other's way while they download hb's programs. If hb was never set up on that computer before, one of them can still stop with `Plugin mutation locked`; run `hb apply` there again when the other is done. A setup cut off while it saves or unpacks a download, for example because the disk is full, no longer leaves half a program behind that counts as installed.
 - The guide's script that fetches only some Git LFS files stops at a line that matches no file, and handles square brackets. [If you copied it, copy it again](docs/guide/checks.md#git-lfs-content-in-run-worktrees).
 
 **Writing and refining tasks**
@@ -161,7 +162,7 @@ What you will notice compared with 0.12.722:
 
 **The panel `hb ui`**
 
-- A landing's page names the test file that failed, if your checks tell hb which one it was, and a merge hb refused reads as blocked. A run you cancelled with `hb run --cancel` reads as cancelled in every list of runs, on its own page, on the Overview and in Metrics. The Overview says in one plain sentence why an attempt failed, with the full message on a click, and on a phone a run's steps need no sideways scrolling.
+- A landing's page names the test file that failed, if your checks tell hb which one it was, and a merge hb refused reads as blocked. A run you cancelled with `hb run --cancel` while it was working reads as cancelled in every list of runs, on its own page, in the history of its task, on the Overview and in Metrics. The Overview says in one plain sentence why an attempt failed, with the full message on a click, and on a phone a run's steps need no sideways scrolling.
 - Lists of runs show the title of each task. In Links a second click or touch anywhere on a task's card opens the task; until now only its number did. When tests run with `node --test` stopped a build, its page names the failing test, its file and the error. Metrics no longer says that nothing ran when it knows of runs whose records it cannot read on this computer; it says so and links to Workflows.
 
 **Measuring**
@@ -171,6 +172,7 @@ What you will notice compared with 0.12.722:
 **Computers and systems**
 
 - On Windows, a landing no longer fails when another program has one of hb's files open for a moment, and the place of a killed check in the queue becomes free after half an hour.
+- hb's checking scripts also check when they are started through a symbolic link or a Windows junction, for example because your project's `.archon` folder is one; some of them did nothing there and still reported success.
 - Runs start in a container that does not name its user, and on Linux `hb uninstall --all --yes` finishes also after a workflow has run.
 - hb also recognises an agent that starts its commands through `flock` or `setsid`: it needs no second `hb start`, and the rules for agents apply to it.
 

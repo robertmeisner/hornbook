@@ -2,16 +2,18 @@
 // so it leads the check's process group and the check and its descendants stay in that group; the supervisor identity
 // the slot records therefore also names the whole tree. If registration fails, a version-2 check runs unmarked without
 // the slot; a version-1 check is refused if its slot cannot be removed. The host reads
-// the load sample and any note from the handoff file. With a limit in seconds as its last argument it ends a check that
-// runs longer, with everything the check started, and marks the handoff timedOut (DH-2693).
+// the load sample and any note from the handoff file. With a limit in seconds it ends a check that runs longer, with
+// everything the check started, and marks the handoff timedOut (DH-2693); with a silent time in seconds as its last
+// argument it does so to a check that prints nothing for that long, after it saved a picture of it (DH-2909).
 import { endTree, psGroupMembers, whenReady } from './process-tree.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, loadAverage, processIdentity, retryRefused, withSlotGuard, WORKERS_ENV, writeAtomic } from './heavy-checks.mjs';
+import { quietPicture } from './quiet-picture.mjs';
 import { landingWorkers } from './landing-workers.mjs';
 
-const [lockFile, heldJson, handoff, command, watchJson, limitSeconds] = process.argv.slice(2);
+const [lockFile, heldJson, handoff, command, watchJson, limitSeconds, quietSeconds] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
 
 const held = (() => {
@@ -105,9 +107,10 @@ let finishing = false;
 // The limit counts from the check's start, so a wait for the slot is not in it. The line names the setting and no file: a
 // lane names its suspects by the paths in a failing check's log.
 const limit = Number(limitSeconds);
-let limitTimer, clearReady = () => {};
-if (limit > 0) clearReady = whenReady(process.env.HB_TEST_READY_FILE, () => {
-  limitTimer = setTimeout(async () => {
+let limitTimer, quietTimer, clearReady = () => {};
+if (limit > 0 || quietSeconds > 0) clearReady = whenReady(process.env.HB_TEST_READY_FILE, () => {
+  if (quietSeconds > 0) watchSilence(Number(quietSeconds));
+  if (limit > 0) limitTimer = setTimeout(async () => {
     if (finishing) return;
     process.stderr.write(`heavy checks: the check timed out after ${limit} s, its limit (checkLimitSeconds), and was stopped\n`);
     // Without this mark the exit code below still fails the check and keeps a rerun alone from recovering it.
@@ -117,7 +120,30 @@ if (limit > 0) clearReady = whenReady(process.env.HB_TEST_READY_FILE, () => {
     finish(143);
   }, Math.max(1, Math.min(0x7fffffff, Math.ceil(limit * 1000))));
 });
-const clearLimit = () => { clearReady(); clearTimeout(limitTimer); };
+const clearLimit = () => { clearReady(); clearTimeout(limitTimer); clearInterval(quietTimer); };
+
+// DH-2909: the check writes straight into the host's file, so a file that does not change is a check that prints nothing.
+// Its picture is taken first, beside the handoff file where the host picks it up; then the check is ended as at the limit.
+function watchSilence(silent) {
+  if (!fs.fstatSync(1).isFile()) return; // nothing tells what a check printed into a pipe or a terminal
+  let size = fs.fstatSync(1).size, since = performance.now();
+  quietTimer = setInterval(async () => {
+    const now = fs.fstatSync(1).size;
+    if (now !== size) { size = now; since = performance.now(); }
+    if (finishing || performance.now() - since < silent * 1000) return;
+    clearLimit();
+    const output = () => { const end = Buffer.alloc(Math.min(size, 16384)); return end.subarray(0, fs.readSync(1, end, 0, end.length, size - end.length)); };
+    try { fs.writeFileSync(`${handoff}.quiet`, quietPicture({ root: child.pid, group: process.pid, seconds: silent, output })); }
+    catch (e) { process.stderr.write(`heavy checks: the picture of the silent check cannot be written: ${e.message}\n`); }
+    // One more poll: a check that ended by itself while its picture was taken keeps its own result.
+    await new Promise(setImmediate);
+    if (finishing) return;
+    process.stderr.write(`heavy checks: the check stood still: it printed nothing for ${silent} s (checkQuietSeconds), and was stopped\n`);
+    try { fs.writeFileSync(handoff, JSON.stringify({ ...JSON.parse(fs.readFileSync(handoff, 'utf8')), timedOut: true, quiet: silent })); } catch {}
+    if (process.platform === 'win32') await endTree(child);
+    finish(143);
+  }, Math.min(500, silent * 250));
+}
 
 // The pids still in this process's group, other than this process; null when the platform cannot list them.
 function groupMembers() {

@@ -21,7 +21,7 @@ import { sourceCheckout } from './source-release.mjs';
 import { projectSocket } from './local-socket.mjs';
 import { endedReasonNow } from './pump-route.mjs';
 import { monitorDir, monitorPath, primaryOf, pumpLockAddress } from './pump-status.mjs';
-import { runAsync } from './util.mjs';
+import { isMain, runAsync } from './util.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
 const MINUTE = 60000;
@@ -668,4 +668,4 @@ export function monitorStatusText(r) {
   ].join('\n');
 }
 
-if (!compiled && process.argv[1] && path.resolve(process.argv[1]) === HERE) await main(process.argv.slice(2));
+if (!compiled && isMain(import.meta.url)) await main(process.argv.slice(2));

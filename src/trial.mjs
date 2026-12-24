@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import { setupSandbox, cleanupSandbox } from './trial-sandbox.mjs';
 import { STATE_DIRS } from './names.mjs';
 import { builderRoot, compiled } from './identity.mjs';
+import { isMain } from './util.mjs';
 
 export function parseOptions(args, data) {
   const names = ['candidate', 'source', 'scenarios', 'arms', 'output', 'max-usd', 'max-turns'];
@@ -511,7 +511,7 @@ export async function runSandboxedOfflineTrial(options, data, fixtures) {
   return handoff;
 }
 
-if (!compiled && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (!compiled && isMain(import.meta.url)) {
   try {
     const data = JSON.parse(fs.readFileSync(new URL('../fixtures/shop-api/scenarios.json', import.meta.url), 'utf8'));
     parseOptions(process.argv.slice(2), data);

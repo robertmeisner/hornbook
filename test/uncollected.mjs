@@ -16,7 +16,7 @@ async function until(done, what) {
 // The shell becomes `sleep`, which collects no child. The child, in a group of its own, is killed only after that, since
 // a shell may collect it. The parent ends with the test, and the system then collects the child.
 export async function uncollected(t) {
-  const shell = spawn('sh', ['-c', 'setsid sleep 300 & echo $!; exec sleep 300'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const shell = spawn('sh', ['-c', 'setsid sleep 300 & echo $!; exec sleep 300'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   const exit = once(shell, 'exit');
   let pid;
   t.after(async () => {

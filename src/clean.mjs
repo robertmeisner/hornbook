@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { NET_RETRY_MS, pause } from '../components/backlog/lib/ref-lock.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { activeRelease, allRunsJson, archonBin, archonEnv, archonTry, engineListings, appendRunsLine, engineOf, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
@@ -1017,8 +1018,18 @@ function changed(project, item) {
 
 // origin's hb/backlog holds found, not ledger; found is on the error for the recheck.
 const moved = (ledger, found) => Object.assign(new Error(`origin's hb/backlog moved since the snapshot (expected ${ledger ?? 'none'}, found ${found ?? 'none'})`), { found });
-// Lock attempts before a ledger that keeps moving stops every removal.
+// Lock attempts, each time the lock is taken, before a ledger that keeps moving stops every removal that needs it.
 const LOCK_ATTEMPTS = 3;
+// DH-2818: the lock is given back once it was held this long, and stays free for as long as it was held and FREE_MS more:
+// a ledger write tries again after 1, 2 and 4 seconds, and a pause no longer than the hold can meet a hold each time.
+const HOLD_MS = 1000;
+const FREE_MS = 1000;
+// Whether a ledger move can keep the item, so that it goes only under the lock: the items recheck can give a reason for.
+const needsLock = (item) => {
+  if (item.kind !== 'worktree') return ['branch', 'origin-branch'].includes(item.kind);
+  const mode = RETIRE.get(item)?.mode;
+  return mode ? ['archive', 'integration'].includes(mode) : !!item.branch;
+};
 
 // DH-1892: what a ledger move from commit from (null: none) to commit to changes for the planned items: Map item ->
 // the reason that now keeps it, ending "since the listing". Only the ledger facts the listing read are read again (a
@@ -1056,10 +1067,11 @@ function recheck(project, from, to, view, items) {
 }
 
 // Takes origin's hb/backlog ref lock (the files backend's .lock file) and verifies the ref still holds the snapshot's
-// commit, or still has none, so no ledger update can land between the plan and the last deletion. Returns the release;
-// throws when the lock cannot be taken or the ledger moved. Locking first makes a concurrent update either fail on the
-// lock or, when it landed before, show up in the verification. A URL origin cannot be locked: it is re-read once, and
-// returns no release, so an update landing after that read is not prevented.
+// commit, or still has none, so no ledger update can land between that look and the deletions made before the release.
+// Returns the release; throws when the lock cannot be taken (held: another process has it) or the ledger moved. Locking
+// first makes a concurrent update either fail on the lock or, when it landed before, show up in the verification. A URL
+// origin cannot be locked: it is re-read once, and returns no release, so an update landing after that read is not
+// prevented.
 function lockBacklog(project, { path: origin, ledger }) {
   if (!origin) {
     const r = git(project, 'ls-remote', 'origin', 'refs/heads/hb/backlog');
@@ -1077,7 +1089,7 @@ function lockBacklog(project, { path: origin, ledger }) {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   try { fs.writeFileSync(lock, '', { flag: 'wx' }); }
   // A stopped hb clean leaves the lock behind, and every ledger push then fails until it goes (DH-399).
-  catch (e) { throw new Error(`cannot lock origin's hb/backlog ref: ${e.code === 'EEXIST' ? `another process holds it; if no hb clean, hb run --check or ledger write is running and ${lock} stays, a stopped one left it: delete that file` : e.message}`); }
+  catch (e) { throw Object.assign(new Error(`cannot lock origin's hb/backlog ref: ${e.code === 'EEXIST' ? `another process holds it; if no hb clean, hb run --check or ledger write is running and ${lock} stays, a stopped one left it: delete that file` : e.message}`), { held: e.code === 'EEXIST' }); }
   const release = () => { try { fs.unlinkSync(lock); } catch { /* already gone */ } };
   const now = git(origin, 'rev-parse', '-q', '--verify', 'refs/heads/hb/backlog');
   if (!now.ok && now.status !== 1) { release(); throw new Error(`cannot verify origin's hb/backlog ref: ${tail(now)}`); }
@@ -1198,7 +1210,8 @@ function archiveWorktree(project, item, tips, now) {
  * gone only when some worktree is gone. */
 // progress also receives `clean: remove <i>/<n> <kind> <name>` as each item starts, with the item as its second argument,
 // and a timed remove line at the end.
-// beforeLock(attempt) runs before each lock attempt, from 1.
+// beforeLock(attempt) runs before each try for the lock, afterLock() once it is held; attempt counts from 1 each time
+// the lock is taken, and goes up when the ledger moved.
 export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock = () => {}, afterLock = () => {}, print = () => {}, only, completedWorktreesOnly = false, archive = false, now = new Date(), progress = () => {} } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb clean --yes cannot run inside a workflow run (HB_READONLY is set)');
   // A removal (hb clean --yes, --archive --yes, a run's retire) keeps the project's task cache as any task read does.
@@ -1217,43 +1230,63 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
     print(line('failed', { ...item, reason: why }));
     if (item.kind === 'worktree' && item.branch) keptWorktrees.set(item.branch, item.path);
   };
-  // pending: the planned items no recheck has kept.
+  // pending: the planned items not yet removed or failed.
   let pending = remove;
-  const stop = (why) => {
-    for (const item of pending) fail(item, why);
-    phase('remove', ` (0 removed, ${failed.length} failed)`);
-    return { remove, keep, ...goneKey(gone), estimates, removed, failed };
-  };
+  // The lock on the ledger while it is held, since when, from when it may be taken again, and why it cannot be had.
   let release = null;
-  // A ledger that moved since the listing is read again for what the move can change, outside the lock so ledger
-  // writes are not held up, and the lock is retried against that commit (DH-1892).
+  let since = 0;
+  let freeUntil = 0;
+  let barred = null;
+  const unlock = () => {
+    // A URL origin has no lock to give back: it is read once.
+    if (!release || !remote.path) return;
+    release();
+    release = null;
+    const now = performance.now();
+    freeUntil = now + (now - since) + FREE_MS;
+  };
+  // Takes the lock for the first pending item, or returns why that item stays. judge reads the run lists, so it runs
+  // before each try and never under the lock. A ledger that moved is read again for what the move can change, outside
+  // the lock so ledger writes are not held up, and the lock is retried against that commit (DH-1892); the items the move
+  // keeps leave pending. A lock another process holds is waited for as a ledger write waits for it.
   let ledger = remote.ledger;
-  for (let attempt = 1; pending.length && !release; attempt++) {
-    try {
-      beforeLock(attempt);
-      release = lockBacklog(project, { ...remote, ledger }) ?? (() => {});
-      afterLock();
-    } catch (e) {
-      release?.();
-      release = null;
-      if (!('found' in e) || e.found === null) return stop(e.message);
-      if (attempt === LOCK_ATTEMPTS) return stop(`origin's hb/backlog moved before each of ${LOCK_ATTEMPTS} lock attempts (last expected ${ledger ?? 'none'}, found ${e.found})`);
+  const lock = (judge) => {
+    const item = pending[0];
+    pause(Math.max(0, freeUntil - performance.now()));
+    const waits = [...NET_RETRY_MS];
+    for (let attempt = 1; pending[0] === item;) {
+      const why = judge();
+      if (why) return why;
       try {
-        must(project, ['fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], 'git fetch origin failed');
-        const to = must(project, ['rev-parse', '--verify', 'refs/remotes/origin/hb/backlog^{commit}'], 'git rev-parse failed').trim();
-        const kept = recheck(project, ledger, to, remote.view, pending);
-        for (const [item, why] of kept) fail(item, why);
-        pending = pending.filter((item) => !kept.has(item));
-        ledger = to;
-      } catch (err) { return stop(err.message); }
+        beforeLock(attempt);
+        release = lockBacklog(project, { ...remote, ledger }) ?? (() => {});
+        since = performance.now();
+        afterLock();
+        return null;
+      } catch (e) {
+        release?.();
+        release = null;
+        if (e.held && waits.length) { pause(waits.shift()); continue; }
+        if (!('found' in e) || e.found === null) return barred = e.message;
+        if (attempt++ === LOCK_ATTEMPTS) return barred = `origin's hb/backlog moved before each of ${LOCK_ATTEMPTS} lock attempts (last expected ${ledger ?? 'none'}, found ${e.found})`;
+        try {
+          must(project, ['fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], 'git fetch origin failed');
+          const to = must(project, ['rev-parse', '--verify', 'refs/remotes/origin/hb/backlog^{commit}'], 'git rev-parse failed').trim();
+          const kept = recheck(project, ledger, to, remote.view, pending);
+          for (const [i, reason] of kept) fail(i, reason);
+          pending = pending.filter((i) => !kept.has(i));
+          ledger = to;
+        } catch (err) { return barred = err.message; }
+      }
     }
-  }
-  // What unfinished runs need, from the run list read once after the lock, for the release and build items.
+    return null;
+  };
+  // What unfinished runs need, from the run list read once, outside the lock, for the release and build items.
   let needs = null;
   const releaseNeeds = () => {
     try { return runNeeds(project, archonRuns(project), verdicts(project), JSON.parse(fs.readFileSync(statePath(project, 'active.json'), 'utf8')), (row) => foreignRun(row, repositoryOf(path.resolve(project)))); } catch (e) { return { all: e.message }; }
   };
-  // The verdicts, run lists and operator stops a workflow copy's removal checks, read live once after the lock.
+  // The verdicts, run lists and operator stops a workflow copy's removal checks, read live once outside the lock.
   let copyState = null;
   const readCopyState = () => {
     try {
@@ -1262,10 +1295,17 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
     } catch (e) { return { all: e.message }; }
   };
   try {
-    for (const [n, item] of pending.entries()) {
-      progress(`clean: remove ${n + 1}/${pending.length} ${item.kind} ${item.name}`, item);
-      let why = completedWorktreesOnly ? completionChanged(project, item, plan.successful.get(item)) ?? changed(project, item)
-        : RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds())
+    while (pending.length) {
+      const item = pending[0];
+      const judge = () => (completedWorktreesOnly ? completionChanged(project, item, plan.successful.get(item)) : null);
+      const locked = needsLock(item);
+      if (!locked || completedWorktreesOnly || performance.now() - since >= HOLD_MS) unlock();
+      let why = locked && barred ? barred : locked && !release ? lock(judge) : judge();
+      // The ledger moved, and the recheck kept this item.
+      if (pending[0] !== item) continue;
+      pending = pending.slice(1);
+      progress(`clean: remove ${remove.indexOf(item) + 1}/${remove.length} ${item.kind} ${item.name}`, item);
+      why ??= RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds())
         : item.kind === COPY_KIND ? copyChanged(project, item, copyState ??= readCopyState()) : changed(project, item);
       let files = null;
       if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;

@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { applyProject, printApply } from '../src/apply.mjs';
+import { planLines, releasePlan } from '../src/diff.mjs';
 import { localRemotePath } from '../src/edit.mjs';
 import { manifestPath, statePath } from '../src/names.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
@@ -157,4 +158,55 @@ test('AC 5: a plan that cannot be computed is one line, and the upgrade still ac
   assert.equal(readJson(statePath(dir, 'active.json')).release, next.release);
   const lines = formatUpgrade(next).split('\n');
   assert.deepEqual(lines.filter((line) => line.startsWith('Release plan')), ['Release plan unavailable: plan exploded']);
+});
+
+// The other changes of the plan between two releases, as the person reads them.
+const others = (a, b) => { const lines = planLines(releasePlan(a, b)); return lines.slice(lines.indexOf('Other changes:') + 1, -1).map((line) => line.slice(2)); };
+
+test('DH-2854 AC 1: a new release id and digest change no workflow; one changed line changes exactly its workflow', () => {
+  // The two places the build writes them: every gate's verify call, and the check of the release a branch holds.
+  const gated = (id, digest, prompt) => `${flow([['implement', prompt]])}  - id: gate\n    bash: |\n      if [ "$held" = "${id}" ]; then\n        node "$DIR/gate.mjs" verify ${id} ${digest} "$head"\n      fi\n      node gate.mjs verify ${id} ${digest}\n`;
+  const built = (id, digest, prompt = 'build it') => release(id, (r) => ({ ...r, workflows: { 'a.yaml': gated(id, digest, 'read it'), 'b.yaml': gated(id, digest, prompt) } }));
+  const first = built('plan-1.0.0', 'a'.repeat(64));
+  const same = built('plan-1.0.1', 'b'.repeat(64));
+  const changed = built('plan-1.0.2', 'c'.repeat(64), 'build it with tests');
+  assert.deepEqual(releasePlan(first, same).other.workflows, {});
+  assert.deepEqual(releasePlan(first, changed).other.workflows, { 'b.yaml': 'changed' });
+  assert.match(hbDiff(first, same), /^ {2}a\.yaml: unchanged\n {2}b\.yaml: unchanged$/m);
+});
+
+test('DH-2854 AC 2: a changed limit is listed with both values, without equal settings or empty headings', () => {
+  const lower = release('lower', (r) => { r.limits.runUsd = 20; return r; });
+  assert.deepEqual(others(base, lower), ['Components:', '(unchanged)', 'Policy: unchanged', 'Limits:', '  runUsd: 30 -> 20']);
+  assert.ok(others(lower, base).includes('  runUsd: 20 -> 30'));
+  assert.ok(!/^(Checks|Archon):/m.test(hbDiff(base, lower)));
+});
+
+test('DH-2854 AC 3: a component switched on or off is listed under Components', () => {
+  const off = release('off', (r) => { r.release.components.guard.enabled = false; return r; });
+  assert.deepEqual(others(off, base).slice(0, 2), ['Components:', 'guard: switched on']);
+  assert.deepEqual(others(base, off).slice(0, 2), ['Components:', 'guard: switched off']);
+  assert.ok(!others(off, base).includes('(unchanged)'));
+});
+
+test('DH-2854 AC 4: an upgrade on a base of a newer Hornbook says in one line to update hb first', async () => {
+  const hornbook = path.join(TEST_TMP, 'newer-hornbook');
+  for (const [from, to] of [['components/policy', 'components/policy'], ['test/fixtures/models/workflows', 'components/workflows']]) fs.cpSync(path.join(root, from), path.join(hornbook, to), { recursive: true });
+  writeJson(path.join(hornbook, 'profiles/default/hornbook.json'), {
+    name: 'default', version: '0.1.0', agents: ['claude'], checks: {}, archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['x'] },
+    components: {
+      policy: { kind: 'policy', source: { type: 'local', path: '../../components/policy' } },
+      workflows: { kind: 'workflows', source: { type: 'local', path: '../../components/workflows' } },
+    },
+  });
+  git(hornbook, 'init', '-q', '-b', 'main');
+  git(hornbook, 'add', '-A');
+  git(hornbook, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'fixture');
+  git(hornbook, 'tag', 'v99.0.0');
+  const dir = project({ test: 'true' });
+  edit(dir, (m) => { m.extends = `git:${hornbook}@99.0//profiles/default`; m.components = {}; });
+  const own = readJson(path.join(root, 'package.json')).version;
+  const lines = formatUpgrade(await upgrade(dir, { ...pass, activateNow: false })).split('\n').filter((line) => line.includes('99.0.0') && line.includes(own));
+  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.match(lines[0], /update hb first/);
 });

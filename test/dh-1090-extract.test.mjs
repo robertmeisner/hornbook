@@ -188,11 +188,7 @@ test('git tag: extending the folder by its tag pins v0.1.0 and hb diff shows no 
   assert.equal(lock.bases[ownManifest().extends].tag, 'v1.2.0');
   const diff = sh(dir, upToDiff[2]);
   assert.match(diff, /^Components:\n\(unchanged\)\nPolicy: unchanged\n/m);
-  assert.match(diff, /^Checks:\nArchon:\n/m);
-  for (const line of diff.split('Archon:\n')[1].split('\n').filter(Boolean)) {
-    const [, from, to] = /^ {2}\w+: (.*) -> (.*)$/.exec(line);
-    assert.equal(from, to, line);
-  }
+  assert.doesNotMatch(diff, /^(Checks|Limits|Archon):/m);
   // The rest of step 9 checks and installs the build that hb diff compared.
   const built = path.resolve(dir, upToDiff[2].split(' ')[3].replace(/^'|'$/g, ''));
   assert.notEqual(built, first.dir);

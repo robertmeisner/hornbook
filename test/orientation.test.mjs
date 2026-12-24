@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { compareHb, compareVersions, hbId, projectsFile, projectsList, releaseChanges, thisHb, touchProject, versionsOf } from '../src/changes.mjs';
+import { compareHb, compareVersions, hbId, partsOf, projectsFile, projectsList, releaseChanges, thisHb, touchProject, versionsOf } from '../src/changes.mjs';
 import { unknownWhy } from '../src/identity.mjs';
 import { activate } from '../src/project.mjs';
 import { agentSession, clearSession, markOriented, orientation, readsOnly, releaseGate, workflowStep } from '../src/session.mjs';
@@ -867,6 +867,55 @@ test('doctor states the versions, what holds when they differ, and what the comp
   assert.match(v.note, /the project keeps working on its active release\. Runs, deliveries and lanes use its verified retained host, and hb task uses its installed task script\. To take the newer hb, its coordinator runs hb upgrade --bump patch when ready/);
   assert.match(v.limit, /an hb installed without git, or a release built from uncommitted hb files, has no commit/);
   assert.equal(versionsOf(dir, { version: '0.0.1', fingerprint: 'a'.repeat(64) }).differs, false);
+});
+
+// A project whose active release this hb built, on a harness that extends the given Hornbook base; without one, on none.
+const OWN_BASE = 'git:owner/hornbook@0.8//profiles/default';
+function onBase(pin, { ref = OWN_BASE, source = '../../components/workflows' } = {}) {
+  const dir = tmp('base');
+  const put = (file, value) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), JSON.stringify(value)); };
+  put('.hornbook/active.json', { release: 'p-1.0.0', builder: { version: '0.8.0', fingerprint: 'a'.repeat(64) } });
+  put('.hornbook/ledger.json', { files: Object.fromEntries(['.claude/skills/hb-core/hooks/x.mjs', '.claude/skills/hb-core/policy.md', '.claude/skills/hb-po/SKILL.md', '.agents/skills/hb-po/SKILL.md',
+    '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml', '.hornbook/bin/task.mjs', '.hornbook/rules/own/r.mjs'].map((f) => [f, 'x'])) });
+  put('.hornbook/releases/p-1.0.0/harness.lock.json', { components: { workflows: { kind: 'workflows', source: { type: 'local', path: source } } } });
+  // The harness between has a version of its own, which is no Hornbook version.
+  if (pin) put('.hornbook/releases/p-1.0.0/bases.json', { 'git:owner/studio@0.3': { version: '0.3.0', tag: 'v0.3.0', commit: 'c'.repeat(40) }, [ref]: { commit: 'd'.repeat(40), ...pin } });
+  return dir;
+}
+const ME = { version: '0.8.0', fingerprint: 'a'.repeat(64) };
+const statesOf = (dir, options) => Object.fromEntries(partsOf(dir, { me: ME, ...options }).map((p) => [p.part, p.state]));
+
+test('DH-2854: on a base of an older Hornbook, doctor names its version for the parts it supplies and says to move it', () => {
+  const dir = onBase({ version: '0.7.2', tag: 'v0.7.2' });
+  const from = 'from the base, version 0.7.2';
+  assert.deepEqual(statesOf(dir), { hooks: 'current', policy: from, 'skills and plugins for Claude Code': from, 'skills for Codex': from, workflows: from, 'task script': from, rules: 'current' });
+  assert.equal(statesOf(dir, { drift: ['modified: .hornbook/bin/task.mjs'] })['task script'], 'changed after activation (1 file(s))');
+  const v = versionsOf(dir, ME);
+  assert.match(v.base?.line ?? '', /0\.8\.0.*0\.7\.2.*move the base/);
+  assert.doesNotMatch(v.base.line, /\n|update hb first/);
+  assert.match(v.limit, /come from the base/);
+});
+
+test('DH-2854: on a base of a newer Hornbook, the line says to update hb first', () => {
+  const v = versionsOf(onBase({ version: '0.9.0', tag: 'v0.9.0' }), ME);
+  assert.match(v.base?.line ?? '', /0\.8\.0.*0\.9\.0.*update hb first/);
+  assert.doesNotMatch(v.base.line, /move the base/);
+});
+
+test('DH-2854: the same version, no recorded version, no base and workflows of another source keep the output as it was', () => {
+  const plain = onBase(null);
+  const [versions, parts] = [versionsOf(plain, ME), partsOf(plain, { me: ME })];
+  assert.ok(!('base' in versions));
+  assert.ok(parts.every((p) => p.state === 'current'));
+  for (const [name, dir] of Object.entries({
+    same: onBase({ version: '0.8.0', tag: 'v0.8.0' }),
+    'no version': onBase({ version: 'dddddddddddd', tag: null }),
+    'a harness on hb:default': onBase({ version: '0.3.0', tag: 'v0.3.0' }, { ref: 'git:owner/other@0.3' }),
+    'own workflows': onBase({ version: '0.7.2', tag: 'v0.7.2' }, { source: 'workflows' }),
+  })) {
+    assert.deepEqual(versionsOf(dir, ME), versions, name);
+    assert.deepEqual(partsOf(dir, { me: ME }), parts, name);
+  }
 });
 
 // A copy of this hb as a git checkout of its own, committed as 'a', whose identity a child process computes.

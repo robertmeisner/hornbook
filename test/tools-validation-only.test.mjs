@@ -22,7 +22,7 @@ const release = {
   tools: { archon: pin('archon'), rtk: pin('rtk'), pi: pin('pi') },
 };
 
-function workspace(t, corrupt = false) {
+function workspace(t, corrupt = false, agent = false) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-validator-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const project = path.join(root, 'project');
@@ -32,6 +32,14 @@ function workspace(t, corrupt = false) {
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(root, 'gitconfig'),
     TMPDIR: root, TEMP: root, TMP: root,
   };
+  if (agent) {
+    // An agent's shell that calls hb, in the process table the test seam of src/agent-session.mjs reads.
+    Object.assign(env, { NODE_TEST_CONTEXT: 'child', HB_PROC_ROOT: path.join(root, 'proc'), HB_PROC_START: '300' });
+    for (const [pid, parent, name] of [[300, 200, 'bash'], [200, 1, 'claude']]) {
+      writeFile(path.join(env.HB_PROC_ROOT, String(pid), 'cmdline'), `${name}\0`);
+      writeFile(path.join(env.HB_PROC_ROOT, String(pid), 'stat'), `${pid} (${name}) S ${parent} ${'0 '.repeat(17)}7 0 0\n`);
+    }
+  }
   writeFile(env.GIT_CONFIG_GLOBAL, '[maintenance]\n auto = false\n[gc]\n auto = 0\n');
   execFileSync('git', ['init', '-q', project], { env, windowsHide: true });
   writeJson(path.join(project, '.hornbook/active.json'), { release: release.id, builder: builderIdentity() });
@@ -128,4 +136,13 @@ test('recovery requires ordinary tools to fill the preflight provider gap', t =>
   assert.equal(result.status, 0, result.stderr);
   assert.equal(w.calls().at(-1), 'provider add claude codex pi');
   assert.equal(w.gap(), null);
+});
+
+test('DH-2854: an agent session installs the validation tools before hb start, and ordinary tools still refuse', t => {
+  const w = workspace(t, false, true);
+  const refused = w.run();
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /has not read how the harness works/);
+  assert.deepEqual(w.calls(), []);
+  prepare(w);
 });

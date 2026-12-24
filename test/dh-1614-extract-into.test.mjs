@@ -183,11 +183,7 @@ test('tag: the domain tag v0.1.1 is taken, the base keeps its pin and hb diff sh
   assert.equal(lock.bases[`git:${base}@1.2`].tag, 'v1.2.0');
   const diff = sh(dir, upToDiff[2]);
   assert.match(diff, /^Components:\n\(unchanged\)\nPolicy: unchanged\n/m);
-  assert.match(diff, /^Checks:\nArchon:\n/m);
-  for (const line of diff.split('Archon:\n')[1].split('\n').filter(Boolean)) {
-    const [, from, to] = /^ {2}\w+: (.*) -> (.*)$/.exec(line);
-    assert.equal(from, to, line);
-  }
+  assert.doesNotMatch(diff, /^(Checks|Limits|Archon):/m);
   const built = path.resolve(dir, upToDiff[2].split(' ')[3].replace(/^'|'$/g, ''));
   assert.notEqual(built, second.dir);
   assert.deepEqual(step9.filter((l) => /^hb (validate|install) /.test(l)).map((l) => path.resolve(dir, l.split(' ')[2].replace(/^'|'$/g, ''))), [built, built]);

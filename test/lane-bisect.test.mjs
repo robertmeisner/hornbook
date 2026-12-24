@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { laneCheck, lanePrep } from '../src/lane.mjs';
+import { laneCheck, laneDrop, lanePrep } from '../src/lane.mjs';
 import { git } from './backlog-helpers.mjs';
 import { fixture } from './lane-fixture.mjs';
 
@@ -88,6 +88,8 @@ const ranAlone = (p, checked, expected) => {
   });
 };
 const BASE = 'the lane\'s base';
+// DH-2690: what the landing page of hb ui names, kept in the lane's record.
+const kept = (p) => JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane/current.json'), 'utf8')).result.failedTest;
 
 test('the first failing merge is the suspect', () => {
   const { p, prep } = lane();
@@ -104,6 +106,11 @@ test('the first failing merge is the suspect', () => {
   assert.deepEqual(runs(), [FILE, 'base', FILE, FILE, 'base', 'base']);
   assert.equal(checked.bisect.possiblyFlaky, undefined);
   assert.equal(checked.lines.filter((l) => l.startsWith('repair: DH-2:') && l.includes('hb task reject DH-2')).length, 1, checked.lines.join('\n'));
+  // The file and the task stay with the lane, also once it is closed.
+  const failedTest = { file: FILE, task: 'DH-2', uncertain: false };
+  assert.deepEqual(kept(p), failedTest);
+  assert.equal(laneDrop(p.project).ok, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane', prep.lane, 'lane.json'), 'utf8')).result.failedTest, failedTest);
 });
 
 test('the bisect checks out each commit with the release lfs environment', () => {
@@ -131,6 +138,7 @@ test('a failure that predates the lane', () => {
   assert.equal(checked.lines.filter((l) => l.startsWith('repair:')).length, 0, checked.lines.join('\n'));
   // DH-2350: the result tells the pump that the integration branch itself fails.
   assert.deepEqual(checked.bisect, { file: FILE, base: prep.steps[0].base });
+  assert.deepEqual(kept(p), { file: FILE, task: null, uncertain: false });
   // The rerun at the lane head and the one at the base; no merge is run.
   assert.deepEqual(runs(), [FILE, 'base']);
   ranAlone(p, checked, [[BASE, prep.steps[0].base, 'failed']]);
@@ -151,6 +159,7 @@ if [ "$2" = "${base}" ]; then echo "checkout refused at the base" >&2; exit 1; f
   assert.ok(skipped[0].includes(FILE) && skipped[0].includes(base.slice(0, 12)), skipped[0]);
   assert.deepEqual(bisected(checked), [], checked.lines.join('\n'));
   assert.equal(checked.bisectSkipped?.file, FILE);
+  assert.deepEqual(kept(p), { file: FILE, task: null, uncertain: false });
   assert.equal(checked.bisect, undefined);
   assert.deepEqual(checked.suspects, ['DH-1', 'DH-3'], checked.lines.join('\n'));
 });
@@ -222,6 +231,7 @@ test('a blamed task with no link to the failure gets no reject instructions', ()
   const flaky = checked.lines.filter((l) => l.startsWith('possibly flaky:'));
   assert.equal(flaky.length, 1, checked.lines.join('\n'));
   assert.ok(flaky[0].includes('DH-2') && flaky[0].includes(FILE), flaky[0]);
+  assert.deepEqual(kept(p), { file: FILE, task: 'DH-2', uncertain: true });
   // After the base reruns, one more run at DH-2's merge passes, so no second one is made.
   assert.deepEqual(runs(), [FILE, 'base', FILE, FILE, 'base', 'base', FILE]);
 });
@@ -259,4 +269,5 @@ test('no singleTest', () => {
   assert.equal(checked.ok, false, checked.lines.join('\n'));
   assert.deepEqual(checked.suspects, ['DH-1', 'DH-3'], checked.lines.join('\n'));
   assert.deepEqual([bisected(checked), runs()], [[], []]);
+  assert.deepEqual(kept(p), { file: null, task: null, uncertain: false });
 });

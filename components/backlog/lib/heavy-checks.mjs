@@ -89,6 +89,9 @@ export function heavyCheckSettings(env = process.env, project) {
   return { limit: DEFAULT_HEAVY_CHECKS, source: 'default', notes };
 }
 
+// The fields of a Linux process's stat record after its name, which may hold spaces and brackets.
+const statOf = (pid) => { const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2).split(' '); };
+
 // Linux gives ticks since boot. macOS lstart resolves seconds, so same-second PID reuse keeps the slot.
 const macPs = process.platform === 'darwin' ? readPs : null;
 export function processStart(pid, ps = macPs) {
@@ -102,9 +105,7 @@ export function processStart(pid, ps = macPs) {
   }
   if (process.platform !== 'linux') return null;
   try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-    const fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
-    const ticks = Number(fields[19]);
+    const ticks = Number(statOf(pid)[19]);
     return Number.isSafeInteger(ticks) && ticks >= 0 ? ticks : null;
   } catch {
     return null;
@@ -113,7 +114,15 @@ export function processStart(pid, ps = macPs) {
 
 export const processIdentity = (pid) => (Number.isInteger(pid) && pid > 0 ? { pid, start: processStart(pid) } : null);
 
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+// Signal 0 also reaches an ended process that nobody has collected, as after a kill in a container without an init process;
+// on Linux its state tells (DH-2695). One whose state cannot be read counts as running.
+const hasEnded = (state) => state === 'Z' || state === 'X';
+export function uncollected(pid) {
+  if (process.platform !== 'linux') return false;
+  try { return hasEnded(statOf(pid)[0]); } catch { return false; }
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') return false; } return !uncollected(pid); };
 
 // True only when this exact process is confirmed gone. A live process with the same PID but another start time is a
 // reused PID, so the recorded process is gone; a missing start time cannot prove anything.
@@ -124,11 +133,34 @@ export function identityGone(identity) {
   return Number.isFinite(start) && start !== identity.start;
 }
 
-// True only when no process group led by pid is left. On Windows there are no POSIX groups; the process is the tree.
+// True only when no process group led by pid is left, or only ended members of it. On Windows there are no POSIX groups; the process is the tree.
 export function groupGone(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (process.platform === 'win32') return !alive(pid);
-  try { process.kill(-pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; }
+  try { process.kill(-pid, 0); } catch (e) { return e.code === 'ESRCH'; }
+  return process.platform === 'linux' && allEnded(pid);
+}
+
+// True when /proc shows members of the group and all of them have ended. The list is read again until it names no new
+// process, since a member may have started another one before it ended.
+function allEnded(group) {
+  const read = new Set();
+  let found = false;
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    let names;
+    try { names = fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name) && !read.has(name)); } catch { return false; }
+    if (!names.length) return found;
+    for (const name of names) {
+      read.add(name);
+      let state, member;
+      try { [state, , member] = statOf(name); }
+      catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') continue; return false; }
+      if (Number(member) !== group) continue;
+      if (!hasEnded(state)) return false;
+      found = true;
+    }
+  }
+  return false;
 }
 
 // A release of this process's own slot may confirm the end by liveness alone when the platform gave no start time; a

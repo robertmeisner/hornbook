@@ -245,7 +245,8 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // sessionStorage and restored on return to a drawing of the same size; a chosen task outside it, or on a first visit, gets
 // its path framed (DH-2879). The box fills the window
 // under its top. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
-// DH-2879: Enter on a card follows its link, as a pointer lights the path first. DH-2369: a plain click on the chosen card's id is not prevented, so the card's own link opens the task.
+// DH-2879: Enter on a card follows its link, as a pointer lights the path first. DH-2898: so does a
+// plain click or touch on the chosen card.
 const SCRIPT = `
 function lit(edges, id) {
   const ids = new Set([id]), on = new Set();
@@ -427,9 +428,9 @@ function pan(box, dx, dy, scale) {
     else if (b[2] / view.width > 12 / 11 || b[3] / view.height > 12 / 11) more.hidden = false;
     show(fitTo(b, view, svg.getBoundingClientRect(), base, [cx, cy, ${W}, ${H}], all ? Infinity : 12 / 11));
   };
-  // Selecting the chosen task again, or nothing, clears the highlight and leaves the view.
+  // Selecting nothing clears the highlight and leaves the view.
   const pick = (node) => {
-    chosen = node && node !== chosen ? node : null;
+    chosen = node;
     const t = chosen && lit(links, chosen.getAttribute('data-id'));
     svg.classList.toggle('has-selection', !!t);
     for (const n of nodes) { n.classList.toggle('faded', !!t && !t.ids.has(n.getAttribute('data-id'))); n.classList.toggle('selected', n === chosen); }
@@ -451,8 +452,8 @@ function pan(box, dx, dy, scale) {
     if (node && (e.ctrlKey || e.shiftKey || e.metaKey || e.button > 0)) return;
     // Enter clicks with detail 0; the keyboard has no other way to open a card, so it follows the card's address.
     if (node && e.detail === 0) return;
-    // The chosen card's id is drawn as a link, so a plain click on it follows the card's own address.
-    if (node && node === chosen && e.target.closest('.node-id')) return;
+    // DH-2898: a second click or touch anywhere on the chosen card follows the card's own address.
+    if (node && node === chosen) return;
     if (node) e.preventDefault();
     pick(node);
   });
@@ -489,7 +490,7 @@ export function linksDiagram(project, { tasks, runs, media, allDone = false, sel
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   const link = (id) => href({ task: id });
   return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${notes.length ? `<p class="muted conn-note">${notes.join(' ')}</p>` : ''}
-${graph.nodes.length || graph.ended.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key, media, nextSteps(project, tasks, now))}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
+${graph.nodes.length || graph.ended.length ? `<div class="conn-toolbar" id="links-diagram">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key, media, nextSteps(project, tasks, now))}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
 export const LINKS_STYLE = `

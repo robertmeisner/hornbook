@@ -85,7 +85,7 @@ function way(state) {
       escape(id), ` data-stage="${escape(stage ?? 'VERIFY')}"`)}</li>`;
     const ul = (items) => (items.length ? `<ul class="fun-tokens">${items.map(token).join('')}</ul>` : '');
     const landing = station.name === 'Landing' && state.projects.find((p) => p.landing);
-    const href = landing ? landingPage(landing.key, landing.landing.id) : one ? page(one.key, 'tasks') : '/overview';
+    const href = landing ? landingPage(landing.key, landing.landing.id) : one ? page(one.key, `tasks?layout=board#stage-${station.stages[0] ?? 'VERIFY'}`) : '/overview#tasks-per-stage';
     const key = `station:${station.name}`, count = known.length ? tasks.length : '–';
     return `<li class="fun-station${tasks.length ? '' : ' empty'}" data-key="${key}" data-stage="${station.stages[0] ?? 'VERIFY'}">${thing('fun-stop', key, href, `A station in the life of a task: ${station.what}. Next, ${station.next}.${known.length ? '' : ' How many tasks stand here is not known.'}`,
       `<b>${count}</b> ${station.name}`)}${folded(station.name, tasks, SHOWN.tokens, ul)}</li>`;
@@ -110,7 +110,14 @@ function landings(state) {
 
 const NEXT = { run: 'Its page shows each step and how it ended.', landing: 'Its page shows what landed and how the checks went.', version: 'New runs start on this version.', accepted: 'The task is done.', step: 'The task’s page shows it with everything before it.' };
 function lately(state) {
-  const items = state.projects.flatMap((project) => project.lately.map((event) => ({ event, project }))).sort((a, b) => (a.event.at < b.event.at ? 1 : -1));
+  const seen = new Set();
+  const items = state.projects.flatMap((project) => project.lately.map((event) => ({ event, project }))).sort((a, b) => (a.event.at < b.event.at ? 1 : -1))
+    // The records of one task are one line, the newest.
+    .filter(({ event, project }) => {
+      if (event.kind !== 'step' && event.kind !== 'accepted') return true;
+      const key = `${project.key}:${event.task}`;
+      return !seen.has(key) && seen.add(key);
+    });
   if (!items.length) return '';
   const row = ({ event, project }) => {
     const { text, kind, task } = told(event, project), key = `lately:${project.key}:${event.kind}:${event.id ?? event.task ?? event.release}:${event.at}`;

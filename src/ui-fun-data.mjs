@@ -68,7 +68,7 @@ export function nowReader(state) {
       runs: runs?.map((r) => ({ ...r, title: titles.get(r.task) ?? null })) ?? null, landing,
       lately: [
         ...ended, ...landed, ...versions.map((v) => ({ kind: 'version', ...v })),
-        ...steps.map((s) => ({ kind: 'step', ...s, says: STEPS[s.step] ?? `a step was recorded (${s.step.replaceAll('-', ' ')})` })),
+        ...steps.filter((s) => STEPS[s.step]).map((s) => ({ kind: 'step', ...s, says: STEPS[s.step] })),
         ...(project.done ?? []).filter((d) => d.outcome === 'accepted' && recent(d.at)).map((d) => ({ kind: 'accepted', task: d.id, at: d.at })),
       ].sort((a, b) => (a.at < b.at ? 1 : -1)),
       unknown,

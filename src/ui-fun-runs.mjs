@@ -87,7 +87,7 @@ export function runsReader(project, { ownRuns, now }) {
     if (!answer) return { runs: null, lately };
     const listed = new Map(answer.runs.map((r) => [r.id, r]));
     // The journal is later than the list where its line is newer than the reading of the list, or as good as.
-    const later = (r) => !(Date.parse(r.at) < answer.at - MARGIN_MS);
+    const later = (r) => Date.parse(r.at) >= answer.at - MARGIN_MS;
     const started = [...said].filter(([id, r]) => !listed.has(id) && r.launch && r.state !== 'ended' && later(r)).map(([id]) => id);
     const ids = [...listed.keys(), ...started];
     const own = new Map(ids.map((id) => [id, folderOf((listed.has(id) && runArtifactsOf(listed.get(id), id)) || said.get(id)?.artifacts, id)]));

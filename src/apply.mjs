@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { routeIntegration } from './app-worktrees.mjs';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
 import { planLines, projectPlan } from './diff.mjs';
@@ -392,7 +393,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const restartWarning = warning();
   if (record.pending) { delete record.pending; writeJson(state, record); }
   // After activation: record the actor's integration entry before the setup list, so the manifest is listed to save.
-  const allow = ensureIntegrationAllow(project, actor ?? process.env.HB_ACTOR, { command: 'hb apply' });
+  const allow = ensureIntegrationAllow(project, actor ?? process.env.HB_ACTOR, { command: 'hb apply', branch: routeIntegration(project, route) });
   const noop = Boolean(activation.noop && allow.status !== 'written' && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || Boolean(held) || !exists(script)));
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;

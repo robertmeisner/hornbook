@@ -103,6 +103,8 @@ export function validateReceipt(r) {
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
   // Files kept with the task (DH-1548): each blob sits at evidence/<task>/<sha256>; the receipt counts for no gate.
   if (r.type === 'evidence') problems.push(...fileListProblems(r.files));
+  // The first task a claim started on, at the claim's baseline (hb task claim --on, DH-2850).
+  if (r.on !== undefined && (r.type !== 'claim' || typeof r.on !== 'string' || !r.on.trim())) problems.push('on names the task a claim started on, on a claim');
   if (r.type === 'fixes' && (!['acceptance', 'after'].includes(r.found) || typeof r.repaired !== 'string' || r.repaired === r.task)) problems.push('a repair link names another task in repaired and found as acceptance or after');
   if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
   if (r.type === 'landing') {
@@ -1322,6 +1324,16 @@ function samePatch(ask, [a, b], [c, d]) {
   return cx !== null && cx === ask.contextPatchId(c, d);
 }
 
+// Where a task's own change begins (DH-2850). A task claimed with --on starts on the reviewed branch of a task that has
+// not landed: while the merge base is a true ancestor of that start commit, everything up to it belongs to the first
+// task. Otherwise, and without such a start, the merge base is the beginning. The workflow gates hold the same rule
+// in .shared/test-changes.mjs.
+const beforeStart = (ask, start, mergeBase) => !!start && !!mergeBase && mergeBase !== start && ask.isAncestor(mergeBase, start);
+const ownBase = (ask, start, mergeBase) => (beforeStart(ask, start, mergeBase) ? start : mergeBase);
+
+// How a task whose start commit will not land is built again from the integration branch.
+const rebuildSteps = (model, id) => `the PO runs hb task scope-change ${id} --reason "<why>" --regrill, a person removes the old branch with git push ${(model.route ?? originRoute).alias} --delete hb/task/${id}, and after its groom and hb task ready ${id} it is claimed with hb task claim ${id}, or, when no person can remove the branch, close ${id} and file its text again as a new task`;
+
 // The refresh merges that keep a review covering a moved task branch head (DH-1103): the commits after the reviewed head
 // on the head's first-parent line, newest first, when each is a two-parent merge of a commit the integration branch
 // (as last fetched) holds and the task's patch on the newest merge's second parent is the reviewed one, as lane prep
@@ -1393,7 +1405,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
   const reasons = [];
   let open = [];
   if (!isAncestor(range.base, range.head)) reasons.push('the compared range base is not an ancestor of its head');
-  const reviewedBase = mergeBase(range.base, named) ?? ctx.batchBaseline;
+  const reviewedBase = ownBase(ask, ctx.start, mergeBase(range.base, named)) ?? ctx.batchBaseline;
   const reviewed = patchId(reviewedBase, named);
   const integrated = patchId(range.base, range.head);
   if (named !== ctx.reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${ctx.reviewedHead?.slice(0, 12)}, not ${named?.slice(0, 12)}; keep it even after an integration recheck`);
@@ -1649,24 +1661,29 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const { claim, superseded, released } = activeClaim(valid, legacy);
   // The claim a finished release ended still shows the work was implemented.
   const held = claim ?? released;
+  // The task a claim made with --on started on, and the start commit (DH-2850).
+  const early = held?.on ? { task: held.on, commit: held.baseline } : null;
   const claims = of('claim');
   const batchBaseline = legacy?.claim?.baseline ?? claims[0]?.baseline ?? null;
   // Every dependency not overridden must have landed (ACCEPTANCE or DONE, DH-2322); a direct delivery is held to it as well.
-  const dependencyReasons = () => {
+  // The first task of an early start counts as met while it is at VERIFY, for the claim only (DH-2850).
+  const dependencyReasons = (first) => {
     const reasons = [];
     for (const dep of ledgerOnly ? [] : task.meta.dependencies ?? []) {
       if (of('dependency-override', (r) => r.dependency === dep).length) continue;
       if (!model.tasks.has(dep)) { reasons.push(`dependency ${dep} does not exist`); continue; }
       if (model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)) { reasons.push(`dependency ${dep} is in a cycle`); continue; }
       const d = deriveTask(model, dep, { repo, memo, stack, historical });
-      if (!landed(d.stage)) reasons.push(`dependency ${dep} is ${d.cycle ? 'in a cycle' : d.stage}`);
+      if (landed(d.stage) || (dep === first && d.stage === 'VERIFY')) continue;
+      reasons.push(`dependency ${dep} is ${d.cycle ? 'in a cycle' : d.stage}${dep === first && d.stage === CLOSED
+        ? `, and ${id} was started on its branch: before its review it can keep that work (the coordinator runs hb task override ${id} --dependency ${dep} --reason "<why>" and then hb task refresh ${id} --drift), otherwise build it again without ${dep} among its dependencies: ${rebuildSteps(model, id)}` : ''}`);
     }
     return reasons;
   };
   if (ok) {
     if (legacyAt('IMPLEMENTING') && held) ok = gate('IMPLEMENTING', [], { legacy: true });
     else {
-      const reasons = dependencyReasons();
+      const reasons = dependencyReasons(early?.task);
       if (!held) reasons.push('no active claim');
       else {
         if (!held.legacy && !reaches(held.taskVersion)) reasons.push('the claim is for another version');
@@ -1798,7 +1815,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   // ACCEPTANCE
-  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, id };
+  const ctx = { ask, batchBaseline, start: early?.commit, reviewedHead, codeRechecks, implementers, codeAdjudications, id };
   if (ok) {
     const reasons = [];
     // Before the verify receipt, every independent recheck off the task branch is a candidate recheck (range-differs)
@@ -1881,6 +1898,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (outstanding.length) range.reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${NOT_CODE_ROUTE(id)}`);
       for (const r of relevant.filter((x) => x.repair)) if (r.repair.head !== probe.head && !ask().isAncestor(r.repair.head, probe.head)) range.reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
       const carried = carriedCode(model, id, { repo, ...probe, tip: integrationTip });
+      // The first task of an early start is gone and its landing does not hold the start commit: another patch would land
+      // than the reviewed one. An unchanged patch, as after a squash landing, passes (DH-2850).
+      if (carried && !range.samePatch && beforeStart(ask(), early?.commit, ask().mergeBase(probe.base, reviewedHead))) {
+        const { stage } = deriveTask(model, early.task, { repo, memo, stack });
+        if (landed(stage) || ended(stage)) carried.push({ task: early.task, stage, commits: [early.commit], reason: `it was started on commit ${early.commit.slice(0, 12)} of ${early.task}, which ${landed(stage) ? 'landed without that commit' : 'is closed'}, and its patch is not the reviewed one; to go on, ${rebuildSteps(model, id)}` });
+      }
       range.reasons.push(...(carried?.map((c) => c.reason) ?? [`cannot list the commits of ${probe.base.slice(0, 12)}..${probe.head.slice(0, 12)}, so another open task's reviewed code in them is not ruled out`]));
       probeResult = { ok: !range.reasons.length, problems: range.reasons, samePatch: range.samePatch, carried: carried ?? [] };
     }
@@ -1962,7 +1985,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     // it, so the digest survives the integration push; before that push no common ancestor is newer than the merge base.
     const held = (b) => !!b && !!integrationTip && ask().isAncestor(b, reviewedHead) && ask().isAncestor(b, integrationTip);
     const kept = repo && reviewedHead ? last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.head === reviewedHead && r.attestation === 'eligible' && held(r.base))) : null;
-    const base = kept?.base ?? (repo && reviewedHead && integrationTip ? ask().mergeBase(reviewedHead, integrationTip) : null) ?? batchBaseline;
+    const base = kept?.base ?? (repo && reviewedHead && integrationTip ? ownBase(ask(), early?.commit, ask().mergeBase(reviewedHead, integrationTip)) : null) ?? batchBaseline;
     const diff = repo ? fastLaneDiff(repo, base, reviewedHead, laneSettings, undefined, ask().diffFacts) : { reason: 'diff unavailable' };
     // A support-cap overage counts as attested only with the attesting reason (DH-1534).
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === base && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible' && (!diff.supportOver || (typeof r.reason === 'string' && !!r.reason.trim()))));
@@ -2008,7 +2031,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     ? { reason: startReceipt.reason, until: startReceipt.until ?? null, by: startReceipt.actor.id, at: startReceipt.at } : null;
   // The time of the newest counted grill or task recheck at the current version: the pump's advice wait starts there.
   const groomedAt = last(valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion) && reaches(r.taskVersion)))?.at ?? null;
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  // The early start for its readers: ownRange says that the task's own change begins at the start commit now.
+  const startedOn = early && { ...early, ownRange: !!repo && !!taskHead && !!integrationTip && beforeStart(ask(), early.commit, ask().mergeBase(taskHead, integrationTip)) };
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: settled });
   // The approval reads this for its note; not enumerable for the same reason.
@@ -2020,7 +2045,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 }
 
 function summarizeClaim(c, paths = c.paths ?? []) {
-  return { actor: c.actor, branch: c.branch, baseline: c.baseline, paths, at: c.at, receipt: c.file, legacy: !!c.legacy };
+  return { actor: c.actor, branch: c.branch, baseline: c.baseline, ...(c.on && { on: c.on }), paths, at: c.at, receipt: c.file, legacy: !!c.legacy };
 }
 
 export function lastActivity(list, actorId) {
@@ -2059,6 +2084,10 @@ export function stageGuard({ before, after, ids, added, versionChanged = new Set
     const reason = !back ? null : reopenReason(id, added.filter((a) => a.task === id), versionChanged) ?? (sameKids(id) ? null : 'children changed');
     changes.push({ task: id, from, to, reason, back });
   }
+  // Closing a reviewed task that has not landed sends a task started on its branch back to READY, where its status says
+  // how to go on (DH-2850); no other dependent is past READY then.
+  const closedFirst = new Set(changes.filter((c) => c.from === 'VERIFY' && c.to === CLOSED).map((c) => c.task));
+  for (const c of changes) if (c.back && !c.reason && (dependencies.get(c.task) ?? []).some((d) => closedFirst.has(d))) c.reason = 'dependency closed';
   // A task that moved back because a child or a (transitive) dependency was explicitly reopened is allowed too; each
   // allowed reopen can allow another, up nested parents and along dependencies.
   for (let grew = true; grew;) {

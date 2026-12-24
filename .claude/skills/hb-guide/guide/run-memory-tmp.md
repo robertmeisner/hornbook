@@ -24,7 +24,7 @@ A run keeps the temp folder it would have had in any of these cases. `hb doctor`
 - `/dev/shm/hb-run-<uid>` is a symlink, is not a folder, belongs to another user or has a mode other than 0700. `/dev/shm` is shared by every user, so hb never uses a folder it cannot trust.
 - The run is a resume (`hb run --resume`), an adopt (`--adopt`), an answer to a paused run or a protected recheck in the step boundary. A protected recheck already has its own `/tmp` inside the sandbox.
 
-hb commands that run checks outside a workflow run, such as `hb lane check`, `hb integrate` and acceptance packets, keep the temp folder of whoever started them. When a step inside a run starts one of them, that caller is the run, so their temporary worktrees go into the run's folder too and are removed with it.
+hb commands that run checks outside a workflow run, such as `hb lane check`, the merge of a single task with `hb deliver` and acceptance packets, keep the temp folder of whoever started them. When a step inside a run starts one of them, that caller is the run, so their temporary worktrees go into the run's folder too and are removed with it.
 
 ## Cleanup
 

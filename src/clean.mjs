@@ -1007,7 +1007,7 @@ export function formatClean({ remove, keep, gone = [], removed = [], failed = []
 // branch for its own listed item, if it is removable at all.
 const removedLine = (i) => {
   if (i.kind !== 'worktree') return `removed ${i.kind} ${i.name}`;
-  if (i.archive) return `removed worktree ${i.name}; archived ${i.archive.length ? i.archive.join(', ') : 'nothing, as it held no commit or change of its own'}; its branch stays`;
+  if (i.archive) return `removed worktree ${i.name}; archived ${i.archive.length ? i.archive.join(', ') : 'nothing, as it held no commit or change of its own'}${i.branch ? '; its branch stays' : ''}`;
   return i.branch && !RETIRE.has(i) ? `removed worktree ${i.name} (branch ${i.branch})` : `removed worktree ${i.name}`;
 };
 

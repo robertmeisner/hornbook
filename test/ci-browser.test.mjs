@@ -58,19 +58,17 @@ if (process.platform === 'linux') {
 }
 
 if (process.platform === 'linux') {
-  for (const [mode, error] of [
-    ['missing', 'selection failed (missing or unusable executable)'],
-    ['crash', 'Browser.getVersion failed (launch or pipe failure)'],
-    ['hang', 'Browser.getVersion failed (deadline exceeded)'],
-    ['late-crash', 'shutdown failed (abnormal browser exit)'],
-  ]) test(`hosted preparation rejects ${mode} without exposing output or leaving a browser`, async () => {
+  // A program that stands in for Chrome and adds a line per start to its record. 'late-crash' answers and then ends badly at
+  // every start, 'late-crash-once' only at its first.
+  const standIn = (mode) => {
     const executable = path.join(TEST_TMP, mode);
-    const record = executable + '.json';
-    if (mode !== 'missing') fs.writeFileSync(executable, `#!${process.execPath}
+    const record = executable + '.jsonl';
+    fs.writeFileSync(executable, `#!${process.execPath}
 const fs = require('node:fs');
 const profile = process.argv.find(arg => arg.startsWith('--user-data-dir=')).split('=')[1];
-fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ pid: process.pid, profile, home: process.env.HOME,
-  tmp: process.env.TMPDIR, xdg: process.env.XDG_CONFIG_HOME }));
+const again = fs.existsSync(${JSON.stringify(record)});
+fs.appendFileSync(${JSON.stringify(record)}, JSON.stringify({ pid: process.pid, profile, home: process.env.HOME,
+  tmp: process.env.TMPDIR, xdg: process.env.XDG_CONFIG_HOME }) + '\\n');
 console.error('private browser diagnostic');
 if ('${mode}' === 'crash') process.exit(2);
 const pipe = new (require('node:net').Socket)({ fd: 3 });
@@ -79,14 +77,13 @@ pipe.on('data', data => {
   if (method === 'Browser.getVersion' && '${mode}' === 'hang') return;
   if (method !== 'Browser.getVersion' && method !== 'Browser.close') process.exit(3);
   fs.writeSync(4, JSON.stringify({ id, result: {} }) + '\\0');
-  if (method === 'Browser.close') process.exit(4);
+  if (method === 'Browser.close') process.exit(again && '${mode}' === 'late-crash-once' ? 0 : 4);
 });
 `, { mode: 0o755 });
-    const destination = executable + '.env';
-    await assert.rejects(prepareBrowser({ ...env, GITHUB_ENV: destination }, executable, mode === 'hang' ? 3000 : 10000), { message: 'browser ' + error });
-    assert.equal(fs.existsSync(destination), false);
-    if (mode !== 'missing') {
-      const { pid, profile, home, tmp, xdg } = JSON.parse(fs.readFileSync(record));
+    return { executable, starts: () => fs.readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line)) };
+  };
+  const expectNothingLeft = async (starts) => {
+    for (const { pid, profile, home, tmp, xdg } of starts) {
       await expectBrowserGone(pid);
       // Linux sockaddr_un needs room for Chrome’s socket name and the terminating NUL.
       const socket = path.join(tmp, '.com.google.Chrome.for.Testing.XXXXXX', 'SingletonSocket');
@@ -96,6 +93,32 @@ pipe.on('data', data => {
         assert.equal(fs.existsSync(dir), false);
       }
     }
+  };
+
+  for (const [mode, error, count] of [
+    ['missing', 'selection failed (missing or unusable executable)'],
+    ['crash', 'Browser.getVersion failed (launch or pipe failure)', 1],
+    ['hang', 'Browser.getVersion failed (deadline exceeded)', 1],
+    ['late-crash', 'shutdown failed (abnormal browser exit)', 2],
+  ]) test(`hosted preparation rejects ${mode} without exposing output or leaving a browser`, async () => {
+    const { executable, starts } = mode === 'missing' ? { executable: path.join(TEST_TMP, mode) } : standIn(mode);
+    const destination = executable + '.env';
+    await assert.rejects(prepareBrowser({ ...env, GITHUB_ENV: destination }, executable, mode === 'hang' ? 3000 : 10000), { message: 'browser ' + error });
+    assert.equal(fs.existsSync(destination), false);
+    if (!starts) return;
+    await expectNothingLeft(starts());
+    assert.equal(starts().length, count, 'only a browser that answered and then ended badly is started once more');
+  });
+
+  test('hosted preparation starts a browser that answered and then ended badly once more', async (t) => {
+    const { executable, starts } = standIn('late-crash-once');
+    const destination = executable + '.env';
+    const log = t.mock.method(console, 'log', () => {});
+    await prepareBrowser({ ...env, GITHUB_ENV: destination }, executable, 10000);
+    assert.equal(fs.readFileSync(destination, 'utf8'), `HB_TEST_UI_BROWSER=${executable}\n`);
+    assert.deepEqual(log.mock.calls.map(call => call.arguments), [['ci-prepare: Browser.getVersion answered and Chrome shut down cleanly at the second try']]);
+    await expectNothingLeft(starts());
+    assert.equal(new Set(starts().map(start => start.home)).size, 2, 'each try has a temporary folder of its own');
   });
 }
 

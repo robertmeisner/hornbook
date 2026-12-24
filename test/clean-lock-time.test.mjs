@@ -29,6 +29,8 @@ function runsFixture(rows) {
 }
 const probe = (f, wait = 0) => fs.writeFileSync(path.join(f.root, 'probe.json'), JSON.stringify({ lock: lockOf(f), wait }));
 const probed = (f) => fs.readFileSync(path.join(f.root, 'probe.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+// Milliseconds on the clock of the fixture's `end`: no setting of the time moves it, and all processes of a computer share it.
+const clock = () => Number(process.hrtime.bigint() / 1000000n);
 const heads = (f) => new Set(git(f.project, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads').split('\n'));
 
 test('the backlog can be written while a failed run is given up, and what the write names stays', () => {
@@ -68,7 +70,7 @@ test('the lock is given back between two slow removals and the second is judged 
   const r = inProcess(f, () => cleanRemove(f.project, {
     beforeRemove: ({ remove }) => { probe(f, 1200); Object.assign(second, remove.filter((i) => i.kind === 'worktree')[1]); },
     beforeLock: () => { if (taken.length === 1 && refused === undefined) refused = pushReceipt(f, second.branch); },
-    afterLock: () => taken.push(Date.now()),
+    afterLock: () => taken.push(clock()),
   }));
   assert.equal(refused, null, 'the lock is taken a second time, and the write before it lands');
   assert.deepEqual(r.failed.map((i) => [i.name, i.reason]), [[second.name, `branch ${second.branch}: named by receipt ${RECEIPT} since the listing`]]);

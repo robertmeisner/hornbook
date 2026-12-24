@@ -18,7 +18,8 @@ placeStandIn(path.join(HOME, '.dev-harness/tools/archon/test', EXE));
 // without releasing anything when <fixture>/abandon-retains exists. `complete <branch>` records its arguments, then
 // removes that branch's worktree and the branch, or refuses when <fixture>/complete-refuses exists.
 // With <fixture>/probe.json ({ lock, wait }) each call appends { call, locked, end } to <fixture>/probe.jsonl as it ends:
-// whether the file lock existed when it started, and when it ended. A complete first waits `wait` ms.
+// whether the file lock existed when it started, and when it ended, in milliseconds of process.hrtime.bigint(), a clock that
+// no setting of the time moves and that all processes of a computer share. A complete first waits `wait` ms.
 const SHIM = path.join(TEST_TMP, 'archon-shim.cjs');
 fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
@@ -28,7 +29,7 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
   if (probe && fs.existsSync(probe)) {
     const { lock, wait } = JSON.parse(fs.readFileSync(probe, 'utf8'));
     const locked = fs.existsSync(lock);
-    process.on('exit', () => fs.appendFileSync(path.join(root, 'probe.jsonl'), JSON.stringify({ call: args.slice(0, 2).join(' '), locked, end: Date.now() }) + '\\n'));
+    process.on('exit', () => fs.appendFileSync(path.join(root, 'probe.jsonl'), JSON.stringify({ call: args.slice(0, 2).join(' '), locked, end: Number(process.hrtime.bigint() / 1000000n) }) + '\\n'));
     if (args[0] === 'complete' && wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
   }
   const key = (x) => (process.platform === 'win32' ? path.resolve(x).toLowerCase() : path.resolve(x));

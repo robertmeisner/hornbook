@@ -256,18 +256,16 @@ test('the Help view keeps its named sections, rerun command and checkout command
   for (const command of ['hb report', 'hb task list', 'hb task show', 'hb task decision list', 'hb task decision show', 'hb doctor']) {
     assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
   }
-  assert.match(pane, /Decisions happen in chat/, 'the Help view says decisions happen in chat');
-  assert.match(pane, /reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages/, 'Help says each revision is read once, in the background, and lists are paged (DH-1285)');
-  assert.match(pane, /Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering, but only while somebody looks: a project no page was asked for in the last five minutes is not read, and its next page starts that reading at once\. Until it is done, the top bar says how old the shown backlog is, such as <strong>Backlog 12 h old<\/strong>; the mark goes when the page shows the new state\. A task newer than the page's revision says so and reloads itself\./, 'Help says the page follows the ledger only while somebody looks, and what the mark means (DH-1399, DH-2798)');
-  assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
+  // The sentences themselves are checked in test/scan/help-sentences.test.mjs; here each view's own help reaches its card.
+  for (const [id, label] of [['metrics', 'Metrics'], ['tasks', 'Tasks'], ['manual', 'Manual']]) {
+    const card = pane.split('<article class="help-card">').find((part) => part.startsWith(`<h3><a href="/p/shop/${id}">`))?.split('</article>')[0];
+    assert.ok(card?.includes(`<strong>${label}</strong>`), `the ${label} card shows the view's own help`);
+  }
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
-  // DH-1440: Board and Backlog folded into Tasks, so Help names no such view; the Backlog.md footer link stays.
+  // DH-1440: Board and Backlog folded into Tasks, so Help names no such view.
   assert.ok(!/<strong>(?:Board|Backlog)<\/strong>/.test(pane), 'Help names no Board or Backlog view');
-  assert.match(pane, /<strong>Tasks<\/strong> opens on Links[^]*?the switch above it opens the stage board/, 'Help describes the Tasks board');
-  assert.match(pane, /<strong>Backlog\.md<\/strong>[^.]*new tab/, 'Help still names the Backlog.md link');
   // DH-1462: Help leads to the manual and names it among the views; the manual sits in the footer beside Help, not in the nav.
   assert.ok(pane.includes('href="/p/shop/manual"'), 'the Help pane links the manual');
-  assert.match(pane, /<strong>Manual<\/strong> explains what each part of this page means/, "Help's What each view shows has the manual's sentence");
   const manual = await readAt(new URL('/p/shop/manual', url).toString());
   const nav = /<nav class="sections"[\s\S]*?<\/nav>/.exec(manual)?.[0] ?? '';
   assert.ok(nav && !nav.includes('/manual') && !nav.includes('Manual'), 'the main nav lists no Manual entry');

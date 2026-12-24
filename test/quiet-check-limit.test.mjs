@@ -40,17 +40,15 @@ const pictures = (dir) => fs.readdirSync(dir, { recursive: true }).filter((f) =>
 // which starts the limits, once both have recorded their own number and start time there.
 const recordSelf = `const recordSelf = (role) => import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => require('fs').writeFileSync(dir + '/' + role + '.json', JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })))`;
 const CHECK = `${recordSelf};
-const fs = require('fs'), [mode, dir, file] = process.argv.slice(2), ready = () => fs.writeFileSync(dir + '/slow.ready', '');
-const report = (id, status) => process.env.HB_TEST_RESULTS && fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id, status }]));
+const fs = require('fs'), [mode, dir] = process.argv.slice(2), ready = () => fs.writeFileSync(dir + '/slow.ready', '');
 const talk = (ms) => { ready(); const start = performance.now(); setInterval(() => { console.log('still here'); if (performance.now() - start > ms) process.exit(0); }, 50); };
-if (mode === 'single') { fs.writeFileSync(dir + '/single-ran', ''); report(file, 'passed'); }
+if (mode === 'single') { fs.writeFileSync(dir + '/single-ran', ''); }
 else if (mode === 'child-mark') { recordSelf('child'); setTimeout(() => {}, 60000); }
 else if (mode === 'pause') { console.log('last words'); ready(); setTimeout(() => {}, ${SILENT * 1000 + 700}); }
 else if (mode === 'talk') talk(${SILENT * 2000});
 else if (mode === 'chatter') talk(20000);
 else {
   console.log('last words');
-  report('app.mjs', 'failed');
   require('child_process').spawn(process.execPath, [__filename, 'child-mark', dir], { stdio: 'ignore', windowsHide: true });
   recordSelf('check');
   const recorded = setInterval(() => {
@@ -198,8 +196,13 @@ test('a lane check that stands still is ended, and the landing says so everywher
 });
 
 test('the merge of a single task is refused with a check that stood still', async () => {
-  const hang = fixedFile('quiet-hang-check.cjs', 'setTimeout(() => process.exit(0), 20000);\n');
-  const p = integrateFixture({ hostCheck: `node "${slashes(hang)}"`, checkLimit: 60, checkQuiet: SILENT });
+  // It names a failed file that would pass alone, so a run of that file alone would turn this check into a passed one.
+  const hang = fixedFile('quiet-hang-check.cjs', `const fs = require('fs');
+fs.writeFileSync('alone.mjs', "import fs from 'node:fs';\\nfs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'alone.mjs', status: 'passed' }]));\\n");
+fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'alone.mjs', status: 'failed' }]));
+setTimeout(() => process.exit(0), 20000);
+`);
+  const p = integrateFixture({ hostCheck: `node "${slashes(hang)}"`, checkLimit: 60, checkQuiet: SILENT, tiers: true });
   useArchon(p);
   process.env.HB_HEAVY_CHECKS = '0';
   const before = originMain(p);
@@ -207,6 +210,7 @@ test('the merge of a single task is refused with a check that stood still', asyn
   const j = journal(p, journalFiles(p)[0].replace('.json', ''));
   assert.match(j.refusal.message, new RegExp(`^check test ${STOOD}( at load [\\d.]+)?$`));
   assert.equal(j.hostChecks[0].quiet.seconds, SILENT);
+  assert.equal(j.hostChecks[0].reruns, undefined, 'no file ran again alone');
   assert.match(fs.readFileSync(path.join(p.project, j.hostChecks[0].quiet.picture), 'utf8'), /stood still/);
   assert.equal(originMain(p), before);
 });
@@ -243,7 +247,7 @@ function project(extra) {
 }
 
 test('an impossible checkQuietSeconds is refused before anything runs, and the sentence names it', () => {
-  const tiers = { quick: { fast: 'true' }, full: { test: 'true' }, afterFix: { changed: 'true' } };
+  const tiers = { quick: { fast: 'true' }, full: { test: 'true' }, afterFix: { changed: 'true' }, singleTest: ['true', '{test}'] };
   const load = (checkQuietSeconds, more) => loadManifest(project({ checkQuietSeconds, ...more }));
   for (const bad of [0, -1, 'ten', null, [5]]) assert.throws(() => load(bad), { message: 'hornbook.json: checkQuietSeconds must be a positive number of seconds, or an object of check names and such numbers' }, JSON.stringify(bad));
   assert.throws(() => load({ test: 0 }), { message: 'hornbook.json: checkQuietSeconds.test must be a positive number of seconds' });

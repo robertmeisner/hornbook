@@ -29,6 +29,7 @@ import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
 import { acquireHeavyCheckSync, ADMITTED_ENV } from '../components/backlog/lib/heavy-checks.mjs';
+import { stoodStill, stoodStillSeen } from '../components/backlog/lib/quiet-picture.mjs';
 import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
@@ -56,7 +57,10 @@ const MERGE_RERUNS = 2;
 // DH-2802: where a file both passed and failed alone, and how often; shared by the lane's lines and the pump's request.
 export const unsteadyLine = ({ file, base, unsteady: { commit, passed, runs } }) => `${file} is unsteady: run alone at ${commit === base ? "the lane's base" : 'the lane head'} ${short(commit)}, it passed in ${passed} of ${runs} runs`;
 // DH-2852: a check, or the check setup, that was ended at its time limit, and what helps; shared by the lane's lines and the pump's request.
-export const timeLimitLine = ({ name, seconds, output }) => `the check ${name} was ended at its time limit of ${seconds} s (output ${output}). If that output shows it was still going on, set a larger checkLimitSeconds in hornbook.json and run hb apply; otherwise the same check may pass when the computer is less busy`;
+// DH-2909: one ended because it printed nothing names its silent time and its picture instead.
+export const timeLimitLine = ({ name, seconds, output, quiet }) => quiet
+  ? `the check ${name} ${stoodStill(quiet)} and was ended (output ${output}). ${quiet.picture ? `The picture ${quiet.picture} shows what it was waiting for. ` : ''}If it was still working without printing, set a larger checkQuietSeconds in hornbook.json and run hb apply; otherwise find what it waited for`
+  : `the check ${name} was ended at its time limit of ${seconds} s (output ${output}). If that output shows it was still going on, set a larger checkLimitSeconds in hornbook.json and run hb apply; otherwise the same check may pass when the computer is less busy`;
 // Its closing line and next step. Only an unpushed lane of several tasks can be split.
 const timeLimitNext = (lane, r) => `${timeLimitLine(r.timedOut)}; next: hb lane check${!r.onOrigin && lane.steps.length > 1 ? '. Only to find a task that makes the check hang: hb lane split <task>... leaves the named tasks out' : ''}`;
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
@@ -618,10 +622,11 @@ function ownTestFiles(project, steps, wt) {
 }
 
 // A lane check's line. It shows the suite's exit, so a check a rerun alone recovered still reads as failed, and a failed
-// one ends with the one-minute load it ran under (DH-1452). One ended at the check limit names that instead (DH-2693).
+// one ends with the one-minute load it ran under (DH-1452). One ended at the check limit names that instead (DH-2693), and one that
+// stood still names its picture (DH-2909).
 export const checkLine = (name, r, tier) => {
   const exit = r.suiteExitCode ?? r.exitCode, load = exit !== 0 && atLoad(r.loadAverage);
-  return `${checkTitle(name, tier)}: ${r.timedOut ? `timed out after ${r.execution.limitSeconds} s` : `exit ${exit} in ${Math.round(r.durationMs / 1000)} s`}; output ${r.output}${load ? `;${load}` : ''}`;
+  return `${checkTitle(name, tier)}: ${r.quiet ? stoodStillSeen(r.quiet) : r.timedOut ? `timed out after ${r.execution.limitSeconds} s` : `exit ${exit} in ${Math.round(r.durationMs / 1000)} s`}; output ${r.output}${load ? `;${load}` : ''}`;
 };
 
 const reportLine = ({ lane, commit, release }, records) =>
@@ -1008,7 +1013,7 @@ export function laneCheck(project, request = null) {
       delete lane.checking;
       lane.result = { head: candidate, release, checks, checkSetup, setup, records, timing, at: now(), onOrigin: k > 0 };
       const late = setup?.timedOut ? { ...setup, name: 'setup' } : records.find((r) => r.timedOut);
-      if (late) lane.result.timedOut = { name: late.name, seconds: execution.limitSeconds, output: late.output };
+      if (late) lane.result.timedOut = { name: late.name, seconds: execution.limitSeconds, output: late.output, ...(late.quiet && { quiet: late.quiet }) };
       if (tiers?.reportOnly) lane.result.tierDigest = tierDigest(tiers);
       if (report) {
         lane.result.reportBase = report.reportBase;
@@ -1433,6 +1438,8 @@ export function laneState(project, clock) {
 // DH-2690: what an open or closed lane that stands at failed checks keeps of the failure, { file, task, uncertain }; null
 // for any other lane and for an older record. The landing page alone shows it, so laneStatus stays as it was.
 export const failedTestOf = (lane) => (lane?.result?.failedTest && stateOf(lane).checks === 'failed' ? lane.result.failedTest : null);
+// DH-2909: the check whose silence failed the lane's last checks, with its `quiet`, or null.
+export const quietCheckOf = (lane) => (lane?.result?.timedOut?.quiet && stateOf(lane).checks === 'failed' ? lane.result.timedOut : null);
 
 // The lines a lane's last check stored (DH-2222), under one heading naming its head and time; none for an older record.
 const checkLinesOf = (r) => r?.lines ?? [];

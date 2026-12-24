@@ -614,7 +614,20 @@ export function validate(m, MANIFEST = 'the manifest') {
   }
   if (m.checkTiers !== undefined) validateTiers(m.checkTiers, fail);
   if (m.checkLimitSeconds !== undefined && !(typeof m.checkLimitSeconds === 'number' && m.checkLimitSeconds > 0)) fail('checkLimitSeconds must be a positive number of seconds');
+  if (m.checkQuietSeconds !== undefined) validateQuiet(m, fail);
   if (m.release !== undefined) checkRelease(m.release, fail);
+}
+
+// checkQuietSeconds (DH-2909): the seconds a check may print nothing, one number for every check or an object of check names.
+function validateQuiet({ checkQuietSeconds: quiet, checks, checkTiers: tiers }, fail) {
+  const good = (s) => typeof s === 'number' && Number.isFinite(s) && s > 0;
+  if (good(quiet)) return;
+  if (!quiet || typeof quiet !== 'object' || Array.isArray(quiet)) fail('checkQuietSeconds must be a positive number of seconds, or an object of check names and such numbers');
+  const names = new Set([checks === 'none' ? null : checks, tiers?.quick, tiers?.full, tiers?.afterFix, tiers?.reportOnly?.checks].flatMap((x) => Object.keys(x ?? {})));
+  for (const [name, seconds] of Object.entries(quiet)) {
+    if (!names.has(name)) fail(`checkQuietSeconds names the unknown check ${name}; ${names.size ? `the checks are: ${[...names].join(', ')}` : 'the project has no checks'}`);
+    if (!good(seconds)) fail(`checkQuietSeconds.${name} must be a positive number of seconds`);
+  }
 }
 
 // The limit of each check, in seconds (DH-166): checkLimitSeconds when set, else 60 minutes or 15 times suiteSeconds when

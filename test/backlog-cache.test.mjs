@@ -618,8 +618,10 @@ test('a long first read says so once before its normal output, and a list still 
     if (shallow) fs.writeFileSync(path.join(common, 'shallow'), '');
     const order = [];
     const real = Date.now;
+    const began = real();
     let ahead = 0;
-    if (slow) Date.now = () => real() + (ahead += 60_000);
+    // The clock of a short read stands still, so a slow computer does not make it a long one.
+    Date.now = () => (slow ? real() + (ahead += 60_000) : began);
     try {
       const res = runSync([...args, '--json', ...NOW, '--no-fetch'], { project, cwd: project, env: { ...process.env, HB_ACTOR: '' },
         stdout: (s) => order.push(['stdout', s]), stderr: (s) => order.push(['stderr', s]) });

@@ -35,7 +35,7 @@ writeJson(path.join(project, '.harness/releases/test/release.json'), release);
 writeJson(path.join(project, '.harness/active.json'), { release: 'test' });
 writeJson(path.join(project, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
 const nodes = Object.entries(demo).map(([id, p]) => `  - id: ${id}\n    provider: pi\n    model: ${p.model}\n    prompt: go\n`).join('');
-writeFile(path.join(project, '.archon/workflows/hornbook/demo/demo.yaml'), `name: demo\nnodes:\n${nodes}  - id: final-gate\n    command: echo ok\n`);
+writeFile(path.join(project, '.archon/workflows/hornbook/demo/demo.yaml'), `name: demo\nnodes:\n${nodes}  - id: final-gate\n    bash: echo ok\n`);
 process.env.PI_CODING_AGENT_DIR = agent;
 placeStandIn(toolPath('archon', archon));
 const shim = path.join(TEST_TMP, 'archon.cjs');

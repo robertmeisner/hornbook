@@ -38,7 +38,7 @@ function claimedProject() {
   // Just enough of a release and two one-node workflows for `hb run --preflight` to read; no model step is involved.
   writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
   writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
-  for (const wf of ['hornbook-groom', 'hornbook-task']) writeFile(path.join(project, `.archon/workflows/hornbook/${wf}/${wf}.yaml`), `name: ${wf}\nnodes:\n  - id: gather\n    command: echo hi\n`);
+  for (const wf of ['hornbook-groom', 'hornbook-task']) writeFile(path.join(project, `.archon/workflows/hornbook/${wf}/${wf}.yaml`), `name: ${wf}\nnodes:\n  - id: gather\n    bash: echo hi\n`);
   const env = { ...process.env, HB_HOME: path.join(root, 'home') };
   const report = (workflow) => preflightReport(project, workflow, { task: 'DH-1', actor: workflow === 'hornbook-groom' ? COORD : CLAIMANT, claimed: workflow === 'hornbook-groom', noWorktree: workflow === 'hornbook-task', env });
   shared = { project, commit, publish, groom, build, report };

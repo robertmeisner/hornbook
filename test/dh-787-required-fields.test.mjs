@@ -32,7 +32,7 @@ function groomProject() {
   const p = setup(0);
   writeJson(path.join(p.project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
   writeJson(path.join(p.project, '.harness/active.json'), { release: 'rel' });
-  writeFile(path.join(p.project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
+  writeFile(path.join(p.project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    bash: echo hi\n');
   return p;
 }
 const groom = (project, id) => preflightRun(project, 'hornbook-groom', '', { task: id, actor: 'claude:coord' });

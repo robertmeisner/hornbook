@@ -776,10 +776,10 @@ test('an unbound launch intent is bound once and then resumed', async () => {
 });
 
 test('an ambiguous launch intent stops with the exact recovery command', async () => {
-  const f = fixture({ stage: 'VERIFY', journals: [{ j: { task: 'DH-1', phase: 'launching', launch: 'l1', integration: 'main' } }] });
+  const f = fixture({ stage: 'VERIFY', journals: [{ j: { task: 'DH-1', phase: 'launching', launch: 'l1', actor: 'claude:starter', integration: 'main' } }] });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, /hb run --recover-launch l1 --as codex:worker/);
+  assert.match(result.reason, /hb run --recover-launch l1 --as claude:starter/);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.resumed, []);
 });

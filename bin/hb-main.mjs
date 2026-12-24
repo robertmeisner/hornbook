@@ -1228,7 +1228,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (opts.head !== undefined && opts.check) throw new Error('--head goes with a new run; --check takes the captured head from the run');
       if (opts['recover-launch'] !== undefined) {
         if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'preflight'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
-        return show(recoverLaunch(project, opts['recover-launch'], actor, () => allRunsJson(project, ['workflow', 'runs', '--limit', '1000'])));
+        return show(recoverLaunch(project, opts['recover-launch'], actor, (limit) => allRunsJson(project, ['workflow', 'runs', '--limit', String(limit)])));
       }
       // A groom named by a plain word launches as its --task groom, the rest of the message its notes (DH-2251).
       const target = groomRunTarget(args[0], opts.task, fileMessage ?? args.slice(1).join(' '));

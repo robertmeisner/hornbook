@@ -1,7 +1,7 @@
 // DH-2294: the store of finished tasks hb brief, the start screen (DH-2627) and hb task list (DH-2843) share,
 // brief-ended.json in the task script's cache folder (lib/cache.mjs), so another release's script starts with an empty one.
 // Of a DONE or CLOSED task briefOf and startOf read only its stage, route, condition and claim, a row of list also the
-// coordinator in force, the time of a requested new refinement and whether the task has a goal-fit record of its own, and
+// coordinator in force, the time of a requested new refinement, since when it is in its stage, its pause (DH-2879) and whether the task has a goal-fit record of its own, and
 // deriveTask reads only the stage of a dependency or child; the store keeps those and gives them back instead of deriving
 // the task while everything that decided them holds: the task file and its own receipts, those of its parent (whose roles
 // decide whether a split child's role change counts) and of the parents above it, the backlog-wide receipts and the ledger
@@ -82,7 +82,7 @@ export function endedStore(cache, { readOnly = false } = {}) {
         if (!t || d.cycle || !ended(d.stage)) return;
         kept[id] = { key: taskKey(model, t), children: model.children.get(id) ?? [], refs: reads.get(id),
           task: { stage: d.stage, condition: d.condition ?? null, claim: d.claim ?? null, ...(d.route && { route: d.route }),
-            ...(d.roles && { roles: { coordinator: { holder: d.roles.coordinator.holder } } }), ...(d.regrill && { regrill: d.regrill }), ownGoalFit: d.ownGoalFit } };
+            ...(d.roles && { roles: { coordinator: { holder: d.roles.coordinator.holder } } }), ...(d.regrill && { regrill: d.regrill }), ...(d.stageSince && { stageSince: d.stageSince }), ...(d.paused && { paused: d.paused }), ownGoalFit: d.ownGoalFit } };
         changed = true;
       };
       const layered = {

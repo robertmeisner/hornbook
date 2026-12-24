@@ -1002,3 +1002,50 @@ test('skills case: each component lists the skills it brings, skills without a c
     await labSetup();
   });
 });
+
+// DH-2866: a release on a ready-made harness records its layers; Setup shows them with what each part contains.
+test('layers case: a film project shows its harness layers and what each part brings, and a plain project beside it shows nothing of them', async (t) => {
+  const does = { brings: [], replaces: [], changes: [], switchesOn: [], switchesOff: [], leavesOut: [] };
+  const film = project('film', { release: { ...RELEASES.shop,
+    plugins: [{ id: 'egm', dir: 'hb-egm', name: 'egm' }], skills: { 'shop-write': { component: 'authoring' }, 'hb-guide': {} },
+    workflows: { 'film-cut': { component: 'authoring', description: 'Cuts <one> scene. It asks first.' }, 'film-bare': { component: 'authoring', description: null } },
+    layers: [
+      { ...does, name: 'my-film', version: '1.0.0', origin: 'project', brings: ['policy'], switchesOff: ['egm'] },
+      { ...does, name: 'film <studio>', version: '2.1.0', origin: 'folder', brings: ['authoring'], replaces: ['ponytail'], changes: ['policy'], switchesOn: ['read-guard'], leavesOut: ['pi'] },
+      { ...does, name: null, version: '0.4.0', origin: 'git:acme/core@0.4' },
+      { ...does, name: 'default', version: '0.12.300', origin: 'shipped', brings: ['archon', 'rtk', 'pi'] },
+    ] } });
+  const skillText = (sentence) => `---\nname: x\ndescription: ${sentence} Use when a test asks.\n---\n\n# x\n`;
+  writeFile(releaseFile(film, 'rel-shop-7', 'skills/shop-write/SKILL.md'), skillText('Writes <shop> texts.'));
+  writeFile(releaseFile(film, 'rel-shop-7', 'claude/hb-egm/skills/egm-review/SKILL.md'), skillText('Reviews a plan.'));
+  const plain = project('plain', { release: { ...RELEASES.shop, skills: { 'shop-write': { component: 'authoring' } } } });
+  writeFile(releaseFile(plain, 'rel-shop-7', 'skills/shop-write/SKILL.md'), skillText('Writes <shop> texts.'));
+  await withPage(t, [film, plain], async ({ at }) => {
+    const { body } = await get(at('/p/film/setup'));
+    const comps = partOf(main(body), 'components');
+    assert.ok(comps.includes('<th scope="col">Layer</th>'), 'the part has a layers table');
+    const layers = comps.slice(0, comps.indexOf('</table>'));
+    const rows = [...layers.matchAll(/<tr>(<td[\s\S]*?)<\/tr>/g)].map(([, row]) => [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(([, cell]) => text(cell).replaceAll(' ,', ',')));
+    assert.deepEqual(rows, [
+      ['my-film', '1.0.0', 'this project', 'Brings policy Switches off egm'],
+      ['film <studio>', '2.1.0', 'a folder', 'Brings authoring Replaces ponytail with its own Changes policy Switches on read-guard Leaves out pi'],
+      ['no name', '0.4.0', 'git:acme/core@0.4', 'Changes no component'],
+      ['default', '0.12.300', 'shipped with hb', 'Brings 3 components'],
+    ]);
+    assert.ok(layers.includes('film &lt;studio&gt;') && !body.includes('<studio>'), 'a harness name is shown as text');
+    const parts = comps.slice(comps.indexOf('</table>') + 1);
+    const fold = (id) => text(/<details[\s\S]*<\/details>/.exec(rowOf(parts, `<strong>${id}</strong>`))[0]);
+    assert.match(fold('authoring'), /Skills it brings shop-write Writes <shop> texts\. Workflows it brings film-bare film-cut Cuts <one> scene\.$/);
+    assert.match(fold('egm'), /Skills it brings egm-review Reviews a plan\.$/, 'a plugin skill and its first sentence, and no line for workflows it lacks');
+    assert.doesNotMatch(fold('rtk'), /it brings/);
+    assert.equal(builtOn(body), 'no Built on row');
+    assert.doesNotMatch(rowOf(foldOf(body), '<strong>Release and builder</strong>'), /bases\.json/, 'the part names no source it does not show');
+
+    const plainBody = (await get(at('/p/plain/setup'))).body;
+    assert.equal(builtOn(plainBody), NO_GIT_BASE);
+    const plainComps = partOf(main(plainBody), 'components');
+    assert.equal(plainComps.split('<table').length - 1, 1, 'the plain project has the component table alone');
+    assert.match(text(rowOf(plainComps, '<strong>authoring</strong>')), /Skills it brings shop-write skills /, 'its skills keep their names alone');
+    assert.doesNotMatch(plainBody, /Layer<|shipped with hb|film-cut|studio|Writes/);
+  }, { doctor: async () => doctorOf('shop') });
+});

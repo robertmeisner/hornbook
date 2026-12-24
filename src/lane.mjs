@@ -93,10 +93,10 @@ const remoteOf = (lane) => lane.remote ?? 'origin';
 const on = (lane) => `${remoteOf(lane)}'s ${lane.integration}`;
 const originTip = (project, lane) => targetTip(project, lane.integration, routeOf(project, lane));
 
-// What a command printed before it refused stays in front of its refusal.
+// What a command noted before it refused follows its refusal: hb pump shows only the first line, the one after `hb: `.
 function keepLines(lines, fn) {
   try { return fn(); } catch (e) {
-    if (lines.length && e instanceof Error) e.message = `${lines.join('\n')}\n${e.message}`;
+    if (lines.length && e instanceof Error) e.message = `${e.message}\nbefore that:\n${lines.join('\n')}`;
     throw e;
   }
 }
@@ -310,6 +310,13 @@ function mergeLock(wt, file) {
   return { left: 0, note: 'merged by entry and recalculated the fingerprint' };
 }
 
+// What a failed git command printed, on one line, since hb pump shows only a refusal's first (DH-2693). A long text keeps
+// its end, where git gives the reason.
+function gitSaid({ stdout, stderr }) {
+  const text = (stderr.trim() || stdout.trim()).replace(/\s+/g, ' ');
+  return text.length > 600 ? `... ${text.slice(-600)}` : text;
+}
+
 // Merges one task onto the lane; a task whose merge conflicts is left out with a hand-off for its builder. `earlier` holds
 // the steps of the lane this one replaces: a step with the same base and reviewed head is fast-forwarded to, not merged
 // again, so the commit id and every recheck recorded for it stay (a new merge of the same parents would get a new id).
@@ -362,7 +369,7 @@ function addTask(project, lane, task, lines, earlier = []) {
     if (!files.length) {
       gitLfs('merge', '--abort');
       // A fast-forward that stopped on a file leaves others behind, so the merge after it names only those (DH-2682).
-      const why = [forwarded, merged].map((r) => r?.stderr.trim()).filter(Boolean).join('\n') || `exit ${merged.status}`;
+      const why = [forwarded, merged].map((r) => r && gitSaid(r)).filter(Boolean).join('; ') || `exit ${merged.status}`;
       throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}: ${why}`);
     }
     const left = [];
@@ -571,10 +578,10 @@ function ownTestFiles(project, steps, wt) {
 }
 
 // A lane check's line. It shows the suite's exit, so a check a rerun alone recovered still reads as failed, and a failed
-// one ends with the one-minute load it ran under (DH-1452).
+// one ends with the one-minute load it ran under (DH-1452). One ended at the check limit names that instead (DH-2693).
 export const checkLine = (name, r, tier) => {
   const exit = r.suiteExitCode ?? r.exitCode, load = exit !== 0 && atLoad(r.loadAverage);
-  return `${{ afterFix: 'changed tier ', quick: 'quick tier ' }[tier] ?? ''}${name}: exit ${exit} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${load ? `;${load}` : ''}`;
+  return `${{ afterFix: 'changed tier ', quick: 'quick tier ' }[tier] ?? ''}${name}: ${r.timedOut ? `timed out after ${r.execution.limitSeconds} s` : `exit ${exit} in ${Math.round(r.durationMs / 1000)} s`}; output ${r.output}${load ? `;${load}` : ''}`;
 };
 
 const reportLine = ({ lane, commit, release }, records) =>
@@ -1315,7 +1322,7 @@ function stateOf(lane, clock = Date.now()) {
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
         : !holdsTask(lane) ? (conflicts.length ? `nothing lands, as no task joined the lane: hb lane drop (it keeps each hand-off in the lane's record), then against the unchanged ${on(lane)}: ${conflicts.map((c) => `hb run hornbook-conflict --task ${c.task} --as <actor> (hand-off ${c.record})`).join('; ')}` : 'hb lane prep <task>...')
-          : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, started ${c.at}; it records its result itself (hb lane status shows it)`
+          : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, started ${c.at}, with hb watch --as <you>; it records its result itself (hb lane status shows it)`
           : checks === 'interrupted' ? `hb lane check (the check pid ${c.pid} on ${short(c.head)}, started ${c.at}, stopped without a result)`
           : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' && !lane.steps.length ? `${on(lane)} itself fails its checks at the lane start ${short(lane.base)}, as the lane holds contained tasks only: hb lane drop, and a repair task for ${lane.integration}`

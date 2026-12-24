@@ -195,6 +195,8 @@ Every test may run for at most 30 minutes: `test/run-suite.mjs` passes `--test-t
 
 Each check the harness runs has a limit of its own, set by `checkLimitSeconds` in hornbook.json. Without it the limit is 60 minutes, or 15 times `suiteSeconds` when that is larger. `checkLimitSeconds`, not `testBudget`, fails a check on time: a check that runs past its limit is ended, with its whole process tree on Windows, and is recorded as failed, with `exitCode: null`, `timedOut: true` and `reason: "timed out after <n> s"` in checks.json. Its log keeps the output written before the cut. On Linux the check leads its own process group, so the timeout ends the shell and its descendants before another check starts. Descendants that deliberately leave that group need their own fixture cleanup; Windows tree stopping follows live parent links. `testBudget` only reports. The gate prints the limit it applies as `check limit <n> s` before the checks run, and a timed-out result is never reused.
 
+The limit also holds for the checks before a landing, in `hb lane check` and in the integration of a single task. The time counts from the start of the check, without the wait for its slot. The check line and the refusal then say `timed out after <n> s`, the check's log names `checkLimitSeconds`, and the check stays failed even when its failed test files pass alone. A project whose whole suite takes longer than the limit sets `checkLimitSeconds`.
+
 A file's time in `fileMs` comes from the gate's Node test reporter, `components/workflows/.shared/file-times.mjs`. It adds up the durations of the file's top-level tests, so:
 
 - code that runs at module top level, outside any test or suite, is not counted;

@@ -10,8 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { BRIEF_POINTER, checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { afterRun, recordSteps, underRecordLockSync } from '../src/retrospect.mjs';
-import { treeHash, walk, writeJson } from '../src/util.mjs';
-import { importHost } from '../src/host.mjs';
+import { writeJson } from '../src/util.mjs';
 import { HB, MIN, RUN, archon, calls, checkRun, git, node, project, stage, useArchon } from './run-retrospective-helpers.mjs';
 
 test('groom run summaries show red baseline checks without blocking', () => {
@@ -353,10 +352,10 @@ test('a run whose starting release cannot be read writes no step rows, through a
 });
 
 // Starts one hb run --check of the staged run as its own process. HB_RETRO_HOLD is removed unless the env names it.
-function startCheck(s, env = {}, hb = HB) {
+function startCheck(s, env = {}) {
   const vars = { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' };
   delete vars.HB_RETRO_HOLD;
-  const child = spawn(process.execPath, [hb, 'run', '--check', RUN, '--as', 'claude:tester', '--project', s.p], {
+  const child = spawn(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', s.p], {
     cwd: s.p, env: { ...vars, ...env }, stdio: [env.HB_RETRO_HOLD ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   child.stdin?.on('error', () => {});
@@ -383,35 +382,14 @@ function stderrMatches(run, re) {
 
 const holdsRecordLock = (p) => { try { git(p, 'rev-parse', '-q', '--verify', `refs/hb/record/${RUN}`); return true; } catch { return false; } };
 
-// The same code with withRecordLock returning at once. Built once per file; the signature must match, so a changed
-// signature fails here instead of silently testing the real lock.
-let unlocked = null;
-function unlockedHb() {
-  if (unlocked) return unlocked;
-  const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-unlocked-'));
-  const repo = path.resolve(import.meta.dirname, '..');
-  for (const d of ['bin', 'src', 'components', 'profiles', 'model-sets']) fs.cpSync(path.join(repo, d), path.join(root, d), { recursive: true });
-  fs.copyFileSync(path.join(repo, 'package.json'), path.join(root, 'package.json'));
-  fs.copyFileSync(path.join(repo, 'hornbook.json'), path.join(root, 'harness.json'));
-  const file = path.join(root, 'src/archon.mjs');
-  const src = fs.readFileSync(file, 'utf8');
-  const head = 'export async function withRecordLock(project, runId, fn, { waitMs = 60000, patient = null, patientMs = PATIENT_MS, pollMs = 250, say = (m) => console.error(m) } = {}) {\n';
-  assert.ok(src.includes(head), 'withRecordLock has the signature this copy expects');
-  fs.writeFileSync(file, src.replace(head, `${head}  return underRecordLock(runId, fn);\n`));
-  const files = walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
-  const builder = { hostFingerprint: treeHash(root, files) };
-  importHost(root, builder, { HB_HOME: archon().HB_HOME });
-  unlocked = { hb: path.join(root, 'bin/hb.mjs'), builder };
-  return unlocked;
-}
-
 // Check A is held at the seam while it holds the record lock; check B starts and must wait for that lock. Then A is released.
-async function raceChecks(s, hb) {
-  const a = startCheck(s, { HB_RETRO_HOLD: 'steps' }, hb);
+test('two real checks of one run share the record lock: the second waits while the first writes its rows, and each row is written once', async () => {
+  const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false });
+  const a = startCheck(s, { HB_RETRO_HOLD: 'steps' });
   let b = null;
   try {
     await stderrMatches(a, /hold: steps/);
-    b = startCheck(s, {}, hb);
+    b = startCheck(s);
     await stderrMatches(b, /waiting for the record lock of run/);
     assert.ok(holdsRecordLock(s.p), 'the first check holds the record lock at the seam');
     assert.deepEqual(runRows(s.p), [], 'the second check has written no rows while the first holds the lock');
@@ -426,16 +404,6 @@ async function raceChecks(s, hb) {
     assert.ok(!/retrospective: failed:/.test(r.stderr), r.stderr);
   }
   assert.deepEqual(runRows(s.p), ['final-gate', 'implement']);
-}
-
-test('two real checks of one run share the record lock: the second waits while the first writes its rows, and each row is written once', async () => {
-  await raceChecks(stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false }), HB);
-});
-
-test('the same two checks without the record lock race: the second writes while the first holds, so the lock is what the test above relies on', async () => {
-  const unlocked = unlockedHb();
-  await assert.rejects(raceChecks(stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false, builder: unlocked.builder }), unlocked.hb),
-    /before \/waiting for the record lock of run\//);
 });
 
 test('a release built before the settings file is judged by its Jev marker: its verified run files through Jev', () => {

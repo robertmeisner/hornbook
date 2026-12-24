@@ -7,7 +7,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { checkRun, verifyRun, waitRun } from '../src/archon.mjs';
 import { writeJson } from '../src/util.mjs';
-import { HB, RUN, archon, calls, checkRun as checkRunCli, node, stage, useArchon } from './run-retrospective-helpers.mjs';
+import { HB, RUN, archon, calls, node, stage, useArchon } from './run-retrospective-helpers.mjs';
+
+// hb run --check of the staged run, called in this process: what the variants below share with the command is checkRun.
+const checkHere = async (s) => {
+  const restore = useArchon(s.detail);
+  try { return await checkRun(s.p, RUN, 'claude:tester'); } finally { restore(); }
+};
 
 test('task-less checks and waits record the run without looking up a task', () => {
   const s = stage({ workflow: 'hornbook-selftest', improvement: { retrospective: 'off' }, seed: false });
@@ -27,28 +33,22 @@ test('task-less checks and waits record the run without looking up a task', () =
 });
 
 
-test('task-less non-passing checks and waits retain gates and do not look up a task', () => {
+test('task-less non-passing checks retain gates and do not look up a task', async () => {
   for (const status of ['failed', 'cancelled', 'completed']) {
     const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'off' }, gate: 'failed', seed: false });
     const detail = JSON.parse(fs.readFileSync(s.detail));
     Object.assign(detail, { status, user_message: 'DH-999 free text' });
     fs.writeFileSync(s.detail, JSON.stringify(detail));
-    for (const command of ['--check', '--wait']) {
-      const result = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
-        cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail }, windowsHide: true,
-      });
-      assert.notEqual(result.status, 0, result.stderr);
-      const summary = JSON.parse(result.stdout);
-      assert.equal(summary.status, status);
-      assert.equal(summary.verdict, 'blocked');
-      assert.ok(summary.problems.some((p) => p.includes('gate final-gate')));
-      assert.ok(!calls(s.p).some((args) => args[0] === 'status'));
-    }
+    const summary = await checkHere(s);
+    assert.equal(summary.status, status);
+    assert.equal(summary.verdict, 'blocked');
+    assert.ok(summary.problems.some((p) => p.includes('gate final-gate')));
+    assert.ok(!calls(s.p).some((args) => args[0] === 'status'));
   }
 });
 
 
-test('only named task and groom messages reach task status', () => {
+test('only named task and groom messages reach task status', async () => {
   for (const [workflow, message, named] of [
     ['hornbook-groom', 'DH-999 ambiguous text', true],
     ['hornbook-groom', 'free text DH-999', false],
@@ -60,9 +60,9 @@ test('only named task and groom messages reach task status', () => {
     const detail = JSON.parse(fs.readFileSync(s.detail));
     detail.user_message = message;
     fs.writeFileSync(s.detail, JSON.stringify(detail));
-    const result = checkRunCli(s);
-    assert.equal(calls(s.p).some((args) => args[0] === 'status'), named, result.stderr);
-    if (named) assert.notEqual(result.status, 0);
+    if (named) await assert.rejects(checkHere(s), /refused by the stub/, message);
+    else await checkHere(s);
+    assert.equal(calls(s.p).some((args) => args[0] === 'status'), named, message);
   }
 });
 
@@ -122,14 +122,11 @@ test('hb run --check and --wait print the coordinator stop in their JSON problem
   }
 });
 
-test('wait and check include the drain instruction for first and resumed main-checkout stops', () => {
-  for (const command of ['--wait', '--check']) for (const attempt of [0, 1]) {
+test('a check includes the drain instruction for first and resumed main-checkout stops', async () => {
+  for (const attempt of [0, 1]) {
     const item = 'coordinator: install in the main checkout';
     const s = coordinatorStop({ improvement: { retrospective: 'off' }, diagnostic: { ok: false, blocked: true, message: item, coordinatorItems: [item], attempt } });
-    const res = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
-      cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
-    });
-    const problems = JSON.parse(res.stdout).problems;
+    const { problems } = await checkHere(s);
     const instruction = problems[problems.findIndex((p) => p.startsWith('review not started:')) + 1];
     assert.match(instruction, /hb task interpret <id> --run /);
     assert.match(instruction, /--criterion.*--done.*--resume.*worktree.*fresh one.*main checkout.*drain/);
@@ -138,7 +135,7 @@ test('wait and check include the drain instruction for first and resumed main-ch
 
 test('task message controls lookup and mismatched provenance records only a refused run', async () => {
   // The lookup and receipt behaviour, called in process: this case is not about the command line (Scope). The CLI's
-  // blocked exit status for these routes is covered by the coordinator-stop case below, which runs both commands.
+  // blocked exit status is covered by test/run-wait.test.mjs, for the check and for the wait.
   const runCommand = async (s, command) => {
     const restore = useArchon(s.detail);
     try { return command === '--check' ? await checkRun(s.p, RUN, 'claude:tester') : await waitRun(s.p, RUN, 'claude:tester'); }
@@ -180,28 +177,23 @@ test('task message controls lookup and mismatched provenance records only a refu
   }
 });
 
-test('check and wait show unavailable post-fix evidence when its source marker is missing', () => {
+test('a check shows unavailable post-fix evidence when its source marker is missing', async () => {
   const s = stage({ improvement: { retrospective: 'off' }, taskGates: ['verify', 'final-gate'], gate: 'failed',
     extraNodes: [node('verify', 'completed', 1, 0), node('fix-check-r2', 'completed', 1, 0), node('review-cycle', 'failed', 1, 0, 'review-cycle reached its limit of 3 rounds without settling')] });
   writeJson(path.join(s.artifacts, 'post-fix/2/checks.json'), [{ name: 'test', exitCode: 1, log: '/saved/check.log' }]);
-  for (const command of ['--check', '--wait']) {
-    const res = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
-      cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
-    });
-    const summary = JSON.parse(res.stdout);
-    assert.equal(summary.verdict, 'blocked');
-    assert.deepEqual(summary.failedChecks, ['post-fix check evidence unavailable']);
-    assert.ok(summary.problems.includes('gate final-gate is failed'));
-  }
+  const summary = await checkHere(s);
+  assert.equal(summary.verdict, 'blocked');
+  assert.deepEqual(summary.failedChecks, ['post-fix check evidence unavailable']);
+  assert.ok(summary.problems.includes('gate final-gate is failed'));
 });
 
 // The shape Archon 0.14.0 records when implement exhausts max_iterations: the loop node fails with the exceeded-limit
 // error, implement-result fails with the last diagnostic, verify is skipped, the unrolled review cycle fails with no
 // output preview, and final-gate fails. The attempt sequence and transcript are added below.
-test('check and wait report only proven unblocked exhaustion and retain gate failures', () => {
-  for (const task of ['DH-1', 'AB2-7']) exhaustionCase(task);
+test('a check reports only proven unblocked exhaustion and retains gate failures', async () => {
+  for (const task of ['DH-1', 'AB2-7']) await exhaustionCase(task);
 });
-function exhaustionCase(task) {
+async function exhaustionCase(task) {
   const result = { ok: false, blocked: false, message: 'run: finish work', count: 1, checks: 'not-run' };
   const s = stage({
     improvement: { retrospective: 'off' }, taskGates: ['verify', 'final-gate'], gate: 'failed', status: 'failed', seed: false,
@@ -219,16 +211,10 @@ function exhaustionCase(task) {
   fs.writeFileSync(transcript, history.map(JSON.stringify).join('\n') + '\n');
   const write = (entries) => fs.writeFileSync(sequence, entries.map(JSON.stringify).join('\n') + '\n');
   write(rows);
-  for (const command of ['--check', '--wait']) {
-    const res = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
-      cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
-    });
-    const summary = JSON.parse(res.stdout);
-    assert.notEqual(res.status, 0, res.stderr);
-    assert.equal(summary.verdict, 'blocked');
-    assert.deepEqual(summary.gates, { verify: 'skipped', 'final-gate': 'failed' });
-    assert.ok(summary.problems.includes(`implement did not finish in 2 tries; nothing blocks it; continue: hb run hornbook-task --task ${task} --as claude:tester`), summary.problems.join('; '));
-  }
+  const summary = await checkHere(s);
+  assert.equal(summary.verdict, 'blocked');
+  assert.deepEqual(summary.gates, { verify: 'skipped', 'final-gate': 'failed' });
+  assert.ok(summary.problems.includes(`implement did not finish in 2 tries; nothing blocks it; continue: hb run hornbook-task --task ${task} --as claude:tester`), summary.problems.join('; '));
   const negatives = [
     [row(1)], [row(1), row(1)], [row(1), { ...row(2), run: 'old-run' }],
     [row(1), { ...row(2), valid: false }], [row(1), { ...row(2), result: { ...result, checks: 'failed' } }],

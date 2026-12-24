@@ -19,34 +19,34 @@ const records = (p) => Object.fromEntries(['harness.json', 'package.json', 'pack
 const moduleOf = (p, f) => import(pathToFileURL(path.join(p, 'src', f)).href);
 const ok = () => ({ ok: true, results: [] });
 
-before(() => {
+// One source checkout with its first release built, installed and committed, made once; each case works in its own copy.
+before(async () => {
   tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-source-release-'));
   process.env.HB_HOME = path.join(tmp, 'home');
-  template = path.join(tmp, 'template');
-  fs.mkdirSync(template);
-  for (const name of ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs', 'package.json', 'LICENSE']) fs.cpSync(path.join(root, name), path.join(template, name), { recursive: true });
-});
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-
-async function fixture(name = `own-${++count}`) {
-  const p = path.join(tmp, name);
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.cpSync(template, p, { recursive: true });
+  const p = template = path.join(tmp, 'template');
+  fs.mkdirSync(p);
+  for (const name of ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs', 'package.json', 'LICENSE']) fs.cpSync(path.join(root, name), path.join(p, name), { recursive: true });
   put(p, 'mine/skill/SKILL.md', '---\nname: skill\ndescription: test\n---\ntest\n');
   writeJson(p, 'harness.json', { name: 'hornbook', version: '1.2.3', agents: ['codex'], checks: { ok: 'node -e 0' }, components: { mine: { kind: 'skills', source: { type: 'local', path: 'mine' } }, policy: { kind: 'policy', source: { type: 'local', path: 'components/policy' } } } });
   writeJson(p, 'package-lock.json', { version: '0.1.0', packages: { '': { version: '0.1.0' } } });
   run(p, 'init', '-q', '-b', 'main');
   run(p, 'config', 'user.email', 't@t'); run(p, 'config', 'user.name', 't');
-  run(p, 'remote', 'add', 'origin', p);
+  // Relative, so every copy has itself as origin.
+  run(p, 'remote', 'add', 'origin', '.');
   run(p, 'add', '.'); run(p, 'commit', '-qm', 'initial');
   fs.mkdirSync(path.join(p, '.harness'));
   const { buildRelease } = await moduleOf(p, 'build.mjs');
-  const { upgrade } = await moduleOf(p, 'upgrade.mjs');
   const { install } = await moduleOf(p, 'project.mjs');
-  const { applyProject } = await moduleOf(p, 'apply.mjs');
-  const built = await buildRelease(p);
-  install(p, built.dir);
+  install(p, (await buildRelease(p)).dir);
   run(p, 'add', '.'); run(p, 'commit', '-qm', 'first release');
+});
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+// The copy's own modules are loaded: hb takes the checkout its code runs from as the source it may release.
+async function fixture(name = `own-${++count}`) {
+  const p = path.join(tmp, name);
+  fs.cpSync(template, p, { recursive: true });
+  const [{ buildRelease }, { upgrade }, { applyProject }] = await Promise.all(['build.mjs', 'upgrade.mjs', 'apply.mjs'].map((f) => moduleOf(p, f)));
   return { p, buildRelease, upgrade, applyProject };
 }
 
@@ -136,52 +136,25 @@ test('inherited source versions are recorded for build and apply, and upgrade re
 
 test('shared hb refuses each source route with the same target and mode before writes', async () => {
   const { p } = await fixture('upgrade');
-  const before = records(p);
-  const activeBefore = read(p, '.harness/active.json');
-  const payloads = ['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir)));
-  for (const args of [['build', '--bump', 'patch'], ['upgrade', '--bump', 'patch'], ['upgrade', '--no-activate'], ['apply']]) {
-    const cli = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), ...args, '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'home') } });
-    assert.notEqual(cli.status, 0);
-    assert.match(cli.stderr, /source checkout must use its own hb/);
-    assert.ok(cli.stderr.includes(path.join(p, 'bin/hb.mjs')));
-    assert.ok(cli.stderr.includes('--project'));
-    if (args.includes('--no-activate')) assert.ok(cli.stderr.includes('--no-activate'));
-  }
-  assert.deepEqual(records(p), before);
-  assert.equal(read(p, '.harness/active.json'), activeBefore);
-  assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
-  fs.rmSync(path.join(p, 'docs/guide.md'));
-  const broken = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'build', '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'home') } });
-  assert.notEqual(broken.status, 0);
-  assert.match(broken.stderr, /source checkout must use its own hb/);
-  assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
-  fs.renameSync(path.join(p, 'profiles/default/hornbook.json'), path.join(p, 'profiles/default/harness.json'));
-  const renamed = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'build', '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'home') } });
-  assert.notEqual(renamed.status, 0);
-  assert.match(renamed.stderr, /source checkout must use its own hb/);
-  put(p, 'docs/guide.md', before['docs/guide.md']);
-  fs.rmSync(path.join(p, 'profiles/default/harness.json'));
-  const missing = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'build', '--bump', 'patch', '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true });
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /source checkout must use its own hb/);
-  assert.deepEqual(records(p), before);
-  assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
-  const sharedPolicy = json(p, 'harness.json');
-  sharedPolicy.components.policy.source.path = path.join(root, 'components/policy');
-  writeJson(p, 'harness.json', sharedPolicy);
-  const beforeMissingPolicy = records(p);
-  fs.rmSync(path.join(p, 'components/policy/policy.md'));
-  for (const args of [['build', '--bump', 'patch'], ['upgrade', '--bump', 'patch'], ['upgrade', '--no-activate'], ['apply']]) {
+  const refused = (state, args, retry) => {
+    const kept = () => ({ records: records(p), active: read(p, '.harness/active.json'), payloads: ['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))) });
+    const before = kept(), what = `hb ${args.join(' ')} on ${state}`;
     const cli = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), ...args, '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true });
-    assert.notEqual(cli.status, 0);
-    assert.match(cli.stderr, /source checkout must use its own hb/);
-    assert.ok(cli.stderr.includes(path.join(p, 'bin/hb.mjs')));
-    assert.ok(cli.stderr.includes('--project'));
-    if (args.includes('--no-activate')) assert.ok(cli.stderr.includes('--no-activate'));
+    assert.notEqual(cli.status, 0, `${what} was not refused`);
+    // The advice names the same command, so a route that lost its own refusal shows even when a later step refuses.
+    const advice = `source checkout must use its own hb; nothing written. Run: node '${path.join(p, 'bin/hb.mjs')}' ${args[0]} --project '${p}'${retry}`;
+    assert.ok(cli.stderr.split(/\r?\n/).some((line) => line.endsWith(advice)), `${what} does not name its own command: ${cli.stderr}`);
+    assert.deepEqual(kept(), before, `${what} changed a file`);
+  };
+  refused('a whole source', ['build'], '');
+  // The refusal comes before anything is read: the guide, the shipped profile and the policy file may all be missing.
+  const manifest = json(p, 'harness.json');
+  manifest.components.policy.source.path = path.join(root, 'components/policy');
+  writeJson(p, 'harness.json', manifest);
+  for (const file of ['docs/guide.md', 'profiles/default/hornbook.json', 'components/policy/policy.md']) fs.rmSync(path.join(p, file));
+  for (const [args, retry] of [[['build', '--bump', 'patch'], " '--bump=patch'"], [['upgrade', '--bump', 'patch'], " '--bump=patch'"], [['upgrade', '--no-activate'], " '--no-activate'"], [['apply'], '']]) {
+    refused('a damaged source', args, retry);
   }
-  assert.deepEqual(records(p), beforeMissingPolicy);
-  assert.equal(read(p, '.harness/active.json'), activeBefore);
-  assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
 });
 
 test('shared refusal retry preserves parsed options when target is named upgrade', async () => {

@@ -11,6 +11,7 @@ import test from 'node:test';
 import { importCommits, setup, snapshot, task } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi, until } from './ui-page-helpers.mjs';
 import { lockPath, statePath } from '../src/names.mjs';
+import * as guideFile from '../src/guide-index.mjs';
 import { dateText } from '../src/ui-components.mjs';
 import { readOrigin, SETUP_VIEW } from '../src/ui-setup.mjs';
 import { HARNESS_GITIGNORE, readJson, writeFile, writeJson } from '../src/util.mjs';
@@ -146,6 +147,8 @@ const foldOf = (body) => {
   return m[0];
 };
 const sourcesOf = (body, title) => rowOf(foldOf(body), `<strong>${title}</strong>`);
+// The names in a row of the fold that link nothing, in order.
+const guideOf = (row) => [...row.matchAll(/<span class="guide-missing">([\s\S]*?)<\/span>/g)].map((m) => text(m[1])).join(' ');
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", mdash: '—', ldquo: '“', rdquo: '”', middot: '·' };
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&(#?\w+);/g, (m, e) => ENTITIES[e] ?? m).replace(/\s+/g, ' ').trim();
 
@@ -221,7 +224,7 @@ test('accounts case: accounts and keys sit in two tables, each account signed in
 });
 
 test('settings case: the step mapping, efforts, profiles and each setting match the fixture and name their source', async (t) => {
-  const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, modelSet: 'mixed', limits: { stepUsd: 4, dayUsd: 40 }, checks: { test: 'npm test' }, lfs: { runs: 'pointers' } } });
+  const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, modelSet: 'mixed', limits: { stepUsd: 4, dayUsd: 40.5, dayTokens: 1000000000000 }, checks: { test: 'npm test' }, lfs: { runs: 'pointers' } } });
   await withPage(t, [shop], async ({ at }) => {
     const body = main((await settled(at('/p/shop/setup'))).body);
     const models = partOf(body, 'models');
@@ -240,12 +243,18 @@ test('settings case: the step mapping, efforts, profiles and each setting match 
     assert.equal(setting('Jev mode'), `Jev mode on ${manifest}`);
     assert.equal(setting('Model set'), `Model set mixed ${manifest}`);
     assert.equal(setting('Spend limit stepUsd'), `Spend limit stepUsd 4 ${manifest}`);
-    assert.equal(setting('Spend limit dayUsd'), `Spend limit dayUsd 40 ${manifest}`);
+    assert.equal(setting('Spend limit dayUsd'), `Spend limit dayUsd 40.5 ${manifest}`);
+    assert.equal(setting('Spend limit dayTokens'), `Spend limit dayTokens 1,000,000,000,000 ${manifest}`);
     assert.equal(setting('Checks'), `Checks test: npm test ${manifest}`);
     assert.equal(setting('LFS in runs'), `LFS in runs pointers ${manifest}`);
     assert.match(setting('Fast lane'), /^Fast lane on; auto selection off /);
     // The release's record of the model that builds gives the word, and the project's own numbers are marked.
-    assert.ok(setting('Task size').startsWith('Task size large (from opus, the model that builds, class frontier); criteria 8, checks 40, planSteps 12, sourceFiles 2 (fastLane), sourceLines 120 (fastLane), supportFiles 60 (own), supportLines 1800, characters 80000 (advice above 40000) '), setting('Task size'));
+    const size = rowOf(settings, '<strong>Task size</strong>');
+    const fold = /<details class="about-fold">([\s\S]*?)<\/details>/.exec(size);
+    assert.ok(fold, 'the numbers sit in a closed fold');
+    assert.equal(text(size.replace(fold[0], '')), 'Task size large (from opus, the model that builds, class frontier) the release record of rel-shop-7');
+    assert.deepEqual([...fold[1].matchAll(/<dt>.*?<\/dt><dd>.*?<\/dd>/g)].map(([row]) => text(row)), ['criteria 8', 'checks 40', 'planSteps 12', 'sourceFiles 2 (fastLane)', 'sourceLines 120 (fastLane)',
+      'supportFiles 60 (own)', 'supportLines 1,800', 'characters 80,000 (advice above 40,000)']);
     assert.match(setting('Fast lane'), ledger);
     assert.match(setting('Parallel places'), /^Parallel places 5 /);
     assert.match(setting('Parallel places'), ledger);
@@ -272,7 +281,7 @@ test('roles case: every role holder and delegation matches the ledger with its r
   });
 });
 
-test('links case: each part links to a guide heading under /p/<project>/ that exists at the pinned commit, and a missing file or heading is named', async (t) => {
+test('links case: each part links to a guide heading under /p/<project>/ that exists at the pinned commit, and a section the project lacks is named by its command', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
   await withPage(t, [shop], async ({ at }) => {
     const body = main((await settled(at('/p/shop/setup'))).body);
@@ -287,14 +296,17 @@ test('links case: each part links to a guide heading under /p/<project>/ that ex
     }
     const accounts = sourcesOf(body, 'Accounts and keys');
     assert.ok(!accounts.includes('class="guide-link"'));
-    assert.match(text(accounts), /Guide “Reading hb doctor”: docs\/guide\/getting-started\.md has no such heading/);
+    assert.equal(guideOf(accounts), 'Reading hb doctor: hb guide getting-started#reading-hb-doctor', 'the file lacks the heading');
     const models = sourcesOf(body, 'Models');
     assert.ok(!models.includes('class="guide-link"'), 'a guide file the project lacks is never linked');
-    assert.match(text(models), /Guide “Choosing the model for each step”: docs\/guide\/models\.md is not in this project's committed documents/);
+    assert.equal(guideOf(models), 'Choosing the model for each step: hb guide models#choosing-the-model-for-each-step', 'the project lacks the file');
     assert.ok(!/Spend limits|Jev mode/.test(text(models)), 'the models part names only its own guide link');
     const settings = sourcesOf(body, 'Settings');
     assert.ok(!settings.includes('class="guide-link"'));
-    for (const heading of ['Spend limits', 'Jev mode']) assert.match(text(settings), new RegExp(`Guide “${heading}”: docs/guide/models\\.md is not in this project's committed documents`));
+    assert.equal(guideOf(settings), 'Spend limits: hb guide models#spend-limits Jev mode: hb guide models#jev-mode');
+    const named = [...foldOf(body).matchAll(/<code>hb guide ([a-z-]+)#([a-z-]+)<\/code>/g)];
+    assert.ok(named.length >= 5, 'the fold names commands');
+    for (const [command, page, section] of named) assert.ok(guideFile.guideSection(fs.readFileSync(new URL(`../docs/guide/${page}.md`, import.meta.url), 'utf8'), section), `${command} prints its section`);
   });
 });
 
@@ -392,7 +404,7 @@ test('one help link case: each part holds one How this works link and no guide l
       for (const source of SOURCES[title]) assert.ok(row.includes(source), `the ${title} row names ${source}: ${row}`);
     }
     assert.match(sourcesOf(body, 'Components'), /<a class="guide-link" href="\/p\/shop\/docs\/docs\/guide\/customising\.md#guards-in-workflow-steps">/, 'a row links its guide section');
-    assert.match(text(sourcesOf(body, 'Models')), /Guide “Choosing the model for each step”: docs\/guide\/models\.md is not in this project's committed documents/, 'a missing guide file is named in its row');
+    assert.equal(guideOf(sourcesOf(body, 'Models')), 'Choosing the model for each step: hb guide models#choosing-the-model-for-each-step', 'a section the project lacks is named by its command');
   });
 });
 

@@ -80,7 +80,7 @@ test('doctor warns about a live pump that lists missing commands', () => {
   const found = lines(status({ missingCommands: ['git-lfs', 'pnpm'] }));
   assert.equal(found.length, 1, String(found));
   assert.ok(found[0].includes('git-lfs') && found[0].includes('pnpm'), found[0]);
-  assert.ok(found[0].includes('docs/guide/pump-detach.md#'), found[0]);
+  assert.ok(found[0].includes('(see hb guide pump-detach#a-pump-restarted-from-systemd-keeps-the-persons-path-and-keys)'), found[0]);
   assert.deepEqual(lines(status({ missingCommands: [] })), []);
   assert.deepEqual(lines(status({})), []);
   assert.deepEqual(lines(status({ missingCommands: ['git-lfs'], phase: 'ended' })), []);

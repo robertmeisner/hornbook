@@ -29,6 +29,7 @@ function filesFact({ files, why }) {
 export async function settledFacts(project, { sources, workflow, git }) {
   const review = newestReview(sources?.dir);
   const facts = review?.verdict ? [['Review', reviewFact(review)]] : [];
-  if (currentWorkflow(workflow) !== 'hornbook-task') return facts;
-  return [...facts, ['Changed files', filesFact(await changedFiles(project.dir, changedRange(sources?.record, review), git))]];
+  // DH-2897: without its record here, a run's changed files are unknown, and its page says so once.
+  if (!sources?.record || currentWorkflow(workflow) !== 'hornbook-task') return facts;
+  return [...facts, ['Changed files', filesFact(await changedFiles(project.dir, changedRange(sources.record, review), git))]];
 }

@@ -11,6 +11,9 @@ export function duration(ms) {
   return m < 60 ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
 }
 
+// DH-1905: each number of a headline figure's text or markup joined to the unit after it, so it wraps only between parts.
+export const unitsJoined = (text) => text.replace(/(\d) (?=[^\d\s<])/g, '$1\u00a0');
+
 // Dollars and cents; a cost above zero that rounds to $0.00 is never shown as free.
 export const money = (usd) => (typeof usd !== 'number' ? null : usd > 0 && usd.toFixed(2) === '0.00' ? 'under $0.01' : `$${usd.toFixed(2)}`);
 

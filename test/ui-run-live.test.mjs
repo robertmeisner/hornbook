@@ -115,6 +115,7 @@ test('a run at work shows its log, or one line that says when it can be read', a
   const waiting = await page(before.url, `/p/shop/workflows/run/${ID}`);
   assert.equal((waiting.match(/The log can be read once the engine has made this run(?:'|&#39;)s folder\./g) ?? []).length, 1, 'one plain line');
   assert.ok(!waiting.includes('Recorded sources are not read'), 'not the words for a refused folder');
+  assert.ok(!waiting.includes('The run record is '), 'no complaint about the record hb writes at the end (DH-2897)');
 
   fs.mkdirSync(path.join(ws, 'artifacts', 'runs', ID), { recursive: true });
   fs.writeFileSync(path.join(ws, 'artifacts', 'runs', ID, 'plan.md'), '# Live-Artifact-Marker\n');
@@ -124,5 +125,6 @@ test('a run at work shows its log, or one line that says when it can be read', a
   const body = await page(before.url, `/p/shop/workflows/run/${ID}`);
   assert.ok(body.includes('Live-Log-Marker'), 'the log of the run at work');
   assert.ok(!body.includes('The log can be read once'));
+  assert.ok(!body.includes('The run record is '));
   assert.ok((await page(before.url, `/p/shop/workflows/run/${ID}/artifact/plan.md`)).includes('Live-Artifact-Marker'), 'its listed files open');
 });

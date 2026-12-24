@@ -18,7 +18,7 @@ import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { startUi } from './ui-page-helpers.mjs';
 import {
-  EventEmitter, MIN, PLATFORM, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal,
+  EventEmitter, MIN, PLATFORM, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, until, writeJournal,
 } from './ui-workflow-helpers.mjs';
 
 
@@ -47,6 +47,9 @@ async function start(t, { binary, pin = '0.17.1', version = '0.17.1', stub: spec
   if (up && pin !== null) await openConsole(url);
   return { b, dir, checkout, stub, cb, url, out, signals, promise, add: (run, events = [], defs) => { stub.runs.set(run.id, { run, events }); if (defs) stub.definitions.push(defs); } };
 }
+
+// DH-2897: no page waits for the task lists its titles come from, so a case about titles waits for them itself.
+const listsRead = (s) => until(() => s.out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 60000);
 
 const buildDef = definition('hornbook-task', [
   ['provenance', [], { kind: 'exec' }],
@@ -387,7 +390,8 @@ test('run summary: a failed, a waiting, an unknown workflow and a journal-only r
   assert.ok(!summaryLine(waiting).text.includes('synthesis-r3'), 'the summary does not name the waiting step');
   assert.match(waiting, /<p class="outcome-paused">[^]*?waiting for an answer at synthesis-r3<\/p>/, 'the paused line names the step that waits');
   assert.ok((await text(ID(8))).startsWith(`fixture-flow of ${ID(8).slice(0, 8)}`), 'an unknown workflow keeps its name, a run with no task its short id');
-  assert.equal(await text(ID(9)), 'Build of DH-1', 'a run Archon does not list shows its noun and task only (its verdict is the title badge)');
+  await listsRead(s);
+  assert.equal(await text(ID(9)), 'Build of DH-1 Task 1', 'a run Archon does not list shows its noun and its task with the title only (its verdict is the title badge)');
 });
 
 test('bookkeeping: completed and skipped script steps that are no gate are marks in the chart; a gate, an agent and a failed script step are bars', async (t) => {
@@ -631,11 +635,12 @@ test('no console running: no console line, the recorded history stays, no warnin
   assert.equal(s.stub.requests.length, 0, 'an unstarted console is not read');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(1)}`);
   assert.ok(run.includes(`${SIGN('done', 'Passed')}</h1>`), 'the recorded verdict stays, as the title badge (DH-1838)');
-  const graph = /<section class="panel graph-section">([\s\S]*?)<\/section>/.exec(run)?.[1] ?? '';
-  assert.match(graph, /<h2>Step graph<\/h2>/, 'the step graph section is drawn');
   assert.ok(!run.includes('no step graph is drawn') && !run.includes('class="muted idle"'), 'no console line in place of the graph');
   // The fixture's journal names an artifacts folder that is not this run's, so its record is refused and named, not read.
-  assert.match(graph, /Run record is unavailable: its artifacts folder is not this run&#39;s\./);
+  // DH-2897: with neither a record nor a console nobody knows its steps, so no graph is drawn.
+  assert.ok(!run.includes('panel graph-section'), 'no graph of steps nobody knows');
+  assert.ok(!run.includes('class="run-elsewhere"'), 'the record is on this computer, so nothing says it is not');
+  assert.match(run, /Recorded sources are not read: its artifacts folder is not this run&#39;s\./);
   assert.ok(!run.includes('step graph is unavailable') && !run.includes('Archon console is unavailable'), 'no console warning on the run page');
   assert.equal(s.stub.requests.length, 0);
 });
@@ -724,7 +729,7 @@ test('later reads: a failing list or detail read keeps the recorded rows and nam
   const s = await start(t);
   installDefinition(s.dir, 'hornbook-task', [['a', [], { kind: 'agent' }], ['b', ['a'], { kind: 'agent' }]]);
   s.add(runObject({ id: ID(40), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: ['a', 'b'] }), eventsFor({ a: { state: 'completed', kind: 'agent' }, b: { state: 'running' } }), definition('hornbook-task', [['a'], ['b', ['a']]]));
-  writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
+  journalOf(s.dir, recordedRun(s, ID(1), { steps: { a: { state: 'completed', ms: MIN }, b: { state: 'completed', ms: MIN } } }));
   const ok = await page(s.url, '/p/shop/workflows');
   assert.ok(ok.includes('data-node="b"'));
   s.stub.failing = { '/api/workflows/runs/': 500 };
@@ -863,7 +868,10 @@ nodes:
     const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
     const bar = barOf(html, step);
     assert.ok(bar, step);
-    assert.equal(bar.match(/<span class="model">([^<]+)</)?.[1] ?? null, expected, 'bar ' + n);
+    // DH-2897: a finished step's model stands in the list beside the graph, not in its box.
+    const named = html.split('<strong>' + step + '</strong> · ')[1]?.split('</div>')[0];
+    if (named) assert.doesNotMatch(bar, /class="model"/, 'no model in the box ' + n);
+    assert.equal((named ?? bar).match(/<span class="model">([^<]+)</)?.[1] ?? null, expected, 'bar ' + n);
     const card = html.split('data-card="' + step + '"')[1]?.split('</aside>')[0];
     if (expected) assert.ok(card?.includes(expected), 'card ' + n);
     else assert.doesNotMatch(card, /opus|gpt-6/);
@@ -1297,6 +1305,8 @@ test('today: runs settled today, pass rate and medians with their counts; earlie
   for (const q of ['', '?verdict=blocked&task=DH-9']) {
     const body = await page(s.url, `/p/shop/workflows${q}`);
     assert.equal(strip(body), `4 delivery runs today UTC 75% passed ${duration(20 * MIN)} median time · 3 runs $2.50 median cost · 4 runs`, `${q || 'no filter'}: the strip`);
+    const figures = [...body.split('<ul class="today"')[1].split('</ul>')[0].matchAll(/<b>([^<]*)<\/b>/g)].map((m) => m[1]);
+    assert.deepEqual(figures, ['4\u00a0delivery runs', '75%', '20\u00a0min 00\u00a0s', '$2.50'], 'a number and its unit share a line (DH-2897)');
   }
   writeJournal(s.dir, s.b, [{ run: ID(907), task: 'DH-1', verdict: 'passed', at: iso(-MIN), record: false, usd: 0 }]);
   const unmeasured = await page(s.url, '/p/shop/workflows');
@@ -1311,13 +1321,14 @@ test('today: runs settled today, pass rate and medians with their counts; earlie
 test('links: page 2 rows link their tasks, and a task\'s "All workflow runs" opens the list filtered to it', async (t) => {
   const s = await start(t);
   writeJournal(s.dir, s.b, Array.from({ length: 30 }, (_, i) => ({ run: ID(600 + i), task: i % 2 ? 'DH-9' : 'DH-1', verdict: 'passed', at: iso((40 - i) * MIN), cost: 1, usd: 1 })));
+  await listsRead(s);
   const body = await page(s.url, '/p/shop/workflows?page=2');
   const ids = runIds(body);
   assert.deepEqual(ids, Array.from({ length: 5 }, (_, i) => ID(625 + i)));
   for (const [i, id] of ids.entries()) {
     const row = body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
     const task = (25 + i) % 2 ? 'DH-9' : 'DH-1';
-    assert.match(row, new RegExp(`<td class="run-lead"><a class="task-link" href="/p/shop/task/${task}">${task}</a></td>`), `row ${id.slice(0, 8)} links its task`);
+    assert.match(row, new RegExp(`<td class="run-lead"><a class="task-link" href="/p/shop/task/${task}">${task}</a>${task === 'DH-1' ? ' <span class="run-title">Task 1</span>' : ''}</td>`), `row ${id.slice(0, 8)} links its task`);
   }
   const task = await page(s.url, '/p/shop/task/DH-1');
   assert.match(task, /<a href="\/p\/shop\/workflows\?task=DH-1">All workflow runs<\/a>/);
@@ -1458,7 +1469,7 @@ test('definition page', async (t) => {
 test('descriptions on three pages', async (t) => {
   const s = await start(t, { up: false });
   catalogueProject(s.dir);
-  writeJournal(s.dir, s.b, [{ run: ID(700), workflow: 'hornbook-groom', task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
+  journalOf(s.dir, recordedRun(s, ID(700), { workflow: 'hornbook-groom', steps: { 'review-a': { state: 'completed', ms: MIN } } }));
   const list = await page(s.url, '/p/shop/workflows');
   assert.equal(catalogueRow(list, 'hornbook-groom')[1], GROOM_ABOUT, 'on the list');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(700)}`);
@@ -1565,4 +1576,8 @@ test('narrow chips', () => {
   assert.doesNotMatch(label, /var\(--panel\)/);
   assert.match(chips, /(^|;)flex-wrap:nowrap(;|$)/, 'a chip group stays on one row');
   assert.match(chips, /(^|;)overflow-x:auto(;|$)/, 'the row scrolls sideways in its own box');
+  // DH-2897: the chosen filter stands first after its label.
+  const order = (css) => Number(/(?:^|;)order:(-?\d+)/.exec(css ?? '')?.[1] ?? 0);
+  const chosen = order(/\.fchip\[aria-current\]\{([^}]*)\}/.exec(narrow)?.[1]);
+  assert.ok(order(label) < chosen && chosen < 0, `label ${order(label)}, chosen ${chosen}, the other chips 0`);
 });

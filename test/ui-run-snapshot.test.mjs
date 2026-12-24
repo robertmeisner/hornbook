@@ -161,6 +161,25 @@ for (const [name, rows, statuses] of [
   });
 }
 
+// DH-2897: one rule says whether somebody cancelled a run (cancellation, src/ui-run-reason.mjs). Without a name it reads the
+// run's record, so only an unsuccessful row opens one.
+const recorded = { stopped: { status: 'cancelled', nodes: { implement: 'stopped' }, problems: ['run status is cancelled'] },
+  faulty: { status: 'failed', nodes: { implement: 'failed' }, problems: ['private'] } };
+const ended = (run, verdict, extra = {}) => JSON.stringify({ run, workflow: 'hornbook-task', verdict, at, artifacts: path.join('artifacts', run), ...extra });
+place('cancels', [ended('named', 'blocked', { cancelledBy: 'human:private' }), ended('stopped', 'blocked'), ended('faulty', 'blocked'), ended('gone', 'failed'),
+  ended('limit', 'blocked', { cancelledBy: 'human:private', stopped: 'private limit' }), ended('fine', 'passed'), ended('killed', 'interrupted')]);
+for (const [run, record] of Object.entries(recorded)) writeFile(path.join(root, 'cancels', 'artifacts', run, 'run-record.json'), JSON.stringify({ run, verdict: 'blocked', ...record }));
+test('a run somebody cancelled is exported as cancelled, with and without a name, and one that ended by itself keeps its word', () => {
+  const { status, stdout, stderr, trace } = invoke('cancels', 'one');
+  assert.equal(status, 0, stderr);
+  assert.doesNotMatch(stdout, /private/);
+  const report = JSON.parse(stdout);
+  assert.equal(report.version, 1);
+  const word = (run) => report.runs.find((r) => r.run === sha256(run)).status;
+  assert.deepEqual(['named', 'stopped', 'faulty', 'gone', 'limit', 'fine', 'killed'].map(word), ['cancelled', 'cancelled', 'blocked', 'failed', 'blocked', 'passed', 'interrupted']);
+  assert.ok(!trace.includes(path.join('artifacts', 'fine')), 'a passed run is not looked up');
+});
+
 db?.close();
 
 test('failed fresh reads preserve history and never load cached activity', t => {

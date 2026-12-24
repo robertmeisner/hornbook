@@ -4,7 +4,8 @@ import path from 'node:path';
 import { engineHomes } from './archon-home.mjs';
 import { assertStoreSeparate, manifestPath, statePath, within } from './names.mjs';
 import { checkoutOf, runOwner } from './report.mjs';
-import { readRunJournal, runJournalRows } from './runs.mjs';
+import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
+import { UNSUCCESSFUL, cancellation } from './ui-run-reason.mjs';
 import { ACTIVE } from './ui-workflows.mjs';
 import { sha256, userHome } from './util.mjs';
 
@@ -77,7 +78,7 @@ export function runSnapshot(args, opts) {
     if (!row.verdict && attempts.has(key)) continue;
     const { run, task = attempts.get(key)?.task, workflow, verdict } = row;
     const item = { run, task, workflow, verdict, attempt, at: new Date(row.at).toISOString(),
-      status: verdicts.has(verdict) ? verdict : 'unknown' };
+      status: verdicts.has(verdict) ? verdict : 'unknown', row };
     attempts.set(key, item);
     if ((latest.get(row.run)?.attempt ?? -1) <= attempt) latest.set(row.run, item);
   }
@@ -88,7 +89,13 @@ export function runSnapshot(args, opts) {
   if (latest.size) {
     try { confirmActivity(dir, latest); } catch { /* Unconfirmed launches remain unknown. */ }
   }
-  const runs = [...attempts.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100).map(row => ({
+  const newest = [...attempts.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100);
+  // DH-2897: whether somebody cancelled a run can need its record, so only an unsuccessful one opens it.
+  const readRecord = runRecordReader(dir);
+  for (const item of newest) {
+    if (UNSUCCESSFUL.has(item.status) && cancellation(item.row, readRecord(item.row.artifacts).record)) item.status = 'cancelled';
+  }
+  const runs = newest.map(row => ({
     run: runHash(row.run), attempt: sha256(row.run + '#' + row.attempt), at: row.at, status: row.status,
     ...(typeof row.task === 'string' && /^[A-Z]{1,10}-[1-9]\d{0,8}$/.test(row.task) && { task: row.task }),
     ...(workflows.has(row.workflow) && { workflow: row.workflow }),

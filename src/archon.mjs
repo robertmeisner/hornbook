@@ -1380,9 +1380,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     if (verdict?.limit) { outcome = 'limit-reached'; limit = verdict.limit; }
     else if (verdict) problems.push(...verdict.problems);
   }
-  // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
-  // in the runs report. A failed node with no error text is left out.
-  const nodeErrors = Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text));
+  const nodeErrors = nodeErrorsOf(detail.nodes);
   // A provider content-policy refusal leads the problems, so the implement-limit row below no longer reads it as tries run out (DH-1721).
   const providerRefusal = refusalOf(nodeErrors);
   if (providerRefusal) {
@@ -6290,6 +6288,13 @@ export function integrityProblems(provenance, detail) {
     problems.push(`limit outcome: the run's worktree has uncommitted files: ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ` and ${lines.length - 5} more` : ''}`);
   }
   return problems;
+}
+
+// What Archon says each failed node died of, on one line of at most 1,000 characters (300 before DH-2897), so the runs
+// report can tell a provider failure from the others. A failed node with no error text is left out.
+export function nodeErrorsOf(nodes) {
+  return Object.fromEntries((nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string')
+    .map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 1000)]).filter(([, text]) => text));
 }
 
 // What a failed groom run's problem list means: a clean limit outcome applies the final proposal, every other recorded

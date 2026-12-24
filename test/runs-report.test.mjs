@@ -187,10 +187,22 @@ test('a build that was cancelled before any step failed counts as interrupted, n
   // A failed step that names no cause still blocks; a planned fast-lane stop keeps its own column.
   add('step', 'r2', { nodes: { 'save-review-r1': 'failed' } });
   add('fast-lane', 'r2', { problems: ['review not started: fast lane check failed; use the full route'] });
+  // Reused checks (the lines hb itself writes): the final commit's key is unknown while the final gate has not completed, which
+  // is no failure; a key no gate printed, or one that differs after a completed final gate, is.
+  const { checksProblems } = await import('../src/archon.mjs');
+  const checks = [{ name: 'test', key: 'k1', reused: true }], verify = [{ nodeId: 'verify', state: 'completed', outputPreview: 'checks key k1 reused from implement' }];
+  const [unknownKey, ...rest] = checksProblems(verify, checks, null);
+  assert.match(unknownKey, /^checks mismatch: .* key is none$/); assert.deepEqual(rest, []);
+  const nodes = { implement: 'completed', verify: 'completed', 'review-r1': 'running' };
+  add('unknown-key', 'r3', { nodes, problems: ['gate final-gate is absent', gone, unknownKey] });
+  add('other-key', 'r3', { nodes, problems: ['gate final-gate is absent', ...checksProblems(verify, checks, 'k2')] });
+  add('unprinted-key', 'r3', { nodes, problems: checksProblems([], checks, 'k1') });
+  add('final-gate-done', 'r3', { nodes: { ...nodes, 'final-gate': 'completed' }, problems: checksProblems(verify, checks, 'k2') });
   const { releases } = await j.report();
   const counts = ({ builds, blocked, interrupted, fastLaneStops, causes }) => ({ builds, blocked, interrupted, fastLaneStops, causes });
   assert.deepEqual(counts(releases[0]), { builds: 6, blocked: 6, interrupted: 3, fastLaneStops: 0, causes: { harness: 2, provider: 1, task: 3, unclassified: 0 } });
   assert.deepEqual(counts(releases[1]), { builds: 1, blocked: 1, interrupted: 0, fastLaneStops: 1, causes: { harness: 0, provider: 0, task: 0, unclassified: 1 } });
+  assert.deepEqual(counts(releases[2]), { builds: 2, blocked: 2, interrupted: 2, fastLaneStops: 0, causes: { harness: 2, provider: 0, task: 0, unclassified: 0 } });
 });
 
 test('selftest runs are counted apart as passed, probe blocks or other and never as builds', async () => {

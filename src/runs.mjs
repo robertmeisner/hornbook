@@ -184,12 +184,14 @@ export function isFastLaneStop(record, verdict) {
     || Object.entries(objectOf(record?.nodeErrors)).some(([n, e]) => /^save-review-r\d+$/.test(n) && typeof e === 'string' && e.includes('GATE FAILED: fast lane stopped by review'));
 }
 
-// A build cancelled before anything failed (DH-2835): no failed step, and no cause once the lines every cancel can leave, a
-// removed worktree and gates never reached, are set aside.
+// A build cancelled before anything failed (DH-2835): no failed step, and no cause once the lines a cancel itself can leave are
+// set aside: a removed worktree, gates never reached, and reused checks with no final commit to compare their key with.
 function isCleanCancel(record, verdict) {
   if (record.status !== 'cancelled' || verdict === 'passed' || verdict === 'paused') return false;
-  const problems = problemsOf(record).filter((p) => !/^gate \S+ is (?!failed)/.test(p) && !(p.startsWith('worktree ') && p.includes(' is gone')));
-  return !Object.values(objectOf(record.nodes)).includes('failed') && blockCause({ ...record, problems }) === 'unclassified';
+  const nodes = objectOf(record.nodes);
+  const problems = problemsOf(record).filter((p) => !/^gate \S+ is (?!failed)/.test(p) && !(p.startsWith('worktree ') && p.includes(' is gone'))
+    && !(nodes['final-gate'] !== 'completed' && p.startsWith('checks mismatch: the reused checks are for key ')));
+  return !Object.values(nodes).includes('failed') && blockCause({ ...record, problems }) === 'unclassified';
 }
 
 // A selftest run is passed, a probe block or other.

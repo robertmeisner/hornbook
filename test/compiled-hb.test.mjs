@@ -40,8 +40,7 @@ test('under Bun a started script gets the switch, and hb started as a command ne
   assert.deepEqual(startEnv(env, { script: false, bun: true }), { env });
   assert.deepEqual(env, { PATH: '/bin', HB_PROJECT: '/p' }, 'the given environment is not changed');
   // With no environment given, the start's environment is this process's, as a start without env would inherit.
-  assert.equal(startEnv(undefined, { bun: true }).env.PATH, process.env.PATH);
-  assert.equal(startEnv(undefined, { bun: true }).env.BUN_BE_BUN, '1');
+  assert.deepEqual(startEnv(undefined, { bun: true }), { env: { ...process.env, BUN_BE_BUN: '1' } });
   // The supervisor of a protected launch starts with an empty environment; under Bun it holds only the switch.
   assert.deepEqual(startEnv({}, { bun: true }), { env: { BUN_BE_BUN: '1' } });
 });

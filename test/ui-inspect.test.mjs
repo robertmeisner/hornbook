@@ -10,7 +10,7 @@ import http from 'node:http';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { inspect as drawShots, inspectCommand, withPage } from '../src/ui-inspect.mjs';
+import { inspect as drawShots, inspectCommand, openBrowser as startBrowser, withPage } from '../src/ui-inspect.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -146,6 +146,71 @@ test('close removes a profile recreated by a late write and preserves its neighb
   assert.ok(recreated);
   assert.equal(fs.existsSync(browser.profile), false, 'late profile survived shutdown');
   assert.equal(fs.readFileSync(marker, 'utf8'), 'unrelated');
+});
+
+// DH-2851: a script that stands in for the browser: it answers every command on its pipes 3 and 4 and runs `onClose` when
+// asked to close. There `profile` is its profile folder and `helper(code)` starts a program that holds the same pipes.
+function standIn(name, onClose) {
+  const file = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'stand-in-')), `${name}.cjs`);
+  fs.writeFileSync(file, `#!${process.execPath}
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+const profile = process.argv.find((a) => a.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
+const helper = (code) => spawn(process.execPath, ['-e', code, profile, __dirname], { stdio: ['ignore', 'ignore', 2, 3, 4], windowsHide: true });
+let text = '';
+for (const chunk = Buffer.alloc(4096); ;) {
+  const size = fs.readSync(3, chunk);
+  if (!size) process.exit(0);
+  const lines = (text + chunk.subarray(0, size)).split('\\0');
+  text = lines.pop();
+  for (const { id, method } of lines.map((line) => JSON.parse(line))) {
+    if (method === 'Browser.close') { ${onClose} } else fs.writeSync(4, JSON.stringify({ id, result: {} }) + '\\0');
+  }
+}
+`, { mode: 0o755 });
+  return file;
+}
+const noScripts = process.platform === 'win32' && 'a script cannot stand in for the browser on Windows';
+const assertEnded = (browser) => {
+  assert.throws(() => process.kill(browser.pid, 0), { code: 'ESRCH' }, 'the browser process is gone');
+  assert.equal(fs.existsSync(browser.profile), false, 'the profile folder is removed');
+};
+
+test("a helper that keeps the browser's pipes does not fail a finished inspection", { skip: noScripts }, async (t) => {
+  const file = standIn('keeps-pipes', "fs.writeFileSync(__dirname + '/pid', String(helper('setTimeout(() => {}, 120000)').pid)); process.exit(0);");
+  const browser = await startBrowser(file, { profileIn: TEST_TMP, helperMs: 100 });
+  let pid;
+  t.after(() => { if (pid) try { process.kill(pid, 'SIGKILL'); } catch {} });
+  try { await browser.close(); } finally { pid = Number(fs.readFileSync(path.join(path.dirname(file), 'pid'), 'utf8')); }
+  assert.doesNotThrow(() => process.kill(pid, 0), 'the helper still runs');
+  assertEnded(browser);
+});
+
+test('a helper that still writes into the profile is waited for before the profile is removed', { skip: noScripts }, async () => {
+  // The stand-in ends only once its helper has written, so the helper is always the later one.
+  const file = standIn('writes-late', `helper(\`
+    const fs = require('node:fs');
+    const [, profile, dir] = process.argv;
+    let writes = 0;
+    const timer = setInterval(() => {
+      fs.mkdirSync(profile, { recursive: true });
+      fs.writeFileSync(profile + '/late', String(writes));
+      if (++writes === 40) { clearInterval(timer); fs.writeFileSync(dir + '/ended', ''); }
+    }, 50);
+  \`); while (!fs.existsSync(profile + '/late')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); process.exit(0);`);
+  const browser = await startBrowser(file, { profileIn: TEST_TMP, helperMs: 60000 });
+  await browser.close();
+  assert.ok(fs.existsSync(path.join(path.dirname(file), 'ended')), 'the helper has ended');
+  assertEnded(browser);
+});
+
+test('a browser that does not answer the close is ended by force, and one that cannot start says why', { skip: noScripts }, async () => {
+  const deaf = await startBrowser(standIn('deaf', ''), { profileIn: TEST_TMP });
+  await deaf.close();
+  assertEnded(deaf);
+  const broken = path.join(TEST_TMP, 'no-interpreter');
+  fs.writeFileSync(broken, `#!${path.join(TEST_TMP, 'no-such-interpreter')}\n`, { mode: 0o755 });
+  await assert.rejects(startBrowser(broken, { profileIn: TEST_TMP }), { code: 'ENOENT' });
 });
 
 // DH-2753: only the browser's own report tells; a page without WebGL can still have waited for the drivers.

@@ -50,7 +50,7 @@ With `--yes`, each listed run goes into `.hornbook/records-archive/<run-id>.tar.
 
 To restore a run, unpack its archive into an empty folder with `tar -xzf <run-id>.tar.gz`; move `artifacts/` and `logs/` back into the Archon workspace folder and the `last-run-*.log` file back into `.hornbook/`. Check the archive first against the `sha256` its index line records.
 
-`hb profile`, `hb runs report`, `hb metrics` and `hb ui` read an archived run as a missing record, as they read any run whose files are gone.
+`hb profile`, `hb runs report`, `hb metrics` and `hb ui` read an archived run as a missing record, as they read any run whose files are gone. The Builds table of `hb runs report` still counts such a build, from its receipt in the ledger ([Why builds stopped](runs.md#why-builds-stopped)).
 
 ## Workflow copies of finished runs
 

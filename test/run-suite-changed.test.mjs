@@ -10,6 +10,8 @@
 // repeats, or to the app's Dark theme and its photo, which the page wears, selects test/site.test.mjs.
 // DH-2745: a change to a guide page, document, policy or skill selects none of the seven files with slow setup for its text alone.
 // DH-2654: a change to a model set selects the tests that read the shipped sets, those that read one set by name included.
+// DH-2841: a changed help text starts test/command-help.test.mjs, which holds the cases that read the help, and none of the
+// seven slow files they came from.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -86,6 +88,11 @@ const SETS = ['model-sets/mix.yaml', 'model-sets/new-set.yaml'];
 const SET_READERS = ['deepseek', 'dh-785-init-model-set', 'metrics-cohorts', 'model-set-sonnet', 'model-sets', 'models', 'skill-text']
   .map((name) => `test/${name}.test.mjs`);
 for (const file of [...SETS, ...SET_READERS]) write(file, '\n');
+// DH-2841: the help texts, the seven files whose cases read them before, and the light file that holds those cases now.
+const HELP_READERS = ['delivery-entry', 'next-step', 'person-name', 'promote', 'release-command', 'run-message', 'run-settled-check']
+  .map((name) => `test/${name}.test.mjs`);
+const HELP_CASES = 'test/command-help.test.mjs';
+for (const file of [...HELP_READERS, HELP_CASES, 'src/help-text.mjs']) write(file, '\n');
 // Two unrelated tests keep the three UI tests within the two-thirds cap.
 write('test/pad-a.test.mjs', '\n');
 write('test/pad-b.test.mjs', '\n');
@@ -129,6 +136,13 @@ test('a changed program starts the file of the nine that tests it', () => {
     const { files } = changedSelection(base, dir);
     for (const name of names.split(' ')) assert.ok(files.includes(`test/${name}.test.mjs`), `${program}: ${name}`);
   }
+});
+
+test('a changed help text starts none of the seven slow files that once read it, only the light file with their cases', () => {
+  change('src/help-text.mjs', '// changed\n', 'change a help text');
+  const { union } = changedSelection(base, dir);
+  assert.deepEqual(union.filter((file) => HELP_READERS.includes(file)), [], 'a changed help text starts slow files');
+  assert.ok(union.includes(HELP_CASES), HELP_CASES);
 });
 
 test('a change to a document the copied-documents rule does not read does not select its test', () => {

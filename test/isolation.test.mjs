@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { CLI_TIMEOUT_MS, cliIdentity } from '../src/cli-origin.mjs';
 import { storeDir } from '../src/util.mjs';
 import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -136,6 +137,18 @@ test('isolatedEnv points TMPDIR, TMP and TEMP at a folder under the folder it is
   const tmp = path.join(dir, 'iso-tmp');
   assert.deepEqual([env.TMPDIR, env.TMP, env.TEMP], [tmp, tmp, tmp]);
   assert.ok(fs.statSync(tmp).isDirectory());
+});
+
+// Windows keeps the person's PATH: a link there needs a right that not every person has.
+test("a test never starts the hb the person has installed: this checkout's own comes first", { skip: process.platform === 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-path-'));
+  const mark = path.join(dir, 'started');
+  const installed = path.join(dir, 'installed');
+  fs.mkdirSync(installed);
+  fs.writeFileSync(path.join(installed, 'hb'), `#!/bin/sh\necho started > '${mark}'\n`, { mode: 0o755 });
+  const env = isolatedEnv({ ...process.env, PATH: `${installed}${path.delimiter}${process.env.PATH}` }, dir);
+  assert.equal(cliIdentity(env, CLI_TIMEOUT_MS).state, 'same', "the hb a test finds on its PATH is the person's, not this checkout's");
+  assert.equal(fs.existsSync(mark), false, "the person's hb was started");
 });
 
 test('isolatedEnv gives a new repository the hooks and info folders and none of the sample hooks', () => {

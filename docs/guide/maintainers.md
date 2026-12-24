@@ -1,6 +1,6 @@
 # Hornbook guide: maintainers
 
-This page is for maintainers of this guide: preparing a local review candidate and building a Bun-compiled hb; `hb task docs refresh` fills the Backlog.md browser copy, not the `hb ui` Documents view.
+This page is for maintainers of this guide: publishing a version of Hornbook, preparing a local review candidate and building a Bun-compiled hb; `hb task docs refresh` fills the Backlog.md browser copy, not the `hb ui` Documents view.
 
 ## For maintainers of this guide
 
@@ -36,7 +36,7 @@ Doctor's claim list and stale-claim check use `who` and therefore omit DONE clai
 
 `hb task docs refresh` fills the Backlog.md browser copy of the documents; the Documents view of `hb ui` is separate, read-only and reads the committed Markdown of the project's `HEAD` at page start (root Markdown files and Markdown under `docs/`, searchable by name and text), so it needs no refresh. Run `hb task docs refresh --as <actor>` to copy the project documents from the current commit into the backlog browser. Use `--commit <ref>` to select a commit and `--dry-run` to preview. Edit the source files, then refresh again. Each topic file under `docs/guide/` of that commit (a name of lowercase letters, digits and hyphens, ending in `.md`) is copied as one more document after the fixed ones, titled `Guide <name>`; other files and subfolders there are ignored, and a commit without a `docs/guide/` folder copies the fixed documents only. The copy of a topic file that no longer exists in the commit is removed and reported as `<id> <source> removed`.
 
-Grooming proposes a parent and complete inline-list child drafts when criteria or plan steps exceed 10 (L or XL by that measure), independent of characters and paths, unless Implementation Notes record a coordinator decision to keep the task whole or the task is fixed, which is never split and needs no such decision. Smaller tasks retain the split decision and budget rules.
+Grooming proposes a parent and complete inline-list child drafts when criteria or plan steps exceed 6, or 8 when the [task size](task-size.md) is `large`, independent of characters and paths, unless Implementation Notes record a coordinator decision to keep the task whole or the task is fixed, which is never split and needs no such decision. Smaller tasks retain the split decision and budget rules.
 
 The run detail of `hb ui` (`src/ui-run-detail.mjs`) reuses the `hb metrics` extraction in `src/metrics-tools.mjs` (`collectRunToolEvidence`, `claudeHookOutcome`, `claudeLoads`, `readClaudeStep`, `readArchonLog`), so a change to how tools, hooks or loads are counted changes both. It reads only sources inside `archonBase()`, the page's Archon home.
 
@@ -151,15 +151,38 @@ When a command yields, retain its complete result and command, session or cell h
 
 For example, in Codex, retain the whole `exec_command` result, including its output and `session_id`. If it reports a session, pass that `session_id` to `write_stdin` and retain each result until it exits. If an outer exec cell yields a cell ID, use that ID with its documented `wait` operation instead. These are host-specific facilities; other hosts can name them differently.
 
-## Private promotion in the Hornbook repository
+## Publishing a version
 
-Keep development activations and routine checks on isolated filesystem staging.
+These steps publish a version of Hornbook itself as a release on GitHub, with notes that tell readers what changed. Only the coordinator takes them. The three steps marked **owner's word** need the owner's explicit current authorization for this version; a yes to one of them is no yes to the next. Development activations and routine checks stay on isolated filesystem staging.
 
-**The following promotion procedure applies only before migration starts.** Only the coordinator transfers checked daily work to private GitHub `codex/hornbook-delivery`. Record its full SHA and GitHub `main` SHA. With separate approval for hosted minutes, run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref codex/hornbook-delivery -f full=true` once on the finished batch.
+Run the commands from the Hornbook checkout unless a step says otherwise, with `gh` signed in to github.com. `<version>` is a number such as `0.12.722`, and `<commit>` is the full id that step 4 prints.
 
-Use authenticated `gh` and `node scripts/verify-release.mjs --run <run-id> --delivery <delivery-sha> --main <main-sha>` with the Actions run ID and recorded tips. Require successful suite and smoke steps on Linux, Windows and macOS in one current attempt. Stop on failure or moved refs. Repair locally and repeat full testing on any changed candidate.
+1. **Let the version soak.** Run `node bin/hb.mjs soak`. It says whether the active version has done enough real work here ([soak](soak.md)). To publish without waiting, write the reason on the task.
+2. **Write the entry.** Add `## [<version>] - <date>` with its text to [CHANGELOG.md](../../CHANGELOG.md), under `## Unreleased`. Say in plain words what a reader will notice, without task numbers. Commit it on `main` on top of the activation of that version. No later activation may come between, because the version is read from `package.json` at the commit you publish.
+3. **Have the entry checked.** Somebody who did not write it compares each statement with the code. Correct the entry until they agree.
+4. **Make the public copy and sweep it.** Follow [Making a public copy of main's history](#making-a-public-copy-of-mains-history): make the copy, for example in `../hornbook-public.git`, clear every match its scan reports and have the exact copy reviewed. `git -C ../hornbook-public.git rev-parse main` prints `<commit>`, the commit to publish. The copy has commit ids of its own, so an id from this checkout does not work.
+5. **Try it as a user would.** Clone the copy into a new folder with `git clone ../hornbook-public.git <new-folder>`. With that hb, set up a new test project as the README describes, with this folder in place of the GitHub address. Then update a second test project from the last published version as the entry describes. Set `ARCHON_HOME` to a new folder for both. `hb cut` names these two trials as well.
+6. **Push `main` (owner's word).** Run `git -C ../hornbook-public.git push https://github.com/robertmeisner/hornbook.git main`. It sends that one branch and no tag. If Git refuses the push, stop and find out why; never force it.
+7. **Start the full hosted run (owner's word).** Read the entry once more first: a later correction makes a new commit, and that needs a new run. Then run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref main -f full=true` once. It tests exactly the commit that `main` holds, so push nothing more to `main` until the version is out. The run ID is the number in the run's address in Actions. After a failure, repair locally and start again at step 4 with the new commit. If nothing in the project needs a repair, start a new run or repeat all jobs, never the failed ones alone, again with the owner's word ([the hosted run](../testing.md#the-hosted-run)).
+8. **Run the release check.** Run `node scripts/verify-release.mjs --run <run-id> --commit <commit>`. It reads GitHub and changes nothing there. If the version may not go out, it says why and exits 1. Otherwise it writes the release notes to a file in the system's temporary folder and prints the two commands of step 9. Read the notes.
+9. **Push the two tags and create the release (owner's word).** In the public copy, which holds the commit, run the two printed commands as they stand, right after the check:
 
-With separate authority, rerun the verifier immediately before fast-forwarding private `main` to the identical verified SHA. Require unchanged tips, run and attempt. No rebuild, tag or publication follows. See the source repository’s `docs/testing.md` for the hosted procedure.
+   ```sh
+   git push --atomic https://github.com/robertmeisner/hornbook.git <commit>:refs/tags/v<version> <commit>:refs/tags/<version>
+   gh release create v<version> --repo robertmeisner/hornbook --verify-tag --title v<version> --notes-file '<file>'
+   ```
+
+   The first sends both tags or none. If only the second fails, repeat it alone: the release check refuses a version whose tags exist.
+10. **Look at the result.**
+    - `gh release view --repo robertmeisner/hornbook --json tagName,isDraft,url` shows the latest release. It must name `v<version>` and `"isDraft":false`.
+    - Open the release page and follow the links in its notes.
+    - `git clone --branch <version> https://github.com/robertmeisner/hornbook.git <another-new-folder>` checks out the plain tag, and `node <another-new-folder>/bin/hb.mjs --version` names the version.
+    - Record the links to the release and the run on the task: `node bin/hb.mjs task lesson "<links>" --task <id> --as <you>`.
+
+**What the two tags are for.** Both point to the same commit, but they have different readers:
+
+- `v<version>` marks a published version and carries the GitHub release. hb looks for it when it compares published versions: `hb cut` starts its list of tasks at the newest one.
+- `<version>`, without the `v`, is the tag that hb's own update advice tells people to check out, and that other harnesses pin.
 
 ## Preparing a local review candidate
 

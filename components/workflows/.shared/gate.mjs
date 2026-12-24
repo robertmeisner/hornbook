@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, machineSnapshot, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, psGroupMembers, whenReady } from './process-tree.mjs';
+import { reproductionFault } from './reproduction.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
 import { PROSE, wordMergeFile } from './wordmerge.mjs';
@@ -3424,6 +3425,8 @@ function integrateArgs(message) {
   return { task: m[1], target: m[2], reviewed: m[3], suffix };
 }
 const gitOut = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() : null; };
+// Why a git call failed, in one short line: the error that ended it, then the end of its output, where its error output stands.
+const gitFailure = (r) => `${r.error ? `${r.error.message}: ` : ''}${`${r.stdout ?? ''}${r.stderr ?? ''}`.trim().split('\n').slice(-3).join(' ').slice(-1000)}`;
 const IDENTITY = { GIT_AUTHOR_NAME: 'hb-integrate', GIT_AUTHOR_EMAIL: 'hb-integrate@localhost', GIT_COMMITTER_NAME: 'hb-integrate', GIT_COMMITTER_EMAIL: 'hb-integrate@localhost' };
 
 // A real two-parent merge of the reviewed head into the pinned target, in this worktree only. It never writes the
@@ -3439,8 +3442,7 @@ function integrateMerge(message) {
     { encoding: 'utf8', env: { ...process.env, ...IDENTITY }, windowsHide: true });
   if (res.status !== 0) {
     git('merge', '--abort');
-    const spawnError = res.error ? `${res.error.message}: ` : '';
-    die(`merging ${reviewed} into ${target} failed: ${spawnError}${`${res.stdout ?? ''}${res.stderr ?? ''}`.trim().split('\n').slice(-3).join(' ')}`);
+    die(`merging ${reviewed} into ${target} failed: ${gitFailure(res)}`);
   }
   console.log(`merged ${reviewed} into ${target}: ${gitOut('rev-parse', 'HEAD')}`);
 }
@@ -3495,7 +3497,7 @@ async function conflictPrepare(outDir, message) {
   const conflicted = (gitOut('-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U') ?? '').split('\n').filter(Boolean).sort();
   if (res.status !== 0 && !conflicted.length) {
     git('merge', '--abort');
-    die(`merging ${ref} failed with no conflicted file: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
+    die(`merging ${ref} failed with no conflicted file: ${gitFailure(res)}`);
   }
   // DH-1785: the documentation files the lane would word-merge are merged word by word first, as the lane does; a file
   // with no block left is staged, and the agent runs only when a conflicted file is left.
@@ -3639,7 +3641,7 @@ async function conflictFinish(outDir, flag) {
   const subject = `Merge ${c.ref} into hb/task/${c.task} (hornbook-conflict)`;
   const commit = spawnSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', subject],
     { encoding: 'utf8', env: { ...process.env, ...CONFLICT_IDENTITY }, windowsHide: true });
-  if (commit.status !== 0) refuse(`cannot commit the merge: ${(commit.stdout + commit.stderr).trim().split('\n').slice(-3).join(' ')}`);
+  if (commit.status !== 0) refuse(`cannot commit the merge: ${gitFailure(commit)}`);
   const parents = (gitOut('rev-list', '--parents', '-n', '1', 'HEAD') ?? '').split(' ').slice(1);
   if (parents.join(' ') !== `${c.head} ${c.theirs}`) refuse(`the merge commit has parents ${parents.join(' ')}, not ${c.head} ${c.theirs}`);
   // DH-1364: the merged tree must hold the release the integration branch holds, which may be newer than the run's own.
@@ -3863,6 +3865,15 @@ function ownRegressions(file, earlier) {
   return labels.includes('regression') && labels.every((x) => ['regression', 'suite-only', 'known'].includes(x));
 }
 
+// The fault of the build's reproduction.json (DH-2694), or null. Only the implement loop of hornbook-task can send a builder
+// back: the try after a coordinator's answer, which still has its stop pending, runs once and a resumed run has no builder,
+// so there the reviewer judges the record. The commits gate has already read the provenance and the integration branch.
+function unprovenBuild(outDir, resumed) {
+  if (resumed || pendingStop(outDir)) return null;
+  const { workflow, claimBaseline } = readJson(path.join(outDir, 'provenance.json'));
+  return currentWorkflow(workflow) === 'hornbook-task' ? reproductionFault(outDir, claimBaseline, routeRef(process.env.HB_INTEGRATION_BRANCH.trim())) : null;
+}
+
 async function implementComplete(outDir, final = false, maxTries = '5') {
   checkTaskContext(outDir);
   const file = path.join(outDir, 'implement-status.json');
@@ -3932,11 +3943,13 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   if (!decisions.length && !error && status.complete) {
     writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running', checks: 'not-run' });
     const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
+    let unproven = null;
     if (result.status !== 0) items.push(`run: commits gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
     else if (notClean()) items.push('run: the worktree is not clean: commit the remaining changes, then report complete again');
     // A declared `checks: none` release has no check to run: the stop check records the gate not applicable and runs no
     // suite, setup or heavy-check slot.
     else if (notApplicable(outDir, 'implement')) checksState = 'not-applicable';
+    else if ((unproven = unprovenBuild(outDir, resumed))) items.push(`run: ${unproven}`);
     else {
       fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
       const before = blockedChecks(outDir);

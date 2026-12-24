@@ -1,0 +1,6 @@
+# The run config hb passes to every run it starts (spawnTaskArchon in task-launch.mjs): a request the provider's safety
+# check flags ends the step, where Claude Code would otherwise ask an older model and stay on it.
+# It is set here and not in stepEnv, because the pinned Archon deletes this CLAUDE_CODE_* variable from its own
+# environment at startup; the env entries of a run config reach the steps after that.
+env:
+  CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1"

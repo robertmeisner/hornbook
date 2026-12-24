@@ -20,20 +20,21 @@ For example, a bedtime app for night-shift parents fuses radio drama, a lighthou
 ## What you decide, one command each
 
 - Get the exact accept line at ACCEPTANCE: `hb task next-step <id> --as <you>`
-- Accept, after checking the integrated result against each acceptance criterion (`hb task show <id>`): `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<your decision and where>" --as <you>`. If the printed stage is not DONE, the receipt stays and exit 1 explains why.
+- Accept, after checking the result against its criteria (`hb task show <id>`): `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<decision and where>" --as <you>`. Short of DONE, the receipt stays; exit 1 says why.
+- Accept several, each in its own words: `hb task accept --batch <file> --as <you>` (see `--help`)
 - Reject: `hb task reject <id> --to <STAGE> --reason "<why>" --channel "<your words>" --as <you>`
 - As a human owner, delegate for one task or all (`*`): `hb task delegate <id|*> --role owner --delegate <actor> --channel "<your words>" --as <you>`
 
-If version, verify receipt or integrated commit moved, acceptance writes nothing. Check fresh evidence and decide again.
+If values moved, nothing is written. Check fresh evidence and decide again.
 
 ## The harness settings are yours
 
 A human or agent owner or ledger-wide owner delegate can change settings and role defaults. Agents use their own words for `--channel`. The commit names their role or delegation.
 
-- `hb task set parallel.max|parallel.additive|parallel.exclusive|integration|fastLane|goalFit|maxRunChars|pumpConfirm|keepQuotes|admission <value> --channel "<why and where>" --as <you>`
+- `hb task set parallel.max|parallel.additive|parallel.exclusive|integration|fastLane|taskSize|goalFit|maxRunChars|pumpConfirm|keepQuotes|admission <value> --channel "<why and where>" --as <you>`
 - `hb task role-default <role>=<value> --channel "<why>" --as <you>` for `po`, `coordinator` or `implementer`.
 
-`admission` is `auto` when unset: `hb deliver` admits launches below `parallel.max` and checks capacity again for integration. `declared` requires a typed declaration per launch. Coordinator and product owner defaults may also set shared-file lists `parallel.additive` and `parallel.exclusive` (which replaces the defaults). `keepQuotes` is `true` when unset; `false` makes handovers and role defaults store a summary, not the words. Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings.
+`admission` is `auto` when unset: `hb deliver` admits launches below `parallel.max` and rechecks capacity for integration. `declared` requires a typed declaration per launch. Coordinator and product owner defaults may also set shared-file lists `parallel.additive` and `parallel.exclusive` (replaces the defaults). `keepQuotes` is `true` when unset; `false` makes handovers and role defaults store a summary, not the words. Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings.
 
 ## What you never do
 

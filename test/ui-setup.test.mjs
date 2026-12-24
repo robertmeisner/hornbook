@@ -239,7 +239,7 @@ test('settings case: the step mapping, efforts, profiles and each setting match 
     assert.equal(setting('Spend limit dayUsd'), `Spend limit dayUsd 40 ${manifest}`);
     assert.equal(setting('Checks'), `Checks test: npm test ${manifest}`);
     assert.equal(setting('LFS in runs'), `LFS in runs pointers ${manifest}`);
-    assert.match(setting('Fast lane'), /^Fast lane on; maxFiles 2, maxLines 120, maxSupportFiles 6, maxSupportLines 600; auto selection off /);
+    assert.match(setting('Fast lane'), /^Fast lane on; task size small, up to 3 criteria; maxFiles 2, maxLines 120, maxSupportFiles 6, maxSupportLines 600; auto selection off /);
     assert.match(setting('Fast lane'), ledger);
     assert.match(setting('Parallel places'), /^Parallel places 5 /);
     assert.match(setting('Parallel places'), ledger);

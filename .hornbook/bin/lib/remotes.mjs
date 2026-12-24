@@ -275,7 +275,10 @@ function boundRoute(route) {
 
 // Why each command that cannot tell the private workflow remote from public origin stays unavailable on a private route.
 const UNROUTED = {
-  clean: 'it deletes run branches and Hornbook refs on origin',
+  // Plain hb clean works there, for the folders of landings only (DH-2562).
+  'clean --archive': "it takes folders by origin's backlog and branches; plain hb clean removes the folders of proven landings here",
+  'clean --records': "it reads finished tasks from origin's backlog",
+  'clean --completed-worktrees-only': 'it deletes run branches; plain hb clean removes the folders of proven landings here',
   'uninstall --all': 'it removes Hornbook branches on origin',
   promote: 'it plans a pull request between origin branches, while accepted work is on the private remote; the owner publishes reviewed code by hand',
   release: "the source-builder release pushes the builder's tags and branches to origin",

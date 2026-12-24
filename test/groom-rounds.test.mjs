@@ -623,7 +623,10 @@ const SMALL = { description: 'Short.', scope: 'The change.', excluded: 'Nothing 
 
 test('the independent criteria and plan boundaries reach L at 11, with a recorded keep-whole exception', () => {
   const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
-  assert.match(prompt, /either acceptance criteria or plan steps exceed 6, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole/);
+  assert.match(prompt, /either acceptance criteria or plan steps exceed `aims\.splitAbove` in task\.json, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole/);
+  // The numbers come from the task data, which follow the word taskSize (DH-2820), and no prompt names one itself.
+  for (const aim of ['at most `aims.criteria` acceptance criteria and about `aims.checks` separate checks', 'more plan steps than `aims.splitAbove`', 'acceptance criteria than `aims.checks`']) assert.ok(prompt.includes(aim), aim);
+  assert.doesNotMatch(prompt, /(?:exceed|more than|at most|about) \d+(?: (?:acceptance criteria|criteria|plan steps|separate checks)|, regardless)/);
   assert.match(prompt, /For smaller tasks retain the split decision and budget rules/);
   for (const field of ['criteria', 'steps']) {
     for (const [count, cls] of [[10, 'M'], [11, 'L'], [field === 'criteria' ? 16 : 21, 'XL']]) {

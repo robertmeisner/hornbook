@@ -58,7 +58,7 @@ const external = { spend: () => spend, projects: () => [] };
 const doctorReport = (project, env) => doctor(project, { env, external, probe: { ...doctorProbe(project, env), cli: () => ({ state: 'absent' }) } });
 
 describe('removal from the harness', () => {
-  test('removes the stale Archon worktree entries, quoted or with backslashes, and leaves every other line byte for byte', () => {
+  test('removes the stale Archon worktree entries, quoted or with backslashes, and leaves every other line but a run\'s own settings byte for byte', () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
     const harness = harnessGitConfig(c.env);
     const live = path.join(c.dir, 'workspaces', '_local', 'repo', 'worktrees', 'hb', 'live');
@@ -73,7 +73,7 @@ describe('removal from the harness', () => {
     addEntry(c.dir, c.env, harness, 'C:/only/in/harness');
     addEntry(c.dir, c.env, harness, '*');
     addEntry(c.dir, c.env, harness, '');
-    fs.appendFileSync(harness, '# a hand-written comment\n[user]\n\tname = kept\n');
+    fs.appendFileSync(harness, '# a hand-written comment\n[user]\n\tname = set by a run\n');
     const before = fs.readFileSync(harness, 'utf8');
     // Git writes a value with a `#` quoted, and one with backslashes escaped.
     assert.match(before, /directory = ".*gone # quoted"/);
@@ -83,7 +83,8 @@ describe('removal from the harness', () => {
     harnessGitConfig(c.env);
     assert.deepEqual(harnessValues(harness), [entries.live, 'C:/only/in/harness', '*', '']);
     assert.equal(hash(c.gitconfig), personal);
-    // Every kept line is the line it was, in the same order: exactly the three stale lines went.
+    // Every kept line is the line it was, in the same order: exactly the three stale lines
+    // and the [user] section a run left there went.
     const afterLines = fs.readFileSync(harness, 'utf8').split('\n');
     let at = 0;
     const removed = [];
@@ -92,7 +93,9 @@ describe('removal from the harness', () => {
       else removed.push(line);
     }
     assert.equal(at, afterLines.length);
-    assert.equal(removed.length, 3);
+    assert.equal(removed.length, 5);
+    assert.deepEqual(removed.slice(3), ['[user]', '\tname = set by a run']);
+    assert.ok(afterLines.includes('# a hand-written comment'));
   });
 
   test('keeps an entry whose folder exists, a value that is not an Archon worktree entry, and an entry whose lookup fails for another reason', () => {

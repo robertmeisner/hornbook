@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import nodeHttp from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
@@ -312,6 +313,31 @@ test('checksum retries stop after three attempts, wait 200 ms and then 400 ms, i
     assert.equal(clock.timers.filter((t) => t.ms === 5000).length, 3);
     assert.ok(clock.timers.filter((t) => t.ms === 5000).every((t) => t.cleared));
   } finally { clock.restore(); globalThis.fetch = originalFetch; }
+});
+
+test('a failed checksum read behind an unused proxy names the variable', async () => {
+  const upstream = fork('retry-proxy');
+  const setProxy = nodeHttp.setGlobalProxyFromEnv;
+  const held = Object.entries(process.env).filter(([name]) => /^https_proxy$/i.test(name));
+  checksumService([new TypeError('fetch failed', { cause: new Error('getaddrinfo EAI_AGAIN github.com') })]);
+  const clock = fakeClock();
+  try {
+    for (const [name] of held) delete process.env[name];
+    process.env.HTTPS_PROXY = 'http://someone:sekret@127.0.0.1:9';
+    nodeHttp.setGlobalProxyFromEnv = undefined;
+    await assert.rejects(clock.run(() => resolveComponent('tool', tool(upstream, '1.0.0'))), (err) => {
+      assert.match(err.message, /checksum download failed after 3 attempts: getaddrinfo EAI_AGAIN github\.com.*HTTPS_PROXY/);
+      assert.equal(err.message.includes('NODE_USE_ENV_PROXY=1'), !process.versions.bun, err.message);
+      assert.equal(err.message.includes('sekret'), false, err.message);
+      return true;
+    });
+  } finally {
+    clock.restore();
+    globalThis.fetch = originalFetch;
+    nodeHttp.setGlobalProxyFromEnv = setProxy;
+    delete process.env.HTTPS_PROXY;
+    for (const [name, value] of held) process.env[name] = value;
+  }
 });
 
 test('a non-transient checksum HTTP error fails at once and names the component', async () => {

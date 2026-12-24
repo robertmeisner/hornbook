@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
+import { sizeWord } from '../components/backlog/lib/format.mjs';
 import { PARALLEL_DEFAULTS } from '../components/backlog/lib/groom.mjs';
 import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
 import { lockPath, manifestPath, statePath } from './names.mjs';
@@ -581,7 +582,7 @@ function settingsPart(project, { manifest, settings, brief }) {
   }
   if (hb) {
     const f = fastLaneSettings(hb);
-    rows.push(['Fast lane', f.enabled ? `on; maxFiles ${f.maxFiles}, maxLines ${f.maxLines}, maxSupportFiles ${f.maxSupportFiles}, maxSupportLines ${f.maxSupportLines}; auto selection ${f.auto ? 'on' : 'off'}` : `off (${f.reason})`, from(settings)]);
+    rows.push(['Fast lane', f.enabled ? `on; task size ${sizeWord(hb)}, up to ${f.maxCriteria} criteria; maxFiles ${f.maxFiles}, maxLines ${f.maxLines}, maxSupportFiles ${f.maxSupportFiles}, maxSupportLines ${f.maxSupportLines}; auto selection ${f.auto ? 'on' : 'off'}` : `off (${f.reason})`, from(settings)]);
     const max = obj(hb.parallel).max;
     rows.push(['Parallel places', max === undefined ? `${PARALLEL_DEFAULTS.max} (default)` : plain(max), from(settings)]);
   }

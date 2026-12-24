@@ -5,7 +5,7 @@
 [![ci](https://github.com/robertmeisner/hornbook/actions/workflows/ci.yml/badge.svg)](https://github.com/robertmeisner/hornbook/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![tests](https://img.shields.io/badge/tests-npm%20test-brightgreen)](docs/testing.md)
-<!-- TODO: a release badge once this repository is public. -->
+[![release](https://img.shields.io/github/v/release/robertmeisner/hornbook)](https://github.com/robertmeisner/hornbook/releases/latest)
 
 Hornbook lets a team hand work to AI coding agents and require independent review and project checks before changes land. The example below shows a human owner accepting the result.
 
@@ -68,7 +68,7 @@ This example shows a team that reserves both decisions for people.
 
 ## Quickstart
 
-The simplest start is one prompt in a coding chat that can run commands in your project folder: Claude Code, or Codex in its CLI, its IDE extension or the ChatGPT desktop app working on a folder on your computer. A plain web chat, or a Codex cloud task started on chatgpt.com, cannot do it. Open the chat in your project and paste:
+The simplest start is one prompt in a coding chat that can run commands in your project folder: Claude Code, or Codex in its CLI, its IDE extension or the ChatGPT desktop app working on a folder on your computer. A plain web chat, or a Codex cloud task started on chatgpt.com, cannot do it. What a cloud session can do in a project that already uses Hornbook is on the page [Cloud sessions and containers](docs/guide/cloud-session.md). Open the chat in your project and paste:
 
 ```text
 Set up Hornbook in this project from https://github.com/robertmeisner/hornbook. Clone it next to this project, not inside it, then follow "Start here" in its docs/readme-reference.md. Act as my coordinator: run the commands yourself, explain each step in plain words, ask me only for decisions and for what only I can do, and ask me before the first AI run and before anything costs money.

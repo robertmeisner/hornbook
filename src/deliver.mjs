@@ -12,7 +12,7 @@ import { launchDetached, recoverRun } from './detach.mjs';
 import { launchFailureOf } from './launch-failure.mjs';
 import { handoffRun } from './quota-handoff.mjs';
 import { ON_BRANCH } from './limits.mjs';
-import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
+import { journals, recoverCommand, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
 import { laneCheck, laneLand, lanePrep, laneStatus } from './lane.mjs';
 import { readActive, shellArg } from './project.mjs';
 import { packetResults } from './packet-commands.mjs';
@@ -443,8 +443,10 @@ export async function deliver(project, id, actor, {
       if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
       return null;
     };
+    // The recovery of each launch that has no run, for a refusal that names unfinished integrations.
+    const unbound = (open) => open.filter(({ j }) => !j.run).map(({ j }) => `; recover launch ${j.launch} with ${recoverCommand(j)}`).join('');
     const integrationRefusal = (open) => (open.length
-      ? stop(`unfinished integration: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; inspect its journal and use the existing recovery commands`, state)
+      ? stop(`unfinished integration: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; inspect its journal and use the existing recovery commands${unbound(open)}`, state)
       : null);
     const continuationRefusal = ({ reason, run, nextAction }) => stop(reason, state, { nextAction, runs: run ? [run] : [] });
     const startOverCommand = `hb run hornbook-task --task ${id} --as ${actor}`;
@@ -997,18 +999,20 @@ export async function deliver(project, id, actor, {
     if (landing.blocked) return { ...landing.blocked, source };
     if (landing.tookOver) tookOver(landing.tookOver);
     const open = openIntegrations();
-    if (open.length > 1) return stop(`more than one unfinished integration for ${id}: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; read each journal under ${stateRel(project, 'integration')}/ and finish one with hb run --check <run-id> --as ${actor}`, state, { source });
-    if (open.length === 1) {
-      let { j } = open[0];
-      if (!j.run) {
-        let recovered;
-        try {
-          recovered = recover(project, j.launch, actor, () => ({ runs: listing() }));
-        } catch (e) {
-          return stop(`cannot bind the launch of ${id}: ${e.message}; inspect ${stateRel(project, `integration/${j.launch}.json`)}, then run hb run --recover-launch ${j.launch} --as ${actor}`, state, { source });
-        }
-        j = { ...j, run: recovered.run };
+    if (open.length > 1) return stop(`more than one unfinished integration for ${id}: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; read each journal under ${stateRel(project, 'integration')}/ and finish one with hb run --check <run-id> --as ${actor}${unbound(open)}`, state, { source });
+    let j = open[0]?.j;
+    if (j && !j.run) {
+      let recovered;
+      try {
+        recovered = recover(project, j.launch, actor, (limit) => runs(project, ['workflow', 'runs', '--limit', String(limit)]));
+      } catch (e) {
+        return stop(`cannot bind the launch of ${id}: ${e.message}; inspect ${stateRel(project, `integration/${j.launch}.json`)}, then run ${recoverCommand(j)}`, state, { source });
       }
+      // A launch closed as never started leaves nothing to resume: the task lands as any new landing does.
+      if (!recovered.run) saySource(`hb: ${recovered.message}; starting a fresh landing of ${id}`);
+      j = recovered.run && { ...j, run: recovered.run };
+    }
+    if (j) {
       building();
       integration = await resumeRun(j.run, 'integration');
       state = read();

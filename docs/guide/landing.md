@@ -114,7 +114,7 @@ hb promote APP-3 APP-4 --to main
 
 ### Landing privacy
 
-A project that lists `integration.commitEmails` has each landing stop on a commit under an unlisted address or a line that adds a private address, home-folder path or host name; see [landing privacy](landing-privacy.md).
+A project that lists `integration.commitEmails` has each landing stop on a commit under an unlisted address, or on a commit message or an added line that holds a private address, home-folder path or host name; see [landing privacy](landing-privacy.md).
 
 ### Landing on a private workflow remote
 

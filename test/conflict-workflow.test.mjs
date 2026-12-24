@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { gitStandIn } from './git-stand-in.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.join(import.meta.dirname, '..');
@@ -161,7 +162,7 @@ function run(task, origin = template.origin) {
   const write = (f, t) => fs.writeFileSync(path.join(repo, f), t);
   const main = git('rev-parse', 'origin/main');
   const handoff = () => JSON.parse(fs.readFileSync(path.join(out, 'conflict-handoff.json'), 'utf8'));
-  return { repo, out, head, main, gate, git, write, handoff, prepare: () => gate('conflict-prepare', out, task), first: () => gate('conflict-finish', out, '--first'), finish: () => gate('conflict-finish', out) };
+  return { repo, out, head, main, env, gate, git, write, handoff, prepare: () => gate('conflict-prepare', out, task), first: () => gate('conflict-finish', out, '--first'), finish: () => gate('conflict-finish', out) };
 }
 
 const parents = (r) => r.git('rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1);
@@ -654,6 +655,38 @@ test('docs, same words: a documentation block both sides changed in the same wor
   const c = conflictOf(r);
   assert.deepEqual(c.conflicted, ['doc.md']);
   assert.ok(!(c.wordMerged ?? []).includes('doc.md'));
+});
+
+test('docs, git breaks off: a documentation conflict git cannot show is left to the agent, not committed empty', { skip: process.platform === 'win32' }, () => {
+  const r = run('DH-6', docsTemplate.origin);
+  r.env.PATH = gitStandIn('case " $* " in *" merge-file --object-id "*) kill -KILL $$ ;; esac');
+  const prep = r.prepare();
+  assert.equal(prep.status, 0, prep.stderr);
+  assert.equal(prep.stdout.trim(), 'conflict');
+  assert.deepEqual(conflictOf(r).wordMerged, []);
+  assert.match(docText(r), MARKER);
+});
+
+// DH-2771: git refuses with one line of more than 5,000 characters that ends in its reason.
+test('a merge or commit git refuses with a very long line is explained in a short one', { skip: process.platform === 'win32' }, () => {
+  const r = run('DH-2');
+  const refusing = (command) => gitStandIn(`case " $* " in *" --abort "*) ;; *" ${command} "*) printf '%05000d stub: ${command} refused for the test\\n' 0 >&2; exit 1 ;; esac`);
+  const { PATH } = r.env;
+  r.env.PATH = refusing('merge');
+  const merge = r.prepare();
+  assert.ok(merge.stderr.length < 2000, `the message of the merge has ${merge.stderr.length} characters`);
+  assert.equal(merge.status, 1);
+  assert.match(merge.stderr, /GATE FAILED: merging origin\/main failed with no conflicted file: .*stub: merge refused for the test\n$/);
+  r.env.PATH = PATH;
+  assert.equal(r.prepare().stdout.trim(), 'clean');
+  r.env.PATH = refusing('commit');
+  const commit = r.finish();
+  assert.ok(commit.stderr.length < 2000, `the message of the commit has ${commit.stderr.length} characters`);
+  assert.equal(commit.status, 1);
+  assert.match(commit.stderr, /GATE FAILED: coordinator: cannot commit the merge: .*stub: commit refused for the test\n$/);
+  const { reason } = r.handoff();
+  assert.ok(reason.length < 2000, `the reason in the hand-off has ${reason.length} characters`);
+  assert.match(reason, /stub: commit refused for the test$/);
 });
 
 // A passed run reaches hb/task/<id> only with the host launch proof `hb run` recorded for this task, run branch and route,

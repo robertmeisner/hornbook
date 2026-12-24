@@ -83,7 +83,7 @@ hb upgrade
 
 Then commit and push what the activation added, as [Commit and push](getting-started.md#commit-and-push) says: every workflow starts by checking the pushed release. A project workflow may only add files: it cannot take a shipped workflow's name or put files in `.shared/`, and the build stops with a duplicate-path error if it does.
 
-Check a change to a project workflow before it lands with `hb build --dry-run`. It runs the whole release build, every rule included, in a scratch folder under the system temporary folder, and writes nothing in the project: no lock file, state folder or release. A mistake, such as a step with its own `provider:` line where `workflow-models.yaml` sets the model, prints the build's own refusal with the workflow, the step and the line, and the command exits 1; a clean build prints `"dryRun": true` and the release id it would build. The dry run stops at the first refusal, as the build does, and takes no `--bump`.
+Check a change to a project workflow before it lands with `hb build --dry-run`. It runs the whole release build, every rule included, in a scratch folder under the system temporary folder, and writes nothing in the project: no lock file, state folder or release. A mistake, such as a step with its own `provider:` line where `workflow-models.yaml` sets the model, prints the build's own refusal with the workflow, the step and the line, and the command exits 1; a clean build prints `"dryRun": true`, the release id it would build and [what setup would add, change and remove](getting-started.md#see-what-setup-adds-first). The dry run stops at the first refusal, as the build does, and takes no `--bump`.
 
 ## Running it and what hb records
 

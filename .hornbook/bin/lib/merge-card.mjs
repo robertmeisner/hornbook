@@ -86,6 +86,8 @@ export function mergeCard(loaded, ledger, proposed) {
   for (const key of new Set([...Object.keys(base.meta), ...Object.keys(ours.meta)])) {
     if (!NORMATIVE_FIELDS.includes(key) && canonical(ours.meta[key]) !== canonical(base.meta[key])) meta[key] = ours.meta[key];
   }
+  // The word taskSize belongs to the task's coordinator and PO, so a proposal never changes it.
+  if (ours.meta.taskSize === undefined) delete meta.taskSize; else meta.taskSize = ours.meta.taskSize;
   if (canonical(meta) !== canonical(theirs.meta)) text = text.replace(/^(\uFEFF?---\n)[\s\S]*?(?=\n---)/, (_, open) => open + stringifyYaml(meta));
   const split = (value) => (value ? value.split('\n') : []);
   for (const key of ['questions', 'notes', 'summary']) {

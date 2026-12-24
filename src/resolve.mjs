@@ -2,6 +2,7 @@ import { currentWorkflow, workflowMigration } from './names.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { builderRoot } from './identity.mjs';
+import { proxyFetch, requestFailure } from './proxy.mjs';
 import { exists, run, sha256, storeDir, treeHash, walk } from './util.mjs';
 import { withLongPaths } from './git-longpaths.mjs';
 
@@ -278,8 +279,8 @@ class HttpStatusError extends Error {
 }
 
 // The one HTTP request an attempt makes, as a seam a test replaces to answer offline; the default defers to the
-// runtime's fetch, which the existing tests replace.
-export const http = { fetch: (url, init) => globalThis.fetch(url, init) };
+// runtime's fetch, which the existing tests replace, through the proxy the environment names.
+export const http = { fetch: proxyFetch };
 
 // One attempt; its 5-second timeout also covers the body read, and an expiry aborts the request.
 async function fetchOnce(url) {
@@ -301,8 +302,8 @@ async function fetchText(id, url, what = 'checksum download') {
     try {
       return await fetchOnce(url);
     } catch (err) {
-      if (err instanceof HttpStatusError && !RETRY_STATUS.has(err.status)) throw new Error(`${id}: ${url}: ${err.message}`);
-      if (attempt === RETRY_DELAYS_MS.length) throw new Error(`${id}: ${url}: ${what} failed after ${attempt + 1} attempts: ${err.message}`);
+      if (err instanceof HttpStatusError && !RETRY_STATUS.has(err.status)) throw new Error(`${id}: ${url}: ${requestFailure(err)}`);
+      if (attempt === RETRY_DELAYS_MS.length) throw new Error(`${id}: ${url}: ${what} failed after ${attempt + 1} attempts: ${requestFailure(err)}`);
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
     }
   }

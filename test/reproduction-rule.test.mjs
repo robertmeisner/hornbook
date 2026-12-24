@@ -20,6 +20,8 @@ test('implement records a failing reproduction on unchanged source and a passing
     record, 'Claim baseline:', 'merge base', 'before changing the code',
     'only test code differs', 'scratch worktree', 'assertion that shows the defect',
     'run the same test', '"commit"', '"tests"', '"command"', '"red"', '"green"', '"none"',
+    'every change that touches test code needs this record', '"not a defect: <reason>"', '"no test can reach it: <reason>"',
+    'had no usable reproduction.json',
   ]) assert.ok(implement.includes(phrase), `implement names ${phrase}`);
   assert.match(implement, /Run at the red commit and watch the assertion that shows the defect fail before removing the scratch worktree/);
 });

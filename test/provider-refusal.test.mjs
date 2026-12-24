@@ -17,6 +17,10 @@ test('refusalOf finds a listed refusal wording with its step and iteration, and 
   assert.deepEqual(refusalOf({ implement: REFUSED }), { step: 'implement', iteration: 1, message: REFUSED });
   assert.equal(refusalOf({ implement: 'Loop iteration 2 failed: provider reported unknown: usage or credit limit reached' }), null);
   assert.equal(refusalOf({ review: '400 Content Exists Risk' }).iteration, null);
+  for (const flagged of ['message', 'session']) {
+    const text = `Loop iteration 2 failed: provider reported unknown: Opus 5.6's safeguards flagged this ${flagged}. Try rephrasing your request.`;
+    assert.deepEqual(refusalOf({ implement: text }), { step: 'implement', iteration: 2, message: text });
+  }
 });
 
 test('a refused implement step is a blocked run whose first problem quotes the provider and lists the routes in order', () => {

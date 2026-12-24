@@ -7,7 +7,8 @@ import { psGroupMembers } from './process-tree.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, heavyWorkers, loadAverage, processIdentity, retryRefused, withSlotGuard, WORKERS_ENV, writeAtomic } from './heavy-checks.mjs';
+import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, loadAverage, processIdentity, retryRefused, withSlotGuard, WORKERS_ENV, writeAtomic } from './heavy-checks.mjs';
+import { landingWorkers } from './landing-workers.mjs';
 
 const [lockFile, heldJson, handoff, command, watchJson] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
@@ -87,8 +88,7 @@ if (slot) {
   env[ADMITTED_ENV] = '1';
   // Its share of the cores under the limit the slot was taken under (DH-1644): the slot names the project the host
   // admitted, whose hornbook.json may set its own limit, and this process's folder may be another one.
-  // A short overlap must not halve the landing's worker budget for the entire suite.
-  const workers = heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, slot.project).limit, taken: 1 });
+  const workers = landingWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, slot.project).limit });
   if (workers !== null) env[WORKERS_ENV] = String(workers);
 }
 let watch;

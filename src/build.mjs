@@ -8,7 +8,7 @@ import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
 import { MODELS_FILE, PROFILES_FILE, PROVIDER_SELECTION, applyModels, compileProfiles, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
-import { JEV_MARKER, neverActivated, SETTINGS_FILE } from './project.mjs';
+import { JEV_MARKER, neverActivated, setupPreview, SETTINGS_FILE } from './project.mjs';
 import { modelClassOf } from './model-classes.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
@@ -1283,10 +1283,16 @@ function checkRuleIds(releaseDir) {
 
 // hb build --dry-run (DH-2398): the real build, every rule included, into a scratch folder under the temporary folder (TMPDIR),
 // with no lock, state folder or release written in the project; the scratch folder goes on success and on refusal.
+// `setup` says what hb apply would then add, change and remove (DH-2567), read before the scratch folder goes.
 export async function dryRunBuild(dir) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-dry-run-'));
   try {
-    return await buildRelease(dir, { outDir: scratch, dryRun: true });
+    const built = await buildRelease(dir, { outDir: scratch, dryRun: true });
+    let setup;
+    // The build itself passed: what stops hb apply on it, such as a stray file among a component's skills, is named and not thrown.
+    try { setup = setupPreview(dir, built.dir); }
+    catch (e) { setup = { files: [], lines: ['No list: hb apply would stop at the error under refused.'], refused: [e.message.replaceAll(built.dir, built.id)] }; }
+    return { ...built, setup };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 

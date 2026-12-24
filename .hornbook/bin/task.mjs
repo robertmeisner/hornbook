@@ -977,7 +977,8 @@ const HELP = `usage: task.mjs <command> [args]
   evidence <id> --file <path> [--file <path>...] | evidence <id> [--json] | evidence <id> --show <sha256>
                                        keep UTF-8 text files with the task (coordinator, PO, owner or a delegate; 256 KiB a file,
                                        1 MiB a call; no credential, absolute path or e-mail address) and print each reference
-                                       evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes
+                                       evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes;
+                                       evidence is text only: hb deliverables protect keeps a picture
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
                                        --counts <file> keeps the delivered counts of each verified range in <file> and diffs
@@ -1059,6 +1060,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        backlog-wide settings in the ledger's hb.json; a person, the owner (an agent owner
                                        default) or a ledger-wide owner delegate changes every setting; an agent passes --channel
                                        and the commit names its role or delegation; any other agent is refused
+  set taskSize small|large             small when unset; large raises how many criteria and checks a draft aims at and what the
+                                       fast lane lets through; a card's own taskSize wins (docs/guide/task-size.md); who may:
+                                       a person, the owner, or a holder of any ledger-wide delegation, as for fastLane
   set legacyIntegration <branch>       fence the branch's own task from new claims (same authority as above)
   set legacyRetiredHead <head> --min-release <release>  record the drained legacy branch's full frozen head, once
   set goalFit warn|required            whether ready warns about or refuses a task without a goal-fit line (as above)
@@ -1087,6 +1091,9 @@ const HELP = `usage: task.mjs <command> [args]
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved
+  accept --batch FILE --as <actor>     accept several tasks in one write, all or none, from a JSON array of {task, version, verify,
+                                       integrated, channel | person, words and source, scope?, residuals?}: each entry holds the
+                                       values and the words of its own decision; the same file again adds only what is missing
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   interpret <id> --run R --question Q (--criterion N --answer A [--criterion M --answer B ...] --widen-scope no | --done D) --as <po>

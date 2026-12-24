@@ -15,7 +15,7 @@ const DELIVERY = 'components/delivery/skills/hb-delivery/SKILL.md';
 const POLICY = 'components/policy/policy.md';
 const BATCH = 'components/delivery/skills/hb-batch/SKILL.md';
 // DH-1243: the lane rule reads the same in the four texts that state it.
-const LANE_RULE = ['Open a lane when two or more tasks wait at VERIFY, unless one is urgent.', 'Land an urgent task alone instead of holding it for another, because every lane runs the whole suite.'];
+const LANE_RULE = ['Open a lane when two or more tasks wait at VERIFY, unless one is urgent.', 'Land an urgent task alone instead of holding it for another, because a lane normally runs the whole suite and only a lane of one unchanged task can use its build\'s checks instead.'];
 
 const present = (text, strings, what) => assert.deepEqual(strings.filter((s) => !text.includes(s)), [], `${what} must contain these`);
 const absent = (text, strings, what) => assert.deepEqual(strings.filter((s) => text.includes(s)), [], `${what} must not contain these`);

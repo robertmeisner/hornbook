@@ -4,7 +4,7 @@ import { documents } from '../lib/documents.mjs';
 import { fastLaneSettings } from '../lib/fast-lane.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { STATUSES, canonical, parseTask, renderTask, stringifyYaml, fullTaskFileName, taskFileName, taskVersion } from '../lib/format.mjs';
+import { STATUSES, TASK_SIZES, canonical, parseTask, renderTask, stringifyYaml, fullTaskFileName, taskFileName, taskVersion } from '../lib/format.mjs';
 import { BRANCH, assertCheckoutFree, checkLastSeen, clearRefs, dirtyFiles, ensureCheckout, fetchLedger, git, ledgerPath, redactionOf, tip, buildCommit } from '../lib/ledger.mjs';
 import { commonDir } from '../lib/cache.mjs';
 import { byOrdinal, PARALLEL_DEFAULTS, parallelSettings, refuse, runRows } from '../lib/groom.mjs';
@@ -35,9 +35,11 @@ function redactionProblems(before, after, mapValue) {
 
 // Who may change a harness setting (DH-714): a person; the owner when it is an agent (config.yml role_defaults); a
 // ledger-wide owner delegate (a person's delegation, scope "*"). The two shared-file lists also admit the coordinator and
-// product owner defaults and a ledger-wide PO delegate; fastLane stays open to a ledger-wide delegate of any role and
+// product owner defaults and a ledger-wide PO delegate; fastLane and taskSize stay open to a ledger-wide delegate of any role and
 // pumpConfirm to a ledger-wide PO delegate. Returns { person } or { via }, the words the commit carries, or null.
 const SHARED_LISTS = ['parallel.additive', 'parallel.exclusive'];
+// The settings of the fast lane, which any ledger-wide delegate may change too.
+const LANE_SETTINGS = ['fastLane', 'taskSize'];
 
 function settingVia(model, defaults, actor, key) {
   if (actor.kind === 'human' && actor.id.startsWith('human:')) return { person: true };
@@ -45,14 +47,14 @@ function settingVia(model, defaults, actor, key) {
   const role = roles.find((r) => defaults[r] === actor.id);
   if (role) return { via: `as the ${role} default` };
   const wide = (model.receipts.get('*') ?? []).find((r) => r.type === 'delegation' && r.scope === '*' && r.delegate === actor.id && r.actor?.kind === 'human'
-    && (key === 'fastLane' || r.role === 'owner' || (r.role === 'po' && (SHARED_LISTS.includes(key) || key === 'pumpConfirm'))));
+    && (LANE_SETTINGS.includes(key) || r.role === 'owner' || (r.role === 'po' && (SHARED_LISTS.includes(key) || key === 'pumpConfirm'))));
   return wide ? { via: `by delegation ${wide.file} (${wide.role}, every task)` } : null;
 }
 
 // The refusal names who may change the key and the command.
 const settingRefusal = (defaults, actor, key) => {
   const shared = SHARED_LISTS.includes(key);
-  const delegate = shared || key === 'pumpConfirm' ? 'owner or PO' : key === 'fastLane' ? '' : 'owner';
+  const delegate = shared || key === 'pumpConfirm' ? 'owner or PO' : LANE_SETTINGS.includes(key) ? '' : 'owner';
   const who = ['a person', `the owner (${defaults.owner || 'none named'})`,
     ...(shared ? [`the coordinator (${defaults.coordinator || 'none'}) or product owner (${defaults.po || 'none'}) default`] : []),
     `a ledger-wide ${delegate ? `${delegate} ` : ''}delegate`];
@@ -167,7 +169,7 @@ function migrateManifest(opts) {
   print(opts, { ledger: res.commit, tasks: [...ids.keys()] }, `migrated ${ids.size} task(s)`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'goalFit', 'maxRunChars', 'pumpConfirm', 'keepQuotes', 'admission', 'legacyRetiredHead'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'taskSize', 'goalFit', 'maxRunChars', 'pumpConfirm', 'keepQuotes', 'admission', 'legacyRetiredHead'];
 
 // Script hashes from the activation histories on origin/<base> and in this checkout.
 function knownScripts(integration) {
@@ -411,10 +413,11 @@ export default {
     if (raw === undefined) throw new Error('usage: set <key> <value> [--channel "<why>"] --as <actor> (who may change which key: hb task help set)');
     const actor = makeActor(opts, call.env);
     let value;
-    if (['integration', 'legacyIntegration', 'legacyRetiredHead', 'goalFit', 'admission'].includes(key) && !raw.startsWith('"')) value = raw;
+    if (['integration', 'legacyIntegration', 'legacyRetiredHead', 'taskSize', 'goalFit', 'admission'].includes(key) && !raw.startsWith('"')) value = raw;
     else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
     if (['integration', 'legacyIntegration'].includes(key) && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error(`${key} needs a valid nonempty Git branch name`);
     if (key === 'legacyRetiredHead' && (typeof value !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value))) throw new Error('legacyRetiredHead needs a full lowercase hex commit id (40 or 64 digits)');
+    if (key === 'taskSize' && !Object.hasOwn(TASK_SIZES, value)) throw new Error('taskSize must be small or large');
     if (key === 'goalFit' && !['warn', 'required'].includes(value)) throw new Error('goalFit must be warn or required');
     if (key === 'admission' && !['declared', 'auto'].includes(value)) throw new Error('admission must be declared or auto');
     if (key === 'maxRunChars' && (!Number.isInteger(value) || value <= 0)) throw new Error('maxRunChars needs a positive integer');
@@ -506,7 +509,7 @@ export default {
         const targetHead = heads.get(`refs/heads/${value}`), legacyHead = heads.get(`refs/heads/${legacy}`);
         if (targetHead !== legacyHead) throw refuse(`integration heads differ: ${value} ${targetHead.slice(0, 12)}; ${legacy} ${legacyHead.slice(0, 12)}; make ${routeName()}'s heads equal before changing integration`);
       }
-      if (['integration', 'legacyIntegration', 'goalFit', 'admission'].includes(key)) {
+      if (['integration', 'legacyIntegration', 'taskSize', 'goalFit', 'admission'].includes(key)) {
         if (call.route.key && ['integration', 'legacyIntegration'].includes(key)) assertRemoteBranch(value);
         if (model.hb[key] === value) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };

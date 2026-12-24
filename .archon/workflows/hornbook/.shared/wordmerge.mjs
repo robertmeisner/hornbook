@@ -52,7 +52,9 @@ export function wordMergeFile(cwd, file) {
   const marked = ours && theirs && (base || empty)
     ? git(cwd, ['merge-file', '--object-id', '-p', '--diff3', '-L', 'ours', '-L', 'base', '-L', 'theirs', ours, base || empty, theirs])
     : { status: -1, stderr: `${file} lacks one side in the index` };
-  if (!(marked.status >= 0 && marked.status < 128)) return { merged: 0, left: 1, note: `git cannot show the conflict with its base: ${marked.stderr.trim()}` };
+  // A git that broke off has no status (a signal) or an error status with no conflict block; its output is no merge (DH-2771).
+  const shown = marked.status === 0 || (marked.status > 0 && marked.status < 128 && /^<{7} ours/m.test(marked.stdout));
+  if (!shown) return { merged: 0, left: 1, note: `git cannot show the conflict with its base: ${marked.stderr.trim() || `git merge-file broke off (exit status ${marked.status ?? 'none'})`}` };
   const full = path.join(cwd, file);
   fs.writeFileSync(full, marked.stdout);
   const lines = marked.stdout.split('\n');

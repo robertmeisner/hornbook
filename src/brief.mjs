@@ -12,7 +12,7 @@ import { parseNodes } from './models.mjs';
 import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { STOP_CAUSES } from './runs.mjs';
-import { withMergeRefusal } from './ui-merge-refusal.mjs';
+import { withMergeRefusal } from './merge-refusal.mjs';
 import { startEnv } from './identity.mjs';
 import { laneWaiting } from './lane.mjs';
 import { uiStateText } from './dashboard-status.mjs';

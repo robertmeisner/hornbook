@@ -3,7 +3,6 @@
 // the launching shell's hb, Claude and provider settings do not reach it (DH-1183), so a build's checks depend on the code.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import Module from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -250,7 +249,7 @@ const TEXT_READERS = [
   // The runner and what it or its tests load; then the modules test/runner-copy.mjs copies, which the copies must hold (DH-1754).
   [/^test\/(?:run-suite|runner-copy|test-root|temp-root|changed-names|ps-stat|process-leaks|stall-dump|stand-in-binary|test-results-reporter|test-durations-reporter)\.mjs$/,
     'changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +
-    'running-suites stall-dump stand-in-binary suite-agent-guard test-concurrency test-durations-reporter test-timeout'],
+    'running-suites stall-dump stand-in-binary suite-agent-guard test-compile-cache test-concurrency test-durations-reporter test-timeout'],
   [/^(?:package\.json|src\/(?:util|committed-state|names)\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
     'isolation npm-test-script'],
   [/^test\/scan\//, 'changed-tier-send-backs'],
@@ -557,12 +556,12 @@ async function loadAdmission() {
 const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example.invalid', GIT_COMMITTER_NAME: 'hb tests', GIT_COMMITTER_EMAIL: 'tests@example.invalid' };
 
 // The launching shell's hb, Claude and provider settings do not reach a test process (DH-1183): only every HB_* name and the
-// Claude and provider variables below, except the suite's own HB_TEST_* protocol, which carries its results, stall folder and
+// Claude, provider and compile-cache variables below, except the suite's own HB_TEST_* protocol, which carries its results, stall folder and
 // temp root. A test's own documented opt-in flag is a test setting, not a launcher setting, so it passes too (DH-1152: the
 // two-engine rehearsal's flag is in the acceptance command). A build's checks depend on the code, not on the shell that
 // started its run.
 const TEST_OPT_INS = new Set(['HB_DH1131_REAL_ARCHON_TEST']);
-const LAUNCHER_NAMES = new Set(['PI_CODING_AGENT_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY']);
+const LAUNCHER_NAMES = new Set(['PI_CODING_AGENT_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'NODE_COMPILE_CACHE']);
 const launcherVariable = (k) => ((k.startsWith('HB_') && !k.startsWith('HB_TEST_')) && !TEST_OPT_INS.has(k)) || k.startsWith('ANTHROPIC_') || LAUNCHER_NAMES.has(k);
 
 // The environment of a test process: its own home, XDG and hb folders and a global Git config with only maintenance, gc and https off, all under dir, without
@@ -700,14 +699,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const registry = path.join(runDir, 'processes');
   fs.mkdirSync(registry);
   const env = isolatedEnv(process.env, runDir);
-  delete env.NODE_COMPILE_CACHE;
-  if (env.HB_TEST_COMPILE_CACHE === '1' && Module.enableCompileCache && !coverage && !env.NODE_V8_COVERAGE && env.NODE_DISABLE_COMPILE_CACHE !== '1') {
-    const cache = path.join(runDir, 'compile-cache');
-    try {
-      fs.mkdirSync(cache);
-      env.NODE_COMPILE_CACHE = cache;
-    } catch { /* Compilation without a cache still works. */ }
-  }
   // The results and durations files are the reporters' destinations; the tests, and the nested runs they start, must not write them too.
   const durations = durationsFile({ env, args, root, now: new Date(), pid: process.pid });
   const results = env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS);

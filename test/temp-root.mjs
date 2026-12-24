@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fixturesFolder, prepareTestRoot, testRoot } from './test-root.mjs';
+import { fixturesFolder, prepareTestRoot, ramRoot, testRoot } from './test-root.mjs';
 import { isolatedEnv } from './run-suite.mjs';
 
 export { testRoot };
@@ -21,7 +21,10 @@ export const TEST_TMP = fs.mkdtempSync(path.join(root, `${path.basename(entry, p
 process.env.ARCHON_HOME = path.join(TEST_TMP, 'archon-home');
 // Direct node --test runs retain keys omitted by Object.assign.
 delete process.env.PI_CODING_AGENT_DIR;
+delete process.env.NODE_COMPILE_CACHE;
 Object.assign(process.env, isolatedEnv(process.env, TEST_TMP));
+// The programs a test starts reuse their compiled code while this file runs, only where the root is in memory (DH-2837).
+if (root === ramRoot(process.getuid?.())) process.env.NODE_COMPILE_CACHE = path.join(TEST_TMP, 'compile-cache');
 
 // The exit handler runs after every test-file after hook, so a later cleanup cannot recreate the folder.
 process.on('exit', () => fs.rmSync(TEST_TMP, { recursive: true, force: true, maxRetries: 10 }));

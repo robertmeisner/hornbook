@@ -18,7 +18,7 @@ test('build checks inherit the session ID but not the chat project', () => {
 });
 
 test('lane checks and fresh and resumed workflows inherit the session ID but not the chat project', () => {
-  const env = runGitEnv(process.cwd(), 'no-release', chat);
+  const env = runGitEnv(process.cwd(), 'no-release', { ...chat });
   assert.equal(env.CLAUDE_SESSION_ID, chat.CLAUDE_SESSION_ID);
   assert.equal(env.CLAUDE_PROJECT_DIR, undefined);
 });

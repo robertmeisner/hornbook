@@ -210,3 +210,19 @@ test('a project whose run journal cannot be read is named, and the other one is 
   assert.deepEqual(of('dark').events.map((e) => e.kind), ['step'], 'what else is on record of it is still answered');
   assert.ok(!body.includes(dark.dir) && !/EISDIR/.test(body), 'no path and no error text');
 });
+
+test('a folder in the place of the run journal is named at every look, also where the system gives a folder no size', async (t) => {
+  const time = clock(T), dark = project('dark', time, { tasks: [row('DH-1', 'Label maker', 'VERIFY')] }), journal = statePath(dark.dir, 'runs.jsonl');
+  fs.rmSync(journal, { recursive: true, force: true });
+  fs.mkdirSync(journal, { recursive: true });
+  const real = fs.statSync;
+  t.mock.method(fs, 'statSync', (file, ...more) => { const stat = real(file, ...more); return file === journal ? Object.assign(stat, { size: 0 }) : stat; }); // as Windows does
+  const page = await serve(t, time, [dark]);
+  for (const look of ['first', 'second']) {
+    assert.match((await page.project('dark')).unknown.join(), /its runs are not known/, `now, ${look} look`);
+    const { status, body } = await page.get('/hb-ui/fun/history.json');
+    assert.equal(status, 200);
+    assert.match(JSON.parse(body).projects[0].unknown.join(), /its earlier runs are not known/, `history, ${look} look`);
+    time.forward(2);
+  }
+});

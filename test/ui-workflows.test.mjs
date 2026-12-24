@@ -387,7 +387,7 @@ test('run summary: a failed, a waiting, an unknown workflow and a journal-only r
   assert.ok(!summaryLine(waiting).text.includes('synthesis-r3'), 'the summary does not name the waiting step');
   assert.match(waiting, /<p class="outcome-paused">[^]*?waiting for an answer at synthesis-r3<\/p>/, 'the paused line names the step that waits');
   assert.ok((await text(ID(8))).startsWith(`fixture-flow of ${ID(8).slice(0, 8)}`), 'an unknown workflow keeps its name, a run with no task its short id');
-  assert.equal(await text(ID(9)), 'Build of DH-1', 'a run Archon does not list shows its noun and task only (its verdict is the title badge)');
+  assert.equal(await text(ID(9)), 'Build of DH-1 Task 1', 'a run Archon does not list shows its noun and its task with the title only (its verdict is the title badge)');
 });
 
 test('bookkeeping: completed and skipped script steps that are no gate are marks in the chart; a gate, an agent and a failed script step are bars', async (t) => {
@@ -634,7 +634,7 @@ test('no console running: no console line, the recorded history stays, no warnin
   assert.ok(!run.includes('no step graph is drawn') && !run.includes('class="muted idle"'), 'no console line in place of the graph');
   // The fixture's journal names an artifacts folder that is not this run's, so its record is refused and named, not read.
   // DH-2897: with neither a record nor a console nobody knows its steps, so no graph is drawn.
-  assert.ok(!run.includes('graph-section'), 'no graph of steps nobody knows');
+  assert.ok(!run.includes('panel graph-section'), 'no graph of steps nobody knows');
   assert.equal(run.split('The details of this run are not on this computer.').length, 2, 'the page says so once');
   assert.match(run, /Recorded sources are not read: its artifacts folder is not this run&#39;s\./);
   assert.ok(!run.includes('step graph is unavailable') && !run.includes('Archon console is unavailable'), 'no console warning on the run page');
@@ -725,7 +725,7 @@ test('later reads: a failing list or detail read keeps the recorded rows and nam
   const s = await start(t);
   installDefinition(s.dir, 'hornbook-task', [['a', [], { kind: 'agent' }], ['b', ['a'], { kind: 'agent' }]]);
   s.add(runObject({ id: ID(40), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: ['a', 'b'] }), eventsFor({ a: { state: 'completed', kind: 'agent' }, b: { state: 'running' } }), definition('hornbook-task', [['a'], ['b', ['a']]]));
-  writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
+  journalOf(s.dir, recordedRun(s, ID(1), { steps: { a: { state: 'completed', ms: MIN }, b: { state: 'completed', ms: MIN } } }));
   const ok = await page(s.url, '/p/shop/workflows');
   assert.ok(ok.includes('data-node="b"'));
   s.stub.failing = { '/api/workflows/runs/': 500 };
@@ -1323,7 +1323,7 @@ test('links: page 2 rows link their tasks, and a task\'s "All workflow runs" ope
   for (const [i, id] of ids.entries()) {
     const row = body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
     const task = (25 + i) % 2 ? 'DH-9' : 'DH-1';
-    assert.match(row, new RegExp(`<td class="run-lead"><a class="task-link" href="/p/shop/task/${task}">${task}</a></td>`), `row ${id.slice(0, 8)} links its task`);
+    assert.match(row, new RegExp(`<td class="run-lead"><a class="task-link" href="/p/shop/task/${task}">${task}</a>${task === 'DH-1' ? ' <span class="run-title">Task 1</span>' : ''}</td>`), `row ${id.slice(0, 8)} links its task`);
   }
   const task = await page(s.url, '/p/shop/task/DH-1');
   assert.match(task, /<a href="\/p\/shop\/workflows\?task=DH-1">All workflow runs<\/a>/);
@@ -1464,7 +1464,7 @@ test('definition page', async (t) => {
 test('descriptions on three pages', async (t) => {
   const s = await start(t, { up: false });
   catalogueProject(s.dir);
-  writeJournal(s.dir, s.b, [{ run: ID(700), workflow: 'hornbook-groom', task: 'DH-1', verdict: 'passed', at: iso(MIN), startedAt: iso(0), completedAt: iso(MIN), cost: 1, usd: 1 }]);
+  journalOf(s.dir, recordedRun(s, ID(700), { workflow: 'hornbook-groom', steps: { 'review-a': { state: 'completed', ms: MIN } } }));
   const list = await page(s.url, '/p/shop/workflows');
   assert.equal(catalogueRow(list, 'hornbook-groom')[1], GROOM_ABOUT, 'on the list');
   const run = await page(s.url, `/p/shop/workflows/run/${ID(700)}`);

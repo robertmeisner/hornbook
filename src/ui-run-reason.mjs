@@ -87,10 +87,10 @@ const firstParagraph = (text) => firstSentence(text.trim().split(/\r?\n\s*\r?\n/
 // A whole path outside the project says less than its file name; the fold keeps it.
 const shortPaths = (s) => s.replace(/(^|[\s("'=])(?:[A-Za-z]:|~|\.{1,2})?[\\/](?:[\w.@~-]+[\\/])+([\w.@~-]+)/g, '$1$2');
 // A long text ends after a whole word.
-function cutWords(s) {
-  if (s.length <= LONGEST) return s;
-  const whole = s.slice(0, LONGEST + 1).replace(/\s+\S*$/, '');
-  return `${(whole.length > LONGEST ? s.split(' ')[0] : whole).replace(/[\s,;:.]+$/, '')}…`;
+function cutWords(s, most = LONGEST) {
+  if (s.length <= most) return s;
+  const whole = s.slice(0, most + 1).replace(/\s+\S*$/, '');
+  return `${(whole.length > most ? s.split(' ')[0] : whole).replace(/[\s,;:.]+$/, '')}…`;
 }
 const ended = (s) => (/[.!?…]$/.test(s) ? s : `${s.replace(/[\s,;:]+$/, '')}.`);
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -101,9 +101,9 @@ function passedOnly(text) {
   const lines = text.trim().replace(/^[^✔\r\n]*?\dms\)\s*(?=✔)/, '').split(/\r?\n/);
   return lines.every((line) => /^\s*✔/.test(line)) && !/[✖✗]|\bFAIL\b/.test(text);
 }
-// hb keeps the first 300 characters of a step's error (src/archon.mjs), and a script's error is the end of its output, so a
-// full one can start and end inside a word: such a part of a word is left out.
-const KEPT = 300;
+// hb keeps the first 1,000 characters of a step's error (nodeErrorsOf in src/archon.mjs), 300 before DH-2897, and a
+// script's error is the end of its output, so a full one can start and end inside a word: that part of a word is left out.
+export const wasCut = (error) => error?.length === 300 || error?.length === 1000;
 function stepError(error) {
   const raw = told(error);
   if (!raw) return null;
@@ -111,7 +111,7 @@ function stepError(error) {
   if (!bare || bare === 'no diagnostic output') return null;
   const passed = passedOnly(bare);
   let text = bare.replace(/^\[std(?:err|out)\]\s*/, '');
-  if (error.length >= KEPT) {
+  if (wasCut(error)) {
     text = `${text.replace(/\s*\S*$/, '')}…`;
     if (/ running '[^']*': /.test(raw)) text = `… ${text.replace(/^\S*\s+/, '')}`;
   }
@@ -124,20 +124,33 @@ const GONE = /^worktree .+ is gone/;
 const NOTE = /^(?:For each item of run |limit outcome: )/;
 const FAST_LANE = /^review not started: fast lane check failed/;
 
-// The check, and the first failing test or else the cause, that a check's own output names; null when it names no check or test.
+// A test's file from the project's own test or source folder on, else its name alone.
+const testFile = (file) => { const f = file.replaceAll('\\', '/'); return /(?:^|\/)((?:tests?|spec|src|__tests__)\/.+)$/.exec(f)?.[1] ?? f.split('/').at(-1); };
+
+// The check, the first failing test with its file and the first line of its error, or else the cause, that a check's own
+// output names; null when it names none of them. The kept end of an output can begin after the line that names the test.
 function checkFailure(text) {
   const listed = /^check (.+?) failed \(log: .+?\): (.*)$/s.exec(text);
   if (listed) return { name: listed[1], test: /^failing test: (.+)/.exec(listed[2])?.[1], cause: firstLine(listed[2].replace(/;\s*output unavailable$/, '')) };
   // A cut step error can lack the first word of `test at <file>`.
-  const at = /(?:^|\s)at \S+?:\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)/.exec(text);
+  const at = /(?:^|\s)at (\S+?):\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)/.exec(text);
   // Of several failed checks, a test belongs to the one named last before it.
-  const names = [...text.slice(0, at?.index).matchAll(/(?:^|\s)FAIL ([\w.:-]+)/g)].map((m) => m[1]);
-  const name = at ? names.at(-1) : names[0];
-  return name || at ? { name, test: at?.[1] } : null;
+  const from = text.slice(at?.index ?? 0);
+  const thrown = /(?:^|\s)(\w*Error(?: \[\w+\])?: [^\r\n]+)/.exec(from), stack = /([^\s()]+\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+/.exec(from);
+  const names = [...text.slice(0, at?.index ?? thrown?.index).matchAll(/(?:^|\s)FAIL ([\w.:-]+)/g)].map((m) => m[1]);
+  const file = at?.[1] ?? stack?.[1];
+  // On one line the error runs on into its stack.
+  const error = thrown && plain(shortPaths(thrown[1].split(/\s+at (?:async |new )?(?:\S+ (?:\[as \S+\] )?\(|file:|node:|[\\/]|[A-Za-z]:\\)/)[0]));
+  const name = at || thrown ? names.at(-1) : names[0];
+  return name || at || error || file ? { name, test: at?.[2], file: file && testFile(file), error } : null;
 }
-function checkSentence({ name, test, cause }) {
+function checkSentence({ name, test, file, error, cause }) {
   const lead = name ? `The check ${name} failed` : 'A check failed';
-  return test ? ended(cutWords(`${lead}; first failing test: ${plain(test)}`)) : say(lead, cause);
+  if (!test) return say(file ? `${lead} in ${file}` : lead, error || cause);
+  const first = `${lead}; first failing test: `, where = file ? ` (${file})` : '';
+  // A long name leaves room for the file and the first words of the error.
+  const named = cutWords(plain(test), Math.max(40, LONGEST - first.length - where.length - (error ? Math.min(error.length + 2, 60) : 0)));
+  return ended(cutWords(`${first}${named}${where}${error ? `: ${error}` : ''}`));
 }
 
 function reviewSentence(review, failed) {
@@ -188,8 +201,11 @@ export function runReason({ row, record, dir = null, node = null }) {
     const listed = checks.map((c) => checkFailure(c) ?? { cause: firstLine(c) });
     const start = !listed.length && (told(diagnostic?.cannotStart) ?? own.map((p) => /^checks cannot start at .*?\): (.*)$/s.exec(p)?.[1]).find(Boolean));
     if (start) return say('The checks could not start', firstLine(start));
-    const others = [diagnostic?.ok === true ? null : told(diagnostic?.message), error?.text, ...own, message].map((t) => t && checkFailure(t)).filter(Boolean);
-    const found = [...listed, ...others].find((c) => c.test) ?? listed[0] ?? others[0];
+    const others = [diagnostic?.ok === true ? null : told(diagnostic?.message), error?.text, ...own, message].map((t) => t && checkFailure(t))
+      // An error alone is a check's only where the record lists a failed check.
+      .filter((c) => c && (c.name || c.test || listed.length));
+    const all = [...listed, ...others];
+    const found = all.find((c) => c.test) ?? all.find((c) => c.file || c.error) ?? all[0];
     // A message cut before the check's name still speaks of the only check that failed.
     const named = found && checkSentence({ ...found, name: found.name ?? (listed.length === 1 ? listed[0].name : undefined) });
     return named || (own.some((p) => FAST_LANE.test(p)) ? 'A check of the fast lane failed, so the review did not start.' : null);

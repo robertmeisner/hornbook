@@ -2,9 +2,18 @@
 // DH-1440): the task list read every view shares, the fold, the ledger toggle, a waiting item's sentence, a task's age
 // and the error view every ledger-reading view shows for a project that cannot be read.
 import { escapeHtml as escape } from './ui-components.mjs';
+import { fromMemory } from './ui-reads.mjs';
 
 // The task list at the page's ledger revision, one argument list for every view so the page reads it once.
 export const listArgs = (project) => ['list', '--ref', project.ledger, '--no-fetch'];
+
+// DH-2897: the titles of a project's tasks by id, from the list of every task the panel keeps; empty until that list is
+// there, so no page waits for it.
+export async function taskTitles(project, read) {
+  if (!read || !project.ledger) return new Map();
+  const args = ['list', '--all', '--ref', project.ledger, '--no-fetch'];
+  try { return new Map(((await fromMemory(project, read, [], { optional: [args] }))(args)?.tasks ?? []).map((t) => [t.id, t.title])); } catch { return new Map(); }
+}
 
 // DH-1320: the cards a list shows before the rest fold away.
 export const FOLD_AT = 8;

@@ -45,10 +45,13 @@ const MARK = 20; // px, a bookkeeping step's mark, which shows no name (DH-1793)
 // DH-1839: a step drawn small: a bookkeeping step, or a skipped step of any kind. Flow marks it, Time leaves it out.
 const small = (n) => n.bookkeeping || n.state === 'skipped';
 const GAP = 24; // px, between two Flow columns, where the lines turn
+// DH-2897: a finished step's box shows its name, time and result; its model and effort stand under Steps.
+const FINISHED = new Set(['completed', 'failed', 'stopped', 'skipped']);
+const boxModel = (n) => (FINISHED.has(n.state) ? '' : modelOf(n));
 // The px a bar needs to show its name in full: padding, border (an AI or person step's left edge 3 px wider), icon,
 // name, then a 4 px gap and each other part (with `words`, a Flow bar's model and state word, DH-1767, DH-1794).
-const minOf = (n, squeezed, words) => (small(n) ? MARK : Math.ceil((words && modelOf(n) ? 40 : 32) + (isAgent(n) || isPerson(n) ? 3 : 0) + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
-  + [words && n.state !== 'running' ? modelOf(n) : '', passOf(n), words ? stateWord(n.state) : '', duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
+const minOf = (n, squeezed, words) => (small(n) ? MARK : Math.ceil((words && boxModel(n) ? 40 : 32) + (isAgent(n) || isPerson(n) ? 3 : 0) + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
+  + [words && n.state !== 'running' ? boxModel(n) : '', passOf(n), words ? stateWord(n.state) : '', duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
 
@@ -325,7 +328,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       const title = mark ? `${n.id}, ${stateWord(n.state)} · ${hoverOf(n)}` : hoverOf(n);
       const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w ${kindOf(n)} sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${mark ? ' mark' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${stateWord(n.state)}`)}"` : ''}`;
       const word = kind === 'flow' ? wordOf(n) : '';
-      const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${kind === 'flow' && n.state !== 'running' ? modelSpan(n) : ''}${pass}${word}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
+      const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${kind === 'flow' && n.state !== 'running' && boxModel(n) ? modelSpan(n) : ''}${pass}${word}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
       return linkTo(n, attrs, body, links);
     };
     const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows};${hue(order.get(l.name))}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
@@ -369,7 +372,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   // small item (DH-1793).
   const byLevel = new Map();
   for (const n of nodes) byLevel.set(level.get(n.id), [...(byLevel.get(level.get(n.id)) ?? []), n]);
-  const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${modelSpan(n)}${wordOf(n)}${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
+  const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${boxModel(n) ? modelSpan(n) : ''}${wordOf(n)}${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
   const item = (n) => linkTo(n, `class="fl-step ${kindOf(n)} sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' fl-quiet' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
   const phone = `<ol class="flow-list">${[...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([l, list]) => `<li class="fl-level${list.length > 1 ? ' fl-bracket' : ''}" data-level="${l}">${list.length > 1 ? '<span class="fl-note">side by side</span>' : ''}<div class="fl-beside">${list.map(item).join('')}</div></li>`).join('')}</ol>`;
   // DH-2136: the folded later rounds, each step a link as in the list above, its state `not yet` (a skipped round says so above).
@@ -680,8 +683,8 @@ body:has(.step-panel :target) :is(.flow-bar,.time-bar,.fl-step)[aria-current]{ou
 @media (max-width:760px){.pf-frame{padding:8px 8px 10px}}
 .run-figures{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;font-size:var(--text-md)}.run-figures div{display:flex;align-items:baseline;gap:8px;padding:6px 12px;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass-2)}.run-figures dt{color:var(--muted);font-size:var(--text-sm)}.run-figures dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
 .time-block{margin:0 0 16px}.time-block h3{margin:0 0 6px;font-size:var(--text-md)}.time-lead{margin:0 0 8px;font-size:var(--text-md)}
-.lane-times{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:var(--text-sm)}
-.lane-times li{display:grid;grid-template-columns:minmax(90px,160px) 1fr auto auto;gap:10px;align-items:center}.lt-time,.lt-share{color:var(--muted);font-variant-numeric:tabular-nums}
+.lane-times{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(90px,160px) 1fr auto auto;gap:6px 10px;font-size:var(--text-sm)}
+.lane-times li{grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center}.lt-time,.lt-share{color:var(--muted);font-variant-numeric:tabular-nums}
 .lane-times .fill{background:linear-gradient(90deg,color-mix(in srgb,var(--lane) 35%,transparent),var(--lane))}
 .graph-body{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}.graph-body>.flow{flex:1 1 480px;min-width:0}
 .step-card{flex:0 1 300px;padding:14px 16px;border:1px solid transparent;border-radius:var(--radius-lg);background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--chroma) border-box}

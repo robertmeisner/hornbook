@@ -97,7 +97,7 @@ test('each fact once', async () => {
   assert.equal(count(text, /6 min 40 s/g), 1, `the time taken once: ${text}`);
   assert.equal(count(text, /\$1\.25/g), 1, `the cost once: ${text}`);
   assert.ok(!text.includes('steps done'), `no steps done on a settled run: ${text}`);
-  assert.match(text, /round-build of DH-1 · round 2/, 'the summary names the run, its task and its round');
+  assert.match(text, /round-build of DH-1 Task 1 · round 2/, 'the summary names the run, its task and its round');
 });
 
 test('no empty lanes', () => {
@@ -191,8 +191,8 @@ test('the page of an ended run whose record is not here says so once and claims 
   const body = await runPage(32);
   assert.match(body, /<\/h1><a class="how-link"[^>]*>\?<\/a>\n<p class="run-elsewhere">The details of this run are not on this computer\.<\/p>/, 'below the heading');
   assert.equal(count(body, /not on this computer/g), 1, 'once');
-  for (const gone of ['graph-section', '<dt>Changed files</dt>', 'The run record is ', 'recorded no commits']) assert.ok(!body.includes(gone), `no ${gone}`);
-  assert.ok(!(await runPage(9)).includes('run-elsewhere'), 'a run whose record is read says nothing of it');
+  for (const gone of ['panel graph-section', '<dt>Changed files</dt>', 'The run record is ', 'recorded no commits']) assert.ok(!body.includes(gone), `no ${gone}`);
+  assert.ok(!(await runPage(9)).includes('class="run-elsewhere"'), 'a run whose record is read says nothing of it');
 });
 
 test('a sentence made of a cut message starts and ends between words', async () => {

@@ -26,7 +26,7 @@ import { REPORT_SCHEMA } from './metrics.mjs';
 import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
 import { ago, chip, details, escapeHtml as esc, howLink, label, panel, problems, table, tabs } from './ui-components.mjs';
-import { duration, money, percent, tokenText, tokens as tokenCount } from './ui-numbers.mjs';
+import { duration, money, percent, tokenText, tokens as tokenCount, unitsJoined } from './ui-numbers.mjs';
 import { missedBuilds } from './ui-metrics-reasons.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { NOUN } from './ui-workflows.mjs';
@@ -495,7 +495,7 @@ const known = (v) => typeof v === 'number' && Number.isFinite(v);
 const html = (v, format) => (format === 'tokens' ? tokenCount(v) : esc(FORMATS[format](v)));
 const shown = (v, format) => (known(v) ? html(v, format) : '<span class="gap">missing</span>');
 // DH-1905: a headline figure joins each number to the unit after it with a no-break space, so it wraps only between parts.
-const figure = (v, format) => shown(v, format).replace(/(\d) (?=[^\d\s<])/g, '$1\u00a0');
+const figure = (v, format) => unitsJoined(shown(v, format));
 const isWhole = (r) => !Object.keys(r.dimensions ?? {}).length && r.size === undefined;
 const dayLabel = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 // `how` is the panel's manual link, its "?" right after its heading (DH-1464, DH-1846).

@@ -13,6 +13,7 @@ import { claudeHookOutcome, claudeLoads, claudeSources, collectRunToolEvidence, 
 import { checkoutOf } from './report.mjs';
 import { ago, chip, dash, escapeHtml as esc, howLink, panel, table } from './ui-components.mjs';
 import { duration } from './ui-numbers.mjs';
+import { wasCut } from './ui-run-reason.mjs';
 import { bareFileName } from './util.mjs';
 
 export const DETAIL_LIMITS = { entries: 2000, text: 20000, files: 2000, fileBytes: 4 << 20, depth: 64 };
@@ -97,7 +98,7 @@ function diagnosticWhy(d) {
 
 // A stopped or paused run's `why` (HTML, or null when nothing names it): the whole of what its records say, folded below the
 // page's one sentence (DH-2878), and `next` (the first clause of its records that names an hb command, as HTML, or null).
-// `nodeReason` is the failed or stopped step's own line, read from the step graph; `messages` those of runReason
+// DH-2897: advice at the end of an error hb cut ends after its last whole part. `nodeReason` is the failed or stopped step's own line, read from the step graph; `messages` those of runReason
 // (src/ui-run-reason.mjs).
 export function runStop(sources, nodeReason = null, messages = []) {
   const record = object(sources?.record) ? sources.record : {};
@@ -109,7 +110,11 @@ export function runStop(sources, nodeReason = null, messages = []) {
     || whyList([!outside && nodeReason, ...messages.filter((m) => outside || !nodeReason?.includes(m))].filter(Boolean));
   const clauses = texts([record.nextAction, ...(diagnostic ? diagnosticParts(diagnostic).head : []), nodeReason, ...problems.map((p) => p.split('\n')[0])])
     .flatMap((t) => t.split(/;\s+|\n/)).map((c) => c.trim());
-  const next = clauses.find((c) => COMMAND.test(c));
+  // The step graph keeps 1,000 characters of a reason, after the step's state and name.
+  const errors = [...Object.values(object(record.nodeErrors) ? record.nodeErrors : {}).filter(wasCut), ...(nodeReason?.length > 1000 ? [nodeReason] : [])];
+  const isCut = (c) => errors.some((e) => e.trimEnd().endsWith(c));
+  const next = clauses.find((c) => COMMAND.test(c) && !isCut(c))
+    ?? clauses.filter(isCut).map((c) => c.slice(0, Math.max(0, c.lastIndexOf(',')))).find((c) => COMMAND.test(c));
   return { why, next: next ? commandText(/^hb /.test(next) ? next : next.charAt(0).toUpperCase() + next.slice(1)) : null };
 }
 
@@ -494,11 +499,13 @@ function artifactsSection(project, id, listing, named, now, stepLink) {
 }
 
 // The detail sections under a run's page. `row` is the run's verdict row; `q` the log search; `full` asks for the full log,
-// `only` for the lines of one step. `working`: the run is at work, so a folder that is not there yet is no fault.
-export function runDetail(project, id, { row, readRecord, q = '', full = false, only = '', working = false, now = Date.now() }) {
+// `only` for the lines of one step. `working`: the run is at work, so a folder or a record that is not there yet is no fault.
+// `elsewhere`: the page says already that this run's details are not on this computer (DH-2897), so no part says it again.
+export function runDetail(project, id, { row, readRecord, q = '', full = false, only = '', working = false, elsewhere = false, now = Date.now() }) {
   const sources = runSources(project, id, row, readRecord);
   if (sources.absent && working) return { reason: 'No artifacts yet',
     html: panel('Log', '<p class="muted">The log can be read once the engine has made this run\'s folder.</p>', 'run-detail', { id: 'log' }) };
+  if (sources.absent && elsewhere) return { reason: 'No artifacts here', html: '' };
   if (sources.refused) return {
     reason: typeof row?.artifacts === 'string' ? 'Run artifacts unavailable' : 'No artifacts yet',
     html: panel('Run detail', `<p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p>`, 'run-detail'),
@@ -507,7 +514,7 @@ export function runDetail(project, id, { row, readRecord, q = '', full = false, 
   const listing = listArtifacts(sources.dir);
   const named = namedArtifacts(detail, sources);
   const attached = [...named].filter(([rel]) => listing.files.has(rel));
-  const record = sources.record ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: it holds no steps, bindings or tool totals.</p>`;
+  const record = sources.record || working || elsewhere ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: it holds no steps, bindings or tool totals.</p>`;
   const steps = new Set();
   const sections = stepSections(project, id, detail, attached, steps);
   const stepLink = (s) => steps.has(s) ? `<a href="#step-${esc(s)}">${esc(s)}</a>` : esc(s);

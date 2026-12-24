@@ -19,7 +19,7 @@ import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { readActive } from './project.mjs';
 import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, uiLine } from './archon.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
-import { listArgs } from './ui-backlog.mjs';
+import { listArgs, taskTitles } from './ui-backlog.mjs';
 import { allArgs } from './ui-tasks.mjs';
 import { ALL_RUNS, escapeHtml } from './ui-components.mjs';
 import { hostLoadReader } from './host-load.mjs';
@@ -293,7 +293,8 @@ function handler(state) {
       if (!parts.length) return redirect(projects.length > 1 ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`);
       if (combined && url.pathname === ALL_RUNS.href) {
         const now = state.now().getTime();
-        const body = combined(url.searchParams, now, projects);
+        const titles = new Map(await Promise.all(projects.map(async (p) => [p, await taskTitles(p, state.read)])));
+        const body = combined(url.searchParams, now, projects, titles);
         state.look(projects);
         return send(res, 200, shell(projects, projects[0], 'workflows', body, frameOf(state, combined.count(now), true)), method);
       }

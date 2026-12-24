@@ -177,7 +177,7 @@ test('the guide script gives Git LFS the files Git finds, and stops on a pattern
   const script = [...page.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]).find((block) => block.includes('checks/lfs-needs.txt'));
   assert.ok(script, 'docs/guide/checks.md holds the setup script');
   const dir = path.join(root, 'guide-script'), repo = path.join(dir, 'repo'), bin = path.join(dir, 'bin'), calls = path.join(dir, 'calls');
-  for (const name of ['a.wav', 'audio/a.wav', 'audio/sub/b.wav', 'audio/notes.txt', 'checks/lfs-needs.txt', 'scripts/lfs-restore.mjs']) {
+  for (const name of ['a.wav', 'audio/a.wav', 'audio/c[1].wav', 'audio/sub/b.wav', 'audio/notes.txt', 'checks/lfs-needs.txt', 'scripts/lfs-restore.mjs']) {
     fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
     fs.writeFileSync(path.join(repo, name), name.endsWith('.mjs') ? script : 'content\n');
   }
@@ -192,7 +192,8 @@ test('the guide script gives Git LFS the files Git finds, and stops on a pattern
     return { ...r, given: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trimEnd().split('\n') : null };
   };
   const found = restore('audio/*.wav');
-  assert.deepEqual(found.given, ['checkout', '--', 'audio/a.wav', 'audio/sub/b.wav'], found.stderr);
+  // Git LFS reads [1] as a pattern for the one character 1; a ? matches the bracket itself and needs no backslash.
+  assert.deepEqual(found.given, ['checkout', '--', 'audio/a.wav', 'audio/c?1?.wav', 'audio/sub/b.wav'], found.stderr);
   assert.equal(found.status, 0, found.stderr);
   // Git LFS reads a name without a folder as a pattern for every folder; the slash keeps it to the top one.
   assert.deepEqual(restore('a.wav').given, ['checkout', '--', '/a.wav']);

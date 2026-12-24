@@ -276,7 +276,8 @@ describe('hb cut', () => {
     const res = hb(p, [p.commit], { PATH: `${g.dir}${path.delimiter}${process.env.PATH}` });
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /^gh release create v1\.2\.0 /m);
-    assert.match(res.stdout, /^not checked here; the coordinator does these before publishing:\n- the sweep of everything that becomes public .*\n- the cold-start trial: .*\n- the update trial: .*\n- the owner's current instruction to publish\n$/m);
+    assert.match(res.stdout, /^not checked here; the coordinator does these before publishing:\n- the sweep of everything that becomes public .*\n- the cold-start trial: a fresh install from the commit to tag\n- the update trial: an existing project updated to the commit to tag\n- the owner's current instruction to publish\n$/m);
+    assert.doesNotMatch(res.stdout, /(?:from|to) the tag/, 'the tag does not exist yet');
     assert.deepEqual(snap(), before);
     assert.equal(fs.existsSync(g.mark), false);
     assert.equal(readsOnly('cut', [p.commit], {}), true);

@@ -35,7 +35,6 @@ Read every matching reference **before** its governed action; load only applicab
 | Only on explicit request, such as “Check the tools and libraries we ship, including indirect dependencies” | [Dependency review and private reporting](dependency-review.md) |
 | Requested backlog browser, refresh, export/search or stop | [Viewing the backlog on a scratch board](board.md) |
 | Expressly authorized manual receipt recovery | [Receipt examples](receipt-examples.md); never a replacement for workflows or approval |
-| Audit preservation of former entry | [Coverage map](coverage-map.md) |
 
 ## Rules that do not bend
 

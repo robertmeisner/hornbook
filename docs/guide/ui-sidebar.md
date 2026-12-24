@@ -12,7 +12,7 @@ The cues come from what the page already reads: the project's waiting items, its
 
 The sidebar's bottom links end with **Star on GitHub**, a star icon that opens Hornbook's GitHub repository in a new tab, where you can star the project; its address is the `repository` field of Hornbook's `package.json`.
 
-The All projects Overview (`/overview`) shows no cues: its menu entries open one project, while its top bar counts every project. Overview, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
+The All projects Overview (`/overview`) shows no cues: its menu entries open one project, while its top bar counts every project. With [reports of your other systems](ui-run-sources.md) connected, Workflows there opens Runs on all systems instead and is the marked entry on that page. Overview, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
 
 ## Fold the menu
 

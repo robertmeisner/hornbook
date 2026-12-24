@@ -92,14 +92,14 @@ test('a connected project that is not listed has its own row with its name, syst
 
 test('an outdated and a missing report are named in words, without a number', async () => {
   const [shop, books] = [source('shop'), source('books')];
-  for (const [held, ms, word] of [[report(shop), 60001, 'outdated'], [null, 0, 'missing']]) {
+  for (const [held, ms, word] of [[report(shop), 180001, 'outdated'], [null, 0, 'missing']]) {
     const [row, own] = rows(await overview([[shop, held], [books, held && report(books)]], { ms }));
     assert.equal(text(row[2]), `0 runs · Windows report ${word}`);
     assert.equal(text(own[2]), `Report ${word}`);
     assert.doesNotMatch(own[2].replace(/href="[^"]*"/g, ''), /\d/, 'no number, in its hover text either');
   }
-  const [edge] = rows(await overview([[shop, report(shop)]], { ms: 60000 }));
-  assert.match(text(edge[2]), /1 on Windows 60 s ago$/, 'sixty seconds is still current');
+  const [edge] = rows(await overview([[shop, report(shop)]], { ms: 180000 }));
+  assert.match(text(edge[2]), /1 on Windows 180 s ago$/, 'three minutes is still current');
 });
 
 test('a report of the dashboard\'s own system adds nothing to a listed project', async () => {
@@ -112,4 +112,9 @@ test('a source list that cannot be used is named, and the listed projects are st
   const body = await overview([], { entries: [] });
   assert.match(body, /Connected reports unavailable\. Check HB_UI_SOURCES\./);
   assert.deepEqual(rows(body).map((r) => text(r[2])), ['0 runs']);
+});
+
+test('the hover text of an outdated report names the three minutes', async () => {
+  const shop = source('shop');
+  assert.match(await overview([[shop, report(shop)]], { ms: 180001 }), /title="The last report is more than three minutes old\."/);
 });

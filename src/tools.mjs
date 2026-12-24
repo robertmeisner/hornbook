@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { baseManifestPath, LOCK_NAMES, statePath } from './names.mjs';
-import { bareFileName, exists, git, readJson, run, sha256, storeDir } from './util.mjs';
+import { bareFileName, exists, git, readJson, replaceFile, run, sha256, storeDir } from './util.mjs';
 import { boundHome, engineHome, engineTag, matchesProviderReceipt, planProviderRegistration, providerReceipts } from './archon-home.mjs';
 import { providerProfileFacts } from './models.mjs';
 import { builderRoot, compareVersions } from './identity.mjs';
@@ -219,30 +219,66 @@ async function download(name, tool, url, again) {
   return got.bytes;
 }
 
-// Downloads go to a shared versioned store; PATH and global tools are left alone. The version folder is made only once
-// the bytes are in and their checksum matches, so a failed download leaves no empty folder behind.
+// A working folder of an installation lies beside the tools' own folders, where nothing takes it for a version.
+const WORKING = '.installing-';
+const WORKING_KEPT_MS = 24 * 60 * 60 * 1000;
+
+// One that cannot be removed now must not hide how the installation ended; a later one removes it.
+const removeWorking = (dir) => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* see above */ } };
+
+// What a killed process left. A younger folder can belong to an installation that still goes on.
+function removeOldWorking(tools) {
+  for (const name of fs.readdirSync(tools).filter((n) => n.startsWith(WORKING))) {
+    const dir = path.join(tools, name);
+    try { if (Date.now() - fs.statSync(dir).mtimeMs > WORKING_KEPT_MS) removeWorking(dir); } catch { /* its own hb removes it now */ }
+  }
+}
+
+// Renames the finished folder `made` into the place of the version, unless another hb was faster: a folder that holds a
+// program is not empty, so no rename replaces it. `aside` is a free path in the working folder.
+function putInPlace(name, tool, made, dir, aside) {
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  try {
+    try { return fs.renameSync(made, dir); } catch { if (toolInstalled(name, tool)) return; }
+    // A version folder without the program is in the way, or Windows holds a new file for a moment.
+    try { fs.renameSync(dir, aside); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    // Another hb can finish just before that move; then its folder goes back.
+    replaceFile(exists(path.join(aside, tool.bin[platform()] ?? '')) ? aside : made, dir);
+  } catch (e) { if (!toolInstalled(name, tool)) throw e; }
+}
+
+// Downloads go to a shared versioned store; PATH and global tools are left alone. The program is made ready in a working
+// folder and appears in its place by one rename, so a failure or a kill never leaves half of it there.
 export async function installTool(name, tool, again = '; run hb tools again, it downloads only what is missing') {
   const { asset, url, dir } = toolDownload(name, tool);
-  if (toolInstalled(name, tool)) return toolPath(name, tool);
+  const bin = toolPath(name, tool);
+  if (toolInstalled(name, tool)) return bin;
   const bytes = await download(name, tool, url, again);
   if (sha256(bytes) !== asset.sha256) throw new Error(`${name}: checksum mismatch for ${asset.name}`);
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, asset.name);
-  fs.writeFileSync(file, bytes);
-  if (/\.(zip|tar\.gz)$/.test(asset.name)) {
-    // Git for Windows puts a GNU tar on PATH that cannot read zip files.
-    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
-    // shortcut: link entries are not checked against their targets; the archive is checksum-verified, so that is a follow-up.
-    const bad = run(tar, ['-tf', asset.name], { cwd: dir }).stdout.split(/\r?\n/).find(leavesFolder);
-    if (bad !== undefined) {
-      fs.rmSync(file);
-      throw new Error(`${name}: ${asset.name} holds the entry "${bad}", which leaves the install folder; nothing was extracted`);
-    }
-    run(tar, ['-xf', asset.name], { cwd: dir });
-    fs.rmSync(file);
-  }
-  const bin = toolPath(name, tool);
-  if (!exists(bin)) throw new Error(`${name}: ${bin} missing after unpack`);
-  fs.chmodSync(bin, 0o755);
+  const tools = path.join(storeDir(), 'tools');
+  fs.mkdirSync(tools, { recursive: true });
+  removeOldWorking(tools);
+  const working = fs.mkdtempSync(path.join(tools, WORKING));
+  try {
+    // A folder of its own inside: mkdtemp's is private to the user, and an archive can set the time of the one it unpacks into.
+    const made = path.join(working, 'new');
+    fs.mkdirSync(made);
+    fs.writeFileSync(path.join(made, asset.name), bytes);
+    if (/\.(zip|tar\.gz)$/.test(asset.name)) unpack(name, asset.name, made);
+    const program = path.join(made, tool.bin[platform()] ?? '');
+    if (!exists(program)) throw new Error(`${name}: ${bin} missing after unpack`);
+    fs.chmodSync(program, 0o755);
+    putInPlace(name, tool, made, dir, path.join(working, 'old'));
+  } finally { removeWorking(working); }
   return bin;
+}
+
+function unpack(name, archive, dir) {
+  // Git for Windows puts a GNU tar on PATH that cannot read zip files.
+  const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+  // shortcut: link entries are not checked against their targets; the archive is checksum-verified, so that is a follow-up.
+  const bad = run(tar, ['-tf', archive], { cwd: dir }).stdout.split(/\r?\n/).find(leavesFolder);
+  if (bad !== undefined) throw new Error(`${name}: ${archive} holds the entry "${bad}", which leaves the install folder; nothing was extracted`);
+  run(tar, ['-xf', archive], { cwd: dir });
+  fs.rmSync(path.join(dir, archive));
 }

@@ -134,10 +134,18 @@ test('files setup would not overwrite: they are named and not counted, and hb ap
   writeFile(path.join(project, '.claude/skills/sample/SKILL.md'), 'mine\n');
   const edited = readJson(path.join(project, '.hornbook/ledger.json')).files;
   const script = Object.keys(edited).find((rel) => rel.startsWith('.hornbook/bin/'));
+  const own = fs.readFileSync(path.join(project, script));
   fs.appendFileSync(path.join(project, script), '\n// mine\n');
   const setup = await preview();
   assert.equal(setup.refused.length, 2, setup.refused.join('\n'));
   assert.ok(setup.refused.some((l) => l.startsWith('collision: .claude/skills/sample/SKILL.md ')) && setup.refused.some((l) => l.startsWith(`modified: ${script} `)), setup.refused.join('\n'));
   assert.ok(!setup.files.some((f) => f.rel === script || f.rel === '.claude/skills/sample/SKILL.md'));
-  await assert.rejects(apply(), /nothing written/);
+
+  // hb apply stops at the edited file first and at the collision once that is solved: together it names the files the list names.
+  const paths = (text) => [...text.matchAll(/^\s*(?:collision|modified): (\S+)/gm)].map((m) => m[1]);
+  const stopped = () => apply().then(() => assert.fail('hb apply did not refuse'), (e) => paths(e.message));
+  const first = await stopped();
+  assert.deepEqual(first, [script]);
+  fs.writeFileSync(path.join(project, script), own);
+  assert.deepEqual([...first, ...await stopped()].sort(), paths(setup.refused.join('\n')).sort());
 });

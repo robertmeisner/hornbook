@@ -14,6 +14,8 @@ import { applyModels, readModelSet, readModels, resolveModels } from '../src/mod
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { commitOnTaskBranch, fixtures, gate, git, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { placeStandIn, standInBytes } from './stand-in-binary.mjs';
+import { fixture as laneFixture, originMain } from './lane-fixture.mjs';
+import { laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
@@ -859,7 +861,7 @@ describe('hornbook-recheck merge scope (DH-1205)', () => {
     return merge;
   }
 
-  const reviewAt = (p, head, findings = []) => task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base: status(p).batchBaseline, head, findings })], { as: 'claude:reviewer' });
+  const reviewAt = (p, head, findings = [], as = 'claude:reviewer') => task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base: status(p).batchBaseline, head, findings })], { as });
 
   // An independent review of the branch head, then a conflicted merge of main that changes the task's patch.
   function reviewedMerge() {
@@ -913,6 +915,111 @@ describe('hornbook-recheck merge scope (DH-1205)', () => {
     assert.deepEqual(sel.findings.map((f) => f.finding), ['F1']);
     assert.equal(sel.uncovered, true);
     assert.equal(sel.mergeScope ?? null, null);
+  });
+
+  // A merge as a landing makes it (DH-2842): the first parent is the line of the landing, which starts at origin/main and
+  // holds another task's change of the same paragraph; the second parent is `head`. Nothing is pushed.
+  function landingMerge(p, head) {
+    git(p, 'fetch', '-q', 'origin');
+    git(p, 'checkout', '-q', '-B', 'landing', 'origin/main');
+    fs.appendFileSync(path.join(p, 'app.txt'), 'another task\n');
+    git(p, 'commit', '-qam', 'Integrate another task');
+    const merged = spawnSync('git', ['merge', '-q', '--no-commit', '--no-ff', head], { cwd: p, encoding: 'utf8', windowsHide: true });
+    assert.notEqual(merged.status, 0, 'the fixture merge conflicts');
+    fs.writeFileSync(path.join(p, 'app.txt'), 'both tasks\n');
+    git(p, 'commit', '-qam', 'Integrate DH-1');
+    const merge = git(p, 'rev-parse', 'HEAD');
+    git(p, 'checkout', '-q', 'main');
+    return merge;
+  }
+
+  // The recheck target of a landing merge; the merge always needs its second look.
+  const landingScope = (p, merge) => {
+    const sel = target(p, 'code', ['--head', merge]);
+    assert.deepEqual([sel.head, sel.uncovered], [merge, true]);
+    return sel.mergeScope;
+  };
+
+  // DH-1 claimed, with one commit that `reviewer` reviewed.
+  function reviewedBy(reviewer, findings = []) {
+    const { project: p } = fixtures.ready();
+    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const reviewed = commitOnTaskBranch(p, 'DH-1', 'app.txt');
+    reviewAt(p, reviewed, findings, reviewer);
+    return { p, reviewed };
+  }
+
+  test('a merge made by a landing is scoped to that merge, and to the integration-branch merges the task branch took in after its review', () => {
+    const { p, reviewed } = reviewedBy('claude:reviewer');
+    const merge = landingMerge(p, reviewed);
+    assert.deepEqual(landingScope(p, merge), { from: reviewed, merges: [merge] });
+    const refresh = mergeMain(p, { resolve: 'v1\ntask resolution\n' });
+    const later = landingMerge(p, refresh);
+    assert.deepEqual(landingScope(p, later), { from: reviewed, merges: [later, refresh] });
+  });
+
+  test('a landing merge of a head with a commit after its review carries no merge scope', () => {
+    const { p } = reviewedBy('claude:reviewer');
+    assert.equal(landingScope(p, landingMerge(p, commitOnTaskBranch(p, 'DH-1', 'src/plain.txt'))), null);
+  });
+
+  test('a landing merge whose first parent does not hold the head of the integration branch carries no merge scope', () => {
+    const { p, reviewed } = reviewedBy('claude:reviewer');
+    const merge = landingMerge(p, reviewed);
+    assert.notEqual(landingScope(p, merge), null);
+    fs.writeFileSync(path.join(p, 'moved.txt'), 'main moves\n');
+    git(p, 'add', 'moved.txt');
+    git(p, 'commit', '-qm', 'main moves');
+    git(p, 'push', '-q', 'origin', 'main');
+    assert.equal(landingScope(p, merge), null);
+  });
+
+  test('a landing merge of a head only its implementer reviewed carries no merge scope', () => {
+    const { p, reviewed } = reviewedBy('codex:w1');
+    assert.equal(landingScope(p, landingMerge(p, reviewed)), null);
+  });
+
+  test('a landing merge with a selected finding carries no merge scope', () => {
+    const { p, reviewed } = reviewedBy('claude:reviewer', [{ id: 'F1', severity: 'blocker', text: 'breaks' }]);
+    const merge = landingMerge(p, reviewed);
+    assert.notEqual(landingScope(p, merge), null);
+    adjudicate(p, 'code', history(p).filter((r) => r.type === 'review').at(-1).receipt, 'F1');
+    assert.equal(landingScope(p, merge), null);
+  });
+
+  test('a merge of two lines of the task branch is no landing merge: the unreviewed commit on its first parent is read', () => {
+    const { p, reviewed } = reviewedBy('claude:reviewer');
+    commitOnTaskBranch(p, 'DH-1', 'src/plain.txt');
+    const line = mergeMain(p, { resolve: 'v1\ntask resolution\n' });
+    const other = git(p, 'commit-tree', `${line}^{tree}`, '-p', reviewed, '-p', 'origin/main', '-m', 'merge main elsewhere');
+    const merge = git(p, 'commit-tree', `${line}^{tree}`, '-p', line, '-p', other, '-m', 'join both lines');
+    assert.equal(landingScope(p, merge), null);
+  });
+
+  test('a confirmed look at a landing merge lets exactly that merge land', (t) => {
+    const heavy = process.env.HB_HEAVY_CHECKS;
+    process.env.HB_HEAVY_CHECKS = '0';
+    t.after(() => { if (heavy === undefined) delete process.env.HB_HEAVY_CHECKS; else process.env.HB_HEAVY_CHECKS = heavy; });
+    const lane = laneFixture({ file: 'guide.md' });
+    const p = lane.project;
+    const prep = lanePrep(p, ['DH-2', 'DH-1']);
+    assert.equal(prep.ok, true, prep.lines.join('\n'));
+    const { base, merge, reviewedHead } = prep.steps[1];
+    const landing = (head) => task(p, ['integration-check', 'DH-1', '--base', base, '--head', head, '--json']);
+    assert.match(landing(merge).problems.join('\n'), /has no recheck/);
+    const prop = load(p, 'code', merge, 'run-landing');
+    assert.equal(prop.res.status, 0, prop.res.stderr);
+    assert.deepEqual(prop.selection.mergeScope, { from: reviewedHead, merges: [merge] });
+    const saved = save(p, prop, { selected: [], newFindings: [], wholeChangeRead: false });
+    assert.equal(saved.res.status, 0, saved.res.stderr);
+    confirm(p, saved, 'claude:coord', { subject: 'code' });
+    // The same parents with other content: the confirmed look says nothing about it.
+    const other = git(p, 'commit-tree', `${base}^{tree}`, '-p', base, '-p', reviewedHead, '-m', 'other content');
+    assert.match(landing(other).problems.join('\n'), /has no recheck/);
+    const checked = laneCheck(p);
+    assert.equal(checked.ok, true, checked.lines.join('\n'));
+    assert.deepEqual(laneLand(p, { actor: 'claude:coord' }).stages, { 'DH-2': 'ACCEPTANCE', 'DH-1': 'ACCEPTANCE' });
+    assert.equal(originMain(lane), merge);
   });
 
   test('a clean refresh merge that keeps the review needs no recheck and carries no merge scope', () => {

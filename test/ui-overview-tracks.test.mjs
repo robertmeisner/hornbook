@@ -402,7 +402,14 @@ test("a run's log is found by its transcript_path too, and a workspace that is n
   const log = runLogFile(ID(1)), read = (fields) => runState.runLogs()({ id: ID(1), ...fields })?.step ?? null;
   log.add('node_start', 'implement');
   assert.equal(read(log.named), 'implement');
-  assert.equal(read({ output_root: path.relative(process.cwd(), log.row.output_root) }), null);
+  // Read from the folder above it, the bare name would lead to the log. path.relative gives an absolute path between two Windows drives.
+  const cwd = process.cwd();
+  process.chdir(path.dirname(log.row.output_root));
+  try {
+    assert.equal(read({ output_root: path.basename(log.row.output_root) }), null);
+  } finally {
+    process.chdir(cwd);
+  }
   assert.equal(read({}), null);
 });
 

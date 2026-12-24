@@ -93,20 +93,32 @@ test('AC4: the previous release reads the new receipts and counts them', () => {
   assert.equal(JSON.parse(shown.stdout).roles.coordinator.holder, next);
 });
 
-// The metrics replay's tip model gives every task the roles the live backlog shows.
-function replayMatches(p, label) {
+// The metrics replay's tip model gives every task its four roles through the receipt this handover wrote for it, and
+// for the first, the second and the last task exactly the roles the live backlog shows.
+function replayMatches(p, files, label) {
+  const receipts = new Map(files.filter(([f]) => f.startsWith('receipts/')).map(([f]) => [f.split('/')[1], f]));
   const { tipModel } = readLedgerHistory(p.project);
   assert.equal(tipModel.tasks.size, N, label);
+  for (const [id, replayed] of tipModel.tasks) {
+    const held = effectiveRoles(tipModel, replayed);
+    for (const role of roles) {
+      assert.equal(held[role].holder, next, `${label} replay ${role} of ${id}`);
+      assert.equal(held[role].via[next], receipts.get(id), `${label} replay receipt behind the ${role} of ${id}`);
+    }
+  }
   // Nothing changes the remote between these reads, so they reuse the handover's own fetch.
   const tip = git(p.project, 'rev-parse', 'refs/remotes/origin/hb/backlog');
-  for (const id of tipModel.tasks.keys()) {
+  for (const id of ['DH-1', 'DH-2', `DH-${N}`]) {
     const live = task(p.project, ['show', id, '--json'], { env: { HB_FETCH_WINDOW: '3600' } });
     assert.equal(live.ledger, tip, 'the live read is of the replayed tip');
     assert.deepEqual(effectiveRoles(tipModel, tipModel.tasks.get(id)), live.roles, `${label} replay roles of ${id}`);
   }
 }
 
-test('AC5: the metrics replay counts the handover as the live backlog does', () => replayMatches(first().p, 'whole'));
+test('AC5: the metrics replay counts the handover as the live backlog does', () => {
+  const { p, files } = first();
+  replayMatches(p, files, 'whole');
+});
 
 test('AC2: a second handover of the same tasks reuses the record, and an incremental replay still counts it (AC5)', () => {
   const { p, result, files } = first();
@@ -119,7 +131,7 @@ test('AC2: a second handover of the same tasks reuses the record, and an increme
   const receipts = later.filter(([f]) => f.startsWith('receipts/'));
   assert.equal(receipts.length, N);
   for (const [f, t] of receipts) assert.equal(JSON.parse(t).selection.list, hash, f);
-  replayMatches(p, 'incremental');
+  replayMatches(p, later, 'incremental');
 });
 
 // AC3: a receipt whose shared list is missing, altered or does not name its task gives nobody a role.

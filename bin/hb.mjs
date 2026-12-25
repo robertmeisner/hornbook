@@ -147,7 +147,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     Archon artifacts, Archon log and launch log; tar -xzf restores them
   tools [--ref <ref> | --validation-only]  install active or ref pins. For isolated active-release checks, --validation-only skips provider registration. Run plain hb tools before runs
   sync                                  tools plus machine-local entries, for a fresh clone
-  component add <id> <kind> (--git owner/repo | --local path) [--path sub]
+  component add <id> <kind> (--git owner/repo | --git address | --local path) [--path sub]
+    an address is https://, ssh://, user@host:path, file:// or an absolute path on this computer. The kind worlds adds
+    3D worlds to Fun mode: hb upgrade puts them into the panel (hb guide ui-fun-worlds)
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
@@ -323,6 +325,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json]
     draw one page of a running hb ui at 1440 and 390 px in Light, Dark and Green, save a screenshot of each and list
     what is cut off, scrolls sideways, overlaps or lies under another element; exit 1 with any finding; read only
+  world new <folder> | world look <folder> [--port <n>] | world check <folder>
+    make a 3D world for Fun mode: new copies a small example, look shows it as the panel would and prints the address,
+    check says what to change. In any folder, without a project; look answers only this computer
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only

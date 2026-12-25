@@ -10,6 +10,7 @@ import { readModelSet } from './models.mjs';
 import { assertStoreSeparate, baseManifestPath, manifestName, manifestPath, statePath } from './names.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
+import { checkSourceUrl } from './resolve.mjs';
 import { builderTools, assertPlatform, hostPlatform, supportedPlatforms } from './tools.mjs';
 import { exists, git, readJson, run, storeDir, userHome, writeJson, sha256 } from './util.mjs';
 
@@ -278,7 +279,10 @@ export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {
   m.components ??= {};
   if (m.components[id]) throw new Error(`component ${id} already exists`);
   if (!repo === !local) throw new Error('give exactly one of --git or --local');
-  m.components[id] = { kind, source: repo ? { type: 'git', repo, ...(sub && { path: sub }) } : { type: 'local', path: local } };
+  // owner/repo is a repository on github.com; anything else is an address, in the forms a manifest may hold.
+  const from = /^\w[\w.-]*\/[\w.-]+$/.test(repo ?? '') ? { repo } : { url: repo };
+  if (repo) checkSourceUrl(id, from);
+  m.components[id] = { kind, source: repo ? { type: 'git', ...from, ...(sub && { path: sub }) } : { type: 'local', path: local } };
   writeProjectManifest(dir, m);
 }
 

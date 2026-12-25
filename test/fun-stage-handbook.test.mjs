@@ -94,7 +94,7 @@ test('the table of options says which side takes each, and info() is named numbe
 
 // ----- the files, the commands and the look page -----
 /** What is no file of ours: the invented world of the first chapter, the picture in it, and two names that only look like files. */
-const OTHERS = /^(?:three|Node)\.js$|^(?:\.\/)?(?:components\/fun-worlds\/)?worlds\/harbour(?:\/|$)|^\.\/sail\.png$/;
+const OTHERS = /^(?:three|Node)\.js$|^(?:\.\/worlds\/)?harbour(?:\/|$)|^\.\/sail\.png$/;
 /** Every path a text names, in its code words, its blocks of code and its links. */
 const PATH = /(?<![\w/:.-])((?:\.{1,2}\/)*(?:[\w-]+\/)*[\w-]+(?:\.test)?\.(?:mjs|js|html|jpg|png|md)|(?:[\w-]+\/)+)(?![\w/])/g;
 const pathsIn = (text) => [...new Set(named(text, PATH))];
@@ -102,14 +102,14 @@ const pathsIn = (text) => [...new Set(named(text, PATH))];
 const isThere = (path) => OTHERS.test(path) || ['', 'worlds/_template/', '../../'].some((from) => existsSync(at(from + path)));
 test('every file and command the handbook names is there', () => {
   for (const name of ['WORLD.md', 'STATE.md']) assert.deepEqual(pathsIn(read(name)).filter((path) => !isThere(path)), [], name);
-  const paths = pathsIn(handbook), commands = named(handbook, /`node ([^`]+)`/g).map((c) => c.split(' ')[0]);
+  const paths = pathsIn(handbook), commands = named(handbook, /`hb ([^`]+)`/g).map((c) => c.split(' ').slice(0, 2).join(' '));
   const some = ['../../stage/kit/ease.js', 'worlds/_template/index.js', 'stage/door.js', 'tools/policy.mjs', 'thumb.jpg'];
   assert.deepEqual(some.filter((path) => !paths.includes(path)), []);
-  assert.deepEqual([...new Set(commands)].sort(), ['components/fun-worlds/tools/check-world.mjs', 'test/fun-stage-page.mjs']);
+  assert.deepEqual([...new Set(commands)].sort(), ['component add', 'guide ui-fun-worlds', 'ui', 'upgrade', 'validate', 'world check', 'world look', 'world new']);
   assert.deepEqual(['stage/attic.js', './worlds/no-such-world/index.js', 'tools/none.mjs'].filter(isThere), [], 'a file that is not there is found');
 });
 test('every word for the address of the look page, and every moment, is one the page knows', () => {
-  const page = readFileSync(new URL('./fixtures/fun-stage/page.js', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../components/fun-worlds/look/page.js', import.meta.url), 'utf8');
   const words = [...namesInHandbook(handbook)].filter((n) => n.startsWith('address ')).map((n) => n.slice(8)); assert.ok(words.length > 4);
   assert.deepEqual(words.filter((word) => !new RegExp(`asked\\.(?:get|has)\\('${word}'\\)`).test(page)), []);
   assert.deepEqual(named(handbook.match(/^\| `moment` \| (.+) \|$/m)[1], /`(\w+)`/g).sort(), [...Object.keys(moments), 'day'].sort());

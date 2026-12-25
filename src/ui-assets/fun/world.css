@@ -7,6 +7,7 @@
 .fun-worlds a:hover{background:var(--glass-2)}
 .fun-worlds a[aria-current]{background:var(--chroma-soft)}
 .fun-worlds :is(img,.fun-plain){flex:none;width:112px;height:70px;border-radius:var(--radius-sm);object-fit:cover}
+.fun-worlds .fun-from{color:var(--muted);overflow-wrap:anywhere}
 .fun-plain{display:flex;flex-direction:column;justify-content:center;gap:8px;padding:0 var(--space-3);border:1px solid var(--line)}
 .fun-plain i{height:6px;border-radius:var(--radius-pill);background:var(--line)}
 .fun-plain i:first-child{width:70%;background:var(--accent)}

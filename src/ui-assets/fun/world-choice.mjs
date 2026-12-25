@@ -11,5 +11,5 @@ export function choiceOf({ asked, kept, told, project }) {
   const world = told.worlds.find((w) => w.id === (asked ?? kept));
   // An example that was kept counts only while it is still offered.
   if (!world || (asked === null && !world.offered)) return {};
-  return project === null ? { to: addressOf(told.projects[0], world.id) } : { world };
+  return project === null ? { to: addressOf(world.project ?? told.projects[0], world.id) } : { world };
 }

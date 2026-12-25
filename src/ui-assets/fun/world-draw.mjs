@@ -9,12 +9,13 @@ const SHOWN = 12;
 export const addressOf = (project, world) => `/fun?${project ? `project=${encodeURIComponent(project)}&` : ''}world=${encodeURIComponent(world)}`;
 export const PLAIN = 'plain';
 
-// The choice in the head of the page: the plain page first, then each world with its picture, name and sentence.
+// The choice in the head of the page: the plain page first, then each world with its picture, name and sentence, and where one that a project added
+// comes from. Such a world is there only for the project that added it, so its link leads to that one.
 export function chooser({ worlds, projects }, project) {
   const own = project ?? projects[0];
-  const entry = (id, href, picture, name, about) => `<li><a href="${escape(href)}" data-world="${escape(id)}">${picture}<span class="fun-words"><b>${escape(name)}</b><span class="fun-quiet">${escape(about)}</span></span></a></li>`;
+  const entry = (id, href, picture, name, about, from) => `<li><a href="${escape(href)}" data-world="${escape(id)}">${picture}<span class="fun-words"><b>${escape(name)}</b><span class="fun-quiet">${escape(about)}</span>${from ? `<small class="fun-from">${escape(from)}</small>` : ''}</span></a></li>`;
   return `<details class="fun-worlds" id="fun-choice"><summary>Worlds</summary><ul>${entry(PLAIN, addressOf(project, PLAIN), '<span class="fun-plain" aria-hidden="true"><i></i><i></i><i></i></span>', 'Plain page', 'Everything in words and signs, without 3D.')}`
-    + `${worlds.filter((w) => w.offered).map((w) => entry(w.id, addressOf(own, w.id), `<img src="${escape(w.picture)}" alt="" width="320" height="200" loading="lazy">`, w.name, w.about)).join('')}</ul></details>`;
+    + `${worlds.filter((w) => w.offered).map((w) => entry(w.id, addressOf(w.project ?? own, w.id), `<img src="${escape(w.picture)}" alt="" width="320" height="200" loading="lazy">`, w.name, w.about, w.from)).join('')}</ul></details>`;
 }
 
 const row = (id, name, more) => `<li data-key="${escape(id)}"><button type="button" class="fun-event" data-key="row:${escape(id)}" data-choose="${escape(id)}">${name} <span class="fun-quiet">${more}</span></button></li>`;

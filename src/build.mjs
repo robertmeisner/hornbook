@@ -19,6 +19,7 @@ import { recoveryFailure, restoreActiveRelease } from './active-release-restore.
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
+import { SHIPPED_COMPONENT, takeWorlds } from './added-worlds.mjs';
 import { aboutProblems } from './workflow-about.mjs';
 import { packagedPluginSkill, skillConditionWarning, skillDescription, statesWhenToUse } from './skill-condition.mjs';
 import { checkSourcePayload, ownCheckout, prepareSource, prepareSourceManifest, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
@@ -965,6 +966,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   // The workflows component that supplied each workflow: DH-2227 names its pinned git base in a warning, DH-2866 records it.
   const workflowComponents = {};
   const ruleSets = [];
+  const worlds = [];
 
   for (const [cid, c] of Object.entries(manifest.components)) {
     const entry = lock.components[cid];
@@ -1038,7 +1040,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     } else if (c.kind === 'policy') {
       policy = fs.readFileSync(path.join(content.root, 'policy.md'), 'utf8').replace(/\r\n/g, '\n');
       policySource = `policy component ${cid} (policy.md)`;
-    }
+    } else if (c.kind === 'worlds' && cid !== SHIPPED_COMPONENT) worlds.push(...takeWorlds(cid, c, content, { project: dir, out: tmp, taken: worlds }));
   }
   const workflowPlugins = resolveWorkflowPlugins(manifest, plugins);
   const componentPolicy = policy;
@@ -1231,6 +1233,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     ...(manifest.layers && { layers: manifest.layers,
       workflows: Object.fromEntries(Object.entries(descriptions).map(([name, description]) => [name, { component: workflowComponents[name], description }])) }),
     ...(Object.keys(codexHooks).length && { codexHooks }),
+    ...(worlds.length && { worlds }),
     improvement: manifest.improvement ?? null, jev, estimate,
     ...(stepCaps && { stepCaps }),
     // The mirror of the hashed bundle in provider-profiles.json; host verification refuses a disagreement (DH-1169).

@@ -1,16 +1,18 @@
-// The 3D worlds of Fun mode in the panel (DH-2895): which project shows them, which worlds there are, and their files. The
-// files come from this hb's own components/fun-worlds, are read once at start and are served by name from that list, only
-// while a shown project runs a release that has the component on. What a world is called is data: none of its code runs here.
+// The 3D worlds of Fun mode in the panel (DH-2895): which project shows them, which worlds there are, and their files. Those
+// that come with hb are in this hb's own components/fun-worlds, are read once at start and are served by name from that list,
+// only while a shown project runs a release that has the component on. Those a project added itself (DH-2936) are read from the
+// release it runs, for that project alone. What a world is called is data: none of its code runs here.
 import fs from 'node:fs';
 import path from 'node:path';
+import { addedWorlds } from './added-worlds.mjs';
 import { builderRoot } from './identity.mjs';
+import { isAside, readAbout } from './own-worlds.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { readJson } from './util.mjs';
 
-// The copy of hb kept for a release (src/host.mjs) holds no worlds, so these two are asked for and not required.
+// The copy of hb kept for a release (src/host.mjs) holds no worlds, so this one is asked for and not required.
 const optional = (e) => { if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e; return {}; };
 const { headersOf } = await import('../components/fun-worlds/tools/policy.mjs').catch(optional);
-const { isAside, readAbout } = await import('../components/fun-worlds/tools/world-text.mjs').catch(optional);
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png' };
 // What a browser may load: the frame, the stage, the library and the worlds. The handbook, the sample and the tools stay here.
@@ -41,25 +43,43 @@ export function funWorlds(state, { base, page }) {
   const folder = state.worlds ?? path.join(builderRoot, 'components', 'fun-worlds'), files = filesOf(folder), kept = new Map();
   const worlds = worldsOf(folder, files).map((w) => ({ ...w, file: `${base}worlds/${w.id}/index.js`, picture: `${base}worlds/${w.id}/thumb.jpg` }));
   // A release never changes, so its record is read once; which release a project runs is asked each time.
-  const isOn = ({ dir }) => {
+  const of = ({ dir }) => {
     try {
       const { release } = readActive(dir), key = releasePath(dir, release);
-      if (!kept.has(key)) kept.set(key, readJson(path.join(key, 'release.json')).components?.['fun-worlds']?.enabled === true);
+      if (!kept.has(key)) {
+        const record = readJson(path.join(key, 'release.json'));
+        kept.set(key, { on: worlds.length > 0 && record.components?.['fun-worlds']?.enabled === true, added: addedWorlds(key, record).filter((w) => w.name !== null) });
+      }
       return kept.get(key);
-    } catch { return false; }
+    } catch { return { on: false, added: [] }; }
   };
-  const on = () => (files.has('frame.html') && worlds.length ? state.projects.filter(isOn) : []);
-  const headers = (name, origin) => headersOf(name, { origin, base, page }, name === `${base}frame.html` ? String(files.get('frame.html')) : '');
+  const on = () => state.projects.filter((p) => of(p).on);
+  // An added world lies two folders below the one of the stage, as every world does, because its files name the kit from there.
+  const folderOf = (project) => `of-${encodeURIComponent(project.key)}/`;
+  const addedBy = (project, all) => of(project).added.map(({ id, name, about, from }) => {
+    const at = `${base}${folderOf(project)}${id}/`;
+    return { id, name, about, offered: true, file: `${at}index.js`, picture: `${at}thumb.jpg`, project: project.key, from: all ? `In ${project.name}, from ${from}` : `From ${from}` };
+  });
+  const bytesOf = (name) => {
+    const [, place, id, file] = /^(of-[^/]+\/)([^/]+)\/(.+)$/.exec(name) ?? [];
+    if (place) { const project = state.projects.find((p) => folderOf(p) === place); return project ? of(project).added.find((w) => w.id === id)?.read(file) : null; }
+    return on().length || (!name.startsWith('worlds/') && state.projects.some((p) => of(p).added.length)) ? files.get(name) : null;
+  };
+  const headers = (name, origin, more) => headersOf(name, { origin, base, page, worlds: more }, name === `${base}frame.html` ? String(files.get('frame.html')) : '');
   return {
-    // The file of this name with its headers, or null. Only this panel may show the frame.
-    file(name, origin) {
-      if (!files.has(name) || !on().length) return null;
-      return { body: files.get(name), type: TYPES[path.extname(name)], headers: { ...headers(base + name, origin), ...(name === 'frame.html' && { 'x-frame-options': 'SAMEORIGIN' }) } };
+    // The file of this name with its headers, or null. Only this panel may show the frame, and in it only the worlds of hb and of the project `key`.
+    file(name, origin, key) {
+      const type = TYPES[path.extname(name)], body = type && files.has('frame.html') ? bytesOf(name) : null; if (!body) return null;
+      const more = state.projects.filter((p) => p.key === key || name.startsWith(folderOf(p))).map((p) => base + folderOf(p));
+      return { body, type, headers: { ...headers(base + name, origin, more), ...(name === 'frame.html' && { 'x-frame-options': 'SAMEORIGIN' }) } };
     },
     // What the page is told: null for a project that has no worlds, and for all projects when none has.
     about(chosen) {
-      const projects = on();
-      return (chosen ? projects.includes(chosen) : projects.length) ? { frame: `${base}frame.html`, projects: projects.map((p) => p.key), worlds } : null;
+      if (!files.has('frame.html')) return null;
+      const projects = on(), added = (chosen ? [chosen] : state.projects).flatMap((p) => addedBy(p, !chosen && state.projects.length > 1));
+      const shipped = (chosen ? projects.includes(chosen) : projects.length) ? worlds : [];
+      if (!shipped.length && !added.length) return null;
+      return { frame: `${base}frame.html${chosen && added.length ? `?project=${encodeURIComponent(chosen.key)}` : ''}`, projects: projects.map((p) => p.key), worlds: [...shipped, ...added] };
     },
     pageHeaders: (origin) => ({ 'content-security-policy': `${headers(page, origin)['content-security-policy']}; frame-ancestors 'none'` }),
   };

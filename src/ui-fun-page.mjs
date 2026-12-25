@@ -44,7 +44,7 @@ export function funAnswers(state, notice) {
   return async ({ pathname, searchParams }, origin) => {
     const name = pathname.startsWith(BASE) ? pathname.slice(BASE.length) : null;
     if (FILES.has(name)) return { body: FILES.get(name), type: TYPES[path.extname(name)] };
-    const file = name && worlds.file(name, origin);
+    const file = name && worlds.file(name, origin, searchParams.get('project'));
     if (file) return file;
     if (pathname !== '/fun' && !Object.hasOwn(answers, name ?? '')) return null;
     const key = searchParams.get('project'), chosen = key === null ? null : state.byKey.get(key);

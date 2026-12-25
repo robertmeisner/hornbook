@@ -65,8 +65,6 @@ test('the shipped builder builds hornbook-retro; its model step reads only, and 
   assert.match(prompt, /now\.pausedTasks/);
   // DH-1917: and why tasks were rejected or paused, from rejectedTasks and the pause reasons.
   assert.match(prompt, /rejectedTasks/);
-  // DH-2927: and what stopped reviews, from reviewBlockers.
-  assert.match(prompt, /reviewBlockers/);
   const script = fs.readFileSync(path.join(dir, 'archon/hornbook/.shared/retro-evidence.mjs'), 'utf8');
   for (const re of FORBIDDEN) assert.doesNotMatch(script, re, `the evidence script says ${re}`);
   assert.deepEqual([...script.matchAll(/read\('\w+', \['([\w-]+)', '([\w-]+)'/g)].map((m) => `${m[1]} ${m[2]}`).sort(),

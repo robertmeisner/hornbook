@@ -346,3 +346,104 @@ test('the supervisor removes the temporary workflow source handed to it when the
   assert.equal(await exited, 0);
   assert.equal(fs.existsSync(dir), false, 'the supervisor removed the folder');
 });
+
+// DH-2925: a build the economy pump starts runs one level lower for a small task, with every provider.
+const GATE = fs.readFileSync(fileURLToPath(new URL('../components/workflows/.shared/gate.mjs', import.meta.url)), 'utf8');
+// The gate of a release that knows only the task, profile and manifest sources.
+const OLD_GATE = GATE.replace('manifest|economy)', 'manifest)');
+
+// A small task on Claude at high, whose installed release records economy; each option changes one fact.
+function economyFixture({ card = {}, size = 'S', lessThinking, level = 'high', review = level, gate = GATE, provider = 'claude', edit = (text) => text } = {}) {
+  const { project } = fixture({ releaseEffort: level, review });
+  const text = edit(workflow({ releaseEffort: level, review }).replaceAll('provider: codex', `provider: ${provider}`));
+  for (const root of ['.harness/releases/rel-B/archon/hornbook', '.archon/workflows/hornbook']) fs.writeFileSync(path.join(project, root, 'hornbook-task/hornbook-task.yaml'), text);
+  writeFile(path.join(project, '.archon/workflows/hornbook/.shared/gate.mjs'), gate);
+  writeJson(path.join(project, 'hornbook.json'), { agentPool: { total: 2, roles: { build: 1 }, ...(lessThinking && { lessThinking }) } });
+  const file = path.join(project, '.harness/stub.json');
+  const stub = readJson(file);
+  Object.assign(stub.show.meta, { labels: [], paths: ['src/app.mjs'], ...card });
+  stub.show.size = { class: size };
+  writeJson(file, stub);
+  return project;
+}
+
+// The preflight report and the launch of one build with the marker the economy pump sets (or without it).
+function launched(project, { economy = true } = {}) {
+  const saved = process.env.HB_AGENT_POOL_ECONOMY;
+  if (economy) process.env.HB_AGENT_POOL_ECONOMY = '1'; else delete process.env.HB_AGENT_POOL_ECONOMY;
+  const errs = [];
+  try {
+    const { lines } = standIn(() => preflightReport(project, 'hornbook-task', { task: ID, actor: ACTOR, env: process.env, auth: () => ({ claude: true, codex: true }) }));
+    const prep = standIn(() => prepareRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }), errs);
+    const own = prep.workflowSourceDir && fs.readFileSync(path.join(prep.workflowSourceDir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
+    if (prep.workflowSourceDir) fs.rmSync(prep.workflowSourceDir, { recursive: true, force: true });
+    const about = (list) => list.filter((l) => /^(effort|economy):/.test(l));
+    assert.deepEqual(about(lines), about(errs), 'the preflight says what the launch says');
+    return { said: about(errs), recorded: prep.env.HB_RUN_EFFORT, text: own };
+  } finally { if (saved === undefined) delete process.env.HB_AGENT_POOL_ECONOMY; else process.env.HB_AGENT_POOL_ECONOMY = saved; }
+}
+
+for (const provider of ['claude', 'codex', 'pi']) {
+  test(`an economy build of a small task on ${provider} starts one level lower, and its review keeps its level`, () => {
+    const { said, recorded, text } = launched(economyFixture({ provider }));
+    assert.deepEqual(said, ['effort: medium (economy); review at high']);
+    assert.equal(recorded, 'medium (economy)');
+    assert.deepEqual([topEffort(text), ownEffort(text, 'review')], ['medium', 'high']);
+  });
+}
+
+test('an economy build under a chosen profile starts one level below the level of that profile', () => {
+  const project = economyFixture();
+  const release = path.join(project, '.harness/releases/rel-B');
+  const variant = variantFile(release, 'build', 'hornbook-task');
+  writeFile(variant, workflow({ releaseEffort: 'xhigh' }));
+  const codexHome = path.join(project, '../codex');
+  writeJson(path.join(codexHome, 'auth.json'), { tokens: { access_token: 'synthetic', account_id: 'fixture' } });
+  const pick = { provider: 'codex', model: 'test' };
+  const providerProfiles = { runtime: 'profile-selection', failover: false, profiles: [{ id: 'build', providers: ['codex'], accounts: { codex: { codexHome } },
+    variants: { 'hornbook-task': hashFile(variant) }, models: { 'hornbook-task': { implement: pick, review: pick, fix: pick } }, gates: { 'hornbook-task': ['provenance'] }, sessions: { 'hornbook-task': {} } }] };
+  writeJson(path.join(release, 'provider-profiles.json'), providerProfiles);
+  writeJson(path.join(release, 'release.json'), { ...readJson(path.join(release, 'release.json')), providerProfiles });
+  const { said, recorded } = launched(project);
+  assert.deepEqual(said, ['effort: high (economy); review at xhigh']);
+  assert.equal(recorded, 'high (economy)');
+});
+
+test('a task of size M starts lower only when agentPool.lessThinking says M', () => {
+  assert.equal(launched(economyFixture({ size: 'M', lessThinking: 'M' })).recorded, 'medium (economy)');
+  assert.deepEqual(launched(economyFixture({ size: 'M' })).said, ['effort: high (manifest)', 'economy: this build keeps its level: the task is of size M, and agentPool.lessThinking covers size S']);
+});
+
+// Every reason to keep the level: the build starts as the project set it, and one line says why.
+const OWN_LEVEL = (text) => text.replace('    loop:\n      max_iterations: 1\n      prompt: "implement"', '    effort: medium\n    prompt: "implement"');
+for (const [name, options, why, level = 'high (manifest)'] of [
+  ['a card that names an effort', { card: { effort: 'max' } }, /^the task's card names an effort$/, `max (task ${ID})`],
+  ['a card that says the task is large', { card: { taskSize: 'large' } }, /^the task's card says it is large$/],
+  ['a planned path hb manages', { card: { paths: ['src/app.mjs', '.claude/settings.json'] } }, /harness-managed: \.claude\/settings\.json$/],
+  ['a planned path that names a sensitive area', { card: { paths: ['src/auth/login.mjs'] } }, /sensitive area: src\/auth\/login\.mjs$/],
+  ['a planned path with gate in its file name', { card: { paths: ['src/run-gate.mjs'] } }, /gate in its file name: src\/run-gate\.mjs$/],
+  ['the label gate', { card: { labels: ['cli', 'gate'] } }, /label gate$/],
+  ['the label security', { card: { labels: ['security'] } }, /label security$/],
+  ['the label design', { card: { labels: ['design'] } }, /label design$/],
+  ['a size that cannot be read', { size: null }, /size cannot be read$/],
+  ['a larger task', { size: 'L' }, /^the task is of size L, /],
+  ['the setting off', { lessThinking: 'off' }, /^agentPool\.lessThinking is off$/],
+  ['a build already at low', { level: 'low' }, /already at low, the lowest level$/, 'low (manifest)'],
+  ['a build step with its own level from a model mapping', { edit: OWN_LEVEL }, /own level, medium$/],
+  ['an installed release that cannot record economy', { gate: OLD_GATE }, /^the installed release cannot record economy as the source of a level; /],
+]) {
+  test(`an economy build keeps its level: ${name}`, () => {
+    const { said, recorded, text } = launched(economyFixture(options));
+    assert.equal(recorded, level);
+    assert.equal(said.length, 2, said.join('\n'));
+    assert.ok(said[0].startsWith(`effort: ${level}`), said[0]);
+    const [, reason] = said[1].match(/^economy: this build keeps its level: (.*)$/);
+    assert.match(reason, why);
+    if (!options.card?.effort) assert.equal(text, null, 'the installed workflow runs unchanged');
+  });
+}
+
+test('a build started without Economy mode keeps its level and says nothing about economy', () => {
+  const { said, recorded, text } = launched(economyFixture(), { economy: false });
+  assert.deepEqual([said, recorded, text], [['effort: high (manifest)'], 'high (manifest)', null]);
+});

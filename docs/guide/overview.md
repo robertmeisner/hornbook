@@ -36,7 +36,7 @@ Hornbook gives every project the same well-tested setup for AI coding agents, su
 
 The default harness includes Hornbook's compact engineering guidance alongside hb-testing and hb-review; it no longer bundles DS skills. On upgrade, obsolete skill files owned by the harness are removed while user-owned and external copies remain.
 
-The repository test runner also fails on detected leaked test processes and names the responsible test file; see [test process cleanup](../testing.md#leaked-test-processes). A timed-out Linux check ends its shell process group before another check starts.
+The repository test runner also fails on detected leaked test processes and names the responsible test file; see [test process cleanup](../testing.md#leaked-test-processes). A timed-out check ends with every program it started before another check starts ([what ends with a check](checks.md#check-tiers)).
 
 ## Why it is worth having
 

@@ -35,9 +35,8 @@ test('with the worlds off nothing of them is there; switched on in one project, 
   const own = worldsIn((await page.get('/fun?project=shop')).body);
   assert.equal(own.frame, `${BASE}frame.html`);
   assert.deepEqual(own.projects, ['shop']);
-  // Every world that comes with hb is told; the example is offered only as long as it is alone.
+  // Every world that comes with hb is offered, and the example only by its address.
   const shipped = fs.readdirSync(path.join(import.meta.dirname, '../components/fun-worlds/worlds')).sort();
-  assert.ok(shipped.includes('popup'));
   assert.deepEqual(own.worlds.map((w) => [w.id, w.offered]).sort(), shipped.map((id) => [id, id !== '_template']));
   await plain('?project=mill');
   assert.deepEqual(worldsIn((await page.get('/fun')).body), own, 'all projects knows which one to open');

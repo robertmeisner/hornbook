@@ -51,9 +51,14 @@ A project can switch on the optional component `fun-worlds`: run `hb component e
 
 The worlds that come with hb:
 
+- **Little winter planet:** the work as a small planet in winter, with robots that build, a train that lands the work and a tree for every finished task.
+- **City at night:** ideas come by boat, are built one storey per step and cross a bridge of lamps into the tower of the day, where every finished task is a lit window.
+- **The marble run:** every task is a marble that rolls through a music box machine, tended by little gnomes.
+- **The glowing reef:** open tasks are jellyfish at their stations, agents are small submarines, a whale carries the landing with one light for each test file, and finished tasks grow as coral on a hill, one head for each day.
+- **First Light:** the work is white light that runs through rings of cut gems, your open tasks, into a glass prism, the landing, and leaves it as a galaxy with one star for each finished task; birds of light are the agents.
 - **The living pop-up book:** the work as paper that stands up from an open book. Tasks are boats on a river, agents are animals at their desks, a dragon carries what is landing, and each finished day is a page you can turn to.
 
-With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. hb offers its example world as long as it has no other. How to write a world is told in [the handbook](../../components/fun-worlds/WORLD.md).
+With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/fun?world=_template` opens it. How to write a world is told in [the handbook](../../components/fun-worlds/WORLD.md).
 
 ## What it does not do
 

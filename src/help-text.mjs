@@ -7,7 +7,7 @@ export const HELP = {
   replay: 'hb replay [--limit <n>] [--release <id>] [--json]',
   ablate: 'hb ablate list [--json] | hb ablate plan --out <dir> [--json] | hb ablate report --full <work> --variants <dir> [--arm <name>] [--json]',
   profile: 'hb profile <task> [--json] | hb profile --since <date or timestamp> [--json]',
-  metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--project <path>]... [--json]',
+  metrics: 'hb metrics [--since <date or timestamp>] [--until <date or timestamp>] | --change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp> [--window-days <n>] [--by day|week|release] | --view effort-ladder --step <workflow>.<step> --model <provider>/<model> | --view class-ladder --step <workflow>.<step> | --view provider --step <workflow>.<step> --class frontier|mid|light [--size S|M|L|XL] [--project <path>]... [--json]',
   init: 'hb init [--local-remote] [--as <host:name>]',
   extract: 'hb extract <folder> | hb extract --into <folder> [--component <id>]... [--key <name>]... [--policy]',
   apply: 'hb apply [--force] [--as host:name]',

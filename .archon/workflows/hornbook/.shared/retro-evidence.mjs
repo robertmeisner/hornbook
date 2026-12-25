@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // hornbook-retro's script steps (DH-1458). `gather` writes evidence.json for a period and the one before it from hb's
-// read-only commands (hb runs report, hb metrics, hb task list, hb task history); `save` writes the report step's output as
-// retro-report.md and proposals.json; `check` is the shape gate. Nothing here writes the backlog or leaves the machine.
+// read-only commands (hb runs report, hb metrics, hb task list, hb task history) and the review receipts at the ledger commit;
+// `save` writes the report step's output as retro-report.md and proposals.json; `check` is the shape gate. Nothing here
+// writes the backlog or leaves the machine.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +19,8 @@ export const KINDS = {
 };
 // Stages where a task is being worked on; one of them with no run in the period has stalled.
 const WORKING = new Set(['IMPLEMENTING', 'REVIEW', 'VERIFY']);
+// How many blockers of reviews the evidence lists, and how many characters of each.
+const BLOCKERS = 60, BLOCKER_CHARS = 300;
 
 // The period of `days` whole UTC days ending with `end`, and the period of the same length just before it.
 export function periods(end, days) {
@@ -118,15 +121,46 @@ export function periodEvidence(window, rows, report, rejectedTasks = null, activ
   };
 }
 
+const within = (at, { since, until }) => Date.parse(at) >= Date.parse(since) && Date.parse(at) < Date.parse(until);
+
+// DH-2927: the blockers of the reviews [{ task, at, findings }], newest first; null when the reviews could not be read.
+export function reviewBlockers(reviews) {
+  if (!reviews) return null;
+  const all = reviews.flatMap(({ task, at, findings }) => findings.filter((f) => f?.severity === 'blocker')
+    .map((f) => ({ task, at, text: String(f.text ?? '').slice(0, BLOCKER_CHARS) })));
+  return { total: all.length, newest: all.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, BLOCKERS) };
+}
+
+// The history rows of reviews with the findings of their receipts, read from the ledger commit in one local Git call. One
+// receipt that cannot be read throws, because a count without it would be too low.
+function readFindings(project, ledger, rows) {
+  if (!rows.length) return [];
+  const r = spawnSync('git', ['cat-file', '--batch'], {
+    cwd: project, input: rows.map((x) => `${ledger}:${x.receipt}\n`).join(''), windowsHide: true, maxBuffer: 256 * 1024 * 1024,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
+  });
+  if (r.status !== 0) throw new Error(`git cat-file failed: ${(r.error?.message || String(r.stderr).trim() || `exit ${r.status}`).split('\n').pop()}`);
+  let at = 0;
+  return rows.map(({ task, at: date, receipt }) => {
+    const end = r.stdout.indexOf(10, at);
+    const [, type, size] = r.stdout.toString('utf8', at, end).split(' ');
+    if (type !== 'blob') throw new Error(`${receipt} is not in the local repository at ledger commit ${ledger}`);
+    at = end + 1 + Number(size) + 1;
+    let findings;
+    try { findings = JSON.parse(r.stdout.toString('utf8', end + 1, at - 1)).findings; } catch { /* reported below */ }
+    if (!Array.isArray(findings)) throw new Error(`${receipt} at ledger commit ${ledger} is damaged: it holds no list of findings`);
+    return { task, at: date, findings };
+  });
+}
+
 // evidence.json from the read outputs; a source that could not be read is named in sources and leaves its fields null.
-export function evidence({ days, current, previous }, { metrics, reports, tasks, history }, sources) {
+export function evidence({ days, current, previous }, { metrics, reports, tasks, history, reviews = null }, sources) {
   const project = metrics?.projects?.[0];
   const ran = new Set((project?.current?.rows ?? []).filter((r) => r.measureId === 'task.usd').map((r) => r.dimensions?.task));
   const list = tasks?.tasks ?? [];
   const rows = Array.isArray(history?.history) ? history.history : null;
   // Every recorded owner rejection dated in the window, with the reason and the stage it sent the task back to.
-  const within = (at, since, until) => Date.parse(at) >= Date.parse(since) && Date.parse(at) < Date.parse(until);
-  const rejected = ({ since, until }) => rows && rows.filter((r) => r.type === 'owner-decision' && r.outcome === 'reject' && within(r.at, since, until))
+  const rejected = (window) => rows && rows.filter((r) => r.type === 'owner-decision' && r.outcome === 'reject' && within(r.at, window))
     .map((r) => ({ task: r.task, at: r.at, reason: r.reason ?? null, returnTo: r.returnTo ?? null }));
   // A paused task's latest pause checkpoint gives its reason and since when.
   const pauses = new Map((rows ?? []).filter((r) => r.type === 'checkpoint').map((r) => [r.task, r]));
@@ -145,11 +179,12 @@ export function evidence({ days, current, previous }, { metrics, reports, tasks,
       cost: 'USD of the period\'s runs (hb metrics task.usd, else hb runs report)',
       needsCoordinator: 'decisionWaitMs: time tasks waited on a decision while a person alone holds the role that makes it (flow.human_decision_wait), so it is 0 where agents hold PO and owner, paused tasks included; coordinatorStops: runs stopped by the coordinator',
       coverage: 'how complete each hb metrics count is, from its rows\' sourceCoverage: unavailable when no row holds a value, complete when every row is complete, partial otherwise; an unavailable count is unknown, not zero',
+      reviewBlockers: `current period only: total counts the findings of severity blocker in its code reviews, and newest lists the latest ${BLOCKERS} with task, date and the first ${BLOCKER_CHARS} characters. A blocker counts as the reviewer wrote it, also when it was later turned down or a later review of the task repeats it, so count tasks, not entries; null when hb task history or the review receipts were not read (see sources)`,
       rechecks: 'recorded recheck receipts', conflictRepairs: 'hornbook-conflict runs',
       releases: 'each release activation dated in the period, with its time (hb metrics releases), and conflictRepairs, the period\'s hornbook-conflict runs that started on that release (hb runs report conflictsByRelease); a release activated again in the period counts them on its first entry only; null when hb metrics was not read',
       conflictRepairsOnOtherReleases: 'the period\'s hornbook-conflict runs that started on a release not activated in the period, (unrecorded) included; with the releases entries\' conflictRepairs it adds up to conflictRepairs; null when hb metrics or the runs report was not read',
     },
-    current: periodEvidence(current, project?.current?.rows ?? [], reports.current, rejected(current), project?.releases),
+    current: { ...periodEvidence(current, project?.current?.rows ?? [], reports.current, rejected(current), project?.releases), reviewBlockers: reviewBlockers(reviews) },
     previous: periodEvidence(previous, project?.previous?.rows ?? [], reports.previous, rejected(previous), project?.releases),
     now: {
       pausedTasks: tasks ? list.filter((t) => t.condition === 'PAUSED').map((t) => ({ task: t.id, reason: pauses.get(t.id)?.reason ?? null, since: pauses.get(t.id)?.at ?? null })) : null,
@@ -193,7 +228,18 @@ function gather(outDir, args) {
   const tasks = read('taskList', ['task', 'list']);
   // Ledger-wide: the owner rejections of both periods and the pause of each paused task (DH-1917).
   const history = read('taskHistory', ['task', 'history']);
-  const out = evidence(windows, { metrics, reports, tasks, history }, sources);
+  const reviewed = Array.isArray(history?.history) ? history.history.filter((r) => r.type === 'review' && within(r.at, windows.current)) : null;
+  let reviews = null;
+  if (reviewed) {
+    const command = 'git cat-file --batch (review receipts)';
+    try {
+      reviews = readFindings(project, history.ledger, reviewed);
+      sources.reviewReceipts = { command, read: true };
+    } catch (e) {
+      sources.reviewReceipts = { command, read: false, error: e.message };
+    }
+  }
+  const out = evidence(windows, { metrics, reports, tasks, history, reviews }, sources);
   fs.writeFileSync(path.join(outDir, 'evidence.json'), `${JSON.stringify(out, null, 2)}\n`);
   const unread = Object.entries(sources).filter(([, s]) => !s.read).map(([k]) => k);
   console.log(`evidence.json written for ${windows.current.since} to ${windows.current.until}${unread.length ? `; not read: ${unread.join(', ')}` : ''}`);

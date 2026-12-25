@@ -845,7 +845,11 @@ export default {
       const current = recheckTarget(model, t, subject, { head: subject === 'code' ? target : undefined, expectVersion: subject === 'task' ? target : undefined, repo: call.project, covered: subject === 'code' ? loaded.covered?.receipt : undefined });
       const stale = freshnessProblems(loaded, current);
       if (stale.length) throw new Error(`stale recheck, nothing recorded: ${stale.join('; ')}; run hornbook-recheck again and confirm the new proposal`);
-      const { problems } = checkRecheckProposal(bytes, { ...boundTo, selection: current });
+      // A full read asked for at capture still counts when only the merges are asked for now (DH-2933); the captured
+      // selection's own problems refuse too, so a run asked for the merges cannot claim one.
+      const wide = !loaded.mergeScope && first.proposal.wholeChangeRead === true;
+      const again = checkRecheckProposal(bytes, { ...boundTo, selection: wide ? { ...current, mergeScope: null } : current });
+      const problems = [...new Set([...first.problems, ...again.problems])];
       if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
       const receipt = newReceipt('recheck', id, attestCoverage(model, id, fields, reviewer, [], 'recheck'), reviewer, 'reviewer');
       return { message: `Recheck ${id} (${subject}) from run ${run.slice(0, 8)}`, changes: [receipt], result: receipt[0] };

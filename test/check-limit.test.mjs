@@ -1026,6 +1026,9 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
     const identity = JSON.parse(fs.readFileSync(ga.record, 'utf8'));
     assert.equal(identity.pid, ga.child.pid);
     assert.equal(startTimeOf(identity.pid), identity.start);
+    // Only a helper whose parent has ended is left to custody; one still linked to the check ends with it (DH-2931).
+    const bridge = JSON.parse(fs.readFileSync(fixture.records[1], 'utf8'));
+    await waitFor(() => startTimeOf(bridge.pid) !== bridge.start, 'the helper to lose its parent');
     ga.child.kill('SIGKILL');
     assert.equal((await ga.done).signal, 'SIGKILL');
     contender = startGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_ORPHAN_GRACE_MS: '300000', HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));

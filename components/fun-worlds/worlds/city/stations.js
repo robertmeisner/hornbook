@@ -41,14 +41,14 @@ export class Stations {
     });
     this.question = new THREE.Matrix4().makeRotationY(this.plan.eye.az).setPosition((x0 + x1) / 2, LAND + 2.6, (z0 + z1) / 2);
   }
-  /** hour: { since, flows }, the moves of the last hour. Answers whether that hour is known as a whole. */
-  show(state, { since, flows }, instant) {
+  /** since: from when the moves of the last hour are counted, or null. Answers whether that hour is known as a whole. */
+  show(state, since, instant) {
     const { letters, ink } = this.kit; this.state = state; this.unknown = state.stations.some((s) => s.key === 'review' && !s.known) ? 1 : 0;
     if (instant) this.uniforms.uMist.value = this.unknown;
     if (this.unknown) letters.set('review', '?', this.question, { size: 2.4, colour: ink.pale, alpha: 0.8 }); else letters.drop('review');
-    this.hourKnown = since === null && flows.length > 0;
-    this.noHour.words = since === null ? { head: 'No move on record', text: 'For the last hour hb has no move on record, so the roads are only dashed' }
-      : { head: `Counted only from ${clock(since)}`, text: 'What moved before that is not on record, so the roads are only dashed' };
+    this.hourKnown = since === null;
+    if (!this.hourKnown) this.noHour.words = { head: `Counted only from ${clock(since)}`,
+      text: 'What moved before that is not on record, so the roads are only dashed' };
     return this.hourKnown;
   }
   frame(dt) {

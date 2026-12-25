@@ -1042,7 +1042,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   }
   const workflowPlugins = resolveWorkflowPlugins(manifest, plugins);
   const componentPolicy = policy;
-  const settingLines = { designReferences: designReferencesLine(manifest.designReferences, exists(path.join(tmp, FRAMES_BUILT))), 'lfs.runs': lfsPointerLine(manifest.lfs) };
+  const settingLines = { designReferences: designReferencesLine(manifest.designReferences, exists(path.join(tmp, FRAMES_BUILT))), [manifest.lfs?.needs ? 'lfs.needs' : 'lfs.runs']: lfsPointerLine(manifest.lfs) };
   const appended = [...(manifest.policy?.append ?? []), ...Object.values(settingLines).flat()];
   for (const line of appended) policy += `\n${line}\n`;
   if (!policy) throw new Error('a policy component is required');

@@ -101,7 +101,7 @@ export function landingFacts(state, now, pump, failed = '', usual = () => null) 
     checking: ['Nothing to do.', ''],
     'checks passed': passAction(pump),
     // DH-2932: nothing failed in a check that stood still, so the advice is the command line's (timeLimitLine).
-    'checks failed': state.quiet ? [`${QUIET_ADVICE.replace('hb apply', '<code>hb apply</code>')}. Then the coordinator reruns the checks.`, 'hb lane check'] : [split ? 'The coordinator splits the lane to isolate the failure.' : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
+    'checks failed': state.quiet ? [`${QUIET_ADVICE.replace(/hb build --bump patch|hb apply/g, '<code>$&</code>')}. Then the coordinator reruns the checks.`, 'hb lane check'] : [split ? 'The coordinator splits the lane to isolate the failure.' : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
     'check interrupted': ['The coordinator reruns the checks.', 'hb lane check'],
     prepared: ['The coordinator starts the checks.'],
     empty: [conflicts.length ? 'The coordinator drops the lane before resolving conflicts.' : 'The coordinator adds tasks to the lane.', conflicts.length ? 'hb lane drop' : next],

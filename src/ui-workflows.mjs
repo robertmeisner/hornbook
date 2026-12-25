@@ -1206,7 +1206,7 @@ table.run-list tr.run-open.live-changed{outline:0;animation:none}
 :is(.timings,.lane-times) .bar{height:6px;background:color-mix(in srgb,var(--text) 9%,transparent)}
 .timings .fill{background:var(--sign)}.bar .fill.sign-running{position:relative;overflow:hidden}
 .run-title{color:var(--muted);font-size:var(--text-sm);font-weight:400}.run-elsewhere{margin:0 0 12px;color:var(--muted)}
-@media (min-width:761px){.run-lead .run-title{display:block;max-width:36ch;white-space:normal}}
+@media (min-width:761px){.run-lead .run-title{display:block;white-space:normal}}
 .run-summary{margin:0 0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:600;letter-spacing:-.01em}
 .run-outcome-box{position:relative;overflow:hidden;margin:0 0 14px;padding:16px 20px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 .run-outcome-box::before{content:"";position:absolute;inset:0 0 auto;height:2px;background:var(--chroma)}

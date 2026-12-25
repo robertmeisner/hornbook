@@ -12,7 +12,9 @@ import { EventEmitter, MIN, T0, box, install, iso, optionsFor, output, pageUrl, 
 
 // 80 letters and spaces, as long as a task's title may well be.
 export const LONG_TITLE = 'Workflows gives the title of every task its room and says plainly how a run ends';
-const TITLES = [LONG_TITLE, 'A landing says what to do about a check that stands still', 'Orders keep their number after a reload'];
+// 48 letters and spaces: one line of the title's column at 1440 px (DH-2937).
+export const LINE_TITLE = 'Orders keep their number after you reload a page';
+const TITLES = [LONG_TITLE, 'A landing says what to do about a check that stands still', LINE_TITLE];
 export const PICTURE = 'unit stood still for 900 s; it waited for: node child.mjs';
 const DONE = { implement: 'completed', verify: 'completed', 'final-gate': 'completed' };
 const FAILED = { implement: 'completed', verify: 'failed', 'final-gate': 'failed' };

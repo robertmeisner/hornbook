@@ -40,12 +40,15 @@ test('the helper reads the longest period of an unticked after-landing line and 
     ['the logs of the next two days', 'two days', 2],
     ['within the first week', 'one week', 7],
     ["the next day's first pump cycle", 'one day', 1],
+    ['in the run logs of the first two days on the new release', 'two days', 2],
+    ['after 24 hours, finds one task of the first week', '24 hours', 1],
     ['after 24 hours, and again in the first week', 'one week', 7],
   ]) assert.deepEqual(periodOf(text), { period, ms: days * DAY }, text);
   for (const text of [
     'on the weekend', 'a 48-hour soak, then a week', 'fourteen days', 'is at least two minutes shorter', 'ends in under an hour',
     'within two minutes after the start', 'ready within 4 minutes after the landing', 'for the seven days before the release',
     '1.5 hours after the landing', '1.5 days later', 'after 1.5 hours', 'with the pool on for a week',
+    'finds one task of the first week by a word of its title', // DH-2937: the week is data here
   ]) assert.equal(periodOf(text), null, text);
   const items = (text, checked = false) => ({ acceptance: [{ checked, text }], dod: [{ checked: false, text: 'after-landing: two hours later' }] });
   assert.deepEqual(afterLandingWait(items(TIMED), '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z'), { line: '#1', period: 'seven days', until: '2026-12-08T00:00:00.000Z' });

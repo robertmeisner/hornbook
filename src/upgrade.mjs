@@ -6,6 +6,7 @@ import { routeIntegration } from './app-worktrees.mjs';
 import { applySetup, setupLines, stageSetup as runStageSetup } from './apply.mjs';
 import { observeUi, registerProviders, runRoute, taskScript, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
+import { componentChanges } from './component-changes.mjs';
 import { bumpThenForce, forceTaken } from './doctor.mjs';
 import { planLines, projectPlan, releasePlan } from './diff.mjs';
 import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
@@ -247,7 +248,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
   const unmark = activateNow ? markUpgrade(project) : () => {};
   try {
     const { diff } = await lockProject(project, { refresh: !locked, only, locked });
-    // Up to date means a release built now, under the active version number, would hold exactly the active content.
+    // Up to date means a release built now, under the active version number, would hold exactly the active content
+    // and say the same of every component: a switched one may change no file (DH-2969).
     // This also catches edits to checks, policy and settings in the manifest, which change no pin. It also needs this hb to
     // be the one that built or activated the active release: else the release gate refuses, and only a new release clears it.
     let why = null;
@@ -255,7 +257,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-upgrade-'));
       try {
         const probe = await buildRelease(project, { outDir: probeDir, recovery: true });
-        const { content, version } = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8'));
+        const record = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8')), { content, version } = record;
         probed = { id: probe.id, content };
         if (probe.id === active.release && content === active.content) {
           if (releaseOrder(builderIdentity(), active) === 'newer' || (own && active.builder?.sourceContent && builderIdentity().sourceContent !== active.builder.sourceContent)) why = 'the release content is unchanged; a new release records this hb as its builder. ';
@@ -265,6 +267,12 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
           if (!exists(releasePath(project, active.release))) throw new Error(`active release ${active.release} is missing; restore it or build a new release`);
           checkSourcePayload(statePath(project, 'build', active.release), active.release, version);
           if (!sourceAgrees(project, version)) why = 'checkout version records differ; preparing a new release. ';
+        }
+        if (probe.id === active.release && content === active.content) {
+          let was = null;
+          try { was = readJson(path.join(releasePath(project, active.release), 'release.json'), null); } catch { /* a damaged record cannot be compared, and must not block recovery by upgrade */ }
+          const changes = was?.components ? componentChanges(was, record) : [];
+          if (changes.length) why = `${changes.join(' ')} ${why ?? ''}`;
         }
         if (probe.id === active.release && content === active.content && !why) {
           restore();

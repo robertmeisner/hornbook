@@ -64,7 +64,7 @@ class City {
     this.goal = state.done.count; if (instant) uniforms.uCount.value = this.goal;
     const today = this.skyline.city.current; uniforms.uFresh.value = this.finishedWork.days.length && !past && today.count ? today.from : 1e6;
     this.sky.show(state, instant); this.bridge.show(state.landing, instant); this.works.show(state, instant); this.isles.show(state.others);
-    this.traffic.set(flows, this.stations.show(state, { since, flows }, instant), instant); this.sights.show(state, instant);
+    this.traffic.set(flows, this.stations.show(state, since, instant), instant); this.sights.show(state, instant);
     this.sights.cat.words = this.#catWords();
     for (const m of moments) play(this, m);
   }
@@ -79,9 +79,11 @@ class City {
     u.uCount.value = kit.near(u.uCount.value, this.goal + 0.02, 1.4 * kit.pace, dt);
     u.uStreet.value = (kit.dark ? 0.5 : 0.34) + 0.5 * Math.min(1.2, kit.work);
     u.uAlarm.value = this.alarm = kit.near(this.alarm, troubled(this.state) ? 1 : 0, 2, dt);
-    this.bridge.frame(dt); this.stations.frame(dt); works.frame(dt, t); this.traffic.frame(dt); this.isles.frame(t);
+    this.bridge.frame(dt); this.stations.frame(dt);
+    trouble(this); // before the traffic: a picture holds only so many lines of light, and a full hour of cars takes them all
+    works.frame(dt, t); this.traffic.frame(dt); this.isles.frame(t);
     this.sights.amid = this.#amid(); this.sights.frame(dt, t); this.sky.frame(dt, this.camera); this.aside.frame(dt, this.camera.position);
-    this.skyline.lamps.frame(dt); this.#today(t); trouble(this); feast(this, t); works.end();
+    this.skyline.lamps.frame(dt); this.#today(t); feast(this, t); works.end();
   }
   /** The crane that builds today's tower. */
   #today(t) {

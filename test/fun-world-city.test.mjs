@@ -184,7 +184,7 @@ function agrees(scene, { state, flows, finished }, what, since = null) {
   for (const f of flows) assert.ok(ways.has(f.id), `${what}: ${f.id}`);
   const driven = [...scene.live.traffic.runs].filter(([, r]) => r.count).map(([name, r]) => [`way:${name}`, r.count]);
   assert.deepEqual(new Map(driven), new Map(flows.map((f) => [f.id, f.count])), `${what}: the last hour`);
-  assert.equal(things.has('extra:roads'), since !== null || !flows.length, `${what}: says when that hour is not on record`);
+  assert.equal(things.has('extra:roads'), since !== null, `${what}: says when that hour is not on record`);
   assert.equal(things.has('extra:review'), !state.stations.find((s) => s.key === 'review').known, `${what}: says when reviews are not on record`);
 }
 
@@ -269,8 +269,20 @@ test('a last hour that nobody wrote down as a whole does not look like a calm on
   const { usual } = moments, since = usual.state.time - HOUR / 4, scene = new Scene(city, usual), { dash } = scene.live.traffic; assert.equal(dash.value, 0);
   scene.show(usual, { since }); agrees(scene, usual, 'counted for a quarter of an hour', since); assert.equal(dash.value, 1);
   assert.match(scene.things().get('extra:roads').words.head, /from \d\d:\d\d/);
-  const none = { ...usual, flows: [] }; scene.show(none); agrees(scene, none, 'no way at all'); assert.equal(dash.value, 1);
+  const none = { ...usual, flows: [] }; scene.show(none); agrees(scene, none, 'a calm hour'); assert.equal(dash.value, 0);
   scene.show(usual); assert.equal(dash.value, 0); scene.end();
+});
+for (const [name, tall] of SHAPES) test(`the red pillar over a failed landing stands, however much was moved in the hour (${name})`, () => {
+  const { failed } = moments, flows = failed.flows.slice(0, 4).map((f) => ({ ...f, count: 50, strength: 1.5 })),
+    scene = new Scene(city, { ...failed, flows }, { tall }), { lights, ink } = scene.live.kit, { beam } = lights, { max } = lights.beams;
+  const pillars = []; let asked = 0;
+  lights.beam = (a, b, wideA, wideB, colour, ...more) => {
+    const before = lights.beams.n; beam.call(lights, a, b, wideA, wideB, colour, ...more); asked++;
+    if (wideA === 1 && colour === ink.red) pillars.push(lights.beams.n > before);
+  };
+  assert.equal(flows.reduce((n, f) => n + f.count, 0), 200); scene.run(0.05);
+  assert.ok(asked > max, `${asked} lines of light are more than one picture holds`);
+  assert.deepEqual(pillars, [true], 'the pillar is among the lines that are drawn'); scene.end();
 });
 test('a way that nobody expected is shown and goes again', () => {
   const { usual } = moments, scene = new Scene(city, usual);

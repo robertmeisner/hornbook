@@ -205,7 +205,9 @@ test('the world a person chose is there on the next visit, and so is the plain p
   assert.deepEqual(pick({ asked: 'reef', kept: 'plain' }), { world: reef });
   assert.deepEqual(pick({ asked: 'moon', kept: 'reef' }), {}, 'an unknown name gives the plain page');
   assert.deepEqual([pick({ asked: '_template' }), pick({ kept: '_template' })], [{ world: example }, {}], 'the example opens by its address alone once there are others');
-  assert.deepEqual(pick({ kept: 'reef', project: null }), { to: '/p/shop/live?world=reef' }, 'all projects open the first that has the worlds on');
+  assert.deepEqual([pick({ asked: 'reef', project: null }), pick({ kept: 'reef', project: null })], [{ to: '/p/shop/live?world=reef' }, {}], 'all projects lead on to a world somebody asked for, and are a page of their own beside a kept one');
+  const hut = { id: 'hut', name: 'Hut', project: 'Yard' }, away = { ...told, elsewhere: [hut] };
+  assert.deepEqual([pick({ asked: 'hut', told: away }), pick({ kept: 'hut', told: away }), pick({ asked: 'plain', kept: 'hut', told: away }), pick({ kept: 'hut', project: null, told: away })], [{ elsewhere: hut }, { elsewhere: hut }, {}, {}], 'a world of another project is named and not opened');
   const links = (html) => [...html.matchAll(/href="([^"]*)" data-world="([^"]*)"/g)].map((m) => [m[2], m[1]]);
   assert.deepEqual(links(chooser(told, 'mill')), [['plain', '/p/mill/live?world=plain'], ['reef', '/p/mill/live?world=reef']]);
   assert.deepEqual(links(chooser(told, undefined)), [['plain', '/live?world=plain'], ['reef', '/p/shop/live?world=reef']]);

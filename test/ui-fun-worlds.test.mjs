@@ -10,14 +10,20 @@ import { builderIdentity } from '../src/identity.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { findBrowser, findFullBrowser, openBrowser } from './ui-drawn-browser.mjs';
-import { clock, project, serve, worldsFolder } from './ui-fun-fixture.mjs';
+import { addWorld, clock, project, serve, worldsFolder } from './ui-fun-fixture.mjs';
 
 const BASE = '/hb-ui/fun/';
 const worldsIn = (html) => JSON.parse(/<script type="application\/json" id="fun-worlds">(.*?)<\/script>/.exec(html)?.[1] ?? 'null');
+// What the choice of worlds holds: the worlds it leads to and the commands a person can copy.
+const ON = ['hb component enable fun-worlds', 'hb upgrade'], ADD = ['hb component add pond worlds --git your-name/pond', 'hb guide ui-fun-worlds'];
+const choice = (html) => {
+  const list = /<details class="fun-worlds"[\s\S]*?<\/details>/.exec(html)?.[0] ?? '';
+  return { worlds: [...list.matchAll(/data-world="([^"]*)"/g)].map((m) => m[1]), commands: [...list.matchAll(/<code>([^<]*)<\/code><button type="button" data-copy/g)].map((m) => m[1]) };
+};
 // A path as it is written: fetch would tidy up `..` before it asks.
 const raw = (url, target) => new Promise((ok, no) => { const { hostname, port } = new URL(url); http.get({ hostname, port, path: target }, (res) => { res.resume(); ok(res.statusCode); }).on('error', no); });
 
-test('with the worlds off nothing of them is there; switched on in one project, only that project shows them; and off again', async (t) => {
+test('with the worlds off none of their files is there and the choice says how to get them; switched on in one project, every project shows them; and off again', async (t) => {
   const time = clock(), shop = project('shop', time), mill = project('mill', time);
   const page = await serve(t, time, [shop, mill]);
   const plain = async (at) => {
@@ -26,7 +32,8 @@ test('with the worlds off nothing of them is there; switched on in one project, 
     // The part Live fills; the frame around it names this test's own folder in the command that stops the panel.
     const main = /<main[^]*<\/main>/.exec(body)?.[0] ?? '';
     assert.match(main, /fun\/page\.mjs/, at);
-    assert.doesNotMatch(main, /frame\.html|fun\/worlds\/|fun\/stage\/|fun-worlds/, at);
+    assert.doesNotMatch(main, /frame\.html|fun\/worlds\/|fun\/stage\/|id="fun-worlds"/, at);
+    assert.deepEqual(choice(body), { worlds: ['plain'], commands: [...ON, ...ADD] }, `${at}: the choice is there and says how to switch the worlds on and add one`);
     assert.equal(headers['content-security-policy'], "frame-ancestors 'none'", at);
   };
   const none = async () => { for (const name of ['frame.html', 'stage/stage.js', 'three/build/three.module.js', 'worlds/_template/index.js', 'worlds/_template/thumb.jpg']) assert.equal((await page.get(BASE + name)).status, 404, name); };
@@ -43,8 +50,9 @@ test('with the worlds off nothing of them is there; switched on in one project, 
   // Every world that comes with hb is offered, and the example only by its address.
   const shipped = fs.readdirSync(path.join(import.meta.dirname, '../components/fun-worlds/worlds')).sort();
   assert.deepEqual(own.worlds.map((w) => [w.id, w.offered]).sort(), shipped.map((id) => [id, id !== '_template']));
-  await plain('/p/mill/live');
+  assert.deepEqual(worldsIn((await page.get('/p/mill/live')).body), own, 'a project that has not switched them on shows them too');
   assert.deepEqual(worldsIn((await page.get('/live')).body), own, 'all projects knows which one to open');
+  assert.deepEqual(choice((await page.get('/p/shop/live')).body).commands, ADD, 'what is on needs no switching on');
   for (const [name, type] of [['frame.html', 'text/html; charset=utf-8'], ['stage/stage.js', 'text/javascript; charset=utf-8'], ['stage/kit/ink.js', 'text/javascript; charset=utf-8'], ['three/build/three.module.js', 'text/javascript; charset=utf-8'], ['worlds/_template/index.js', 'text/javascript; charset=utf-8'], ['worlds/_template/thumb.jpg', 'image/jpeg']]) {
     const got = await page.get(BASE + name);
     assert.deepEqual([got.status, got.type], [200, type], name);
@@ -73,6 +81,36 @@ test('a world is offered with its name, sentence and picture; one without them i
   ]);
   assert.ok(!body.includes('<b>Reef'), 'the text of a world stands in the page as text');
   assert.equal((await page.get(told.worlds[0].picture)).status, 200);
+});
+
+test('DH-2948: the worlds that come with hb show every project once one has them on; an added one stays with its project, and the others name it', async (t) => {
+  const time = clock(), [shop, mill, yard] = ['shop', 'mill', 'yard'].map((name) => project(name, time));
+  addWorld(shop, 'pond');
+  const page = await serve(t, time, [shop, mill, yard]), live = async (key) => { const { body, headers } = await page.get(key ? `/p/${key}/live` : '/live'); return { body, told: worldsIn(body), choice: choice(body), headers }; };
+  const own = await live('shop'), other = await live('mill');
+  assert.deepEqual(own.choice, { worlds: ['plain', 'pond'], commands: [...ON, ...ADD] }, 'beside an added world the list still says how to switch on those of hb');
+  assert.deepEqual([other.choice.worlds, other.told.worlds, other.told.frame, other.told.elsewhere], [['plain'], [], null, [{ id: 'pond', name: 'Lantern pond', project: 'shop' }]], 'it is not offered, and the page can say whose it is');
+  assert.equal(other.headers['content-security-policy'], "frame-ancestors 'none'");
+  mill.worlds(true);
+  const shipped = (await live('mill')).told;
+  for (const key of ['shop', 'yard']) {
+    const { told, body } = await live(key), city = told.worlds.find((w) => w.id === 'city');
+    assert.deepEqual(told.worlds.filter((w) => w.id !== 'pond'), shipped.worlds, key);
+    assert.match(body, new RegExp(`href="/p/${key}/live\\?world=city"`), `${key}: the world opens for this project`);
+    for (const at of [told.frame, city.file, city.picture]) assert.equal((await page.get(at)).status, 200, `${key}: ${at}`);
+    assert.equal(told.worlds.some((w) => w.id === 'pond'), key === 'shop', key);
+    assert.equal((await page.get(told.frame)).headers['content-security-policy'].includes('/of-shop/'), key === 'shop', `${key}: only its own project's frame may load an added world`);
+  }
+});
+
+test('DH-2948: inside a world a person can choose another project or all of them', async (t) => {
+  const time = clock(), projects = ['shop', 'mill', 'yard'].map((name) => project(name, time));
+  projects[1].worlds(true);
+  const page = await serve(t, time, projects);
+  for (const [at, chosen] of [['/live', '/live'], ['/p/shop/live', '/p/shop/live']]) {
+    const list = /<select id="fun-project"[^>]*aria-label="Project"[^>]*>([\s\S]*?)<\/select>/.exec((await page.get(at)).body)?.[1] ?? '';
+    assert.deepEqual([...list.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)/g)].map((m) => [m[1], m[3], Boolean(m[2])]), [['/live', 'All projects'], ...['shop', 'mill', 'yard'].map((key) => [`/p/${key}/live`, key])].map(([to, name]) => [to, name, to === chosen]), at);
+  }
 });
 
 // hb keeps a copy of itself for each release, and components/fun-worlds is not in it.

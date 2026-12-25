@@ -67,6 +67,47 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     }
   });
 
+  // The control with its picture, the open list, and what either of them covers.
+  const choice = () => {
+    const control = document.querySelector('#fun-choice>summary'), title = document.getElementById('fun-now-said');
+    if (!control || !title || !document.querySelector('.fun-time')) return null;
+    const box = (el) => el.getBoundingClientRect(), a = box(control), b = box(title), range = document.createRange();
+    range.selectNodeContents(title);
+    const words = [...range.getClientRects()], meets = (x, y) => x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom;
+    const others = [...document.querySelectorAll('.topbar *,.phone-place,.fun-part,.fun-time,.sidebar')].filter((el) => el.checkVisibility()).map(box);
+    const closed = { words: control.innerText.trim(), picture: box(control.querySelector('svg')).width >= 16, high: a.height, beside: a.top < b.bottom && b.top < a.bottom && a.left >= Math.max(...words.map((w) => w.right)), first: a.top >= 0 && a.bottom <= innerHeight && a.right <= innerWidth, covers: [...words, ...others].filter((o) => meets(a, o)).length };
+    control.click();
+    const list = document.querySelector('#fun-choice>ul'), l = box(list), reached = [...list.querySelectorAll('a,button')].map((el) => { el.scrollIntoView({ block: 'nearest' }); const r = box(el); return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+    const cut = [...list.querySelectorAll('code,p,b,span')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline').map((el) => el.textContent);
+    const open = { inside: l.left >= 0 && l.right <= innerWidth && l.bottom <= innerHeight, reached: reached.every(Boolean), buttons: list.querySelectorAll('[data-copy]').length, pictures: list.querySelectorAll('a img').length, cut, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    control.click();
+    return { closed, open };
+  };
+
+  test('DH-2948: the choice of 3D worlds stands beside the title in the first screen, and its list can be read and used at every width', async (t) => {
+    const time = clock(Date.now()), shop = busy(time), shelf = project('shelf', time);
+    const page = await serve(t, time, [shop, shelf]);
+    for (const on of [false, true]) {
+      if (on) shelf.worlds(true);
+      for (const width of [1440, 390]) await open(`${page.url}p/shop/live`, { width }, async (see) => {
+        const { closed, open: list } = await see(choice), what = `${on ? 'with' : 'without'} worlds at ${width}`;
+        assert.ok(closed.high >= 40, `${what}: ${closed.high} pixels high`);
+        assert.deepEqual({ ...closed, high: 40 }, { words: '3D worlds', picture: true, high: 40, beside: true, first: true, covers: 0 }, what);
+        assert.deepEqual(list, { inside: true, reached: true, buttons: on ? 2 : 4, pictures: on ? 6 : 0, cut: [], sideways: 0 }, what);
+      });
+    }
+  });
+
+  test('DH-2948: a command of the list is copied with one press', async (t) => {
+    const time = clock(Date.now()), page = await serve(t, time, [project('shop', time)]);
+    const preload = "Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { globalThis.copied = text; } } });";
+    await open(`${page.url}live`, { width: 390, preload }, async (see) => {
+      await see(() => { document.querySelector('#fun-choice>summary').click(); return true; });
+      // The page's own script answers the press once it has loaded.
+      assert.deepEqual(await see(() => { const button = document.querySelector('#fun-choice [data-copy]'); if (!globalThis.copied) { button.click(); return null; } return button.textContent === 'Copied' && { copied: globalThis.copied, open: document.getElementById('fun-choice').open }; }), { copied: 'hb component enable fun-worlds', open: true });
+    });
+  });
+
   test('the counters follow the work while a replay runs and a day stands open, and the page is not loaded again', async (t) => {
     const time = clock(Date.now()), shop = busy(time);
     let release, moved = false, held = false;

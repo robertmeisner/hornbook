@@ -7,6 +7,7 @@ import path from 'node:path';
 import { importCommits, setup } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { runObject } from './ui-workflow-helpers.mjs';
+import { takeWorlds } from '../src/added-worlds.mjs';
 import { statePath } from '../src/names.mjs';
 import { writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -69,6 +70,14 @@ export function project(name, time, { tasks = [], needsYou = [], done = [] } = {
     },
   };
   return p;
+}
+
+// The project `p` runs a release that took the world of test/fixtures/fun-world/ under the name `id`, as a build does; the worlds of hb are off in it.
+export function addWorld(p, id) {
+  const root = path.join(import.meta.dirname, 'fixtures/fun-world'), release = `rel-adds-${id}`, out = statePath(p.dir, 'releases', release);
+  const worlds = takeWorlds(id, { source: { type: 'git', repo: 'your-name/pond' } }, { root, files: ['index.js', 'thumb.jpg', 'world.json'] }, { project: p.dir, out, taken: [] });
+  writeJson(path.join(out, 'release.json'), { id: release, components: { 'fun-worlds': { kind: 'worlds', enabled: false } }, worlds });
+  p.release(release);
 }
 
 // A folder of worlds like components/fun-worlds with worlds of the test's own: { id: { js, json } }. `shipped` names the worlds

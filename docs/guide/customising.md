@@ -4,7 +4,7 @@ This page covers your own workflows and skills, guards, Archon projects and doma
 
 ## Making it yours
 
-If hb says that `hornbook.json` starts with a byte-order mark, the file holds an invisible mark that Windows PowerShell 5.1 puts at the start of a file it saves as UTF-8. An editor shows nothing wrong, but hb stops until the mark is gone. Take it off with this command in the project folder, which changes nothing else in the file and works in PowerShell, Git Bash and other shells; a project that still uses the older name writes `harness.json` instead. If the file was committed with the mark, commit the repaired one, because a landing reads the committed settings. To keep the mark away, save the file as UTF-8 without a byte-order mark, in PowerShell 5.1 from an editor rather than with `Set-Content -Encoding UTF8` or `Out-File -Encoding UTF8`.
+If hb says that `hornbook.json` starts with a byte-order mark, the file holds an invisible mark that Windows PowerShell 5.1 puts at the start of a file it saves as UTF-8. An editor shows nothing wrong, but hb stops until the mark is gone. Take it off with this command in the project folder, which changes nothing else in the file and works in PowerShell, Git Bash and other shells; in a project whose settings file still has its older name, put that name in the command. If the file was committed with the mark, commit the repaired one, because a landing reads the committed settings. To keep the mark away, save the file as UTF-8 without a byte-order mark, in PowerShell 5.1 from an editor rather than with `Set-Content -Encoding UTF8` or `Out-File -Encoding UTF8`.
 
 ```sh
 node -e "const f='hornbook.json',fs=require('fs');fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''))"

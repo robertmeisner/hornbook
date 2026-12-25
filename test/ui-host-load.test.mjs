@@ -23,7 +23,7 @@ const hostLoadModule = () => import('../src/host-load.mjs');
 const page = (hostLoad) => shell([project], project, 'overview', '', { views: [], pagePort: 4000, running: 0, hostLoad });
 const topbar = (html) => /<header class="topbar">([\s\S]*?)<\/header>/.exec(html)[1];
 const menu = (html) => /<div class="side-body" id="side-body">([\s\S]*?)<\/aside>/.exec(html)[1];
-const readout = (html) => /<summary>.*?<span class="load-values">(.*?)<\/span>/.exec(html)?.[1];
+const readout = (html) => /<summary>.*?<span class="load-values">(.*?)<\/span><\/summary>/.exec(html)?.[1].replace(/<[^>]+>/g, '');
 const fold = (html) => /<details class="host-load">([\s\S]*?)<\/details>/.exec(html)?.[1];
 
 test('the keyboard fold explains the whole computer reading and names missing numbers', () => {

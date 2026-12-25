@@ -73,6 +73,9 @@ test('criterion 1: 15 seconds after load the page asks for its current address, 
   p.clock.now += 65_000;
   p.every(1000).fn();
   assert.equal(p.status(), 'Updated 1 min 05 s ago', 'the status line counts from the last update');
+  p.clock.now -= 90_000;
+  p.every(1000).fn();
+  assert.equal(p.status(), 'Updated 0 s ago', 'a clock set back stops nothing');
 });
 
 const BOARD = (shown, fold = '') => `<div class="stage-scroll"><div data-live="board"><div class="stage-board">${['needs-you', 'READY'].map((s) => `<section class="stage-col${s === shown ? ' shown' : ''}" data-stage="${s}" data-key="col:${s}"><ul class="stage-cards"><li class="stage-card" data-key="${s}:DH-1">DH-1</li><li class="stage-more"><details class="fold"${fold}><summary>Show 2 more</summary></details></li></ul></section>`).join('')}</div></div></div>`;

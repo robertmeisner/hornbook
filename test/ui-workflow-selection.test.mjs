@@ -374,11 +374,11 @@ test('the Steps button keeps the details in view and Back returns to the run ope
     assert.deepEqual(await evaluate(lines), ['step-00', 'step-01', 'step-00']);
     const box = `document.querySelector('.flow-scroll')`;
     assert.deepEqual(await evaluate(`(async () => {
-      // The page hears of a scroll when its next frame is drawn, however long that takes.
-      const seen = [], frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-      seen.push(getComputedStyle(${box}).maskImage !== 'none');
-      ${box}.scrollLeft = ${box}.scrollWidth; await frame();
-      return [...seen, getComputedStyle(${box}).maskImage !== 'none'];
+      const fades = () => getComputedStyle(${box}).maskImage !== 'none', before = fades();
+      ${box}.scrollLeft = ${box}.scrollWidth;
+      // The browser tells of the scroll with its next frame, which a busy machine draws late.
+      for (const end = Date.now() + 10000; fades() && Date.now() < end;) await new Promise(done => setTimeout(done, 20));
+      return [before, fades()];
     })()`), [true, false], 'the graph fades out where it goes on, and no longer at its end');
     const [only, end] = await evaluate(`[document.querySelector('#log li[data-step="step-01"] a.e-step')?.href, document.querySelector('#log a[href="#log-end"]')?.textContent]`);
     assert.equal(end, 'Go to the end');

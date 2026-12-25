@@ -56,7 +56,8 @@ Each palette has one working colour, and a status colour marks only its status.
   | horizon | `horizon-light.webp`, `horizon-dark.webp` | Setup, All projects | 60deg |
 
 - **Motion.** The colour fields drift by the clock from `--drift-at`, which the head script sets, so a reload keeps
-  their place unless the page rested. Where the browser has scroll timelines, scrolling moves the page: a chroma line under the top bar fills,
+  their place unless the page rested. A view with `stillGround: true` (Live) gets `data-still` on its backdrop: no drift, only
+  the scroll motion. Where the browser has scroll timelines, scrolling moves the page: a chroma line under the top bar fills,
   the photo sinks and blurs away, the title splits into colour fringes as it leaves, the hue travels the spectrum, the
   colour fields rise at their own speeds, the streaks stretch, and cards, `.reveal` blocks, every view's panels
   (`.panel`) and a task's detail sections (`.task-pane .detail>section`) rise into place as they enter, finished 200 px

@@ -17,6 +17,8 @@ It shows one project at `/p/<project>/live` and every project together at `/live
 9. The versions of hb in use and how busy the computer is; for one project also whether its pump, which starts builds and landings by itself, runs.
 10. At the foot, a strip of the last 24 hours with its landings, new versions and failures.
 
+Only work moves on the page: tasks on their way, the signs of agents and tests at work, and a replay; the rest stands still, so the background answers only your scrolling and the strip moves on at most once a minute.
+
 The [manual page](manual/fun-mode.md) explains each part.
 
 Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.

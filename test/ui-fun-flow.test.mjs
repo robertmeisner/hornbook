@@ -15,6 +15,7 @@ const { amount, merged, moves, stateAt } = await import('../src/ui-assets/fun/pa
 const { keyed, player } = await import('../src/ui-assets/fun/replay.mjs').catch(missing);
 const { stations } = await import('../src/ui-assets/fun/now.mjs');
 const { draw } = await import('../src/ui-assets/fun/draw.mjs');
+const { strip } = await import('../src/ui-assets/fun/flow.mjs');
 const made = (fn, what) => assert.equal(typeof fn, 'function', `the model of the flow says ${what}`);
 
 // Times are minutes before T, the now of these tests.
@@ -225,4 +226,19 @@ test('a folder in the place of the run journal is named at every look, also wher
     assert.match(JSON.parse(body).projects[0].unknown.join(), /its earlier runs are not known/, `history, ${look} look`);
     time.forward(2);
   }
+});
+
+test('DH-2966: the strip of the last day reads the same within a minute, and another way an hour later', () => {
+  const projects = [past(BUSY, STANDS)], drawn = (seconds) => strip({ history: { at: new Date(T + seconds * 1000).toISOString(), projects }, at: null, playing: false });
+  const first = drawn(5);
+  assert.match(first, /<i class="landing" style="[^"]*\d/, 'the landing has its mark');
+  assert.equal(drawn(6), first, 'a second later');
+  assert.equal(drawn(15), first, 'ten seconds later');
+  assert.notEqual(drawn(3605), first, 'an hour later');
+});
+
+test('DH-2966: what has just happened stands on the strip, not past its end', () => {
+  const at = new Date(T + 50000).toISOString(), just = { ...landing(20, 0, 'l9', ['DH-1']), at: new Date(T + 40000).toISOString() };
+  const [, left] = /<i class="landing" style="[^"]*?([\d.]+)%/.exec(strip({ history: { at, projects: [past([just], STANDS)] }, at: null })) ?? [];
+  assert.ok(left > 99.9 && left <= 100, `at ${left}% of the strip`);
 });

@@ -152,3 +152,49 @@ test('on a phone a question mark answers a touch in an area of at least 32 by 32
   assert.deepEqual(await area(390), [{ mark: 19, corners: 4 }, { mark: 19, corners: 4 }], 'the mark stays small, its touch area does not');
   assert.deepEqual(await area(1440), [{ mark: 19, corners: 0 }, { mark: 19, corners: 0 }], 'with a mouse only the mark itself answers');
 });
+
+test('DH-2966: a figure of the top line that changes moves no word', { skip: lookup.reason ?? false }, async (t) => {
+  if (lookup.error) throw lookup.error;
+  const browser = await openBrowser(lookup.binary);
+  t.after(() => browser.close());
+  const GB = 2 ** 30, at = Date.now(), needs = (n) => Array.from({ length: n }, (_, i) => ({ id: `DH-${i}` }));
+  const few = { needsYou: needs(1), running: { count: 0, paused: 1 }, hostLoad: { cpu: 5, gpu: 0, disk: 9, freeBytes: 9.5 * GB, at }, backlog: { ms: 3 * 60000, revision: 'a' } };
+  const many = { needsYou: needs(12), running: { count: 12, paused: 11 }, hostLoad: { cpu: 100, gpu: 87, disk: 100, freeBytes: 364 * GB, at }, backlog: { ms: 50 * 60000, revision: 'a' } };
+  // An old run list tells its age in the counter; it stands in a page of its own, as it shows no paused runs.
+  const old = (count, ms) => ({ ...few, running: { count, old: [{ name: 'Shop', ms, error: 'no answer' }] } });
+  const file = path.join(TEST_TMP, 'top-line.html');
+  // Every word of the top line with its place; the clock of the page can be set forward.
+  const words = `(() => { const out = []; for (const walk = document.createTreeWalker(document.querySelector('.topbar'), NodeFilter.SHOW_TEXT); walk.nextNode();) { const node = walk.currentNode;
+    if (!node.parentElement.checkVisibility() || node.parentElement.closest('.load-info,.sr-only')) continue;
+    for (const { 0: word, index } of node.data.matchAll(/[a-z]+/gi)) { const r = document.createRange(); r.setStart(node, index); r.setEnd(node, index + word.length); out.push(word + ' ' + r.getBoundingClientRect().left.toFixed(1)); } } return out; })()`;
+  const preload = 'globalThis.ahead = 0; const now = Date.now; Date.now = () => now() + ahead;';
+  // How far the counters stand from the menu button: under 0 they lie beneath it.
+  const clear = `Math.min(...[...document.querySelectorAll('.counter')].map((e) => e.getBoundingClientRect().left)) - document.querySelector('.menu-button').getBoundingClientRect().right`;
+  const seen = (width, { needsYou, ...more }, later = 0, read = words) => {
+    const p = { ...project, needsYou };
+    fs.writeFileSync(file, shell([p], p, 'overview', '<div data-live="x"></div>', { views: [], pagePort: 4000, ...more }));
+    return withPage(browser, pathToFileURL(file).href, { width, features, preload }, ({ evaluate }) => evaluate(`(async () => { ahead = ${later * 1000}; for (const end = Date.now() + 9000; Date.now() < end && !(parseInt(/\\d+/.exec(document.getElementById('live-status').textContent)) >= ${later});) await new Promise((ok) => setTimeout(ok, 20)); return ${read}; })()`));
+  };
+  // The browser lays out in 1/64 px, so half a pixel is the same place.
+  const same = (a, b, message) => { const split = (list) => list.map((w) => w.split(' ')); const [now, then] = [split(a), split(b)];
+    assert.deepEqual(now.map(([word, x], i) => Math.abs(x - then[i]?.[1]) < 0.5 ? [word, then[i][1]] : [word, x]), then, message); };
+  for (const width of [1440, 390]) {
+    const first = await seen(width, few);
+    for (const word of width === 1440 ? ['Updated', 'CPU', 'GB', 'runs', 'paused', 'Backlog', 'need'] : ['runs', 'paused', 'Backlog', 'need']) assert.ok(first.some((w) => w.startsWith(`${word} `)), `${width}: ${word} shows: ${first}`);
+    same(await seen(width, many, 12), first, `${width}: small and large figures`);
+    same(await seen(width, old(12, 50 * 60000)), await seen(width, old(2, 3 * 60000)), `${width}: the age of an old run list`);
+  }
+  // Without the counter of an old backlog, which lets the row wrap by itself.
+  const landing = { ...few, needsYou: needs(3), running: { count: 2, paused: 1, landings: 1 } };
+  for (const width of [390, 360]) for (const [name, state] of Object.entries({ few, many, landing })) {
+    const gap = await seen(width, { ...state, backlog: undefined }, 0, clear);
+    assert.ok(gap >= 0, `${width}, ${name}: the counters stay clear of the menu button: ${gap}`);
+  }
+});
+
+test('DH-2966: the figures of the top line have equal digits and a fixed smallest width', () => {
+  for (const [selector, room] of [['.topbar .fig', /min-width:2ch/], ['.topbar .load-values .fig', /min-width:3ch/], ['.counter', /tabular-nums/], ['.counter.running', /min-width:/], ['.counter.paused', /min-width:/], ['.counter-link[href$="#needs-you"] .counter', /min-width:/]]) {
+    const body = style.split('}').findLast((r) => r.slice(0, r.indexOf('{')).trim().split(',').includes(selector) && room.test(r));
+    assert.ok(body, `${selector} has ${room}`);
+  }
+});

@@ -148,7 +148,8 @@ html:has(.fun-time){scroll-padding-bottom:180px}
 .fun-bars>i{flex:1;min-height:0;border-radius:2px 2px 0 0;background:var(--chroma);opacity:.55}
 .fun-marks{position:absolute;inset:0}
 :is(.fun-marks,.fun-signs) i{width:8px;height:8px}
-.fun-marks i{position:absolute;margin-left:-4px}
+.fun-marks i{position:absolute;left:var(--at);margin-left:-4px}
+@supports (left:round(1%,1px)){.fun-marks i{left:round(var(--at),1px)}}
 :is(.fun-marks,.fun-signs) .landing{top:0;background:var(--done);clip-path:polygon(50% 0,100% 100%,0 100%)}
 :is(.fun-marks,.fun-signs) .version{top:9px;background:var(--accent);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
 :is(.fun-marks,.fun-signs) .failure{top:18px;background:var(--trouble)}

@@ -38,7 +38,8 @@ test('switched on, the release records it and holds no file of it; switched off 
   const record = readJson(path.join(on, 'release.json')).components['fun-worlds'];
   assert.equal(record.kind, 'worlds');
   assert.equal(record.enabled, true);
-  assert.deepEqual([...walk(on)].filter((file) => /three|frame\.html|STATE\.md|_template|fun-worlds/.test(file)), []);
+  // The guide has a page about worlds; it comes with every release and is no file of the component.
+  assert.deepEqual([...walk(on)].filter((file) => !file.startsWith('skills/hb-guide/') && /three|frame\.html|STATE\.md|_template|fun-worlds/.test(file)), []);
 
   project('switch', { enabled: false });
   assert.equal(readJson(path.join(await built(dir, 'off'), 'release.json')).components['fun-worlds'].enabled, false);

@@ -49,6 +49,6 @@ export function drawOver(state, view, over) {
   const panel = (name, title, inner) => `<section class="fun-part part-${name}" data-key="part:${name}" aria-label="${title}"${open === name && !over.folded ? '' : ' hidden'}>${inner}</section>`;
   const tab = (name, title) => `<button type="button" class="fun-play" data-key="open:${name}" data-open="${name}" aria-expanded="${open === name}">${title}</button>`;
   return `<div class="fun-head" data-key="head">${headline(state, view)}${attention(shown, view)}</div>${drawCard(about)}`
-    + `<div class="fun-parts" data-key="parts"><div class="fun-tabs" data-key="tabs">${over.folded ? '' : tab('all', 'Everything here') + tab('done', 'Finished work')}${soundButton(over.sound)}<button type="button" class="fun-play" data-key="open:fold" data-open="fold">${over.folded ? 'Show the words' : 'Hide<span> the words</span>'}</button></div>`
+    + `<div class="fun-parts" data-key="parts"><div class="fun-tabs" data-key="tabs">${over.folded ? '' : tab('all', 'Everything<span> here</span>') + tab('done', 'Finished<span> work</span>')}${soundButton(over.sound)}<button type="button" class="fun-play" data-key="open:fold" data-open="fold">${over.folded ? 'Show the words' : 'Hide<span> the words</span>'}</button></div>`
     + `${panel('all', 'Everything here', everything(told, legend))}${panel('done', 'Finished work', FINISHED)}</div>${strip(view)}`;
 }

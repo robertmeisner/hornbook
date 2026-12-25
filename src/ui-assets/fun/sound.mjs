@@ -5,11 +5,8 @@ const FOLDER = '/hb-ui/fun/sounds/';
 /** How loud each short sound is played: none reaches higher than a third of the full level, so three at once and a background stay below it. */
 export const LOUD = { needs: 0.55, failed: 0.5, version: 1, landed: 0.7, landing: 0.95, done: 0.45, page: 0.5 };
 const BACKGROUND = 0.7, REPLAY = 0.5, RISES = 1.5;
-/**
- * So many seconds of a background's end lie over its beginning. That covers the silence an MP3 file begins and ends with. It is short, because
- * the water has a loud bubble a second before its end, which a longer one would lift out of the sound around it.
- */
-const OVER = 0.3;
+/** So many seconds of a background's end lie over its beginning. Measured: a longer one doubles a loud moment of the paper or the water. */
+const OVER = 0.1;
 
 /** The background as one round: its end fades out over its beginning, so the last sample goes on into the first. */
 function round(context, sound) {

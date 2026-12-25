@@ -72,7 +72,7 @@ Sound is off until you switch it on with the sound button beside **Hide the word
 
 In the pop-up book you also hear a page that turns. Agents that start or stop make no sound.
 
-- **What the button says:** **Sound is off**, **Sound is on**, or **Sound waits for a click**. The last one means that you left sound on, and that your browser plays nothing on a page before you click. Press the button once and the sound begins. On a phone the button is shorter: **Sound off**, **Sound on**, **Sound waits**. A browser that cannot make sound has no such button.
+- **What the button says:** **Sound is off**, **Sound is on**, or **Sound waits for a click**. The last one means that you left sound on, and that your browser plays nothing on a page before you click. Press the button once and the sound begins. On a phone the names of the buttons are shorter, such as **Everything**, **Hide**, **Sound on** and **Sound waits**. A browser that cannot make sound has no such button.
 - **Never too much:** at most three short sounds begin within one second. When more happens, the more important ones are heard, in the order of the list above, and the others are left out and never played later. While you play the last day, the short sounds are softer.
 - **When it is silent:** while the tab is hidden, when you switch sound off, and when the world is closed or cannot go on. The plain page makes no sound.
 - **What it loads and keeps:** the sounds come from `hb ui` on your computer, and only once sound is on. This browser remembers your choice.

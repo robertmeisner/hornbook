@@ -6,7 +6,7 @@ const openCode = (text) => (text.match(/`/g) ?? []).length % 2 === 1;
 
 export const LONG_TEXT_STYLE = `details.item-more{margin:2px 0 0}
 details:not([open])>summary>.when-open,details[open]>summary>.when-closed{display:none}
-:is(li,.tl-reason,dd):has(>details.item-more[open])>.item-lead{display:none}`;
+:is(li,.tl-reason):has(>details.item-more[open])>.item-lead{display:none}`;
 
 // A text longer than ITEM_MAX shows its first sentence, or else its first `max` characters, and its full text behind a
 // closed Show all, which hides the shown start and reads Show less while open. render: text to HTML. A lead never ends

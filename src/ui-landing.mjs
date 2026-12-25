@@ -13,7 +13,6 @@ import { namesTask } from './ui-run-reason.mjs';
 import { runCells, usualBar, workflowLink } from './ui-run-row.mjs';
 import { QUIET_ADVICE, closedLanes, failedReasonOf, failedTaskOf, failedTestOf, landedTasks, laneState, quietCheckOf } from './lane.mjs';
 import { shortReason } from './failure-reason.mjs';
-import { LONG_TEXT_STYLE } from './ui-long-text.mjs';
 import { landingPicture, landingPictureView, landingQuiet } from './ui-landing-picture.mjs';
 import { pumpReleaseOn } from './pump.mjs';
 import { readActive } from './project.mjs';
@@ -253,10 +252,10 @@ function failedRow(project, failed) {
 // the whole output lies. Nothing for a record without them.
 function reasonRows(reason) {
   if (!reason) return '';
-  const pre = (text, cls = '') => `<pre class="ld-said${cls}">${esc(text)}</pre>`;
+  const pre = (text) => `<pre class="ld-said">${esc(text)}</pre>`;
   const { message } = reason, short = shortReason(reason, 8, 600);
   const text = short === message ? pre(message)
-    : `${pre(short, ' item-lead')}<details class="more item-more"><summary><span class="when-closed">Show all</span><span class="when-open">Show less</span></summary>${pre(message)}</details>`;
+    : `${pre(short)}<details class="more item-more"><summary><span class="when-closed">Show all</span><span class="when-open">Show less</span></summary>${pre(message)}</details>`;
   return `${reason.case === null ? '' : `<dt>Failed case</dt><dd>${esc(reason.case)}</dd>`}${message ? `<dt>${reason.case === null ? 'Last output' : 'What it said'}</dt><dd>${text}</dd>` : ''}<dt>Full output</dt><dd><code>${esc(reason.output)}</code></dd>`;
 }
 
@@ -300,9 +299,9 @@ ${tasksPanel(project, lane, read, failedTaskOf(failedTest))}`;
 }
 
 // DH-1857: Chromatic Motion. The steps are joined by chroma links; the current step is ringed; tasks left out keep the
-// warning colour.
-export const LANDING_STYLE = `${LONG_TEXT_STYLE}
-.ld-said{margin:0;font-family:var(--font-mono);font-size:var(--text-sm);white-space:pre-wrap;overflow-wrap:anywhere}
+// warning colour. The fold's other rules are LONG_TEXT_STYLE's, which reach every page with the Tasks view's style.
+export const LANDING_STYLE = `
+.ld-said{margin:0;font-family:var(--font-mono);font-size:var(--text-sm);white-space:pre-wrap;overflow-wrap:anywhere}.ld-said:has(+details[open]){display:none}
 .pl-mark{flex:0 0 16px}.ld-sub{color:var(--muted);font-size:var(--text-md);margin:0 0 12px}.ld-panel code{overflow-wrap:anywhere}
 .ld-steps{list-style:none;margin:0;padding:4px 0;display:flex;flex-wrap:wrap;gap:8px 0}
 .ld-step{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:var(--radius-pill);font-size:var(--text-md)}

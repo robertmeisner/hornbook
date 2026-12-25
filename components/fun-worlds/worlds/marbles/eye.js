@@ -57,20 +57,18 @@ function marble({ plan: { column: K }, kit, state, done }, key) {
 /** The first sight holds the whole machine, as high as it is now, and leaves room for what the page has to say in its corners. */
 function whole({ plan: p, tall, state, others, failed, works }) {
   const right = p.column.x + p.column.r,
-    { past } = state,
     said = failed ? (others.held.length ? 5 : 2.4) : 0, // the messages of a failure stand at the left
     left = tall ? -4.25 : -11.6 - said,
     front = tall ? 3.9 : 4.1,
     holds = [
-      // the big clock of the past and its news stand in the lower right corner, on a phone below the machine
       [left, 0, front],
-      [right + (past && !tall ? 4.6 : 0.2), 0, front],
+      [right + 0.2, 0, front],
       [left, 4, 1],
       [right + 0.3, p.crown.y + (tall ? 1.1 : 1.3), 0],
       [p.top.x0, p.height, p.top.z1 - 0.8],
       [p.top.x1, p.height, p.top.z1 - 0.8],
     ];
-  if (tall) holds.push([-1.5, past ? -2.3 : state.landing ? -1.6 : -0.75, front]); // or the words of the landing under the bench
+  if (tall) holds.push([-1.5, state.landing ? -1.6 : -0.75, front]); // or the words of the landing under the bench
   else if (works.hourSaid) holds.push([0, -0.5, p.bench.z1]); // the words on the edge of the bench
   return { az: tall ? 0.06 : 0.1, el: tall ? 0.1 : 0.095, holds: holds.concat(others.held), room: 1.02 };
 }

@@ -12,7 +12,7 @@ export class Dial {
     g.translate(0, G.r * 0.25, 0);
     this.pointer = mesh(
       [
-        { shape: g, ...S.paint('#a42a66', 0.35) },
+        { shape: g, ...S.paint('#5a2ca8', 0.35) },
         { shape: ball(0.05, 8, 6), ...S.brass },
       ],
       [G.x, G.y, G.z + 0.115],

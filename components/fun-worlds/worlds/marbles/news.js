@@ -29,7 +29,7 @@ export class News {
       lights.stamp(SPOT, film ? 1.2 : 2.2, ink.mint, 'ring', 1.6);
     } else if (m.kind === 'agent-start' && at) lights.stamp(at, film ? 1 : 1.9, ink.pale, 'ring', 1);
     else if (m.kind === 'agent-step' && at) {
-      lights.stamp(at, 1.5, ink.gold, 'burst', 0.9);
+      lights.stamp(at, 1.5, ink.pale, 'burst', 0.9);
       const t = world.stages.get(m.agent);
       if (t) t.speed += 2.2;
     } else if (m.kind === 'agent-end' && at) {

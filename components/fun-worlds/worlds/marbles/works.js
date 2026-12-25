@@ -68,15 +68,15 @@ export class Works {
     this.#say('done', `Done ${state.done.count.toLocaleString('en-GB')}`, [K.x, K.y + K.h + (tall ? 0.3 : 0.38), K.z + K.r + 0.072], tall ? 0.34 : 0.42);
     this.#say('accept', plate('To accept', 'accept'), [(A.x0 + A.x1) / 2, 0.19, A.z + 0.462], 0.25);
     this.#say('waiting', plate(tall ? 'To land' : 'Waiting to land', 'waiting'), [(W.x0 + W.x1) / 2, W.y - 0.2, W.z + 0.282], tall ? 0.29 : 0.23);
-    this.#say('version', this.release ?? 'Version ?', [K.x, crown.y + (tall ? 0.55 : 0.71), K.z + K.r + 0.05], 0.27);
+    this.#say('version', this.release ?? 'Version ?', [K.x, crown.y + (tall ? 0.55 : 0.71), K.z + K.r + 0.05], 0.27, tall ? 1.3 : 1.45);
     // rails without lights could mean that nothing moved or that nobody wrote it down: the front edge of the bench says which part of the hour is known
     const said = since !== null ? `Counted since ${clockTime(since)}` : flows.length ? null : 'Last hour: nothing on record';
     this.hourSaid = said !== null;
     this.#say('hour', said, [tall ? 0 : -3, -0.32, bench.z1 + 0.012], tall ? 0.3 : 0.27);
   }
-  #say(key, text, at, size) {
+  #say(key, text, at, size, width) {
     if (text === null) this.kit.letters.drop(key);
-    else this.kit.letters.set(key, text, M.makeTranslation(...at), { size, colour: this.sign });
+    else this.kit.letters.set(key, text, M.makeTranslation(...at), { size, width, colour: this.sign });
   }
   /** The bell of a new version. */
   ring() {

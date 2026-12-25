@@ -261,7 +261,7 @@ class MarbleMachine {
     // the stages first: labels keep off the first things of this list
     for (const t of this.stages) if (!t.leaving && !t.fresh) out.push(this.stageThings.of(t));
     fixed['station:build'].body = this.stageThings.kept();
-    if (!this.tall) fixed['station:landing'].anchor.x = this.plan.drum.x0 + (this.drum.unknown ? 4.7 : 3.95); // beside the words on the wood
+    if (!this.tall) fixed['station:landing'].anchor.x = this.plan.drum.x0 + (this.drum.unknown ? 5.2 : 3.95); // beside the words on the wood
     if (state.landing) out.push(this.landingThing);
     for (const s of Object.values(fixed)) if (s.id !== 'station:landing' || !state.landing) out.push(s);
     this.works.things(out);

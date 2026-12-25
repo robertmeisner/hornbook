@@ -10,7 +10,7 @@ const SHARED = '/components/fun-worlds/';
 const REASONS = { threw: 'it threw an error', silent: 'it gave no sign for ten seconds', empty: 'it drew nothing for ten seconds',
   left: 'it tried to lead somewhere else' };
 const NAMES = { quiet: 'A quiet one', usual: 'A usual one', busy: 'A busy one', failed: 'Something failed', begun: 'A project just begun',
-  past: 'An hour that has passed', pile: 'A big pile of work', several: 'Several projects at once' };
+  past: 'An hour that has passed', pile: 'A big pile of work', several: 'Several projects' };
 // inPage: draw the stage in the page itself, with /in-page.js. Only the server of hb's own tests says so and has that file.
 const { worlds, inPage = false } = await (await fetch(`/worlds.json${location.search}`)).json();
 const books = new Map();

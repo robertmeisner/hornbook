@@ -142,7 +142,7 @@ class FirstLight {
     ring.side = !this.tall ? 'below' : failed ? 'right' : 'above';                 // a phone has room over the ring, and none between ring and prism
     const out = this.state.landing ? [this.fixed[0]] : [this.fixed[1]];
     const { release, needsYou } = this.state.project; out.push(...this.fixed.slice(2), this.kept);
-    if (release) out.push(this.star); if (needsYou) out.push(this.waits.thing); if (this.since.words) out.push(this.since);
+    if (release) out.push(this.star); if (needsYou) out.push(this.waits.thing, this.waits.bodies); if (this.since.words) out.push(this.since);
     this.crew.things(out); if (this.tall) this.#short(out); out.push(...this.streams.things()); this.others.things(out); return out;
   }
   /** A phone shows nine names. Beside the alarm of an agent that stopped there is no room for all stations, so the first two share a name.

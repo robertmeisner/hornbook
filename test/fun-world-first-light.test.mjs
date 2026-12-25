@@ -116,6 +116,16 @@ test('a landing that failed leaves the way of light in its own colours, for noth
 });
 
 // ----- reduced motion, and finished work that is lit -----
+test('the label of what waits for the person has every one of its gems as something to keep off', async () => {
+  const { Spots } = await import(`${SHARED}stage/spots.js`), sample = structuredClone(moments.failed); sample.state.project.needsYou = 3;
+  await onBoth(book(sample), (p, shape) => {
+    p.tell(sample); p.run(2); p.act.camera.position.set(0, 0, 90); p.act.camera.updateMatrixWorld();
+    const spots = new Spots(), [w, h] = shape === 'phone' ? [390, 844] : [1440, 900];
+    spots.read({ act: p.act, book: null, w, h, names: new Set() }); const others = spots.obstacles().filter(([, , , id]) => id !== 'needs');
+    const gems = p.live.waits.holds().map(([x, y, z]) => spots.project(x, y, z, {})); assert.equal(gems.length, 3, shape);
+    for (const g of gems) assert.ok(others.some(([x, y, r]) => Math.hypot(x - g.x, y - g.y) < 1 && r > 3), `${shape}: a gem that its own label may cover`);
+  });
+});
 test('in reduced motion every place stays the same over ten pictures', async () => {
   await onBoth(book(moments.quiet), ({ live, tell, run }, shape) => {
     for (const [key, sample] of bakery) {

@@ -8,10 +8,12 @@ const MOST = 5, FALL = 2.6, A = {}, B = {};                          // shortcut
 export class Waits {
   constructor(kit, { gems, tall }) {
     Object.assign(this, { kit, gems, tall, n: 0, show: 0 });
-    this.thing = { id: 'needs', at: new THREE.Vector3(...needsAt(0, tall)), size: 1.6, anchor: new THREE.Vector3(), side: 'below', body: [] };
+    this.thing = { id: 'needs', at: new THREE.Vector3(...needsAt(0, tall)), size: 1.6, anchor: new THREE.Vector3(), side: 'below' };
+    // a label may lie on the body of its own thing, so the gems are a thing beside it: then no label covers them, their own neither
+    this.bodies = { id: 'extra:waits', at: this.thing.at, size: 1.6, hidden: true, body: [] };
   }
   set(count) {
-    const n = this.n = Math.min(MOST, count ?? 0), { anchor } = this.thing; this.thing.body = this.holds();
+    const n = this.n = Math.min(MOST, count ?? 0), { anchor } = this.thing; this.bodies.body = this.holds();
     anchor.set(...needsAt((Math.max(1, n) - 1) / 2, this.tall)); anchor.y -= FALL;
   }
   /** The places of the gems, for a view that has to hold them. */

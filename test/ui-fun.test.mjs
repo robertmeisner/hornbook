@@ -28,6 +28,18 @@ test('DH-2947: the main menu names Live right after Overview, marked while it is
   }
 });
 
+test('DH-2948: the headline says how many agents are at work, and no bar moves under it, with agents and with none', async (t) => {
+  const time = clock(), shop = project('shop', time, { tasks: TASKS });
+  shop.work(1, 'DH-1');
+  const page = await serve(t, time, [shop, project('mill', time)]);
+  const seen = async (key) => { const html = inside((await page.get(`/p/${key}/live`)).body); return { said: text(/<h1[\s\S]*?<\/h1>/.exec(html)?.[0] ?? ''), after: /<\/h1>\s*<(\w+)/.exec(html)?.[1] }; };
+  const calm = await seen('mill'), busy = await seen('shop');
+  assert.match(calm.said, /No workflow is running/);
+  assert.match(busy.said, /1 agent is at work/);
+  assert.deepEqual([calm.after, busy.after], ['div', 'div'], 'the parts of the page follow the headline');
+  assert.doesNotMatch((await page.get('/hb-ui/fun/fun.css')).body, /fun-pulse|fun-run/, 'and no style of the bar is left');
+});
+
 test('DH-2947: every old address of the page leads to the new one with the same project and world', async (t) => {
   const time = clock(), page = await serve(t, time, [project('shop', time, { tasks: TASKS })]);
   const leads = { '/fun': '/live', '/fun?project=shop': '/p/shop/live', '/fun?world=hut': '/live?world=hut', '/fun?project=shop&world=hut': '/p/shop/live?world=hut', '/p/shop/fun': '/p/shop/live', '/p/shop/fun?world=hut': '/p/shop/live?world=hut' };

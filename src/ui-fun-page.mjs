@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { draw } from './ui-assets/fun/draw.mjs';
-import { PLAIN, addressOf, chooser } from './ui-assets/fun/world-draw.mjs';
+import { PLAIN, addressOf, chooser, projectChoice } from './ui-assets/fun/world-draw.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { nowReader } from './ui-fun-data.mjs';
 import { doneReader } from './ui-fun-done.mjs';
@@ -20,14 +20,15 @@ const ANSWERS = { 'now.json': nowReader, 'history.json': historyReader, 'done.js
 
 const data = (id, value) => `<script type="application/json" id="${id}">${JSON.stringify(value).replace(/</g, '\\u003c')}</script>`;
 
+// `worlds` is what funWorlds tells, null for an hb without them, and `projects` are all of the panel.
 // The empty live part lets the frame's refresh follow the counters and the marks of the menu and leaves the rest to page.mjs.
-function page(chosen, state, worlds) {
+function page(chosen, state, worlds, projects) {
   const css = [...FILES.keys()].filter((name) => name.endsWith('.css') && (worlds || name !== 'world.css')).map((name) => `<link rel="stylesheet" href="${BASE}${name}">`).join('');
-  return `${css}<div data-live="live"></div><div class="fun-page">${worlds ? `<header class="fun-top"><a class="fun-back" href="${escapeHtml(addressOf(chosen?.key, PLAIN))}" data-world="${PLAIN}">Back to Live</a>${chooser(worlds, chosen?.key)}</header>` : ''}
+  return `${css}<div data-live="live"></div><div class="fun-page">${worlds ? `<header class="fun-top"><a class="fun-back" href="${escapeHtml(addressOf(chosen?.key, PLAIN))}" data-world="${PLAIN}">Back to Live</a>${chooser(worlds, chosen?.key)}${projectChoice(projects, chosen?.key)}</header>` : ''}
 <p class="fun-lost" id="fun-lost" role="status" hidden></p>${worlds ? '<p class="fun-lost" id="fun-world-said" role="status" hidden></p>' : ''}
 <div class="fun-stage" id="fun-stage">${draw(state)}</div></div>
 <div class="fun-sky" id="fun-moments" aria-hidden="true"></div><p class="sr-only" id="fun-said" role="status"></p><div class="fun-about" id="fun-about" role="tooltip" hidden></div>
-${data('fun-first', state)}${worlds ? data('fun-worlds', worlds) : ''}<script type="module" src="${BASE}page.mjs"></script>`;
+${data('fun-first', state)}${worlds?.frame || worlds?.elsewhere.length ? data('fun-worlds', worlds) : ''}<script type="module" src="${BASE}page.mjs"></script>`;
 }
 
 // `state` is the page server's. `answer` gives a file or what is going on now, or null for an address that is none of
@@ -48,7 +49,7 @@ export function funAnswers(state) {
     },
     async page(chosen, origin) {
       const about = worlds.about(chosen);
-      return { body: page(chosen, await answers['now.json'](chosen ? [chosen] : state.projects), about), headers: about ? worlds.pageHeaders(origin) : {} };
+      return { body: page(chosen, await answers['now.json'](chosen ? [chosen] : state.projects), about, state.projects), headers: about?.frame ? worlds.pageHeaders(origin) : {} };
     },
   };
 }

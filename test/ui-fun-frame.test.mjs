@@ -8,7 +8,7 @@ import test, { after, before, describe } from 'node:test';
 import { withPage } from '../src/ui-inspect.mjs';
 import { git, importCommits } from './backlog-helpers.mjs';
 import { findBrowser, findFullBrowser, openBrowser } from './ui-drawn-browser.mjs';
-import { clock, project, row, serve, worldsFolder } from './ui-fun-fixture.mjs';
+import { addWorld, clock, project, row, serve, worldsFolder } from './ui-fun-fixture.mjs';
 
 const HOSTS = ['localhost', '127.0.0.1'], FRAME = '/hb-ui/fun/frame.html', BRANCH = 'refs/remotes/origin/hb/backlog';
 const under = (url, host) => { const at = new URL(url); at.hostname = host; return at.origin; };
@@ -174,6 +174,40 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
       await across(see, () => { document.querySelector('nav.sections a[href="/p/mill/overview"]').click(); return true; });
       await across(see, at('/p/mill/overview', () => { document.querySelector('nav.sections a[href="/p/mill/live"]').click(); return true; }));
       assert.deepEqual(await across(see, at('/p/mill/live', around)), beside, 'Live opened from the menu');
+    });
+  });
+
+  test('DH-2948: another project chosen inside a world opens in the same world, and after a look at all projects the next one does too', async (t) => {
+    const { page } = await busy(t, 'stays');
+    await remember(page, '_template');
+    const inWorld = () => { const pick = document.getElementById('fun-project'); return document.querySelector('html.over-world') && document.querySelector('.fun-signs-of') && { pick: pick?.checkVisibility() ?? false, at: pick?.value, shown: document.querySelector('#fun-choice>summary').innerText.replace(/\s+/g, ' ').trim(), kept: localStorage.getItem('hb-fun-world') }; };
+    const to = (id, key) => new Function(`const pick = document.getElementById('${id}'); pick.value = '${key}'; pick.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
+    await open(`${page.url}p/shop/live`, async (see) => {
+      assert.deepEqual(await see(inWorld), { pick: true, at: '/p/shop/live', shown: '3D worlds Example world', kept: '_template' });
+      await see(to('fun-project', '/p/mill/live'));
+      assert.deepEqual(await across(see, at('/p/mill/live?world=_template', inWorld)), { pick: true, at: '/p/mill/live', shown: '3D worlds Example world', kept: '_template' }, 'the other project, which has not switched the worlds on');
+      await see(() => { setTimeout(() => history.back()); return true; });
+      assert.equal((await across(see, at('/p/shop/live', inWorld))).at, '/p/shop/live', 'after Back the choice names the project that is shown');
+      await see(to('fun-project', '/p/mill/live'));
+      assert.equal((await across(see, at('/p/mill/live?world=_template', inWorld))).at, '/p/mill/live', 'and the other project can be chosen again');
+      await see(to('fun-project', '/live'));
+      assert.deepEqual(await across(see, at('/live', around)), { ...beside, kept: '_template' }, 'all projects are the plain page, and the choice is kept');
+      assert.equal(await see(() => (document.getElementById('fun-project').checkVisibility() ? 'two' : 'one')), 'one', 'beside the menu one choice of project is enough');
+      await see(to('project-switcher', '/p/shop/live'));
+      assert.equal((await across(see, at('/p/shop/live', inWorld))).at, '/p/shop/live', 'the next project opens in the last world');
+    });
+  });
+
+  test("DH-2948: from a project's own world another project opens as the plain page, with one line that says so", async (t) => {
+    const time = clock(Date.now()), shop = project('shop', time), mill = project('mill', time);
+    addWorld(shop, 'pond');
+    const page = await serve(t, time, [shop, mill]);
+    await open(`${page.url}p/shop/live?world=pond`, async (see) => {
+      await see(() => document.querySelector('html.over-world') && document.querySelector('.fun-signs-of'));
+      await see(() => { const pick = document.getElementById('fun-project'); pick.value = '/p/mill/live'; pick.dispatchEvent(new Event('change', { bubbles: true })); return true; });
+      const said = await across(see, at('/p/mill/live?world=pond', () => { const line = document.getElementById('fun-world-said'); return line && !line.hidden && line.textContent; }));
+      assert.equal(said, 'The world “Lantern pond” belongs to the project shop, so this project opens as the plain page.');
+      assert.deepEqual(await see(around), { ...beside, kept: 'pond' }, 'the choice stays for the project that has the world');
     });
   });
 

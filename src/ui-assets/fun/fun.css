@@ -12,10 +12,6 @@
 
 .fun-now{max-width:46ch;margin:0;font-size:clamp(var(--text-xl),2.6vw,calc(var(--text-xl) * 1.6));text-wrap:balance}
 :is(.fun-now,.fun-part h2):focus{outline:none}
-.fun-pulse{display:block;overflow:hidden;height:3px;border-radius:var(--radius-pill);background:var(--glass-line)}
-.fun-pulse::before{content:"";display:block;width:30%;height:100%;border-radius:inherit;background:var(--chroma);animation:fun-run var(--beat) linear infinite}
-.fun-pulse.still::before{animation:none;width:100%;opacity:.35}
-@keyframes fun-run{from{transform:translateX(-100%)}to{transform:translateX(434%)}}
 
 .fun-parts{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-5)}
 .fun-part{min-width:0}
@@ -190,4 +186,4 @@ html:has(.fun-time){scroll-padding-bottom:180px}
 :root[data-rest] .playing :is(*,*::before){animation-play-state:running!important}
 /* While the page rests (src/ui-rest.mjs) the scenery stands still, but a moment is still told. */
 :root[data-rest] .fun-sky .fun-moment{animation-play-state:running!important}
-@media (prefers-reduced-motion:reduce){.fun-page *,.fun-page *::before,.fun-moment{animation:none!important;transition:none!important}.fun-pulse::before{width:100%}}
+@media (prefers-reduced-motion:reduce){.fun-page *,.fun-page *::before,.fun-moment{animation:none!important;transition:none!important}}

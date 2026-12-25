@@ -68,6 +68,13 @@ test('an hour of the past says only what is on record, and its flows are those o
   assert.equal(state.done.count, 2, 'what was finished later is not finished yet');
 });
 
+test("DH-2948: an agent in a project's own workflow is told by the name of its step, and as at work when no step is known", () => {
+  const told = (workflow, step) => { const { doing, words, kind } = facts(now({ runs: [run('a', { workflow, kind: workflow, step, steps: step ? [step] : [], minutes: null, stepMinutes: null, quietMinutes: null })] })).state.agents[0]; return [doing, words, kind]; };
+  assert.deepEqual(told('publish-chapter', 'gather-data'), ['gather data', 'publish-chapter: gather data', 'build'], 'the kind stays one of the named ones');
+  assert.deepEqual(told('publish-chapter', null), ['at work', 'publish-chapter: at work', 'build']);
+  assert.deepEqual([told('hornbook-task', 'implement')[0], told('hornbook-task', 'prepare')[0], told('hornbook-task', null)[0], told('hornbook-groom', null)[0]], ['being built', 'being built', 'being built', 'being refined'], "hb's own steps read as before");
+});
+
 test('every run the sentence counts is an agent, and its words name the workflow that really runs', () => {
   const runs = [
     ['hornbook-task', 'Build', 'implement', 'task build'], ['hornbook-task', 'Build', 'review-head', 'task review'], ['hornbook-task', 'Build', 'fix', 'task repair'], ['hornbook-task', 'Build', 'final-gate', 'task check'],

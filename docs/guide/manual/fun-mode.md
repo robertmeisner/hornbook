@@ -6,7 +6,7 @@ Live shows all work as it happens: what every agent is doing now, what needs you
 
 ### What it shows
 
-One sentence says how many agents are at work, whether something is landing, and how much has failed or waits for a person. When no workflow runs, it says so and how many tasks are ready to be built. The line under it moves faster the more goes on. Below it stands what needs a look: failed test files, failed runs, agents that stand still, and what waits for a person. With nothing to look at, this part is left out.
+One sentence says how many agents are at work, whether something is landing, and how much has failed or waits for a person. When no workflow runs, it says so and how many tasks are ready to be built. Below it stands what needs a look: failed test files, failed runs, agents that stand still, and what waits for a person. With nothing to look at, this part is left out.
 
 ### The rule
 
@@ -94,15 +94,15 @@ Click it to open the landing's page with every step and check.
 
 ### What it shows
 
-**Worlds** at the top lists the plain page and the 3D worlds, each with a small picture, its name and one sentence. A world draws one project behind the words of the page: its agents, tasks, stations and landing. The button is there only for a project that has switched on the worlds that come with hb (`hb component enable fun-worlds`, then `hb upgrade`) or added one (`hb guide ui-fun-worlds` tells how). An added world says where it comes from.
+**3D worlds** beside the headline lists the plain page and the 3D worlds, each with a small picture, its name and one sentence. A world draws one project behind the words of the page: its agents, tasks, stations and landing. The button is always there, and over a world it names the one that is shown. The list ends with the commands that add a world from git or switch on the worlds that come with hb; `hb guide ui-fun-worlds` tells more. Once one project has switched those on, every project here can be seen in them. A world that a project added is only for that project. An added world says where it comes from.
 
 ### The rule
 
-A world is told the same facts as the plain page and can change nothing. When it cannot be drawn, breaks or gives no sign for ten seconds, Live comes back with its menu and one sentence says why. The choice is remembered in this browser.
+A world is told the same facts as the plain page and can change nothing. When it cannot be drawn, breaks or gives no sign for ten seconds, Live comes back with its menu and one sentence says why. The choice is remembered in this browser, also while you look at all projects. A world that could not go on is no longer the remembered choice.
 
 ### How to use it
 
-Choose a world, then choose a thing in it to read about it and to open its page. **Everything here** lists the same things for the keyboard, **What the signs mean** explains the world's signs, and **Hide the words** folds the page away. A world fills the window; **Back to Live** at the top leads back to the page with the menu.
+Choose a world, then choose a thing in it to read about it and to open its page. **Everything here** lists the same things for the keyboard, **What the signs mean** explains the world's signs, and **Hide the words** folds the page away. A world fills the window; **Back to Live** at the top leads back to the page with the menu. The choice of project beside it opens another project in the same world.
 
 ## In the last ten minutes
 

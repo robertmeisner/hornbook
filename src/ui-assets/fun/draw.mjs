@@ -4,7 +4,6 @@
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { agoOf, clockOf, flow, nowOf, strip } from './flow.mjs';
 import { first, landingNow, newest, sentence, told, working, worthTelling } from './now.mjs';
-import { amount } from './past.mjs';
 
 const SHOWN = { waits: 3, lately: 6 };
 export const escape = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -134,7 +133,5 @@ export function headline(state, view) {
 // `view` is what the page adds to the state (flow.mjs names it); without it the state of now is drawn alone.
 export function draw(state, view = {}) {
   const shown = known(state, view);
-  const busy = view.history ? amount(view.history, Date.parse(state.at)) : state.projects.reduce((n, p) => n + working(p).length + (landingNow(p) ? 1 : 0), 0);
-  return `${headline(state, view)}<span class="fun-pulse${busy ? '' : ' still'}" style="--beat:${(6 / Math.sqrt(busy || 1)).toFixed(1)}s" aria-hidden="true"></span>`
-    + `<div class="fun-parts" data-key="parts">${PARTS.map((draws) => draws(shown, view)).join('')}</div>${strip(view)}`;
+  return `${headline(state, view)}<div class="fun-parts" data-key="parts">${PARTS.map((draws) => draws(shown, view)).join('')}</div>${strip(view)}`;
 }

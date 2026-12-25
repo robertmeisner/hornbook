@@ -35,6 +35,7 @@ function readLandings(checkout) {
     try {
       const l = JSON.parse(fs.readFileSync(path.join(folder, name, 'lane.json'), 'utf8'));
       if (!ms(l?.closed)) throw new Error('it has no closing time');
+      if ([l.steps, l.contained, l.givenUp, l.result?.records].some((list) => list != null && !Array.isArray(list))) throw new Error('one of its lists is no list');
       lanes.push(l);
     } catch (e) { if (e.code !== 'ENOENT') unread.push(`${name}: ${e.code ?? e.message.split('\n')[0]}`); }
   }

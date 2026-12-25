@@ -805,13 +805,14 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     const { rows } = readQuota({ env, now: nowMs });
     return { rows, warnings: quotaWarnings(rows) };
   });
-  // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
-  const pumpSettings = readJson(manifestPath(project), null)?.pump;
+  // A manifest that cannot be read leaves these two without its settings; the rules and next moves parts name it.
+  const pumpSettings = part(() => readJson(manifestPath(project), null)?.pump);
   const landingOverhead = overheadLine(primaryOf(project) ?? project, { now: nowMs, lane: pumpSettings?.lane, byHand: Boolean(route.key) });
   const landYes = landYesOf(pumpSettings?.landAfterYes, tasks);
+  // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
-    laneSetting: pumpSettings?.lane, you: you?.unavailable ? null : you, as, pump: monitor, quotaStop: buildQuotaStop(project, quota.rows ?? [], env, nowMs, monitor), privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
+    laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, quotaStop: buildQuotaStop(project, quota.rows ?? [], env, nowMs, monitor), privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
     launchBlock: pluginRefusal(journalLines(project)), checksNone: part(() => Boolean(checksNotApplicable(project, readActive(project).release))) === true,
   }, { age: (since) => elapsed(since, now) }));
   // DH-2158: `issues` is readIssues' answer, or the pending read itself so gh runs beside this whole synchronous read; the

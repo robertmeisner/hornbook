@@ -94,6 +94,11 @@ test('a record that cannot be read makes the line say unknown and why', () => {
   const project = projectWith([...day(10, 17), ...week(10, 49)]);
   write(project, 'lane-broken', '{ "id": ');
   assert.match(lineOf(project) ?? '', /^landing overhead: unknown \(.*lane-broken/);
+  // Readable, but with something else where a list belongs: the brief goes on all the same.
+  for (const odd of [{ steps: {} }, { result: { records: {} } }]) {
+    write(project, 'lane-broken', JSON.stringify({ ...lane(1, 1, 5), ...odd }));
+    assert.match(lineOf(project) ?? '', /^landing overhead: unknown \(.*lane-broken/);
+  }
 });
 
 test('from a linked worktree the brief reads the records of the main checkout', () => {

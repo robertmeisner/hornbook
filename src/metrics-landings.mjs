@@ -1,5 +1,11 @@
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
 
+// The tasks one landed lane brought in: its landed steps and those it found already on the branch, without a given-up one.
+export function landedTasks(l) {
+  const given = new Set((l.givenUp ?? []).map((g) => g?.task));
+  return [...(l.steps ?? []).slice(0, l.landedSteps ?? l.steps?.length), ...(l.contained ?? [])].map((s) => s?.task).filter((t) => t && !given.has(t));
+}
+
 export function landedPrefix(lane) {
   if (lane?.outcome !== 'landed' || !Array.isArray(lane.steps) || !Array.isArray(lane.givenUp ?? [])) return [];
   const n = lane.landedSteps ?? lane.steps.length;

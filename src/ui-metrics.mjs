@@ -542,7 +542,9 @@ function finding(now, before, format, better) {
 const wholeRow = (w, id, key) => (w?.rows ?? []).find((r) => r.measureId === id && r.cohort === key && isWhole(r));
 // The project's own full-suite row (lane and integration runs and runs with no model work), never a model cohort's build-side row.
 const suiteRow = (w) => (w?.rows ?? []).find((r) => r.measureId === 'timing.suite.ms' && r.cohort === 'none' && r.dimensions?.tier === 'full' && r.dimensions?.check === 'test' && Object.keys(r.dimensions).length === 2);
-// The six tiles, each reading its figure from one window for the shown cohort; three answer a question against the
+// Whether landing got cheaper (DH-2970), for the whole project; `landings` tiles are left out of a project that landed nothing.
+const landingRow = (w, id, scale = 1) => { const r = wholeRow(w, id, 'none'); return r && { ...r, value: known(r.value) ? r.value * scale : null }; };
+// The tiles, each reading its figure from one window for the shown cohort; three answer a question against the
 // previous period, and Spend (DH-1747, the cohort's whole task.usd row, never a sum across cohorts) is compared with it too.
 // `better` is the direction that is good; `project` marks the tile that reads the project's own row rather than the cohort's.
 // DH-2884: `own` marks the two sums of money whose label says they are the cohort's, not the project's.
@@ -553,6 +555,8 @@ const TILES = [
   { label: 'Cost per task', get: (w, key) => w?.headline?.[key]?.usdPerTask, format: 'usd', question: 'Are they cheaper?', better: 'lower', own: true },
   { label: 'Spend', get: (w, key) => wholeRow(w, 'task.usd', key), format: 'usd', compare: true, better: 'lower', own: true },
   { label: 'Suite time', get: suiteRow, format: 'duration', project: true, better: 'lower' },
+  { label: 'Tasks per landing', get: (w) => landingRow(w, 'landing.tasks_per_landing'), format: 'rounds', compare: true, project: true, landings: true, better: 'higher' },
+  { label: 'Check time per landed task', get: (w) => landingRow(w, 'landing.check_minutes_per_task', 60000), format: 'duration', compare: true, project: true, landings: true, better: 'lower' },
 ];
 
 // DH-2884: what the marks of activated releases are, with the mark itself, drawn once beside the marks and only with them.
@@ -561,9 +565,9 @@ const releaseKey = (marks) => (marks.length ? '<span class="release-key"><svg st
 
 // how: the manual link for an anchor. DH-2897: above the tiles stands only what their trend's marks are, with its "?".
 function tiles(p, key, trend, how) {
-  return part('metrics-trend', trend.pending, `${trend.read && trend.marks.length ? `<p class="dash-how">${releaseKey(trend.marks)}${how('the-six-week-trend-and-release-ticks')}</p>` : ''}<div class="dash-tiles">${TILES.map((t) => {
+  return part('metrics-trend', trend.pending, `${trend.read && trend.marks.length ? `<p class="dash-how">${releaseKey(trend.marks)}${how('the-six-week-trend-and-release-ticks')}</p>` : ''}<div class="dash-tiles">${TILES.filter((t) => !t.landings || t.get(p.current) || t.get(p.previous)).map((t) => {
     const stat = t.get(p.current, key);
-    const note = t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
+    const note = t.landings ? `the whole project, ${stat?.sampleSize ?? 0} landings` : t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
     const compared = t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : null;
     // DH-1852: the question, finding, sample and six-week caption are the tile's hover text, one per line.
     const title = [t.question && esc(t.question), compared?.detail, esc(note), trend.read && plain(trendFinding(trendValues(t, trend, key), t.better))].filter(Boolean).join('\n');
@@ -909,7 +913,7 @@ ${metricTabs(project.key, when.params, '')}${problems(when.notes)}${ageLine(show
 }
 
 // DH-1857: Chromatic Motion. Every surface is glass with a light streak along its top edge in its own hue (--ink): the
-// six tiles split the chroma spectrum from magenta through violet to cyan, as a prism splits light, and each chart panel
+// tiles split the chroma spectrum from magenta through violet to cyan, as a prism splits light, and each chart panel
 // takes one hue for its series. The better and worse marks keep their done and trouble colours; series and bars, whose
 // colour says nothing good or bad, are chroma. The bars sweep in once on load; where scroll timelines exist, the periods
 // below the first screen come into focus as they enter, done 200 px in or once fully in, whichever comes first, so a
@@ -983,6 +987,7 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .picker .custom{padding:6px 14px;border:1px solid color-mix(in srgb,var(--chroma-2) 50%,transparent);border-radius:var(--radius-pill);background:var(--chroma-soft),var(--glass);color:var(--text);font-weight:600;font-size:var(--text-md)}
 .picker .meta{margin-left:6px;font-size:var(--text-sm);color:var(--muted)}
 .dash-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 14px;margin:0}
+@media (min-width:1200px){.dash-tiles:has(> :nth-child(8)){grid-template-columns:repeat(4,minmax(0,1fr))}} /* two even rows, not six and two */
 .tile,.panel{--ink:var(--chroma-2);--ink-line:color-mix(in srgb,var(--ink) 76%,var(--text));display:flex;flex-direction:column;gap:4px;min-width:0}
 .tile{position:relative;padding:14px 18px;background:linear-gradient(180deg,color-mix(in srgb,var(--ink) 9%,transparent),transparent 96px),var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--shadow),var(--glass-hi)}
 .tile::before{content:"";position:absolute;top:-1px;left:18px;right:18px;height:2px;border-radius:var(--radius-sm);background:linear-gradient(90deg,transparent,var(--ink) 24%,var(--ink) 76%,transparent);pointer-events:none}

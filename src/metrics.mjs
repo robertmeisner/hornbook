@@ -23,6 +23,7 @@ import { bareFileName } from './util.mjs';
 import { sharedTranscriptReads } from './evidence.mjs';
 import { activeWallMs } from './run-wall.mjs';
 import { readJevAdvice } from './metrics-jev.mjs';
+import { landingCatalogue, landingRows } from './landing-overhead.mjs';
 
 export const NS_PER_MS = 1000000n;
 export const DAY = 86400000n * NS_PER_MS;
@@ -372,6 +373,7 @@ export const metricCatalogue = {
   ...qualityCatalogue,
   ...timingCatalogue,
   ...poolCatalogue,
+  ...landingCatalogue,
 };
 
 // The start of the UTC day, or the Monday-starting UTC week, that holds `time`.
@@ -428,6 +430,7 @@ export function countWindow(sources, [since, until], by) {
   const timing = computeTiming(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
   rows.push(...timingRows(timing));
   rows.push(...poolRows(entries));
+  rows.push(...landingRows(sources, [since, until], by, { timestamp, bucketKey, dimensionsOf: groupDimensionsOf }));
   const toolWindow = aggregateToolWindow(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
   rows.push(...toolWindow.catalogueRows);
   return {
@@ -506,7 +509,7 @@ function baseCells({ measureId, dimensions: d, value, sampleSize, eligibleCount,
   if (d.found) parts.push(['Found', `${d.found === 'after' ? 'after' : 'at'} acceptance`]);
   if (Object.hasOwn(d, 'release')) parts.push(['Release', d.release ?? 'unattributed']);
   if (d.since) parts.push(['UTC bucket', `${d.since} to ${d.until}`]);
-  if (!parts.length) parts.push(['Total', measureId.startsWith('flow.') || ['quality.recheck_receipts', 'quality.findings', 'quality.reviewer_findings', 'quality.owner_rejections', 'quality.returns', ...LATER_FIX_MEASURES].includes(measureId) ? 'all tasks' : 'all runs']);
+  if (!parts.length) parts.push(['Total', measureId.startsWith('flow.') || ['quality.recheck_receipts', 'quality.findings', 'quality.reviewer_findings', 'quality.owner_rejections', 'quality.returns', ...LATER_FIX_MEASURES].includes(measureId) ? 'all tasks' : measureId.startsWith('landing.') ? 'all landings' : 'all runs']);
   return [measureId, parts.map(([group]) => group).join(', '), parts.map(([, scope]) => textLabel(scope)).join(', '),
     value ?? 'unavailable', sampleSize, eligibleCount ?? 'unknown', sourceCoverage];
 }

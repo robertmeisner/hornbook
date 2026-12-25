@@ -38,15 +38,15 @@ Read the Cohort line first: when it says 312 of 645 runs, about half of the work
 
 ### What it shows
 
-Six tiles stand under the Cohort line and before the Period picker: Median lead time, First-pass build rate, Median review rounds, Cost per task of this cohort, Spend of this cohort and Suite time. Each shows its name, its figure and its six-week line. Median lead time, First-pass build rate, Cost per task and Spend add one line under the figure with the previous figure and better (green), worse (red) or same, such as `was 4 h 42 min · worse`. Hover a tile for its details: its question (Are tasks done sooner? Do more pass first time? Are they cheaper?), the current and previous value with the word lower, higher or same, its sample size and its six-week caption.
+Six tiles stand under the Cohort line and before the Period picker: Median lead time, First-pass build rate, Median review rounds, Cost per task of this cohort, Spend of this cohort and Suite time. In a project with landing records two more follow: Tasks per landing and Check time per landed task. Each shows its name, its figure and its six-week line. Median lead time, First-pass build rate, Cost per task, Spend and the two landing tiles add one line under the figure with the previous figure and better (green), worse (red) or same, such as `was 4 h 42 min · worse`. Hover a tile for its details: its question (Are tasks done sooner? Do more pass first time? Are they cheaper?), the current and previous value with the word lower, higher or same, its sample size and its six-week caption.
 
 ### The rule
 
-Each tile reads one figure of the report for the shown cohort: lead time and cost per task from the report's headline, first-pass rate, review rounds and Spend from the cohort's whole-cohort row; Spend is the cohort's own total for the period, never summed across cohorts. Lower is better for every tile but the first-pass rate, where higher is better; same is neither. Suite time is the project's own full-suite time and belongs to no cohort. A value the report leaves empty reads missing and is never shown as zero, and its line names only the previous figure; a previous period with no figure reads `no earlier data` and gives no word.
+Each tile reads one figure of the report for the shown cohort: lead time and cost per task from the report's headline, first-pass rate, review rounds and Spend from the cohort's whole-cohort row; Spend is the cohort's own total for the period, never summed across cohorts. Lower is better for every tile but the first-pass rate and Tasks per landing, where higher is better; same is neither. Suite time is the project's own full-suite time and belongs to no cohort. The two landing tiles cover all landings of the project, whatever the cohort: how many tasks one landing carried, and how long the landings' checks ran for each landed task, failed landings included. A value the report leaves empty reads missing and is never shown as zero, and its line names only the previous figure; a previous period with no figure reads `no earlier data` and gives no word.
 
 ### How to use it
 
-Read the four `was` lines first. A worse word is a reason to look at the step chart and the measure tables for the step behind it. Judge a change by its sample size, in the tile's hover text: a figure from two runs says little.
+Read the `was` lines first. A worse word is a reason to look at the step chart and the measure tables for the step behind it. When Tasks per landing falls or Check time per landed task rises, the brief's landing overhead line names the cause; `hb guide landing-together` says what helps. Judge a change by its sample size, in the tile's hover text: a figure from two runs says little.
 
 ## Builds that did not pass at first
 

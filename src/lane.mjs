@@ -22,6 +22,7 @@ import { freshChecks, quickCoverage, reportProof, tierDigest } from './lane-repo
 import { landingOrder, renumberMerge, sequencesAt } from './lane-numbers.mjs';
 import { reusedSelection, selectChecks, selectionLine, selectionLines, selectionOf } from './lane-selection.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
+import { landedTasks } from './metrics-landings.mjs';
 import { activeDrift } from './host.mjs';
 import { ownSetup } from './lfs-setup.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -1504,12 +1505,6 @@ export function closedLanes(project) {
 
 // When each closed lane landed (DH-1459): the delivery retrospective counts them as landed lanes.
 export const landedLaneTimes = (project) => closedLanes(project).filter((l) => l?.outcome === 'landed' && typeof l.closed === 'string').map((l) => l.closed);
-
-// The tasks one landed lane brought in: its landed steps and those it found already on the branch, without a given-up one.
-export function landedTasks(l) {
-  const given = new Set((l.givenUp ?? []).map((g) => g?.task));
-  return [...(l.steps ?? []).slice(0, l.landedSteps ?? l.steps?.length), ...(l.contained ?? [])].map((s) => s?.task).filter((t) => t && !given.has(t));
-}
 
 function laneLanded(project, state) {
   return new Set([...closedLanes(project).filter((l) => l?.outcome === 'landed'), ...(state?.recorded ? [state] : [])].flatMap(landedTasks));

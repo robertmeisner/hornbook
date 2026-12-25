@@ -46,12 +46,11 @@ test('with the worlds off none of their files is there and the choice says how t
   shop.worlds(true);
   const own = worldsIn((await page.get('/p/shop/live')).body);
   assert.equal(own.frame, `${BASE}frame.html`);
-  assert.deepEqual(own.projects, ['shop']);
   // Every world that comes with hb is offered, and the example only by its address.
   const shipped = fs.readdirSync(path.join(import.meta.dirname, '../components/fun-worlds/worlds')).sort();
   assert.deepEqual(own.worlds.map((w) => [w.id, w.offered]).sort(), shipped.map((id) => [id, id !== '_template']));
   assert.deepEqual(worldsIn((await page.get('/p/mill/live')).body), own, 'a project that has not switched them on shows them too');
-  assert.deepEqual(worldsIn((await page.get('/live')).body), own, 'all projects knows which one to open');
+  assert.deepEqual(worldsIn((await page.get('/live')).body), own, 'and so do all projects together');
   assert.deepEqual(choice((await page.get('/p/shop/live')).body).commands, ADD, 'what is on needs no switching on');
   for (const [name, type] of [['frame.html', 'text/html; charset=utf-8'], ['stage/stage.js', 'text/javascript; charset=utf-8'], ['stage/kit/ink.js', 'text/javascript; charset=utf-8'], ['three/build/three.module.js', 'text/javascript; charset=utf-8'], ['worlds/_template/index.js', 'text/javascript; charset=utf-8'], ['worlds/_template/thumb.jpg', 'image/jpeg']]) {
     const got = await page.get(BASE + name);

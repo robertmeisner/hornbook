@@ -1,14 +1,17 @@
 // The card about a thing that was chosen in a 3D world of Fun mode or in the list beside it (DH-2895): its words and the
 // way to its page, made of the same facts the world was told (world-facts.mjs). Pure. The names of things are those of
-// components/fun-worlds/STATE.md.
+// components/fun-worlds/STATE.md. Told of all projects (`project` is null), a number, a run and a landing begin with the key
+// of their project (inProject() in world-facts.mjs) and lead there; a station leads to the numbers of all.
 import { escape, folded, landingPage, minutes, page, taskPage } from './draw.mjs';
 import { clockOf } from './flow.mjs';
 
 const SHOWN = 8;
 const STAGE = { idea: 'IDEA', refine: 'REFINING', ready: 'READY', build: 'IMPLEMENTING', review: 'REVIEW', waiting: 'VERIFY', landing: 'VERIFY', accept: 'ACCEPTANCE', done: 'DONE' };
 const count = (n, one) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
-const board = (key, station) => page(key, `tasks?layout=board#stage-${STAGE[station]}`);
+const board = (key, station) => (key === null ? '/overview#tasks-per-stage' : page(key, `tasks?layout=board#stage-${STAGE[station]}`));
+const own = (project, id) => (project === null ? [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)] : [project, id]);
 const runPage = (key, run) => page(key, `workflows/run/${encodeURIComponent(run)}`);
+const home = (key, name) => (key === null ? '/overview' : page(key, name));
 const nameOf = (state, station) => state.stations.find((s) => s.key === station)?.name;
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const when = (time) => `${day.format(time)}, ${clockOf(time)}`;
@@ -19,7 +22,7 @@ const ABOUT = {
   task(id, { state, finished, project }) {
     const t = state.tasks.find((x) => x.key === id), was = finished.get(id);
     if (!t && !was) return null;
-    const base = { name: id, title: (t ?? was).title, href: taskPage(project, id) };
+    const base = { name: id, title: (t ?? was).title, href: taskPage(...own(project, id)) };
     if (!t) return { ...base, status: 'Done', tone: 'good', lines: [['Finished', was.time === null ? 'no recorded time' : when(was.time)], ['Priority', was.priority]] };
     const agent = state.agents.find((a) => a.id === t.agent);
     return {
@@ -31,7 +34,7 @@ const ABOUT = {
   agent(id, { state, project }) {
     const a = state.agents.find((x) => x.run === id);
     return a && {
-      name: a.task ? `Agent on ${a.task}` : 'Agent without a task', title: a.title, href: runPage(project, id), status: a.stopped ? 'Stopped' : a.doing, tone: a.stopped ? 'bad' : '',
+      name: a.task ? `Agent on ${a.task}` : 'Agent without a task', title: a.title, href: runPage(...own(project, id)), status: a.stopped ? 'Stopped' : a.doing, tone: a.stopped ? 'bad' : '',
       lines: [['Stopped', a.stopped], ['Step', a.step === null ? a.stepName : `${a.stepName}, ${a.step + 1} of ${a.steps.length}`], ['At this step', forLong(a.stepMinutes)], ['At work', forLong(a.minutes)],
         ['Last sign of life', a.quietMinutes === null ? null : a.quietMinutes < 1 ? 'just now' : `${minutes(a.quietMinutes)} ago`], ['Model', [a.model, a.effort].filter(Boolean).join(' ')]],
       links: a.task ? taskLinks([a.task]) : [],
@@ -42,8 +45,8 @@ const ABOUT = {
     if (!s) return null;
     const went = (from) => flows.filter((f) => f[from ? 'to' : 'from'] === id).map((f) => `${f.count} ${from ? 'from' : 'to'} ${nameOf(state, from ? f.from : f.to)}`).join(', '), here = state.agents.filter((a) => a.station === id);
     return {
-      name: s.name, title: s.about, href: id === 'version' ? page(project, 'setup') : id === 'landing' && state.landing ? landingPage(project, state.landing.key) : board(project, id), tone: '',
-      status: id === 'version' ? state.project.release ?? 'No version known' : s.known ? count(s.count, 'task') : 'Not on record for this hour',
+      name: s.name, title: s.about, href: id === 'version' ? home(project, 'setup') : id === 'landing' && state.landing ? landingPage(...own(project, state.landing.key)) : board(project, id), tone: '',
+      status: id === 'version' ? state.project.release ?? (project === null ? 'No version that all projects use' : 'No version known') : s.known ? count(s.count, 'task') : 'Not on record for this hour',
       lines: [['Came in the last hour', went(true)], ['Went on', went(false)]],
       links: [...here.sort((a, b) => Boolean(b.stopped) - Boolean(a.stopped)).map((a) => ({ id: a.id, words: `${a.stopped ? 'Stopped agent' : 'Agent'}${a.task ? ` on ${a.task}` : ''}` })), ...taskLinks(s.tasks)],
     };
@@ -58,12 +61,15 @@ const ABOUT = {
   landing(_, { state, project }) {
     const l = state.landing;
     return l && {
-      name: 'Landing', title: l.words, href: landingPage(project, l.key), status: l.failed.length ? 'Failed' : l.stepName ?? 'Under way', tone: l.failed.length ? 'bad' : '',
+      name: 'Landing', title: l.words, href: landingPage(...own(project, l.key)), status: l.failed.length ? 'Failed' : l.stepName ?? 'Under way', tone: l.failed.length ? 'bad' : '',
       lines: [['Test files', l.tests && `${l.tests.done} of ${l.tests.total} passed`], ['Under way', forLong(l.minutes)], ['Left', l.minutesLeft && `about ${minutes(l.minutesLeft)}`]], links: taskLinks(l.tasks),
     };
   },
-  needs: (_, { state, project }) => (state.project.needsYou ? { name: count(state.project.needsYou, 'open question'), title: 'Something waits until a person has answered', href: page(project, 'overview'), status: 'Waits for a person', tone: 'warn' } : null),
-  version: (id, { state, project }) => ({ name: id, title: 'A version of hb', href: page(project, 'setup'), status: id === state.project.release ? 'In use' : 'An earlier one', tone: 'good' }),
+  needs: (_, { state, project }) => (state.project.needsYou ? { name: count(state.project.needsYou, 'open question'), title: 'Something waits until a person has answered', href: home(project, 'overview'), status: 'Waits for a person', tone: 'warn' } : null),
+  version(id, { state, project, parts }) {
+    const users = parts?.map((x) => x.state.project).filter((p) => p.release === id).map((p) => p.name);
+    return { name: id, title: 'A version of hb', href: home(project, 'setup'), status: users?.length ? `In use: ${users.join(', ')}` : id === state.project.release ? 'In use' : 'An earlier one', tone: 'good' };
+  },
   day(id, { finished, state, project }) {
     const items = finished.days.find((d) => (d.day ?? '') === id)?.items.filter((x) => !state.past || x.time <= state.time);
     return items && { name: id ? day.format(items[0]?.time ?? Date.parse(`${id}T12:00`)) : 'No recorded day', title: '', href: board(project, 'done'), status: `${count(items.length, 'task')} finished`, tone: 'good', links: taskLinks(items.map((x) => x.key).reverse()) };

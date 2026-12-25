@@ -30,7 +30,7 @@ const work = (more = {}, tasks = DONE) => ({ tasks: new Map(tasks.map((t) => [`$
 
 const open = []; after(() => { for (const page of open) page.end('lost'); });      // an open channel would keep the test alive
 /** The page with a world whose frame only the test plays. */
-function setup(door = {}) {
+function setup(door = {}, project = 'shop') {
   assert.equal(typeof worldPage, 'function', 'the page can lie over a world');
   let now = 0, port = null; const heard = [], said = [], jobs = [], view = Object.assign(new EventTarget(), { focused: 0, focus() { this.focused += 1; } });
   const doc = { defaultView: view, hidden: false, activeElement: null, baseURI: 'http://panel.test/live', querySelectorAll: () => [] };
@@ -43,14 +43,14 @@ function setup(door = {}) {
   const shown = { now: answer(), view: { history: HISTORY, at: null, playing: false, way: null } };
   let html = '';
   const page = worldPage({
-    world: { id: 'reef', name: 'Reef', about: 'Fish swim.', file: '/worlds/reef/index.js' }, project: 'shop', makeDoor, finishedWork,
+    world: { id: 'reef', name: 'Reef', about: 'Fish swim.', file: '/worlds/reef/index.js' }, project, makeDoor, finishedWork,
     frame: () => { frame.there = true; return frame; }, door: { address: '/frame.html', clock, ...door }, closed: (words) => said.push(words), changed: () => render(),
   });
   open.push(page);
   // As page.mjs does it.
   function render(more = {}) {
     Object.assign(shown, more);
-    const own = { ...shown.now, projects: shown.now.projects.filter((p) => p.key === 'shop') }, state = shown.view.at === null ? own : stateAt(own, shown.view.history, shown.view.at);
+    const own = { ...shown.now, projects: shown.now.projects.filter((p) => [null, p.key].includes(project)) }, state = shown.view.at === null ? own : stateAt(own, shown.view.history, shown.view.at);
     page.tell({ now: shown.now, state, view: shown.view });
     html = page.shown ? page.draw(state, shown.view) : draw(state, shown.view);
     return html;
@@ -197,7 +197,7 @@ test('a silent world or a lost graphics card leaves the plain page with one sent
 test('the world a person chose is there on the next visit, and so is the plain page; an address opens another once', () => {
   assert.equal(typeof choiceOf, 'function', 'a page knows which world to open');
   const reef = { id: 'reef', name: 'Reef', about: 'Fish.', offered: true, picture: '/r.jpg' }, example = { id: '_template', name: 'Example', about: 'Shapes.', offered: false, picture: '/t.jpg' };
-  const told = { projects: ['shop', 'mill'], worlds: [example, reef] }, pick = (more) => choiceOf({ asked: null, kept: null, project: 'mill', told, ...more });
+  const told = { worlds: [example, reef] }, pick = (more) => choiceOf({ asked: null, kept: null, project: 'mill', told, ...more });
   assert.deepEqual(pick(), {}, 'nobody has chosen');
   assert.deepEqual(pick({ kept: 'reef' }), { world: reef });
   assert.deepEqual(pick({ kept: 'plain' }), {});
@@ -205,10 +205,34 @@ test('the world a person chose is there on the next visit, and so is the plain p
   assert.deepEqual(pick({ asked: 'reef', kept: 'plain' }), { world: reef });
   assert.deepEqual(pick({ asked: 'moon', kept: 'reef' }), {}, 'an unknown name gives the plain page');
   assert.deepEqual([pick({ asked: '_template' }), pick({ kept: '_template' })], [{ world: example }, {}], 'the example opens by its address alone once there are others');
-  assert.deepEqual([pick({ asked: 'reef', project: null }), pick({ kept: 'reef', project: null })], [{ to: '/p/shop/live?world=reef' }, {}], 'all projects lead on to a world somebody asked for, and are a page of their own beside a kept one');
+  assert.deepEqual([pick({ asked: 'reef', project: null }), pick({ kept: 'reef', project: null })], [{ world: reef }, { world: reef }], 'a world of hb shows all projects too');
+  const own = { ...reef, id: 'pond', project: 'yard' }, added = { worlds: [own, reef] };
+  assert.deepEqual([pick({ asked: 'pond', project: null, told: added }), pick({ kept: 'pond', project: null, told: added })], [{ to: '/p/yard/live?world=pond' }, {}], 'one that a project added opens there, and kept it waits for that project');
   const hut = { id: 'hut', name: 'Hut', project: 'Yard' }, away = { ...told, elsewhere: [hut] };
   assert.deepEqual([pick({ asked: 'hut', told: away }), pick({ kept: 'hut', told: away }), pick({ asked: 'plain', kept: 'hut', told: away }), pick({ kept: 'hut', project: null, told: away })], [{ elsewhere: hut }, { elsewhere: hut }, {}, {}], 'a world of another project is named and not opened');
   const links = (html) => [...html.matchAll(/href="([^"]*)" data-world="([^"]*)"/g)].map((m) => [m[2], m[1]]);
   assert.deepEqual(links(chooser(told, 'mill')), [['plain', '/p/mill/live?world=plain'], ['reef', '/p/mill/live?world=reef']]);
-  assert.deepEqual(links(chooser(told, undefined)), [['plain', '/live?world=plain'], ['reef', '/p/shop/live?world=reef']]);
+  assert.deepEqual(links(chooser(told, undefined)), [['plain', '/live?world=plain'], ['reef', '/live?world=reef']]);
+  assert.deepEqual(links(chooser(added, undefined)), [['plain', '/live?world=plain'], ['pond', '/p/yard/live?world=pond'], ['reef', '/live?world=reef']]);
+});
+
+test('DH-2949: the page of all projects lies over a world that is told them all, and each thing leads to the page of its own project', async () => {
+  const s = setup({}, null), both = (own = {}, later = 0) => ({ ...answer({}, later), projects: [shop(), { ...mill, tasks: TASKS, runs: [run('a', 'DH-1')], landing: { ...LANDING, id: 'lane-9', minutes: 20 }, ...own }] });
+  s.page.finished(work({ problems: [{ key: 'mill', name: 'Mill', problem: 'reading' }] })); s.render({ now: both() });
+  assert.equal(s.frame.there, false, 'the finished work of one is still being read');
+  await s.plays();
+  assert.deepEqual([s.last('state').state.project, s.last('state').state.others], [{ key: '', name: 'All projects', release: 'rel-1', needsYou: 0 }, []]);
+  assert.deepEqual(s.last('work').items.map((t) => t.id), ['shop:DH-90', 'shop:DH-91', 'shop:DH-92', 'mill:DH-93']);
+  for (const [id, words, href] of [['task:mill:DH-1', /mill:DH-1 .*being built/, '/p/mill/task/DH-1'], ['task:shop:DH-1', /shop:DH-1 /, '/p/shop/task/DH-1'], ['task:mill:DH-93', /Faster sails Done/, '/p/mill/task/DH-93'], ['agent:mill:a', /Agent on mill:DH-1/, '/p/mill/workflows/run/a'],
+    ['landing', /1 other landing is under way/, '/p/mill/workflows/landing/lane-9'], ['station:build', /Building .*4 tasks/, '/overview#tasks-per-stage'], ['station:version', /Versions .*rel-1/, '/overview'], ['version:rel-1', /In use: Shop, Mill/, '/overview']]) {
+    await s.out({ type: 'choose', hit: now({ id }) });
+    assert.match(text(card(s.html())), words, id);
+    assert.ok(card(s.html()).includes(`href="${href}"`), `${id}: ${card(s.html())}`);
+  }
+  s.page.finished(work({ found: find(DONE, 'faster') })); await s.settle();
+  assert.deepEqual(s.last('light').ids.sort(), ['task:mill:DH-93', 'task:shop:DH-91'], 'the search finds the work of every project');
+  s.render({ now: both({ runs: null, unknown: ['runs'], release: 'rel-0' }, 5) }); await s.settle();
+  const { state } = s.last('state');
+  assert.deepEqual([state.time, state.agents.map((a) => a.id), state.stations.find((x) => x.key === 'build').count, state.project.release], [T + 5000, ['agent:shop:a', 'agent:shop:b'], 4, null], 'what cannot be read of one project leaves the rest in the world');
+  assert.match(text(s.html()), /Mill/, 'and the page names it');
 });

@@ -11,19 +11,18 @@ export const addressOf = (project, world = null) => `${project ? `/p/${encodeURI
 export const PLAIN = 'plain';
 
 // The choice in the head of the page: the plain page first, then each world with its picture, name and sentence, and where one that a project added
-// comes from. Such a world is there only for the project that added it, so its link leads to that one. The list ends with how to add a world; the commands
-// are those of the guide page (docs/guide/ui-fun-worlds.md). `off`: no project of the panel has the worlds of hb switched on.
+// comes from. Such a world is there only for the project that added it, so its link leads to that one;
+// one of hb shows all projects too. The list ends with how to add a world; the commands are those of the guide page (docs/guide/ui-fun-worlds.md). `off`: no project of the panel has the worlds of hb switched on.
 const CUBE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5l8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5zM3.5 7.25L12 12l8.5-4.75M12 12v9.5"/></svg>';
 // Each word stands whole, so that no line ends inside `--git`.
 const command = (text) => `<span class="fun-command"><code>${text.split(' ').map((word) => `<span>${escape(word)}</span>`).join(' ')}</code><button type="button" data-copy aria-label="Copy ${escape(text)}">Copy</button></span>`;
 const adding = (off) => `<li class="fun-add"><b>Add a world</b><span class="fun-quiet">Type these in the folder of a project.</span>`
   + `${off ? `<p>Switch on the worlds that come with hb:</p>${command('hb component enable fun-worlds')}${command('hb upgrade')}` : ''}`
   + `<p>Add one from git, then run <b>hb upgrade</b>:</p>${command('hb component add pond worlds --git your-name/pond')}<p>Make your own and share it; the guide shows how:</p>${command('hb guide ui-fun-worlds')}</li>`;
-export function chooser({ worlds, projects, off }, project) {
-  const own = project ?? projects[0];
+export function chooser({ worlds, off }, project) {
   const entry = (id, href, picture, name, about, from) => `<li><a href="${escape(href)}" data-world="${escape(id)}">${picture}<span class="fun-words"><b>${escape(name)}</b><span class="fun-quiet">${escape(about)}</span>${from ? `<small class="fun-from">${escape(from)}</small>` : ''}</span></a></li>`;
   return `<details class="fun-worlds" id="fun-choice"><summary>${CUBE}<span>3D worlds</span><b id="fun-shown"></b></summary><ul>${entry(PLAIN, addressOf(project, PLAIN), '<span class="fun-plain" aria-hidden="true"><i></i><i></i><i></i></span>', 'Plain page', 'Everything in words and signs, without 3D.')}`
-    + `${worlds.filter((w) => w.offered).map((w) => entry(w.id, addressOf(w.project ?? own, w.id), `<img src="${escape(w.picture)}" alt="" width="320" height="200" loading="lazy">`, w.name, w.about, w.from)).join('')}${adding(off)}</ul></details>`;
+    + `${worlds.filter((w) => w.offered).map((w) => entry(w.id, addressOf(w.project ?? project, w.id), `<img src="${escape(w.picture)}" alt="" width="320" height="200" loading="lazy">`, w.name, w.about, w.from)).join('')}${adding(off)}</ul></details>`;
 }
 // The choice of project over a world, which hides the menu that holds it on the plain page.
 export const projectChoice = (projects, project) => `<select id="fun-project" aria-label="Project">${[{ name: 'All projects' }, ...projects].map((p) => `<option value="${escape(addressOf(p.key))}"${p.key === project ? ' selected' : ''}>${escape(p.name)}</option>`).join('')}</select>`;
@@ -31,9 +30,9 @@ export const projectChoice = (projects, project) => `<select id="fun-project" ar
 const row = (id, name, more) => `<li data-key="${escape(id)}"><button type="button" class="fun-event" data-key="row:${escape(id)}" data-choose="${escape(id)}">${name} <span class="fun-quiet">${more}</span></button></li>`;
 const rows = (all) => (all.length ? `<ul class="fun-events">${all.join('')}</ul>` : '');
 
-function everything({ state }, legend) {
+function everything({ state, project }, legend) {
   const agents = [...state.agents].sort((a, b) => Boolean(b.stopped) - Boolean(a.stopped)).map((a) => row(a.id, `<b>${unbroken(escape(a.task ?? 'Agent'))}</b> ${escape(a.title)}`, escape(a.stopped ? 'has stopped' : [a.doing, a.stepMinutes !== null && `for ${minutes(a.stepMinutes)}`].filter(Boolean).join(' '))));
-  const stations = state.stations.map((s) => row(s.id, `<b>${escape(s.name)}</b>`, s.key === 'version' ? escape(state.project.release ?? 'not known') : s.known ? s.count.toLocaleString('en') : 'not on record'));
+  const stations = state.stations.map((s) => row(s.id, `<b>${escape(s.name)}</b>`, s.key === 'version' ? escape(state.project.release ?? (project === null ? 'none that all use' : 'not known')) : s.known ? s.count.toLocaleString('en') : 'not on record'));
   return `<h3>Agents</h3>${agents.length ? folded('all-agents', agents, SHOWN, rows) : '<p class="fun-quiet">No agent is at work.</p>'}`
     + `<h3>Landing</h3>${state.landing ? rows([row('landing', `<b>${unbroken(escape(state.landing.tasks.join(', ')))}</b>`, escape(state.landing.failed.length ? 'has failed' : state.landing.stepName ?? 'under way'))]) : '<p class="fun-quiet">Nothing is landing.</p>'}`
     + `<h3>Stations</h3>${rows(stations)}`

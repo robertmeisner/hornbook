@@ -166,7 +166,7 @@ async function ask() {
     const answer = await fetch(askFor('now.json', over ? null : project), { signal: AbortSignal.timeout(20000) });
     if (!answer.ok) throw new Error('no answer');
     all = await answer.json();
-    const next = over ? { ...all, projects: all.projects.filter((p) => p.key === state.projects[0].key) } : all;
+    const next = over && project !== null ? { ...all, projects: all.projects.filter((p) => p.key === state.projects[0].key) } : all;
     if (!next.projects.length) throw new Error('the project is gone');
     lost.hidden = true;
     take(next);

@@ -11,7 +11,8 @@ import { medianMs } from './metrics-flow.mjs';
 import { duration } from './ui-numbers.mjs';
 import { namesTask } from './ui-run-reason.mjs';
 import { runCells, usualBar, workflowLink } from './ui-run-row.mjs';
-import { closedLanes, failedTestOf, landedTasks, laneState, quietCheckOf } from './lane.mjs';
+import { QUIET_ADVICE, closedLanes, failedTestOf, landedTasks, laneState, quietCheckOf } from './lane.mjs';
+import { landingPicture, landingPictureView, landingQuiet } from './ui-landing-picture.mjs';
 import { pumpReleaseOn } from './pump.mjs';
 import { readActive } from './project.mjs';
 import { statePath } from './names.mjs';
@@ -99,7 +100,8 @@ export function landingFacts(state, now, pump, failed = '', usual = () => null) 
   const [action, command = primary] = {
     checking: ['Nothing to do.', ''],
     'checks passed': passAction(pump),
-    'checks failed': [split ? 'The coordinator splits the lane to isolate the failure.' : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
+    // DH-2932: nothing failed in a check that stood still, so the advice is the command line's (timeLimitLine).
+    'checks failed': state.quiet ? [`${QUIET_ADVICE.replace('hb apply', '<code>hb apply</code>')}. Then the coordinator reruns the checks.`, 'hb lane check'] : [split ? 'The coordinator splits the lane to isolate the failure.' : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
     'check interrupted': ['The coordinator reruns the checks.', 'hb lane check'],
     prepared: ['The coordinator starts the checks.'],
     empty: [conflicts.length ? 'The coordinator drops the lane before resolving conflicts.' : 'The coordinator adds tasks to the lane.', conflicts.length ? 'hb lane drop' : next],
@@ -242,7 +244,15 @@ function failedRow(project, failed) {
 }
 
 // DH-2909: the check that stood still and where its picture lies, for a landing whose checks failed on it.
-const quietRow = (check) => (check ? `<dt>Silent check</dt><dd>${esc(`${check.name} ${stoodStill(check.quiet)}`)}${check.quiet.picture ? `<br>Picture: <code>${esc(check.quiet.picture)}</code>` : ''}</dd>` : '');
+// DH-2932: a link where the page can show the picture, else its path.
+function quietRow(project, record) {
+  const check = landingQuiet(record), picture = check?.quiet.picture;
+  if (!check) return '';
+  const shown = !picture ? '' : landingPicture(project, record) ? `<a href="${pictureHref(project, record)}">See what it was waiting for</a>` : `Picture: <code>${esc(picture)}</code>`;
+  return `<dt>Silent check</dt><dd>${esc(`${check.name} ${stoodStill(check.quiet)}`)}${shown && `<br>${shown}`}</dd>`;
+}
+const pictureHref = (project, record) => `${landingHref(project, record.landing)}/picture`;
+export const pictureView = (project, record, options) => landingPictureView(project, record, landingHref(project, record.landing), options);
 
 // DH-2880: where the tasks of a dropped landing went: per task the first later landing that brought it in, from the closed
 // lanes this computer keeps.
@@ -258,7 +268,7 @@ function broughtIn(project, { lane, outcome }) {
 
 // What /p/<project>/workflows/landing/<id> shows.
 export function landingView(project, record, { read, now, pump }) {
-  const { lane, open } = record, failed = quietRow(open ? lane.quiet : quietCheckOf(lane)) + failedRow(project, open ? lane.failedTest : failedTestOf(lane));
+  const { lane, open } = record, failed = quietRow(project, record) + failedRow(project, open ? lane.failedTest : failedTestOf(lane));
   const steps = stepsOf(record).map((s) => `<li class="ld-step${s.current ? ' ld-current' : ''}"${s.current ? ' aria-current="step"' : ''}>${signIcon(s.sign, s.text)}<span class="ld-name">${esc(s.name)}</span><span class="ld-state">${esc(s.text)}</span></li>`);
   // The outcome and the release stand on their steps; the facts add the times the lane recorded and where a dropped task went.
   const check = open ? null : closedCheck(lane);

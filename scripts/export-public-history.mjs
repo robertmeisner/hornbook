@@ -186,6 +186,7 @@ export function objectReader(cwd) {
   const child = spawn('git', ['--no-replace-objects', 'cat-file', '--batch'], { cwd, stdio: ['pipe', 'pipe', 'ignore'], env: SOURCE_ENV, windowsHide: true });
   child.on('error', () => {}); // a spawn failure shows as a stream that ends
   child.stdin.on('error', () => {});
+  const closed = new Promise((resolve) => { child.once('close', resolve); });
   const out = new Reader(child.stdout);
   return {
     child,
@@ -197,7 +198,12 @@ export function objectReader(cwd) {
       await out.bytes(1);
       return content;
     },
-    close() { child.stdin.end(); },
+    // Settles once the process has ended: Windows cannot remove the working folder of a running one (DH-2981).
+    async close() {
+      child.stdin.end();
+      child.stdout.destroy(); // Git would wait for ever to write an answer nobody reads
+      await closed;
+    },
   };
 }
 
@@ -292,13 +298,14 @@ async function exportHistory({ source, dest, pairs, format, tags }, publics) {
       } else if (line === '' || /^(mark|from|merge|reset|feature|done)\b/.test(line) || line === 'deleteall') await write(line + '\n');
       else throw new Error('unexpected command in the fast-export stream');
     }
-    blobs.close();
+    await blobs.close();
     importer.stdin.end();
     const [[exported], [imported]] = await Promise.all([exportClosed, importClosed]);
     if (exported !== 0) throw new Error('git fast-export failed');
     if (imported !== 0) throw new Error('git fast-import failed');
   } catch (e) {
     for (const child of children) if (child.exitCode === null) child.kill();
+    await blobs.close();
     throw e;
   }
   return { findings, counts, tags: tags.length };
@@ -414,7 +421,6 @@ async function continueHistory(job, scratch) {
   };
   const publicFiles = new Map(job.publicFiles.map((f) => [rewrite(f.path), store('blob', f.content)]));
 
-  const blobs = objectReader(scratch);
   const versions = new Map(); // file version -> its public one
   const version = async (oid) => {
     if (!versions.has(oid)) {
@@ -467,6 +473,7 @@ async function continueHistory(job, scratch) {
   const twin = new Map(job.twin);
   const bare = new Map(); // new public commit -> its tree before the public versions join
   const lines = [];
+  const blobs = objectReader(scratch);
   try {
     for (let i = 0; i < job.news.length; i++) {
       const [head, tree, parentList, author, authored, committer, committed, message] = facts.slice(i * FIELDS.length, (i + 1) * FIELDS.length);
@@ -488,7 +495,7 @@ async function continueHistory(job, scratch) {
       bare.set(id, result);
       lines.push(`${commit}\t${id}\n`);
     }
-  } finally { blobs.close(); }
+  } finally { await blobs.close(); }
 
   const tip = twin.get(job.news.at(-1)); // parents come first, so the last one is main
   git(['update-ref', 'refs/heads/main', tip]);

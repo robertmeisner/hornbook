@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { objectReader } from '../scripts/export-public-history.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const script = fileURLToPath(new URL('../scripts/export-public-history.mjs', import.meta.url));
@@ -233,6 +234,62 @@ test('it stops for a list it cannot use and names the line, never the text', () 
   assert.equal(r.status, 2);
   assert.match(r.stderr, /--commits-out.*already exists/);
   assert.equal(fs.readFileSync(taken, 'utf8'), '');
+});
+
+// Windows refuses to remove the working folder of a running process. This makes every system do so for the reader's process.
+const guard = path.join(root, 'folder-in-use.mjs');
+fs.writeFileSync(guard, `import childProcess from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const original = childProcess.spawn;
+const { rmSync } = fs;
+const started = [];
+childProcess.spawn = function (command, args, options) {
+  const child = original.call(this, command, args, options);
+  started.push({ child, cwd: options.cwd });
+  return child;
+};
+fs.rmSync = (dir, options) => {
+  const used = started.filter(({ cwd }) => cwd === dir);
+  if (used.length) console.log('reader folder removed');
+  if (used.some(({ child }) => child.exitCode === null && child.signalCode === null)) throw Object.assign(new Error('folder in use'), { code: 'EPERM' });
+  return rmSync(dir, options);
+};
+syncBuiltinESMExports();
+`);
+
+test('the temporary folder is removed only after the reader of file versions has ended, after a success and a refusal', () => {
+  const guarded = (...options) => spawnSync(process.execPath, ['--import', pathToFileURL(guard).href, script, '--continue', q2, '--commits', list(COMMITS), '--commits-out', fresh('commits'),
+    '--map', list(MAP), ...options, source, clone, fresh('copy')], { encoding: 'utf8', windowsHide: true });
+  const success = guarded();
+  assert.equal(success.status, 0, success.stdout + success.stderr);
+  assert.match(success.stdout, /reader folder removed/);
+  const refusal = guarded('--map', list([...MAP, ['app.txt', 'same'], ['image.bin', 'same']]));
+  assert.equal(refusal.status, 2, refusal.stdout + refusal.stderr);
+  assert.match(refusal.stderr, /two files would get the public name same/);
+  assert.match(refusal.stdout, /reader folder removed/);
+});
+
+test('closing the reader waits for its process, also with an answer left unread, when it was gone already or never started', { timeout: 60_000 }, async () => {
+  const repo = init('reader');
+  const ended = ({ child }) => child.exitCode !== null || child.signalCode !== null;
+  const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'text', encoding: 'utf8', windowsHide: true }).trim();
+  const used = objectReader(repo);
+  assert.equal((await used.read(blob)).toString(), 'text');
+  await used.close();
+  assert.ok(ended(used), 'the process has ended');
+  await used.close();
+
+  // Not a file version, and more than a pipe holds, so Git still writes when the reader closes.
+  const tree = execFileSync('git', ['mktree'], { cwd: repo, input: Array.from({ length: 20_000 }, (_, i) => `100644 blob ${blob}\tfile-${i}\n`).join(''), encoding: 'utf8', windowsHide: true }).trim();
+  const unread = objectReader(repo);
+  await assert.rejects(unread.read(tree), /cannot read a file version/);
+  await unread.close();
+  assert.ok(ended(unread), 'the process has ended with an answer left unread');
+
+  const missing = objectReader(path.join(root, 'no-such-folder'));
+  await missing.close();
+  assert.ok(ended(missing), 'a process that never started counts as ended');
 });
 
 // Runs last: node:test runs a file's top-level tests in order.

@@ -8,7 +8,7 @@ A host monitor or wrapper that calls the pump's start (its project io's `start`,
 
 For a launch that exits 0 and closes its output pipes before the deadline:
 
-1. **A run started:** `{ run: "<run-id>" }`. hb printed one JSON object whose `run` is a string.
+1. **A run started:** `{ run: "<run-id>" }`. hb printed one JSON object whose `run` is a string. For a task build the result also has `effort`, the thinking level and its source as the launch printed them, for people to read.
 2. **Nothing started, because there is no work:** `{ noWork: "<hb's sentence>", status: "no-work" }`. hb printed the no-work object of [reading what a launch printed](run-no-work.md); `noWork` carries its `message`, so older readers of `noWork` keep working.
 3. **A reply the pump cannot read:** `{ error: "hb run printed output the pump cannot read: <first line>", unreadable: true }`, with the first line cut at 200 characters. It has no `noWork`: a run may have started.
 

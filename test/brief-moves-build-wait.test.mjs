@@ -93,7 +93,7 @@ test('held builds: the line names the hold and holds no start command', () => {
     'route hold, held pump': [{ pump: read('quota-held', hold()) }, `claude/opus is held until ${until}`],
     'route hold, pump with other work': [{ pump: read('working', hold()) }, `claude/opus is held until ${until}`],
     'credits hold': [{ pump: read('stopped', hold({ until: null })) }, 'claude/opus is held until somebody clears it'],
-    'usage limit': [{ quotaStop }, `codex is at its usage limit until ${until}`],
+    'usage limit': [{ quotaStop }, `codex, the account builds use by default, is at its usage limit until ${until}`],
   };
   for (const [name, [extra, words]] of Object.entries(cases)) {
     const moves = nextMoves(parts(extra), { age });
@@ -131,7 +131,7 @@ test('wiring: hb brief takes the wait and the usage limit from its own reads', (
   fs.mkdirSync(sessions, { recursive: true });
   fs.writeFileSync(path.join(sessions, 's.jsonl'), `${JSON.stringify({ timestamp: approved.at, apiError: 'usage_limit_reached', quotaLimits: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Date.parse(now) + HOUR } })}\n`);
   const held = first();
-  assert.match(held.reason, /claude is at its usage limit until/);
+  assert.match(held.reason, /claude, the account builds use by default, is at its usage limit until/);
   assert.doesNotMatch(JSON.stringify(held), START);
   fs.rmSync(home, { recursive: true, force: true });
 });

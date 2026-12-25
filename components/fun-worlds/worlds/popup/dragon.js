@@ -53,6 +53,7 @@ export class Dragon {
     this.goal = { ...this.now };
     this.wound = new THREE.Vector3();
     this.along = Array.from({ length: SPOTS + 2 }, () => new THREE.Vector3()); // its line from the nose to the tip of the tail, for pointing
+    this.sore = 1 + Math.round(WOUND[layout.tall ? 'tall' : 'wide'] * (SPOTS - 1)); // which of them is nearest to the wound
     this.coat = new Coat(kit, material, N);
     this.#lie();
     this.#line(1);

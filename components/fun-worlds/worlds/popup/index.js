@@ -30,10 +30,12 @@ const LETTERS = 5,
   FEW = 6, // so many finished tasks that are sought are never left out as hidden
   RUSH = 0.12, // a label that is placed while the eye flies or the book unfolds keeps a bad place
   EL = 0.34, // how steeply the eye looks at an animal that nobody sits in front of
+  FLAG = 2, // so high over its scale ends the flag of a failed test
   HERE = new THREE.Vector3(),
   M = new THREE.Matrix4(),
   v = (x, y, z) => new THREE.Vector3(x, y, z);
 const keyOf = (id) => id.slice(id.indexOf(':') + 1);
+const flagSize = (dragon) => 0.35 + 0.65 * dragon.size; // on the page of a day the dragon is smaller, but the flag must be seen
 const DRAGON = new Set(['landing', 'station:landing']),
   ON_A_DAY = new Set(['landing', 'landed', 'dropped', 'test-failed']); // the dragon lies on the page of a day too: what it lives through is told there
 
@@ -80,10 +82,15 @@ class PopUp {
     // the whole body is the landing, from the nose to the tail; its name hangs under the middle and leaves the face free
     const body = { along: this.dragon.along, size: 0.8, side: 'below', anchor: v(0, 0, 0) };
     this.landing = { id: 'landing', ...body };
+    // the flag of a failed test belongs to the body: whoever points at it means the landing
+    this.flag = v(0, 0, 0);
+    this.body = this.dragon.along;
+    const sore = this.body[this.dragon.sore];
+    this.flagged = this.body.toSpliced(this.dragon.sore, 1, sore, this.flag, sore);
     this.sleeper = { id: 'station:landing', ...body, side: 'above' };
     this.nest = { id: 'station:landing', at: v(0, 1.4, tall ? -3.9 : -2.6), size: 1.8, side: 'below' };
     this.wood = { id: 'station:done', at: hill, size: 2.4, side: 'above', anchor: v(hill.x, hill.y + 1.7, hill.z - 1) };
-    this.waits = { id: 'needs', at: v(0, 0, layout.letters.z), anchor: v(0, 0, layout.letters.z), size: 1.4, side: 'right' };
+    this.waits = { id: 'needs', at: v(0, 0, layout.letters.z), anchor: v(0, 0, layout.letters.z), size: 1.4, side: tall ? 'below' : 'right' };
     this.mill = { id: 'extra:mill', at: v(layout.mill.x, 2.2, layout.mill.z + 0.6), size: 1.1, label: false, words: null };
     this.worm = { id: 'extra:worm', at: v(-W + 1.5, 0.2, D + 0.4), size: 0.6, label: false, words: null };
     this.star = {
@@ -101,7 +108,7 @@ class PopUp {
         [W + 8, 9, D + 8],
       ],
     };
-    this.breathe = 0.05;
+    this.breathe = 0.05;globalThis.POP=this;
   }
 
   // ----- what is told -----
@@ -293,7 +300,8 @@ class PopUp {
       kit.lights.glow(HERE.set(x, low + 0.9 + nod, z), 2.4, kit.ink.amber, 0.55 * this.needs, 'call', i * 0.2);
     }
     this.waits.at.set(0, low + 0.8, z);
-    this.waits.anchor.set(((n - 1) / 2) * gap + 1.25, low + 0.6, z);
+    if (this.tall) this.waits.anchor.set(0, low, z + 1.1);
+    else this.waits.anchor.set(((n - 1) / 2) * gap + 1.25, low + 0.6, z);
     this.waits.size = 0.9 + n * 0.25;
   }
   #small(dt, bits, t, up) {
@@ -320,7 +328,7 @@ class PopUp {
   #wound(bits, t) {
     const { kit, dragon } = this,
       w = dragon.wound,
-      s = 0.35 + 0.65 * dragon.size; // on the page of a day the dragon is smaller, but the flag must be seen
+      s = flagSize(dragon);
     bits.put('flag', stand(w.x, w.y - 0.1, w.z, { yaw: Math.sin(t * 2.9) * 0.12, s: 0.95 * s }));
     kit.lights.glow(w, 3.2 * s, kit.ink.red, 0.95, 'call');
     kit.lights.glow(w, 1.4 * s, kit.ink.red, 0.6);
@@ -366,7 +374,7 @@ class PopUp {
 
   // ----- for the stage -----
   things() {
-    const { state, fleet } = this,
+    const { state, fleet, tall } = this,
       out = (this.out ??= []);
     out.length = 0;
     this.shelf.things(out);
@@ -380,11 +388,11 @@ class PopUp {
     const { mast: m, at } = this.layout;
     for (const s of this.stations) {
       const k = keyOf(s.id),
-        over = fleet.height(k) + 0.3 > m.high,
+        over = fleet.height(k) + (tall ? 0 : 0.3) > m.high,
         [x, , z] = mast(k, this.layout);
       if (over) s.anchor.set(at[k].x, 0.4, at[k].z);
-      else s.anchor.set(x, m.high * 0.42, z);
-      s.side = over ? 'below' : 'right';
+      else s.anchor.set(x, m.high * (tall ? 0.8 : 0.42), z);
+      s.side = over ? 'below' : (this.layout.names?.[k] ?? 'right');
       out.push(s);
     }
     out.push(lies, this.wood, this.balloon.thing, this.mill, this.worm);
@@ -399,13 +407,15 @@ class PopUp {
     const { dragon, landing, state, tall } = this,
       bad = state.landing?.failed.length > 0;
     if (dragon.egg) return this.nest;
+    this.flag.copy(dragon.wound).y += FLAG * flagSize(dragon);
+    landing.along = bad ? this.flagged : this.body;
     const small = tall && this.days.day; // on a phone the trees are near below: the name stands left of the tail, over the heading
     if (small && state.landing) dragon.at(0.98, landing.anchor).y += 0.4;
-    else if (bad) landing.anchor.copy(dragon.wound);
-    else if (state.landing) dragon.at(tall ? 0.74 : 0.62, landing.anchor).y += 0.5 * dragon.size;
+    else if (bad) landing.anchor.copy(tall ? this.flag : dragon.wound);
+    else if (state.landing) dragon.at(tall ? 0.5 : 0.62, landing.anchor).y += (tall ? 1.4 : 0.5) * dragon.size;
     else if (this.days.day) dragon.at(0.6, landing.anchor).y += 0.6;
     else landing.anchor.set(0.8, 2, tall ? -5.2 : -4); // over the back of the sleeper, not over its face
-    landing.side = small || (bad && !this.days.day) ? 'left' : 'below'; // on a day the heading stands to the left
+    landing.side = small || (bad && !tall && !this.days.day) ? 'left' : tall && state.landing ? 'above' : 'below'; // on a day the heading stands to the left
     landing.size = this.sleeper.size = 0.8 * dragon.size;
     landing.label = this.sleeper.label = this.quiet || dragon.aloft ? false : undefined;
     return state.landing ? landing : this.sleeper;

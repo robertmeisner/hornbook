@@ -319,10 +319,10 @@ const PIECES = {
           [0.03, 0.53],
           [-0.03, 0.53],
         ]),
-        '#fff0c8',
-        { z: 0.15, depth: 0.02, glow: 0.4 },
+        '#ffffff',
+        { z: 0.15, depth: 0.02, glow: 0.9 },
       ),
-      cut(oval(0, 0.46, 0.042, 0.042, 8), '#fff0c8', { z: 0.15, depth: 0.02, glow: 0.4 }),
+      cut(oval(0, 0.46, 0.042, 0.042, 8), '#ffffff', { z: 0.15, depth: 0.02, glow: 0.9 }),
     ),
   flag: () =>
     glue(

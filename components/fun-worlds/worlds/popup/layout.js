@@ -2,7 +2,8 @@
 // the reader, y up from the paper; the fold of the book is x = 0. One river runs through the spread, from the first idea to what waits for a last yes;
 // behind it rise the hills with one tree for each finished task, and over them hangs the balloon of the version.
 // river: its middle line; wide: half its width; mast: how high the flag of a harbour is and how far behind its boats; at: the harbour of
-// each station with room for so many boats side by side (cols) and behind each other (rows)
+// each station with room for so many boats side by side (cols) and behind each other (rows); names: on a phone, on which side of its flag the name
+// of a station has the most room
 const WIDE = {
   tall: false,
   W: 13.4,
@@ -69,7 +70,7 @@ const TALL = {
   ],
   at: {
     // nearer to the bank behind them than the middle of the river, so that each flag stands at its boats
-    idea: { x: -5.5, z: 3.2, cols: 2, rows: 2 },
+    idea: { x: -5.1, z: 3.2, cols: 2, rows: 2 },
     refine: { x: -1.6, z: 3.3, cols: 3, rows: 2 },
     ready: { x: 3.3, z: 3.2, cols: 4, rows: 2 },
     build: { x: 3.9, z: -0.15, cols: 3, rows: 2 },
@@ -80,6 +81,7 @@ const TALL = {
   },
   boat: 0.8,
   mast: { high: 1.4, back: 0.92 },
+  names: { idea: 'left', refine: 'below', ready: 'left', build: 'left', review: 'below', waiting: 'left', accept: 'above' },
   hills: { front: -6.6, step: 0.54, sheets: 8, ranks: 4, base: [0.6, 1.25, 1.9, 2.6, 3.3, 4.05, 4.8, 5.6] },
   mill: { x: -5.9, z: -6.2, s: 0.86 },
   balloon: { x: 4.9, y: 8.3, z: -8.4 },

@@ -345,15 +345,30 @@ export class Crew {
     for (const a of this.cast)
       if (!a.leaving) {
         const s = a.seat.s,
-          t = (a.thing ??= { id: a.id, at: new THREE.Vector3(), head: new THREE.Vector3() }),
-          behind = Boolean(a.data.stopped) && !front.includes(a.seat);
+          t = (a.thing ??= { id: a.id, at: new THREE.Vector3(), head: new THREE.Vector3(), edge: new THREE.Vector3() }),
+          behind = Boolean(a.data.stopped) && !front.includes(a.seat),
+          side = behind ? 'above' : this.#free(a.seat);
         t.at.set(a.at.x, 1.0 * s, a.at.z + 0.5);
         t.head.set(a.at.x, 2.6 * s, a.at.z + 0.15);
-        t.anchor = behind ? t.head : undefined;
-        t.side = behind ? 'above' : 'below';
+        t.edge.set(a.at.x + (side === 'left' ? -1.5 : 1.5) * s, 0.9 * s, a.at.z + 0.5);
+        t.anchor = behind ? t.head : side === 'left' || side === 'right' ? t.edge : undefined;
+        t.side = side ?? 'below';
+        t.label = side ? undefined : false; // among the others there is no room: its name would lie on the desk of a neighbour
         t.size = 1.1 * s;
         t.hidden = a.bow > 0.5; // who is folded down cannot be seen, pointed at or named
         out.push(t);
       }
+  }
+  /** On which side of a desk nobody sits: before it, or beside it at the end of a row; null in the middle of the others. */
+  #free(seat) {
+    let before = true,
+      left = true,
+      right = true;
+    for (const { seat: o } of this.cast) {
+      if (o === seat) continue;
+      if (o.z > seat.z + 0.1 && Math.abs(o.x - seat.x) < 3 * seat.s) before = false;
+      if (Math.abs(o.z - seat.z) < 0.1) o.x < seat.x ? (left = false) : (right = false);
+    }
+    return before ? 'below' : left ? 'left' : right ? 'right' : null;
   }
 }

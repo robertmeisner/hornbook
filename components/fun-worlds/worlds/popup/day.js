@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import { steady } from './chance.js';
 import { daySpread, nestOf } from './places.js';
-import { jitter, printDay } from './prints.js';
+import { printDay } from './day-print.js';
+import { jitter } from './sheets.js';
 
 const GONE = -80,
   SHAPE = { high: 'pine', medium: 'fir', low: 'round' },

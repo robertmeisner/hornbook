@@ -12,32 +12,28 @@ import { Dragon } from './dragon.js';
 import { pieces } from './figures.js';
 import { Fleet } from './fleet.js';
 import { Forest } from './forest.js';
-import { ridge } from './hills.js';
 import { Lamp } from './lamp.js';
 import { layoutOf } from './layout.js';
-import { Bits, card, stand } from './paper.js';
+import { legend } from './legend.js';
+import { DRAGON, keyOf, things } from './names.js';
+import { Bits, card } from './paper.js';
 import { frontRow, seatsFor } from './places.js';
-import { fibre, lampLight } from './prints.js';
+import { fibre } from './sheets.js';
 import { Puff } from './puff.js';
 import { River } from './river.js';
 import { Shelf } from './shelf.js';
 import { MASTS, Strings } from './strings.js';
+import { letters, masts, mill, small, wound } from './small.js';
+import { view } from './views.js';
 import { mast } from './ways.js';
 
-const LETTERS = 5,
-  MOST = 1500,
+const MOST = 1500,
   GOLDEN = 500,
   FEW = 6, // so many finished tasks that are sought are never left out as hidden
   RUSH = 0.12, // a label that is placed while the eye flies or the book unfolds keeps a bad place
-  EL = 0.34, // how steeply the eye looks at an animal that nobody sits in front of
-  FLAG = 2, // so high over its scale ends the flag of a failed test
   HERE = new THREE.Vector3(),
-  M = new THREE.Matrix4(),
   v = (x, y, z) => new THREE.Vector3(x, y, z);
-const keyOf = (id) => id.slice(id.indexOf(':') + 1);
-const flagSize = (dragon) => 0.35 + 0.65 * dragon.size; // on the page of a day the dragon is smaller, but the flag must be seen
-const DRAGON = new Set(['landing', 'station:landing']),
-  ON_A_DAY = new Set(['landing', 'landed', 'dropped', 'test-failed']); // the dragon lies on the page of a day too: what it lives through is told there
+const ON_A_DAY = new Set(['landing', 'landed', 'dropped', 'test-failed']); // the dragon lies on the page of a day too: what it lives through is told there
 
 class PopUp {
   constructor({ renderer, camera, kit, look, tall }) {
@@ -236,11 +232,11 @@ class PopUp {
     this.balloon.frame(dt, bits, right);
     this.shelf.frame(bits, -book.thick - 0.17);
     this.days.frame(bits);
-    this.#masts(bits, fold, t);
-    this.#mill(dt, bits, fold(this.layout.mill.x));
-    this.#letters(dt, bits, t);
-    this.#small(dt, bits, t, up);
-    if (state.landing?.failed.length && book.opening(4) > 0.5) this.#wound(bits, t);
+    masts(this, bits, fold, t);
+    mill(this, dt, bits, fold(this.layout.mill.x));
+    letters(this, dt, bits, t);
+    small(this, dt, bits, t, up);
+    if (state.landing?.failed.length && book.opening(4) > 0.5) wound(this, bits, t);
     this.#marks();
     bits.end();
     this.confetti.frame(dt);
@@ -251,90 +247,6 @@ class PopUp {
     this.lamp.frame(this.eye, book.turn);
   }
   /** At each harbour a mast with a flag in the colour of the station; the flag flies when something went in or out lately. */
-  #masts(bits, fold, t) {
-    const { kit, layout } = this;
-    for (const s of this.stations) {
-      const k = keyOf(s.id),
-        [x, , z] = mast(k, layout),
-        up = fold(x);
-      if (up < 0.01) continue;
-      const wind = Math.min(1, this.strings.busy(k) / 10),
-        big = (kit.marked(s.id) ? 1.15 : 1) * (layout.mast.high / 1.95);
-      bits.put('mast', stand(x, 0, z, { fold: up, s: big }));
-      bits.put(
-        'pennant',
-        stand(x, 0, z, { fold: up, s: big, yaw: 0.15 + Math.sin(t * (1 + 2.5 * wind) + x) * (0.08 + 0.35 * wind) }),
-        kit.ink.station(k),
-      );
-    }
-  }
-  #mill(dt, bits, up) {
-    if (up < 0.01) return;
-    const { kit, layout } = this,
-      { x, z, s } = layout.mill,
-      y = ridge(0, x, layout) * 0.6 * up;
-    this.whirl = Math.max(0, this.whirl - dt * 1.6);
-    if (!kit.still) this.sails += dt * (this.busy * 0.8 + this.whirl * 5);
-    bits.put('mill', stand(x, y, z, { yaw: 0.25, fold: up, s: s * (kit.marked(this.mill.id) ? 1.06 : 1) }));
-    M.makeRotationY(0.25)
-      .multiply(MILL.makeRotationZ(-this.sails))
-      .scale(HERE.setScalar(s * Math.max(0.001, up)))
-      .setPosition(x + 0.2 * s, y + 2.85 * s * up, z + 0.92 * s);
-    bits.put('sails', M);
-    const lit = lampLight(this.hour) * (kit.dark ? 0.7 : 0);
-    if (lit > 0.05) kit.lights.glow(HERE.set(x + 0.16, y + 1.35 * s * up, z + 0.72 * s), 0.7, kit.ink.pale, lit);
-  }
-  /** What waits for the person lies in front of the book as amber letters. */
-  #letters(dt, bits, t) {
-    const n = Math.min(LETTERS, this.state.project.needsYou ?? 0),
-      { kit } = this,
-      { z, gap } = this.layout.letters,
-      low = -this.book.thick - 0.15;
-    this.needs = kit.near(this.needs, n ? 1 : 0, 3, dt);
-    if (!n) return;
-    for (let i = 0; i < n; i++) {
-      const x = (i - (n - 1) / 2) * gap,
-        nod = Math.max(0, Math.sin(t * 2.2 - i * 0.7)) * 0.16,
-        big = kit.marked('needs') ? 1.1 : 1;
-      bits.put('letter', stand(x, low + nod, z, { yaw: (i % 2 ? -1 : 1) * 0.07, s: 1.2 * this.needs * big, fold: 0.74 }));
-      kit.lights.glow(HERE.set(x, low + 0.9 + nod, z), 2.4, kit.ink.amber, 0.55 * this.needs, 'call', i * 0.2);
-    }
-    this.waits.at.set(0, low + 0.8, z);
-    if (this.tall) this.waits.anchor.set(0, low, z + 1.1);
-    else this.waits.anchor.set(((n - 1) / 2) * gap + 1.25, low + 0.6, z);
-    this.waits.size = 0.9 + n * 0.25;
-  }
-  #small(dt, bits, t, up) {
-    const { kit, layout, tall } = this,
-      { W, D } = layout,
-      d = new Date(this.state.time);
-    this.hop = Math.max(0, this.hop - dt);
-    const low = -this.book.thick - 0.1,
-      peep = 0.62 + Math.sin(t * 0.7) * 0.1 + Math.abs(Math.sin(this.hop * 7)) * 0.5;
-    bits.put(
-      'worm',
-      stand(-W + 1.5, low + this.book.thick * 0.35 + peep - 0.62, D + 0.18, { s: tall ? 0.85 : 0.8, tip: Math.sin(t * 0.9) * 0.08 }),
-    );
-    this.festive = d.getMonth() === 11 && d.getDate() >= 20 && d.getDate() <= 26 && this.state.done.count > 0;
-    if (!this.festive || up < 0.01) return;
-    const r = layout.hills.sheets - 1,
-      x = tall ? 0.5 : 1.2,
-      y = ridge(r, x, layout) + 1.35;
-    this.star.at.set(x, y, layout.hills.front - r * layout.hills.step - 0.3);
-    bits.put('star', stand(x, y * up, this.star.at.z, { yaw: t * 0.7, fold: up, s: 1.1 }));
-    kit.lights.glow(HERE.set(x, y * up, this.star.at.z), 1.1, kit.ink.gold, kit.dark ? 0.6 : 0.25);
-  }
-  /** A failed test: its scale is red, and a red flag stands on it, so that it is seen beside so many colours. */
-  #wound(bits, t) {
-    const { kit, dragon } = this,
-      w = dragon.wound,
-      s = flagSize(dragon);
-    bits.put('flag', stand(w.x, w.y - 0.1, w.z, { yaw: Math.sin(t * 2.9) * 0.12, s: 0.95 * s }));
-    kit.lights.glow(w, 3.2 * s, kit.ink.red, 0.95, 'call');
-    kit.lights.glow(w, 1.4 * s, kit.ink.red, 0.6);
-    kit.lights.beam(w, HERE.set(w.x, w.y + 7, w.z), 0.16, 0.03, kit.ink.red, 0.85, 'pillar');
-  }
-
   #marks() {
     const { kit, marks, dragon } = this;
     for (let i = marks.length - 1; i >= 0; i--) {
@@ -374,172 +286,10 @@ class PopUp {
 
   // ----- for the stage -----
   things() {
-    const { state, fleet, tall } = this,
-      out = (this.out ??= []);
-    out.length = 0;
-    this.shelf.things(out);
-    if (state.project.needsYou) out.push(this.waits);
-    const lies = this.#lies();
-    if (this.days.day) {
-      if (!this.dragon.egg) out.push(lies);
-      return out;
-    }
-    // the name stands beside the mast on the bank, under its flag; a high pile hides the bank, so there it lies on the boats
-    const { mast: m, at } = this.layout;
-    for (const s of this.stations) {
-      const k = keyOf(s.id),
-        over = fleet.height(k) + (tall ? 0 : 0.3) > m.high,
-        [x, , z] = mast(k, this.layout);
-      if (over) s.anchor.set(at[k].x, 0.4, at[k].z);
-      else s.anchor.set(x, m.high * (tall ? 0.8 : 0.42), z);
-      s.side = over ? 'below' : (this.layout.names?.[k] ?? 'right');
-      out.push(s);
-    }
-    out.push(lies, this.wood, this.balloon.thing, this.mill, this.worm);
-    if (this.festive) out.push(this.star);
-    this.crew.things(out);
-    fleet.things(out);
-    out.push(...this.strings.things());
-    return out;
-  }
-  /** The dragon as a thing: the landing, or who sleeps. In the air it is not named. */
-  #lies() {
-    const { dragon, landing, state, tall } = this,
-      bad = state.landing?.failed.length > 0;
-    if (dragon.egg) return this.nest;
-    this.flag.copy(dragon.wound).y += FLAG * flagSize(dragon);
-    landing.along = bad ? this.flagged : this.body;
-    const small = tall && this.days.day; // on a phone the trees are near below: the name stands left of the tail, over the heading
-    if (small && state.landing) dragon.at(0.98, landing.anchor).y += 0.4;
-    else if (bad) landing.anchor.copy(tall ? this.flag : dragon.wound);
-    else if (state.landing) dragon.at(tall ? 0.5 : 0.62, landing.anchor).y += (tall ? 1.4 : 0.5) * dragon.size;
-    else if (this.days.day) dragon.at(0.6, landing.anchor).y += 0.6;
-    else landing.anchor.set(0.8, 2, tall ? -5.2 : -4); // over the back of the sleeper, not over its face
-    landing.side = small || (bad && !tall && !this.days.day) ? 'left' : tall && state.landing ? 'above' : 'below'; // on a day the heading stands to the left
-    landing.size = this.sleeper.size = 0.8 * dragon.size;
-    landing.label = this.sleeper.label = this.quiet || dragon.aloft ? false : undefined;
-    return state.landing ? landing : this.sleeper;
+    return things(this);
   }
   view(id) {
-    const { tall, layout, days } = this,
-      { at, hills, W } = layout;
-    if (id?.startsWith('day:')) {
-      if (!days.day && this.picked?.length === 1) this.#single(id);
-      return days.view();
-    }
-    if (days?.day && DRAGON.has(id)) return days.nestView();
-    if (days?.day && (id === null || !this.#shown(id))) return id === null ? days.view() : null;
-    if (id === null) return this.#first();
-    if (days?.day) return null;
-    if (DRAGON.has(id))
-      return tall
-        ? {
-            az: 0.1,
-            el: 0.62,
-            holds: [
-              [-6.6, 3, -4.5, 0.8],
-              [6.4, 4, -4.3, 0.8],
-              [0, 0, -2, 0.4],
-            ],
-          }
-        : {
-            az: 0.2,
-            el: 0.32,
-            holds: [
-              [-7.4, 2.4, -3, 0.7],
-              [11, 4, -2.7, 1],
-              [2, 0, 0.4, 0.4],
-            ],
-          };
-    if (id === 'done' || id === 'station:done') {
-      // the trees that somebody looks for are in the picture, wherever they stand
-      const wide = Math.max(W * 0.66, this.reach + 0.6);
-      return {
-        // over the back of the dragon, near enough that the front rows are trees and not a pattern
-        az: -0.12,
-        el: tall ? 0.72 : 0.6,
-        holds: [
-          [-wide, 2.8, hills.front],
-          [wide, 2.8, hills.front],
-          [0, hills.base.at(-1) + 1, hills.front - hills.step * hills.sheets],
-        ],
-      };
-    }
-    if (id === 'station:version') {
-      const b = this.balloon.at;
-      return { at: [b.x, b.y - 0.3, b.z], az: -0.25, el: 0.14, dist: tall ? 15 : 13 };
-    }
-    if (id === 'needs') return { at: [0, 0.3, layout.letters.z], az: 0.16, el: 0.42, dist: tall ? 22 : 16 };
-    if (id.startsWith('station:')) {
-      const s = at[keyOf(id)];
-      return { at: [s.x, 0.7, s.z], az: clamp(s.x * -0.03, -0.3, 0.3), el: 0.5, dist: (tall ? 17 : 13) + this.fleet.height(keyOf(id)) * 2 };
-    }
-    if (id.startsWith('way:')) {
-      const w = this.strings.places.find((x) => x.id === id);
-      if (!w) return null;
-      const ends = [w.along[0], w.along[7], w.along[14]].map((p) => [p.x, p.y, p.z, 1.2]);
-      return { az: 0.12, el: 0.4, holds: ends };
-    }
-    const a = this.crew.get(id),
-      task = a ? null : this.fleet.where(id);
-    if (a) {
-      const s = a.size ?? 1;
-      return {
-        at: [a.at.x, 1.15 * s, a.at.z + 0.5],
-        az: clamp(a.at.x * -0.03, -0.3, 0.3) + 0.14,
-        el: Math.max(EL, this.crew.above(a)),
-        dist: (tall ? 18 : 15) * Math.max(0.75, s),
-      };
-    }
-    if (task) {
-      const desk = this.crew.get(this.crew.agentOf(id));
-      return { at: [task.x, task.y + 0.3, task.z], az: 0.2, el: Math.max(0.45, desk ? this.crew.above(desk) : 0), dist: tall ? 12 : 9 };
-    }
-    return this.#treeView(id);
-  }
-  /** A finished task: from the side and the height from which the dragon does not stand before it. */
-  #treeView(id) {
-    const tree = this.forest?.tree(this.kit.finished.get(keyOf(id))?.n);
-    if (!tree) return null;
-    if (this.sight?.id !== id) {
-      const dist = this.tall ? 12 : 9,
-        place = HERE.set(...tree),
-        from = new THREE.Vector3(),
-        views = [0.5, 0.7, 0.9, 1.1, 1.3].flatMap((el) => [0, -0.35, 0.35].map((az) => ({ at: tree, az, el, dist })));
-      const free = views.find(({ az, el }) => {
-        from.set(tree[0] + dist * Math.cos(el) * Math.sin(az), tree[1] + dist * Math.sin(el), tree[2] + dist * Math.cos(el) * Math.cos(az));
-        return !this.dragon.covers(place, from);
-      });
-      this.sight = { id, pose: free ?? views.at(-1) };
-    }
-    return this.sight.pose;
-  }
-  #shown(id) {
-    return this.kit.finished.get(keyOf(id))?.day === this.days.day.day;
-  }
-  /** A day on which only one task was finished: only the wish to go to the day tells it from the search for that task. */
-  #single(id) {
-    const day = this.kit.finished.days.find((d) => d.id === id);
-    if (day?.count === 1) this.days.open(day, this.state.project.name, false);
-  }
-  /** The first sight holds the whole book, the balloon, the letters for the person and the books of the other projects. */
-  #first() {
-    const { W, D, balloon: b, wheel, letters } = this.layout,
-      n = this.state?.project.needsYou ?? 0,
-      low = -(this.book.goal ?? 1),
-      holds = [
-        [-W, low, D + 0.3],
-        [W, low, D + 0.3],
-        [-W - 0.2, 0, -D],
-        [W + 0.2, 0, -D],
-        [0, wheel.r, wheel.z],
-        [b.x, b.y + 1.6, b.z],
-      ];
-    if (n) holds.push([0, low, letters.z + 0.7]);
-    this.shelf
-      .spots(this.tall ? 6 : 13)
-      .forEach(([x, z]) => holds.push([x + Math.sign(x) * 3.3, low, z], [x, low, z + 2.4]));
-    return { az: 0, el: this.tall ? 0.98 : 0.7, holds, room: 1.02 };
+    return view(this, id);
   }
   /** Small surprises, each of them true: the animals greet, the dragon sneezes scraps of paper, the egg moves, the mill whirls, the worm looks out. */
   touched(id) {
@@ -564,50 +314,9 @@ class PopUp {
     this.book.count(this.state.done.count, this.kit.finished.days, true);
   }
 }
-const MILL = new THREE.Matrix4();
-
 export default {
   lens: { fov: [29, 35], near: 1, far: 260 },
   picture: { managed: true, shadows: true },
-  legend: [
-    {
-      sign: '≈',
-      means: 'The river is the way of the work: ideas, refining, ready, building, review, waiting to land. A pile of paper is a jam.',
-    },
-    {
-      sign: '△',
-      means:
-        'A task is a sheet, then a folded sheet, then a boat. The hull tells the urgency: pink is urgent, violet medium, blue can wait.',
-    },
-    {
-      sign: '✂',
-      means:
-        'Animals are agents: foxes build and repair, owls review, herons write, hedgehogs join changes. Lids sink after 10 quiet minutes, after 25 it sleeps.',
-    },
-    { sign: '▮', means: 'The tabs on a desk are the steps of a run: mint is done, the tall one is now, pale is still to come.' },
-    {
-      sign: '➳',
-      means: 'The birds on a string are the tasks that took this way in the last hour, one bird each. Amber strings lead back.',
-    },
-    {
-      sign: '≋',
-      means:
-        'The dragon is the landing. A scale is a test file and turns its colour when it has passed. It sleeps when nothing lands. ' +
-        'When a page turns, it flies over and lies down on the open one.',
-    },
-    {
-      sign: '⚑',
-      means:
-        'A red flag: at a desk an agent stopped, on the dragon a test failed. Which file it was is known; its place on the dragon says nothing.',
-    },
-    {
-      sign: '♠',
-      means:
-        'Every tree is a finished task, the newest in front; a day has one colour, every 500th tree is golden.',
-    },
-    { sign: '❒', means: 'An opened day is a page of its own. There the colour of a tree tells the urgency, as with the boats.' },
-    { sign: '◯', means: 'The balloon carries the version in use. A new version blows up a new one.' },
-    { sign: '✉', means: 'Amber letters in front of the book wait for you.' },
-  ],
+  legend,
   create: (given) => new PopUp(given),
 };

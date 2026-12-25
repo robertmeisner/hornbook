@@ -51,7 +51,7 @@ export function curled(tall) {
   return out;
 }
 /** Where the riders sit, from the head (0) to the tail (1): on the tops of its curves. */
-export const RIDERS = {
+const RIDERS = {
   wide: [0.6, 0.83, 0.69, 0.92, 0.55, 0.78, 0.64, 0.88, 0.74, 0.97],
   tall: [0.67, 0.87, 0.53, 0.95, 0.75, 0.83, 0.49, 0.71, 0.91, 0.79],
 };

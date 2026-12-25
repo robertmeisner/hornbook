@@ -3,7 +3,7 @@
 // the hull is the urgency.
 import * as THREE from 'three';
 import { smooth } from '../../stage/kit/ease.js';
-import { HULLS } from './figures.js';
+import { HULLS } from './boats.js';
 import { HARBOURS } from './layout.js';
 import { pile } from './places.js';
 import { sail } from './ways.js';

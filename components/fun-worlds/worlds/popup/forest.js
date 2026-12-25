@@ -5,7 +5,7 @@ import { clamp } from '../../stage/kit/ease.js';
 import { steady } from './chance.js';
 import { forest, ridge } from './hills.js';
 import { WHITE, cut, folded, glue, poly } from './paper.js';
-import { dayHue } from './prints.js';
+import { dayHue } from './sheets.js';
 
 const SPARE = 300,
   TALL = { high: 1.12, medium: 0.98, low: 0.84 },
@@ -114,7 +114,8 @@ export class Forest {
       else C.setHSL(dayHue(dayOf[i] ?? 1) + (a - 0.5) * 0.06, 0.82, (fresh ? 0.62 : 0.52) + steady(`c${i}`) * 0.24);
       C.toArray(g.attributes.aTint.array, i * 3);
     }
-    const mine = { uNow: kit.uniforms.uNow, uLit: this.lamps.uniforms.uLit, uFold: (this.fold = { value: new THREE.Vector2(1, 1) }), uGold: { value: kit.ink.gold } },
+    this.fold = { value: new THREE.Vector2(1, 1) };
+    const mine = { uNow: kit.uniforms.uNow, uLit: this.lamps.uniforms.uLit, uFold: this.fold, uGold: { value: kit.ink.gold } },
       m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, mine);

@@ -4,12 +4,14 @@ import * as THREE from 'three';
 import { TAU, clamp, spring } from '../../stage/kit/ease.js';
 import { PIECES, leafLine, leafShare } from './leaf.js';
 import { INK, card, cut, glue, oval, poly, printed } from './paper.js';
-import { canvas, plain, printDesk, printEdge, printSky, printSpread, texture } from './prints.js';
+import { printDesk, printEdge, printSky } from './prints.js';
+import { printSpread } from './spread.js';
+import { canvas, plain, texture } from './sheets.js';
 import { Shade } from './shade.js';
 import { RISES, foldOf, noted, turnTo } from './turn.js';
 
 const FINE = { wide: 74, tall: 92 }; // pixels of print for one unit
-export const thickness = (done) => (done ? 0.2 + 1.15 * (1 - Math.exp(-done / 1500)) : 0.12);
+const thickness = (done) => (done ? 0.2 + 1.15 * (1 - Math.exp(-done / 1500)) : 0.12);
 
 export class Book {
   constructor(kit, layout, { card, river, seats }) {

@@ -18,13 +18,15 @@ export default { legend: [{ sign: '-', means: 'it runs' }], create({ scene }) {
   scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()));
   return { show() {}, frame() {}, things: () => [], view: () => ({ dist: 5 }), setLook() { throw new Error('broke'); } };
 } };`;
-// Notes in the page every engine made and every sound begun, with its level. The history is asked for sooner, and ten
+// Notes in the page every engine made and every sound begun, with its level, and the places the world was last told to keep its signs away from. The history is asked for sooner, and ten
 // seconds of patience with a world are thirty here, because a busy computer is no hanging world.
 const NOTES = `if (window === top) {
   const now = performance.now.bind(performance), wait = setTimeout, { connect } = AudioNode.prototype, { start } = AudioBufferSourceNode.prototype;
   performance.now = () => now() / 3;
   window.setTimeout = (fn, ms, ...more) => wait(fn, ms === 10000 ? 300 : ms, ...more);
   window.engines = []; window.begun = [];
+  const { postMessage } = MessagePort.prototype;
+  MessagePort.prototype.postMessage = function (said, ...more) { if (said?.walls) window.walls = said.walls; return postMessage.call(this, said, ...more); };
   window.AudioContext = class extends AudioContext { constructor(...given) { super(...given); engines.push(this); } };
   AudioNode.prototype.connect = function (to, ...more) { this.into = to; return connect.call(this, to, ...more); };
   AudioBufferSourceNode.prototype.start = function (...given) { begun.push(this); return start.apply(this, given); };
@@ -86,9 +88,10 @@ describe('a 3D world that can be heard, in a browser', { skip: lookup.reason ?? 
         assert.deepEqual((await evaluate('said')).filter((word) => word !== 'Sound is off'), ['Sound is on'], 'it never says that it waits for the click it just had');
         await see(running);
         assert.deepEqual(await loaded(), FILES, 'the short sounds and the one background, and nothing from outside');
-        // No button is cut off, lies over another or breaks a word, on a phone all are in one row, and on a wide window no row changes with the words.
+        // No button is cut off, lies over another or breaks a word, and all are in one row, on a phone and on a wide window, whatever the words say (DH-2957).
         const row = () => evaluate("[...document.querySelectorAll('.fun-tabs button')].map((b) => { const r = b.getBoundingClientRect(); return { top: Math.round(r.top), left: r.left, right: r.right, high: r.height, inside: r.left >= 0 && r.right <= innerWidth && b.scrollWidth <= b.clientWidth }; })");
-        const fits = async (what) => { const all = await row(), tops = all.map((b) => b.top); assert.deepEqual(all.map((b, i) => [b.inside, b.high < 40, tops[i] === tops[width <= 480 ? 0 : i - i % 2], !i || b.left >= all[i - 1].right || b.top > all[i - 1].top]), all.map(() => [true, true, true, true]), what); };
+        const fits = async (what) => { const all = await row(), tops = all.map((b) => b.top); assert.deepEqual(all.map((b, i) => [b.inside, b.high < 40, tops[i] === tops[0], !i || b.left >= all[i - 1].right || b.top > all[i - 1].top]), all.map(() => [true, true, true, true]), what);
+          await see(() => [...document.querySelectorAll('.fun-tabs button')].every((b) => { const r = b.getBoundingClientRect(); return window.walls?.some((w) => w.left <= r.left && w.right >= r.right && w.top <= r.top && w.bottom >= r.bottom); })); };
         await fits('with sound on');
         await press('[data-open=fold]');
         await see(() => document.querySelector('[data-open=fold]').textContent === 'Show the words');
@@ -106,6 +109,15 @@ describe('a 3D world that can be heard, in a browser', { skip: lookup.reason ?? 
         await world();
         await says('Sound waits for a click');
         await fits('with its longest words');
+        if (width === 1440) {
+          const resize = (to) => send('Emulation.setDeviceMetricsOverride', { width: to, height: 900, deviceScaleFactor: 1, mobile: false });
+          await resize(1100);
+          await fits('at the narrowest wide window');
+          await resize(1099);
+          const tops = (await row()).map((b) => b.top);
+          assert.deepEqual([tops[0] === tops[1], tops[2] === tops[3], tops[2] > tops[1]], [true, true, true], 'a narrower window keeps them two by two');
+          await resize(width);
+        }
         assert.deepEqual([await engines(), await loaded(), await evaluate("document.querySelector('[data-sound]').getAttribute('aria-pressed')")], [['suspended'], [], 'false']);
         await press();
         await says('Sound is on');

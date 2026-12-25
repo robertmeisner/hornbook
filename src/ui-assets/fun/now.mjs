@@ -23,12 +23,14 @@ export function sentence({ projects }) {
   const files = sum(projects, (p) => landingNow(p)?.failures.length ?? 0), checks = projects.filter((p) => landingNow(p)?.failed && !p.landing.failures.length).length;
   const ended = sum(projects, (p) => failedRuns(p).length), still = sum(projects, (p) => stopped(p).length), waiting = sum(projects, (p) => p.waiting ?? 0);
   const work = [agents && `${count(agents, 'agent')} ${agents === 1 ? 'is' : 'are'} at work`, landings && `${count(landings, 'landing')} ${landings === 1 ? 'is' : 'are'} under way`].filter(Boolean);
-  const trouble = [files && `${count(files, 'test file')} ${files === 1 ? 'has' : 'have'} failed`, checks && `${count(checks, 'landing check')} ${checks === 1 ? 'has' : 'have'} failed`,
+  const ready = work.length ? 0 : sum(projects, (p) => stations(p).find((s) => s.name === 'Ready').tasks?.length ?? 0);
+  const more = [ready && `${count(ready, 'task')} ${ready === 1 ? 'is' : 'are'} ready to be built`,
+    files && `${count(files, 'test file')} ${files === 1 ? 'has' : 'have'} failed`, checks && `${count(checks, 'landing check')} ${checks === 1 ? 'has' : 'have'} failed`,
     ended && `${count(ended, 'run')} ${ended === 1 ? 'has' : 'have'} failed`, still && `${count(still, 'agent')} ${still === 1 ? 'has' : 'have'} stopped`,
     waiting && `${count(waiting, 'thing')} ${waiting === 1 ? 'waits' : 'wait'} for a person`].filter(Boolean);
   const dark = projects.filter((p) => p.runs === null).map((p) => p.name);
-  const lead = work.length ? list(work) : dark.length ? 'Nothing is running that hb ui knows of' : 'Nothing is running: the agents rest';
-  return `${lead}${trouble.length ? `${trouble.length === 1 ? ', and ' : ', '}${list(trouble)}` : ''}${dark.length ? `; the runs of ${list(dark)} are not known` : ''}.`;
+  const lead = work.length ? list(work) : `No workflow is running${dark.length ? ' that hb ui knows of' : ''}`;
+  return `${lead}${more.length ? `${more.length === 1 ? ', and ' : ', '}${list(more)}` : ''}${dark.length ? `; the runs of ${list(dark)} are not known` : ''}.`;
 }
 
 // What must be seen before everything else, over all projects: failures, then stopped agents, then what waits for a

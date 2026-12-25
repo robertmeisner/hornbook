@@ -6,11 +6,11 @@ Fun mode fills the window with what every agent is doing now. It opens at `/fun`
 
 ### What it shows
 
-One sentence says how many agents are at work, whether something is landing, and how much has failed or waits for a person. The line under it moves faster the more goes on. Below it stands what needs a look: failed test files, failed runs, agents that stand still, and what waits for a person. With nothing to look at, this part is left out.
+One sentence says how many agents are at work, whether something is landing, and how much has failed or waits for a person. When no workflow runs, it says so and how many tasks are ready to be built. The line under it moves faster the more goes on. Below it stands what needs a look: failed test files, failed runs, agents that stand still, and what waits for a person. With nothing to look at, this part is left out.
 
 ### The rule
 
-A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. What waits for a person is the same list as Needs you on the [Overview](overview.md). What cannot be read is named here, and nothing is guessed in its place.
+The number of tasks ready to be built is the number at the station Ready. Agents that somebody talks to outside a workflow do not show on this page. A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. What waits for a person is the same list as Needs you on the [Overview](overview.md). What cannot be read is named here, and nothing is guessed in its place.
 
 ### How to use it
 

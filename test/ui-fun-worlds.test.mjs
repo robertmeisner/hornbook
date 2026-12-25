@@ -76,7 +76,7 @@ test('DH-2954: the list offers two texts for an agent, with the project where on
   assert.deepEqual(all.map((p) => p.marked), [['[name of the project]', '[address of the world]'], ['[name of the project]', '[what you want to see]']]);
   for (const { text } of own) {
     assert.ok(text.startsWith("In the project R&D's shop: "), text);
-    for (const part of [/hb guide first/, /hb component add/, /hb upgrade/, /^Done when: /m, /costs money, publishes something or needs a sign-in/]) assert.match(text, part);
+    for (const part of [/First read hb guide/, /hb component add/, /hb upgrade/, /^Done when: /m, /costs money, publishes something or needs a sign-in/]) assert.match(text, part);
   }
 });
 

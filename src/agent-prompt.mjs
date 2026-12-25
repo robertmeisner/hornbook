@@ -5,7 +5,7 @@
 export const agentPrompt = ({ project, task, guide, steps, done }) => [
   `In the project ${project}: ${task}`,
   '',
-  ...[`Read hb guide first${guide ? `, then hb guide ${guide}` : ''}.`, ...steps].map((step, i) => `${i + 1}. ${step}`),
+  ...[`First read hb guide${guide ? `, then hb guide ${guide}` : ''}.`, ...steps].map((step, i) => `${i + 1}. ${step}`),
   '',
   `Done when: ${done}`,
   'Ask me before anything that costs money, publishes something or needs a sign-in.',

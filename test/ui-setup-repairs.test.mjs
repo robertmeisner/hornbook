@@ -61,7 +61,7 @@ test('DH-2954: a repair for an agent has a button with the whole text, one for a
   assert.equal(hands.length, 3); assert.equal(hands[0], null, 'a person takes this one');
   assert.doesNotMatch(list, /<img/);
   assert.ok(hands[1].startsWith(`In the project ${name}: repair this: Pinned tool rtk is not installed.`), hands[1]);
-  for (const part of ['hb guide first', 'Take this step: hb tools\n', 'Done when: hb doctor shows rtk as installed\n', 'costs money, publishes something or needs a sign-in']) assert.ok(hands[1].includes(part), `${part}: ${hands[1]}`);
+  for (const part of ['First read hb guide', 'Take this step: hb tools\n', 'Done when: hb doctor shows rtk as installed\n', 'costs money, publishes something or needs a sign-in']) assert.ok(hands[1].includes(part), `${part}: ${hands[1]}`);
   assert.match(hands[2], /harness file is not as the release has it[^]*Done when: hb doctor no longer reports it/, 'a repair without a check of its own has the general one');
   assert.match(html, /<script type="module" src="\/hb-ui\/fun\/copy\.mjs">/);
 });

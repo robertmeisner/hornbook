@@ -121,7 +121,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
         return { copied: globalThis.copied, shown: all.map((p) => lines(p.querySelector('details'))) };
       });
       assert.deepEqual(seen.copied, seen.shown, at);
-      for (const text of seen.copied) { assert.ok(text.startsWith(start), text); assert.match(text, /\n\n1\. Read hb guide first[^]*\nDone when: [^]*sign-in\.$/); }
+      for (const text of seen.copied) { assert.ok(text.startsWith(start), text); assert.match(text, /\n\n1\. First read hb guide[^]*\nDone when: [^]*sign-in\.$/); }
     });
   });
 

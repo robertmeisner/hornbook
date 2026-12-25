@@ -1,0 +1,90 @@
+# Hornbook guide: landing tasks together
+
+`hb pump --land` waits a short while for a task that is almost ready so tasks share one landing, can ask for the coordinator's yes first, and `hb brief` says when landing starts to cost each task more.
+
+Every landing runs the project's checks once, whether it carries one task or five. The more tasks share a landing, the less each one costs. This page covers the three parts that keep that cost small. None of them changes what is checked before a landing, how many checks run at once, or who accepts a task.
+
+## Tasks that finish close together
+
+When tasks are ready to land and another one is close, the pump waits for it and lands them together. This is part of `--land` and needs no setting.
+
+**What close means.** One of these, for a task this pump may land:
+
+- a build that runs and is past its implementation: its checks or its review run, not a fix;
+- a recheck of its code that runs;
+- with [the yes](#the-coordinators-yes) switched on, a reviewed task that lacks only its yes, for as long after its review as the wait may last.
+
+**How long it waits.** At most as long as the project's last measured landing check took. The time counts from the moment the pump was free and a task was ready: the later of the last landing's end and the first ready task's approval (or its yes). A pump that is started again goes on with the same wait. When the time is over, the ready tasks land and the late one goes with the next landing.
+
+**When it lands at once:**
+
+- the landing is full (`pump.lane` or `--lane`, 5 tasks when nothing is set);
+- nothing is close;
+- an open task that is not finished lists a ready one in its dependencies, so other work waits for this landing. A high priority alone does not count;
+- no landing has measured a check yet, as in a new project;
+- it is the pump's last cycle, so `hb pump --once --land` never leaves ready work behind.
+
+**Where you see it.** The pump's log says it once per wait, and the `pump:` line of `hb brief` and the pump line of `hb ui` show it while it lasts:
+
+```
+pump: working (1 run in flight: 1a2b); builds 4, grooms 2, landing; landing waits until 2026-12-01 12:15 UTC for APP-3: APP-1 APP-2 are ready
+```
+
+To land without waiting, run `hb lane` yourself: landings by hand never wait.
+
+## The coordinator's yes
+
+Some coordinators want to read every change before it lands. They can still leave the landing to the pump. Switch this on in the project's `hornbook.json`; it is off by default:
+
+```json
+"pump": { "landAfterYes": true }
+```
+
+The pump then lands a task only after its coordinator said that they read the change:
+
+```bash
+hb task land-yes <task>@<commit>... --as <coordinator>
+```
+
+- **The commit is the reviewed one**, in full or its first 7 digits or more. `hb brief` lists the tasks that wait for a yes, with the command ready to copy, and the pump asks once per task in a `NEEDS COORDINATOR:` line.
+- **Who may say it.** The task's coordinator, or a delegate the coordinator recorded with `hb task delegate`. Only a person who holds the role can delegate it; where an agent holds it, the owner names another with `hb task appoint-coordinator`.
+- **When it is refused.** The task is not at VERIFY, it is paused, the commit is not its reviewed commit now, or the actor may not say it. Then nothing is recorded for any task the command names.
+- **It counts for that commit only.** When a task is reviewed again at a new commit, it needs a new yes. The pump compares the commit once more with the one that joined the landing.
+- **Tasks without a yes stay out** and the others land.
+- **It is not an acceptance.** The checks, the review and the owner's acceptance stay as they are. Landings by hand with `hb lane` and `hb deliver` do not ask for it.
+
+The setting is read afresh at each landing, so the pump needs no restart. With any value other than `true` or `false` the pump lands nothing and says so. On [a private workflow remote](pump-private-route.md) you land by hand: a yes can be recorded and the brief lists what waits, but no pump acts on it. An older hb that reads the ledger ignores a yes and warns that its receipt type is `not known to this hb`.
+
+## When landing costs more than before
+
+`hb brief` prints one line when landing got dearer:
+
+```
+landing overhead: 1.7 tasks per landing and 5.7 check minutes per landed task in the last 24 hours, against 4.9 and 3.1 in the 7 days before; no landing of these 24 hours was made by the pump: hb pump --as <you> --land lands ready tasks together; hb guide landing-together
+```
+
+**When it appears.** The last 24 hours, against the 7 days before, carried at most half as many tasks per landing, or cost at least one and a half times as many check minutes per landed task. Both periods need at least 5 landings and a landed task; otherwise the brief says nothing.
+
+**What counts as check minutes.** Everything the landings' own checks ran, failed and dropped landings too. A check that was cut off counts until its landing was closed. A landing that reused its build's checks counts 0.
+
+**The cause it names** is the first that holds for the last 24 hours:
+
+| Cause | What helps |
+|---|---|
+| This project lands by hand, on a private workflow remote | name several tasks in one `hb lane prep <task>...` |
+| No landing was made by the pump | `hb pump --as <you> --land` |
+| At least half the landings were full | raise [`pump.lane`](parallel.md#keeping-the-places-full) |
+| The last check failed in at least a quarter of the landings that ran one | `hb lane status` names the check |
+| Few tasks finish close together | `hb task next --parallel <n>` names tasks to run at once |
+
+When a landing record cannot be read, the line says `landing overhead: unknown` and why. In a linked worktree the brief reads the main checkout's records.
+
+**Over the weeks.** `hb metrics --by week --since <date>` gives both figures per week, `landing.tasks_per_landing` and `landing.check_minutes_per_task`, each with its number of landings, and the [Metrics view](manual/metrics.md#the-headline-tiles) shows them as two tiles ([measuring](measuring.md#what-landing-costs-each-task)).
+
+## When to step in
+
+Leave landings to the pump. Step in when:
+
+- a task has to land now: `hb lane prep <task>`, `hb lane check`, `hb lane land --as <you>`;
+- the pump asks, in a `NEEDS COORDINATOR:` line, for a yes, a recheck or a failed check;
+- the overhead line appears: do what it names.

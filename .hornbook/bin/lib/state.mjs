@@ -24,7 +24,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', SUMMARY_HANDOVER, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'evidence', 'redaction']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', SUMMARY_HANDOVER, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'land-yes', 'evidence', 'redaction']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 // The severities a reviewer may record. An old receipt can hold another word: no gate counts it, so it is listed as
@@ -51,7 +51,7 @@ const REQUIRED = {
   'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
   close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], fixes: ['repaired', 'found', 'what'], answer: ['receipt', 'finding'],
-  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'], 'groom-hold': ['reason'], 'start-hold': ['reason'], evidence: ['files'], redaction: ['replacedHead', 'rewrittenHead', 'replacements'],
+  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'], 'groom-hold': ['reason'], 'start-hold': ['reason'], 'land-yes': ['head'], evidence: ['files'], redaction: ['replacedHead', 'rewrittenHead', 'replacements'],
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
 
@@ -121,6 +121,7 @@ export function validateReceipt(r) {
   }
   if (r.type === 'groom-hold' && (typeof r.reason !== 'string' || !r.reason.trim() || ![undefined, true].includes(r.cleared))) problems.push('a groom hold names its reason as text, and cleared is true when given');
   if (r.type === 'start-hold' && (typeof r.reason !== 'string' || !r.reason.trim() || ![undefined, true].includes(r.cleared) || (r.until !== undefined && (typeof r.until !== 'string' || !r.until.trim())))) problems.push('a start hold names its reason as text, until as a task id when given, and cleared is true when given');
+  if (r.type === 'land-yes' && !/^[0-9a-f]{40}$/.test(r.head ?? '')) problems.push('head must be the full 40-character reviewed commit id');
   if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
   if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
   if (r.type === 'owner-decision' && r.outcome === 'accept' && !r.verify) problems.push('accept must name the verify receipt');
@@ -699,6 +700,8 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'groom-hold' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     // A start hold (DH-2146) decides when the pump approves or claims the task, so it is the coordinator's or PO's too.
     if (r.type === 'start-hold' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
+    // A landing yes (DH-2970) says that the coordinator read the reviewed change, so it is the coordinator's (or a delegate's) alone.
+    if (r.type === 'land-yes' && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator`); continue; }
     // A role change keeps earlier evidence across a decision about approved work: the coordinator, the PO, the owner in
     // force before or after the edit, or a delegate they recorded records one. The owner after the edit is the receipt's
     // pin (ownerAfter), so a later project default change cannot unseat the holder who recorded it. The bridge hb task
@@ -2094,6 +2097,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const untilDone = (u) => model.tasks.has(u) && ['DONE', CLOSED].includes(deriveTask(model, u, { repo, memo: new Map(), stack: new Set(stack), historical }).stage);
   const startHold = !closed && ['REFINING', 'READY'].includes(stage) && startReceipt && !startReceipt.cleared && !(startReceipt.until && untilDone(startReceipt.until))
     ? { reason: startReceipt.reason, until: startReceipt.until ?? null, by: startReceipt.actor.id, at: startReceipt.at } : null;
+  // The coordinator's yes to landing (DH-2970): it counts for the reviewed commit it names and for no later one.
+  const yes = !closed && stage === 'VERIFY' ? valid.findLast((r) => r.type === 'land-yes' && r.head === reviewedHead) : null;
+  const landYes = yes && { commit: yes.head, by: yes.actor.id, at: yes.at };
   // The time of the newest counted grill or task recheck at the current version, or at one it came from by exact words: the pump's advice wait starts there.
   const groomedAt = last(valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion) && origins.has(r.taskVersion)))?.at ?? null;
   // The early start for its readers: ownRange says that the task's own change begins at the start commit now.
@@ -2102,7 +2108,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A task imported past IDEA was refined before its first receipt here, so none shows when that began.
   const inStage = closed ? null : stageSince(valid, stage, task.meta.created_date, imported ? null : firstWork);
   const pause = closed ? null : pauseOf(valid, paused);
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: (r, f) => settled(r, f) || isApplied(r, f) });
   // The approval reads this for its note; not enumerable for the same reason.

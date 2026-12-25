@@ -130,6 +130,42 @@ describe('the landing', () => {
   }
 });
 
+describe('the train', () => {
+  const { state } = moments.usual, TOTAL = 240;
+  /** The usual moment with a landing that is so far; `null`: its numbers are not known. */
+  const landing = (done, key = 'one') => ({ ...moments.usual, state: { ...state, landing: {
+    ...state.landing, key, share: done === null ? null : done / TOTAL, tests: done === null ? null : { ...state.landing.tests, total: TOTAL, done } } } });
+  const nothing = { ...moments.usual, state: { ...state, landing: null } }, ended = (kind) => [{ kind, target: 'landing', tasks: [] }];
+  /** A hundred pictures a second. In each the engine may drive, but not leap; answers how many lamps are lit after the first one. */
+  const watch = (act, sample, seconds, told, when) => {
+    const { train } = act.live, last = train.at.clone(); let lit = null; tell(act, sample, told);
+    for (let i = 0; i < seconds * 100; i++) {
+      act.frame(0.01, { px: 1300, work: sample.state.work, pace: 1 }); lit ??= train.uniforms.uLit.value;
+      assert.ok(far(train.at, last) < 1, `${when}, picture ${i}: the train leaps ${far(train.at, last).toFixed(1)}`); last.copy(train.at);
+    }
+    return lit;
+  };
+  const started = (sample) => { const act = onStage(moments.usual.finished); tell(act, sample); run(act, sample, 2); return act; }, on = [{ kind: 'landing', target: 'landing', nth: 1 }];
+
+  for (const [kind, done] of [['landed', TOTAL], ['landed', 200], ['dropped', 144]]) {
+    test(`drives on from where it is when a landing is ${kind} at ${done} of ${TOTAL} tests, and its lamps stay lit`, () => {
+      const act = started(landing(done)); watch(act, landing(done), 20, on, 'on the way');
+      assert.ok(watch(act, nothing, 6, ended(kind), kind) > done - 5, 'lamps of tests that passed went dark'); assert.equal(act.live.train.driving, false, 'it comes home');
+    });
+  }
+  test('does not leap when the numbers of the tests come late or never, and lights no lamp without them', () => {
+    const act = started(nothing); assert.equal(watch(act, landing(null), 40, on, 'without numbers'), 0);
+    assert.ok(watch(act, landing(24), 6, on, 'the numbers come') <= 24, 'more lamps than tests that passed'); watch(act, landing(null), 6, on, 'the numbers go');
+    assert.equal(watch(act, nothing, 6, ended('dropped'), 'it ends without numbers'), 0);
+  });
+  test('does not leap when the next landing begins before it is home', () => {
+    for (const kind of ['landed', 'dropped']) {
+      const act = started(landing(180)); watch(act, nothing, 0.5, ended(kind), kind); assert.ok(act.live.train.driving);
+      assert.equal(watch(act, landing(0, 'two'), 6, on, `the next one after ${kind}`), 0);
+    }
+  });
+});
+
 describe('the name of the robot somebody chose', () => {
   test('hangs before its feet from near, where it cannot lie on the face, and stays with the robot from afar', () => {
     const act = onStage(moments.failed.finished), { live, camera } = act, { id } = moments.failed.state.agents.find((a) => a.stopped); tell(act, moments.failed);

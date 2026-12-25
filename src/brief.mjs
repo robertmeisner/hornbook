@@ -6,6 +6,7 @@ import path from 'node:path';
 import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, checksNotApplicable, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, goneNext, placeText, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, workflowSteps } from './archon.mjs';
 import { waitOf } from '../components/backlog/lib/heavy-checks.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
+import { noAnswer } from '../components/backlog/lib/ref-lock.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT } from '../components/backlog/lib/no-harness.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -741,13 +742,15 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     try { fetchLedger(project, route); } catch (e) { fetchErr = `${route.alias} fetch: ${firstLine(e.message)}`; }
   } else if (fetch && !fetchErr) {
     const fetched = git(project, 'fetch', '-q', 'origin');
-    if (!fetched.ok) fetchErr = `origin fetch: ${firstLine(fetched.stderr) || `git exited ${fetched.status}`}`;
+    if (!fetched.ok) fetchErr = `origin fetch: ${noAnswer(fetched.stderr) ? 'the remote does not answer' : firstLine(fetched.stderr) || `git exited ${fetched.status}`}`;
   }
+  // DH-2982: a remote that just gave no answer is not asked again; the backlog is read from the copy fetched last.
+  const ask = fetch && !noAnswer(fetchErr ?? '');
   // The same inventory hb doctor's today's-spend read uses, so the brief and the doctor never count different runs.
   const client = archon ?? defaultArchon(project, 1000);
-  const read = batchReader(project, [briefRead(fetch, now), LIST_ALL, LIST, ...(as === undefined ? [] : [startRead(as)]),
+  const read = batchReader(project, [briefRead(ask, now), LIST_ALL, LIST, ...(as === undefined ? [] : [startRead(as)]),
     ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : []), optimiseRead(now), HISTORY], { ...process.env, HB_ACTOR: '' });
-  const backlog = part(() => backlogOf(project, { fetch, now, read }));
+  const backlog = part(() => backlogOf(project, { fetch: ask, now, read }));
   const heldActions = new Map();
   for (const hold of operatorStops(project).values()) {
     if (!hold.task || hold.operatorStopResolution || heldActions.has(hold.task)) continue;

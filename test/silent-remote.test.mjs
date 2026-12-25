@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { statePath } from '../src/names.mjs';
 import { clone, git, setup, snapshot, task } from './backlog-helpers.mjs';
-import { readAt } from './ui-page-helpers.mjs';
+import { install, readAt } from './ui-page-helpers.mjs';
 
 const fixture = () => snapshot('silent-remote', () => setup(1));
 const LEDGER = 'refs/remotes/origin/hb/backlog';
@@ -59,13 +59,14 @@ function processesOf(port) {
     : ['ps', ['-A', '-ww', '-o', 'args=']];
   const listed = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
   assert.equal(listed.status, 0, listed.stderr);
-  return listed.stdout.split(/\r?\n/).filter((line) => line.includes(`127.0.0.1:${port}/`));
+  return listed.stdout.split(/\r?\n/).filter((line) => line.includes('127.0.0.1') && line.includes(String(port)));
 }
 async function nothingLeft(server) {
   assert.ok(await within(5000, () => !server.open.size), 'every connection of the read is closed');
   assert.deepEqual(processesOf(server.port), [], 'no git process of the read is left');
 }
 
+const hasSsh = spawnSync('ssh', ['-V'], { windowsHide: true }).status === 0;
 const SENTENCE = /^task: cannot fetch hb\/backlog from origin: the remote does not answer[^\n]*\n$/;
 
 describe('a remote that never answers', { concurrency: true }, () => {
@@ -73,14 +74,15 @@ describe('a remote that never answers', { concurrency: true }, () => {
     ['a read', 'http', ['list', '--json']],
     // The connection is up and its encryption never starts, which git's own limit does not watch.
     ['a read over HTTPS', 'https', ['list', '--json']],
+    ['a read over SSH', 'ssh', ['list', '--json']],
     ['a ledger write', 'http', ['new', 'Never written', '--as', 'claude:coord']],
   ]) {
-    test(`${what} ends with one sentence that names the remote, and leaves no git process`, async (t) => {
+    test(`${what} ends with one sentence that names the remote, and leaves no git process`, { skip: scheme === 'ssh' && !hasSsh && 'this computer has no ssh' }, async (t) => {
       const { project } = fixture();
       const server = await listen(t, net.createServer());
       const before = git(project, 'rev-parse', LEDGER);
       git(project, 'remote', 'set-url', 'origin', `${scheme}://127.0.0.1:${server.port}/r.git`);
-      const run = command(t, project, args, { GIT_HTTP_LOW_SPEED_TIME: '1', GIT_ALLOW_PROTOCOL: 'http:https' });
+      const run = command(t, project, args, { GIT_HTTP_LOW_SPEED_TIME: '1', GIT_ALLOW_PROTOCOL: 'http:https:ssh' });
       assert.ok(await within(45000, () => run.ended), 'the command ended by itself');
       assert.ok(server.taken() > 0, 'the remote was asked');
       assert.equal(run.status, 1);
@@ -90,6 +92,21 @@ describe('a remote that never answers', { concurrency: true }, () => {
       await nothingLeft(server);
     });
   }
+
+  test('the brief goes on with the fetched backlog and says that the remote does not answer', async (t) => {
+    const { project } = fixture();
+    install(project);
+    const server = await listen(t, net.createServer());
+    git(project, 'remote', 'set-url', 'origin', `http://127.0.0.1:${server.port}/r.git`);
+    const run = start(t, [fileURLToPath(new URL('../bin/hb.mjs', import.meta.url)), 'brief', '--json'], { cwd: project, env: { GIT_HTTP_LOW_SPEED_TIME: '1' } });
+    assert.ok(await within(45000, () => run.ended), 'the brief ended by itself');
+    assert.equal(run.status, 0, run.err);
+    const brief = JSON.parse(run.out);
+    assert.ok(!brief.backlog.unavailable, brief.backlog.unavailable);
+    assert.match(run.out, /origin fetch: the remote does not answer/);
+    assert.equal(server.taken(), 1, 'the remote is asked once');
+    await nothingLeft(server);
+  });
 
   test('a remote that answers slowly for longer than the limit is read to the end', async (t) => {
     const { root, remote, project } = fixture();

@@ -546,6 +546,8 @@ test('the page serves when the console never answers, reports an unreadable ledg
   const healthy = install(shopFixture(), { name: 'shop' });
   const broken = install(labFixture(), { name: 'lab' });
   git(broken, 'remote', 'set-url', 'origin', path.join(box.root, 'no-such-remote.git'));
+  // DH-2982: with a backlog fetched earlier the page would show that one.
+  git(broken, 'update-ref', '-d', 'refs/remotes/origin/hb/backlog');
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [healthy, broken], optionsFor(box, out, { signals, extra: { health: async () => null } }));
@@ -849,7 +851,8 @@ test('a newly fetched ledger commit appears on the next page', async (t) => {
     const out = output();
     const signals = new EventEmitter();
     const run = startUi(t, [dir], optionsFor(box, out, { signals, consolePort }));
-    const body = await readAt(new URL('/p/fresh/tasks', await pageUrl(out)).toString());
+    // DH-2982: the page opens on the backlog fetched last; its start reads fetch the newest.
+    const body = await readAt(new URL('/p/fresh/tasks', await readyUrl(out)).toString());
     signals.emit('SIGINT');
     assert.equal(await run, 0);
     return body;

@@ -8,6 +8,8 @@ import { TEST_TMP } from './temp-root.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { openUi } from '../src/ui.mjs';
+import { runRoute } from '../src/archon.mjs';
+import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -69,12 +71,15 @@ export const noSetup = { doctor: unread('doctor'), task: unread('task script'), 
 // DH-1469: the page's Archon run-list reader for a test that injects none: an empty list, so no Archon child starts.
 export const noRuns = async () => ({ runs: [] });
 
+// DH-2982: the page's fetch of the newest backlog, in this process; the remote is a folder, so no child is needed for it.
+export const fetchHere = async (project) => fetchLedger(project.dir, runRoute(project.dir));
+
 export function optionsFor(box, out, { signals, ended = [], cons = fakeConsole(), extra = {}, consolePort = async () => 6600 } = {}) {
   const health = extra.health ?? (async (port) => (port === (await consolePort()) ? { version: '0.14.0' } : null));
   return {
     port: 0, cwd: box.root, health, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
     consoleEnv: {}, archonHome: path.join(box.root, 'archon-home'), consolePort,
-    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, out, ...extra,
+    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, fetchNewest: fetchHere, out, ...extra,
   };
 }
 

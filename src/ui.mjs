@@ -27,7 +27,7 @@ import { readMetrics } from './ui-metrics.mjs';
 import { addressOf } from './ui-assets/fun/world-draw.mjs';
 import { funAnswers } from './ui-fun-page.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
-import { assignKeys, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
+import { assignKeys, fetchAside, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
@@ -401,7 +401,7 @@ export async function openUi(named = [], options = {}) {
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
-    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, reportRead = spawnScript, runList, runRead,
+    consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, reportRead = spawnScript, fetchNewest = fetchAside, runList, runRead,
     restart = null, updateCheck = {}, updateMs = 60000, startWaitMs, hostLoad = null, pump = null,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
@@ -426,10 +426,12 @@ export async function openUi(named = [], options = {}) {
   const read = pageReader(tracked, reads.signal);
   // DH-2876: All projects' pile-up marks read each history in a process of its own, so a task opened meanwhile never waits.
   const readAside = pageReader((project, args, opts) => track(reportRead(project, args, opts)), reads.signal);
+  // DH-2982: the projects shown from an earlier fetch, with its time, until the remote has answered once.
+  const unfetched = new Map();
   for (const project of projects) {
     // DH-1578: the page pins the fetched tip and reads its task list at once (DH-1324), so Tasks answers before the
     // start report does; DH-2344: with the all-tasks list its default Links layout draws.
-    try { const ledger = pinProject(project); for (const args of [listArgs({ ledger }), allArgs({ ledger })]) read(project, args).catch(() => {}); healthy += 1; } catch (e) { project.error = e.message; }
+    try { const at = pinProject(project), { ledger } = project; if (at !== null) unfetched.set(project, at); for (const args of [listArgs({ ledger }), allArgs({ ledger })]) read(project, args).catch(() => {}); healthy += 1; } catch (e) { project.error = e.message; }
     for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now });
   }
   if (!healthy) {
@@ -512,10 +514,10 @@ export async function openUi(named = [], options = {}) {
       if (rested) state.refresh(project);
     }
   };
-  // The oldest shown backlog a newer one is known for: { ms, revision }, or null.
+  // The oldest shown backlog a newer one is known for, or whose remote has not answered yet: { ms, revision }, or null.
   state.oldBacklog = (list) => list
-    .filter((p) => !p.error && watch.get(p).tip !== p.ledger)
-    .map((p) => ({ ms: now().getTime() - watch.get(p).newest, revision: p.ledger.slice(0, 12) }))
+    .filter((p) => !p.error && (unfetched.get(p) || watch.get(p).tip !== p.ledger))
+    .map((p) => ({ ms: now().getTime() - (unfetched.get(p) || watch.get(p).newest), revision: p.ledger.slice(0, 12) }))
     .filter(({ ms }) => ms > OLD_MS).sort((a, b) => b.ms - a.ms)[0] ?? null;
   state.refresh = (project) => {
     if (ended || state.starting.has(project)) return null;
@@ -549,6 +551,26 @@ export async function openUi(named = [], options = {}) {
     return run;
   };
   for (const project of projects) if (!project.error) start(project);
+  // DH-2982: asks the remote of a project shown from an earlier fetch, one fetch at a time; the ticker asks again while
+  // somebody looks at the project, until one succeeded. The first failure is named once in the terminal.
+  const fetching = new Map();
+  const fetchFailed = new Set();
+  const fetchLate = (project) => {
+    if (ended || !unfetched.has(project)) return null;
+    if (!fetching.has(project)) {
+      const run = track(fetchNewest(project, { signal: reads.signal })).then(async () => {
+        unfetched.delete(project);
+        await state.starting.get(project);
+        await state.refresh(project);
+      }, (e) => {
+        if (ended || fetchFailed.has(project)) return;
+        fetchFailed.add(project);
+        note(`hb: ui: ${project.key} shows the backlog fetched last and asks again: ${e.message}`);
+      }).finally(() => fetching.delete(project));
+      fetching.set(project, run);
+    }
+    return fetching.get(project);
+  };
   let ticker = null;
   let updateTicker = null;
   const finish = async ({ keepConsoles = false } = {}) => {
@@ -580,9 +602,10 @@ export async function openUi(named = [], options = {}) {
     await bindPage(page, port);
     state.pagePort = page.address().port;
     // The start reads run in the background; a request for a view whose read is still running waits for that read.
-    const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => Promise.all([warmViews(state, p), state.starting.get(p)])));
+    const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => Promise.all([warmViews(state, p), state.starting.get(p), fetchLate(p)])));
     ticker = setInterval(() => {
       for (const project of projects) {
+        if (inView(project)) fetchLate(project);
         if (inView(project) && !refreshing.has(project)) state.refresh(project);
         else noteTip(project);
       }

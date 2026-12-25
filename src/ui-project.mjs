@@ -4,10 +4,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runRoute } from './archon.mjs';
+import { commonDir, lastFetch } from '../components/backlog/lib/cache.mjs';
 import { fetchLedger, git, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
+import { builderRoot } from './identity.mjs';
 import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
 import { projectBrand } from './ui-brand.mjs';
+import { answerInChild } from './ui-own-runs.mjs';
 import { dropLessons } from './ui-improvements.mjs';
 import { adoptAside, aside, dropReads, readSync, verifyScript } from './ui-reads.mjs';
 import { readJson, userHome } from './util.mjs';
@@ -107,21 +110,31 @@ export function loadProject(project, now) {
   project.done = report.done ?? [];
 }
 
-// DH-1578: the page's start: verifies the script, fetches the ledger and pins the fetched tip, so the page listens and
-// Tasks reads its list before the start report (startReport) answers. The report's data stays empty until then.
+// DH-1578: the page's start: verifies the script and pins a ledger tip, so the page listens and Tasks reads its list
+// before the start report (startReport) answers. The report's data stays empty until then. DH-2982: it pins the tip
+// fetched last and returns when that was (epoch ms, 0 when unknown), so a remote that does not answer never keeps the
+// page closed; fetchAside then reads the remote. Without a fetched tip it fetches one first and returns null.
 export function pinProject(project) {
   verifyScript(project);
-  const ledger = fetchLedger(project.dir, runRoute(project.dir));
+  const route = runRoute(project.dir);
+  const kept = ledgerTip(project);
+  const ledger = kept ?? fetchLedger(project.dir, route);
   if (!ledger) throw new Error('its ledger has no revision to read');
   Object.assign(project, { ledger, backlog: backlogIdentity(project.dir), needsYou: [], agentQueue: [], done: [] });
-  return ledger;
+  return kept ? lastFetch(commonDir(project.dir), route.key) ?? 0 : null;
 }
+
+// DH-2982: fetches the project's ledger in a child process. hb's limits end a silent remote within about a minute; the
+// bound here is for a hung child, far above a slow transfer that still moves.
+const FETCH_MS = 15 * 60000;
+export const fetchAside = (project, { signal }) =>
+  answerInChild(path.join(builderRoot, 'src/ui-fetch-child.mjs'), { dir: project.dir }, { ms: FETCH_MS, key: 'fetched', what: 'the backlog fetch', signal });
 
 // DH-1578: the page's start report, read by `read` (a child process of its own, never the project's worker, so the Tasks
 // list read never queues behind it). On the pinned revision the project takes its waiting items and done list; on another
 // revision it moves there as a refresh does (moveTo). Returns the project's revision; a failure throws.
 export async function startReport(project, { read, now, warm, idle }) {
-  const report = await read(project, ['report', ...(now ? ['--now', now] : [])]);
+  const report = await read(project, ['report', '--no-fetch', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   if (report.ledger !== project.ledger) return moveTo(project, report, { warm, idle });
   Object.assign(project, splitWaiting(report.needsYou ?? []), { done: report.done ?? [] });

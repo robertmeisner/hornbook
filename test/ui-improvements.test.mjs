@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { git, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { boxFor, install, optionsFor, output, pageUrl, readAt, readPage, startUi } from './ui-page-helpers.mjs';
+import { boxFor, install, optionsFor, output, readyUrl, readAt, readPage, startUi } from './ui-page-helpers.mjs';
 import { statePath } from '../src/names.mjs';
 import { improvementsView } from '../src/ui-improvements.mjs';
 
@@ -59,7 +59,8 @@ async function withPage(t, project, body) {
   const out = output();
   const signals = new EventEmitter();
   const done = startUi(t, [dir], optionsFor(box, out, { signals }));
-  const url = await pageUrl(out);
+  // DH-2982: the start reads fetch the newest backlog.
+  const url = await readyUrl(out);
   try { await body({ dir, box, at: (rest) => new URL(rest, url).toString(), url }); } finally { signals.emit('SIGINT'); await done; }
 }
 

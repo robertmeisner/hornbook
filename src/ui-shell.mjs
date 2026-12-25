@@ -599,7 +599,7 @@ const ageOf = (ms) => {
 // DH-2798: `{ ms }`, how long ago the shown backlog was last the newest; '' when it is not old.
 function agedCounter(backlog) {
   if (!backlog) return '';
-  return `<span class="counter aged" title="The backlog has changed since. hb reads the changes in the background, then this page shows them"><span>Backlog ${figures(ageOf(backlog.ms))} old</span></span>`;
+  return `<span class="counter aged" title="hb asks for newer changes in the background, then this page shows them"><span>Backlog ${figures(ageOf(backlog.ms))} old</span></span>`;
 }
 
 // DH-2783: a view asks to be loaded again with this tag in its content. For an address with a `#` Chrome takes the refresh

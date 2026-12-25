@@ -1144,7 +1144,7 @@ const WORKFLOW_STYLE = `
 .unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:var(--radius);font-size:var(--text-md)}
 .muted{color:var(--muted);font-size:var(--text-sm);font-weight:400}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 20px}
-.runs-main{flex:3 1 780px;min-width:0}
+.runs-main{flex:7 1 700px;min-width:0}
 :is(.all-runs,.unavailable)+.all-runs{margin-top:24px}
 @media (max-width:760px){.all-runs table.run-list td{vertical-align:baseline}}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
@@ -1173,9 +1173,10 @@ details.fold{margin:8px 0 0}
 .runs-main table.runs{font-size:var(--text-sm)}
 .runs-main table.runs td:last-child:not([colspan]){width:1%;padding-right:8px}
 .runs-main .ov-over{max-width:10ch;white-space:normal}
-.runs-main table.runs td:is(:nth-child(2),:nth-child(5),:nth-child(6)){white-space:normal}
-.runs-main table.runs td:nth-child(5){min-width:7ch}
-.runs-main table.runs :is(th,td):first-child:not([colspan]){width:36%}
+.runs-main table.runs td:nth-child(2){white-space:normal}
+.runs-main table.runs:has(.run-title) td:is(:nth-child(5),:nth-child(6)){white-space:normal}
+.runs-main table.runs:has(.run-title) td:nth-child(5){min-width:7ch}
+.runs-main table.runs:has(.run-title) :is(th,td):first-child:not([colspan]){width:36%}
 .runs-main .ov-usual{display:grid;grid-template-columns:minmax(4em,max-content)}
 }
 .runs a.run-results{display:inline-block;white-space:nowrap;padding:3px 7px;border-radius:var(--radius-pill);background:var(--accent-soft);color:var(--text);font-weight:700;text-decoration:underline}

@@ -18,11 +18,11 @@ For owner acceptance, compare evidence with the goal and state conclusions and l
 ## What you decide, one command each
 
 - Approve the current version as READY: `hb task ready <id> --channel "<your words and where you said them>" --as <you>`
-- Decline this version for redrafting: `hb task ready <id> --channel "<your words>" --decline --as <you>`; the next groom's drafter follows your words and its reviewers check the new draft against them
+- Decline this version for redrafting: `hb task ready <id> --channel "<your words>" --decline --as <you>`; the next groom's drafter follows them and its reviewers check the new draft against them
 - Close a task the project will not do (CLOSED): `hb task close <id>... --kind declined|duplicate|obsolete|not-a-fit --reason "<one sentence>" [--of <id>] --as <you>` (`--of` names the task a duplicate repeats; an unclaimed task before ACCEPTANCE, paused or not)
 - Reopen a closed task: `hb task reopen <id>... --channel "<your words>" --as <you>`
 - Change approved scope: `hb task scope-change <id> --reason "<why>" [--regrill] --as <you>`
-- A person who holds the role delegates it, for one task or all (`*`): `hb task delegate <id|*> --role po --delegate <actor> --channel "<your words>" --as <you>`. An agent records a person's written appointment of itself with `hb task handover`, or a person's delegation with the words form (`--person`, `--words`, `--source`)
+- A person who holds the role delegates it, for one task or all (`*`): `hb task delegate <id|*> --role po --delegate <actor> --channel "<your words>" --as <you>`. An agent records a person's written appointment of itself with `hb task handover`, or a decision from the chat with `--person`, `--source`, `--words` (`--summary` with `keepQuotes` false)
 - Take the role back for future tasks; earlier approvals stay: `hb task role-default po=human:<name> --channel "<their words>" --as human:<name>`
 
 Decline and close are different: decline refuses this version; close ends the task until reopened.

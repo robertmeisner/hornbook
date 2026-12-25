@@ -643,7 +643,7 @@ export async function deliver(project, id, actor, {
     const approval = () => {
       const { sections = {}, meta = {}, roles } = state.show;
       const as = (role) => roles?.[role]?.holder || meta[role] || `<${role}>`;
-      const command = `hb task ready ${id} --channel "<your words and where>" --as ${as('po')}`;
+      const command = `hb task ready ${id} --channel "<your decision and where>" --as ${as('po')}`;
       const fit = state.status.goalFit === 'required' && state.status.goalFitRecorded !== true ? `hb task goal-fit ${id} yes|partly|no "<reason>" --as ${as('coordinator')}` : null;
       return { outcome: 'approval-required', task: id, version: state.show.version, status: state.status,
         sections: { description: sections.description ?? '', scope: sections.scope ?? '', excluded: sections.excluded ?? '', acceptance: sections.acceptance ?? '' },

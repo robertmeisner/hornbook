@@ -56,7 +56,7 @@ Until December 2026 these origins stood beside each rule. DH-2971 moved them her
 - **What the owner, the PO and the coordinator do.** `human:robert` decided in the Hornbook Codex project chat on 2026-12-13 that the owner owns and represents the business side of the product. Tracked by DH-2117. The hb-delivery coordinator playbook states the roles under `Authority and identity`.
 - **The coordinator holds all three roles, and four decisions stay reserved.** Set by `human:robert` in the Claude Code desktop coordinator session on 2026-12-01. Tracked by DH-38 and DH-1292.
 - **A measurement that needs a paid run is asked first.** Tracked by DH-145, with the optimisation log.
-- **New records hold no chat words.** Tracked by DH-2585.
+- **Private conversations never reach the public repository.** Tracked by DH-2585, first as a ban on chat words in every new record. `human:robert` made clear in the project chat on 2026-12-25 that the rule protects the public repository and what is published from it, and that the private task ledger may hold a person's short exact words where a gate needs them. Tracked by DH-2979, which also gave every command that records a person's decision a summary form.
 - **A command only the person may run stays pending.** Tracked by DH-1116. The shipped policy's `Project rules` line says it to every session.
 - **In a veto the coordinator decides as PO; `egm-brainstorm` stays optional; a new binding rule is recorded at once.** Recorded without an origin.
 

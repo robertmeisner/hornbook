@@ -3409,7 +3409,7 @@ test('approval-required carries the groomed sections and the exact hb task ready
     assert.equal(result.outcome, 'approval-required');
     assert.deepEqual(result.sections, SECTIONS);
     assert.equal(result.version, 'v');
-    assert.equal(result.command, 'hb task ready DH-1 --channel "<your words and where>" --as human:po');
+    assert.equal(result.command, 'hb task ready DH-1 --channel "<your decision and where>" --as human:po');
     assert.ok(result.nextAction.endsWith(result.command));
     assert.equal(result.goalFitCommand, undefined);
   }

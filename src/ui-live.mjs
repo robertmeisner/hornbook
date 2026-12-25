@@ -54,7 +54,7 @@ export const LIVE_SCRIPT = `(() => {
   const show = () => {
     if (!status) return;
     if (document.hidden || reason) status.textContent = reason && !document.hidden ? 'Not updated: ' + reason : 'Paused';
-    else status.innerHTML = 'Updated ' + figures(duration(Math.floor((Date.now() - last) / 1000) * 1000)) + ' ago';
+    else status.innerHTML = 'Updated ' + figures(duration(Math.max(0, Math.floor((Date.now() - last) / 1000) * 1000))) + ' ago';
     status.classList.toggle('live-fine', !document.hidden && !reason);
   };
   // A person selecting text or typing in a field of a live part is not interrupted: the update waits for the next turn.

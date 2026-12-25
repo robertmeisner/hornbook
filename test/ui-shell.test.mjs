@@ -168,10 +168,12 @@ test('DH-2966: a figure of the top line that changes moves no word', { skip: loo
     if (!node.parentElement.checkVisibility() || node.parentElement.closest('.load-info,.sr-only')) continue;
     for (const { 0: word, index } of node.data.matchAll(/[a-z]+/gi)) { const r = document.createRange(); r.setStart(node, index); r.setEnd(node, index + word.length); out.push(word + ' ' + r.getBoundingClientRect().left.toFixed(1)); } } return out; })()`;
   const preload = 'globalThis.ahead = 0; const now = Date.now; Date.now = () => now() + ahead;';
-  const seen = (width, { needsYou, ...more }, later = 0) => {
+  // How far the counters stand from the menu button: under 0 they lie beneath it.
+  const clear = `Math.min(...[...document.querySelectorAll('.counter')].map((e) => e.getBoundingClientRect().left)) - document.querySelector('.menu-button').getBoundingClientRect().right`;
+  const seen = (width, { needsYou, ...more }, later = 0, read = words) => {
     const p = { ...project, needsYou };
     fs.writeFileSync(file, shell([p], p, 'overview', '<div data-live="x"></div>', { views: [], pagePort: 4000, ...more }));
-    return withPage(browser, pathToFileURL(file).href, { width, features, preload }, ({ evaluate }) => evaluate(`(async () => { ahead = ${later * 1000}; for (const end = Date.now() + 9000; Date.now() < end && !(parseInt(/\\d+/.exec(document.getElementById('live-status').textContent)) >= ${later});) await new Promise((ok) => setTimeout(ok, 20)); return ${words}; })()`));
+    return withPage(browser, pathToFileURL(file).href, { width, features, preload }, ({ evaluate }) => evaluate(`(async () => { ahead = ${later * 1000}; for (const end = Date.now() + 9000; Date.now() < end && !(parseInt(/\\d+/.exec(document.getElementById('live-status').textContent)) >= ${later});) await new Promise((ok) => setTimeout(ok, 20)); return ${read}; })()`));
   };
   // The browser lays out in 1/64 px, so half a pixel is the same place.
   const same = (a, b, message) => { const split = (list) => list.map((w) => w.split(' ')); const [now, then] = [split(a), split(b)];
@@ -179,9 +181,14 @@ test('DH-2966: a figure of the top line that changes moves no word', { skip: loo
   for (const width of [1440, 390]) {
     const first = await seen(width, few);
     for (const word of width === 1440 ? ['Updated', 'CPU', 'GB', 'runs', 'paused', 'Backlog', 'need'] : ['runs', 'paused', 'Backlog', 'need']) assert.ok(first.some((w) => w.startsWith(`${word} `)), `${width}: ${word} shows: ${first}`);
-    if (width === 390) assert.ok(Number(first.find((w) => w.startsWith('runs ')).split(' ')[1]) > 110, `the counters stay clear of the menu button: ${first}`);
     same(await seen(width, many, 12), first, `${width}: small and large figures`);
     same(await seen(width, old(12, 50 * 60000)), await seen(width, old(2, 3 * 60000)), `${width}: the age of an old run list`);
+  }
+  // Without the counter of an old backlog, which lets the row wrap by itself.
+  const landing = { ...few, needsYou: needs(3), running: { count: 2, paused: 1, landings: 1 } };
+  for (const width of [390, 360]) for (const [name, state] of Object.entries({ few, many, landing })) {
+    const gap = await seen(width, { ...state, backlog: undefined }, 0, clear);
+    assert.ok(gap >= 0, `${width}, ${name}: the counters stay clear of the menu button: ${gap}`);
   }
 });
 

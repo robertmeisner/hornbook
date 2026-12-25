@@ -451,7 +451,7 @@ h3{font-size:var(--text-md)}
   .phone-place+.main .view-photo{top:-32px}
   .how-link{position:relative}
   .how-link::after{content:"";position:absolute;inset:-8px}
-  .counters:has(.dash,.upgrading,.aged){flex:0 1 auto;min-width:0;justify-content:flex-end;flex-wrap:wrap;row-gap:3px}
+  .counters:has(.dash,.upgrading,.aged,.paused){flex:0 1 auto;min-width:0;justify-content:flex-end;flex-wrap:wrap;row-gap:3px}
   .counter-link{min-width:0}
   .counter.running{white-space:normal;flex-wrap:wrap;row-gap:0}
   .counter:not(.running){--around:22px}

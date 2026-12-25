@@ -21,17 +21,18 @@ function trendBlock(p, metrics, now, signal) {
 }
 
 // Each project's rate and cost of the last 7 days (read before the trend, which drops a failed read once it has named it),
-// then its six-week trend.
+// then its six-week trend. DH-2965: the table has the phone style of the run lists (ui-run-row.mjs), which hides the header
+// row, so each figure has its name beside it there.
 export function sideBySide(readable, metrics, now, signal) {
   const rows = readable.map((p) => {
     const h = overviewHeadline(p, metrics, now, signal);
-    const value = (v, name) => {
+    const value = (v, name, short) => {
       const content = h.pending ? WAIT : v === MISSING ? `<span class="gap">${h.noBuilds ? 'No builds' : 'Cannot read'}</span>`
         : `<a href="/p/${encodeURIComponent(p.key)}/metrics" aria-label="${esc(p.name)}, ${name}, last 7 days, ${esc(v)}">${v}</a>`;
-      return `<td class="ov-num">${content}</td>`;
+      return `<td class="ov-num">${content}<span class="ov-label"> ${short}, 7 days</span></td>`;
     };
-    return `<tr><td>${esc(p.name)}</td>${value(h.rate, 'First-pass build rate')}${value(h.cost, 'Cost per task')}</tr>`;
+    return `<tr><td class="ov-title run-lead">${esc(p.name)}</td>${value(h.rate, 'First-pass build rate', 'first-pass')}${value(h.cost, 'Cost per task', 'per task')}</tr>`;
   }).join('');
-  const rates = `<div class="ov-scroll">${table('ov-table ov-quality-table', ['Project', 'First-pass, 7 days', 'Per task, 7 days'], rows)}</div>`;
+  const rates = `<div class="ov-scroll">${table('ov-table ov-quality-table run-list', ['Project', 'First-pass, 7 days', 'Per task, 7 days'], rows)}</div>`;
   return `${rates}<h3>Trend, last six weeks</h3>${readable.map((p) => trendBlock(p, metrics, now, signal)).join('')}`;
 }

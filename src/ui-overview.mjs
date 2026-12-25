@@ -186,6 +186,7 @@ const OVERVIEW_STYLE = `
 .ov-done h3,.ov-quality h3,.ov-stages h3{font-size:var(--text-md);margin:18px 0 8px}
 .ov-wait{background:var(--chroma-soft),var(--glass-2);border-radius:var(--radius-sm);opacity:.8}
 table.ov-quality-table td.ov-num>:is(a,span){font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;line-height:inherit}
+table.ov-quality-table td.ov-num>.ov-label{font:inherit}
 table.ov-table td.ov-num,table.ov-summary th:not(:first-child),table.ov-quality-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
 .ov-clean code{white-space:normal;overflow-wrap:anywhere}
 table.ov-table .ov-project{color:inherit;font-weight:var(--weight-strong);text-decoration:none}

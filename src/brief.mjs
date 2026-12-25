@@ -29,7 +29,7 @@ import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
-import { movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine } from './brief-moves.mjs';
+import { movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine, pumpUp } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 import { loweredClause } from './pump-priority.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
@@ -670,14 +670,18 @@ function profilesOf(project, env) {
   catch (e) { return { profiles: { status: 'unavailable', reason: firstLine(e.message) } }; }
 }
 
-// The usage limit that stops a build started now, from the quota rows the brief read (DH-2944), or null. While the steps of a
-// build cannot be read, a limit on any account counts: the advice never says to start what may be held.
-function buildQuotaStop(project, rows, env, now) {
+// The usage limit that stops a build started now (DH-2944), or null, with the profile it was judged for: the one a pump that
+// is up was started with, else the default. Its accounts may be in other folders than the caller's, so they are read in its
+// own environment; `rows`, the brief's own read, serve only when no profile resolves. While the steps of a build cannot be
+// read, a limit on any account counts: the advice never says to start what may be held.
+function buildQuotaStop(project, rows, env, now, monitor) {
   try {
     const release = activeRelease(project);
     let facts = null;
-    try { facts = launchFacts(project, 'hornbook-task', undefined, env); } catch { /* no profile resolves for it: the installed steps count */ }
-    return launchStop(release, facts?.selection ?? null, facts?.steps ?? workflowSteps(project, 'hornbook-task', release), facts?.env ?? env, now, rows);
+    try { facts = launchFacts(project, 'hornbook-task', pumpUp(monitor) ? monitor.profile : undefined, env); } catch { /* no profile resolves for it: the installed steps count */ }
+    if (!facts) return launchStop(release, null, workflowSteps(project, 'hornbook-task', release), env, now, rows);
+    const stop = launchStop(release, facts.selection, facts.steps, facts.env, now);
+    return stop && { ...stop, profile: facts.selection.id };
   } catch {
     const stop = pacingOf(rows, rows.map((r) => r.account), now);
     return stop?.level === 'stop' ? stop : null;
@@ -762,7 +766,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
-    laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, quotaStop: buildQuotaStop(project, quota.rows ?? [], env, nowMs), privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
+    laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, quotaStop: buildQuotaStop(project, quota.rows ?? [], env, nowMs, monitor), privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
     launchBlock: pluginRefusal(journalLines(project)), checksNone: part(() => Boolean(checksNotApplicable(project, readActive(project).release))) === true,
   }, { age: (since) => elapsed(since, now) }));
   // DH-2158: `issues` is readIssues' answer, or the pending read itself so gh runs beside this whole synchronous read; the

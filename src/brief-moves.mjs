@@ -63,19 +63,23 @@ function landingReason({ waiting, flow, tasks, size, pump, privateRoute, age }) 
 }
 
 // What holds every build start now, as { text, guide }, or null: a route hold of the build workflow in the pump's status, or
-// the usage limit of an account a build runs on. A pump that is up reads the limits of its own profile's accounts, which the
-// brief does not know, so `quotaStop` counts only while none is up.
-function buildHold(read, up, quotaStop, now) {
+// the usage limit of an account a build runs on. A pump at that limit starts no build although it still reads as idle or
+// working, so `quotaStop` counts beside a pump that is up too.
+function buildHold(read, quotaStop, now) {
   const hold = read?.pump?.holds?.find((h) => (!h.workflow || currentWorkflow(h.workflow) === 'hornbook-task') && !(Date.parse(h.until) <= now));
   if (hold?.until) return { text: `the route ${hold.route} is held until ${hold.until}`, guide: 'models#subscription-reset' };
   if (hold) return { text: `the route ${hold.route} is held until somebody clears it (as the pump last read it${read.lastCycleAt ? ` at ${read.lastCycleAt}` : ''})`, guide: 'runs#provider-credits-stops' };
-  return quotaStop && !up ? { text: `${quotaStop.account}, the account builds use by default, is at its usage limit until ${quotaStop.reset}; the quota section names any other allowed profile`, guide: 'models#subscription-reset' } : null;
+  return quotaStop ? { text: `${quotaStop.account}, the account builds use${quotaStop.profile ? ` with the profile ${quotaStop.profile}` : ''}, is at its usage limit until ${quotaStop.reset}`, guide: 'models#subscription-reset' } : null;
 }
+
+// A pump that starts builds itself unless something holds them.
+export const pumpUp = (read) => ['working', 'idle', 'quota-held'].includes(read?.pump?.state) && read.settings?.builds > 0;
 
 const whyNoBuilds = (read) => {
   const state = read?.pump?.state;
   if (state === 'stopped') return 'no pump runs';
   if (['stalled', 'quota-held'].includes(state)) return `the pump is ${state}`;
+  if (pumpUp(read)) return `the pump is ${state} but its builds are held`;
   return ['working', 'idle'].includes(state) && read.settings?.builds === 0 ? `the pump is ${state} without build places` : 'no pump is known to start builds';
 };
 
@@ -86,9 +90,8 @@ function waitingBuildMove({ parallel, tasks, flow, pump, quotaStop, who, age }) 
   const [oldest] = (tasks ?? []).filter((t) => parallel.includes(t.id) && now - Date.parse(t.stageSince) >= LONG_WAIT)
     .sort((a, b) => Date.parse(a.stageSince) - Date.parse(b.stageSince));
   if (!oldest) return null;
-  const up = ['working', 'idle', 'quota-held'].includes(pump?.pump?.state) && pump.settings?.builds > 0;
-  const hold = buildHold(pump, up, quotaStop, now);
-  if (up && !hold) return null;
+  const hold = buildHold(pump, quotaStop, now);
+  if (pumpUp(pump) && !hold) return null;
   const waited = `${oldest.id} has waited ${age(oldest.stageSince) ?? `since ${oldest.stageSince}`} for a build and ${whyNoBuilds(pump)}`;
   const count = plural(parallel.length, 'build');
   if (hold) return { action: `leave ${count} waiting until the hold ends`, reason: `${waited}; ${hold.text}`, command: `hb guide ${hold.guide}` };

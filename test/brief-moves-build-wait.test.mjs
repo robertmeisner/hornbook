@@ -9,6 +9,9 @@ import { flowFacts } from '../src/flow-pace.mjs';
 import { movesLines, nextMoves, rankMoves } from '../src/brief-moves.mjs';
 import { brief, elapsed } from '../src/brief.mjs';
 import * as admission from '../src/quota-admission.mjs';
+import { monitorStatus } from '../src/pump-monitor.mjs';
+import { variantFile } from '../src/provider-profiles.mjs';
+import { hashFile, writeFile, writeJson } from '../src/util.mjs';
 import { makeReady, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
@@ -93,7 +96,8 @@ test('held builds: the line names the hold and holds no start command', () => {
     'route hold, held pump': [{ pump: read('quota-held', hold()) }, `claude/opus is held until ${until}`],
     'route hold, pump with other work': [{ pump: read('working', hold()) }, `claude/opus is held until ${until}`],
     'credits hold': [{ pump: read('stopped', hold({ until: null })) }, 'claude/opus is held until somebody clears it'],
-    'usage limit': [{ quotaStop }, `codex, the account builds use by default, is at its usage limit until ${until}`],
+    'usage limit': [{ quotaStop }, `codex, the account builds use, is at its usage limit until ${until}`],
+    'usage limit, idle pump': [{ pump: read('idle'), quotaStop: { ...quotaStop, profile: 'work' } }, `the pump is idle but its builds are held; codex, the account builds use with the profile work, is at its usage limit until ${until}`],
   };
   for (const [name, [extra, words]] of Object.entries(cases)) {
     const moves = nextMoves(parts(extra), { age });
@@ -113,6 +117,8 @@ test('only a limit on an account the build uses holds it', () => {
   assert.equal(stop('codex'), null);
 });
 
+const LIMITED = (now, stamp) => `${JSON.stringify({ timestamp: stamp, apiError: 'usage_limit_reached', quotaLimits: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Date.parse(now) + HOUR } })}\n`;
+
 test('wiring: hb brief takes the wait and the usage limit from its own reads', () => {
   const { project } = snapshot('brief moves build wait one ready task', () => {
     const p = setup(1);
@@ -129,9 +135,64 @@ test('wiring: hb brief takes the wait and the usage limit from its own reads', (
   assert.equal(free.command, 'hb pump --as claude:coord --detach');
   const sessions = path.join(home, 'claude/projects/p');
   fs.mkdirSync(sessions, { recursive: true });
-  fs.writeFileSync(path.join(sessions, 's.jsonl'), `${JSON.stringify({ timestamp: approved.at, apiError: 'usage_limit_reached', quotaLimits: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Date.parse(now) + HOUR } })}\n`);
+  fs.writeFileSync(path.join(sessions, 's.jsonl'), LIMITED(now, approved.at));
   const held = first();
-  assert.match(held.reason, /claude, the account builds use by default, is at its usage limit until/);
+  assert.match(held.reason, /claude, the account builds use, is at its usage limit until/);
   assert.doesNotMatch(JSON.stringify(held), START);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('the limit is read on the accounts of the profile the builds use, not on the account of the shell', async () => {
+  const { project } = snapshot('brief moves build wait one ready task', () => {
+    const p = setup(1);
+    makeReady(p.project, 'DH-1');
+    return p;
+  });
+  const approved = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'po-decision').at(-1);
+  const now = new Date(Date.parse(approved.at) + 3 * HOUR).toISOString();
+  const home = tmp();
+  // Three account folders: the default profile's, another allowed profile's and the shell's.
+  const folder = Object.fromEntries(['main', 'second', 'shell'].map((name) => [name, path.join(home, name)]));
+  const workflow = 'hornbook-task';
+  const model = { provider: 'claude', model: 'opus', effort: 'high' };
+  const variant = 'name: hornbook-task\nnodes:\n  - id: review\n    provider: claude\n    model: opus\n    prompt: review\n';
+  const release = path.join(project, '.harness/releases/test');
+  const profile = (id) => {
+    writeFile(path.join(folder[id], '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: `uuid-${id}` } }));
+    writeFile(variantFile(release, id, workflow), variant);
+    return { id, modelClass: 'x', accounts: { claude: { claudeConfigDir: folder[id] } }, providers: ['claude'], efforts: { [workflow]: { review: 'high' } },
+      models: { [workflow]: { review: model } }, gates: { [workflow]: [] }, sessions: { [workflow]: {} }, stepCaps: {}, variants: { [workflow]: hashFile(variantFile(release, id, workflow)) } };
+  };
+  const providerProfiles = { runtime: 'profile-selection', failover: false, profiles: [profile('main'), profile('second')] };
+  writeJson(path.join(release, 'provider-profiles.json'), providerProfiles);
+  writeJson(path.join(release, 'release.json'), { id: 'test', gates: { [workflow]: [] }, sessions: { [workflow]: {} }, archon: { provider: 'claude', effort: 'high', models: { [workflow]: { review: model } } }, providerProfiles });
+  writeJson(path.join(project, '.harness/active.json'), { release: 'test' });
+  writeFile(path.join(project, '.archon/workflows/hornbook', workflow, `${workflow}.yaml`), variant);
+  const env = { ...process.env, HOME: home, CODEX_HOME: path.join(home, 'codex'), HB_CLAUDE_CONFIG_DIR: '', CLAUDE_CONFIG_DIR: folder.shell };
+  const first = (limited, monitor) => {
+    for (const [name, dir] of Object.entries(folder)) {
+      const file = path.join(dir, 'projects/p/s.jsonl');
+      if (name === limited) writeFile(file, LIMITED(now, approved.at)); else fs.rmSync(file, { force: true });
+    }
+    return brief(project, { fetch: false, now, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: 'claude:coord', monitor, env }).nextMoves[0];
+  };
+  const held = (move, id) => {
+    assert.match(move.reason, new RegExp(`claude, the account builds use with the profile ${id}, is at its usage limit until`));
+    assert.doesNotMatch(JSON.stringify(move), START);
+  };
+  // The pump's profile as monitorStatus passes it on from the status file.
+  const status = { schema: 1, builds: 2, grooms: 1, land: true, profile: 'second' };
+  const { profile: recorded } = await monitorStatus(project, { io: { readStatus: () => status, probe: async () => null, readInFlight: () => ({ runs: [], unavailable: {} }) } });
+  assert.equal(recorded, 'second');
+  const pumped = (state) => ({ ...read(state), profile: recorded });
+
+  held(first('main', read('stopped')), 'main');
+  assert.equal(first('shell', read('stopped')).command, 'hb pump --as claude:coord --detach');
+  // A pump that is up is judged on its own profile, or on the default when it names none.
+  held(first('second', pumped('idle')), 'second');
+  assert.equal(first('main', pumped('idle')).action, 'let the pump start 1 build');
+  held(first('main', read('idle')), 'main');
+  // The pump command the move prints names no profile, so a stopped pump's last one does not count.
+  assert.equal(first('second', pumped('stopped')).command, 'hb pump --as claude:coord --detach');
   fs.rmSync(home, { recursive: true, force: true });
 });

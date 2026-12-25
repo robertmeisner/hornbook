@@ -4,7 +4,7 @@ import path from 'node:path';
 import { codexApiLogin } from './provider-profiles.mjs';
 import { codexSessionsDir, pacingOf, readQuota, recoveryLine, workflowAccounts } from './quota.mjs';
 
-// The usage limit that stops a launch (pacingOf's 'stop'), or null; hb brief passes the `rows` it already read (DH-2944).
+// The usage limit that stops a launch (pacingOf's 'stop'), or null; without `rows` they are read in `env` (DH-2944).
 // Use the steps and environment of the actual launch, not the conventional release map.
 export function launchStop(release, selection, steps, env, now = Date.now(), rows = null) {
   const modelSource = selection ? null : release.archon?.modelSource;

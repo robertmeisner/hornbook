@@ -31,11 +31,15 @@ export function testConcurrency({ cores, limit, workers }) {
 
 const PATTERN = 'test/**/*.test.mjs';
 
+// The source of a pattern that matches the text itself. The slash too: Node reads a pattern that starts with one as /<pattern>/<flags>.
+// shortcut: RegExp.escape does this from Node 24 on, use it when package.json no longer allows Node 22.
+const literal = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+
 // Every run gets the time limit right after --test, then the cap when there is one, then any reporters, before the files: the named ones, or the pattern.
 // part, such as 2/5, runs every fifth test file from the second on: Node sorts the files, so each falls into exactly one part (DH-2754).
-export function suiteArgs({ cores, limit, workers, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [], part }) {
+export function suiteArgs({ cores, limit, workers, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [], part, caseText }) {
   const cap = testConcurrency({ cores, limit, workers });
-  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...(part ? [`--test-shard=${part}`] : []), ...reporters, ...files];
+  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...(part ? [`--test-shard=${part}`] : []), ...(caseText ? [`--test-name-pattern=${literal(caseText)}`] : []), ...reporters, ...files];
 }
 
 // The quick tier (DH-824): the names below and the files of test/scan/, so a groom or an implement check runs
@@ -70,7 +74,7 @@ export function quickFiles(cwd = process.cwd()) {
 // slow tests there through test/test-durations-reporter.mjs (DH-997). A reporter given explicitly replaces Node's default one, and
 // reporters on NODE_OPTIONS (the gate's file-times) add to ours, so spec is added only when NODE_OPTIONS names none.
 // A copy of this runner without a reporter file beside it (a probe project) runs without that file, and never fails for it.
-// extra: the coverage run's own reporter (coverageRun), which also needs spec added beside it.
+// extra: the reporter of a coverage run (coverageRun) or of a --case run (its count of cases), which also needs spec added beside it.
 export function resultsReporters(env, durations = null, extra = []) {
   const dir = path.dirname(fileURLToPath(import.meta.url));
   const own = [];
@@ -127,6 +131,7 @@ const FORM = 'npm test -- test/<file>.test.mjs';
 const QUICK_OPTION = '--quick';
 const CHANGED_OPTION = '--changed';
 const PART_OPTION = '--part=';
+const CASE_OPTION = '--case='; // DH-2923
 const CHANGED_FILES = 'changed test files, direct importers of changed source modules and affected text readers';
 const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick tier plus ${CHANGED_FILES}` };
 
@@ -263,9 +268,9 @@ const TEXT_READERS = [
   // DH-2882: it starts a program that imports src/build.mjs by its path, and the build reads the project's setup with src/manifest.mjs.
   [/^src\/(?:build|manifest)\.mjs$/, 'trial-driver'],
   // The runner and what it or its tests load; then the modules test/runner-copy.mjs copies, which the copies must hold (DH-1754).
-  [/^test\/(?:(?:run-suite|runner-copy|test-root|temp-root|changed-names|test-seconds|ps-stat|process-leaks|stall-dump|stand-in-binary|test-results-reporter|test-durations-reporter)\.mjs|test-seconds\.json)$/,
+  [/^test\/(?:(?:run-suite|runner-copy|test-root|temp-root|changed-names|test-seconds|ps-stat|process-leaks|stall-dump|stand-in-binary|test-results-reporter|test-durations-reporter|case-count-reporter)\.mjs|test-seconds\.json)$/,
     'changed-tier-budget changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +
-    'stall-dump stand-in-binary suite-agent-guard test-compile-cache test-concurrency test-durations-reporter test-timeout'],
+    'stall-dump stand-in-binary suite-agent-guard suite-case test-compile-cache test-concurrency test-durations-reporter test-timeout'],
   [/^(?:package\.json|src\/(?:util|committed-state|names)\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
     'isolation npm-test-script'],
   [/^test\/scan\//, 'changed-tier-send-backs'],
@@ -465,7 +470,7 @@ export const shortRun = (args) => args.length > 0 && args.length <= MAX_NAMED &&
 // smallPlaces in the admission module names them, for this runner and for `hb slot --short`, so both stand in one line (DH-2867).
 const MAX_SMALL = 4;
 
-// Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
+// Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only, with at most one --case=<text>:
 // an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
 export function argumentProblem(args) {
   const tier = Object.keys(TIERS).find((o) => args.includes(o));
@@ -475,8 +480,13 @@ export function argumentProblem(args) {
     const [, i, n] = args.length === 1 ? /^--part=([1-9]\d*)\/([1-9]\d*)$/.exec(args[0]) ?? [] : [];
     return Number(i) <= Number(n) ? null : 'npm test did not run: --part=<i>/<n> runs part i of the whole suite in n parts, i from 1 to n, and takes no other argument, for example: npm test -- --part=2/5';
   }
+  const cases = args.filter((a) => a.startsWith(CASE_OPTION));
+  args = args.filter((a) => !cases.includes(a));
   const option = args.find((a) => a.startsWith('-'));
-  if (option !== undefined) return `npm test takes test files only: ${option} is an option, and none is passed on. Name test files like this: ${FORM}`;
+  if (option !== undefined) return `npm test takes test files only: ${option} is an option, and none is passed on; only --case=<text> may stand beside the files. Name test files like this: ${FORM}`;
+  if (cases.length && (!args.length || cases.length > 1 || cases[0] === CASE_OPTION)) {
+    return `npm test did not run: --case=<text> runs the cases of named test files whose name holds the text, so it needs a file and a text and is given once, for example: ${FORM} --case="part of its name"`;
+  }
   // An extended glob can sit in a folder part too, so a path holding any of these characters anywhere is refused.
   const pattern = (f) => /[*?[\]{}()]/.test(f);
   const bad = args.filter((f) => pattern(f) || !f.endsWith('.test.mjs') || !fs.statSync(f, { throwIfNoEntry: false })?.isFile());
@@ -519,6 +529,16 @@ export function ancestorCommands(start = process.ppid, max = 32) {
 export function stallDumpDir(env) {
   if (env.HB_TEST_STALL_DIR) return path.resolve(env.HB_TEST_STALL_DIR);
   return env.HB_TEST_RESULTS ? path.join(path.dirname(path.resolve(env.HB_TEST_RESULTS)), 'stall-dumps') : undefined;
+}
+
+// What a --case run says at its end, and whether it fails for it (DH-2923): Node itself passes a run in which no case matched.
+// count is what test/case-count-reporter.mjs wrote, or null when the run ended without it; failed: the test process failed.
+function caseVerdict({ text, files, count, failed }) {
+  const { ran, skipped } = count ?? { ran: 0, skipped: 0 };
+  if (ran) return { ok: true, line: `${ran} case${ran === 1 ? '' : 's'} ran whose name holds "${text}"; ${files.length === 1 ? 'the file has' : 'the files have'} not been checked as a whole: before you hand over, run npm test -- ${files.join(' ')}` };
+  if (failed || !count) return { ok: false, line: `no case ran: the run failed before it reached one whose name holds "${text}"` };
+  if (skipped) return { ok: false, line: `no case ran: every case whose name holds "${text}" is skipped` };
+  return { ok: false, line: `no case holds this text: "${text}" is in no case name of ${files.join(', ')} (a subtest runs only with the case around it)` };
 }
 
 // A suite killed by a signal, or one that cannot start, fails the run.
@@ -631,7 +651,12 @@ if (isMain(import.meta.url)) {
   const given = process.argv.slice(2);
   // --part=<i>/<n> is a whole-suite run in everything but the files its main start takes (DH-2754).
   const part = given.find((a) => a.startsWith(PART_OPTION))?.slice(PART_OPTION.length);
-  const args = part === undefined ? given : [];
+  // --case=<text> narrows a named run to the cases whose name holds the text (DH-2923).
+  const problem = argumentProblem(given);
+  const caseText = problem ? undefined : given.find((a) => a.startsWith(CASE_OPTION))?.slice(CASE_OPTION.length);
+  const args = part === undefined ? given.filter((a) => caseText === undefined || !a.startsWith(CASE_OPTION)) : [];
+  // Such a run checks a part of its files, so it leaves no result or time that could pass for the whole file.
+  if (caseText !== undefined) delete process.env.HB_TEST_RESULTS;
   const quick = args[0] === QUICK_OPTION;
   // --changed: the quick tier (unless it already passed on this tree), changed test files, direct importers of changed
   // source modules and mapped text readers, or the whole suite when the base or diff is unusable or the whole union
@@ -657,7 +682,6 @@ if (isMain(import.meta.url)) {
     }
   }
   const files = quick ? quickFiles(process.cwd()) : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
-  const problem = argumentProblem(given);
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
   if (!problem && selection && !selection.capped && !files.length) {
@@ -710,7 +734,9 @@ if (isMain(import.meta.url)) {
   const durations = durationsFile({ env, args, root, now: new Date(), pid: process.pid });
   const results = env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS);
   const pending = results && results + '.pending';
-  const reporters = resultsReporters({ ...env, HB_TEST_RESULTS: pending }, durations, coverage?.args);
+  const caseCount = caseText !== undefined && path.join(runDir, 'case-count.json');
+  const countCases = caseCount && ['--test-reporter=' + new URL('case-count-reporter.mjs', import.meta.url).href, '--test-reporter-destination=' + caseCount];
+  const reporters = resultsReporters({ ...env, HB_TEST_RESULTS: pending }, durations, countCases || coverage?.args);
   if (coverage) coverageStart(coverage);
   if (results) {
     for (const file of [results, pending]) fs.rmSync(file, { force: true });
@@ -740,7 +766,7 @@ if (isMain(import.meta.url)) {
   env.NODE_OPTIONS = [env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' ');
   // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
   if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
-  const child = spawn(process.execPath, suiteArgs({ cores, limit, workers, files: files.length ? files : [PATTERN], reporters, part }), { stdio: 'inherit', env, windowsHide: true });
+  const child = spawn(process.execPath, suiteArgs({ cores, limit, workers, files: files.length ? files : [PATTERN], reporters, part, caseText }), { stdio: 'inherit', env, windowsHide: true });
   // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
   const result = await new Promise((resolve) => {
     child.once('error', (error) => resolve({ error }));
@@ -755,9 +781,16 @@ if (isMain(import.meta.url)) {
     else fs.unlinkSync(pending);
   }
   if (coverage) coverageSettle(coverage, process.env.HB_TEST_COVERAGE, !interrupted && !leaks.length && exitCodeOf(result) === 0);
+  let verdict;
+  if (caseCount) {
+    let count = null;
+    try { count = JSON.parse(fs.readFileSync(caseCount, 'utf8')); } catch {} // a run that was stopped wrote none
+    verdict = caseVerdict({ text: caseText, files, count, failed: exitCodeOf(result) !== 0 });
+  }
   // A folder that stays locked is named, and does not fail a run that passed.
   if (stopped) try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
   // Released once the test process and what it left are ended; a tree that cannot be confirmed stopped keeps the slot.
   try { await slot?.release(); } catch (e) { console.error(`heavy checks: slot ${slot.slot ?? '?'} could not be released: ${e.message}`); }
-  process.exitCode = interrupted || leaks.length ? 1 : exitCodeOf(result);
+  process.exitCode = interrupted || leaks.length ? 1 : exitCodeOf(result) || (verdict && !verdict.ok ? 1 : 0);
+  if (verdict) (verdict.ok ? console.log : console.error)(verdict.line);
 }

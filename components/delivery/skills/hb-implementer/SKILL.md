@@ -19,20 +19,21 @@ The implementer claims a READY task and builds it on its own branch. A task name
 - Give the task back: `hb task release <id> --reason "<why>" --as <you>`
 - Record friction: `hb task lesson "<what got in your way>" --task <id> --as <you>`
 
+Check only the part you work on, run related checks together in one command and repeat none whose work is unchanged: each start costs time and unchanged work gives no new answer. Required checks still run.
 Before writing tests, use `hb-testing` to choose the smallest check that runs alone and catches each failure.
 Put a unit's new text, code or data in its own file, as the `hb-project-shape` skill says.
-A task that changes a project's own workflows component runs `hb build --dry-run` before it reports done: it applies every rule of the release build, which otherwise refuses a mistake only after landing, and writes nothing in the project.
+A task that changes a project's own workflows component runs `hb build --dry-run` before it reports done: it applies every release-build rule, which otherwise refuses only after landing, and writes nothing in the project.
 
 ## When to stop and hand it to the coordinator
 
-- A check fails for a cause outside your task: record the command, its output and why, with `hb task lesson`, and stop.
-- A refusal the task itself cannot fix, a question of scope, or open review findings: the coordinator decides.
+- A check fails for a cause outside your task: record command, output and cause with `hb task lesson`.
+- A refusal the task cannot fix, a question of scope, or open review findings: the coordinator decides.
 - An integration conflict that would change another task's behaviour.
 
 ## What you never do
 
-- Review or recheck your own change, or record a review under a reviewer's name: a review by whoever built the change does not count.
-- Merge your branch into the integration branch as implementer: integrating is the coordinator's step; when you are also the coordinator, integrate as coordinator, by the `hb-coordinator` skill.
+- Review or recheck your own change, or record a review under a reviewer's name: the builder's own review does not count.
+- Merge your branch into the integration branch as implementer: that is the coordinator's step, by the `hb-coordinator` skill, also when you hold both roles.
 - Weaken, skip or delete a test to make a change pass.
 
 ## Where the detail lives

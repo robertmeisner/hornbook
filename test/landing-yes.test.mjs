@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
 import { projectIo, pumpCycle } from '../src/pump.mjs';
-import { advance, git, makeReady, run, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, git, makeReady, run, setup, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { PRIVATE, privateRoute } from './private-route-fixture.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
@@ -30,8 +30,8 @@ const board = () => sharedSnapshot('landing yes board', () => {
   git(p.project, 'checkout', '-q', 'main');
   return p;
 });
-// The first read of a private route fetches its ledger, as any command of a real project has done before.
-const onPrivate = () => { const p = { ...privateRoute(board()), alias: PRIVATE }; task(p.project, ['list']); return p; };
+// The private route fetches its ledger and its task files, as any command of a real project has done before.
+const onPrivate = () => { const p = { ...privateRoute(board()), alias: PRIVATE }; task(p.project, ['init']); return p; };
 const ROUTES = { 'a normal remote': () => ({ ...board(), alias: 'origin' }), 'a private workflow route': onPrivate };
 const onEach = (name, fn) => { for (const [route, make] of Object.entries(ROUTES)) test(`${name} (${route})`, () => fn(make())); };
 
@@ -78,7 +78,11 @@ onEach('a yes is refused as a whole for a wrong actor, commit or stage; a record
   refused(p, [`DH-1@${one}`, `DH-3@${headOf(p, 'DH-3')}`], COORD, /DH-3: it is REVIEW, not VERIFY/);
   refused(p, ['DH-1'], COORD, /usage: land-yes/);
   assert.equal(given(p, 'DH-1'), null);
-  task(p.project, ['delegate', 'DH-2', '--role', 'coordinator', '--delegate', 'claude:deputy', '--channel', 'chat: say the yes for me'], { as: COORD });
+  // Only a person who holds the role can delegate it, so DH-2 first gets one as its coordinator.
+  const file = taskPath(p.project, 'DH-2');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^coordinator:.*$/m, 'coordinator: human:lead'));
+  task(p.project, ['save', 'DH-2', '--channel', 'chat: a person coordinates it'], { as: 'human:robert' });
+  task(p.project, ['delegate', 'DH-2', '--role', 'coordinator', '--delegate', 'claude:deputy', '--channel', 'chat: say the yes for me'], { as: 'human:lead' });
   refused(p, [`DH-1@${one}`, `DH-2@${two}`], 'claude:deputy', /DH-1: claude:deputy may not/);
   accepted(yes(p, [`DH-2@${two}`], 'claude:deputy'));
   assert.equal(given(p, 'DH-2').by, 'claude:deputy');

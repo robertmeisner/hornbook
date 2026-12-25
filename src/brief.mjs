@@ -102,6 +102,18 @@ export function backlogOf(project, { fetch, now, read = (args) => taskJson(proje
 // moved) and the goal-fit count.
 const tasksOf = (read) => read(LIST).tasks ?? [];
 
+// The tasks that wait for their coordinator's yes before the pump may land them (pump.landAfterYes, DH-2970).
+const landYesOf = (setting, tasks) => (setting === true && Array.isArray(tasks) ? tasks : [])
+  .filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && t.reviewedHead && t.landYes === null)
+  .map((t) => ({ id: t.id, title: t.title, commit: t.reviewedHead, coordinator: t.coordinator ?? null }));
+
+// One command for each coordinator, as a yes is refused whole when one named task has another.
+function landYesRows(waiting) {
+  const by = Map.groupBy(waiting, (t) => t.coordinator ?? '<coordinator>');
+  return [...by].flatMap(([coordinator, tasks]) => [...tasks.map((t) => `  ${t.id} ${t.title}`),
+    `    once you have read ${tasks.length > 1 ? 'them' : 'it'}: hb task land-yes ${tasks.map((t) => `${t.id}@${t.commit}`).join(' ')} --as ${coordinator}`]);
+}
+
 // The ids of DONE and CLOSED tasks, from list --all (a plain list leaves CLOSED out).
 const finishedIds = (taskRead) => new Set((taskRead(LIST_ALL).tasks ?? [])
   .filter((t) => t.stage === 'DONE' || t.stage === 'CLOSED').map((t) => t.id));
@@ -792,9 +804,11 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     return { rows, warnings: quotaWarnings(rows) };
   });
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
+  const pumpSettings = readJson(manifestPath(project), null)?.pump;
+  const landYes = landYesOf(pumpSettings?.landAfterYes, tasks);
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
-    laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, quotaStop: buildQuotaStop(project, quota.rows ?? [], env, nowMs, monitor), privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
+    laneSetting: pumpSettings?.lane, you: you?.unavailable ? null : you, as, pump: monitor, quotaStop: buildQuotaStop(project, quota.rows ?? [], env, nowMs, monitor), privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
     launchBlock: pluginRefusal(journalLines(project)), checksNone: part(() => Boolean(checksNotApplicable(project, readActive(project).release))) === true,
   }, { age: (since) => elapsed(since, now) }));
   // DH-2158: `issues` is readIssues' answer, or the pending read itself so gh runs beside this whole synchronous read; the
@@ -809,6 +823,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   return {
     appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
     nextMoves: moves,
+    ...(landYes.length && { landYes }),
     ...(route.key && { privatePump: privatePump(route.alias, as ?? undefined) }),
     release, runs, lane, staleBranches, backlog, flow, changed,
     implementGuidance: part(() => implementGuidance(project)),
@@ -1025,6 +1040,7 @@ export function briefText(result, now = new Date().toISOString()) {
   section(lines, 'runs in progress', activeRows(result.runs.active, now));
   section(lines, 'runs to record', toRecordRows(result.runs.toRecord, now));
   if (result.lane) section(lines, 'lane:', laneRows(result.lane, now));
+  if (result.landYes) section(lines, 'reviewed tasks the pump lands after a yes', landYesRows(result.landYes));
   section(lines, 'task branches on another release', staleRows(result.staleBranches));
   if (result.backlog?.unavailable) lines.push(`unavailable: ${result.backlog.unavailable}`);
   else lines.push(result.backlog?.text ?? 'unavailable: the backlog part is missing');

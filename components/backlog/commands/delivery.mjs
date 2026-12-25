@@ -673,6 +673,34 @@ export default {
       if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names or, without one, the project's human owner; nothing recorded and ${id} stays paused`);
     });
   },
+  // The coordinator's yes to landing (DH-2970): with pump.landAfterYes the pump lands a task only after it. It names the
+  // reviewed commit, so work reviewed later needs one of its own; it is no acceptance and no gate reads it.
+  'land-yes'(opts) {
+    const named = opts._.map((w) => { const [, id, commit] = /^([^@]+)@([0-9a-f]{7,40})$/i.exec(w) ?? []; return { id, commit: commit?.toLowerCase() }; });
+    if (!named.length || named.some((n) => !n.id)) throw new Error('usage: land-yes <id>@<reviewed commit>... --as <coordinator>');
+    const actor = makeActor(opts, call.env);
+    let fresh;
+    const res = write(opts, actor, (model) => {
+      const problems = [];
+      fresh = new Map();
+      for (const { id, commit } of named) {
+        const no = (why) => problems.push(`${id}: ${why}`);
+        const t = model.tasks.get(id);
+        if (!t) { no('there is no such task'); continue; }
+        if (!coordinatorFor(model, t, actor.id)) { no(`${actor.id} may not say it; only its coordinator (${holderOf(model, t, 'coordinator') || 'none'}) or a delegate of theirs may`); continue; }
+        const d = model.derived(id);
+        if (d.stage !== 'VERIFY') no(`it is ${d.stage}, not VERIFY; a yes is given to a reviewed change`);
+        else if (d.condition === 'PAUSED') no('it is paused; its PO resumes it first');
+        else if (!d.reviewedHead?.startsWith(commit)) no(`${commit} is not its reviewed commit, which is ${d.reviewedHead ?? 'not known here'}`);
+        else if (!d.landYes) fresh.set(id, newReceipt('land-yes', id, { head: d.reviewedHead }, actor, 'coordinator'));
+      }
+      if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);
+      return fresh.size ? { message: `${actor.id} says yes to landing ${[...fresh.keys()].join(', ')}`, changes: [...fresh.values()] } : null;
+    });
+    const ids = [...new Set(named.map((n) => n.id))], written = [...fresh.keys()];
+    print(opts, { ids, written, ledger: res.commit ?? null },
+      written.length ? `${written.join(', ')} may land at the commit named; work reviewed later needs a yes of its own` : `nothing written: ${ids.join(', ')} already has this yes`);
+  },
   // A start hold (DH-2146): the pump's READY approval and the automatic choice of the next task to claim (hb task next, the
   // brief's claim plan) leave a held REFINING or READY task alone until --clear, or until the --until task is DONE or CLOSED.
   'start-hold'(opts) {

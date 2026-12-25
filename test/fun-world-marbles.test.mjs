@@ -9,37 +9,21 @@ import { planOf, shapeOf } from '../components/fun-worlds/worlds/marbles/plan.js
 import { ages, rings } from '../components/fun-worlds/worlds/marbles/rings.js';
 import { MOST, slotAt, slotsOf } from '../components/fun-worlds/worlds/marbles/slots.js';
 import { goesBack } from '../components/fun-worlds/worlds/marbles/ways.js';
-import './fixtures/fun-stage/three.mjs';
+import { actOf, finishedWork } from './fun-world-scene.mjs';
 
-const THREE = await import('three'), { Act } = await import('../components/fun-worlds/stage/act.js');
-const { Echo } = await import('../components/fun-worlds/stage/echo.js'), { finishedWork } = await import('../components/fun-worlds/stage/finished.js');
+const { Echo } = await import('../components/fun-worlds/stage/echo.js');
+const { clockTime } = await import('../components/fun-worlds/worlds/marbles/clock.js');
 const { day, moments } = await import('../components/fun-worlds/sample.js');
 
-// ----- a page that can only make a canvas, and a renderer that draws nothing -----
-const calm = (own) => new Proxy(own, { get: (t, k) => (k in t ? t[k] : () => undefined) }), gradient = () => ({ addColorStop() {} });
-const pixels = (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) });
-function canvas() {
-  const c = { width: 300, height: 150, style: {} }, pen = calm({ canvas: c, measureText: (t) => ({ width: String(t).length * 12 }),
-    getImageData: (x, y, w, h) => pixels(w, h), createImageData: pixels, createLinearGradient: gradient, createRadialGradient: gradient });
-  return Object.assign(c, { getContext: () => pen });
-}
-globalThis.document = { createElement: canvas, createElementNS: () => calm({}) };
-globalThis.Path2D = function Path2D() { return calm({}); };
-globalThis.ImageData = function ImageData(a, b, c) { return typeof a === 'number' ? pixels(a, b) : { width: b, height: c, data: a }; };
-const renderer = () => calm({ shadowMap: {}, info: { render: {}, memory: {}, reset() {} }, renderLists: { dispose() {} }, xr: {},
-  capabilities: { getMaxAnisotropy: () => 4, maxTextureSize: 8192, isWebGL2: true, maxSamples: 4 }, coordinateSystem: THREE.WebGLCoordinateSystem,
-  extensions: { has: () => true, get: () => null }, getRenderTarget: () => null, getPixelRatio: () => 1, getClearAlpha: () => 1,
-  getSize: (v) => v.set(1440, 900), getDrawingBufferSize: (v) => v.set(1440, 900), getClearColor: (c) => c.set(0) });
 const world = (await import('../components/fun-worlds/worlds/marbles/index.js')).default;
 
 /** The world on a stage, wide or as on a phone. */
 class Stage {
   constructor({ tall = false, still = false, sample = moments.busy }) {
-    this.act = new Act({ ...world, id: 'marbles' }, renderer(), { look: 'dark', tall, still, finished: finishedWork(sample.finished) });
-    this.act.size({ w: tall ? 390 : 1440, h: tall ? 844 : 900, ratio: 1, quality: 1 });
+    this.act = actOf({ ...world, id: 'marbles' }, finishedWork(sample.finished), { tall, still });
     this.live = this.act.live; this.tell(sample); this.run(1);
   }
-  tell({ state, flows }, { told = [], since = null, instant = !told.length } = {}) {
+  tell({ state, flows, since: from = null }, { told = [], since = from, instant = !told.length } = {}) {
     this.state = state; this.act.tell({ state, flows, since, moments: told, fast: false, instant });
   }
   run(seconds) { for (let i = 0; i < seconds * 20; i++) this.act.frame(0.05, { px: 1300, work: this.state.work, pace: 1 }); }
@@ -248,15 +232,28 @@ test('every way of the last hour is there with its number, and no other', () => 
 }));
 test('the bench says how much of the last hour is known', () => {
   const stage = new Stage({ sample: moments.quiet }), { state } = moments.quiet;
-  assert.match(stage.signs.get('hour'), /nothing on record/);
+  assert.match(stage.signs.get('hour'), /no task moved/);
   stage.tell(moments.usual); assert.equal(stage.signs.has('hour'), false);
   stage.tell({ state, flows: [] }, { since: new Date(2026, 2, 3, 9, 5).getTime() }); assert.match(stage.signs.get('hour'), /since 0?9:05/); stage.end();
 });
 
+test('a task whose agent stopped at another station lies at its own station, and the agent keeps its place', () => both((tall, shape) => {
+  const { state, ...rest } = moments.usual, task = state.tasks.find((t) => t.station === 'build' && t.agent), stop = (a) => ({ ...a, stopped: 'It gave no sign of life.' });
+  const at = (own, station) => ({ ...rest, state: { ...state, tasks: state.tasks.map((t) => (t === task ? { ...t, station: own, stopped: true } : t)),
+    agents: state.agents.map((a) => (a.id === task.agent ? { ...stop(a), station } : a)) } });
+  const stage = new Stage({ tall, still: true, sample: at('build', 'build') }), where = (id) => { const { x, y, z } = stage.live.at(id); return { x, y, z }; };
+  const seat = where(task.agent); assert.ok(far(where(task.id), seat) < 3, `${shape}: at work it lies on the stage of its agent`);
+  for (const [own, agent] of [['ready', 'build'], ['ready', 'ready'], ['waiting', 'waiting']]) {      // the facts of the page say the station of the task for both
+    stage.tell(at(own, agent)); stage.run(1); const { x0, x1, y } = stage.live.plan.bins[own], p = where(task.id);
+    assert.ok(p.x > x0 && p.x < x1 && Math.abs(p.y - y) < 2, `${shape}, ${own}: ${JSON.stringify(p)} in ${JSON.stringify([x0, x1, y])}`);
+  }
+  stage.tell(at('ready', 'build')); stage.run(1); assert.deepEqual(where(task.agent), seat, `${shape}: the agent stays`); stage.end();
+}));
+
 /** The same moment, of which nobody wrote down what STATE.md allows to be missing. */
 function unknown({ state, finished }) {
   const none = (o, ...keys) => ({ ...o, ...Object.fromEntries(keys.map((k) => [k, null])) });
-  return { flows: [], finished: finished.map((f) => none(f, 'priority', 'at')), state: { ...state, computer: null, testPlaces: null, alarms: [],
+  return { flows: [], since: state.time, finished: finished.map((f) => none(f, 'priority', 'at')), state: { ...state, computer: null, testPlaces: null, alarms: [],
     project: none(state.project, 'release', 'needsYou'), tasks: state.tasks.map((t) => none(t, 'stage', 'priority', 'holder', 'agent', 'since')),
     agents: state.agents.map((a) => ({ ...none(a, 'task', 'step', 'stepName', 'minutes', 'stepMinutes', 'quietMinutes', 'life', 'model', 'effort', 'stopped'),
       round: 0 })),
@@ -265,12 +262,12 @@ function unknown({ state, finished }) {
 }
 test('what nobody wrote down is shown as unknown, never as a guess', () => both((tall, shape) => {
   const stage = new Stage({ tall, sample: unknown(moments.busy) }), { signs, live } = stage; stage.run(1); namesTheFacts(stage, shape);
-  const { state } = stage, counted = new Set([`Done ${state.done.count}`, `${state.agents.filter((a) => a.station === 'refine').length} refining`]);
+  const { state } = stage, counted = new Set([`Done ${state.done.count}`, `Counted since ${clockTime(state.time)}`, `${state.agents.filter((a) => a.station === 'refine').length} refining`]);
   for (const [key, text] of signs) {      // agents and finished work are known
     assert.doesNotMatch(text, /null|undefined|NaN/, key);
     if (/\d/.test(text)) assert.ok(counted.has(text) || /(^| · )\d+ agents$/.test(text), `${key} says “${text}” ${shape}`);
   }
-  assert.match(signs.get('version'), /\?/); assert.match(signs.get('tests'), /not on record/); assert.match(signs.get('hour'), /not|nothing/);
+  assert.match(signs.get('version'), /\?/); assert.match(signs.get('tests'), /not on record/); assert.match(signs.get('hour'), /Counted since/);
   assert.equal(live.works.dial?.pointer.visible ?? false, false); assert.equal(live.works.tray.arm.visible, false);
   stage.end();
 }));

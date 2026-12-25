@@ -7,6 +7,9 @@ const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw
 const { first, moments, sentence, stations } = await import('../src/ui-assets/fun/now.mjs').catch(missing);
 const { draw } = await import('../src/ui-assets/fun/draw.mjs').catch(missing);
 const { asker } = await import('../src/ui-assets/fun/ask.mjs').catch(missing);
+const { worldFacts, worldMoments } = await import('../src/ui-assets/fun/world-facts.mjs').catch(missing);
+const { stateAt } = await import('../src/ui-assets/fun/past.mjs').catch(missing);
+const { finishedWork } = await import('../components/fun-worlds/stage/finished.js');
 const made = (fn, what) => assert.equal(typeof fn, 'function', `the model of Fun mode says ${what}`);
 
 const run = (id, more = {}) => ({ id, workflow: 'hornbook-task', kind: 'Build', task: 'DH-1', title: 'One', steps: ['implement', 'verify'], step: 'implement', stepMinutes: 1, minutes: 2, quietMinutes: 0, model: null, effort: null, stopped: null, ...more });
@@ -106,4 +109,55 @@ test('the records of one task are one line, the newest, and another task and a r
   const lately = [step('DH-5', 'it was reviewed', 9), step('DH-5', 'an agent took it', 7), step('DH-6', 'an agent took it', 6), step('DH-5', 'a draft was written', 5), { kind: 'run', id: 'a', task: 'DH-5', name: 'Build', verdict: 'passed', says: 'passed', at: '2026-12-20T09:54:00.000Z' }];
   const lines = [...draw(now(project({ lately }))).matchAll(/<a class="fun-event[^>]*>(.*?) <span class="fun-quiet">/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
   assert.deepEqual(lines, ['DH-5: it was reviewed', 'DH-6: an agent took it', 'Build of DH-5 passed']);
+});
+
+// DH-2935: what the page and the worlds tell in words, of facts that are easily told wrong.
+const line = (lately) => [...draw(now(project({ lately }))).matchAll(/<a class="fun-event[^>]*>(.*?) <span class="fun-quiet">/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
+const story = (own = {}) => ({ at, projects: [{ key: 'shop', name: 'shop', events: [], landing: null, unknown: [], tasks: {}, ...own }] });
+const facts = (answer, more = {}) => worldFacts({ now: answer, history: story(), finished: finishedWork([]), key: 'shop', ...more });
+const later = (answer) => ({ ...answer, at: '2026-12-20T10:00:01.000Z' });
+
+test('a landing without tasks is told nowhere: not when it is open, not when it begins and not when it was given up', () => {
+  const empty = landing({ tasks: [] }), quiet = now(project()), open = now(project({ landing: empty }));
+  assert.equal(sentence(open), 'Nothing is running: the agents rest.');
+  assert.deepEqual(kinds({}, { landing: empty }), []);
+  const was = facts(quiet), is = facts(later(open)); assert.equal(is.state.landing, null); assert.equal(is.state.work, was.state.work);
+  assert.deepEqual(worldMoments(was, is).map((m) => m.words), []);
+  const gone = { kind: 'landing', id: 'lane-1', tasks: [], outcome: 'given up', at };
+  assert.deepEqual(kinds({ landing: empty }, { lately: [gone] }), []); assert.deepEqual(line([gone]), []);
+  assert.deepEqual(worldMoments(facts(open), facts(later(now(project({ lately: [gone] }))))).map((m) => m.words), []);
+  // the replay: the record names a task that had not come to the landing yet
+  const past = story({ landing: { id: 'lane-1', tasks: [], begun: '2026-12-20T09:50:00.000Z' } }), then = (minute) => facts(stateAt(quiet, past, Date.parse(`2026-12-20T09:${minute}:00.000Z`)), { past: true, history: past });
+  assert.deepEqual(worldMoments(then(49), then(51)).map((m) => m.words), []);
+});
+
+test('a landing with a task is still told when it begins and when it was given up', () => {
+  const quiet = now(project()), open = now(project({ landing: landing() })), end = { kind: 'landing', id: 'lane-1', tasks: ['DH-2'], outcome: 'given up', at };
+  assert.ok(worldMoments(facts(quiet), facts(later(open))).some((m) => m.words === 'A landing of 1 task begins'));
+  assert.ok(worldMoments(facts(open), facts(later(now(project({ lately: [end] }))))).some((m) => m.kind === 'dropped' && m.words === 'The landing of DH-2 was given up'));
+});
+
+test('a landing in part brought neither a task that was closed nor one that went back', () => {
+  const task = (id, stage) => ({ id, title: id, stage, priority: null, holder: null }), own = ['DH-1', 'DH-2', 'DH-3'];
+  const was = facts(now(project({ landing: landing({ tasks: own }), tasks: own.map((id) => task(id, 'VERIFY')) })));
+  const is = facts(later(now(project({ tasks: [task('DH-1', 'ACCEPTANCE'), task('DH-3', 'READY')],
+    lately: [{ kind: 'landing', id: 'lane-1', tasks: own, outcome: 'landed in part', at }, { kind: 'step', task: 'DH-2', step: 'close', says: 'it was closed', at }] }))));
+  assert.deepEqual(worldMoments(was, is).find((m) => m.kind === 'landed').tasks, ['DH-1']);
+});
+
+test('four records of one task in one minute are one line in plain words, and one moment', () => {
+  const same = (second) => `2026-12-20T09:59:${second}.000Z`, lately = [
+    { kind: 'step', task: 'DH-5', step: 'verify', says: 'it landed and was checked', at: same(50) }, { kind: 'run', id: 'a', task: 'DH-5', workflow: 'hornbook-task', name: 'Build', verdict: 'passed', says: 'passed', at: same(40) },
+    { kind: 'step', task: 'DH-5', step: 'review', says: 'it was reviewed', at: same(30) }, { kind: 'step', task: 'DH-5', step: 'claim', says: 'an agent took it', at: same(20) }];
+  assert.deepEqual(line(lately), ['DH-5: it landed and was checked']); assert.doesNotMatch(line(lately).join(), /recorded|receipt|step/);
+  const receipts = lately.filter((e) => e.kind === 'step');
+  assert.deepEqual(moments(now(project()), now(project({ lately: receipts }))).map((m) => m.text), ['DH-5: it landed and was checked']);
+});
+
+test('an agent that stopped after its task was done stands at Done, and that it stopped is one line in plain words', () => {
+  const finished = finishedWork([{ id: 'DH-1', title: 'One', at: '2026-12-20T09:58:00.000Z' }]), says = 'It waits for an answer.';
+  const was = facts(now(project({ runs: [run('a')] })), { finished }), is = facts(later(now(project({ runs: [run('a', { stopped: says })] }))), { finished });
+  assert.equal(is.state.agents[0].station, 'done'); assert.deepEqual(is.state.stations.find((s) => s.key === 'done').agents, ['agent:a']);
+  assert.deepEqual(worldMoments(was, is).map((m) => [m.kind, m.place, m.words]), [['agent-stop', 'station:done', `Build of DH-1 has stopped. ${says}`]]);
+  assert.equal(facts(now(project({ runs: [run('b', { task: 'DH-3' })] })), { finished }).state.agents[0].station, 'build', 'a task that is only not known is not done');
 });

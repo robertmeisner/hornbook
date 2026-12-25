@@ -1,35 +1,20 @@
 // DH-2902: the world First Light of Fun mode, played without a browser: a stand-in takes the place of the graphics card, and what is judged is what the
 // world names, where it puts it and what it counts. What only a picture shows is judged by test/fun-world-first-light-drawn.test.mjs and by eye.
-import './fixtures/fun-stage/three.mjs';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
+import { actOf, finishedWork, pageOf, Scene } from './fun-world-scene.mjs';
 
 const SHARED = '../components/fun-worlds/', HOME = `${SHARED}worlds/first-light/`;
 const there = existsSync(new URL(`${HOME}index.js`, import.meta.url));
 /** Without the world every case says so at once, and none of them ends in a fault of the import. */
 const part = (name) => { assert.ok(there, 'the world First Light is there: components/fun-worlds/worlds/first-light/index.js'); return import(`${HOME}${name}.js`); };
-const THREE = await import('three'), { Act } = await import(`${SHARED}stage/act.js`), { finishedWork } = await import(`${SHARED}stage/finished.js`);
 const { day, moments } = await import(`${SHARED}sample.js`), { labelWords } = await import(`${SHARED}stage/label-words.js`);
-
-// ----- stand-ins: a page that can only make a canvas, and a renderer that draws nothing -----
-const quiet = (own) => new Proxy(own, { get: (t, k) => (k in t ? t[k] : () => undefined) });
-const pixels = (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(255) }), gradient = () => ({ addColorStop() {} });
-function canvas() {
-  const c = { width: 300, height: 150, style: {} };
-  const pen = quiet({ canvas: c, measureText: (t) => ({ width: String(t).length * 12 }), getImageData: (x, y, w, h) => pixels(w, h), createImageData: pixels,
-    createLinearGradient: gradient, createRadialGradient: gradient });
-  return Object.assign(c, { getContext: () => pen });
-}
-globalThis.document = { createElement: canvas, createElementNS: () => quiet({}) };
-const renderer = () => quiet({ shadowMap: {}, info: { render: {}, memory: {}, reset() {} }, renderLists: { dispose() {} }, xr: { enabled: false },
-  capabilities: { getMaxAnisotropy: () => 4, maxTextureSize: 8192 }, coordinateSystem: THREE.WebGLCoordinateSystem, getRenderTarget: () => null });
 
 const SHAPES = [['wide', false], ['phone', true]];
 /** The world on the stage. tell(sample): jump there; with moments it is told as a story. run(seconds, step): pictures, `each` after every one. */
 async function play({ tall = false, still = false, look = 'dark', finished }) {
-  const act = new Act({ id: 'first-light', name: 'First Light', ...(await part('index')).default }, renderer(), { look, still, tall, finished });
-  act.size({ w: tall ? 390 : 1440, h: tall ? 844 : 900, ratio: 1, quality: 1 }); let work = 0;
+  const act = actOf({ id: 'first-light', name: 'First Light', ...(await part('index')).default }, finished, { tall, look, still }); let work = 0;
   return { act, live: act.live,
     tell({ state, flows, since = null }, told = [], fast = false) {
       work = state.work; act.tell({ state, flows, since, moments: told.map((m) => ({ ...m, nth: 1 })), fast, instant: !told.length }); },
@@ -126,6 +111,21 @@ test('the label of what waits for the person has every one of its gems as someth
     for (const g of gems) assert.ok(others.some(([x, y, r]) => Math.hypot(x - g.x, y - g.y) < 1 && r > 3), `${shape}: a gem that its own label may cover`);
   });
 });
+// What the panel's page lays over the picture, measured there at both widths: its buttons, the sentence and the time line.
+const WALLS = {
+  wide: [[40, 17, 212, 45], [236, 16, 319, 46], [1189, 17, 1400, 45], [40, 58, 440, 124], [960, 58, 1400, 94], [0, 789, 1440, 900]],
+  phone: [[18, 17, 190, 45], [214, 16, 297, 46], [161, 54, 372, 81], [8, 611, 382, 671], [8, 679, 382, 715], [0, 723, 390, 844]],
+};
+test('on the page of the panel the finished count has its place in the free part of the picture', async () => {
+  const def = { id: 'first-light', name: 'First Light', ...(await part('index')).default };
+  for (const [shape, tall] of SHAPES) for (const [name, sample] of bakery) {
+    const scene = new Scene(def, sample, { tall, still: true }), walls = WALLS[shape].map(([l, t, r, b]) => [l - 6, t - 6, r + 6, b + 6]);   // the stage keeps labels 6 off
+    const done = scene.things().get('station:done'), { x, y } = scene.look(null, walls).spot(done.anchor ?? done.at), [l, t, r, b] = scene.free, says = `${shape}, ${name}: ${x}, ${y}`;
+    assert.ok(x > l + 30 && x < r - 30 && y > t + 40 && y < b, `${says}: with room for the words over it`);
+    for (const [left, top, right, bottom] of walls) assert.ok(x < left || x > right || y - 40 > bottom || y < top, `${says}: not under a part of the page`);
+    scene.end();
+  }
+});
 test('in reduced motion every place stays the same over ten pictures', async () => {
   await onBoth(book(moments.quiet), ({ live, tell, run }, shape) => {
     for (const [key, sample] of bakery) {
@@ -177,7 +177,7 @@ function unknown({ state, flows, finished }) {
   const none = (o, keys) => ({ ...o, ...Object.fromEntries(keys.split(' ').map((k) => [k, null])) });
   return { flows, finished: finished.map((f) => none(f, 'priority at')), state: { ...none(state, 'computer testPlaces'), project: none(state.project, 'release needsYou'),
     tasks: state.tasks.map((t) => none(t, 'stage priority holder agent since')), landing: none(state.landing, 'step stepName tests share minutesLeft'),
-    agents: state.agents.map((a) => none(a, 'step stepName minutes stepMinutes quietMinutes life model effort stopped')),
+    agents: state.agents.map((a) => none(a, 'task step stepName minutes stepMinutes quietMinutes life model effort stopped')),
     stations: state.stations.map((s) => ({ ...s, count: null, known: false })), done: { ...state.done, today: null },
     others: state.others.map((o) => none(o, 'release needsYou done')) } };
 }

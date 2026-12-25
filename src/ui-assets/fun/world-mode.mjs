@@ -43,7 +43,7 @@ export async function worldMode({ stage, changed }) {
   const sound = soundSwitch({ background: world.sound, changed });
   const over = worldPage({
     world, project, makeDoor: door.makeDoor, finishedWork: finished.finishedWork, sound, changed, closed,
-    door: { address: told.frame, look: look(), still: matchMedia('(prefers-reduced-motion: reduce)').matches, walls: '.fun-top>*,.fun-lost,.fun-head,.fun-card,.fun-tabs,.fun-part,.fun-time' },
+    door: { address: told.frame, look: look(), still: matchMedia('(prefers-reduced-motion: reduce)').matches, walls: '.fun-top>*,.fun-lost,.fun-head,.fun-card,.fun-tabs,.fun-tabs>*,.fun-part,.fun-time' },
     frame() {
       const frame = document.createElement('iframe');
       for (const [name, value] of Object.entries({ id: 'fun-world', title: `The world ${world.name}`, tabindex: '-1', 'aria-hidden': 'true', referrerpolicy: 'no-referrer' })) frame.setAttribute(name, value);

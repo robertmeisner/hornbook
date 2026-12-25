@@ -277,7 +277,11 @@ async function refreshClaimed(project, { x, actor, step }) {
       step('refresh', r?.outcome ?? 'unknown', `${id} (${r?.stage ?? 'stage unknown'})${note}`);
     } catch (e) {
       const why = String(e.message).split('\n')[0].replace(/^(task [a-z]+: )+/, '').slice(0, 300);
-      if (/conflicts in/.test(e.message)) step('refresh', 'conflict', `NEEDS COORDINATOR: ${id} stays claimed with its branch on the old release: ${why.split(';')[0]}; hb task refresh ${id} --as ${actor} prints the steps that resolve it by hand`);
+      if (/conflicts in/.test(e.message)) {
+        // `needs` is the request the pump lists for the task (DH-2980).
+        const needs = `${id} stays claimed with its branch on the old release: ${why.split(';')[0]}; hb task refresh ${id} --as ${actor} prints the steps that resolve it by hand`;
+        step('refresh', 'conflict', `NEEDS COORDINATOR: ${needs}`, { task: id, needs });
+      }
       else step('refresh', 'refused', `${id}: ${why}`);
     }
   }
@@ -310,7 +314,7 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   const x = { integration: ledgerIntegration, goals: readGoals, upgrade, rollback, check: runCheck, command: runCheck,
     claims: (q) => [...new Set(claims(q).map((c) => c.task))], paused: (q) => claims(q).filter((c) => c.paused).map((c) => c.task), runs: listRuns, recorded: recordedRuns, now: Date.now, refresh: refreshTask, ...io };
   const steps = [];
-  const step = (name, status, detail = '') => steps.push({ step: name, status, detail });
+  const step = (name, status, detail = '', more) => steps.push({ step: name, status, detail, ...more });
   let p;
   try { p = preflight(project, { actor, bump, acceptReleaseCommands, io: x }); } catch (e) { step('preflight', 'failed', e.message); return steps; }
   step('preflight', 'ok', p.detail);

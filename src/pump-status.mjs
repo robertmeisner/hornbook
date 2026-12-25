@@ -138,6 +138,8 @@ export function observePump(project, actor, options = {}) {
       // warned that landing is the bottleneck, carried like lastOutput so a restarted pump keeps the daily rhythm.
       builds: options.builds ?? null, grooms: options.grooms ?? GROOMS, land: options.land === true,
       flowWarnedAt: typeof prior?.flowWarnedAt === 'string' ? prior.flowWarnedAt : null,
+      // DH-2980: the open requests the last pump left; this one judges them in its first full cycle.
+      requests: prior?.requests ?? null,
       // DH-2355: the niceness it runs at, refreshed at each cycle write (null on Windows).
       niceness: currentNiceness(),
       // DH-2430: the commands its checks need that its own PATH lacks, read once here (no key on Windows).
@@ -182,6 +184,8 @@ export function observePump(project, actor, options = {}) {
   if (io.max) wrapped.max = (...args) => tap(io.max, io, args, (n) => { if (status && status.builds === null) write({ builds: n }); }, fail);
   wrapped.flowWarnedAt = () => status?.flowWarnedAt ?? null;
   wrapped.flowWarned = (at) => write({ flowWarnedAt: at });
+  wrapped.openRequests = () => status?.requests ?? null;
+  wrapped.requests = (list) => write({ requests: list });
   // DH-2970: the wait before a landing, for hb brief's pump line; written only when it changed.
   wrapped.gathering = (wait) => { if (status && JSON.stringify(status.landingWait ?? null) !== JSON.stringify(wait)) write({ landingWait: wait }); };
   if (io.start) wrapped.start = (...args) => tap(io.start, io, args, (r) => { if (r?.run) output('run-started', r.run); });

@@ -141,6 +141,8 @@ const closed = (n) => `until(() => !graphs() && below('${id(n)}')?.matches('.ov-
 
 test('a click opens the graph where the person clicked, a second one closes it, and Back opens it again', drawn, async (t) => {
   const f = await shop(t, 'open-clicks');
+  // A page opened before the task titles are read lays its rows out anew at the click, which moves the row by half a pixel.
+  await eventually(async () => (await page(f.url, LIST)).includes('<span class="run-title">Task 1</span>'), 'the task titles');
   const browser = await openBrowser(binary);
   t.after(() => browser.close());
   for (const width of [1440, 390]) await withPage(browser, new URL(LIST, f.url).href, { width, preload, features: still }, async ({ evaluate, sessionId }) => {

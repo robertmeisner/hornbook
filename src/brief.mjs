@@ -39,6 +39,7 @@ import { issuesLines, issuesPart } from './brief-issues.mjs';
 import { coverageLines, coveragePart } from './test-coverage.mjs';
 import { agentSession, liveSessionLines, liveSessions } from './session.mjs';
 import { RETRO, retroOverdue } from './retro-due.mjs';
+import { pumpRequests } from './pump-requests.mjs';
 export { noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT };
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
@@ -809,6 +810,9 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const pumpSettings = part(() => readJson(manifestPath(project), null)?.pump);
   const landingOverhead = overheadLine(primaryOf(project) ?? project, { now: nowMs, lane: pumpSettings?.lane, byHand: Boolean(route.key) });
   const landYes = landYesOf(pumpSettings?.landAfterYes, tasks);
+  // DH-2980: what the pump asks for, without what this brief lists as a decision, a yes or a paused run's decision already.
+  const requests = pumpRequests(project, [...(backlog.decisions ?? []), ...landYes.map((t) => ({ task: t.id, kind: 'land-yes' })),
+    ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision).map((r) => ({ task: r.task, kind: 'run-decision' })) : [])]);
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
@@ -828,6 +832,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
     nextMoves: moves,
     ...(landYes.length && { landYes }),
+    ...(requests.length && { pumpRequests: requests }),
     ...(landingOverhead && { landingOverhead }),
     ...(route.key && { privatePump: privatePump(route.alias, as ?? undefined) }),
     release, runs, lane, staleBranches, backlog, flow, changed,
@@ -1047,6 +1052,7 @@ export function briefText(result, now = new Date().toISOString()) {
   section(lines, 'runs to record', toRecordRows(result.runs.toRecord, now));
   if (result.lane) section(lines, 'lane:', laneRows(result.lane, now));
   if (result.landYes) section(lines, 'reviewed tasks the pump lands after a yes', landYesRows(result.landYes));
+  if (result.pumpRequests) section(lines, 'open requests of the pump', result.pumpRequests.map((r) => `  ${r.tasks.join(' ')}: ${r.result}${waiting(r.since, now)}`));
   section(lines, 'task branches on another release', staleRows(result.staleBranches));
   if (result.backlog?.unavailable) lines.push(`unavailable: ${result.backlog.unavailable}`);
   else lines.push(result.backlog?.text ?? 'unavailable: the backlog part is missing');

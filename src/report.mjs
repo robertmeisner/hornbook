@@ -16,6 +16,7 @@ import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
 import { laneWaiting } from './lane.mjs';
 import { isProfileSource } from './provider-profiles.mjs';
 import { runRecordReader } from './runs.mjs';
+import { pumpRequests, shownInReport } from './pump-requests.mjs';
 
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
 // its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
@@ -223,6 +224,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
       });
     }
   }
+  needsYou.push(...pumpRequests(project, shownInReport(needsYou)));
   if (laneCheck) running.push(laneCheck);
   const today = Number.isFinite(nowMs) ? new Date(nowMs).toISOString().slice(0, 10) : '';
   if (ledgerError) running.push(unavailable('Ledger', ledgerError));

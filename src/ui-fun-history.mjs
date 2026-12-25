@@ -10,7 +10,7 @@ import { runJournalRows } from './runs.mjs';
 import { FIRST_MS, PATIENCE_MS, within } from './ui-fun-data.mjs';
 import { OUTCOME, tasksOf } from './ui-fun-landing.mjs';
 import { SAYS } from './ui-fun-runs.mjs';
-import { addedLines, byStamp, releaseReader, stampOf, stepsReader } from './ui-fun-watch.mjs';
+import { addedLines, byStamp, releaseReader, stampOf, startsRun, stepsReader } from './ui-fun-watch.mjs';
 import { allArgs } from './ui-tasks.mjs';
 import { NOUN } from './ui-workflows.mjs';
 import { readJson } from './util.mjs';
@@ -33,7 +33,7 @@ function runEvents(dir) {
         const tell = (kind, at = row.at, more = {}) => events.push({ kind: `run-${kind}`, ...run, name: NOUN[run.workflow] ?? run.workflow ?? 'A run', ...more, at });
         const wait = row.decisionWait;
         if (wait) { tell('stopped', wait.startedAt); if (wait.answeredAt) tell('started', wait.answeredAt); }
-        if (row.launch || row.recovery) tell('started');
+        if (startsRun(row)) tell('started');
         if (row.quotaStop || row.verdict === 'paused') tell('stopped');
         else if (row.verdict || row.cancelLaunch || row.retired) {
           const verdict = row.verdict && !row.cancelledBy ? row.verdict : 'cancelled';

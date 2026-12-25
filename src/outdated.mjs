@@ -1,7 +1,9 @@
 // Explicit read-only update check. Git bases are loaded from their locked local snapshots.
+import path from 'node:path';
+import { builderRoot } from './identity.mjs';
 import { loadManifest, parseGitRef } from './manifest.mjs';
 import { EXACT, compareVersions, latestStable, repoUrl } from './resolve.mjs';
-import { run } from './util.mjs';
+import { readJson, run } from './util.mjs';
 
 function pinOf(source) {
   if (source.commit !== undefined) return { kind: 'commit', pin: source.commit.slice(0, 12) };
@@ -97,7 +99,25 @@ async function baseResult(ref, base, lookups) {
   }
 }
 
-export async function outdatedReport(project, { env = process.env, lookups = defaultLookups } = {}) {
+// This hb's version and the repository its own package.json names. That file comes with every kind of install, so the answer
+// depends neither on the project nor on the checkout's origin.
+export function hornbookSource(root = builderRoot) {
+  const { version, repository } = readJson(path.join(root, 'package.json'));
+  return { version, url: (repository?.url ?? repository)?.replace(/^git\+/, '') };
+}
+
+// The row of hb itself. Only v<x.y.z> tags are published versions; the plain x.y.z tags mark every release.
+const hornbookResult = ({ version, url }, lookups) => pinResult('hornbook', { url: url ?? '', constraint: version }, {
+  ...lookups,
+  refs: async (from) => {
+    const published = (await lookups.refs(from)).split('\n').filter((line) => line.includes('refs/tags/v')).join('\n');
+    if (!latestStable(published, null)) throw new Error('no published version');
+    return published;
+  },
+});
+
+// hornbook (hornbookSource): adds the row of hb itself.
+export async function outdatedReport(project, { env = process.env, lookups = defaultLookups, hornbook = null } = {}) {
   const manifest = loadManifest(project, { offline: true });
   const notChecked = (id, pin) => ({ id, pin, newest: null, state: 'unknown', reason: 'not checked: HB_NO_UPDATE_CHECK', link: null });
   const components = [];
@@ -109,7 +129,8 @@ export async function outdatedReport(project, { env = process.env, lookups = def
   for (const [ref, base] of Object.entries(manifest.bases ?? {})) {
     bases.push(env.HB_NO_UPDATE_CHECK ? notChecked(ref, base.tag ? base.version : base.commit.slice(0, 12)) : await baseResult(ref, base, lookups));
   }
-  return { components, bases };
+  if (!hornbook) return { components, bases };
+  return { components, bases, hornbook: env.HB_NO_UPDATE_CHECK ? notChecked('hornbook', hornbook.version) : await hornbookResult(hornbook, lookups) };
 }
 
 function table(rows) {
@@ -119,10 +140,13 @@ function table(rows) {
 
 const stateOf = (r) => r.reason ? `${r.state} (${r.reason})` : r.state;
 
-export function formatOutdated({ components, bases = [] }) {
-  const text = table([['component', 'pin', 'newest', 'state', 'link'],
-    ...components.map((r) => [r.id, r.pin ?? '-', r.newest ?? '-', stateOf(r), r.link ?? 'no link'])]);
-  if (!bases.length) return text;
-  return `${text}\n\n${table([['base', 'pin', 'newest', 'state', 'outside', 'link'],
-    ...bases.map((r) => [r.id, r.pin ?? '-', r.newest ?? '-', stateOf(r), r.outside ?? '-', r.link ?? 'no link'])])}`;
+export function formatOutdated({ components, bases = [], hornbook }) {
+  const row = (r) => [r.id, r.pin ?? '-', r.newest ?? '-', stateOf(r), r.link ?? 'no link'];
+  const tables = [table([['component', 'pin', 'newest', 'state', 'link'], ...components.map(row)])];
+  if (bases.length) {
+    tables.push(table([['base', 'pin', 'newest', 'state', 'outside', 'link'],
+      ...bases.map((r) => [r.id, r.pin ?? '-', r.newest ?? '-', stateOf(r), r.outside ?? '-', r.link ?? 'no link'])]));
+  }
+  if (hornbook) tables.push(table([['hb', 'version', 'newest', 'state', 'link'], row(hornbook)]));
+  return tables.join('\n\n');
 }

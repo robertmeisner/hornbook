@@ -46,9 +46,10 @@ test('the README route runs git init before hb init, and the first commit works 
   assert.match(add, /^git push --set-upstream origin HEAD$/m);
 });
 
-test('the README per-project install names the git form and says to read package.json before it is staged', () => {
+test('the README per-project install pins a published version in the git form and says to read package.json before it is staged', () => {
   const step = readme.split('\n').find((l) => l.startsWith('   - *Per project*'));
-  assert.match(step, /npm install --save-dev git\+<its URL>#<commit>/);
+  assert.match(step, /npm install --save-dev git\+<its URL>#v<x\.y\.z>/);
+  assert.doesNotMatch(step, /#<commit>/);
   assert.match(step, /read `package\.json` before you stage it/);
 });
 

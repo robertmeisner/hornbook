@@ -66,7 +66,7 @@ import { activate, install, readActive, readRelease, releasePath, rollback, sync
 import { readGuide, readGuidePage } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
-import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
+import { formatOutdated, hornbookSource, outdatedReport } from '../src/outdated.mjs';
 import { listDeliverables, protectReference } from '../src/deliverables.mjs';
 import { storeGet, storePrune, storePut, storeVerify } from '../src/store.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
@@ -844,7 +844,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.exitCode = probeExit(results);
     },
     async outdated() {
-      const result = await outdatedReport(project);
+      const result = await outdatedReport(project, { hornbook: hornbookSource() });
       if (opts.json) show(result);
       else console.log(formatOutdated(result));
     },

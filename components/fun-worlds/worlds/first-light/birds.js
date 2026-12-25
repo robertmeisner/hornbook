@@ -19,6 +19,7 @@ export class Birds {
   constructor(kit, { glass, tall, face, gemOf, roundOf }) {
     Object.assign(this, { kit, tall, gemOf, roundOf, all: new Map(), turns: new Map() });
     this.across = new THREE.Vector3(...face.u); this.up = new THREE.Vector3(...face.v); this.front = this.across.clone().cross(this.up);
+    this.near = new THREE.Vector3(0, 0.09, 1); this.near.multiplyScalar(1 / this.near.dot(this.front));         // as far in front, but straight before the gem
     this.lean = this.up.clone().multiplyScalar(Math.cos(LEAN)).addScaledVector(this.front, Math.sin(LEAN));
     this.bodies = kit.crowd(kit.own(birdShape()), glass({ BIRD: 1 }), MOST, { data: { aGem: 4, aTint: 3 }, order: 6 });
     this.trails = kit.pool(kit.own(strip(26)), { aC: 4, aU: 4, aV: 4, aCol: 4 }, MOST, kit.light(TRAIL, {}, { side: THREE.DoubleSide }), { order: 6 });
@@ -67,7 +68,7 @@ export class Birds {
       angle = this.turns.get(a.spot) + (round && !stopped ? a.turn / a.of * TAU : 0),
       r = round ? Math.max(round.r, a.of * WIDE / TAU) : ORBIT;
     if (stopped) {                                                   // it has let itself down, in front of its gem
-      a.at.copy(centre).addScaledVector(this.front, FRONT + BEHIND * a.turn).addScaledVector(this.up, -1.6); D.set(0.35, -0.8, 0.5).normalize();
+      a.at.copy(centre).addScaledVector(this.near, FRONT + BEHIND * a.turn).addScaledVector(UP, -1.1); D.set(0.35, -0.8, 0.5).normalize();
     } else {
       centre.addScaledVector(this.front, (a.gem ? -BEHIND * a.turn + (looks && !a.turn ? LOOKING : 0) : 0) + far);
       A.copy(this.across).multiplyScalar(r); B.copy(this.lean).multiplyScalar(r); const c = Math.cos(angle), s = Math.sin(angle);

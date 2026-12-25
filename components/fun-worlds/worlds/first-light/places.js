@@ -62,8 +62,19 @@ export function onArm(s, v = 0, h = 0) {
   const x = 4.2 + (r + v * w) * Math.cos(t) * 1.12, y = 13.9 + (r + v * w) * Math.sin(t), lean = clamp(s * 7);
   return [x, (y - 0.7) * (1 - lean * (1 - Math.cos(TILT))) + h * Math.sin(TILT) * lean, -(y - 0.7) * Math.sin(TILT) * lean + h - 62 * s ** 1.2];
 }
-/** A task that landed and waits to be accepted: on the first light behind the prism, in the lane of its urgency; a full lane goes on above itself. */
-export const atExit = (n, priority, breath) => onArm(0.048 + (n % 7) * 0.0135, (bandOf(priority) ?? -1.5) * 1.1, 2.2 + breath + Math.floor(n / 7) * 2.1);
+/**
+ * A task that landed and waits to be accepted: on the first light behind the prism, in the lane of its urgency; a full lane goes on above itself.
+ * What nobody rated stands lower and in the gaps between the others.
+ */
+export function atExit(n, priority, breath) {
+  const band = bandOf(priority), up = breath + Math.floor(n / 7) * 2.1, s = 0.048 + (n % 7) * 0.0135;
+  return band === null ? onArm(s + 0.0067, 0.26, 0.1 + up) : onArm(s, band * 1.1, 2.2 + up);
+}
+/** Where the name of these tasks hangs on a phone: under the ring, for beside it a phone has no room. */
+export const EXIT_NAME = [17, -10.2, 0];
+/** The ring of a landing and the prism as circles that names keep off. */
+export const ringBody = () => [[0, 0, 0, 5.4], ...Array.from({ length: 18 }, (_, i) => { const r = RING.inner + RING.step * (RING.rows - 1) / 2, a = i / 18 * TAU;
+  return [Math.cos(a) * r, Math.sin(a) * r, -0.6, 2.4]; })];
 
 /**
  * The stars. list: finished.list; count: how many tasks are done, which can be more than are listed: those are stars without a name.
@@ -102,7 +113,7 @@ export const goesBack = (from, to) => ORDER.indexOf(to) < ORDER.indexOf(from);
 export function wayPoints(from, to, light) {
   const way = `${from}>${to}`, a = LENSES.indexOf(from), b = LENSES.indexOf(to);
   if (way === 'accept>done') return [EXIT, onArm(0.09, 0.1, 1), onArm(0.13, 0, 0.5), onArm(0.19, -0.05, 0), onArm(0.27, -0.2, 0), onArm(0.36, 0, 0)];
-  if (way === 'done>version') return [onArm(0.08, -0.9, 0.5), plus(onArm(0.03, -0.9, 3), [0, 5, 2]), plus(CROWN, [6, 1.4, 1.5]), plus(CROWN, [1.5, 0.5, 0.3])];
+  if (way === 'done>version') return [onArm(0.08, -0.9, 0.5), plus(onArm(0.03, -0.9, 3), [0, 5, 2]), plus(CROWN, [5, -1.9, 1.5]), plus(CROWN, [1.4, -0.3, 0.3])];
   if (way === 'landing>accept') return [HEART, onArm(0.012, 0, 0.8), EXIT];
   const placeOf = (key, i) => (i < 0 ? STOP[key] ?? HEART : onLight(light.at[i], light)), start = placeOf(from, a), end = placeOf(to, b);
   if (way === 'waiting>landing') return [start, ENTRY, HEART];

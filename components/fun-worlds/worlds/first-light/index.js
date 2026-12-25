@@ -6,7 +6,7 @@ import { Crew } from './crew.js';
 import { Heart } from './heart.js';
 import { DIAL, SHELL } from './light.js';
 import { Others } from './others.js';
-import { CROWN, TALL_AZ, WAYS, goesBack, landingLine, lightOf, onArm, onLight, wayPoints } from './places.js';
+import { CROWN, EXIT_NAME, TALL_AZ, WAYS, goesBack, landingLine, lightOf, onArm, onLight, ringBody, wayPoints } from './places.js';
 import { River } from './river.js';
 import { Sky } from './sky.js';
 import { Waits } from './waits.js';
@@ -26,13 +26,13 @@ class FirstLight {
     this.shell = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), kit.light(SHELL, { uLife: { value: 0 } }, { side: THREE.DoubleSide }));
     this.shell.visible = false; this.shell.renderOrder = 8; this.shell.frustumCulled = false; kit.scene.add(this.shell); this.born = -99;
     this.dial = kit.pool(kit.own(new THREE.PlaneGeometry(1, 1)), { aPos: 4, aCol: 4, aArg: 4 }, 2, kit.light(DIAL), { order: 7 });
-    this.fixed = [{ id: 'landing', along: landingLine().map(v), size: 2.8 },
+    this.fixed = [{ id: 'landing', along: landingLine().map(v), size: 2.8, body: ringBody() },
       { id: 'station:landing', at: v([0, 0, 0]), size: 4.4, label: false },
       { id: 'station:version', at: v(CROWN), size: 1.5, label: false },
-      { id: 'station:accept', at: v(onArm(0.075, 0, 1)), size: 1.8, side: 'below' },
-        { id: 'station:done', at: v(onArm(tall ? 0.34 : 0.2, 0.7, 0)), size: 3, side: 'above' }];
+      { id: 'station:accept', at: v(onArm(0.075, 0, 1)), size: 1.8, side: 'below', anchor: tall ? v(EXIT_NAME) : undefined },
+      { id: 'station:done', at: v(onArm(tall ? 0.34 : 0.2, 0.7, 0)), size: 3, side: 'above' }];
     this.star = { id: '', at: this.fixed[2].at, size: 1.45, label: !tall, side: 'right' };          // the active version by its number
-    this.kept = { id: 'extra:milestone', at: v(onArm(0.085, 1.05, 1)), size: 0.95, label: false };
+    this.kept = { id: 'extra:milestone', at: v(tall ? onArm(0.062, 1.55, 1) : onArm(0.085, 1.05, 1)), size: 0.95, label: false };
     this.entry = v(onLight(0, this.light));
     this.since = { id: 'extra:since', at: v(onLight(this.light.at[0] + 6, this.light)), size: 0.9, label: true, side: 'above' };
   }
@@ -110,6 +110,7 @@ class FirstLight {
   }
   /** The light itself, and where it meets the glass. */
   #light(dt) {
+    if (this.tall && this.crew.piles.accept) this.kit.lights.beam(this.fixed[3].at, this.fixed[3].anchor, 0.05, 0.05, this.kit.ink.pale, 0.3, 'line');
     const { kit, heart, state, river } = this, l = river.levels[5]; river.frame(dt, { fail: heart.fail, swing: heart.swing,
       lit: state.tasks.length + state.agents.length > 0 });
     heart.uniforms.uFlow.value = Math.min(1, river.out); kit.lights.glow(this.entry, 1.2 + l * 1.9 + heart.flash * 8, kit.dark ? kit.ink.pale : kit.ink.violet,
@@ -142,7 +143,14 @@ class FirstLight {
     const out = this.state.landing ? [this.fixed[0]] : [this.fixed[1]];
     const { release, needsYou } = this.state.project; out.push(...this.fixed.slice(2), this.kept);
     if (release) out.push(this.star); if (needsYou) out.push(this.waits.thing); if (this.since.words) out.push(this.since);
-    this.crew.things(out); out.push(...this.streams.things()); this.others.things(out); return out;
+    this.crew.things(out); if (this.tall) this.#short(out); out.push(...this.streams.things()); this.others.things(out); return out;
+  }
+  /** A phone shows nine names. Beside the alarm of an agent that stopped there is no room for all stations, so the first two share a name. */
+  #short(out) {
+    const [idea, refine] = ['idea', 'refine'].map((k) => out.find((e) => e.id === `station:${k}`)), joined = this.state.agents.some((a) => a.stopped);
+    refine.label = joined ? false : undefined; idea.words = undefined; idea.rank = joined ? 580 : undefined; if (!joined) return;
+    const [a, b] = ['idea', 'refine'].map((k) => this.state.stations.find((s) => s.key === k)), number = (s) => (s.known ? s.count ?? 0 : '');
+    idea.words = { head: a.name, text: `${number(a)} · ${b.name} ${number(b)}`.trim() };
   }
   finishedAt() { return this.arm && !this.arm.word ? { places: this.arm.places, count: this.state.done.listed, size: 0.3 } : null; }
   view(id) {

@@ -11,6 +11,7 @@ const CUT = { idea: 0, refine: 0.18, ready: 0.6, build: 0.72, review: 0.85, wait
 const MOST = 420, CROWDED = 12;                                      // shortcut: gems that can be drawn; more than so many on a lens are a pile of smaller ones
 const SIZE = { busy: 1.04, tight: 0.9, idea: 0.82, one: 0.8, pile: 0.47 }, CELL = { busy: 3.3, tight: 2.75, one: 2.2, pile: 1.25 };
 const SEED = 0.3;                                                    // a task in the glass of the prism is a light of this size
+const TURN = 0.028;                                                  // how fast the gems go round their lens
 const TIGHT = 7;                                                     // so many gems in work at one lens move closer together
 const COOL = 0.62;                                                   // on the light page a gem without a rating is pale violet: white would have no facets
 const P = new THREE.Vector3(), V = new THREE.Vector3(), S = { x: 0, y: 0, z: 0 };
@@ -29,6 +30,7 @@ export class Crew {
     this.facing = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)));
     this.centres = Object.fromEntries(LENSES.map((k) => [k, lensAt(k, light)])); this.shapes = Object.fromEntries(LENSES.map((k) => [k, seats([])]));
     this.rims = Object.fromEntries(LENSES.map((k) => [k, this.shapes[k].rim]));
+    this.face = { u: x, v: y };
     this.tasks = kit.cast({ place: (d, out, a) => this.#place(d, out, a), way: (a, from, to) => ways[`${from}>${to}`] ?? null,
       exit: (a) => { const s = starOf(a.data.key);
         return s && kit.path([a.at, { x: (a.at.x + s.x) / 2, y: (a.at.y + s.y) / 2 + 4, z: (a.at.z + s.z) / 2 + 6 }, s]); } });
@@ -73,7 +75,7 @@ export class Crew {
     }
     const seed = a.seed ?? 0.5;
     [out.x, out.y, out.z] = d.station === 'accept' ? atExit(seat.lane, d.priority, Math.sin(t * 0.5 + seed * 9) * 0.12)
-      : onLens(seat, t * 0.028, this.light, this.centres[d.station] ?? this.centres.idea);
+      : onLens(seat, t * TURN, this.light, this.centres[d.station] ?? this.centres.idea);
   }
 
   frame(dt) {
@@ -111,16 +113,23 @@ export class Crew {
   /** What can be pointed at, with live places. */
   things(out) {
     for (const k of LENSES) {
-      const r = this.shapes[k].reach, e = this.#entry(`station:${k}`, () => ({ at: new THREE.Vector3(...this.centres[k]), anchor: new THREE.Vector3(),
-        side: this.tall ? 'right' : 'below' }), r);
-      // its name hangs on the outer edge of the pile, right of the way on a phone and below it on a wide page, so all of them stand in their order
-      if (this.tall) e.anchor.copy(this.beside).multiplyScalar(r + 0.4).add(e.at);
-      else e.anchor.set(e.at.x + (k === 'waiting' ? 2.4 : 0), e.at.y - r - 0.3, e.at.z);        // the last one makes room for the name before it
+      // its name hangs on the outer edge of the pile, below it on a wide page and beside it on a phone: right of the way, but left where the ring is near
+      const left = k === 'review' || k === 'waiting', e = this.#entry(`station:${k}`, () => ({ at: new THREE.Vector3(...this.centres[k]),
+        anchor: new THREE.Vector3(), side: this.tall ? left ? 'left' : 'right' : 'below' }), this.shapes[k].reach);
+      if (this.tall) P.copy(this.beside).multiplyScalar(left ? -1 : 1); else P.set(0, -1, 0);
+      e.anchor.copy(e.at).addScaledVector(P, this.#edge(k, P) + 0.3); if (!this.tall && k === 'waiting') e.anchor.x += 2.4;       // room for the name before it
       out.push(e);
     }
     for (const a of this.tasks) if (!a.leaving)
       out.push(this.#entry(a.id, () => ({ at: a.at }), (a.data.station === 'landing' ? SEED : a.size ?? 0.7) + 0.2, a.at));
     this.birds.things(out);
+  }
+  /** How far a lens and its gems with their rings of steps reach in one direction. */
+  #edge(k, to) {
+    const x = this.face.u.dot(to), y = this.face.v.dot(to), turn = this.kit.t * TURN; let far = this.shapes[k].rim * Math.hypot(x, y);
+    for (const t of this.piles[k] ?? []) { const { a, r } = this.seats.get(t.id);
+      far = Math.max(far, (Math.cos(a + turn) * x + Math.sin(a + turn) * y) * r + (this.helpers.has(t.key) ? 1.6 : 0.8)); }
+    return far;
   }
   #entry(id, make, size, at = null) {
     let e = this.entries.get(id); if (!e || (at && e.at !== at)) { if (this.entries.size > 900) this.entries.clear(); e = { id, ...make() };

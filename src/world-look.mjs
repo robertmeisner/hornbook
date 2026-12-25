@@ -70,7 +70,15 @@ function aboutOf({ id, folder }) {
 function make(folder, given) {
   if (fs.existsSync(folder)) throw new Error(`${given} is already there; give a new folder a name of its own`);
   fs.cpSync(path.join(SHARED, 'worlds', '_template'), folder, { recursive: true });
-  console.log(`${given} holds a complete small world now.\nLook at it:  hb world look ${given}\nCheck it:    hb world check ${given}\nHow to go on: hb guide ui-fun-worlds\nEvery call and every fact: ${path.join(SHARED, 'WORLD.md')} and STATE.md beside it`);
+  console.log([`${given} holds a complete small world now. The order of work:`,
+    '1. Read or ask what the person wants to see, and read hb guide ui-fun-worlds.',
+    `   Every call and every fact: ${path.join(SHARED, 'WORLD.md')} and STATE.md beside it`,
+    `2. Change one thing at a time in ${path.join(given, 'index.js')}.`,
+    `3. Look at it after each change, the hard moments too: hb world look ${given}`,
+    `4. Check it until nothing must be changed: hb world check ${given}`,
+    `5. Then its picture (${path.join(given, 'thumb.jpg')}), its name and one sentence (${path.join(given, 'world.json')}), and a LICENSE file in the folder.`,
+    '6. Add it to a project, in the folder of that project: hb component add <id> worlds --local <folder in the project>, or --git <address>; then hb upgrade',
+  ].join('\n'));
   return 0;
 }
 async function look(folder, given, port) {

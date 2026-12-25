@@ -1037,14 +1037,18 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     },
     async component() {
       const { addComponent, setComponent } = await import('../src/edit.mjs');
+      const { componentNext, componentOf } = await import('../src/component-next.mjs');
       const [sub, id, ...rest] = args;
+      const before = sub === 'remove' ? componentOf(project, id) : null;
       if (sub === 'add') addComponent(project, id, rest[0], { git: opts.git, local: opts.local, path: opts.path });
       else if (sub === 'remove') setComponent(project, id, null);
       else if (sub === 'enable') setComponent(project, id, { enabled: true });
       else if (sub === 'disable') setComponent(project, id, { enabled: false });
       else if (sub === 'set') setComponent(project, id, { [rest[0]]: JSON.parse(rest[1]) });
       else throw new Error(USAGE);
-      console.log(`${manifestName(project)} updated; run hb build to produce a candidate`);
+      // Setting `enabled` is switching on or off in other words.
+      const action = sub === 'set' && rest[0] === 'enabled' ? (JSON.parse(rest[1]) ? 'enable' : 'disable') : sub;
+      console.log(componentNext(action, id, before ?? componentOf(project, id), manifestName(project)).join('\n'));
     },
     async recover() {
       if (args.length === 1 && args[0] === 'run-journal' && Object.keys(opts).every(k =>

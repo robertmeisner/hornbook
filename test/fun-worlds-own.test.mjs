@@ -225,6 +225,9 @@ test('hb world new and hb world look need no project and no source: the look pag
   const made = await hb(['world', 'new', 'harbour'], home).ended;
   assert.equal(made.code, 0, made.out + made.err);
   assert.deepEqual(fs.readdirSync(folder).sort(), ['index.js', 'thumb.jpg', 'world.json']);
+  // DH-2954: the order of work to the end, one step after the other.
+  const at = ['what the person wants to see', 'WORLD.md', 'one thing at a time', 'hb world look harbour', 'hb world check harbour', 'thumb.jpg', 'world.json', 'LICENSE', 'hb component add <id> worlds', 'hb upgrade'].map((step) => made.out.indexOf(step));
+  assert.ok(at.every((place, i) => place > (at[i - 1] ?? -1)), `${at}\n${made.out}`);
   const again = await hb(['world', 'new', 'harbour'], home).ended;
   assert.notEqual(again.code, 0); assert.match(again.err, /harbour.*already/);
 

@@ -16,22 +16,26 @@ const LOGIN = step('claude-login', 'Claude Code is not signed in', 'person', 'cl
 const doctorOf = (extra = {}) => ({ components: [{ id: 'archon', installed: true, authenticated: 'codex true, claude true', active: 'n/a' }], nextSteps: [], drift: [], warnings: [], ...extra });
 
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replace(/\s+/g, ' ').trim();
-// The first line and the entries of the list under it, as a person reads them.
+// The text a button hands over, as the browser gives it to copy.mjs: nothing but the escaped signs is markup.
+const HAND = / <span class="hand-over"><span class="hand-text" hidden>([^<]*)<\/span><button type="button" data-copy=[^<]*<\/button><\/span>/;
+const plain = (html) => html.replaceAll('&#39;', "'").replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+// The first line and the entries of the list under it, as a person reads them, without the button for an agent.
 function topOf(body) {
   const top = /<h1>Setup<\/h1>[\s\S]*?<div class="setup-first">([\s\S]*?)<\/div>/.exec(body)?.[1] ?? '';
-  return { line: text(/<p class="setup-verdict">([\s\S]*?)<\/p>/.exec(top)?.[1] ?? 'no first line'), entries: [...top.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(([, li]) => text(li)) };
+  return { line: text(/<p class="setup-verdict">([\s\S]*?)<\/p>/.exec(top)?.[1] ?? 'no first line'), entries: [...top.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(([, li]) => text(li.replace(HAND, ''))) };
 }
 // The settled view of one project; `doctor` is the report, or a promise the test settles itself with `wait: false`.
-async function top({ doctor = doctorOf(), release = RELEASE, profiles = null, journal = '', env = {}, wait = true } = {}) {
-  const project = { key: 'shop', name: 'shop', dir: path.join(TEST_TMP, 'shop'), release: 'rel-1', ledger: 'a'.repeat(40) };
+async function body({ name = 'shop', doctor = doctorOf(), release = RELEASE, profiles = null, journal = '', env = {}, wait = true } = {}) {
+  const project = { key: 'shop', name, dir: path.join(TEST_TMP, 'shop'), release: 'rel-1', ledger: 'a'.repeat(40) };
   const setup = { doctor: async () => doctor, release: () => release, profiles: () => profiles, journal: () => journal, manifest: () => ({}), settings: () => ({}), bases: () => [],
     pluginSkills: () => [], origin: () => null, task: async () => ({}), env };
   const render = () => SETUP_VIEW.route({ project, parts: ['p', 'shop', 'setup'], ctx: { now: 0 }, setup });
   const first = await render();
-  if (!wait) return topOf(first);
+  if (!wait) return first;
   await Promise.all([project.setupDoctor.settled, project.setupScript.settled]);
-  return topOf(await render());
+  return render();
 }
+const top = async (given) => topOf(await body(given));
 
 test('nothing to repair: the first line says so beside the number of warnings', async () => {
   const seen = await top({ doctor: doctorOf({ warnings: ['a first advice', 'a second advice'] }) });
@@ -46,6 +50,20 @@ test('two actors: a step a person takes stands beside one an agent takes, each w
   assert.deepEqual(seen.entries, [
     'The project is not trusted by Codex. A person: accept the Codex trust prompt and approve the hooks with /hooks.',
     'Pinned tool rtk is not installed. An agent: run hb tools']);
+});
+
+test('DH-2954: a repair for an agent has a button with the whole text, one for a person has none, and a name stays text', async () => {
+  const name = 'Tom\'s "shop" <img src=x> & co';
+  const html = await body({ name, doctor: doctorOf({ drift: ['a'], nextSteps: [
+    step('codex-trust', 'the project is not trusted by Codex', 'person', 'accept the Codex trust prompt'),
+    { ...step('tool-rtk', 'pinned tool rtk is not installed', 'agent', 'hb tools'), check: 'hb doctor shows rtk as installed' }] }) });
+  const list = /<ul class="setup-problems">([\s\S]*?)<\/ul>/.exec(html)[1], hands = [...list.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(([, li]) => (HAND.test(li) ? plain(HAND.exec(li)[1]) : null));
+  assert.equal(hands.length, 3); assert.equal(hands[0], null, 'a person takes this one');
+  assert.doesNotMatch(list, /<img/);
+  assert.ok(hands[1].startsWith(`In the project ${name}: repair this: Pinned tool rtk is not installed.`), hands[1]);
+  for (const part of ['First read hb guide', 'Take this step: hb tools\n', 'Done when: hb doctor shows rtk as installed\n', 'costs money, publishes something or needs a sign-in']) assert.ok(hands[1].includes(part), `${part}: ${hands[1]}`);
+  assert.match(hands[2], /harness file is not as the release has it[^]*Done when: hb doctor no longer reports it/, 'a repair without a check of its own has the general one');
+  assert.match(html, /<script type="module" src="\/hb-ui\/fun\/copy\.mjs">/);
 });
 
 test('one thing once: a signed-out account both doctor and the jobs report is one entry, with the jobs it stops and the command', async () => {

@@ -26,6 +26,7 @@ import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
 import { BUILD_MODEL } from '../components/backlog/lib/format.mjs';
 import { PARALLEL_DEFAULTS } from '../components/backlog/lib/groom.mjs';
 import { taskSizeFacts } from '../components/backlog/lib/task-size-line.mjs';
+import { repairPrompt } from './agent-prompt.mjs';
 import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
 import { lockPath, manifestPath, statePath } from './names.mjs';
 import { releasePath } from './project.mjs';
@@ -156,7 +157,7 @@ function doctorFields(report) {
   const d = obj(report), q = obj(d.quota), p = obj(d.profiles);
   return {
     ...pick(d, ['previous']), versions: pick(d.versions, ['hb', 'order', 'note', 'merge']),
-    ...(Array.isArray(d.nextSteps) && { nextSteps: d.nextSteps.map((s) => pick(s, ['id', 'what', 'actor', 'step'])).filter((s) => plain(s.id) && plain(s.what) && plain(s.step)) }),
+    ...(Array.isArray(d.nextSteps) && { nextSteps: d.nextSteps.map((s) => pick(s, ['id', 'what', 'actor', 'step', 'check'])).filter((s) => plain(s.id) && plain(s.what) && plain(s.step)) }),
     rtk: pick(d.rtk, ['codexHook', 'hookVersion', 'pin']),
     drift: typeof d.drift === 'number' ? d.drift : list(d.drift).length,
     warnings: typeof d.warnings === 'number' ? d.warnings : list(d.warnings).length,
@@ -318,14 +319,16 @@ const sourcesFold = (project, parts) => `<details class="setup-sources"><summary
   parts.map((p) => [`<strong>${esc(p.title)}</strong>`, p.sources.map((s) => `${esc(s.label)}${s.pending ? ' (being computed)' : ''}`).join(', '), guideLinks(project, GUIDE[p.id])]), { whole: true })}</details>`;
 
 // DH-2883: the first line under the heading: whether anything needs repair, how many warnings doctor gave, and each repair
-// with who takes it. A step that is one command is shown as one.
+// with who takes it. A step that is one command is shown as one. DH-2954: one for an agent has a button that copies the
+// text to hand over; src/ui-assets/fun/copy.mjs answers the press.
 const COMMAND = /^(?:[A-Z_]+=\S+ )*(?:hb|claude|codex|npm|npx|git) [^,;()]+$/;
 const stepText = (step) => (COMMAND.test(step) ? `run <code>${esc(step)}</code>` : `${esc(step)}${step.endsWith('.') ? '' : '.'}`);
-function firstLine(items, unknown, doctor) {
+const handOver = (project, item) => ` <span class="hand-over"><span class="hand-text" hidden>${esc(repairPrompt(project.name, item))}</span><button type="button" data-copy="Copy for an agent" aria-label="Copy the text for an agent: ${esc(item.what)}">Copy for an agent</button></span>`;
+function firstLine(project, items, unknown, doctor) {
   const n = doctor.value?.warnings;
   const gave = doctor.value ? ` <span class="gave"><code>hb doctor</code> gave ${n ? `${n} warning${n === 1 ? '' : 's'}; the command prints ${n === 1 ? 'it' : 'them'}.` : 'no warning.'}</span>` : '';
-  const rows = items.map((i) => `<li>${esc(i.what)}. <span class="who">${i.actor === 'person' ? 'A person' : 'An agent'}:</span> ${stepText(i.step)}</li>`);
-  return `<div class="setup-first"><p class="setup-verdict"><strong>${esc(verdictOf(items, unknown))}</strong>${gave}</p>${rows.length ? `<ul class="setup-problems">${rows.join('')}</ul>` : ''}</div>`;
+  const rows = items.map((i) => `<li>${esc(i.what)}. <span class="who">${i.actor === 'person' ? 'A person' : 'An agent'}:</span> ${stepText(i.step)}${i.actor === 'person' ? '' : handOver(project, i)}</li>`);
+  return `<div class="setup-first"><p class="setup-verdict"><strong>${esc(verdictOf(items, unknown))}</strong>${gave}</p>${rows.length ? `<ul class="setup-problems">${rows.join('')}</ul>` : ''}</div>${items.some((i) => i.actor !== 'person') ? '<script type="module" src="/hb-ui/fun/copy.mjs"></script>' : ''}`;
 }
 
 // ---- The parts ---------------------------------------------------------------------------------------------------
@@ -747,7 +750,7 @@ async function setupView(project, readers, signal, now) {
   const all = { ...read, doctor, start, brief, updates, env, work, change, repairs, known: !why };
   const parts = [workPart, accountsPart, modelsPart, profilesPart, releasePart, componentsPart, settingsPart, rolesPart].map((render) => render(project, all));
   return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
-${firstLine(repairs, gap && { pending: Boolean(doctor.pending), why: gap }, doctor)}
+${firstLine(project, repairs, gap && { pending: Boolean(doctor.pending), why: gap }, doctor)}
 ${whereLine(project, read.origin.value)}
 ${warning}<nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
 ${waiting.length ? `${REFRESH}${waitingFor('Some parts are still being computed', { since: Math.min(...waiting.map((s) => s.since)), now, cls: 'note' })}\n` : ''}<div class="setup">
@@ -788,6 +791,9 @@ div.setup{display:grid;gap:18px}
 .setup-problems{margin:8px 0 0;padding:10px 14px 10px 30px;border:1px solid color-mix(in srgb,var(--warn) 22%,transparent);border-radius:var(--radius);background:var(--warn-bg);color:var(--warn);font-size:var(--text-sm);overflow-wrap:anywhere}
 .setup-problems li+li{margin-top:4px}
 .setup-problems .who{font-weight:600}
+.hand-over button{min-height:28px;padding:0 var(--space-3);border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--panel);color:var(--text);font:inherit;font-size:var(--text-xs);cursor:pointer}
+.hand-over button:hover{border-color:var(--accent)}
+.hand-text:not([hidden]){display:block;margin:var(--space-2) 0;white-space:pre-wrap;color:var(--text)}
 .setup .to-repair{display:block;margin-top:3px;font-size:var(--text-xs);font-weight:600;color:var(--warn)}
 .setup .key{font-size:var(--text-xs);color:var(--muted)}
 .setup .no-limit>summary,.more-rows>summary{cursor:pointer}
@@ -851,7 +857,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 export const SETUP_VIEW = {
   id: 'setup', label: 'Setup', manual: 'setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
-  help: "<strong>Setup</strong> says first, read-only, whether anything needs repair, then how your work runs and how the harness is set up. The first line reads Nothing needs repair, or how many things do, and lists each one once: what is wrong, whether a person or an agent repairs it, and the step. It joins what hb doctor reports with what stops a job. Beside it stands how many warnings hb doctor gave; most need nothing, and the command prints them. While hb doctor is being read, or when it cannot be read, the line says that it is not known yet or not known. How your work runs has one line per job (Building, Reviewing, Fixing, Grooming and Settling findings) with its provider, model, effort, the account or key it signs in with and a ready or problem sign. The profile runs use is the one the newest run in the project's run journal names, else the roster's default when runs can select one; with neither, runs use the release's own mapping. A job's pick comes from that profile's mapping, else the release's mapping, else the release default, which Models labels for steps not listed. Accounts and keys lists the accounts hb signs in with and, in a table of their own, the keys, each with what needs it. A key is present; not set, in amber, when this project's work needs it now; or not set, not used, in grey, when it does not. Run profiles lists each profile's routes (an API key or a CLI sign-in), whether each is ready, and marks the profile recent runs use and the default; an API key is named key found or key not found, as hb ui finds it in the environment it was started in, which does not prove API access; hover the label for what it means for runs. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. "
+  help: "<strong>Setup</strong> says first, read-only, whether anything needs repair, then how your work runs and how the harness is set up. The first line reads Nothing needs repair, or how many things do, and lists each one once: what is wrong, whether a person or an agent repairs it, and the step. Copy for an agent copies a text you can hand to your agent, with the project, the fault, the step and the check. It joins what hb doctor reports with what stops a job. Beside it stands how many warnings hb doctor gave; most need nothing, and the command prints them. While hb doctor is being read, or when it cannot be read, the line says that it is not known yet or not known. How your work runs has one line per job (Building, Reviewing, Fixing, Grooming and Settling findings) with its provider, model, effort, the account or key it signs in with and a ready or problem sign. The profile runs use is the one the newest run in the project's run journal names, else the roster's default when runs can select one; with neither, runs use the release's own mapping. A job's pick comes from that profile's mapping, else the release's mapping, else the release default, which Models labels for steps not listed. Accounts and keys lists the accounts hb signs in with and, in a table of their own, the keys, each with what needs it. A key is present; not set, in amber, when this project's work needs it now; or not set, not used, in grey, when it does not. Run profiles lists each profile's routes (an API key or a CLI sign-in), whether each is ready, and marks the profile recent runs use and the default; an API key is named key found or key not found, as hb ui finds it in the environment it was started in, which does not prove API access; hover the label for what it means for runs. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. "
     + 'The words: a <dfn>job</dfn> is a kind of work a run does, such as building or reviewing, done by one workflow step. A <dfn>provider</dfn> is the service whose model does a step, such as claude, codex or pi. A <dfn>model</dfn> is the AI model the provider runs for a step, such as opus or sonnet. An <dfn>effort</dfn> is how hard the model thinks on a step, from low to high. An <dfn>account or key</dfn> is how hb signs in to a provider: an account signed in on this machine, or a key set in its environment. A <dfn>profile</dfn> is a named setup a run can choose, with its own accounts, keys and models. '
     + "Every time reads like 14 Dec 2026, 19:14 UTC. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. While hb doctor or the roles are still being read, a sliding bar, a clock of how long the read has run and a countdown to the next look show at the top and in each place that waits for hb doctor, and the page reloads itself every 5 seconds. Updates on GitHub, under Release, says whether the hb source checkout's GitHub origin has a newer release or newer source: the page checks it at most once a day, only after 15 minutes with no runs in progress in the named projects, and every page reads the stored answer; when the lookup needs sign-in it says how to check by hand. Under Components, a sign names what the first line lists for that part, such as a version other than the pinned one. Under Settings, each setting reads in words with its key beside it; a limit so high that nothing reaches it reads practically no limit, and opens to its number. On a phone, a long table shows its first rows and every row with a sign; the line under it opens the rest. The view changes no setting and never shows a key's value.",
   route: ({ project, parts, setup, signal, ctx }) => {

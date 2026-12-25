@@ -77,9 +77,10 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     const others = [...document.querySelectorAll('.topbar *,.phone-place,.fun-part,.fun-time,.sidebar')].filter((el) => el.checkVisibility()).map(box);
     const closed = { words: control.innerText.trim(), picture: box(control.querySelector('svg')).width >= 16, high: a.height, beside: a.top < b.bottom && b.top < a.bottom && a.left >= Math.max(...words.map((w) => w.right)), first: a.top >= 0 && a.bottom <= innerHeight && a.right <= innerWidth, covers: [...words, ...others].filter((o) => meets(a, o)).length };
     control.click();
+    document.querySelectorAll('#fun-choice ul details').forEach((d) => { d.open = true; });
     const list = document.querySelector('#fun-choice>ul'), l = box(list), reached = [...list.querySelectorAll('a,button')].map((el) => { el.scrollIntoView({ block: 'nearest' }); const r = box(el); return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
-    const cut = [...list.querySelectorAll('code,p,b,span')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline').map((el) => el.textContent);
-    const open = { inside: l.left >= 0 && l.right <= innerWidth && l.bottom <= innerHeight, reached: reached.every(Boolean), buttons: list.querySelectorAll('[data-copy]').length, pictures: list.querySelectorAll('a img').length, cut, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    const cut = [...list.querySelectorAll('code,p,b,span,summary,details,mark')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline').map((el) => el.textContent);
+    const open = { inside: l.left >= 0 && l.right <= innerWidth && l.bottom <= innerHeight, reached: reached.every(Boolean), texts: list.querySelectorAll('.fun-prompt [data-copy]').length, buttons: list.querySelectorAll('.fun-typed [data-copy]').length, pictures: list.querySelectorAll('a img').length, cut, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     control.click();
     return { closed, open };
   };
@@ -93,7 +94,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
         const { closed, open: list } = await see(choice), what = `${on ? 'with' : 'without'} worlds at ${width}`;
         assert.ok(closed.high >= 40, `${what}: ${closed.high} pixels high`);
         assert.deepEqual({ ...closed, high: 40 }, { words: '3D worlds', picture: true, high: 40, beside: true, first: true, covers: 0 }, what);
-        assert.deepEqual(list, { inside: true, reached: true, buttons: on ? 2 : 4, pictures: on ? 6 : 0, cut: [], sideways: 0 }, what);
+        assert.deepEqual(list, { inside: true, reached: true, texts: 2, buttons: on ? 2 : 4, pictures: on ? 6 : 0, cut: [], sideways: 0 }, what);
       });
     }
   });
@@ -104,7 +105,23 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     await open(`${page.url}live`, { width: 390, preload }, async (see) => {
       await see(() => { document.querySelector('#fun-choice>summary').click(); return true; });
       // The page's own script answers the press once it has loaded.
-      assert.deepEqual(await see(() => { const button = document.querySelector('#fun-choice [data-copy]'); if (!globalThis.copied) { button.click(); return null; } return button.textContent === 'Copied' && { copied: globalThis.copied, open: document.getElementById('fun-choice').open }; }), { copied: 'hb component enable fun-worlds', open: true });
+      assert.deepEqual(await see(() => { const button = document.querySelector('#fun-choice .fun-typed [data-copy]'); button.closest('details').open = true; if (!globalThis.copied) { button.click(); return null; } return button.textContent === 'Copied' && { copied: globalThis.copied, open: document.getElementById('fun-choice').open }; }), { copied: 'hb component enable fun-worlds', open: true });
+    });
+  });
+
+  test('DH-2954: each text for an agent is copied whole, folded or open, with the name of the chosen project', async (t) => {
+    const time = clock(Date.now()), page = await serve(t, time, [project('shop', time)]);
+    const preload = "Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { (globalThis.copied ??= []).push(text); } } });";
+    for (const [at, start] of [['p/shop/live', 'In the project shop: '], ['live', 'In the project [name of the project]: ']]) await open(page.url + at, { width: 390, preload }, async (see) => {
+      const seen = await see(() => {
+        const all = [...document.querySelectorAll('.fun-prompt')];
+        if (!globalThis.copied) { document.querySelector('#fun-choice').open = true; all[0]?.querySelector('button').click(); return null; }
+        if (globalThis.copied.length === 1) { all[1].querySelector('details').open = true; all[1].querySelector('button').click(); return null; }
+        const lines = (el) => { const range = document.createRange(); range.selectNodeContents(el); return range.toString(); };
+        return { copied: globalThis.copied, shown: all.map((p) => lines(p.querySelector('details'))) };
+      });
+      assert.deepEqual(seen.copied, seen.shown, at);
+      for (const text of seen.copied) { assert.ok(text.startsWith(start), text); assert.match(text, /\n\n1\. First read hb guide[^]*\nDone when: [^]*sign-in\.$/); }
     });
   });
 

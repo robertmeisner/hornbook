@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
+import { formatOutdated, hornbookSource, outdatedReport } from '../src/outdated.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { snapshotDir } from '../src/resolve.mjs';
 import { storeDir, writeFile, writeJson } from '../src/util.mjs';
@@ -303,4 +303,65 @@ test('an allowed Git rewrite checks the effective destination and looks up the o
   } });
   assert.deepEqual(calls, [['effective', original], ['refs', original]]);
   assert.equal(rows.components[0].link, effective + '/releases/tag/v1.1.0');
+});
+
+// DH-1954: the row of hb itself. Only v<x.y.z> tags are published versions; the plain ones mark every release.
+const URL_HB = 'https://github.com/fake/hb';
+const hornbookOf = async (version, refs, { url = URL_HB, noCheck = false } = {}) => {
+  const { lookups, calls } = fakes({ refs: refs === undefined ? {} : { [url]: refs } });
+  const report = await outdatedReport(project({}), { env: envOf(storeOf('hornbook'), noCheck), lookups, hornbook: { version, url } });
+  return { row: report.hornbook, text: formatOutdated(report), calls };
+};
+
+test('hornbook row', async () => {
+  const refs = tagsText('v0.9.0', 'v0.10.0', '0.10.0', '0.11.0', 'v0.12.0-rc1');
+  const link = `${URL_HB}/releases/tag/v0.10.0`;
+  const { row, text } = await hornbookOf('0.9.0', refs);
+  assert.deepEqual(row, { id: 'hornbook', pin: '0.9.0', newest: '0.10.0', state: 'newer', link });
+  assert.match(text.split('\n').at(-1), new RegExp(`^hornbook +0\\.9\\.0 +0\\.10\\.0 +newer +${link}$`));
+  for (const version of ['0.10.0', '0.11.0']) {
+    const { row: r } = await hornbookOf(version, refs);
+    assert.deepEqual([r.newest, r.state, r.link], ['0.10.0', 'current', link], version);
+  }
+  const base = { id: 'git:https://github.com/fake/base#1', pin: '1.0.0', newest: '1.0.0', state: 'current', link: null };
+  assert.match(formatOutdated({ components: [], bases: [base], hornbook: row }).split('\n').at(-1), /^hornbook /, 'last after the bases too');
+});
+
+test('hornbook source', async (t) => {
+  const own = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const dir = project({});
+  initRepo(dir);
+  sh(dir, 'remote', 'add', 'origin', 'https://github.com/fake/origin');
+  writeJson(path.join(dir, 'package.json'), { version: '9.9.9', repository: 'https://github.com/fake/project', devDependencies: { hornbook: 'git+https://github.com/fake/entry#v9.9.9' } });
+  const cwd = process.cwd();
+  t.after(() => process.chdir(cwd));
+  process.chdir(dir);
+  const { lookups, calls } = fakes({ refs: { [own.repository]: tagsText('v0.0.1') } });
+  const { hornbook } = await outdatedReport(dir, { env: envOf(storeOf('source')), lookups, hornbook: hornbookSource() });
+  assert.deepEqual(calls, [['refs', own.repository]]);
+  assert.deepEqual([hornbook.pin, hornbook.state], [own.version, 'current']);
+
+  const cli = cliRun(storeOf('source'), ['outdated', '--json', '--project', dir], true);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal(JSON.parse(cli.stdout).hornbook.pin, own.version, 'the command passes the source');
+
+  writeJson(path.join(dir, 'package.json'), { version: '1.2.3', repository: { type: 'git', url: 'git+https://github.com/fake/fork.git' } });
+  assert.deepEqual(hornbookSource(dir), { version: '1.2.3', url: 'https://github.com/fake/fork.git' }, 'the object form npm writes');
+});
+
+test('hornbook unknown', async () => {
+  const cases = [
+    ['no published tag', /no published version/, tagsText('0.10.0', '0.11.0')],
+    ['not on GitHub', /not an unambiguous GitHub repository/, tagsText('v9.0.0'), { url: 'https://example.invalid/hb' }],
+    ['no address', /not an unambiguous GitHub repository/, undefined, { url: null }],
+    ['failed lookup', /unreachable/, undefined],
+    ['switched off', /HB_NO_UPDATE_CHECK/, tagsText('v9.0.0'), { noCheck: true }],
+  ];
+  for (const [label, reason, refs, options] of cases) {
+    const { row, text, calls } = await hornbookOf('0.9.0', refs, options);
+    assert.deepEqual([row.pin, row.newest, row.state, row.link], ['0.9.0', null, 'unknown', null], label);
+    assert.match(row.reason, reason, label);
+    assert.match(text.split('\n').at(-1), /^hornbook +0\.9\.0 +- +unknown \(/, label);
+    if (options) assert.deepEqual(calls, [], `${label}: no lookup`);
+  }
 });

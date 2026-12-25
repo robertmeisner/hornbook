@@ -35,7 +35,8 @@ test('with the worlds off nothing of them is there; switched on in one project, 
   const own = worldsIn((await page.get('/fun?project=shop')).body);
   assert.equal(own.frame, `${BASE}frame.html`);
   assert.deepEqual(own.projects, ['shop']);
-  assert.deepEqual(own.worlds.map((w) => [w.id, w.offered]), [['_template', true]]);
+  const shipped = fs.readdirSync(path.join(import.meta.dirname, '../components/fun-worlds/worlds')).sort();
+  assert.deepEqual(own.worlds.map((w) => [w.id, w.offered]).sort(), shipped.map((id) => [id, id !== '_template']), 'every world of hb, and the example only by its address');
   await plain('?project=mill');
   assert.deepEqual(worldsIn((await page.get('/fun')).body), own, 'all projects knows which one to open');
   for (const [name, type] of [['frame.html', 'text/html; charset=utf-8'], ['stage/stage.js', 'text/javascript; charset=utf-8'], ['stage/kit/ink.js', 'text/javascript; charset=utf-8'], ['three/build/three.module.js', 'text/javascript; charset=utf-8'], ['worlds/_template/index.js', 'text/javascript; charset=utf-8'], ['worlds/_template/thumb.jpg', 'image/jpeg']]) {

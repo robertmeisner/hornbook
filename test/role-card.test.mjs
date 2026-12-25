@@ -54,6 +54,12 @@ test('the printed coordinator card holds every duty of the shipped skill, the ap
   assert.match(card, /\n## Files that keep conflicting\n.*`parallel\.additive`/);
 });
 
+test('the product owner card says what to ask about what the project protects, and points to no section it leaves out', () => {
+  const card = shippedCards()['hb-po'];
+  assert.match(card, /Ask once what the project protects, from whom, what it does not worry about, and what it never does\b/);
+  assert.doesNotMatch(card, /last section|Where the detail lives/);
+});
+
 test('the coordinator card and the four cards together stay short', () => {
   const size = Object.fromEntries(ROLES.map((skill) => [skill, shippedCards()[skill].length]));
   const all = Object.values(size).reduce((sum, n) => sum + n, 0);

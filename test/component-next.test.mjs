@@ -26,7 +26,7 @@ function component(...args) {
 
 // Where a person sees each kind and the page that tells more; a kind hb does not know takes the general lines.
 const KINDS = { plugin: ['Setup', 'customising'], skills: ['Setup', 'customising'], workflows: ['Setup', 'operational-workflows'], policy: ['Setup', 'customising'], tool: ['Setup', 'customising'],
-  backlog: ['Backlog', 'tasks'], 'backlog-rules': ['Setup', 'customising'], worlds: ['Live', 'ui-fun-worlds'], novel: ['Setup', 'customising'] };
+  backlog: ['Tasks', 'tasks'], 'backlog-rules': ['Setup', 'customising'], worlds: ['Live', 'ui-fun-worlds'], novel: ['Setup', 'customising'] };
 
 test('adding a component of each kind names the way into use, the check, the place in hb ui and the guide page', () => {
   const known = /const KINDS = new Set\(\[(.*?)\]\)/.exec(fs.readFileSync(path.join(root, 'src/manifest.mjs'), 'utf8'))[1].match(/[\w-]+/g);
@@ -50,6 +50,17 @@ test('switching off, switching on, setting and removing each say what to look fo
   assert.match(gone.first, /pack is removed/);
   assert.match(gone.check, /no longer lists it/);
   assert.equal(readJson(file).components.pack, null);
+});
+
+test('after a removal or a switch-off the place in hb ui stands alone, without what a new session or run would do', () => {
+  for (const [kind, place, more] of [['skills', 'Setup', /; a new agent session loads them$/], ['workflows', 'Setup', /; its runs stand under Workflows$/], ['backlog', 'Tasks', /in hb ui$/]]) {
+    assert.match(component('add', 'part', kind, '--local', './own').see, more, `${kind}: added`);
+    for (const action of ['disable', 'remove']) {
+      const { see } = component(action, 'part');
+      assert.match(see, new RegExp(`: see that it is gone or off: ${place} in hb ui`), `${kind}: ${action}`);
+      assert.doesNotMatch(see, /session|runs|loads/, `${kind}: ${action}`);
+    }
+  }
 });
 
 test('a world from git is looked at and checked as a copy before the upgrade, and not when it goes', () => {

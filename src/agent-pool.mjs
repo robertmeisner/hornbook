@@ -22,16 +22,20 @@ const KILL_GRACE_MS = 5000;
 export const POLL_MS = 200;
 export const REPORT_MS = 5 * 60 * 1000;
 
+// The largest size class whose economy builds start one thinking level lower (DH-2925, src/economy-savings.mjs).
+const LESS_THINKING = ['S', 'M', 'off'];
+
 // Why an agentPool value is refused, or null. Each message names agentPool.
 export function agentPoolProblem(value) {
   if (value === undefined) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return 'agentPool must be an object such as { "total": 5, "roles": { "build": 2 } }';
-  const extra = Object.keys(value).filter((k) => !['total', 'roles', 'continue'].includes(k));
-  if (extra.length) return `agentPool has unknown key ${extra[0]}; it takes total, roles and continue`;
+  const extra = Object.keys(value).filter((k) => !['total', 'roles', 'continue', 'lessThinking'].includes(k));
+  if (extra.length) return `agentPool has unknown key ${extra[0]}; it takes total, roles, continue and lessThinking`;
   const { total, roles } = value;
   if (!Number.isInteger(total) || total < 1 || total > 64) return 'agentPool.total must be a whole number from 1 to 64';
   const carry = continueProblem(value.continue);
   if (carry) return carry;
+  if (value.lessThinking !== undefined && !LESS_THINKING.includes(value.lessThinking)) return 'agentPool.lessThinking must be "S", "M" or "off"';
   if (roles === undefined) return null;
   if (!roles || typeof roles !== 'object' || Array.isArray(roles)) return 'agentPool.roles must be an object of role to number';
   for (const [role, n] of Object.entries(roles)) {

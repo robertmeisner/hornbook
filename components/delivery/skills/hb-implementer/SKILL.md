@@ -21,7 +21,7 @@ The implementer claims a READY task and builds it on its own branch. A task name
 
 Check only the part you work on, run related checks together in one command and repeat none whose work is unchanged: each start costs time and unchanged work gives no new answer. Required checks still run.
 Before writing tests, use `hb-testing` to choose the smallest check that runs alone and catches each failure.
-Put a unit's new text, code or data in its own file, as the `hb-project-shape` skill says.
+Put a unit's new text, code or data in its own file (the `hb-project-shape` skill).
 A task that changes a project's own workflows component runs `hb build --dry-run` before it reports done: it applies every release-build rule, which otherwise refuses only after landing, and writes nothing in the project.
 
 ## When to stop and hand it to the coordinator
@@ -38,4 +38,4 @@ A task that changes a project's own workflows component runs `hb build --dry-run
 
 ## Where the detail lives
 
-The `hb-delivery` skill, stages 5 to 7 and "Preferred foreground delivery"; recovery from a stopped run is in the `hb-guide` skill's "When something refuses or blocks".
+The `hb-delivery` skill, stages 5 to 7 and "Preferred foreground delivery"; for a stopped run, the `hb-guide` skill's "When something refuses or blocks".

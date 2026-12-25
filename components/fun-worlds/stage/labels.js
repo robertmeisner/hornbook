@@ -1,11 +1,13 @@
 // labels.js: the one layer of labels for all worlds. labels-place.js decides where they stand; here they are made, measured, moved and faded.
 //
 // Calm comes from three habits: a label hangs on a loose lead, so small movements of its thing do not move it; one that loses its place fades out
-// and comes back at a new one instead of jumping; and one that just went waits a moment before it returns.
+// and comes back at a new one instead of jumping; and one that just went waits a moment before it returns. When the eye rests, labels that had to take
+// a second-best place glide to the one they wish for, one at a time. A failure is never faded in: it is there at once.
 import { clamp } from './kit/ease.js';
-import { doorOf, placeAll, stands } from './labels-place.js';
+import { doorOf, placeAll, stands, wishedPlace } from './labels-place.js';
 
 const LEAD = 9, LOOK_AGAIN = 0.14, WAIT = 0.7;
+const REST = 1.2;                                                   // seconds without a move of the eye, after which labels may go to better places
 const STYLE = `
 .fun-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; contain: strict;
   font: 500 12px/1.25 "Inter Tight", Inter, "Segoe UI", system-ui, sans-serif; }
@@ -34,8 +36,9 @@ const STYLE = `
 `;
 
 export class Labels {
-  constructor(host) {
-    this.host = host; this.all = new Map(); this.clock = 0; this.again = 0;
+  /** still: people asked for less motion, so a label is at its place at once and never glides there. */
+  constructor(host, still = false) {
+    this.host = host; this.still = still; this.all = new Map(); this.clock = 0; this.again = 0; this.rested = 0;
     // the same facts stand in the list
     this.layer = document.createElement('div'); this.layer.className = 'fun-labels'; this.layer.setAttribute('aria-hidden', 'true');
     this.style = document.createElement('style'); this.style.textContent = STYLE; host.append(this.style, this.layer);
@@ -47,7 +50,7 @@ export class Labels {
   #make(id) {
     const box = document.createElement('div'), head = document.createElement('b'), text = document.createElement('span'), bar = document.createElement('i');
     box.append(head, text, bar); this.layer.append(box);
-    const l = { id, box, head, text, bar, x: 0, y: 0, dx: 0, dy: 0, alpha: 0, on: false, free: 0, sign: null, w: 60, h: 24 };
+    const l = { id, box, head, text, bar, x: 0, y: 0, dx: 0, dy: 0, alpha: 0, on: false, glides: false, free: 0, sign: null, w: 60, h: 24 };
     this.all.set(id, l); return l;
   }
   /** New words are written for all labels first and measured after that, so that the page is laid out once. */
@@ -66,12 +69,11 @@ export class Labels {
   }
 
   /**
-   * One picture. items: [{ id, x, y, r, rank, must, side, style, chosen, words }] in pixels,
-     the page's free frame and walls as rectangles, `things` circles that
-   * had better stay visible. `quiet`: a flight is under way, only what must be seen stays.
+   * One picture. items: [{ id, x, y, r, rank, must, side, style, chosen, words }] in pixels, the page's free frame and walls as rectangles,
+   * `things` circles that had better stay visible. `quiet`: a flight is under way, only what must be seen stays; `moves`: the eye is not at rest.
    */
-  frame(dt, items, { walls, frame, things, most, reach, quiet = false }) {
-    this.clock += dt; this.#write(items);
+  frame(dt, items, { walls, frame, things, most, reach, quiet = false, moves = false }) {
+    this.clock += dt; this.rested = moves ? this.clock : this.rested; this.#write(items);
     const live = [];
     for (const [id, l] of this.all) {
       if (l.seen !== this.clock) { l.on = false; if (l.alpha < 0.03) { l.box.remove(); this.all.delete(id); continue; } }
@@ -79,9 +81,10 @@ export class Labels {
       this.#hang(l, dt);
     }
     if (this.again < this.clock || this.#clash(live, walls, frame)) { this.again = this.clock + LOOK_AGAIN;
-      this.#settle(live, { walls, frame, things, most, reach }); }
+      this.#settle(live, { walls, frame, things, most, reach }); if (this.clock - this.rested > REST) this.#improve(live, { walls, frame, things }); }
     for (const l of this.all.values()) {
-      const goal = l.on ? 1 : 0; l.alpha = clamp(l.alpha + Math.sign(goal - l.alpha) * dt / (goal ? 0.26 : 0.14));
+      const goal = l.on ? 1 : 0; if (l.on && l.item.words.tone === 'bad') l.alpha = 1;
+      l.alpha = clamp(l.alpha + Math.sign(goal - l.alpha) * dt / (goal ? 0.26 : 0.14));
       if (!l.on && l.alpha < 0.03 && l.stood) { l.stood = false; l.free = this.clock + (l.item.chosen ? 0 : WAIT); }
       l.box.style.opacity = l.alpha.toFixed(2); if (l.alpha > 0) l.box.style.transform = `translate3d(${Math.round(l.x)}px, ${Math.round(l.y)}px, 0)`;
     }
@@ -91,8 +94,10 @@ export class Labels {
   /** The label follows its thing on a loose lead. */
   #hang(l, dt) {
     if (!l.on && !l.stood) return;
-    const x = l.item.x + l.dx, y = l.item.y + l.dy, ex = x - l.x, ey = y - l.y, far = Math.hypot(ex, ey);
-    if (far > LEAD) { const k = (1 - LEAD / far) * (1 - Math.exp(-dt * 12)); l.x += ex * k; l.y += ey * k; }
+    const x = l.item.x + l.dx, y = l.item.y + l.dy, ex = x - l.x, ey = y - l.y; if (this.still) { l.x = x; l.y = y; l.glides = false; return; }
+    const far = Math.hypot(ex, ey), lead = l.glides ? 0 : LEAD;
+    if (far > lead) { const k = (1 - lead / far) * (1 - Math.exp(-dt * (l.glides ? 6 : 12))); l.x += ex * k; l.y += ey * k; }
+    if (far < 1) l.glides = false;
   }
   #clash(live, walls, frame) {
     const taken = [...walls];
@@ -113,6 +118,17 @@ export class Labels {
     }
   }
 
+  /** One label that does not stand where it wishes to goes there, if that place is free. */
+  #improve(live, { walls, frame, things }) {
+    for (const l of live) {
+      if (!l.on || l.glides || !l.item.side) continue;
+      const taken = [...walls, ...live.filter((o) => o.on && o !== l).map((o) => this.#rect(o))],
+        box = wishedPlace({ ...l.item, w: l.w, h: l.h }, { taken, things, frame });
+      if (!box || Math.hypot(box[0] - l.x, box[1] - l.y) < LEAD * 2) continue;
+      l.dx = box[0] - l.item.x; l.dy = box[1] - l.item.y; l.glides = true; return;
+    }
+  }
+
   /** The leads that help: only where a label does not stand right beside its thing. */
   leads(overlay, tone) {
     for (const l of this.all.values()) {
@@ -121,6 +137,11 @@ export class Labels {
       const k = Math.min(1, Math.max(0, (it.r + 3) / far)), t = it.words.tone === 'bad' ? tone.bad : it.words.tone === 'wait' ? tone.wait : tone.plain;
       const x = it.x + (ex - it.x) * k, y = it.y + (ey - it.y) * k; overlay.line(ex, ey, x, y, t, l.alpha * 0.75); overlay.dot(x, y, 2, t, l.alpha * 0.9);
     }
+  }
+  /** The id of the thing whose label is at this point of the page, or null: who touches a label means its thing. */
+  at(x, y) {
+    for (const l of this.all.values()) if (l.on && x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h) return l.id;
+    return null;
   }
   /** For tests and looks: where every label stands that can be read. */
   standing() { return [...this.all.values()].filter((l) => l.alpha > 0.5).map((l) => ({ id: l.id, text: l.box.textContent,

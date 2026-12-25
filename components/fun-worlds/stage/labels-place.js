@@ -38,16 +38,30 @@ function boxOn(it, sx, sy, off) {
   return [cx - it.w / 2, cy - it.h / 2, cx + it.w / 2, cy + it.h / 2];
 }
 
+const AIR = 6;                                                      // pixels between a new place and all that stands
 const inside = (b, f) => b[0] >= f[0] && b[1] >= f[1] && b[2] <= f[2] && b[3] <= f[3];
 
 /** Is a label that already stands somewhere still allowed to stand there? */
-export const stands = (box, taken, frame) => inside(box, frame) && !taken.some((t) => touches(box, t, 2));
+export const stands = (box, taken, frame, gap = 2) => inside(box, frame) && !taken.some((t) => touches(box, t, gap));
+
+const covers = (box, [x, y, r]) => {
+  const dx = Math.max(box[0] - x, 0, x - box[2]), dy = Math.max(box[1] - y, 0, y - box[3]);
+  return dx * dx + dy * dy < r * r;
+};
+
+/** The place right beside its thing on the side a label wishes for, when it is free now; else null. With less air than a new place has, two labels
+ * could push each other away again and again. */
+export function wishedPlace(it, { taken, things, frame }) {
+  const side = SIDES.find(([name]) => name && name === it.side); if (!side) return null;
+  const box = boxOn(it, side[1], side[2], 0);
+  return stands(box, taken, frame, AIR) && !things.some((t) => t[3] !== it.id && covers(box, t)) ? box : null;
+}
 
 /**
  * A free place for one label, or null. it: { x, y, r, w, h, side?, reach? }; taken: rectangles nobody may touch;
  * things: circles [x, y, r] that had better stay visible; lines: [x0, y0, x1, y1] of labels that already stand.
  */
-export function findPlace(it, { taken, things = [], lines = [], frame, gap = 6, reach = 160 }) {
+function findPlace(it, { taken, things = [], lines = [], frame, gap = AIR, reach = 160 }) {
   let best = null, least = Infinity;
   const middle = (frame[0] + frame[2]) / 2;
   for (const ring of RINGS) {
@@ -56,10 +70,7 @@ export function findPlace(it, { taken, things = [], lines = [], frame, gap = 6, 
       const box = boxOn(it, sx, sy, ring);
       if (!inside(box, frame) || taken.some((t) => touches(box, t, gap))) continue;
       let cost = ring + (name === it.side ? -24 : name ? 0 : 3) + (sx * (it.x - middle) < 0 ? 5 : 0);   // rather outwards than over the middle
-      for (const [x, y, r] of things) {
-        const dx = Math.max(box[0] - x, 0, x - box[2]), dy = Math.max(box[1] - y, 0, y - box[3]);
-        if (dx * dx + dy * dy < r * r) cost += 26 + Math.min(30, r * 0.5);
-      }
+      for (const t of things) if (covers(box, t)) cost += 26 + Math.min(30, t[2] * 0.5);
       const [ex, ey] = doorOf(box, it.x, it.y);
       if (ring) for (const t of taken) if (crosses(it.x, it.y, ex, ey, t)) cost += 60;
       for (const l of lines) if (crosses(l[0], l[1], l[2], l[3], box)) cost += 40;
@@ -70,7 +81,7 @@ export function findPlace(it, { taken, things = [], lines = [], frame, gap = 6, 
 }
 
 /** For a label that must be seen when nothing near its thing is free: the nearest free place of the whole window, or null. */
-function anyPlace(it, { taken, frame, gap = 6, step = 12 }) {
+function anyPlace(it, { taken, frame, gap = AIR, step = 12 }) {
   let best = null, least = Infinity;
   for (let y = frame[1]; y + it.h <= frame[3]; y += step) for (let x = frame[0]; x + it.w <= frame[2]; x += step) {
     const box = [x, y, x + it.w, y + it.h], [ex, ey] = doorOf(box, it.x, it.y), far = Math.hypot(ex - it.x, ey - it.y);

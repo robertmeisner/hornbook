@@ -13,12 +13,13 @@ export function farFromLine(x, y, line) {
 
 /**
  * How badly a spot fits the pointer: smaller is better, Infinity is out of reach.
- * A small thing in front of a big one wins, because one can only mean the big one where the small one is not.
+ * A small thing in front of a big one wins, because one can only mean the big one where the small one is not. So does a small thing that a way crosses:
+ * the way can be meant anywhere along its length.
  */
-export function misfit(x, y, spot, reach) {
+function misfit(x, y, spot, reach) {
   const far = spot.line ? farFromLine(x, y, spot.line) : Math.hypot(spot.x - x, spot.y - y), r = Math.max(2, spot.r);
   if (far - r > reach) return Infinity;
-  return far <= r ? (far / r) * reach * 0.5 + Math.min(r, 400) * 0.06 : reach * 0.5 + (far - r) + (spot.line ? 3 : 0);
+  return far <= r ? (far / r) * reach * 0.5 + Math.min(r, 400) * 0.06 + (spot.line ? 2 : 0) : reach * 0.5 + (far - r) + (spot.line ? 3 : 0);
 }
 
 /** The things in reach of a point, the best first. spots: [{ id, x, y, r, line? }]. */
@@ -26,4 +27,14 @@ export function around(spots, x, y, reach, most = 12) {
   const found = [];
   for (const s of spots) { const m = misfit(x, y, s, reach); if (m < Infinity) found.push({ spot: s, m }); }
   return found.sort((a, b) => a.m - b.m).slice(0, most).map((f) => f.spot);
+}
+
+/**
+ * The order in which a finger steps on from the first of the things around it: those of the same kind at the same place first, then the same kind,
+ * then the rest as near as they are, and the ways last. placeOf(id): a word for where a thing belongs, or null.
+ */
+export function kinFirst(ids, placeOf) {
+  const kind = (id) => id.split(':')[0], [first] = ids;
+  const far = (id) => (id === first ? 0 : kind(id) !== kind(first) ? (kind(id) === 'way' ? 4 : 3) : placeOf(id) === placeOf(first) ? 1 : 2);
+  return ids.map((id, i) => ({ id, i, far: far(id) })).sort((a, b) => a.far - b.far || a.i - b.i).map((x) => x.id);
 }

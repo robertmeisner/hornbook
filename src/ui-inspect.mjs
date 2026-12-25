@@ -39,15 +39,18 @@ export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', hom
 // commandMs }. Every command fails at its deadline or when the browser exits, so a hung browser fails instead of hanging.
 // close waits `helperMs` for the browser's helpers after the browser itself has ended. `software3d` lets pages draw 3D
 // (WebGL) on the processor, for a test that asks for it; without it a page gets no 3D at all.
-export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000, helperMs = 5000, software3d = false } = {}) {
+export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000, helperMs = 5000, software3d = false,
+  isolateSites = false } = {}) {
   const profile = fs.mkdtempSync(path.join(profileIn, prefix));
   // --disable-gpu alone still starts Chrome's software 3D renderer, which loads the system's graphics drivers before the
   // first frame; --disable-software-rasterizer leaves it out (DH-2753). The software 3D a test asks for is SwiftShader,
   // which comes with the browser and needs no graphics card (DH-2892).
   const drawing = software3d ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--disable-gpu', '--disable-software-rasterizer'];
+  // With isolateSites a frame without an origin runs in a process of its own, so one that hangs does not stop the page (DH-2899).
+  const processes = isolateSites ? ['--site-per-process'] : [];
   const child = spawn(binary, [
     '--headless', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
-    ...drawing, '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync',
+    ...drawing, ...processes, '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-default-apps', '--mute-audio', '--hide-scrollbars', '--no-proxy-server', 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true });
   let stderr = '';

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The picture of Fun mode</title>
+<script type="importmap">{ "imports": { "three": "./three/build/three.module.js" } }</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font: 400 15px/1.45 system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+  canvas, #labels { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  canvas { touch-action: none; outline: none; }
+  #labels { pointer-events: none; overflow: hidden; }
+</style>
+</head>
+<body><canvas></canvas><div id="labels"></div><script type="module" src="./stage/frame.js"></script></body>
+</html>

@@ -16,9 +16,23 @@ process.on('exit', () => fs.rmSync(BROWSER_TMP, { recursive: true, force: true, 
 // account's home. Returns { binary } or { binary: null, reason }; a HB_TEST_UI_BROWSER that names no file throws.
 export const findBrowser = (env = process.env) => shared.findBrowser({ env, variable: 'HB_TEST_UI_BROWSER', home: env.HB_TEST_REAL_HOME || env.HOME || '' });
 
+// The browser people use, for what the headless shell lacks, such as links that open a page before anyone asks for it (DH-2899): the one findBrowser
+// finds if it is no headless shell, else the newest Chromium of the Playwright cache. Returns { binary }, which is null when there is only the shell.
+export function findFullBrowser(env = process.env) {
+  const { binary } = findBrowser(env);
+  if (binary && !/headless.shell/.test(path.basename(binary))) return { binary };
+  const cache = path.join(env.HB_TEST_REAL_HOME || env.HOME || '', '.cache', 'ms-playwright'), inside = { win32: ['chrome.exe'],
+    darwin: ['Chromium.app/Contents/MacOS/Chromium', 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'] }[process.platform] ?? ['chrome'];
+  const builds = (fs.existsSync(cache) ? fs.readdirSync(cache) : []).filter((name) => /^chromium-\d+$/.test(name)).sort((a, b) => b.slice(9) - a.slice(9));
+  for (const build of builds) for (const folder of fs.readdirSync(path.join(cache, build))) for (const name of inside) {
+    const file = path.join(cache, build, folder, name); if (folder.startsWith('chrome-') && fs.existsSync(file)) return { binary: file };
+  }
+  return { binary: null };
+}
+
 // Starts the browser with a fresh profile in the test temp folder and returns { pid, profile, send, on, measure, close }.
-// `software3d` lets its pages draw 3D without a graphics card (DH-2892).
-export async function openBrowser(binary, { commandMs = 30000, software3d = false } = {}) {
+// `software3d` lets its pages draw 3D without a graphics card (DH-2892); `isolateSites` gives a frame from elsewhere a process of its own (DH-2899).
+export async function openBrowser(binary, { commandMs = 30000, software3d = false, isolateSites = false } = {}) {
   // The driver spawns synchronously. Restore the test environment before yielding.
   const tmp = fs.mkdtempSync(path.join(BROWSER_TMP, 'd-'));
   const cleanup = () => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10 });
@@ -26,7 +40,7 @@ export async function openBrowser(binary, { commandMs = 30000, software3d = fals
   let opening;
   try {
     process.env.TMPDIR = tmp;
-    opening = shared.openBrowser(binary, { profileIn: TEST_TMP, prefix: 'ui-drawn-profile-', commandMs, software3d });
+    opening = shared.openBrowser(binary, { profileIn: TEST_TMP, prefix: 'ui-drawn-profile-', commandMs, software3d, isolateSites });
   } finally {
     process.env.TMPDIR = previous;
   }

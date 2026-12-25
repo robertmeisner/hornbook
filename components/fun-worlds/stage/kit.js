@@ -21,10 +21,10 @@ const LAID = { transparent: true, depthWrite: false, toneMapped: false, blending
 
 export class Kit {
   static stageOnly = ['hover', 'chosen', 'setLook', 'tick', 'flush', 'dispose'];
-  #scene; #owned = new Set(); #tone = new THREE.Color(); #lights = null; #sparks = null; #letters = null;
+  #owned = new Set(); #tone = new THREE.Color(); #lights = null; #sparks = null; #letters = null;
 
   constructor({ scene, look, still, tall, finished }) {
-    this.#scene = scene; Object.assign(this, ease, { still, tall, finished, melt, travellers, path: makePath });
+    Object.assign(this, ease, { THREE, scene, still, tall, finished, melt, travellers, path: makePath });
     this.ink = new Ink(); this.random = ease.dice(7);
     this.t = 0;                                                     // seconds for calm motion that goes on by itself; stands still in reduced motion
     this.now = 0;                                                   // seconds for shows that were started; always runs
@@ -59,25 +59,25 @@ export class Kit {
   screen(f, own = {}) {
     const v = 'varying vec2 vAt; void main() { vAt = position.xy; gl_Position = vec4(position.xy, 1., 1.); }',
       material = this.#material({ v, f: `varying vec2 vAt; ${f}` }, own, { depthTest: false, depthWrite: false, toneMapped: false });
-    const m = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2, 2)), material); m.frustumCulled = false; m.renderOrder = -100; this.#scene.add(m); return m;
+    const m = new THREE.Mesh(this.own(new THREE.PlaneGeometry(2, 2)), material); m.frustumCulled = false; m.renderOrder = -100; this.scene.add(m); return m;
   }
 
   // ----- many things -----
   /** Equal solid shapes in one call (pools.js). It is in the scene at once. */
-  crowd(shape, material, max, options) { const c = this.own(new Crowd(shape, material, max, options)); this.#scene.add(c.mesh); return c; }
+  crowd(shape, material, max, options) { const c = this.own(new Crowd(shape, material, max, options)); this.scene.add(c.mesh); return c; }
   /** Equal shapes whose shader gets plain numbers. */
-  pool(shape, layout, max, material, options) { const p = this.own(new Pool(shape, layout, max, material, options)); this.#scene.add(p.mesh); return p; }
+  pool(shape, layout, max, material, options) { const p = this.own(new Pool(shape, layout, max, material, options)); this.scene.add(p.mesh); return p; }
   /** Things that come, travel and leave (cast.js). */
   cast(options) { return new Cast({ still: this.still, ...options }); }
   /** The ways between the stations as lines of light (streams.js). */
-  streams(paths, options) { const s = new Streams(this, paths, options); this.#scene.add(s.root); return s; }
+  streams(paths, options) { const s = new Streams(this, paths, options); this.scene.add(s.root); return s; }
   /** Which finished tasks are lit (lamps.js). */
   lamps(options) { return new Lamps(this.finished, options); }
 
   // ----- one of each, made when it is first used -----
-  get lights() { if (!this.#lights) { this.#lights = new Lights(this); this.#scene.add(this.#lights.root); } return this.#lights; }
-  get sparks() { if (!this.#sparks) { this.#sparks = new Sparks(this); this.#scene.add(this.#sparks.root); } return this.#sparks; }
-  get letters() { if (!this.#letters) { this.#letters = new Letters(this); this.#scene.add(this.#letters.root); } return this.#letters; }
+  get lights() { if (!this.#lights) { this.#lights = new Lights(this); this.scene.add(this.#lights.root); } return this.#lights; }
+  get sparks() { if (!this.#sparks) { this.#sparks = new Sparks(this); this.scene.add(this.#sparks.root); } return this.#sparks; }
+  get letters() { if (!this.#letters) { this.#letters = new Letters(this); this.scene.add(this.#letters.root); } return this.#letters; }
 
   // ----- called by the stage only -----
   /** Before the world draws its picture. px: pixels of the canvas for one unit at distance one. */

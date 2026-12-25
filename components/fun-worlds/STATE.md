@@ -3,11 +3,22 @@
 Fun mode shows the work of a project as a small 3D world. This page lists every fact a world gets. It gets them all from its stage, through one call:
 
 ```js
-show(state, { work, flows, moments, past, fast, instant })
+show(state, { work, flows, since, moments, past, fast, instant })
 ```
 
 You need nothing else, and you never work a fact out yourself. How a world is written is told in [WORLD.md](WORLD.md). [sample.js](sample.js) holds an invented bakery
-in exactly this form: five standing moments and one day.
+in exactly this form: seven standing moments and one day.
+
+| Handed to `show` | What it is |
+| --- | --- |
+| `state` | How things are now: see "The state" |
+| `work` | The same as `state.work`: how much goes on |
+| `flows` | What went from station to station in the last hour: see "The ways" |
+| `since` | `null`, or a moment in milliseconds since 1970: then `flows` counts only from there on, because nobody knows what was before. So few lights do not mean a calm hour |
+| `moments` | What happened since the last call: see "The moments" |
+| `past` | The same as `state.past`: `true` when an earlier moment is shown |
+| `fast` | `true` while a day is played quickly |
+| `instant` | `true` for a jump: draw the new state at once and tell no story |
 
 What the records do not hold is `null`. Say then that it is unknown, or say nothing, but never show a guess.
 
@@ -49,6 +60,7 @@ Everything that can be pointed at has one name, the same everywhere: in the fact
 | `done` | All finished work together |
 | `project:mill` | Another project |
 | `extra:owl` | A surprise of your world, which brings its own words |
+| `stops:ready` | The agents that stopped at one station. The stage makes this name for the label they share; a world never uses it |
 
 ## How to read the tables
 
@@ -253,6 +265,7 @@ Every moment has these facts:
 | `words` | text | One sentence |
 | `at` | time | When |
 | `time` | number | The same in milliseconds since 1970 |
+| `nth` | number | Which one it is of the moments of this kind at this place within about a second, counted from 1. The stage adds it, so it is not in the sample |
 
 ### More facts of each kind
 

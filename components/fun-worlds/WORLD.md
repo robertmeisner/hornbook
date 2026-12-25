@@ -9,19 +9,59 @@ Three parts work together:
 - The **stage** (`stage/stage.js`) owns the picture, the clock, the eye, the labels and the pointer. It draws one world at a time.
 - The **world** gets the facts and puts things into the picture. Nothing else is its business.
 
+The stage and the world run in a closed frame. A world from a stranger can draw there and do nothing else: see "The rules of the frame".
+
+The Fun mode page of `hb ui` does not show these worlds yet, and there is no list of worlds to choose from in it. Until then you see them on the look page of the next chapter.
+
 All worlds are told the same facts in the same form. [STATE.md](STATE.md) lists them: read its first page before you go on.
 
 ## Your first world
 
-1. Copy the folder [worlds/start-here/](worlds/start-here/index.js) and give it another name, for example `worlds/harbour/`. It is a complete world in about a hundred lines.
-2. In a copy of Hornbook's source, run `node test/fun-stage-page.mjs`. It prints an address. Open it in your browser: every folder in `worlds/` can be chosen there.
-3. Change something in your `index.js` and load the page again.
+You need a copy of Hornbook's source, Node.js 24 or newer, and a browser that can draw 3D. You need no project, no account and no connection to the internet. Run the commands in the
+folder of the source, and find `worlds/` in `components/fun-worlds/`, beside this page.
 
-The page shows the invented bakery of [sample.js](sample.js): a quiet, a usual and a busy moment, a failed one, a project that has just begun, and one day that plays by itself.
-You need no project, no account and no connection to the internet.
+1. Copy the folder [worlds/_template/](worlds/_template/index.js) and give the copy a short name in small letters, for example `worlds/harbour/`. It is a complete world in one
+   file of about 120 lines: plates are stations, boxes are tasks, cones are agents, a tower is the landing and small stones are finished work.
+2. Run `node test/fun-stage-page.mjs`. It prints an address. Open it and choose your world: every folder in `worlds/` that has an `index.js` is there.
+3. Change one shape in your `index.js` and load the page again. Then change another.
+4. Let the check read and play your world: `node components/fun-worlds/tools/check-world.mjs components/fun-worlds/worlds/harbour`. It says in plain words what to change.
+5. Add `&bare=1&calm=1` to the address: now your world stands there without labels and without the panel. Take a picture of the window, make it 320 × 200 pixels and save it over the
+   `thumb.jpg` you copied.
 
-A world lives in `worlds/<name>/` and brings all its files itself. It may import three things: `three`, its own files, and `../../stage/kit/ease.js`, which holds small
-number helpers and nothing else. A world may later run in a closed frame. So it opens no connection, names no address on the internet, and keeps nothing in the browser's storage.
+The look page shows the invented bakery of [sample.js](sample.js). You choose the moment on the page or in its address, for example `?world=harbour&moment=busy`:
+
+| Word in the address | What it does |
+| --- | --- |
+| `world` | The name of the folder |
+| `moment` | `quiet`, `usual` or `busy`; `failed`: things went wrong; `begun`: one task and nothing finished; `past`: an hour that has passed; `pile`: far more open tasks than in the busy hour; `day`: one day that plays by itself |
+| `look` | `dark` or `light` |
+| `calm` | `calm=1`: the eye does not go for a flight by itself, good for pictures |
+| `still` | `still=1`: as for a person who wants less motion |
+| `bare` | `bare=1`: only the world, for your `thumb.jpg`. It is drawn outside the frame, so use it only for a world of your own |
+| `size` | `size=640x400`: a small picture for a slow computer |
+
+## The rules of the frame
+
+The frame has no network, no storage and no way to the page around it. That protects everybody who tries a world made by somebody else, and it sets the rules:
+
+- A world imports `three`, the files of its own folder, and the small files in `../../stage/kit/`, and nothing else. `../../stage/kit/ease.js` holds number helpers and needs no
+  browser, so your own files and their tests can use it. A file in a folder of your own needs one `../` more.
+- It asks for nothing: no `fetch`, no address on the internet, no storage, no `window`. Of `document` it uses only `document.createElement('canvas')`, to draw a picture of its own.
+- A picture comes from your own folder: `new THREE.TextureLoader().load(new URL('./sail.png', import.meta.url).href)`.
+- It starts no clock and listens to nothing: no `setTimeout`, no `requestAnimationFrame`, no `addEventListener`. Compare with `kit.now` instead. The stage tells you what is pointed at.
+- Titles of tasks are written by people. Draw them as text and never use them as code or as a page.
+- A world that throws an error, hangs, or draws nothing for ten seconds is closed, and the page says so.
+- What a world says to the page is cut to plain text: the words of a surprise after 80 letters in `head` and 200 in `text`, a line of the legend after 300, the legend after 24 signs.
+- The folder holds `index.js`, other `.js` files, `.jpg` and `.png` pictures, and `thumb.jpg`: 320 × 200 pixels and at most 25 KB. All together that is at most 1 MB.
+- Some things may lie beside them that are no part of the world: notes (`.md`, `.txt`), a `LICENSE`, tests (`.test.mjs`), pictures from trying it out in folders named `pics` or `critic`,
+  and whatever has a name that begins with a dot. The check does not count them, and your world may not load them.
+
+**What the check does.** `tools/check-world.mjs` reads your files for these rules. Then it plays every sample moment, changes from one to the next and the whole day to your world, with a
+stand-in for the drawing: on a wide page and on a phone, dark and light, and with reduced motion. It lists what must be changed and what would be better, and ends with 1 while something
+must be changed. It does not see the picture, so a shader that fails, a picture file that is not there or an ugly colour is for you to find.
+
+**What the check is not.** It is a fence and not the wall that the frame is. It finds what somebody does without thinking, and a stranger can hide things from it. So look at a world you
+do not trust in the frame and do not check it on your computer.
 
 ## What a world is
 
@@ -33,7 +73,7 @@ import * as THREE from 'three';
 export default {
   lens: { fov: [38, 52], near: 0.5, far: 900 },
   picture: { managed: true, shadows: false, exposure: 1, tone: THREE.NoToneMapping },
-  legend: [{ sign: '■', means: 'A cube is an open task.' }],
+  legend: [{ sign: '■', means: 'A cube is an open task.' }],          // the check asks for three or more
   create({ THREE, renderer, scene, camera, kit, look, still, tall, finished }) { return new Harbour(); },
 };
 ```
@@ -41,7 +81,7 @@ export default {
 | Part | Must it be there? | What it is |
 | --- | --- | --- |
 | `create` | yes | Makes the world and answers with an object: see "What the stage calls" |
-| `legend` | no | Explains your signs to people: `sign` is one character, `means` one plain sentence |
+| `legend` | the check asks for it | Explains your signs to people, at least three: `sign` is one character, `means` one plain sentence |
 | `lens` | no | `fov`: the angle of the picture in degrees, first on a wide and then on a tall window. `near` and `far`: what is closer or farther is not drawn |
 | `picture` | no | How colours come to the screen. `managed: false`: no conversion of colours. `shadows`: the lights throw shadows. `exposure` and `tone` are those of three.js |
 
@@ -59,16 +99,17 @@ Left out, `lens` and `picture` are as shown above. `create` is handed:
 
 ## What the stage calls
 
-`create` answers with an object. These are its calls. Four must be there. Without one of them the stage does not show the world.
+`create` answers with an object. These are its calls. Four must be there: without one of them the stage does not show the world. Two more are for finished work. The stage can do
+without them, but nobody would find a finished task, so the check asks for them.
 
 | Call | Must it be there? | What it does |
 | --- | --- | --- |
-| `show(state, { work, flows, moments, past, fast, instant })` | yes | New facts, see [STATE.md](STATE.md). Note where things should go now and move them there in `frame`. When `instant` is `true`, everything stands there at once |
+| `show(state, { work, flows, since, moments, past, fast, instant })` | yes | New facts, see [STATE.md](STATE.md). Note where things should go now and move them there in `frame`. When `instant` is `true`, everything stands there at once |
 | `frame(dt, t)` | yes | Get one picture ready. `dt`: seconds since the last one, never more than 0.05. `t`: the same as `kit.t`. The stage draws the scene right after it |
 | `things()` | yes | A list of what can be pointed at now, see "Things and labels" |
 | `view(id)` | yes | Where to look from, see "The eye" |
-| `finishedAt()` | no | Where each finished task stands, see "Finished work" |
-| `finished(ids)` | no | Light up these finished tasks. `null`: none. Without it a search shows only rings and labels |
+| `finishedAt()` | the check asks for it | Where each finished task stands, see "Finished work" |
+| `finished(ids)` | the check asks for it | Light up these finished tasks. `null`: none. Without it a search shows only rings and labels |
 | `setLook(look)` | no | Change to the `dark` or `light` look in place. `kit.ink` has changed already. Without it the stage makes your world anew |
 | `touched(id)` | no | Somebody chose this thing, or nothing (`null`). A good place for a small surprise |
 | `draw(renderer)` | no | Draw the picture yourself, for mirrors or several passes. End on the canvas. Without it the stage draws `scene` |
@@ -82,12 +123,14 @@ Left out, `lens` and `picture` are as shown above. `create` is handed:
 
 `show` always comes before the first `frame`, `things`, `view`, `finished`, `finishedAt` or `touched`. `limits`, `breathe` and `quiet` are values and not calls.
 
-**When a world breaks.** An error in any of these calls takes your world off the stage. The page is told once, with the name of the world and the reason, and the world that was
-shown before comes back. If there was none, or it breaks as well, the picture stays empty. The full error stands in the console of the browser. A mistake in a
-shader is no error in this sense: the thing is simply missing, and only the console tells why.
+**When a world breaks.** An error in any of these calls takes your world off the stage. The page is told once, with the name of the world, and the world that was shown before
+comes back. If there was none, or it breaks as well, the picture stays empty. The full error stands in the console of the browser. A mistake in a shader is no error in this sense:
+the thing is simply missing, and only the console tells why.
 
-**Cleaning up is done for you.** When a world goes, the stage frees everything in the scene and everything given to `kit.own`. Use no `setTimeout`, no
-`requestAnimationFrame` and no listeners on the page. Clocks are in the kit, and the stage tells you what is pointed at.
+**When a world hangs.** A loop that never ends, or ten seconds without a picture, ends the whole frame: the page takes it away and says so. Most browsers run the frame beside the page,
+which goes on meanwhile. A browser that runs both in one process stands still with your world, and then only closing the tab helps.
+
+**Cleaning up is done for you.** When a world goes, the stage frees everything in the scene and everything given to `kit.own`.
 
 ## The kit
 
@@ -106,11 +149,12 @@ the call of the same name answers.
 | `kit.quality` | 1, or less when the computer cannot keep up. Leave out small things below 0.8 |
 | `kit.look`, `kit.dark` | The look now: its name, and `true` for the dark one |
 | `kit.still`, `kit.tall`, `kit.finished` | As handed to `create` |
+| `kit.THREE`, `kit.scene` | As handed to `create` too, for a part of your world that is given only `kit` |
 | `kit.marked(id)` | `true` when this thing is pointed at or chosen: make it a little bigger or brighter |
 
 ### Numbers
 
-These are also in `../../stage/kit/ease.js`, under the same names.
+All but `kit.random` are also in `../../stage/kit/ease.js`, under the same names.
 
 | Name | What it does |
 | --- | --- |
@@ -188,10 +232,13 @@ this.tasks = kit.cast({
 | `cast.frame(dt, pace)` | Moves them all by one picture |
 | `cast.get(id)`, `cast.size` | One of them, and how many there are |
 | `cast.moving(actor)` | 0 when it rests, up to 1 in the middle of a journey |
+| `Cast.moving(actor)` | The same where you have no cast at hand: `import { Cast } from '../../stage/kit/cast.js'` |
 | `kit.path(points, options)` | A way through points `[x, y, z]`, measured so that equal steps are equally long. `round: false` makes straight pieces. `per`: into how many pieces each stretch is cut, 14 if left out |
 | `path.at(k, out)` | Writes the place at `k` of the way into `out`: 0 is the beginning, 1 the end |
 | `path.ahead(k, out)` | Writes the direction of travel there |
 | `path.length` | How long the way is |
+
+`place` is asked for a new thing at once, in `cast.sync`. So keep in `show` what it needs before you call that.
 
 You can go through a cast with `for … of`. Each one of it is an **actor**: `id`, `data` (the task or agent), `at` (where it is now), `show` (0 to 1: how much of it is there),
 `seed` (0 to 1, always the same for this thing), `stop`, `trip` (its journey, or `null`) and `leaving`. In reduced motion nobody travels: things fade out and in.
@@ -209,6 +256,7 @@ Light is drawn without heavy effects. In the dark look it shines, and in the lig
 | `kit.sparks.fly(from, to, colour, options)` | One small light that flies. Options: `seconds`, `size`, `arc` (how high it rises), `wait` (seconds before it starts), `bubble: true` (a ring). None flies in reduced motion |
 
 One picture has room for 420 glows and 220 beams. What is too much is left out, so say the important ones first. At most 1,200 sparks fly at once.
+Light adds up: on snow or paper a red glow turns white, so give a failure there a solid red shape as well.
 
 ### Writing on things
 
@@ -251,6 +299,15 @@ The path from an idea to a version should be seen even when nothing moves. Make 
 | `streams.things()` | The ways, ready for your `things()` |
 | `kit.travellers(count, t, speed, each)` | For boats or carts in place of lights: calls `each(k, i)` for each of `count`, with the share `k` of the way where it is now. `speed` is shares of the way in a second |
 
+With boats of your own, call `streams.set` with an empty list, so that the kit draws only the quiet lines. In `flows` a way is called `way:ready>build`, among your paths `ready>build`:
+
+```js
+for (const flow of this.flows) {
+  const path = this.paths[flow.id.slice(4)]; if (!path) continue;    // a way you did not expect
+  kit.travellers(flow.count, kit.t, 0.05, (k) => { path.at(k, this.spot); this.boats.add(this.spot); });
+}
+```
+
 Keep the number honest: as many boats as tasks went there, and none where none did.
 
 ## Finished work
@@ -290,12 +347,13 @@ You make no labels and listen to no pointer. `things()` answers with what is the
 | Part of a thing | What it is |
 | --- | --- |
 | `id` | Its name, from the list "Names of things" in [STATE.md](STATE.md) |
-| `at` | Where it is: `{ x, y, z }`. Give a dancing agent an `at` that does not dance, so that its label is calm |
+| `at` | Where it is: `{ x, y, z }`, in every picture. There it is found when somebody points |
 | `along` | In place of `at`, for a long thing: a list of places |
 | `size` | How big it is: its radius in the world |
-| `anchor` | Where its label belongs, if that is not `at` |
+| `anchor` | Where its label belongs, if that is not `at`. Give a thing that dances or circles one that rests: a label that must run after its thing blinks |
+| `body` | What labels had better leave visible, as balls `[x, y, z, radius]`: for a whale or a train, which one circle does not cover |
 | `side` | Where the label would like to stand: `left`, `right`, `above` or `below` |
-| `label` | `false`: a label only when it is pointed at. `true`: whenever there is room. Leave it out, and the stage decides |
+| `label` | `false`: a label only when it is pointed at, chosen, or needs a look. `true`: whenever there is room. Leave it out, and the stage decides |
 | `rank` | How important the label is. Leave it out: the stage puts what matters first. Agents have 460, the landing 800 |
 | `hidden` | `true` while it is not there |
 | `words` | `{ head, text }`, only for a surprise of your own |
@@ -303,10 +361,16 @@ You make no labels and listen to no pointer. `things()` answers with what is the
 Name all of these, so that people find in every world the same things:
 
 - each `station:…`, all ten, every task of `state.tasks` and every agent of `state.agents`
-- `landing` while there is one, and `needs` when `state.project.needsYou` is more than 0
+- `landing` while there is one; it may then stand for `station:landing`, which you leave out
+- `needs` when `state.project.needsYou` is more than 0
 - the ways, and `project:…` for each of `state.others`, small and far away
 
-The stage does the rest. It writes the words, chooses who gets a label when there is not room for all, and keeps labels off each other and off the parts of the page.
+The stage does the rest. It writes the words, chooses who gets a label when there is not room for all, and keeps labels off each other and off the parts of the page. It also keeps them calm:
+
+- When more than five tasks are in work at one station, its label speaks for all of them, for example "Building 11 · 11 agents", until the eye is near.
+- Three or more stopped agents at one station share one red label, for example "4 agents stopped". A click on it opens their list.
+- An open task tells its number only from near.
+- While finished work is lit, only the lit things and the alarms have labels.
 
 ## Showing the facts
 
@@ -315,14 +379,17 @@ The stage does the rest. It writes the words, chooses who gets a label when ther
 - **Show a stopped agent at the agent, never at its task.** In the past its task may have moved on.
 - **A failure is seen first**: red, with a `pillar` over it and a `call`. What waits for the person gets a `call` in amber.
 - **Each moment gets one small show**, at the place where it happened. `state` is the new one already, and tasks travel by themselves with a cast. While a day plays quickly
-  (`fast`) many moments come in a second. `stamp` and `sparks` can take that. A big show leaves one out while the last still plays.
-- **It grows with the work.** Try no agent and twenty, one task and a hundred and thirty.
+  (`fast`) up to 15 moments come in a second. `stamp` and `sparks` can take that. A big show leaves one out while the last still plays.
+- **Many equal moments make one big show.** `nth` counts the moments of one kind at one place within a breath. Show number 1 large and the others small, or eight agents that stop in
+  one second become one white spot. An agent that ended is no longer in `state.agents`, but your cast still knows where it was. Leave out a kind of moment you do not know.
+- **It grows with the work.** Try no agent and twenty, one task and a hundred and thirty: a pile looks like a pile and still fits.
 - **Both looks are made**, not only the dark one. The light one is a page of pale lilac, not white fog.
 - **In reduced motion nothing travels, sways or pulses**, and every fact is still there. The kit does this for you. Your own motion does it too if it follows `kit.t`.
 
 ## The eye
 
-`view(id)` says where to look from. `null` asks for the first sight. It must hold the whole way from idea to version.
+`view(id)` says where to look from. `null` asks for the first sight. It must hold the whole way from idea to version. Leave the upper left of a wide page free: the page may
+write there what goes on.
 
 ```js
 view(id) {
@@ -348,79 +415,119 @@ every picture of a flight, so keep it quick. While nobody touches the picture, t
 
 - The stage draws 30 to 60 pictures a second on every screen, and none while the page is hidden. In reduced motion it draws fewer while nothing happens.
 - When pictures come too late, the stage draws them coarser (`kit.quality`). That is a rescue and not a plan. Try your world on a plain computer.
-- Draw equal things as a crowd and melt what stands still. About a hundred draw calls for one picture are plenty. `stage.info()` tells how many there are.
+- Draw equal things as a crowd and melt what stands still. Aim for at most 120 draw calls and 400,000 triangles in the fullest picture; the check counts both.
 - Make no new objects in `frame`: keep places and matrices and use them again. Large see-through surfaces cost the most.
-- A world should be made in less than a second.
+- A world should be made in less than a second. Aim for 50 pictures a second in the busy moment on a computer without a large graphics card, with `busy` under 25.
+- `fun.stage.info()` in the browser's console of the look page tells these numbers. They are listed in the last chapter.
+- Write it so that somebody else can go on: files by theme, none over 600 lines, no line over 160 characters.
 
 ## Is it finished?
 
-1. The quiet, usual and busy moments look different at first sight.
-2. One sees the way from idea to version, where much goes, where it piles up and what goes back.
-3. In the failed moment the failure, the stopped agent and what waits for the person are seen within a second.
-4. A project that has just begun looks like a promise and not like a hole.
-5. The day plays without jumps, and finished work grows.
-6. Everything named above can be pointed at, with a mouse and with a finger.
-7. It works on a wide window and on a phone, dark and light, and in reduced motion.
-8. After ten changes to another world and back, `geometries`, `textures` and `programs` of `stage.info()` are as before.
-9. The legend explains every sign.
+1. `node components/fun-worlds/tools/check-world.mjs` with your folder finds nothing that must be changed.
+2. The quiet, usual and busy moments look different at first sight.
+3. One sees the way from idea to version, where much goes, where it piles up and what goes back.
+4. In the failed moment the failure, the stopped agent and what waits for the person are seen within a second.
+5. A project that has just begun looks like a promise and not like a hole.
+6. The day plays without jumps, and finished work grows.
+7. Everything named above can be pointed at, with a mouse and with a finger.
+8. It works on a wide window and on a phone, dark and light, and in reduced motion.
+9. After ten changes to another world and back, `geometries`, `textures` and `programs` of `fun.stage.info()` are as before.
+10. The legend explains every sign, and `thumb.jpg` shows the world at its best, without the page around it.
+11. There is a small surprise or two, and each tells something true.
 
 ## For the page: how the stage is used
 
-The stage and the worlds import the library by its name, `three`. So the page needs an import map before its first script:
-
-```html
-<script type="importmap">{ "imports": { "three": "./three/build/three.module.js" } }</script>
-```
+A page shows the worlds in a frame of its own document, `frame.html`. The page's side of it is `stage/door.js`. It has the calls and events of the stage, so the page does not notice that
+the picture is somewhere else.
 
 ```js
-import { makeStage, hasWebGL } from './stage/stage.js';
+import { makeDoor, hasWebGL } from './stage/door.js';
 import { finishedWork } from './stage/finished.js';
 
-const worlds = [{ id: 'start-here', name: 'Start here', about: 'One sentence.', load: () => import('./worlds/start-here/index.js') }];
-const stage = makeStage({ canvas, labels, worlds, finished: finishedWork(tasks), on: { failed: ({ name, reason }) => tell(name, reason) } });
-await stage.world('start-here');
+const worlds = [{ id: 'harbour', name: 'Harbour', about: 'One sentence.', file: './worlds/harbour/index.js' }];
+const stage = makeDoor({ frame, address: './frame.html', worlds, finished: finishedWork(tasks), on: { failed: ({ name, reason }) => tell(name, reason) } });
 stage.show(state, { flows, moments: [] });
+await stage.world('harbour');
 ```
 
-`hasWebGL()` answers whether this browser can draw 3D at all. Ask it first. Options of `makeStage`:
+`frame` is an empty `<iframe>` with a `title` that you have put into the page. `hasWebGL()` answers whether this browser can draw 3D at all. Ask it first.
 
-| Option | What it is |
-| --- | --- |
-| `canvas` | The `<canvas>`. The stage listens to its pointer, its wheel and its size |
-| `labels` | An empty element that lies exactly over the canvas. The stage fills it. Let the pointer pass through it (`pointer-events: none`) |
-| `worlds` | The worlds there are: `{ id, name, about, load }`, where `load` answers with the promise of an `import` |
-| `look` | `dark` (if left out) or `light` |
-| `still` | `true` for reduced motion |
-| `calm` | `true`: the eye does not go for a flight by itself, good for pictures |
-| `walls` | Which parts of the page lie over the picture: a selector, `[data-wall]` if left out, or a function that answers with the elements. Labels keep off them |
-| `finished` | The finished work, made with `finishedWork(tasks)`: see [STATE.md](STATE.md) |
-| `on` | What the page wants to hear, see the next table |
+`makeStage` of `stage/stage.js` draws into a canvas of the page itself. Use it only for worlds you wrote yourself, for example in a test: there nothing holds a world back. The page
+then needs the import map that stands in `frame.html`. Both take these options:
+
+| Option | For which | What it is |
+| --- | --- | --- |
+| `worlds` | both | The worlds there are: `{ id, name, about, file }`, where `file` is the address of the `index.js`. `makeStage` wants `load` in place of `file`: a function that answers with the promise of an `import` |
+| `look` | both | `dark` (if left out) or `light` |
+| `still` | both | `true` for reduced motion |
+| `calm` | both | `true`: the eye does not go for a flight by itself, good for pictures |
+| `walls` | both | Which parts of the page lie over the picture: a selector, `[data-wall]` if left out, or a function that answers with elements or rectangles. Labels keep off them |
+| `finished` | both | The finished work, made with `finishedWork(tasks)`: see [STATE.md](STATE.md) |
+| `on` | both | What the page wants to hear, see the next table |
+| `frame` | `makeDoor` | The `<iframe>`. The door closes it, fills it and in the end removes it |
+| `address` | `makeDoor` | The address of `frame.html` |
+| `patience` | `makeDoor` | After how many milliseconds without a sign or a picture the frame is taken away: 10,000 if left out |
+| `clock` | `makeDoor` | For tests: `{ now, every }` in place of the clock of the browser |
+| `canvas` | `makeStage` | The `<canvas>`. The stage listens to its pointer, its wheel and its size |
+| `labels` | `makeStage` | An empty element that lies exactly over the canvas. The stage fills it. Let the pointer pass through it (`pointer-events: none`) |
 
 | Told to the page | When |
 | --- | --- |
 | `on.point(hit)` | The mouse is over another thing, or over none (`null`) |
 | `on.choose(hit)` | A thing was clicked or tapped, or nothing (`null`). Answer with `stage.choose` |
 | `on.taken()` | A hand has moved the eye |
-| `on.world(id)` | Another world is on show, or none (`null`) |
-| `on.failed({ id, name, reason })` | A world broke or could not be loaded: once for each |
-| `on.lost()` | The graphics card gave up. Make a new stage or tell it in words |
+| `on.world(id)` | Another world is on show, or none (`null`). It also comes after `on.failed` and names the world that is on show then |
+| `on.failed({ id, name, reason })` | A world is gone: once for each. `reason` is a word of the next table. From `makeStage` it is the message of the error. `id` and `name` are `null` when no world was there yet |
+| `on.lost()` | The graphics card gave up, or cannot draw 3D |
 
-A `hit` is `{ id, kind, x, y }`: the name of the thing, the part of the name before the colon, and where it is in the picture in pixels. A surprise also brings its `words`.
+A `hit` is `{ id, kind, x, y }`: the name of the thing, the part of the name before the colon, and where it is in the picture in pixels. A surprise also brings its `words`. The red label
+that several stopped agents share is `stops:` with the station, such as `stops:ready`: open the list of the agents that stopped there.
+
+| Reason | What happened, and what the page does |
+| --- | --- |
+| `threw` | The world could not be loaded or threw an error. The world shown before comes back in the same frame, if there was one |
+| `silent` | The frame gave no sign of life for ten seconds: the world hangs. The frame is gone |
+| `empty` | The frame lives, but no picture was drawn for ten seconds. The frame is gone |
+| `left` | The frame was led to another address or loaded anew. The frame is gone |
+
+When the frame is gone, and after `on.lost`, this door is at its end. To show a world again, make a new `<iframe>` and a new door, and tell it the facts anew.
 
 | Call of the page | What it does |
 | --- | --- |
-| `stage.world(id)` | Changes to this world. The promise answers with the world that is on show then. It fails only for a name that is not in `worlds` |
+| `stage.world(id)` | Changes to this world. The promise answers with the world that is on show then, or `null`. It fails only for a name that is not in `worlds` |
 | `stage.current` | The world on show: `id`, `name`, `about` and `legend`, or `null` |
-| `stage.show(state, { flows, moments, fast, finished })` | New facts. No `moments` and other facts: a jump. `fast`: a day is being played. `finished`: only with another project |
+| `stage.show(state, { flows, since, moments, fast, finished })` | New facts. No `moments` and other facts: a jump. `fast`: a day is being played. `finished`: only with another project |
 | `stage.setLook(look)` | `dark` or `light` |
 | `stage.point(id)` | The page points at a thing, for example from a list. `null`: at nothing |
 | `stage.choose(id)` | This thing is chosen now and stays marked. `null`: none |
-| `stage.next(step)` | The next thing (1) or the last one (-1) around the last tap, for fingers. Answers with its `hit`, with `i` and `of`, or with `null` |
+| `stage.next(step)` | The next thing (1) or the last one (-1) around the last tap, for fingers. Answers with its `hit`, with `i` and `of`, or with `null`. **Through the frame the answer comes later**: a promise |
 | `stage.go(id)` | Flies to a thing, a day or `done`. `null`: home |
 | `stage.follow(id)` | Stays with a thing that moves. `null`: home |
 | `stage.finished(ids)` | Lights up these finished tasks. `null`: none |
-| `stage.where(id)` | Where a thing is in the picture now: `{ x, y, r, seen }`, or `null` |
-| `stage.info()` | Numbers for looks and tests: `world`, `fps`, `quality`, `ratio`, `pictures`, `calls`, `triangles`, `geometries`, `textures`, `programs`, `labels`, `things` and `mode` |
-| `stage.dispose()` | The end: everything is freed |
+| `stage.where(id)` | Where a thing is in the picture now: `{ x, y, r, seen }`, or `null`. **Through the frame the answer comes later**: a promise |
+| `stage.info()` | Numbers for looks and tests: `world`, `fps`, `busy` (the share of the browser's time in percent), `quality`, `ratio`, `pictures`, `drawn`, `calls`, `triangles`, `geometries`, `textures`, `programs`, `labels`, `things` and `mode`. Through the frame they are those of its last sign of life, about a second old |
+| `stage.dispose()` | The end: everything is freed, and the door also removes its frame |
 
 A double click or a double tap on the same thing flies there, or stays with it when it is an agent. The stage does this by itself.
+
+### What holds a world in the frame
+
+- **The frame.** The door opens it with `sandbox="allow-scripts"`. So it has no origin, and nothing of your page, its storage or its cookies.
+- **The headers.** Your server sends them with `frame.html`, with the page around it and with the files of the worlds. `headersOf(path, { origin, base, page, worlds }, html)` in
+  `tools/policy.mjs` answers with those that belong to a file, and `test/fun-stage-page.mjs` shows how a server uses it. Without them a world could reach the network. Give it `path` as
+  your server has understood it, without `..` or `%2e`: any other spelling gets no policy.
+- **The messages.** What may pass is listed in `stage/messages.js`. The door makes every message anew and drops what is not on the list. Do not listen to the messages of the window
+  yourself.
+- **The list of connections.** A browser can open a connection ahead of time, for a link or for an address the frame is being led to, and does not ask the policy about it. The header
+  `connection-allowlist` that `headersOf` sends with `frame.html` forbids it: only your own server may be reached. Chrome 153 knows this header, other and older browsers may not.
+- **What is taken away.** Some calls between browsers do not ask the headers, so `stage/frame.js` removes them before a world is loaded. A world could get them back from a frame inside
+  the frame. Trusted types, a protection of the browser, forbid making one out of text. A browser without trusted types lacks this one part. `stage/frame.js` also refuses every link
+  element, and what could make one from text, so that a browser without the list of connections opens nothing for a link.
+- **What is left without the list of connections.** A world can lead its frame, or a frame inside it, to an address of its choice. The policy stops the page there from being loaded, and
+  the door takes a frame that was led away. But the browser may already have looked up the name of that server and opened one connection to it, without a request. The name itself can
+  carry a few words out. What a world knows is what you tell it with `stage.show`: tell it nothing that must stay secret.
+
+Two things to know as the page:
+
+- Keep the frame in sight. A browser draws nothing in a frame that is hidden with `display: none`, and after ten seconds that looks like an `empty` world. A hidden tab is no problem.
+- The door takes away a world that hangs, as long as the browser gives the frame a process of its own. Where it does not, the page hangs together with the world.

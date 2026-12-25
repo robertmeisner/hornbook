@@ -5,15 +5,17 @@ import { eye, fit, freeArea, axes, between, turnTo } from '../components/fun-wor
 import { Cast } from '../components/fun-worlds/stage/kit/cast.js';
 import { glide, hash, near, smooth, spring } from '../components/fun-worlds/stage/kit/ease.js';
 import { makePath, travellers } from '../components/fun-worlds/stage/kit/path.js';
-import { around, farFromLine } from '../components/fun-worlds/stage/pointing.js';
+import { Echo } from '../components/fun-worlds/stage/echo.js';
+import { around, farFromLine, kinFirst } from '../components/fun-worlds/stage/pointing.js';
 import { sameScene } from '../components/fun-worlds/stage/same-scene.js';
 import { Pace } from '../components/fun-worlds/stage/stage-pace.js';
 import './fixtures/fun-stage/three.mjs';
 
 const { Kit } = await import('../components/fun-worlds/stage/kit.js'), { Rig } = await import('../components/fun-worlds/stage/camera.js');
 const { Taps } = await import('../components/fun-worlds/stage/pointer.js'), THREE = await import('three');
-const { day } = await import('../components/fun-worlds/sample.js'), { finishedWork } = await import('../components/fun-worlds/stage/finished.js');
-const start = (await import('../components/fun-worlds/worlds/start-here/index.js')).default;
+const { day, moments } = await import('../components/fun-worlds/sample.js');
+const { finishedWork } = await import('../components/fun-worlds/stage/finished.js');
+const start = (await import('../components/fun-worlds/worlds/_template/index.js')).default;
 
 const close = (a, b, by = 1e-3) => assert.ok(Math.abs(a - b) < by, `${a} is not ${b}`);
 
@@ -64,6 +66,20 @@ test('pointing: the small thing in front of the big one, a line, nothing out of 
   assert.deepEqual(around(spots, 121, 101, 26).map((s) => s.id), ['small', 'big']); close(farFromLine(5, 5, [0, 0, 10, 0]), 5);
 });
 
+test('pointing: a way that runs across an agent is meant beside the agent, and across a wide station it is meant itself', () => {
+  const spots = [{ id: 'station', x: 100, y: 100, r: 80 }, { id: 'agent', x: 100, y: 100, r: 10 }, { id: 'way', x: 0, y: 0, r: 3, line: [0, 100, 300, 100] }];
+  assert.equal(around(spots, 100, 100, 9)[0].id, 'agent'); assert.equal(around(spots, 150, 100, 9)[0].id, 'way');
+  assert.equal(around(spots, 100, 60, 9)[0].id, 'station');
+});
+test('after a tapped agent come the agents beside it, then other things, and ways last', () => {
+  const at = { 'agent:a': 'build', 'agent:b': 'review', 'agent:c': 'build' };
+  assert.deepEqual(kinFirst(['agent:a', 'way:x>y', 'task:t', 'agent:b', 'agent:c'], (id) => at[id]), ['agent:a', 'agent:c', 'agent:b', 'task:t', 'way:x>y']);
+});
+test('of many equal events in one breath only the first is number one', () => {
+  const echo = new Echo(), nth = (moments, now) => echo.number(moments, now).map((m) => m.nth), stop = { kind: 'agent-stop', place: 'station:build' };
+  assert.deepEqual(nth([stop, stop, { ...stop, place: 'station:review' }], 0), [1, 2, 1]);
+  assert.deepEqual(nth([stop], 1), [3]); assert.deepEqual(nth([stop], 5), [1]); assert.equal(stop.nth, undefined, 'the page keeps its own list as it was');
+});
 test('a pose that must hold points sees all of them, in the middle', () => {
   const points = [[-20, 0, 0, 1], [20, 5, 0], [0, 30, -10], [5, -4, 12]], view = { tx: 0.5, ty: 0.34 }, p = fit({ az: 0.6, el: 0.3 }, points, view, 1),
     e = eye(p), { right, up, back } = axes(p), dot = (a, b) => a.reduce((n, x, i) => n + x * b[i], 0);
@@ -79,12 +95,12 @@ test('the free part of the page: a strip below, two parts above, a small card do
   assert.deepEqual(freeArea([[1000, 80, 1430, 780]], 1440, 900), [0, 0, 1000, 900]);
 });
 
-/** The stage's clock on a screen of so many pictures a second. late: milliseconds a drawn picture holds up the next call. Answers with the times. */
-function watch(hz, { seconds = 12, late = 0, still = false, ask = () => ({}) } = {}) {
+/** The stage's clock on a screen of so many pictures a second. late(quality): milliseconds a drawn picture holds up the next call. Answers with the times. */
+function watch(hz, { seconds = 12, late = null, still = false, ask = () => ({}) } = {}) {
   const pace = new Pace(still), step = 1000 / hz, drawn = [], fine = []; let t = 1;
   for (let i = 0; t < seconds * 1000; i++) {
     const jitter = ((i * 7) % 5 - 2) * 0.12, due = pace.next(t + jitter, ask(t)); if (due) { drawn.push(t); fine.push(pace.quality); }
-    t += due && late ? Math.ceil(late / step) * step : step;                              // a screen waits for its next turn
+    t += due && late ? Math.max(1, Math.ceil(late(pace.quality) / step)) * step : step;                              // a screen waits for its next turn
   }
   return { pace, drawn, fine, in: (from, to) => drawn.filter((x) => x >= from && x < to).length };
 }
@@ -103,8 +119,17 @@ test('a hidden page gets no picture, and goes on when it is seen again', () => {
     const w = watch(hz, { ask: (t) => ({ hidden: t > 3000 && t < 6000 }) }); assert.equal(w.in(3010, 6000), 0); assert.ok(w.in(7000, 8000) >= 30);
   }
 });
+const pixels = (ms) => (quality) => ms * quality ** 2;              // a graphics card that needs so long for all pixels, and less for fewer
 test('pictures that come late get coarser, on slow and on fast screens', () => {
-  for (const hz of SCREENS) { const w = watch(hz, { late: 45, seconds: 20 }); assert.ok(w.pace.quality < 1, `still fine at ${hz} Hz`); }
+  for (const hz of SCREENS) { const w = watch(hz, { late: pixels(45), seconds: 20 }); assert.ok(w.pace.quality < 1, `still fine at ${hz} Hz`); }
+});
+test('coarser pictures stay where they help, also when the first step shows nothing yet', () => {
+  const w = watch(60, { late: pixels(30), seconds: 20 }); assert.ok(w.pace.quality < 1); assert.equal(w.in(18000, 19000), 60);
+  const slow = watch(60, { late: pixels(120), seconds: 60 }); assert.equal(slow.pace.quality, 0.54, 'late to the end, and yet quicker than at first');
+});
+test('a browser that gives only 30 even pictures a second is not slow: they stay at full resolution', () => {
+  const w = watch(30, { seconds: 20 }); assert.equal(w.pace.quality, 1); close(w.pace.fps, 30, 1);
+  const more = watch(30, { seconds: 60 }); assert.ok(more.fine.slice(600).every((q) => q === 1), 'and are not tried again and again');
 });
 test('reduced motion rests, but wakes when something happens or a hand moves the eye', () => {
   const rest = watch(60, { still: true }); assert.ok(rest.in(2000, 3000) < 16 && rest.in(2000, 3000) > 5);
@@ -153,6 +178,17 @@ test('reduced motion: in the example world nothing travels or sways, and every f
     for (let i = 0; i < 300; i++) picture(); const last = drawn(); for (let i = 0; i < 30; i++) picture(); return { travelled, sways: drawn() !== last };
   };
   assert.deepEqual(play(true), { travelled: 0, sways: false }); const usual = play(false); assert.ok(usual.travelled > 100 && usual.sways, 'without it things do move');
+});
+test('in the example world an agent circles over its task, and what its label hangs on rests', () => {
+  const { state, flows, finished: done } = moments.busy, finished = finishedWork(done), scene = new THREE.Scene();
+  const about = { look: 'dark', still: false, tall: false, finished }, k = new Kit({ scene, ...about });
+  const world = start.create({ THREE, scene, kit: k, ...about });
+  world.show(state, { work: state.work, flows, moments: [], past: null, fast: false, instant: true });
+  const look = () => { tick(k); world.frame(k.dt, k.t); k.flush(); return world.things().filter((t) => t.id.startsWith('agent:')).map(({ at, anchor }) =>
+    ({ at: { ...at }, anchor: { ...anchor } })); };
+  look(); const first = look(); for (let i = 0; i < 60; i++) look(); const last = look(); assert.equal(first.length, state.agents.length);
+  assert.deepEqual(last.map((t) => t.anchor), first.map((t) => t.anchor)); assert.ok(first.every((t) => Number.isFinite(t.anchor.x)));
+  assert.ok(first.some((t, i) => t.at.x !== last[i].at.x), 'the agents themselves circle');
 });
 test('a state a little later is the same scene, another hour is not', () => {
   const s = (time, stations, more = {}) => ({ time, past: false, project: { key: 'p' }, done: { count: 5 },

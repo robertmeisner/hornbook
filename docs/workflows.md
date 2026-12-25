@@ -734,7 +734,7 @@ Not yet measured: no `hornbook-conflict` run has been recorded in a release that
 
 ### What it is for
 
-It looks back over the last seven UTC days, today included, against the seven before them, and says what was delivered, what was not and why, and what the time and money went on, with a list of proposals for the coordinator: optimisations, tasks and hb bugs. It reads the run journal and the ledger through hb's read-only commands, and the texts of the period's reviews from the local copy of the ledger, and changes no file, task or remote; the coordinator decides what to do with each proposal. Run it by hand, for example once a week or after a batch of acceptances. The guide's [retrospective page](guide/retro.md) says what each count means and how to read the result.
+It looks back over the last seven UTC days, today included, against the seven before them, and says what was delivered, what was not and why, and what the time and money went on, with a list of proposals for the coordinator: optimisations, tasks and hb bugs. It reads the run journal and the ledger only through hb's read-only commands and changes no file, task or remote; the coordinator decides what to do with each proposal. Run it by hand, for example once a week or after a batch of acceptances. The guide's [retrospective page](guide/retro.md) says what each count means and how to read the result.
 
 ### Commands
 
@@ -753,7 +753,7 @@ Only the general ones: an active release, Archon installed, and a sign-in or key
 
 ```mermaid
 flowchart TD
-  provenance["provenance<br/>gate"] --> evidence["evidence<br/>read hb runs report, hb metrics, hb task list, hb task history, review receipts"]
+  provenance["provenance<br/>gate"] --> evidence["evidence<br/>read hb runs report, hb metrics, hb task list, hb task history"]
   evidence --> report["report<br/>model, fresh, read-only"]
   report --> save["save-report"]
   save --> final["final-gate<br/>gate"]
@@ -764,7 +764,7 @@ flowchart TD
 | Node | Kind | What it does |
 |---|---|---|
 | `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
-| `evidence` | script | Runs `hb runs report`, `hb metrics`, `hb task list` and `hb task history` on the project's main checkout, where the run journal is, and writes `evidence.json` with the counts of both periods, the owner's rejections of each period and today's paused tasks, each with its recorded reason. It also reads the current period's review receipts from the local ledger and adds the number of findings that stopped a review and the newest 60, cut to 300 characters each (`reviewBlockers`). A command or a read that fails is named in its `sources` and leaves its fields empty; the step still passes. |
+| `evidence` | script | Runs `hb runs report`, `hb metrics`, `hb task list` and `hb task history` on the project's main checkout, where the run journal is, and writes `evidence.json` with the counts of both periods, the owner's rejections of each period and today's paused tasks, each with its recorded reason. A command that fails is named in its `sources` and leaves its counts empty; the step still passes. |
 | `report` | model | One fresh agent reads `evidence.json`, and may read the checkout, earlier run artifacts and hb's source to explain a cause. It returns the report and the proposals and changes nothing. |
 | `save-report` | script | Writes the report as `retro-report.md` and the proposals as `proposals.json`, keeping each proposal's own fields. |
 | `final-gate` | gate | Runs even after a failure: checks the harness files, an unchanged `backlog/`, a report with the headings Delivered, Not delivered and why, and Time and money, proposals with every field their kind needs, and a clean worktree. |

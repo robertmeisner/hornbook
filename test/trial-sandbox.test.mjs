@@ -16,7 +16,7 @@ async function offlineProject(dir, { checks, version = '1.0.0', manifestName = '
   await fs.writeFile(path.join(dir, manifestName), JSON.stringify({
     extends: 'hb:default', name: 'shop', version, agents: ['claude', 'codex'], ...(checks && { checks }),
     components: {
-      ...OFFLINE_COMPONENTS, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: null,
+      ...OFFLINE_COMPONENTS, core: null, 'read-guard': null, 'shell-guard': null, 'fun-worlds': null, authoring: null, delivery: null, workflows: null,
       policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
       backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
     },

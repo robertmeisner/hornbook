@@ -42,11 +42,12 @@ const DOING = { draft: 'being written out', question: 'its text being questioned
 
 function agentOf(a, tasks, time) {
   const steps = STEPS[a.workflow], stepName = steps[a.step], kind = KIND[stepName], quiet = a.quiet ?? 1, doing = DOING[kind];
-  const minutes = Math.round((time - a.from) / MINUTE), stepMinutes = Math.round((time - (a.stepFrom ?? a.from)) / MINUTE), task = tasks.get(a.task);
+  const since = (from) => (from === null ? null : Math.round((time - from) / MINUTE)), task = tasks.get(a.task);
+  const minutes = since(a.from), stepMinutes = since(a.stepFrom ?? a.from);
   return { id: `agent:${a.run}`, run: a.run, task: a.task, title: task.title, workflow: a.workflow, kind, station: task.station, steps, step: a.step, stepName,
     round: Number(/\d+$/.exec(stepName)?.[0] ?? 0), minutes, stepMinutes, quietMinutes: quiet, life: Math.max(0.1, 1 - quiet / 30), model: 'A model',
     effort: 'high', stopped: a.stopped ?? null, doing,
-    words: a.stopped ? `${a.task} stopped at “${stepName}”: ${a.stopped}` : `${a.task}, ${doing} for ${many(stepMinutes, 'minute')}` };
+    words: a.stopped ? `${a.task} stopped at “${stepName}”: ${a.stopped}` : `${a.task}, ${doing}${stepMinutes === null ? '' : ` for ${many(stepMinutes, 'minute')}`}` };
 }
 function landingOf(l, time) {
   if (!l) return null; const failed = l.failed ?? [], what = `A landing of ${many(l.tasks.length, 'task')}`, left = l.failed ? null : l.left ?? null;
@@ -129,7 +130,7 @@ export const moments = {
     went: { 'idea>refine': 3, 'refine>ready': 3, 'ready>build': 4, 'build>review': 4, 'review>build': 1, 'review>waiting': 2,
       'waiting>landing': 2, 'landing>accept': 1, 'accept>done': 2, 'done>version': 2 } }),
   busy: standing({ here: { idea: 14, refine: 5, ready: 9, build: 8, review: 4, waiting: 5, landing: 6, accept: 4 }, landing: { passed: 200, left: 3 },
-    at: [...spread('refine', [0, 1, 1, 2, 0]), ...spread('build', [0, 0, 2, 0, 0, 2, 0, 0]), ...spread('review', [1, 3, 4, 1, 1, 3])],
+    at: [...spread('refine', [0, 1, 1, 2, 0]), ...spread('build', [0, 0, 2, 0, 0, 2, 0]), ['build', 0, 31, { from: null, stepFrom: null }], ...spread('review', [1, 3, 4, 1, 1, 3])],
     went: { 'idea>refine': 11, 'refine>ready': 12, 'ready>build': 16, 'build>review': 18, 'review>build': 6, 'review>waiting': 13, 'waiting>landing': 12,
       'landing>waiting': 2, 'landing>accept': 9, 'accept>done': 8, 'done>version': 8 } }),
   failed: standing({ here: { idea: 6, refine: 1, ready: 3, build: 3, review: 1, waiting: 2, landing: 3, accept: 1 }, needsYou: 2,

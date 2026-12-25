@@ -8,6 +8,8 @@ import { importCommits, setup } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { runObject } from './ui-workflow-helpers.mjs';
 import { statePath } from '../src/names.mjs';
+import { writeJson } from '../src/util.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 
 export const T = Date.parse('2026-12-20T10:00:00.000Z');
 const MIN = 60000;
@@ -59,8 +61,29 @@ export function project(name, time, { tasks = [], needsYou = [], done = [] } = {
     // A receipt on the backlog's branch, as another hb command records one: only its file name may be read.
     receipt: (task, kind) => importCommits(dir, 'refs/remotes/origin/hb/backlog', [{ files: { [`receipts/${task}/${time.iso().replace(/[-:.]/g, '')}-${kind}-37b9ad13.json`]: 'this text is never read' } }]),
     release: (release) => write(statePath(dir, 'active.json'), JSON.stringify({ release, content: 'c', history: [{ action: 'activate', release, at: time.iso() }] })),
+    // The project runs another release from now on, which records the 3D worlds as on or off; null leaves them out, as an older release does.
+    worlds: (on) => {
+      const release = `rel-worlds-${on}`;
+      writeJson(statePath(dir, 'releases', release, 'release.json'), { id: release, components: on === null ? {} : { 'fun-worlds': { kind: 'worlds', enabled: on } } });
+      p.release(release);
+    },
   };
   return p;
+}
+
+// A folder of worlds like components/fun-worlds with worlds of the test's own: { id: { js, json } }. `shipped` names the worlds
+// taken from the real folder; `json: null` leaves out what a world says about itself.
+export function worldsFolder(name, own = {}, { shipped = ['_template'] } = {}) {
+  const from = path.join(import.meta.dirname, '..', 'components', 'fun-worlds'), folder = path.join(TEST_TMP, `worlds-${name}`);
+  for (const part of ['frame.html', 'STATE.md', 'sample.js', 'stage', 'three', 'tools', ...shipped.map((id) => `worlds/${id}`)]) fs.cpSync(path.join(from, part), path.join(folder, part), { recursive: true });
+  for (const [id, { js = '', json = { name: `The ${id}`, about: `A world of the test called ${id}.` } }] of Object.entries(own)) {
+    const at = path.join(folder, 'worlds', id);
+    fs.mkdirSync(at, { recursive: true });
+    fs.writeFileSync(path.join(at, 'index.js'), js);
+    fs.copyFileSync(path.join(from, 'worlds', '_template', 'thumb.jpg'), path.join(at, 'thumb.jpg'));
+    if (json !== null) fs.writeFileSync(path.join(at, 'world.json'), typeof json === 'string' ? json : JSON.stringify(json));
+  }
+  return folder;
 }
 
 // The page server over these projects. `counts` holds what was read: the run list, run states and the task script.
@@ -81,7 +104,7 @@ export async function serve(t, time, projects, extra = {}) {
   });
   startUi(t, projects.map((p) => p.dir), options);
   const url = await readyUrl(out);
-  const get = async (rel) => { const res = await fetch(new URL(rel, url), { redirect: 'manual' }); return { status: res.status, type: res.headers.get('content-type'), location: res.headers.get('location'), body: await res.text() }; };
+  const get = async (rel) => { const res = await fetch(new URL(rel, url), { redirect: 'manual' }); return { status: res.status, type: res.headers.get('content-type'), location: res.headers.get('location'), headers: Object.fromEntries(res.headers), body: await res.text() }; };
   // The answer of now.json, or {} where the server knows none, so a case fails on what it says and not on parsing.
   const now = async (query = '') => { const { status, body } = await get(`/hb-ui/fun/now.json${query}`); return status === 200 ? JSON.parse(body) : {}; };
   return { url, get, now, counts, said: out.said, project: async (key) => (await now()).projects?.find((p) => p.key === key) ?? {} };

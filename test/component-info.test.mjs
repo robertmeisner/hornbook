@@ -45,7 +45,7 @@ test('build case: the release record carries the three texts of a component that
 
 test('shipped text case: every component of the default profile carries the three texts as nonblank single-line strings of at most 300 characters', () => {
   const { components } = readJson(path.join(root, 'profiles/default/hornbook.json'));
-  assert.equal(Object.keys(components).length, 13);
+  assert.equal(Object.keys(components).length, 14);
   for (const [id, c] of Object.entries(components)) {
     for (const f of FIELDS) {
       const v = c[f];

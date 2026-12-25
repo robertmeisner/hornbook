@@ -192,12 +192,12 @@ const TEXT_READERS = [
   // DH-2892, DH-2899: these read the handbook, the stage, the frame and the library as text, import them by an address, start them as a program or open
   // them in a browser.
   ['THIRD-PARTY-NOTICES.md', 'fun-stage-library'],
-  [/^components\/fun-worlds\/three\//, 'fun-stage-drawn fun-stage-library fun-worlds-check fun-worlds-frame'],
-  [/^components\/fun-worlds\/(?:WORLD|STATE)\.md$/, 'fun-stage-handbook fun-worlds-door'],
+  [/^components\/fun-worlds\/three\//, 'fun-stage-drawn fun-stage-library fun-worlds-check fun-worlds-frame ui-fun-frame ui-fun-worlds'],
+  [/^components\/fun-worlds\/(?:WORLD|STATE)\.md$/, 'fun-stage-handbook fun-worlds-door fun-worlds-state'],
   [/^components\/fun-worlds\/(?:sample\.js|stage\/|worlds\/)/, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-stage-labels fun-stage-library ' +
-    'fun-worlds-check fun-worlds-door fun-worlds-frame'],
-  ['components/fun-worlds/frame.html', 'fun-stage-library fun-worlds-check fun-worlds-door fun-worlds-frame'],
-  [/^components\/fun-worlds\/tools\//, 'fun-stage-handbook fun-worlds-check fun-worlds-door fun-worlds-frame'],
+    'fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
+  ['components/fun-worlds/frame.html', 'fun-stage-library fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
+  [/^components\/fun-worlds\/tools\//, 'fun-stage-handbook fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
   [/^test\/fixtures\/fun-stage\//, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-worlds-door fun-worlds-frame'],
   ['AGENTS.md', 'dh-996-backlog-thinning groom-facts'],
   ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator'],
@@ -272,7 +272,7 @@ const TEXT_READERS = [
   ['test/fixtures/integrate/fake-archon.cjs', 'integrate-fixture-publication'],
   ['test/fixtures/legacy-review-workflow.yaml', 'review-contract'],
   [/^components\/authoring\/hb-archon\//, 'hb-archon'],
-  ['profiles/default/hornbook.json', 'hb-archon plugin-prefix'],
+  ['profiles/default/hornbook.json', 'component-info fun-worlds-component hb-archon plugin-prefix'],
   // DH-2654: metrics-cohorts, model-sets and skill-text read every shipped set, the others one set by name. recheck, which
   // reads mix, is too slow for this tier and runs at the landing.
   [/^model-sets\//, 'deepseek dh-785-init-model-set metrics-cohorts model-set-sonnet model-sets models skill-text'],

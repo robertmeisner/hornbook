@@ -1,0 +1,99 @@
+// The card about a thing that was chosen in a 3D world of Fun mode or in the list beside it (DH-2895): its words and the
+// way to its page, made of the same facts the world was told (world-facts.mjs). Pure. The names of things are those of
+// components/fun-worlds/STATE.md.
+import { escape, folded, landingPage, minutes, page, taskPage } from './draw.mjs';
+import { clockOf } from './flow.mjs';
+
+const SHOWN = 8;
+const STAGE = { idea: 'IDEA', refine: 'REFINING', ready: 'READY', build: 'IMPLEMENTING', review: 'REVIEW', waiting: 'VERIFY', landing: 'VERIFY', accept: 'ACCEPTANCE', done: 'DONE' };
+const count = (n, one) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
+const board = (key, station) => page(key, `tasks?layout=board#stage-${STAGE[station]}`);
+const runPage = (key, run) => page(key, `workflows/run/${encodeURIComponent(run)}`);
+const nameOf = (state, station) => state.stations.find((s) => s.key === station)?.name;
+const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const when = (time) => `${day.format(time)}, ${clockOf(time)}`;
+const forLong = (n) => (n === null ? null : `for ${minutes(n)}`);
+const taskLinks = (keys) => keys.map((key) => ({ id: `task:${key}`, words: key }));
+
+const ABOUT = {
+  task(id, { state, finished, project }) {
+    const t = state.tasks.find((x) => x.key === id), was = finished.get(id);
+    if (!t && !was) return null;
+    const base = { name: id, title: (t ?? was).title, href: taskPage(project, id) };
+    if (!t) return { ...base, status: 'Done', tone: 'good', lines: [['Finished', was.time === null ? 'no recorded time' : when(was.time)], ['Priority', was.priority]] };
+    const agent = state.agents.find((a) => a.id === t.agent);
+    return {
+      ...base, status: agent?.stopped ? 'Its agent has stopped' : agent?.doing ?? nameOf(state, t.station), tone: t.stopped ? 'bad' : '',
+      lines: [['Stopped', agent?.stopped], [`At ${nameOf(state, t.station)}`, t.since && forLong(Math.floor((state.time - Date.parse(t.since)) / 60000))], ['Priority', t.priority], ['Held by', t.holder]],
+      links: [...(agent ? [{ id: agent.id, words: 'Its agent' }] : []), { id: `station:${t.station}`, words: nameOf(state, t.station) }],
+    };
+  },
+  agent(id, { state, project }) {
+    const a = state.agents.find((x) => x.run === id);
+    return a && {
+      name: a.task ? `Agent on ${a.task}` : 'Agent without a task', title: a.title, href: runPage(project, id), status: a.stopped ? 'Stopped' : a.doing, tone: a.stopped ? 'bad' : '',
+      lines: [['Stopped', a.stopped], ['Step', a.step === null ? a.stepName : `${a.stepName}, ${a.step + 1} of ${a.steps.length}`], ['At this step', forLong(a.stepMinutes)], ['At work', forLong(a.minutes)],
+        ['Last sign of life', a.quietMinutes === null ? null : a.quietMinutes < 1 ? 'just now' : `${minutes(a.quietMinutes)} ago`], ['Model', [a.model, a.effort].filter(Boolean).join(' ')]],
+      links: a.task ? taskLinks([a.task]) : [],
+    };
+  },
+  station(id, { state, flows, project }) {
+    const s = state.stations.find((x) => x.key === id);
+    if (!s) return null;
+    const went = (from) => flows.filter((f) => f[from ? 'to' : 'from'] === id).map((f) => `${f.count} ${from ? 'from' : 'to'} ${nameOf(state, from ? f.from : f.to)}`).join(', '), here = state.agents.filter((a) => a.station === id);
+    return {
+      name: s.name, title: s.about, href: id === 'version' ? page(project, 'setup') : id === 'landing' && state.landing ? landingPage(project, state.landing.key) : board(project, id), tone: '',
+      status: id === 'version' ? state.project.release ?? 'No version known' : s.known ? count(s.count, 'task') : 'Not on record for this hour',
+      lines: [['Came in the last hour', went(true)], ['Went on', went(false)]],
+      links: [...here.sort((a, b) => Boolean(b.stopped) - Boolean(a.stopped)).map((a) => ({ id: a.id, words: `${a.stopped ? 'Stopped agent' : 'Agent'}${a.task ? ` on ${a.task}` : ''}` })), ...taskLinks(s.tasks)],
+    };
+  },
+  way(id, { state, flows, project }) {
+    const [from, to] = id.split('>'), f = flows.find((x) => x.from === from && x.to === to);
+    return nameOf(state, from) && nameOf(state, to) ? {
+      name: `${nameOf(state, from)} to ${nameOf(state, to)}`, title: f?.back ? 'A way back: something had to be done again' : 'A way that work takes', href: board(project, to), tone: f?.back ? 'warn' : '',
+      status: `${f ? count(f.count, 'task') : 'No task'} in the last hour`, lines: [['The last one', f && clockOf(f.last)]], links: taskLinks([...new Set(f?.tasks)]),
+    } : null;
+  },
+  landing(_, { state, project }) {
+    const l = state.landing;
+    return l && {
+      name: 'Landing', title: l.words, href: landingPage(project, l.key), status: l.failed.length ? 'Failed' : l.stepName ?? 'Under way', tone: l.failed.length ? 'bad' : '',
+      lines: [['Test files', l.tests && `${l.tests.done} of ${l.tests.total} passed`], ['Under way', forLong(l.minutes)], ['Left', l.minutesLeft && `about ${minutes(l.minutesLeft)}`]], links: taskLinks(l.tasks),
+    };
+  },
+  needs: (_, { state, project }) => (state.project.needsYou ? { name: count(state.project.needsYou, 'open question'), title: 'Something waits until a person has answered', href: page(project, 'overview'), status: 'Waits for a person', tone: 'warn' } : null),
+  version: (id, { state, project }) => ({ name: id, title: 'A version of hb', href: page(project, 'setup'), status: id === state.project.release ? 'In use' : 'An earlier one', tone: 'good' }),
+  day(id, { finished, state, project }) {
+    const items = finished.days.find((d) => (d.day ?? '') === id)?.items.filter((x) => !state.past || x.time <= state.time);
+    return items && { name: id ? day.format(items[0]?.time ?? Date.parse(`${id}T12:00`)) : 'No recorded day', title: '', href: board(project, 'done'), status: `${count(items.length, 'task')} finished`, tone: 'good', links: taskLinks(items.map((x) => x.key).reverse()) };
+  },
+  project(id, { state, world }) {
+    const o = state.others.find((x) => x.key === id);
+    return o && {
+      name: o.name, title: 'Another project', href: `/fun?project=${encodeURIComponent(id)}&world=${encodeURIComponent(world)}`, open: 'Go there', status: `${count(o.agents, 'agent')} at work`, tone: o.stopped || o.failed ? 'bad' : '',
+      lines: [['Stopped agents', o.stopped], ['Failed tests', o.failed], ['Open tasks', o.open], ['Waits for a person', o.needsYou], ['Version', o.release]],
+    };
+  },
+};
+
+/**
+ * What the card says about the thing `id`, or null when it is not there any more. `told` is what the world was told:
+ * { state, flows, finished, project (its key), world (the id of the world) }; `words` are those of a surprise of the world.
+ */
+export function aboutThing(id, told, words = null) {
+  const cut = id.indexOf(':'), kind = cut < 0 ? id : id.slice(0, cut), key = cut < 0 ? '' : id.slice(cut + 1);
+  if (kind === 'extra') return words && { id, name: words.head, title: words.text, status: '', tone: '', lines: [], links: [], href: null };
+  const about = Object.hasOwn(ABOUT, kind) ? ABOUT[kind](key, told) : null;
+  return about && { id, links: [], open: 'Open its page', ...about, lines: (about.lines ?? []).filter(([, text]) => text) };
+}
+
+export function drawCard(about) {
+  if (!about) return '';
+  const { id, name, title, status, tone, lines, links, href, open } = about;
+  const list = (some) => `<div class="fun-tokens">${some.map((l) => `<button type="button" class="fun-token" data-choose="${escape(l.id)}">${escape(l.words)}</button>`).join('')}</div>`;
+  return `<section class="fun-card${tone && ` ${tone}`}" data-key="card" data-about="${escape(id)}" aria-labelledby="fun-card-name"><div class="fun-card-top"><h2 id="fun-card-name" tabindex="-1">${escape(name)}</h2><button type="button" class="fun-play" data-choose="">Close</button></div>`
+    + `${title ? `<p>${escape(title)}</p>` : ''}${status ? `<p class="fun-step">${escape(status)}</p>` : ''}`
+    + `${lines.length ? `<dl>${lines.map(([label, text]) => `<div><dt>${escape(label)}</dt><dd>${escape(text)}</dd></div>`).join('')}</dl>` : ''}${links.length ? folded(`card:${escape(id)}`, links, SHOWN, list) : ''}`
+    + `${href ? `<a href="${escape(href)}">${escape(open)}</a>` : ''}</section>`;
+}

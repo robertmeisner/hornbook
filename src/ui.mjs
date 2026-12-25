@@ -109,8 +109,8 @@ const HEADERS = {
   'cache-control': 'no-store',
 };
 
-const send = (res, status, body, method, type = HEADERS['content-type']) => {
-  res.writeHead(status, { ...HEADERS, 'content-type': type, 'content-length': Buffer.byteLength(body) });
+const send = (res, status, body, method, type = HEADERS['content-type'], more = {}) => {
+  res.writeHead(status, { ...HEADERS, 'content-type': type, ...more, 'content-length': Buffer.byteLength(body) });
   res.end(method === 'HEAD' ? undefined : body);
 };
 
@@ -300,8 +300,9 @@ function handler(state) {
       }
       const all = parts.length === 1 && parts[0] === 'overview';
       // DH-2888: Fun mode's page, its files and what is going on now; any other name falls through to the missing page.
-      const shown = await fun(url);
-      if (shown) return send(res, 200, shown.body, method, shown.type);
+      // DH-2895: the headers around a 3D world name full addresses, so they need the one this page was asked under.
+      const shown = await fun(url, `http://${host}`);
+      if (shown) return send(res, 200, shown.body, method, shown.type, shown.headers);
       if (!all && (parts[0] !== 'p' || parts.length < 2)) return notFound(state, res, method, null, parts, 'this page');
       project = all ? projects[0] : byKey.get(parts[1]);
       if (parts[2] === 'media') return await serveMedia(project, readJournal, parts, req, res, HEADERS);
@@ -434,7 +435,7 @@ export async function openUi(named = [], options = {}) {
   // Inspecting a row must not prime the full run page with an older state.
   const reader = reuseMs => runStateReader({ read: runRead, reuseMs, now: () => now().getTime() });
   const runLog = runLogs();
-  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), runLog, stepStates: stepStatesReader({ read: runRead, signal: reads.signal, now: () => now().getTime(), logs: runLog }), history: historyReader({ read: readAside, signal: reads.signal }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
+  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, worlds: options.worlds, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), runLog, stepStates: stepStatesReader({ read: runRead, signal: reads.signal, now: () => now().getTime(), logs: runLog }), history: historyReader({ read: readAside, signal: reads.signal }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
   state.hostLoad = hostLoad && hostLoadReader({ read: ({ signal }) => hostLoad({ dir: projects[0].dir, signal }), now: () => now().getTime(), signal: reads.signal });

@@ -96,6 +96,12 @@
       "effect": "It is off by default; turned on, it lowers the risk of an agent destroying work, but a refused unsafe command stops the step until the agent uses the safer call.",
       "kind": "plugin", "enabled": false, "source": { "type": "local", "path": "../../components/hb-shell-guard" }
     },
+    "fun-worlds": {
+      "description": "Fun-worlds adds 3D worlds to Fun mode of hb ui: the same agents, tasks and landings, drawn as a living scene that a person picks on the page.",
+      "rationale": "The harness offers it for people who like to watch the work as a picture on a second screen; every fact also stands in words on the plain page.",
+      "effect": "It is off by default and changes no agent's work; turned on, Fun mode offers the worlds in a browser that can draw 3D, which costs the computer some graphics power.",
+      "kind": "worlds", "enabled": false, "source": { "type": "local", "path": "../../components/fun-worlds" }
+    },
     "policy": {
       "description": "Policy is the one rule file of the harness: how agents use hb, write code, report evidence and treat secrets and boundaries.",
       "rationale": "The harness uses it as the shared rule set that every session and workflow step reads, so all agents follow the same rules.",

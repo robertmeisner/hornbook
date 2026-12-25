@@ -4,6 +4,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { importHost } from '../src/host.mjs';
+import { builderIdentity } from '../src/identity.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { clock, project, serve, worldsFolder } from './ui-fun-fixture.mjs';
 
 const BASE = '/hb-ui/fun/';
@@ -62,4 +66,14 @@ test('a world is offered with its name, sentence and picture; one without them i
   ]);
   assert.ok(!body.includes('<b>Reef'), 'the text of a world stands in the page as text');
   assert.equal((await page.get(told.worlds[0].picture)).status, 200);
+});
+
+// hb keeps a copy of itself for each release, and components/fun-worlds is not in it.
+test("hb's kept copy for a release is complete without the 3D worlds, and its panel offers none", async () => {
+  const shop = project('shop', clock()), home = fs.mkdtempSync(path.join(TEST_TMP, 'host-'));
+  shop.worlds(true);
+  const copy = importHost(path.join(import.meta.dirname, '..'), builderIdentity(), { HB_HOME: home });
+  const { funWorlds } = await import(pathToFileURL(path.join(copy, 'src/ui-fun-worlds.mjs')).href);
+  const worlds = funWorlds({ projects: [shop] }, { base: BASE, page: '/fun' });
+  assert.deepEqual([worlds.about(shop), worlds.about(null), worlds.file('frame.html', 'http://localhost')], [null, null, null]);
 });

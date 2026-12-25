@@ -109,6 +109,6 @@ export function runsReader(project, { ownRuns, now }) {
         model: node?.model ?? null, effort: node?.effort ?? null, stopped,
       }];
     }).sort((a, b) => (Date.parse(a.begun) - Date.parse(b.begun)) || (a.id < b.id ? -1 : 1));
-    return { runs: runs.map(({ begun, ...run }) => run), lately };
+    return { runs, lately };
   };
 }

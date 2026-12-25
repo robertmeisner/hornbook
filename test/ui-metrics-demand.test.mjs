@@ -341,3 +341,21 @@ test('a running report says how much is read of all', async () => {
   say?.(300, 645, 'runs');
   assert.match(await metricsAt(a, read, signal), /The report is being computed, 300 of 645 runs read/);
 });
+
+test('DH-2959: the comparison of all projects starts no reading before it is opened, and then has a row of each project', async () => {
+  const reader = heldReader(), signal = new AbortController().signal, projects = [project('a'), project('b'), project('c')];
+  const at = (query) => METRICS_VIEW.route({ project: projects[0], projects, parts: ['p', 'a', 'metrics'], query: new URLSearchParams(query), ctx: ctxAt(NOW), metrics: reader.read, signal });
+  const closed = await at('');
+  assert.match(closed, /<a [^>]*href="\/p\/a\/metrics\?projects=1[^"]*"[^>]*>(?:(?!<\/a>)[\s\S])*All projects side by side/, 'one press opens it');
+  reader.release();
+  await drain();
+  assert.deepEqual([...new Set(reader.calls.map(([key]) => key))], ['a'], 'closed it reads no other project');
+  await at('projects=1');
+  await drain();
+  assert.deepEqual([...new Set(reader.calls.map(([key]) => key))].sort(), ['a', 'b', 'c']);
+  assert.deepEqual([reader.max() <= 2, reader.maxOfOne()], [true, 1], 'within the same bounds');
+  const table = /<table[^>]*>(?:(?!<\/table>)[\s\S])*First-pass, 7 days[\s\S]*?<\/table>/.exec(await at('projects=1'))[0];
+  const rows = [...table.slice(table.indexOf('</thead>')).matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => m[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+  assert.equal(rows.length, 3);
+  for (const [i, key] of ['a', 'b', 'c'].entries()) assert.match(rows[i], new RegExp(`^${key}\\b.*50%.*\\$3`), key);
+});

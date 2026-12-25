@@ -163,7 +163,7 @@ addEventListener('scroll', again, { passive: true });
 
 async function ask() {
   try {
-    const answer = await fetch(askFor('now.json', over ? null : project), { signal: AbortSignal.timeout(20000) });
+    const answer = await fetch(askFor('now.json', over ? null : project, over && project !== null ? { about: project } : {}), { signal: AbortSignal.timeout(20000) });
     if (!answer.ok) throw new Error('no answer');
     all = await answer.json();
     const next = over && project !== null ? { ...all, projects: all.projects.filter((p) => p.key === state.projects[0].key) } : all;

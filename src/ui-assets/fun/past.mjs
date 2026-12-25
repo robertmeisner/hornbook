@@ -147,7 +147,7 @@ export function stateAt(now, history, t) {
     const lately = [...events, ...moves(past).filter((m) => m.to === DONE).map(({ task, at }) => ({ kind: 'accepted', task, at }))].filter((e) => time(e.at) <= t && t - time(e.at) <= LATELY);
     const versions = events.filter((e) => e.kind === 'version'), before = versions.findLast((e) => time(e.at) <= t);
     return {
-      ...p, release: before ? before.release : versions.length ? null : p.release, waiting: 0, waits: [], stages: null, unknown: past.unknown,
+      ...p, release: before ? before.release : versions.length ? null : p.release, waiting: 0, waits: [], stages: null, facts: null, unknown: past.unknown,
       tasks: places.map(({ id, title, place }) => ({ id, title, stage: stageOf(place), priority: null, holder: null })),
       runs: runs.map((own) => ({ id: own[0].id, workflow: own[0].workflow, kind: own[0].name, task: own[0].task, title: seen.get(own[0].task)?.title ?? null, steps: [], step: null, stepMinutes: null,
         minutes: own[0].kind === 'run-started' ? minutes(own[0].at) : null, quietMinutes: null, model: null, effort: null, stopped: last(own, t).kind === 'run-stopped' ? 'It waited.' : null })),

@@ -35,6 +35,7 @@ import { errorView } from './ui-backlog.mjs';
 import { badge, chip, dateText, escapeHtml as esc, howLink } from './ui-components.mjs';
 import { addressOf, firstSentence, headingIds, slug } from './ui-documents.mjs';
 import { spawnScript, verifyScript } from './ui-reads.mjs';
+import { RENEW_SPACE, worktreeSpace } from './ui-overview-facts.mjs';
 import { howWorkRuns, needOf, pickOf, readiness, routeNeed } from './ui-setup-jobs.mjs';
 import { faultsOf, repairsOf, verdictOf } from './ui-setup-repairs.mjs';
 import { skillDescription } from './skill-condition.mjs';
@@ -256,6 +257,7 @@ const GUIDE = {
   models: [['docs/guide/models.md', 'Choosing the model for each step']],
   profiles: [['docs/guide/runs.md', 'Continuing a quota-stopped run on another account']],
   settings: [['docs/guide/models.md', 'Spend limits'], ['docs/guide/models.md', 'Jev mode']],
+  space: [['docs/guide/clean-success.md', 'Save a snapshot for Overview']],
   roles: [['docs/guide/roles.md', 'Roles and the skill of each role']],
 };
 
@@ -703,6 +705,10 @@ function settingsPart(project, { release, manifest, settings, brief }) {
   return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body });
 }
 
+// DH-2959: the space the worktrees of ended runs keep, as Overview tells it: the saved estimate, never a scan of its own.
+const spacePart = (project, { space }) => part(project, { id: 'space', title: 'Worktree space', sources: [{ label: 'the saved estimate of hb clean' }],
+  body: `<p>${space}</p><p class="note">Refresh the estimate in a terminal with <code>${RENEW_SPACE}</code>.</p>` });
+
 function rolesPart(project, { start, brief }) {
   let body = '';
   if (start.pending) body += `<h3>Role holders</h3><p class="note">${COMPUTING}</p>`;
@@ -723,7 +729,7 @@ function rolesPart(project, { start, brief }) {
   return part(project, { id: 'roles', title: 'Roles and delegations', sources: [start, brief], body });
 }
 
-const CONTENTS = [['work', 'How your work runs'], ['accounts', 'Accounts and keys'], ['models', 'Models'], ['profiles', 'Run profiles'], ['release', 'Release'], ['components', 'Components'], ['settings', 'Settings'], ['roles', 'Roles']];
+const CONTENTS = [['work', 'How your work runs'], ['accounts', 'Accounts and keys'], ['models', 'Models'], ['profiles', 'Run profiles'], ['release', 'Release'], ['components', 'Components'], ['settings', 'Settings'], ['space', 'Worktree space'], ['roles', 'Roles']];
 
 // The Setup view's body for one project; `readers` are SETUP_READERS with a test's own over them.
 async function setupView(project, readers, signal, now) {
@@ -747,8 +753,8 @@ async function setupView(project, readers, signal, now) {
       : doctor.value.profiles?.status === 'unavailable' ? 'the provider profiles could not be read' : '';
   const gap = why || (doctor.value.nextSteps ? '' : `${DOCTOR_NAME} gave no list of steps`);
   const repairs = repairsOf(doctor.value, work);
-  const all = { ...read, doctor, start, brief, updates, env, work, change, repairs, known: !why };
-  const parts = [workPart, accountsPart, modelsPart, profilesPart, releasePart, componentsPart, settingsPart, rolesPart].map((render) => render(project, all));
+  const all = { ...read, doctor, start, brief, updates, env, work, change, repairs, known: !why, space: await worktreeSpace(project.dir, now) };
+  const parts = [workPart, accountsPart, modelsPart, profilesPart, releasePart, componentsPart, settingsPart, spacePart, rolesPart].map((render) => render(project, all));
   return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
 ${firstLine(project, repairs, gap && { pending: Boolean(doctor.pending), why: gap }, doctor)}
 ${whereLine(project, read.origin.value)}
@@ -774,12 +780,12 @@ div.setup{display:grid;gap:18px}
 .setup-contents{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
 .setup-contents a{padding:5px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);box-shadow:var(--glass-hi);font-size:var(--text-sm);font-weight:600;color:var(--accent);text-decoration:none;transition:background .25s var(--ease),box-shadow .25s var(--ease),color .25s}
 .setup-contents a:hover{background:var(--chroma-soft),var(--glass);color:var(--text);box-shadow:var(--glow)}
-.main:has(#work:target) .setup-contents a[href='#work'],.main:has(#accounts:target) .setup-contents a[href='#accounts'],.main:has(#models:target) .setup-contents a[href='#models'],.main:has(#profiles:target) .setup-contents a[href='#profiles'],.main:has(#release:target) .setup-contents a[href='#release'],.main:has(#components:target) .setup-contents a[href='#components'],.main:has(#settings:target) .setup-contents a[href='#settings'],.main:has(#roles:target) .setup-contents a[href='#roles']{background:var(--chroma-soft),var(--glass);border-color:color-mix(in srgb,var(--chroma-2) 50%,transparent);color:var(--text)}
+.main:has(#work:target) .setup-contents a[href='#work'],.main:has(#accounts:target) .setup-contents a[href='#accounts'],.main:has(#models:target) .setup-contents a[href='#models'],.main:has(#profiles:target) .setup-contents a[href='#profiles'],.main:has(#release:target) .setup-contents a[href='#release'],.main:has(#components:target) .setup-contents a[href='#components'],.main:has(#settings:target) .setup-contents a[href='#settings'],.main:has(#space:target) .setup-contents a[href='#space'],.main:has(#roles:target) .setup-contents a[href='#roles']{background:var(--chroma-soft),var(--glass);border-color:color-mix(in srgb,var(--chroma-2) 50%,transparent);color:var(--text)}
 .setup-part{position:relative;margin:0;padding:20px 22px;min-width:0;background:radial-gradient(70% 160px at 0 0,color-mix(in srgb,var(--hue) 11%,transparent),transparent),var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi);transition:border-color .4s,box-shadow .4s}
 .setup-part::before{content:"";position:absolute;top:-1px;left:22px;right:22px;height:2px;border-radius:var(--radius-sm);background:linear-gradient(90deg,transparent,var(--hue) 22%,var(--hue) 78%,transparent);pointer-events:none}
 .setup-part:target{border-color:color-mix(in srgb,var(--hue) 55%,transparent);box-shadow:var(--lift),var(--glow),var(--glass-hi)}
 .setup>#work{--hue:var(--chroma-3)}.setup>#accounts{--hue:color-mix(in srgb,var(--chroma-3) 57%,var(--chroma-2))}.setup>#models{--hue:color-mix(in srgb,var(--chroma-3) 14%,var(--chroma-2))}.setup>#profiles{--hue:color-mix(in srgb,var(--chroma-2) 71%,var(--chroma-1))}
-.setup>#release{--hue:color-mix(in srgb,var(--chroma-2) 29%,var(--chroma-1))}.setup>#components{--hue:color-mix(in srgb,var(--chroma-1) 86%,var(--chroma-4))}.setup>#settings{--hue:color-mix(in srgb,var(--chroma-1) 43%,var(--chroma-4))}.setup>#roles{--hue:var(--chroma-4)}
+.setup>#release{--hue:color-mix(in srgb,var(--chroma-2) 29%,var(--chroma-1))}.setup>#components{--hue:color-mix(in srgb,var(--chroma-1) 86%,var(--chroma-4))}.setup>#settings{--hue:color-mix(in srgb,var(--chroma-1) 43%,var(--chroma-4))}.setup>#space{--hue:color-mix(in srgb,var(--chroma-1) 21%,var(--chroma-4))}.setup>#roles{--hue:var(--chroma-4)}
 .part-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:0 0 14px}
 .part-head h2{margin:0;font-size:var(--text-lg);letter-spacing:-.01em}
 .part-head>.how-link{margin:0 auto 0 -6px}
@@ -859,7 +865,7 @@ export const SETUP_VIEW = {
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
   help: "<strong>Setup</strong> says first, read-only, whether anything needs repair, then how your work runs and how the harness is set up. The first line reads Nothing needs repair, or how many things do, and lists each one once: what is wrong, whether a person or an agent repairs it, and the step. Copy for an agent copies a text you can hand to your agent, with the project, the fault, the step and the check. It joins what hb doctor reports with what stops a job. Beside it stands how many warnings hb doctor gave; most need nothing, and the command prints them. While hb doctor is being read, or when it cannot be read, the line says that it is not known yet or not known. How your work runs has one line per job (Building, Reviewing, Fixing, Grooming and Settling findings) with its provider, model, effort, the account or key it signs in with and a ready or problem sign. The profile runs use is the one the newest run in the project's run journal names, else the roster's default when runs can select one; with neither, runs use the release's own mapping. A job's pick comes from that profile's mapping, else the release's mapping, else the release default, which Models labels for steps not listed. Accounts and keys lists the accounts hb signs in with and, in a table of their own, the keys, each with what needs it. A key is present; not set, in amber, when this project's work needs it now; or not set, not used, in grey, when it does not. Run profiles lists each profile's routes (an API key or a CLI sign-in), whether each is ready, and marks the profile recent runs use and the default; an API key is named key found or key not found, as hb ui finds it in the environment it was started in, which does not prove API access; hover the label for what it means for runs. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. "
     + 'The words: a <dfn>job</dfn> is a kind of work a run does, such as building or reviewing, done by one workflow step. A <dfn>provider</dfn> is the service whose model does a step, such as claude, codex or pi. A <dfn>model</dfn> is the AI model the provider runs for a step, such as opus or sonnet. An <dfn>effort</dfn> is how hard the model thinks on a step, from low to high. An <dfn>account or key</dfn> is how hb signs in to a provider: an account signed in on this machine, or a key set in its environment. A <dfn>profile</dfn> is a named setup a run can choose, with its own accounts, keys and models. '
-    + "Every time reads like 14 Dec 2026, 19:14 UTC. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. While hb doctor or the roles are still being read, a sliding bar, a clock of how long the read has run and a countdown to the next look show at the top and in each place that waits for hb doctor, and the page reloads itself every 5 seconds. Updates on GitHub, under Release, says whether the hb source checkout's GitHub origin has a newer release or newer source: the page checks it at most once a day, only after 15 minutes with no runs in progress in the named projects, and every page reads the stored answer; when the lookup needs sign-in it says how to check by hand. Under Components, a sign names what the first line lists for that part, such as a version other than the pinned one. Under Settings, each setting reads in words with its key beside it; a limit so high that nothing reaches it reads practically no limit, and opens to its number. On a phone, a long table shows its first rows and every row with a sign; the line under it opens the rest. The view changes no setting and never shows a key's value.",
+    + "Every time reads like 14 Dec 2026, 19:14 UTC. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. While hb doctor or the roles are still being read, a sliding bar, a clock of how long the read has run and a countdown to the next look show at the top and in each place that waits for hb doctor, and the page reloads itself every 5 seconds. Updates on GitHub, under Release, says whether the hb source checkout's GitHub origin has a newer release or newer source: the page checks it at most once a day, only after 15 minutes with no runs in progress in the named projects, and every page reads the stored answer; when the lookup needs sign-in it says how to check by hand. Under Components, a sign names what the first line lists for that part, such as a version other than the pinned one. Under Settings, each setting reads in words with its key beside it; a limit so high that nothing reaches it reads practically no limit, and opens to its number. Worktree space says how many worktrees successful and failed runs keep, how much space they take, how old that saved estimate is, and the command that renews it. On a phone, a long table shows its first rows and every row with a sign; the line under it opens the rest. The view changes no setting and never shows a key's value.",
   route: ({ project, parts, setup, signal, ctx }) => {
     if (parts[2] !== 'setup' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

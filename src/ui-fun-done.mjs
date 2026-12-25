@@ -2,6 +2,7 @@
 // finished comes from the kept list of all tasks, when from the name of a task's last `owner-decision` record; no record
 // is opened, and nothing is read again before the project moves to a newer revision of its backlog. `since`, the mark of
 // an earlier answer of this start, asks only for what changed after it; a task opened again is then answered as `gone`.
+import { repeatsBacklog } from './ui-components.mjs';
 import { within } from './ui-fun-data.mjs';
 import { recordNames } from './ui-fun-watch.mjs';
 import { allArgs } from './ui-tasks.mjs';
@@ -41,7 +42,9 @@ export function doneReader(state) {
     return own;
   }
 
-  return async (projects, query) => {
+  return async (asked, query) => {
+    // A second checkout of a backlog has the same finished tasks, so they are told once, as on the Overview.
+    const projects = asked.length > 1 ? asked.filter((p) => !repeatsBacklog(p, state.projects)) : asked;
     const [boot, mark] = String(query.get('since') ?? '').split(':'), since = boot === state.boot ? Number(mark) || 0 : 0;
     const all = await Promise.all(projects.map(look));
     return {

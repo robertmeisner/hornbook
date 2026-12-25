@@ -49,11 +49,19 @@ function went(state, way) {
   return `<div class="fun-went" data-key="went"><h3>${escape(way.from)} to ${escape(way.to)}</h3>${items.length ? folded('went', items, SHOWN, ul) : '<p class="fun-rest">No task went this way in the last day.</p>'}</div>`;
 }
 
+// Why work piles up at a station and how fast the tasks of a project go, in the sentences of the Overview.
+function pace({ tasks, facts }, pile) {
+  if (!tasks || !facts?.flow) return '';
+  const lines = facts.flow.length ? facts.flow : ['The pace of its tasks is not known yet.'];
+  return `<div class="fun-pace" data-key="pace">${pile ? `<p><b>${STATIONS.find((s) => s.stages.includes(pile.stage)).name}:</b> ${escape(pile.note)}.</p>` : ''}${lines.map((line) => `<p>${escape(line)}</p>`).join('')}</div>`;
+}
+
 export function flow(state, view) {
   const all = state.projects.map((project) => ({ project, at: stations(project), busy: new Set(working(project).map((r) => r.task)) })), known = all.filter(({ at }) => at[0].tasks);
   const one = several(state) ? null : state.projects[0];
   const list = view.history ? ways(view.history, Date.parse(state.at)).map((w) => ({ ...w, a: PLACES.indexOf(w.from), b: PLACES.indexOf(w.to) })) : [];
   const far = list.filter((w) => Math.abs(w.a - w.b) > 1), above = bridges(far.filter((w) => w.b > w.a)), below = bridges(far.filter((w) => w.b < w.a));
+  const pile = one?.facts?.pile, piles = (stages) => pile && stages.includes(pile.stage);
   const net = (place) => list.reduce((n, w) => n + (w.to === place ? w.hour.length : 0) - (w.from === place ? w.hour.length : 0), 0);
   const station = (name, i, { what, next, stages }, tasks, count, href) => {
     const more = name === 'Done' ? 0 : net(name), key = `station:${name}`;
@@ -62,11 +70,11 @@ export function flow(state, view) {
       escape(id), ` data-stage="${escape(stage ?? 'VERIFY')}"`)}</li>`;
     const ul = (items) => (items.length ? `<ul class="fun-tokens">${items.map(token).join('')}</ul>` : '');
     const about = `A station in the life of a task: ${what}.${next ? ` Next, ${next}.` : ''}${count === null ? ' How many tasks stand here is not known.' : ''}${more > 0 ? ` ${more} more than an hour ago.` : ''}`;
-    const stop = thing('fun-stop', key, href, about, `<b>${count ?? '–'}</b> <span class="fun-name">${name}</span>${more > 1 ? `<span class="fun-more-here">+${more}<span> in the last hour</span></span>` : ''}`, ` style="--fill:${Math.min(100, Math.round(16 * Math.sqrt(count ?? 0)))}%"`);
+    const stop = thing('fun-stop', key, href, about, `<b>${count ?? '–'}</b> <span class="fun-name">${name}</span>${piles(stages) ? '<span class="fun-piles">piles up here</span>' : ''}${more > 1 ? `<span class="fun-more-here">+${more}<span> in the last hour</span></span>` : ''}`, ` style="--fill:${Math.min(100, Math.round(16 * Math.sqrt(count ?? 0)))}%"`);
     return `<li class="fun-station${count ? '' : ' empty'}" data-key="${key}" data-stage="${stages[0] ?? 'VERIFY'}" style="--i:${i}">${stop}${list.filter((w) => w.from === name).map((w) => wayLink(w, w.key === view.way)).join('')}<div class="fun-here">${folded(name, tasks, SHOWN, ul)}</div></li>`;
   };
-  // A station's number leads to exactly its tasks: the board at that stage, or the tasks per stage of all projects.
-  const board = ({ stages }) => (one ? page(one.key, `tasks?layout=board#stage-${stages[0] ?? 'VERIFY'}`) : '/overview#tasks-per-stage');
+  // A station's number leads to exactly its tasks: the board at that stage, or the part Projects of all projects.
+  const board = ({ stages }) => (one ? page(one.key, `tasks?layout=board#stage-${stages[0] ?? 'VERIFY'}`) : '#part-projects');
   const rows = STATIONS.map((s, i) => {
     const tasks = known.flatMap(({ project, at, busy }) => at[i].tasks.map((task) => ({ ...task, project, busy: busy.has(task.id) }))).sort((a, b) => b.busy - a.busy);
     const landing = s.name === 'Landing' && state.projects.find(landingNow);
@@ -76,7 +84,7 @@ export function flow(state, view) {
   rows.push(station('Done', STATIONS.length, { what: 'its result was accepted in the last day', next: '', stages: ['DONE'] }, [], done, board({ stages: ['DONE'] })));
   const chosen = list.find((w) => w.key === view.way);
   return part('way', 'The way of a task', `<p class="fun-quiet fun-key">${view.history ? 'On each way: tasks in the <b>last hour</b> · in the last day' : 'What moved between the stations is still being read.'}</p>
-<ol class="fun-stations" style="--above:${above};--below:${below};--rows:${'30px '.repeat(above)}92px ${'30px '.repeat(below)}auto">${rows.join('')}</ol>${chosen ? went(state, chosen) : ''}`);
+<ol class="fun-stations" style="--above:${above};--below:${below};--rows:${'30px '.repeat(above)}92px ${'30px '.repeat(below)}auto">${rows.join('')}</ol>${one ? pace(one, pile) : ''}${chosen ? went(state, chosen) : ''}`);
 }
 
 // What the strip of the last day shows, worked out again when the history changes or ten minutes have passed.

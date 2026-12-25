@@ -20,6 +20,20 @@ Click a row outside its links to see the run's steps: its [step graph](#the-step
 
 Filter by task to see every run of it, also a build hb started again after a stop: every [build](glossary.md#build), [groom](glossary.md#groom) or [landing](glossary.md#landing) run of one task, and open a run for its steps. A [landing](glossary.md#landing) is a row of this list too: the open lane heads it as one `Landing` row with its tasks and current step, each closed lane is a recorded row with its outcome, and Inspect on a landing row opens [its landing page](#the-landing-page). A Blocked or Failed verdict is where to look first: the Step column says at which step, and the run's page says why in one sentence. A Cancelled run needs nothing by itself; its page, like that of every stopped run, links the newer run of the task when there is one. Controls such as resume or cancel stay in Archon.
 
+## What failed or was cancelled
+
+### What it shows
+
+Two choices beside the filters, under Last 24 hours. **Failed or cancelled** lists every run that ended without success: its task and title, the workflow with how it ended, the step that failed, when it started and the reason in one sentence. Beside how it ended stands what became of the task: **Open**, with whom it waits on; **Passed later** or **Running now**, linking the newer run; or **Task done** or **Task closed**. A cancelled run says who cancelled it. **Still open** shows only the runs that nothing has settled. The heading counts the open ones, all that failed and, apart from them, the cancelled ones.
+
+### The rule
+
+The rows are those of Failed attempts on the [Overview](overview.md), with the same reasons. A run counts for 24 hours after it ended. It is settled when a later run of the same task and workflow passed or is at work, when the task was accepted or closed, or when somebody cancelled it. These two choices do not combine with the other filters.
+
+### How to use it
+
+Begin with Still open: it is the list the number of open failures in [Live](fun-mode.md#the-sentence-and-what-to-look-at-first) leads to. Press a reason to read the whole message, and the workflow's name to open the run. **All runs** leads back to the full list.
+
 ## The run panel
 
 ### What it shows

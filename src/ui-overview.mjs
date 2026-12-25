@@ -5,31 +5,21 @@
 // now from Archon's run list (DH-1469, no console needed) with a console's live step detail, as the Workflows view reads
 // them. It shows no question text and offers no action: decisions are made in chat. DH-1603: Quality and cost (the 7-day
 // rate and cost and the six-week trend of DH-1438) is read only on `?quality=1`, from the Metrics view's kept reads.
-import fs from 'node:fs';
-import path from 'node:path';
-import { errorView, listArgs } from './ui-backlog.mjs';
-import { readPreview } from './clean-preview.mjs';
-import { ALL_RUNS, ago, MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
+import { errorView } from './ui-backlog.mjs';
+import { ALL_RUNS, badge, chip, dash, escapeHtml as esc, howLink, problems, repeatsBacklog, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
-import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
+import { sideBySide } from './ui-metrics-projects.mjs';
 import { hasOpenLanding, runLabel } from './ui-own-runs.mjs';
-import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
-import { flowFacts, ledgerHistory, pileUp } from './flow-pace.mjs';
+import { ACTIONS, NO_REPORTS, RENEW_SPACE, builds, elsewhere, failedAttempts, flowOf, keptPile, otherRuns, running, settle, sourceFigure, tasksOf, worktreeSpace } from './ui-overview-facts.mjs';
 import { flowRow } from './ui-overview-flow.mjs';
-import { taskIdInRun } from './task-launch.mjs';
-import { sizeText } from './run-records.mjs';
-import { runRecordReader } from './runs.mjs';
 import { overviewMedia } from './ui-media.mjs';
 import { mediaIcons } from './ui-media-icons.mjs';
-import { FOLD_AT, RUN_HEADERS, idTitle, runCells, runList, workflowLink as runLink } from './ui-run-row.mjs';
-import { UNSUCCESSFUL, cancellation, runReason, saysMore, stoppedStep, taskOfRun } from './ui-run-reason.mjs';
-import { SYSTEMS, reports } from './ui-run-sources.mjs';
-import { LIMITS, NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
+import { FOLD_AT, RUN_HEADERS, runCells, runList } from './ui-run-row.mjs';
+import { SYSTEMS } from './ui-run-sources.mjs';
+import { LIMITS } from './ui-workflows.mjs';
+import { endedBadges, failedRows, failedTable, timeCell, titleCell, workflowLink } from './ui-workflows-failed.mjs';
 import { TRACK_SCRIPT, TRACK_STYLE, aboutSentence, definitionsOf, drawnSteps, laneRow, trackRow } from './ui-overview-tracks.mjs';
-
-// The report's Needs you kinds as one short action line.
-const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
 
 // DH-1388: each table scrolls sideways in its own box, as the Workflows table does (DH-1372), never the page. The summary
 // never needs to: at phone width each row is a four-column grid under its project's name (OVERVIEW_STYLE).
@@ -40,43 +30,11 @@ const scroll = (html) => `<div class="ov-scroll">${html}</div>`;
 const keyOf = (...parts) => ` data-key="${esc(parts.join(':'))}"`;
 const needsCard = (p, item, titles, media) => `<li class="ov-card attention"${keyOf('need', p.key, item.id, item.outcome ?? '')}>${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-title">${esc(titles.get(item.id) ?? '')}${mediaIcons(media.task(item.id))}</span><span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
 
-// One project's runs in progress as rows (a paused one marked), or the reason a source could not say. DH-1469: the rows
-// come from Archon's run list, so no console started (DH-1373) is no note; a console adds its live step detail.
-// DH-2876: nor is an older console this page does not read, once the list was read: the rows are all there, and Help says
-// what is missing.
-// DH-1603: a paused run is counted apart from the running, pending and queued ones.
-async function running(p, ctx) {
-  const journal = readJournal(p.dir);
-  const { live, own, active, drawnById } = await readActive(p, ctx, journal);
-  const notes = [...(own.error ? [`${p.name}: Archon's run list is unavailable (${own.error})`] : []),
-    ...(live.legacy ? (own.error ? [`${p.name}: the console is a 0.14.0 console, which this page does not read`] : [])
-      : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`))];
-  // DH-1683, DH-1766: each row carries its start and its workflow's usual time (activeRows), as the Workflows list draws it.
-  const listed = activeRows(p, ctx, active, drawnById, journal);
-  const pausedCount = listed.filter((r) => r.verdict === 'paused').length;
-  return { listed, active, drawnById, journal, notes, unknown: Boolean(own.error), running: listed.length - pausedCount, paused: pausedCount };
-}
-
 // DH-1679: Done, last 24 hours lists its tasks in these columns; a title wraps in its cell, and DH-1836: an Elapsed
 // duration stays on one line (OVERVIEW_STYLE). DH-1766: Running now draws the shared run row (src/ui-run-row.mjs) with the
 // task's title beside Task. DH-2876: Done leads with the time it is sorted by, and Elapsed runs from Started to Finished.
 const COLUMNS = ['Finished', 'Task', 'Title', 'Workflow', 'Step', 'Started', 'Elapsed'];
 const RUNNING_COLUMNS = ['Task', 'Title', ...RUN_HEADERS.slice(1)];
-const two = (n) => String(n).padStart(2, '0');
-// DH-1694: a time in the machine's time zone, as `8 Dec 21:53`; hovering shows the full date, time and zone. DH-2876: its
-// column's `name` stands before it on a phone, which draws no headers.
-function timeCell(name, ms, why, cls = '') {
-  const td = `<td${cls && ` class="${cls}"`}>`;
-  if (!Number.isFinite(ms)) return `${td}${dash(why)}</td>`;
-  const d = new Date(ms);
-  const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`, time = `${two(d.getHours())}:${two(d.getMinutes())}`;
-  const zone = new Intl.DateTimeFormat('en-GB', { timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value ?? '';
-  return `${td}<span class="ov-label">${name} </span><time datetime="${d.toISOString()}" title="${esc(`${day} ${d.getFullYear()}, ${time}:${two(d.getSeconds())} ${zone}`.trim())}">${day} ${time}</time></td>`;
-}
-// DH-1837: Task and Title are a run list's lead cells, its first line on a phone; the workflow reads its short name.
-const titleCell = (titles, id, kinds) => `<td class="ov-title run-lead">${esc(id ? titles.get(id) ?? '' : '')}${mediaIcons(kinds)}</td>`;
-const workflowLink = (p, run, workflow) => runLink(runHref(p, run), workflow, idTitle(run));
-
 // The shared run row with the task's title after its Task cell; DH-1687: each row carries its unique data-key. DH-1779: a
 // run with no task is titled by its workflow's about, and its step track follows its row. DH-2643: here and in the two lists
 // below, `tag` is the project's label on All projects, beside the task or under it in a narrow column ('' on a project's page).
@@ -89,30 +47,6 @@ function runRows(p, { listed, active, drawnById }, titles, now, media, tag, ctx)
     const title = r.task ? titleCell(titles, r.task, i < FOLD_AT && media.run(r.run)) : `<td class="ov-title run-lead">${esc(aboutSentence(definition(r.workflow)))}</td>`;
     return `<tr${keyOf('run', p.key, r.run)}>${task.replace(/<\/td>$/, (end) => tag + end)}${title}${rest.join('')}</tr>${trackRow(p.key, active[i], drawnById.get(r.run), definition(r.workflow), RUNNING_COLUMNS.length, states(r, i))}`;
   });
-}
-
-// The page's kept task list (the Backlog's start read): its tasks, or the error of a failed read. Every page reads it, for
-// its stage strips (DH-1737, DH-2220: All projects draws one per project).
-async function tasksOf(p, read, attempts) {
-  try {
-    const args = attempts.some(a => a.task) ? ['list', '--all', '--ref', p.ledger, '--no-fetch'] : listArgs(p);
-    const list = await fromMemory(p, read, [args]);
-    return { tasks: list(args).tasks ?? [] };
-  } catch (e) {
-    return { tasks: [], error: e?.message ?? String(e) };
-  }
-}
-
-// DH-2898: the pile-up mark reads the whole history, so it is worked out once for the same receipts and tasks and again
-// after ten minutes, as waiting work ages.
-const PILE_MS = 600_000;
-const piles = new WeakMap();
-function keptPile(rows, tasks, now) {
-  const kept = piles.get(rows);
-  if (kept?.tasks === tasks && now >= kept.at && now - kept.at <= PILE_MS) return kept.pile;
-  const pile = pileUp(rows, tasks, new Date(now).toISOString());
-  piles.set(rows, { tasks, at: now, pile });
-  return pile;
 }
 
 // DH-1737, DH-1886: a project's tasks per open stage, the shared stage strip; an unreadable list is missing, never 0.
@@ -128,43 +62,9 @@ function stagesPanel(rows, { history, now }) {
   return `<section class="panel ov-stages" id="tasks-per-stage"><h2>Tasks per stage</h2>${rows.map(([p, list]) => `<div class="ov-stage-row"><h3><a class="ov-stages-project" href="/p/${encodeURIComponent(p.key)}/overview">${esc(p.name)}</a></h3>${stageStrip(p.key, list, pileOf(p, list), { compact: true })}</div>`).join('')}</section>`;
 }
 
-// DH-1760: a project's flow, hb brief's flow facts (DH-1757), from one kept history read of the page's ledger revision and
-// the kept task list, which holds every open stage; one line saying why when either cannot be read. `pile` is the stage
-// strip's pile-up from the same rows (DH-2196).
-async function flowOf(p, read, list, now) {
-  try {
-    if (list.error) throw new Error(list.error);
-    const rows = (await read(p, ledgerHistory(p))).history ?? [];
-    const at = new Date(now).toISOString();
-    return { ...flowFacts(rows, list.tasks, at), pile: keptPile(rows, list.tasks, now) };
-  } catch (e) {
-    return { unavailable: String(e?.message ?? e ?? 'unknown error').split('\n')[0] };
-  }
-}
-
-const BUILD = 'hornbook-task';
-
-// DH-1679: each done task's newest build run and its first build's start, from the run journal's verdict rows (newest
-// first) and their run records. Only the done tasks' build runs have their records read.
-function builds(p, journal) {
-  const ids = new Set((p.done ?? []).map((d) => d.id));
-  const out = new Map();
-  if (!ids.size) return out;
-  const readRecord = runRecordReader(p.dir);
-  for (const v of journal.verdicts) {
-    const launch = journal.launches.get(v.run);
-    if (!ids.has(launch?.task) || (launch.workflow ?? v.workflow) !== BUILD) continue;
-    const b = out.get(launch.task) ?? { run: v.run, workflow: launch.workflow ?? v.workflow, start: null };
-    const start = Date.parse(readRecord(v.artifacts).record?.startedAt);
-    if (Number.isFinite(start) && (b.start === null || start < b.start)) b.start = start;
-    out.set(launch.task, b);
-  }
-  return out;
-}
-
 // Each done task as { at, html }: when it was accepted, by which the page sorts the rows of every project (DH-2876).
 function doneRows(p, titles, journal, media, tag) {
-  const found = builds(p, journal);
+  const found = builds(p, journal, new Set((p.done ?? []).map((d) => d.id)));
   return (p.done ?? []).map((d) => {
     const b = found.get(d.id);
     const at = Date.parse(d.at), start = b?.start ?? null;
@@ -173,88 +73,18 @@ function doneRows(p, titles, journal, media, tag) {
   });
 }
 
-// DH-1695: the attempts that ended without success in the 24 hours before `now`, newest first, from the run journal's
-// verdict rows (any workflow) and their run records: the step that failed, the run's start and one reason (src/ui-run-reason.mjs).
-const DAY = 86400000;
-const FAILED_COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason'];
-function failedAttempts(p, { journal, listed, active }, now) {
-  const inWindow = (at) => at > now - DAY && at <= now;
-  const failures = journal.verdicts.filter((v) => UNSUCCESSFUL.has(v.verdict) && inWindow(Date.parse(v.at)));
-  if (!failures.length) return [];
-  const readRecord = runRecordReader(p.dir);
-  const latest = new Map();
-  function remember(task, workflow, run, at, label) {
-    if (!task || !workflow || !inWindow(at)) return;
-    const key = `${task}:${workflow}`;
-    if (!latest.has(key) || latest.get(key).at < at) latest.set(key, { run, at, label });
-  }
-  for (const v of journal.verdicts) {
-    if (v.verdict !== 'passed' || !inWindow(Date.parse(v.at))) continue;
-    const launch = journal.launches.get(v.run);
-    const workflow = launch?.workflow ?? v.workflow;
-    const record = taskOfRun(launch, v) && workflow ? null : readRecord(v.artifacts).record;
-    remember(taskOfRun(launch, v, record), workflow ?? record?.workflow, v.run, Date.parse(v.at), 'Passed later');
-  }
-  for (const [i, r] of listed.entries()) {
-    if (r.verdict !== 'running') continue;
-    const launch = journal.launches.get(r.run);
-    const task = taskOfRun(launch) ?? r.task ?? taskIdInRun(active[i].user_message);
-    remember(task, r.workflow ?? launch?.workflow, r.run, r.started, 'Running now');
-  }
-  return failures.map((v) => {
-    const record = readRecord(v.artifacts).record;
-    const launch = journal.launches.get(v.run);
-    const task = taskOfRun(launch, v, record), workflow = launch?.workflow ?? record?.workflow ?? v.workflow ?? null;
-    const next = latest.get(`${task}:${workflow}`);
-    const failedAt = Date.parse(v.at);
-    const done = task && p.done?.some(d => d.id === task && Date.parse(d.at) > failedAt);
-    const cancelled = cancellation(v, record);
-    const later = cancelled ? { cancelled } : next?.at > failedAt ? next : done ? { done: true } : null;
-    const waiting = (p.needsYou ?? []).find((item) => item.id === task) ?? (p.agentQueue ?? []).find((item) => item.id === task);
-    return {
-      run: v.run, verdict: v.verdict, task, workflow, later, waitsOn: waiting?.waitsOn,
-      step: stoppedStep(record), started: Date.parse(record?.startedAt),
-      reason: runReason({ row: v, record, dir: typeof v.artifacts === 'string' ? path.resolve(p.dir, v.artifacts) : null }),
-    };
-  });
-}
-
-// DH-2878: the sentence the run's own page opens with; the whole message opens on a click when it says more.
-const reasonCell = ({ sentence, full }) => `<td class="ov-reason">${saysMore(full, sentence)
-  ? `<details><summary>${esc(sentence)}</summary><div class="ov-reason-full">${esc(full)}</div></details>` : esc(sentence)}</td>`;
-
-function attemptState(p, a) {
-  if (a.later?.cancelled) return esc(a.later.cancelled.by ?? 'no name recorded');
-  if (a.later?.done || a.later?.closed) return `<a href="/p/${encodeURIComponent(p.key)}/task/${encodeURIComponent(a.task)}">Task ${a.later.closed ? 'closed' : 'done'}</a>`;
-  if (a.later) return `<a href="${runHref(p, a.later.run)}">${a.later.label}</a>`;
-  return `<strong>Open</strong>${a.waitsOn ? ` · ${esc(a.waitsOn)}` : ''}`;
-}
-
-const failedRows = (p, attempts, titles, media, tag) => attempts.map((a, i) => `<tr class="ov-failed"${a.later ? ' data-settled' : ''}${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}${tag}</td>${titleCell(titles, a.task, i < FOLD_AT && media.run(a.run))}<td class="ov-outcome"><span class="ov-nowrap">${workflowLink(p, a.run, a.workflow)} ${a.later?.cancelled ? sign('stopped', 'Cancelled') : sign(a.verdict)}</span> · ${attemptState(p, a)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${timeCell('Started', a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
-
-// DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
-const WAIT = '<span class="ov-value ov-wait" aria-busy="true">Loading…</span>';
-const TREND_WAIT = '<div class="ov-trend-wait ov-wait" aria-busy="true">Loading…</div>';
-
-// DH-1523: a figure whose value cannot be read, as the 7-day report's missing rate and cost draw it.
-const MISSING = '<span class="gap">missing</span>';
-
-// DH-2637: what a connected report (src/ui-run-sources.mjs) says of its project, linking its rows on Runs on all systems.
-const PROBLEMS = { missing: 'The report is missing or cannot be used.', outdated: 'The last report is more than three minutes old.' };
-function sourceFigure({ machine, system, project, problem, running: count, ageMs }, where) {
-  const text = problem ? `${where ? `${where} report` : 'Report'} ${problem}` : where ? `${count}\u00a0on ${where}` : runLabel(count);
-  const link = `<a href="${esc(`${ALL_RUNS.href}?${new URLSearchParams({ machine, system, project })}`)}" title="${esc(PROBLEMS[problem] ?? `Reported by ${machine}`)}">${esc(text)}</a>`;
-  return problem ? link : `${link} <span class="ov-fresh ov-nowrap">${Math.floor(ageMs / 1000)} s ago</span>`;
-}
-// The figures a listed project's Running cell, and its own Overview (DH-2876), add; a machine is named only where two
-// report the same system.
-const otherRuns = (p, sources) => sources.filter((s) => !s.own && reports(s, p)).map((s, i, mine) => ` · ${sourceFigure(s,
-  mine.filter((o) => o.system === s.system).length > 1 ? `${SYSTEMS[s.system]} (${s.machine})` : SYSTEMS[s.system])}`).join('');
+// A machine's report as a link with its age (src/ui-overview-facts.mjs).
+const figure = ({ text, href, title, seconds }) => `<a href="${esc(href)}" title="${esc(title)}">${esc(text)}</a>${seconds === null ? '' : ` <span class="ov-fresh ov-nowrap">${seconds} s ago</span>`}`;
+// What a listed project's Running cell, and its own Overview (DH-2876), add for its other systems.
+const others = (p, sources) => otherRuns(p, sources).map((f) => ` · ${figure(f)}`).join('');
 // The row of a connected project that is not listed; the report tells only its runs.
 function sourceRow(s) {
   const none = `<td class="ov-num">${dash('the connected report does not tell it')}</td>`;
-  return `<tr${keyOf('source', s.machine, s.system, s.project)}><td><strong>${esc(s.project)}</strong> <span class="ov-none">${SYSTEMS[s.system]} · ${esc(s.machine)}</span></td>${none}<td class="ov-num">${sourceFigure(s)}</td>${none}${none}</tr>`;
+  return `<tr${keyOf('source', s.machine, s.system, s.project)}><td><strong>${esc(s.project)}</strong> <span class="ov-none">${SYSTEMS[s.system]} · ${esc(s.machine)}</span></td>${none}<td class="ov-num">${figure(sourceFigure(s))}</td>${none}${none}</tr>`;
 }
+
+// DH-1523: a figure whose value cannot be read.
+const MISSING = '<span class="gap">missing</span>';
 
 // DH-1603: one project's summary row, each value linking the view behind it; an unreadable run list is missing, never 0.
 function summaryRow(p, run, sources) {
@@ -266,7 +96,7 @@ function summaryRow(p, run, sources) {
   const activity = hasOpenLanding(p)
     ? `${count} · <span class="ov-nowrap">1 landing</span>`
     : label;
-  return `<tr${keyOf('project', p.key)}><td><a class="ov-project" href="${view('overview')}">${esc(p.name)}</a></td>${cell(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size)}${cell(view('workflows'), activity, otherRuns(p, sources))}${cell(view('workflows'), runs(run.paused))}${cell(`${view('overview')}#done`, p.done?.length ?? 0)}</tr>`;
+  return `<tr${keyOf('project', p.key)}><td><a class="ov-project" href="${view('overview')}">${esc(p.name)}</a></td>${cell(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size)}${cell(view('workflows'), activity, others(p, sources))}${cell(view('workflows'), runs(run.paused))}${cell(`${view('overview')}#done`, p.done?.length ?? 0)}</tr>`;
 }
 
 // DH-2876: what Running now says above a project's own rows when another system or an older console leaves them short of the
@@ -278,51 +108,18 @@ function countsLine(p, run, others, legacy, idle) {
   return here ? here + others : others.replace(/^ · /, '');
 }
 
-// DH-2876: the heading's counts after the finished tasks: the failed attempts, those still open first and in red, or
-// quiet once all are settled (DH-2898), and apart from them the cancelled runs. The open ones are part of the failed ones.
-function endedBadges(failed, open, stopped) {
-  const title = failed === 1 ? 'The failed attempt is still open' : `${open} of the ${failed} failed attempts are still open`;
-  return [failed && (open ? `<span class="badge ov-failed-badge" title="${title}">${open} open · ${failed} failed</span>` : `<span class="badge ov-settled-badge">${failed} failed, all settled</span>`), stopped && `<span class="badge ov-stopped-badge">${stopped} cancelled</span>`].filter(Boolean).join('<span class="sr-only"> ·</span> ');
-}
-
 // DH-1470: an empty panel is its heading and one line beside it.
 const oneLine = (title, how, text) => `<div class="ov-line"><h2>${title}</h2>${how}<span class="ov-none">${text}</span></div>`;
 
-// One project's trend block; a pending or failed read leaves a note and a gap, and never holds the page.
-function trendBlock(p, metrics, ctx, signal) {
-  const t = overviewTrend(p, metrics, ctx.now, signal);
-  const head = `<h4>${esc(p.name)}</h4>`;
-  if (t.line) return `<div class="ov-trend">${head}${t.line}${t.pending ? TREND_WAIT : ''}</div>`;
-  const figures = t.figures.map((f) => `<div class="ov-trend-figure">${label(f.label)}${f.html}</div>`).join('');
-  return `<div class="ov-trend">${head}<p class="ov-trend-cohort">${esc(t.title)}</p>${t.pending ? TREND_WAIT : figures ? `<div class="ov-trend-figures">${figures}</div>` : ''}${t.note}</div>`;
-}
-
-// DH-1603: Quality and cost, closed unless the request asks `?quality=1`; closed, it reads nothing (DH-1571). Open, each
-// project's 7-day first-pass rate and cost per task (read before the trend, which drops a failed read once it has named
-// it), then its six-week trend.
+// DH-1603: Quality and cost, closed unless the request asks `?quality=1`; closed, it reads nothing (DH-1571).
 function quality(readable, open, how, metrics, ctx, signal, self) {
   const title = `<h2>Quality and cost</h2>${how('quality-and-cost')}`;
-  if (!open) return `<section class="panel ov-quality" id="quality"><div class="ov-line">${title}<a class="ov-open" href="${self}?quality=1#quality">Show the 7-day rate and cost and the six-week trend</a></div></section>`;
-  const rows = readable.map((p) => {
-    const h = overviewHeadline(p, metrics, ctx.now, signal);
-    const value = (v, name) => {
-      const content = h.pending ? WAIT : v === MISSING ? `<span class="gap">${h.noBuilds ? 'No builds' : 'Cannot read'}</span>`
-        : `<a href="/p/${encodeURIComponent(p.key)}/metrics" aria-label="${esc(p.name)}, ${name}, last 7 days, ${esc(v)}">${v}</a>`;
-      return `<td class="ov-num">${content}</td>`;
-    };
-    return `<tr><td>${esc(p.name)}</td>${value(h.rate, 'First-pass build rate')}${value(h.cost, 'Cost per task')}</tr>`;
-  }).join('');
-  const rates = scroll(table('ov-table ov-quality-table', ['Project', 'First-pass, 7 days', 'Per task, 7 days'], rows));
-  return `<section class="panel ov-quality" id="quality">${title}${rates}<h3>Trend, last six weeks</h3>${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
+  return `<section class="panel ov-quality" id="quality">${open ? title + sideBySide(readable, metrics, ctx.now, signal)
+    : `<div class="ov-line">${title}<a class="ov-open" href="${self}?quality=1#quality">Show the 7-day rate and cost and the six-week trend</a></div>`}</section>`;
 }
 
-async function cleanupPanel(project, now) {
-  const data = await readPreview(project.dir, now);
-  const held = ({ count, bytes }) => (count ? `${count} ${count === 1 ? 'worktree' : 'worktrees'}, ${sizeText(bytes)}` : 'none');
-  const history = data ? `Successful runs keep ${held(data.estimates.successful)}; failed runs keep ${held(data.estimates.failed)}. Estimated ${ago(new Date(data.capturedAt).toISOString(), now)}.` : 'Estimate unavailable.';
-  return `<section class="panel ov-clean"><h2>Worktree space</h2><p>${history}</p>
-    <p>Refresh the estimate in a terminal with <code>hb clean --completed-worktrees-only --save-preview</code>.</p></section>`;
-}
+const cleanupPanel = async (project, now) => `<section class="panel ov-clean"><h2>Worktree space</h2><p>${await worktreeSpace(project.dir, now)}</p>
+    <p>Refresh the estimate in a terminal with <code>${RENEW_SPACE}</code>.</p></section>`;
 
 async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const readable = projects.filter((p) => !p.error);
@@ -330,16 +127,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const runs = await Promise.all(readable.map((p) => running(p, ctx)));
   const attempts = readable.map((p, i) => failedAttempts(p, runs[i], ctx.now));
   const lists = await Promise.all(readable.map((p, i) => tasksOf(p, read, attempts[i])));
-  for (const [i, failed] of attempts.entries()) {
-    if (!failed.length) continue;
-    const stages = new Map(lists[i].tasks.map(t => [t.id, t.stage]));
-    for (const a of failed) {
-      if (a.later) continue;
-      const stage = stages.get(a.task);
-      if (stage === 'CLOSED') a.later = { closed: true };
-      if (stage === 'DONE') a.later = { done: true };
-    }
-  }
+  for (const [i, failed] of attempts.entries()) settle(failed, lists[i].tasks);
   const titles = lists.map((l) => new Map(l.tasks.map((t) => [t.id, t.title])));
   const flows = all ? [] : await Promise.all(readable.map((p, i) => flowOf(p, read, lists[i], ctx.now)));
   const media = readable.map((p, i) => overviewMedia(p, runs[i].journal));
@@ -362,18 +150,17 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   // DH-2637: undefined without connected reports, null when their list cannot be used.
   const connected = ctx.sources?.();
   const sources = connected ?? [];
-  const others = all ? '' : otherRuns(readable[0], sources);
+  const beside = all ? '' : others(readable[0], sources);
   // With reports connected, an idle dashboard speaks only for itself.
-  const here = (all ? sources.length : others) ? ' here' : '';
-  const noReports = connected === null ? '<p class="ov-none">Connected reports unavailable. Check HB_UI_SOURCES.</p>' : '';
-  const elsewhere = sources.filter((s) => !readable.some((p) => reports(s, p))).map(sourceRow).join('');
-  const summary = `<section class="panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i], sources)).join('') + elsewhere))}${noReports}${connected === undefined ? '' : `<p class="ov-none"><a href="${ALL_RUNS.href}">${ALL_RUNS.title}</a> lists the runs of every connected report.</p>`}</section>`;
+  const here = (all ? sources.length : beside) ? ' here' : '';
+  const noReports = connected === null ? `<p class="ov-none">${NO_REPORTS}</p>` : '';
+  const summary = `<section class="panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i], sources)).join('') + elsewhere(readable, sources).map(sourceRow).join('')))}${noReports}${connected === undefined ? '' : `<p class="ov-none"><a href="${ALL_RUNS.href}">${ALL_RUNS.title}</a> lists the runs of every connected report.</p>`}</section>`;
   const notes = [...runs.flatMap((r) => r.notes), ...lanes.flatMap((l) => (l.note ? [l.note] : []))];
   const idle = !rowsNow.length && !notes.length;
   // DH-1887: with nothing waiting and nothing running, one line in Needs you's place says both, holding both anchors.
   // Beside an older console the panel stays: its Help link explains the live detail this page cannot show (DH-2876).
   const quiet = !needs.length && idle && !ctx.legacy;
-  const counts = all ? '' : countsLine(readable[0], runs[0], others, ctx.legacy, idle);
+  const counts = all ? '' : countsLine(readable[0], runs[0], beside, ctx.legacy, idle);
   const partial = unread.length || notes.length || lists.some(l => l.error)
     || runs.some(({ journal }) => journal.error || journal.unreadable);
   const shortcut = open ? `<a class="ov-attempts" data-key="open-attempts" href="#failed-attempts">${open} open failed attempt${open === 1 ? '' : 's'} in the last 24 hours${partial ? ' (available rows only)' : ''}</a>` : '';
@@ -387,7 +174,7 @@ ${all ? summary : readable.map((p, i) => stageRow(p, lists[i], flows[i]) + flowR
 ${quiet ? '' : `<section class="panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${counts ? `<p class="ov-none">${counts}</p>` : ''}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
     : oneLine('Running now', how('running-now'), `Nothing running${here}.${counts ? ` ${counts}` : ''}`)}${all ? '' : noReports}</section>`}
 ${all ? stagesPanel(readable.flatMap((p, i) => (once(p) ? [[p, lists[i]]] : [])), ctx) : ''}
-<section class="panel ov-done" id="done"><h2>Done, last 24 hours ${[badge(done.length), endedBadges(failed.length - stopped, open, stopped)].filter(Boolean).join(' ')}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<div id="failed-attempts" tabindex="-1"><h3>${failed.length > stopped ? 'Failed attempts' : 'Cancelled'}</h3></div>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>
+<section class="panel ov-done" id="done"><h2>Done, last 24 hours ${[badge(done.length), endedBadges(failed.length - stopped, open, stopped)].filter(Boolean).join(' ')}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<div id="failed-attempts" tabindex="-1"><h3>${failed.length > stopped ? 'Failed attempts' : 'Cancelled'}</h3></div>${failedTable(failed)}` : ''}</section>
 ${all ? '' : await cleanupPanel(projects[0], ctx.now)}
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div><script id="ov-tips">${TRACK_SCRIPT}</script>`;
 }

@@ -3,6 +3,7 @@
 import { askFor, asker, projectOf } from './ask.mjs';
 import { dayAfter, find, finishedDays, openTasks, take } from './days.mjs';
 import { drawDone } from './done.mjs';
+import { once } from './now.mjs';
 
 // The backlog is read again about once a minute, so a finished task is at most this much later here.
 const EVERY_MS = 15000, SOON_MS = 1000;
@@ -11,14 +12,31 @@ const EVERY_MS = 15000, SOON_MS = 1000;
 // kept, found and open, so a 3D world shows the same.
 export function finishedWork({ box, state, morph, told = () => {} }) {
   let kept = null, day = null, opened = false, text = '', drawn = '';
+  // What day.json says of the tasks of the days that were opened, and when each task asked about was finished.
+  const about = new Map(), asked = new Map();
   const strip = () => box.querySelector('.fun-days');
   const button = () => day && box.querySelector(`[data-day="${day}"]`);
+
+  // Asks for the tasks of an opened day that are not known yet; what failed is asked for again with the next look.
+  async function details(tasks) {
+    const fresh = tasks.filter((t) => asked.get(`${t.project}:${t.id}`) !== t.at);
+    for (const [project, own] of Map.groupBy(fresh, (t) => t.project)) {
+      for (const t of own) asked.set(`${project}:${t.id}`, t.at);
+      try {
+        const answer = await fetch(askFor('day.json', project, { tasks: own.map((t) => t.id).join() }), { signal: AbortSignal.timeout(20000) });
+        if (!answer.ok) throw new Error('no answer');
+        for (const d of (await answer.json()).projects[0]?.tasks ?? []) about.set(`${project}:${d.id}`, d);
+        show();
+      } catch { for (const t of own) asked.delete(`${project}:${t.id}`); }
+    }
+  }
 
   function show() {
     if (!kept) return;
     const all = [...kept.tasks.values()], own = opened && finishedDays(all, kept.at).days.find((d) => d.day === day);
     told({ tasks: kept.tasks, problems: kept.problems, found: text.trim() ? find(all, text) : null, day: own || null });
-    const now = state(), html = drawDone({ kept, open: openTasks(now), several: now.projects.length > 1, day, opened, text });
+    if (own) details(own.tasks);
+    const now = once(state()), html = drawDone({ kept, open: openTasks(now), several: now.projects.length > 1, day, opened, text, about });
     if (html === drawn) return;
     const was = strip(), end = !was || was.scrollLeft + was.clientWidth >= was.scrollWidth - 2;
     const next = box.cloneNode(false);

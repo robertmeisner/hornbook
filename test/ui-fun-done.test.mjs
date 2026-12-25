@@ -4,11 +4,12 @@
 // not read again, and a later look answers only what is new. The last case works the page in a real browser.
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
+import fs from 'node:fs';
 import test, { after, before, describe } from 'node:test';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { git, importCommits } from './backlog-helpers.mjs';
 import { drawn, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
-import { T, clock, project, row, serve } from './ui-fun-fixture.mjs';
+import { ID, T, clock, project, row, said, serve } from './ui-fun-fixture.mjs';
 import { until } from './ui-page-helpers.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 
@@ -145,6 +146,35 @@ test('a backlog that cannot be read is named, never shown as one with nothing fi
   const said = text(shown(take(null, await answered(page))));
   assert.match(said, /The finished tasks of shop cannot be read\./);
   assert.doesNotMatch(said, /No task is finished yet/);
+});
+
+test('DH-2959: the tasks of an opened day say when they began, how long they took, which run built them, how they ended and whether they have pictures, from the records of that day alone', async (t) => {
+  made(drawDone, 'draws the days');
+  const time = clock(), shop = project('shop', time, { tasks: ['DH-1', 'DH-2', 'DH-3', 'DH-4'].map((id) => row(id, `Task ${id}`, 'DONE')) });
+  // DH-1 and DH-4 were finished today, DH-4 built the day before; DH-2 was finished yesterday; DH-3 was built by nobody.
+  record(shop, ['DH-1', 'owner-decision', iso(0)], ['DH-4', 'owner-decision', iso(0)], ['DH-3', 'owner-decision', iso(0)], ['DH-2', 'owner-decision', iso(1)]);
+  shop.ran(1, 'DH-1', { verdict: 'failed', from: 200, ago: 180, why: 'The price check broke.' });
+  shop.ran(2, 'DH-1', { from: 100, ago: 70 });
+  shop.ran(4, 'DH-4', { from: 26 * 60, ago: 25 * 60 });
+  shop.ran(3, 'DH-2', { from: 30 * 60, ago: 29 * 60 });
+  shop.picture(2, 'DH-1');
+  const page = await serve(t, time, [shop]), kept = take(null, await answered(page));
+  const opened = [], real = fs.readFileSync, spies = [t.mock.method(fs, 'readFileSync', (file, ...rest) => { opened.push(String(file)); return real(file, ...rest); }), t.mock.method(fs.promises, 'readFile', ((was) => (file, ...rest) => { opened.push(String(file)); return was(file, ...rest); })(fs.promises.readFile))];
+  const got = await page.get('/hb-ui/fun/day.json?project=shop&tasks=DH-1,DH-3,DH-4');
+  for (const spy of spies) spy.mock.restore();
+  assert.equal(got.status, 200, 'the details of a day have an address');
+  const about = new Map(JSON.parse(got.body).projects[0].tasks.map((d) => [`shop:${d.id}`, d]));
+  const html = shown(kept, { day: '2026-12-20', opened: true, about });
+  const of = (id) => html.match(/<li[\s\S]*?<\/li>/g).find((li) => li.includes(`/task/${id}"`));
+  assert.match(said(of('DH-1')), /DH-1 Task DH-1 10:00 .*started 06:40, took 3 h 20 min/, 'from its first build to its end');
+  assert.match(of('DH-1'), new RegExp(`href="/p/shop/workflows/run/${ID(2)}"`), 'the run that built it');
+  assert.match(of('DH-1'), /aria-label="Recorded image"/);
+  assert.match(said(of('DH-4')), /started 19 Dec,? 08:00, took 1 d 2 h/, 'a build of the day before says its day');
+  assert.doesNotMatch(of('DH-4'), /Recorded image/);
+  assert.doesNotMatch(said(of('DH-3')), /started|took/, 'what no run built says nothing of one');
+  const records = [...new Set(opened.filter((f) => f.endsWith('run-record.json')).map((f) => /runs.([\w-]+).run-record/.exec(f)[1]))].sort();
+  assert.deepEqual(records, [ID(1), ID(2), ID(4)], 'the record of the run of another day stays closed');
+  for (const query of ['project=nobody&tasks=DH-1', 'project=shop', 'project=shop&tasks=../x']) assert.ok((await page.get(`/hb-ui/fun/day.json?${query}`)).status < 500, query);
 });
 
 let lookup;

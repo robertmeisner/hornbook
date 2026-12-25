@@ -7,9 +7,9 @@ import { ledgerTip } from '../src/ui-project.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { git } from './backlog-helpers.mjs';
 import { drawn, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
-import { clock, project, row, serve } from './ui-fun-fixture.mjs';
+import { clock, connect, project, row, serve } from './ui-fun-fixture.mjs';
 
-const TASKS = [row('DH-1', 'A basket that remembers what a person put in it', 'IMPLEMENTING'), row('DH-2', 'Clear prices', 'VERIFY'), row('DH-3', 'Gift cards', 'DONE'), row('DH-4', 'Night colours', 'REFINING')];
+const TASKS = () => [row('DH-1', 'A basket that remembers what a person put in it', 'IMPLEMENTING'), row('DH-2', 'Clear prices', 'VERIFY'), row('DH-3', 'Gift cards', 'DONE'), row('DH-4', 'Night colours', 'REFINING')];
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 
@@ -23,7 +23,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     use((fn) => evaluate(`(async () => { for (const end = Date.now() + 20000; Date.now() < end;) { const got = (${fn})(); if (got) return got; await new Promise((ok) => setTimeout(ok, 50)); } throw new Error('never seen in the page: ' + ${JSON.stringify(String(fn))}); })()`)));
 
   function busy(time) {
-    const shop = project('shop', time, { tasks: TASKS });
+    const shop = project('shop', time, { tasks: TASKS() });
     shop.receipt('DH-3', 'owner-decision');
     git(shop.dir, 'push', '-q', '-f', 'origin', 'refs/remotes/origin/hb/backlog:refs/heads/hb/backlog');
     shop.landed('lane-0', ['DH-9'], { tests: 4 });
@@ -33,10 +33,29 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     return shop;
   }
 
+  // DH-2959: the folder with all that Live took over from the Overview.
+  function whole(shop, time) {
+    shop.tasks.push(row('DH-5', 'Kept carts', 'DONE'), ...[11, 12, 13, 14].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY')));
+    Object.assign(shop, { needsYou: [{ id: 'DH-2', outcome: 'Acceptance', waitsOn: 'human:robert' }], done: [{ id: 'DH-3', at: time.iso(1), outcome: 'accepted' }],
+      history: [{ task: 'DH-1', type: 'claim', at: time.iso(60) }, { task: 'DH-3', type: 'claim', at: time.iso(30 * 60) }, { task: 'DH-3', type: 'verify', at: time.iso(50 * 60) }] });
+    for (const n of [21, 22, 23]) shop.ran(n, 'DH-3', { from: 80 + n, ago: 60 + n });
+    shop.picture(23, 'DH-3');
+    shop.ran(30, 'DH-2', { verdict: 'failed', why: 'The price check broke.', from: 90, ago: 70 });
+    shop.work(2, 'DH-4', { minutes: 50 });
+    return shop;
+  }
+
   test('on a wide window and on a phone the menu and the choice of project stand beside the page, and nothing is cut off', async (t) => {
-    const time = clock(Date.now()), shop = busy(time), page = await serve(t, time, [shop, project('shelf', time)]);
+    const time = clock(Date.now()), shop = whole(busy(time), time);
+    connect(t, time, { shop: 1, 'a-connected-project-with-a-long-name': 2 });
+    const page = await serve(t, time, [shop, project('shelf', time)], { pump: async () => 'Pump: running, up to 2 builds and 1 groom' });
+    // The history and the pump are read in the background, so the parts are there before the page is looked at.
+    for (let i = 0; i < 400; i += 1) { const { body } = await page.get('/p/shop/live'); if (body.includes('Pump:') && body.includes('piles up here')) break; await new Promise((ok) => { setImmediate(ok); }); }
     for (const at of ['live', 'p/shop/live']) {
+      const told = at === 'live' ? ['Projects', 'piles up here', '1 open failed attempt', 'Runs on all systems', 'over usual'] : ['Bottleneck: ', 'piles up here', 'Pump: running', '1 open failed attempt', 'over usual'];
       for (const width of [1440, 390]) await open(page.url + at, { width }, async (see) => {
+        const parts = await see(`() => { const text = document.querySelector('.fun-page')?.textContent; if (!text) return null; const day = [...document.querySelectorAll('[data-day]')].at(-1); if (!day) return null; if (!document.querySelector('.fun-opened')) day.click(); if (!/took \\d/.test(document.querySelector('.fun-opened')?.textContent)) return null; const cut = [...document.querySelectorAll('.part-projects *,.fun-opened *')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline' && !el.closest('.sr')).map((el) => el.outerHTML.slice(0, 120)); return { lost: ${JSON.stringify(told)}.filter((x) => !text.includes(x)), cut }; }`);
+        assert.deepEqual(parts, { lost: [], cut: [] }, `${at} at ${width}: the parts that came from the Overview are there and whole`);
         const seen = await see(() => {
           const strip = document.querySelector('.fun-time'), side = document.querySelector('.sidebar');
           if (!strip) return null;

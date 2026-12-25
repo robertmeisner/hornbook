@@ -20,7 +20,7 @@ Both this preview and ordinary `hb clean` show counts and estimated bytes. Add `
 hb clean --completed-worktrees-only --save-preview
 ```
 
-This saves the two estimates and capture time locally for this project. The [project Overview](manual/overview.md) shows the last saved figures and their age. Refreshing the page reads that snapshot without running cleanup. Repeat the command to update it. An ordinary preview or removal leaves the saved figures unchanged.
+This saves the two estimates and capture time locally for this project. The [project Overview](manual/overview.md) and the part Worktree space of [Setup](manual/setup.md#worktree-space) show the last saved figures and their age. Refreshing either page reads that snapshot without running cleanup. Repeat the command to update it. An ordinary preview or removal leaves the saved figures unchanged.
 
 ## Confirm removal
 

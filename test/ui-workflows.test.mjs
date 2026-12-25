@@ -16,6 +16,7 @@ import { rewriteEffort, startRunsListing } from '../src/archon.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { clock, project as folder, row as taskRow, said, serve, thingIn } from './ui-fun-fixture.mjs';
 import { startUi } from './ui-page-helpers.mjs';
 import {
   EventEmitter, MIN, PLATFORM, T0, box, definition, eventsFor, get, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, until, writeJournal,
@@ -1582,4 +1583,29 @@ test('narrow chips', () => {
   const order = (css) => Number(/(?:^|;)order:(-?\d+)/.exec(css ?? '')?.[1] ?? 0);
   const chosen = order(/\.fchip\[aria-current\]\{([^}]*)\}/.exec(narrow)?.[1]);
   assert.ok(order(label) < chosen && chosen < 0, `label ${order(label)}, chosen ${chosen}, the other chips 0`);
+});
+
+test('DH-2959: what failed or was cancelled in the last 24 hours stands in one list with its reason, its whole message and what became of it, and the number of Live opens exactly the open one', async (t) => {
+  const time = clock(), p = folder('shop', time, { tasks: [taskRow('DH-1', 'Shorter checkout', 'READY'), taskRow('DH-2', 'Clear prices', 'VERIFY'), taskRow('DH-3', 'Old labels', 'CLOSED'), taskRow('DH-4', 'Night colours', 'READY')], needsYou: [{ id: 'DH-1', outcome: 'Decision', waitsOn: 'human:po' }] });
+  p.ran(1, 'DH-1', { verdict: 'failed', why: 'The price check broke. It compared the wrong list of prices.', from: 90, ago: 70 });
+  p.ran(2, 'DH-2', { verdict: 'failed', why: 'The disk was full.', from: 200, ago: 190 });
+  p.ran(3, 'DH-2', { from: 180, ago: 150 });
+  p.ran(4, 'DH-3', { verdict: 'failed', why: 'The labels are gone.', from: 60, ago: 50 });
+  p.ran(5, 'DH-4', { verdict: 'cancelled', by: 'human:robert', from: 40, ago: 30 });
+  const { get } = await serve(t, time, [p]);
+  const listed = (body) => Object.fromEntries([...body.matchAll(/<tr [^>]*data-key="failed:shop:([^"]+)"[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => [m[1], m[2]]));
+  const { body } = await get('/p/shop/workflows?ended=failed'), rows = listed(body);
+  assert.deepEqual(Object.keys(rows), [5, 4, 1, 2].map(ID), 'the newest first, and no run that passed');
+  const outcome = { 1: /DH-1 Shorter checkout .*Failed · Open · human:po checks/, 2: /DH-2 Clear prices .*Failed · Passed later checks/, 4: /DH-3 Old labels .*Failed · Task closed checks/, 5: /DH-4 Night colours .*Cancelled · human:robert/ };
+  for (const [n, says] of Object.entries(outcome)) assert.match(said(rows[ID(n)]), says);
+  assert.match(rows[ID(2)], new RegExp(`<a href="/p/shop/workflows/run/${ID(3)}">Passed later</a>`), 'it leads to the run that passed');
+  const [, sentence, whole] = /<details><summary>([^<]*)<\/summary><div[^>]*>([\s\S]*?)<\/div><\/details>/.exec(rows[ID(1)]);
+  assert.deepEqual([sentence, whole], ['The step checks failed: The price check broke.', 'The price check broke. It compared the wrong list of prices.'], 'the reason in one sentence, the whole message on a press');
+  assert.match(said(rows[ID(4)]), /The step checks failed: The labels are gone\./);
+  assert.match(said(rows[ID(5)]), /Cancelled by human:robert\./);
+  assert.match(said(body), /1 open · 3 failed/);
+  const { href, says } = thingIn((await get('/p/shop/live')).body, 'open:shop');
+  assert.equal(says, '1 open failed attempt in the last 24 hours');
+  assert.deepEqual(Object.keys(listed((await get(href)).body)), [ID(1)]);
+  assert.match((await get('/p/shop/workflows')).body, /<a [^>]*href="\/p\/shop\/workflows\?ended=failed"/, 'the list has the choice');
 });

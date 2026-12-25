@@ -77,7 +77,9 @@ test('the guide and the README reference state the lane rule where they describe
 
 test('AGENTS.md has the rule that harness and test-practice fixes are made in the shipped components', () => {
   const rule = section(read('AGENTS.md'), '## Generalise harness and test-practice fixes');
-  present(rule, ['shipped components', 'every project using hb gets it', '`human:robert`', '2026-11-30', 'Tracked by DH-1243'], 'the AGENTS.md generalisation rule');
+  present(rule, ['shipped components', 'every project using hb gets it'], 'the AGENTS.md generalisation rule');
+  const origin = read('docs/rule-history.md').split('\n').find((l) => l.startsWith('- **A fix found here is made in the shipped components.**')) ?? '';
+  present(origin, ['`human:robert`', '2026-11-30', 'Tracked by DH-1243'], 'the origin of the generalisation rule');
 });
 
 test('the optimisation log asks for hb runs report and the project\'s own cost records', () => {
@@ -99,9 +101,12 @@ test('AGENTS.md fits what Codex reads, keeps its documentation rule and states t
   present(text, [
     // DH-1783: a change updates its own topic page; the topic list in docs/guide.md is generated at release builds.
     'A change people can see updates its own topic page under `docs/guide/` (and `docs/guide/features.md` where it lists the feature) in the same change, never the topic list in `docs/guide.md`, which a release build generates from the pages; the README changes only when its value summary, its pictures or its Quickstart change.',
-    // DH-2177: a page removal or rename regenerates the list with the release build's generator, never by hand.
-    "The one exception: a change that deletes or renames a topic page regenerates that list in the same change with the release build's own generator, never by hand, as docs/guide/maintainers.md says; a conflict in that list is resolved by running the same command again on the merged pages, never by merging the generated lines by hand.",
+    'Never write or merge that list by hand. When you delete or rename a page, or the list conflicts: section "Deleting or renaming a topic page".',
   ], 'AGENTS.md');
+  // DH-2177: a page removal or rename regenerates the list with the release build's generator, never by hand.
+  present(section(read('docs/rule-procedures.md'), '## Deleting or renaming a topic page'), [
+    "The one exception: a change that deletes or renames a topic page regenerates that list in the same change with the release build's own generator, never by hand, as docs/guide/maintainers.md says; a conflict in that list is resolved by running the same command again on the merged pages, never by merging the generated lines by hand.",
+  ], 'the procedure for a topic page');
   // Codex reads the first 32 KiB of the project's instruction file and drops the rest without a word.
   assert.ok(Buffer.byteLength(text) <= 32768, `AGENTS.md is ${Buffer.byteLength(text)} bytes`);
   present(read('docs/coordinator-rules.md'), ['the coordinator regenerates `docs/costs.md`'], 'the coordinator rules');

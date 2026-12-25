@@ -217,8 +217,10 @@ const TEXT_READERS = [
   [/^components\/fun-worlds\/look\//, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-worlds-door fun-worlds-frame'],
   [/^(?:components\/fun-worlds\/(?:look|tools|worlds\/_template)|test\/fixtures\/fun-world)\//, 'fun-worlds-own'],
   [/^test\/fixtures\/fun-stage\//, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-worlds-door fun-worlds-frame'],
-  ['AGENTS.md', 'dh-996-backlog-thinning groom-facts'],
-  ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator'],
+  ['AGENTS.md', 'dh-996-backlog-thinning groom-facts rules-size'],
+  ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator rules-size'],
+  ['docs/rule-history.md', 'dh-996-backlog-thinning hb-coordinator shipped-text'],
+  ['docs/rule-procedures.md', 'dh-837-integration-main shipped-text'],
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session|identity|cli-origin|session|dashboard-status|brief))\.mjs$/, 'hb-help-light'],
   ['test/fixtures/hb-help-light.json', 'hb-help-light'],
   // DH-2841: the cases that read the help sit in command-help, so a changed help text starts no file with slow setup for them.

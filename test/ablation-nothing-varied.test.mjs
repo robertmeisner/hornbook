@@ -23,7 +23,7 @@ function work(dir, solved, reviewRounds = 1) {
   })));
 }
 
-// The report of one rule, skill:hb-alpha, as text and as JSON.
+// The report of one rule, named by its folder, as text and as JSON.
 function report(full, variant, variantRounds) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'ablate-same-'));
   work(path.join(root, 'full'), full);
@@ -53,7 +53,7 @@ test('every attempt passed in both sets: the verdict stays, and one sentence say
   const same = report(all, all);
   assert.equal(same.item.verdict, NO_BENEFIT);
   assert.match(same.row.reason, TOO_EASY);
-  assert.deepEqual(same.proposed, [{ item: 'skill:hb-alpha', workKind: null }, { item: 'skill:hb-alpha', workKind: 'code' }]);
+  assert.deepEqual(same.proposed, [{ item: 'skill-hb-alpha', workKind: null }, { item: 'skill-hb-alpha', workKind: 'code' }]);
   assert.match(same.text, TOO_EASY);
   const dearer = report(all, all, 2);
   assert.equal(dearer.item.verdict, 'keep');

@@ -154,14 +154,21 @@ function measure(pairs, pick) {
   return { full: round(full), variant: round(variant), change: full === null || variant === null ? null : round(variant - full) };
 }
 
-// The fixed rule: under 5 tasks is not enough evidence; no drop in pass rate and no rise in review rounds is no benefit;
-// otherwise keep. Wall time and cost are shown but do not decide.
+const NOTHING_PASSED = 'no attempt passed in either set, so the tasks say nothing about this item';
+const ALL_PASSED = 'every attempt passed in both sets, so the tasks may have been too easy to show harm';
+
+// The fixed rule: under 5 tasks, or no attempt passed in either set, is not enough evidence; no drop in pass rate and no
+// rise in review rounds is no benefit; otherwise keep. Wall time and cost are shown but do not decide. `reason` names
+// results that never varied (DH-2929), else null.
 function row(workKind, pairs) {
   const r = {
     workKind, tasks: pairs.length, passRate: measure(pairs, passRate), reviewRounds: measure(pairs, (cs) => mean(cs.map((c) => c.reviewRounds))),
     wallSeconds: measure(pairs, (cs) => mean(cs.map((c) => c.wallSeconds))), costUsd: measure(pairs, (cs) => mean(cs.map((c) => c.costUsd))),
   };
-  r.verdict = r.tasks < MIN_TASKS || r.passRate.change === null ? NOT_ENOUGH
+  const nothingPassed = r.passRate.full === 0 && r.passRate.variant === 0;
+  const allPassed = pairs.length > 0 && pairs.every((p) => p.full.solved === true && p.variant.solved === true);
+  r.reason = nothingPassed ? NOTHING_PASSED : allPassed ? ALL_PASSED : null;
+  r.verdict = r.tasks < MIN_TASKS || r.passRate.change === null || nothingPassed ? NOT_ENOUGH
     : r.passRate.change >= 0 && !(r.reviewRounds.change > 0) ? NO_BENEFIT : KEEP;
   return r;
 }
@@ -209,7 +216,7 @@ export function ablationText({ items, proposed }) {
   for (const i of items) {
     lines.push(`${i.id}: ${i.verdict}`);
     for (const r of i.rows) {
-      lines.push(`  ${r.workKind ?? 'all'}: ${r.tasks} tasks; pass rate ${pp(r.passRate.change)}, review rounds ${signed(r.reviewRounds.change)}, wall time ${signed(r.wallSeconds.change, ' s')}, cost ${signed(r.costUsd.change, ' USD')}; ${r.verdict}`);
+      lines.push(`  ${r.workKind ?? 'all'}: ${r.tasks} tasks; pass rate ${pp(r.passRate.change)}, review rounds ${signed(r.reviewRounds.change)}, wall time ${signed(r.wallSeconds.change, ' s')}, cost ${signed(r.costUsd.change, ' USD')}; ${r.verdict}${r.reason ? `: ${r.reason}` : ''}`);
     }
   }
   lines.push('', proposed.length ? 'Proposed for removal or shortening (file a task for each; nothing was removed):' : 'Nothing proposed for removal.');

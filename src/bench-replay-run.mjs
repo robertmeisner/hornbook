@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { BENCH_LIMITS, applyOverlay, chooseModel, deliverThrowaway, directSession, harnessStep, insideCheckout, manifestCap, projectRelease, readOverlay, runRecords, withBatchClaim } from './bench.mjs';
+import { sessionCause } from './bench-outside-cause.mjs';
 import { gradeAttempt, graderOf, readReplaySet } from './bench-replay-grade.mjs';
 import { reads } from './bench-replay-select.mjs';
 import { modelClassOf, readProjectModelClasses } from './model-classes.mjs';
@@ -135,7 +136,7 @@ function attemptHarness({ project, dir, arm, instance, text, env, choice, effort
   aside(armDir);
   aside(headDir);
   const started = performance.now();
-  const { arm: result, runIds, head } = deliverThrowaway({
+  const { arm: result, runIds, head, outside } = deliverThrowaway({
     dir: armDir, checkout: checkoutAt(project, instance.baseline, armDir), label: instance.id, title: `${instance.id}: ${instance.title ?? ''}`.slice(0, 140),
     description: text, hb: 'hb', env, choice, harnessEffort: effort, keepChecks: true, overlay, armSetup: setup,
   });
@@ -144,14 +145,16 @@ function attemptHarness({ project, dir, arm, instance, text, env, choice, effort
   const reviewRounds = runRecords(armDir, runIds).flatMap((r) => (r.tokens?.nodes ?? [])
     .filter((n) => typeof n?.node === 'string' && !n.includedIn && harnessStep(r.workflow, n.node) === 'review')).length;
   // shortcut: the integrated head is graded with the throwaway setup (manifest model, workflow mapping) in it, keeping the checks; grade baseline plus the task's diff once a check reads those files.
-  return { ok: result.ok, reason: result.reason, graded: result.ok ? headDir : null, wallSeconds, costUsd: result.usd, reviewRounds };
+  return { ok: result.ok, reason: result.reason, graded: result.ok ? headDir : null, wallSeconds, costUsd: result.usd, reviewRounds, outside };
 }
 
 // A direct-kind arm takes its cap and release environment from the first harness-kind arm's throwaway, whose runUsd is
 // the benchmark limit; with no harness-kind arm, that same limit and the run's model mapping.
 function attemptDirect({ project, dir, arm: { name, overlay }, harnessArm, instance, text, env, choice, effort }) {
   const armDir = path.join(dir, name);
+  const streamFile = path.join(dir, `${name}-stream.jsonl`);
   aside(armDir);
+  aside(streamFile);
   const harnessDir = harnessArm ? path.join(dir, harnessArm.name) : null;
   const checkout = () => {
     checkoutAt(project, instance.baseline, armDir)();
@@ -162,10 +165,12 @@ function attemptDirect({ project, dir, arm: { name, overlay }, harnessArm, insta
   };
   const started = performance.now();
   const arm = directSession({
-    dir: armDir, checkout, base: instance.baseline, prompt: text, streamFile: path.join(dir, `${name}-stream.jsonl`), harnessDir,
+    dir: armDir, checkout, base: instance.baseline, prompt: text, streamFile, harnessDir,
     env, choice, effort, harnessEffort: effort, cap: harnessDir ? manifestCap(harnessDir) : BENCH_LIMITS.runUsd,
   });
-  return { ok: arm.ok, reason: arm.reason, graded: arm.ok ? armDir : null, wallSeconds: seconds(started), costUsd: arm.usd, reviewRounds: 0 };
+  const wallSeconds = seconds(started);
+  const stop = exists(streamFile) ? sessionCause(fs.readFileSync(streamFile, 'utf8')) : null;
+  return { ok: arm.ok, reason: arm.reason, graded: arm.ok ? armDir : null, wallSeconds, costUsd: arm.usd ?? stop?.usd ?? null, reviewRounds: 0, outside: stop?.cause ?? null };
 }
 
 function savedSettings(work, opts, given) {
@@ -266,6 +271,10 @@ export function replayRun(project, opts = {}) {
         const attempt = (spec.kind === 'harness' ? attemptHarness : attemptDirect)({
           project, dir, arm: { name: arm, ...spec }, harnessArm, instance, text: texts[i], env, choice, effort: settings.effort,
         });
+        // No card: the attempt never ran, and the next one would most likely stop the same way (DH-2929).
+        if (attempt.outside) {
+          fail(`bench-replay run: ${instance.id}: the ${arm} arm could not run, because ${attempt.outside} (${attempt.costUsd === null ? 'cost unknown' : `cost so far $${attempt.costUsd}`}); it got no card and nothing more was started. ${attempt.reason ? `It said: ${attempt.reason}. ` : ''}Once that is put right, go on with: hb bench-replay run --work "${work}" --resume`);
+        }
         let grade = { solved: false, regressed: null };
         if (!attempt.ok) opts.print?.(`bench-replay: ${instance.id}: ${arm} arm unresolved: ${attempt.reason}`);
         else {

@@ -130,7 +130,9 @@ const says = (text) => ({ type: 'assistant', session_id: 's', message: { role: '
 const RAN = [
   {
     name: 'a failed check, and a session that writes about a usage limit and then breaks',
-    harness: build({ verdict: 'blocked', problems: [`check failed: test says "${LIMIT_TEXT}"`] }, { nodeErrors: { checks: "Bash node 'checks' failed [exit 1]: Not logged in" } }),
+    harness: build({ verdict: 'blocked', problems: ['provider account has no credits at checks: "insufficient_quota"; add credits', `check failed: test says "${LIMIT_TEXT}"`] }, {
+      providerCredits: { step: 'checks', wording: 'insufficient_quota' }, nodeErrors: { checks: "Bash node 'checks' failed [exit 1]: Not logged in, insufficient_quota" },
+    }),
     direct: { claude: { code: 1, stderr: LIMIT_TEXT, events: [says(LIMIT_TEXT), { type: 'result', subtype: 'error_during_execution', is_error: true, errors: [LIMIT_TEXT], session_id: 's', total_cost_usd: 0.1 }] } },
   },
   {

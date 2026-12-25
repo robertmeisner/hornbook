@@ -50,7 +50,8 @@ if (cmd === 'init') {
   const bare = cwd + '-origin.git';
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare], { windowsHide: true });
   git('remote', 'add', 'origin', bare);
-  git('push', '-q', '-u', 'origin', 'main');
+  // Forced, as the real call resets the bare an earlier attempt at this path left behind.
+  git('push', '-q', '-f', '-u', 'origin', 'main');
   fs.writeFileSync(path.join(cwd, '.git', 'info', 'exclude'), '.fixture-hb.json\\nbacklog/\\nruns/\\n');
   out({ manifest: 'kept' });
 } else if (cmd === 'apply') {

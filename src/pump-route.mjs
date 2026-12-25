@@ -218,7 +218,7 @@ function pumpRoute(project, { alias, key, primary, file }) {
     // After a stop only the starts that still answer are said: every other line would ask for the wrong next step.
     lines: (say) => (line) => {
       if (!stop && /^(?:NEEDS COORDINATOR:|cycle \d+ stopped)/.test(line)) { try { check(); } catch { /* said once, at the end */ } }
-      if (!stop || / started: run \S+$/.test(line)) say(line);
+      if (!stop || / started: run \S+(?: with effort: .*)?$/.test(line)) say(line);
     },
     endedReason: () => { track(); return endedText(alias, [...tasks], held); },
     stopLine() {

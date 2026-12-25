@@ -1,7 +1,7 @@
 // DH-1032: a task card's optional effort, the per-run workflow source a hornbook-task run applies it with, the line the
 // run preparation prints, and the folder's removal on both launch routes.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { rewriteEffort, preflightReport, prepareRun, runWorkflow } from '../src/archon.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
+import { pumpCycle, pumpStartResult } from '../src/pump.mjs';
 import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -379,7 +380,7 @@ function launched(project, { economy = true } = {}) {
     if (prep.workflowSourceDir) fs.rmSync(prep.workflowSourceDir, { recursive: true, force: true });
     const about = (list) => list.filter((l) => /^(effort|economy):/.test(l));
     assert.deepEqual(about(lines), about(errs), 'the preflight says what the launch says');
-    return { said: about(errs), recorded: prep.env.HB_RUN_EFFORT, text: own };
+    return { said: about(errs), stderr: errs.join('\n'), recorded: prep.env.HB_RUN_EFFORT, text: own };
   } finally { if (saved === undefined) delete process.env.HB_AGENT_POOL_ECONOMY; else process.env.HB_AGENT_POOL_ECONOMY = saved; }
 }
 
@@ -446,4 +447,47 @@ for (const [name, options, why, level = 'high (manifest)'] of [
 test('a build started without Economy mode keeps its level and says nothing about economy', () => {
   const { said, recorded, text } = launched(economyFixture(), { economy: false });
   assert.deepEqual([said, recorded, text], [['effort: high (manifest)'], 'high (manifest)', null]);
+});
+
+// DH-2938: the log of one pump cycle that starts this build, whose hb run answers with the launch's own stderr.
+async function pumpLog({ stderr }) {
+  const lines = [], claimed = [];
+  const io = {
+    runs: () => [], recorded: () => new Map(), brief: () => ({ claims: [], next: [] }), launches: () => ({ tasks: [], unnamed: [] }),
+    roles: () => ({ coordinator: ACTOR }), status: () => ({ stage: 'READY' }), refining: () => [],
+    propose: () => ({ ids: [ID].filter((id) => !claimed.includes(id)), free: 1 }), claim: (id) => { claimed.push(id); return 'receipt'; },
+    start: () => pumpStartResult({ ok: true, status: 0, stdout: JSON.stringify({ run: 'run-1' }), stderr }),
+  };
+  await pumpCycle({ actor: ACTOR, builds: 1, grooms: 0, io, memo: { said: new Set(), tried: new Set() }, now: 1, say: (line) => lines.push(line) });
+  return lines;
+}
+
+for (const [name, options, economy, words] of [
+  ['a small task in Economy mode', {}, true, 'effort: medium (economy); review at high'],
+  ['a task of a size Economy mode does not cover', { size: 'M' }, true, 'effort: high (manifest); economy: this build keeps its level: the task is of size M, and agentPool.lessThinking covers size S'],
+  ['a build without Economy mode', {}, false, 'effort: high (manifest)'],
+]) {
+  test(`the pump's log says the level of the build it started, in one line: ${name}`, async () => {
+    assert.deepEqual(await pumpLog(launched(economyFixture(options), { economy })), [`build of ${ID} started: run run-1 with ${words}`]);
+  });
+}
+
+test("the pump's log, the launch's lines and the run's record name one level and source", async () => {
+  const project = economyFixture();
+  const build = launched(project);
+  const [logged] = await pumpLog(build);
+  // The record is the one the shipped provenance gate writes from the environment this launch gives the run.
+  const identity = { release: 'rel-B', lockFingerprint: 'lf', provider: 'claude', model: 'test', effort: 'high' };
+  writeJson(path.join(project, '.archon/workflows/hornbook/.shared/identity.json'), identity);
+  writeJson(path.join(project, '.harness/active.json'), { ...identity, builder: { version: 'test' } });
+  writeFile(path.join(project, '.archon/workflows/hornbook/w/w.yaml'), 'name: w\nnodes: []\n');
+  const out = fs.mkdtempSync(path.join(OS_TMP, 'out-'));
+  const gate = fileURLToPath(new URL('../components/workflows/.shared/gate.mjs', import.meta.url));
+  const r = spawnSync(process.execPath, [gate, 'provenance', out, 'run-1', 'w', 'a message'], { cwd: project, env: { ...process.env, HB_RUN_EFFORT: build.recorded }, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  const record = readJson(path.join(out, 'provenance.json'));
+  const words = `effort: ${record.effort} (${record.effortSource})`;
+  assert.equal(words, 'effort: medium (economy)');
+  assert.deepEqual(build.said, [`${words}; review at high`]);
+  assert.equal(logged, `build of ${ID} started: run run-1 with ${build.said[0]}`);
 });

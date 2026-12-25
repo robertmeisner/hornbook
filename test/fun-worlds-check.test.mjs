@@ -131,11 +131,15 @@ async function hanging(start) {
   const server = net.createServer(); await once(server.listen(0, '127.0.0.1'), 'listening');
   start(['-e', `const s = require('net').connect(${server.address().port}, '127.0.0.1', () => s.write(String(process.pid), () => { for (;;); }))`]);
   const [line] = await once(server, 'connection'); line.on('error', () => {}); const number = Number(String((await once(line, 'data'))[0]));
-  return { number, ended: once(line, 'close').then(() => server.close()) };
+  return { number, line, ended: once(line, 'close').then(() => server.close()) };
 }
 test('a world that hangs is ended at the limit', { timeout: 60000 }, async () => {
   let answer; const { ended } = await hanging((args) => { answer = runChild(process.execPath, args, { timeout: 2000 }); });
   assert.equal((await answer).late, true); await ended;
+});
+test('that a program is gone is told also when its connection reports an error before it closes, as on Windows', { timeout: 60000 }, async () => {
+  let program; const { line, ended } = await hanging((args) => { program = spawn(process.execPath, args, { stdio: 'ignore', windowsHide: true }); });
+  program.kill('SIGKILL'); line.destroy(new Error('read ECONNRESET')); await ended;
 });
 test('a check that is ended from outside ends the world it plays first', { skip: process.platform === 'win32' && 'Windows ends a process without telling it',
   timeout: 60000 }, async () => {

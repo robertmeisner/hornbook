@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
 import { pumpCycle } from '../src/pump.mjs';
-import { monitorStatus } from '../src/pump-monitor.mjs';
+import { classifyPump, monitorStatus } from '../src/pump-monitor.mjs';
 import { observePump } from '../src/pump-status.mjs';
 import { git } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
@@ -147,4 +147,11 @@ test('only a build past its implementation or a code recheck, of a task this pum
   for (const [name, r] of Object.entries(lands)) assert.equal(await board({ runs: [r] }).pump()(0), 1, name);
   assert.equal(await board({ roles: { 'DH-3': { coordinator: 'claude:other', po: 'human:other' } } }).pump()(0), 1, 'a task of another coordinator');
   assert.equal(await board({ open: [row('DH-3', { stage: 'REVIEW', condition: 'PAUSED' })] }).pump()(0), 1, 'a paused task');
+});
+
+test('a pump that waits for a yes with no run in flight is working, not idle', () => {
+  const status = { schema: 1, pid: 7, phase: 'resting', lastCycleAt: at(0), landingWait: { tasks: ['DH-1'], for: ['DH-2'], since: at(0), until: at(15) } };
+  const state = (s) => classifyPump(s, { pid: 7 }, { runs: [] }, {}, NOW + MINUTE).state;
+  assert.equal(state(status), 'working');
+  assert.equal(state({ ...status, landingWait: null }), 'idle');
 });

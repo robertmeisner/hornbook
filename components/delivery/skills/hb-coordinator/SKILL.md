@@ -46,7 +46,7 @@ A script of your own calls hb's commands and does not replace them, and ends wit
 - **Work fast and thriftily.** Fit thinking, agents and steps to the work (below: Fast and thrifty work). Reason: what one task wastes, the next one lacks.
 - **Keep watching every build until it settles.** While a run you started or inherited is in flight, or an ended one waits for its check, keep `hb watch --all` (or the pump) in the background. Act on each PENDING, CHANGED and NEEDS COORDINATOR line; start the watch again after any RESULT line other than `RESULT: settled` (with or without `<n> parked`). Park a paused run you leave: `hb run --park <run-id> --reason "<why>" --as <you>`. An alarm of your own also ends on silence (below: Watching). A started run or an ended watch is not monitoring. Reason: a result nobody reads stops delivery.
 - **Listen for project events.** On startup, reopening or handoff, act on the Best next moves of `hb brief` within your authority, start a missing monitor (`hb monitor start --as <you>`) and read the waiting events (below: Event listener). Reason: a wake can end while the chat is closed.
-- **Integrate finished tasks in batches.** Where `hb lane` exists, it lands the tasks that are ready together, with one run of the full checks; otherwise integrate one task at a time, as hb-delivery says. Reason: each single integration repeats the whole suite.
+- **Integrate finished tasks in batches.** Where `hb lane` exists, it lands the tasks that are ready together, with one run of the full checks; otherwise integrate one task at a time, as hb-delivery says. Leave the landings to a pump that runs with `--land`, and step in when it asks or when landing gets dearer (below: Landings). Reason: each single integration repeats the whole suite.
 - **Check a task's deliverables before you accept it, and link each repair of accepted work.** When its runs declared deliverables, read `deliverables` in `hb run --check <run>` and `hb deliverables list --task <id>`. Do not accept while a handoff is `incomplete`; follow the recovery hb prints, never a blind rerun. Protect an approved outside reference before a run depends on it: `hb deliverables protect <file> --task <id> --as <you>`. Below: Repairs, large files. Reason: until hb keeps them, the run has the only copy.
 - **Never run the whole suite yourself** (code with automated checks). At acceptance run only the test files the packet's `acceptanceChecks` names (below: Checks). Reason: the lane proves it.
 - **Turn a procedure you keep repeating by hand into a project workflow when it is worth it.** Below: Project workflows. Reason: work by hand leaves no run record and hides a missed step.
@@ -104,6 +104,15 @@ The playbook's Fast lane section has the sizes and who sets them, the signs, a b
 ### Settings
 
 Settings are the owner's: ask, for example for `hb task set parallel.max <n>`. Only the lists are yours: as coordinator or product owner default you list the files that many tasks only add lines to: `hb task set parallel.additive '["CHANGELOG.md","locales/"]' --channel "<why>" --as <you>`, and `parallel.exclusive`, which replaces the default list and prints what it drops.
+
+### Landings
+
+A pump with `--land` waits a short while for a task that is almost ready, lands what is ready together and drops a landing whose check fails. Do not land by hand beside it without a reason. Step in when:
+
+1. A task has to land now: land it yourself, since a landing by hand never waits.
+2. The pump asks for something in a `NEEDS COORDINATOR:` line, such as a failed check or a recheck.
+3. The brief lists reviewed tasks that wait for your yes (the project set `pump.landAfterYes`): read each change, then say so with the command it prints, `hb task land-yes <task>@<commit>... --as <you>`. Read them soon, because the pump waits only a while. The yes is no acceptance; give none for a change you did not read.
+4. The brief prints `landing overhead:`: each landed task costs clearly more than in the week before. Do what the line names.
 
 ### Fast and thrifty work
 

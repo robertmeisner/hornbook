@@ -98,6 +98,7 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600, pa
   const running = (inFlight?.runs ?? []).filter((r) => IN_FLIGHT.has(r.state));
   if (running.length) return out('working', `${running.length} run${running.length === 1 ? '' : 's'} in flight: ${running.map((r) => r.id).join(' ')}`);
   if (known.landingSince) return out('working', `landing since ${known.landingSince}`);
+  if (known.landingWait) return out('working', 'waiting to land');
   if (holds.length) return out('quota-held', holds.map((h) => `${h.route} held until ${h.until ?? 'no reset'}`).join('; '));
   return out('idle', inFlight ? 'no run in flight' : 'no run in flight known (runs unreadable)');
 }

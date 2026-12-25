@@ -22,6 +22,7 @@ flow
 - When fewer tasks landed than started in the last 24 hours, the warning shows both counts for that period. This can happen even when landings outpace starts over three days.
 - The estimate is an estimate: open work divided by the slower of the two rates, rounded up to whole days. An estimate under a day is given in whole hours, rounded up, for example `estimate: about 1 hour for 3 open tasks at 95/day`. When that rate is 0 there is none, and the line says which rate, for example `estimate: none (nothing landed in 3 days)`.
 - The `bottleneck: landing` line appears only when fewer landed than started in each of the two newest windows and VERIFY holds more tasks than the landed rate per day. It names the two levers: land more tasks per lane (`pump.lane`) or start fewer builds (`hb pump --builds`).
+- A `landing overhead:` line after the pump line appears when each landed task costs clearly more checks than in the week before; see [when landing costs more than before](landing-together.md#when-landing-costs-more-than-before).
 
 **Under `--json`.** The same facts are the `flow` part: `started` and `landed` each with `perDay`, `total` and `windows` (newest first), `stages` (the open stages' counts), `open`, `verify`, `behind`, `bottleneck`, `estimate` (`days`, `hours` when the estimate is under a day, `open`, `perDay` and `rate`, or `none` with the reason) and `oldestVerify`: `{ task, since }` for the task at VERIFY that has waited longest, or `null`. A task's wait starts at its newest `review`, `recheck` or `adjudication` receipt, the approval that moves a built task to VERIFY; paused tasks, parents and tasks without such a receipt are left out. `verifyWaits` lists every such wait in the same form, the longest first.
 
@@ -32,11 +33,12 @@ flow
 ```
 pump: working (2 runs in flight: 1a2b 3c4d); builds 14, grooms 6, not landing (started without --land)
 pump: idle (no run in flight); builds 14, grooms 6, landing
+pump: working (1 run in flight: 1a2b); builds 14, grooms 6, landing; landing waits until 2026-12-01 12:15 UTC for DH-3: DH-1 DH-2 are ready
 pump: idle (no run in flight); builds 14, grooms 6, landing; runs lowered at niceness 15, so its landing checks run slowly: stop it and start it again from a session at normal priority (see docs/guide/pump-detach.md#a-pump-keeps-the-priority-of-the-session-that-starts-it)
 pump: stopped (ended: limit)
 ```
 
-A stopped or unavailable pump shows only its state. The settings come from the pump's status file, `monitor/pump-status.json` in the state folder, which records `builds`, `grooms` and `land` as the pump was started (builds from the ledger's `parallel.max` when `--builds` was not given), and `hb monitor status --json` carries them as `settings`. A pump whose recorded `niceness` is above 0 runs lowered, and its line ends with the clause the third example shows; see [a pump keeps the priority of the session that starts it](pump-detach.md#a-pump-keeps-the-priority-of-the-session-that-starts-it).
+`landing waits until ...` means that ready tasks wait for one that is almost ready, so they land together; see [landing tasks together](landing-together.md). A stopped or unavailable pump shows only its state. The settings come from the pump's status file, `monitor/pump-status.json` in the state folder, which records `builds`, `grooms` and `land` as the pump was started (builds from the ledger's `parallel.max` when `--builds` was not given), and `hb monitor status --json` carries them as `settings`. A pump whose recorded `niceness` is above 0 runs lowered, and its line ends with the clause the fourth example shows; see [a pump keeps the priority of the session that starts it](pump-detach.md#a-pump-keeps-the-priority-of-the-session-that-starts-it).
 
 **The pump's warning.** A running pump reads these flow facts at most once an hour, and when they name landing as the bottleneck it prints one line, at most once per 24 hours:
 

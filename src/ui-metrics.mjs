@@ -913,7 +913,7 @@ ${metricTabs(project.key, when.params, '')}${problems(when.notes)}${ageLine(show
 }
 
 // DH-1857: Chromatic Motion. Every surface is glass with a light streak along its top edge in its own hue (--ink): the
-// the tiles split the chroma spectrum from magenta through violet to cyan, as a prism splits light, and each chart panel
+// tiles split the chroma spectrum from magenta through violet to cyan, as a prism splits light, and each chart panel
 // takes one hue for its series. The better and worse marks keep their done and trouble colours; series and bars, whose
 // colour says nothing good or bad, are chroma. The bars sweep in once on load; where scroll timelines exist, the periods
 // below the first screen come into focus as they enter, done 200 px in or once fully in, whichever comes first, so a

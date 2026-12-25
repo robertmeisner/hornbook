@@ -35,8 +35,9 @@ test('the start lines name every saving, and the reason for each one that is not
   const CLAUDE = 'not in force: builds run on Claude, whose conversation would load its instructions and whole history again and cost more than a fresh start';
   const LESS = 'in force: a build of a task of size S starts at medium instead of high, unless its card or its files ask for more; reviews keep their level';
   const NO_SHORT = 'not in force: hornbook.json names no step in leanPrompts';
+  const NO_CARRY = process.platform === 'win32' ? 'not in force: the agent pool, which carries them, is not offered on Windows' : 'not in force: hornbook.json sets no agentPool.continue.codex';
   assert.deepEqual(savings({ provider: 'claude', pool: { continue: CARRY } }), { 'less thinking': LESS, 'carried conversations': CLAUDE, 'short prompts': NO_SHORT });
-  assert.deepEqual(savings({ provider: 'codex' }), { 'less thinking': LESS, 'carried conversations': 'not in force: hornbook.json sets no agentPool.continue.codex', 'short prompts': NO_SHORT });
+  assert.deepEqual(savings({ provider: 'codex' }), { 'less thinking': LESS, 'carried conversations': NO_CARRY, 'short prompts': NO_SHORT });
   assert.deepEqual(savings({ provider: 'pi' }), { 'less thinking': LESS, 'carried conversations': 'not in force: hb carries Codex conversations only, and builds run on pi', 'short prompts': NO_SHORT });
   if (process.platform !== 'win32') {
     assert.equal(savings({ provider: 'codex', pool: { continue: CARRY } })['carried conversations'],

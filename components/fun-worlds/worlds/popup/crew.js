@@ -8,7 +8,7 @@ import { freeSeat, frontRow, seatAll, seatsFor } from './places.js';
 import { puppet } from './puppet.js';
 
 const M = new THREE.Matrix4();
-const FAREWELL = { usual: 1.5, film: 0.42 }, // seconds a finished agent stays with its green tick
+const FAREWELL = { usual: 1.5, film: 0.42 }, // seconds a finished agent stays with its green tick; one that had stopped gets none
   CALM = 6, // seconds with seats to spare until the desks move together
   FILM = 1.5; // from this pace on it is the replay
 
@@ -198,7 +198,7 @@ export class Crew {
       l.trade ??= trade(l.data);
       puppet(this, bits, l, dt, { pop: out, fold: foldAt(l.at.x), jump: stay < 1 ? 0 : Math.abs(Math.sin(Math.min(1, l.t * 3.3) * Math.PI)) * 0.4 });
       const k = l.size * small * 1.05 * kit.spring(l.t * 3.9) * out;
-      bits.put('tick', M.makeScale(k, k, k).setPosition(l.at.x + 0.1, 3.1 * l.size, l.at.z + 0.5));
+      if (!l.data.stopped) bits.put('tick', M.makeScale(k, k, k).setPosition(l.at.x + 0.1, 3.1 * l.size, l.at.z + 0.5));
       return l.t < 1;
     });
   }

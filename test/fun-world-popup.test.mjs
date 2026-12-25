@@ -136,6 +136,13 @@ test('a desk that is folded down for the one behind it is not named and cannot b
   kit.chosen = null; run(act, 2); live.things(); assert.equal(stop.hidden, false); act.dispose();
 });
 
+test('an agent that ends gets a green tick, one that had stopped folds away without it', () => {
+  const act = open(sceneOf(day[25])), ticks = () => act.paper().filter(([kind]) => kind === 'tick').length;
+  assert.ok(day[25].state.agents.find((a) => a.id === 'agent:d4').stopped);
+  tell(act, day[26], day[26].moments); run(act, 0.6); assert.equal(ticks(), 0, 'stopped');
+  tell(act, day[31]); run(act, 3); tell(act, day[32], day[32].moments); run(act, 0.6); assert.equal(ticks(), 1, 'finished'); act.dispose();
+});
+
 test('the name of an agent hangs where nobody else sits, or it is not there', () => {
   for (const [size, tall] of SIZES) {
     const act = open(SCENES.busy, { tall }), crew = act.live.things().filter((t) => t.id.startsWith('agent:')); let named = 0;

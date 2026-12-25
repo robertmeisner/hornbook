@@ -1,12 +1,14 @@
 // book.js: the book itself: two pages, the block of sheets under them, the cover, the leaf that turns, the wheel of the hours, and the
 // desk around it. What stands on the page asks `fold` how far it is up: everything lies flat while a leaf passes over it.
 import * as THREE from 'three';
-import { TAU, clamp, spring } from '../../stage/kit/ease.js';
+import { TAU, spring } from '../../stage/kit/ease.js';
+import { clutter } from './clutter.js';
 import { PIECES, leafLine, leafShare } from './leaf.js';
-import { INK, card, cut, glue, oval, poly, printed } from './paper.js';
+import { card, printed } from './paper.js';
 import { printDesk, printEdge, printSky } from './prints.js';
 import { printSpread } from './spread.js';
 import { canvas, plain, texture } from './sheets.js';
+import { edge, leafShape, page } from './sheet-shapes.js';
 import { Shade } from './shade.js';
 import { RISES, foldOf, noted, turnTo } from './turn.js';
 
@@ -49,18 +51,18 @@ export class Book {
     this.fine = k;
     this.dice = kit.dice(11);
     this.pages = [-1, 1].map((s) => {
-      const m = mesh(this.#page(s), paper(this.sheets.now.map));
+      const m = mesh(page(layout, s), paper(this.sheets.now.map));
       m.castShadow = false;
       return m;
     });
     this.leafs = [0, 1].map(() => {
-      const m = mesh(this.#leafShape(), paper(this.sheets.now.map));
+      const m = mesh(leafShape(), paper(this.sheets.now.map));
       m.visible = false;
       m.frustumCulled = false;
       return m;
     });
     this.blank = own(printEdge([], 0, this.dice));
-    this.edges = [-1, 1].map((s) => mesh(this.#edge(s), paper(this.blank)));
+    this.edges = [-1, 1].map((s) => mesh(edge(layout, s), paper(this.blank)));
     this.cover = mesh(new THREE.BoxGeometry(W * 2 + 0.7, 0.16, D * 2 + 0.6), paper(own(texture(plain())), '#5a36b4'));
     this.sky = own(printSky(this.dice));
     this.sky.center.set(0.5, 0.5);
@@ -78,138 +80,15 @@ export class Book {
     return { c, map: this.kit.own(texture(c)) };
   }
   #desk(mesh, card) {
-    const { W, D, tall } = this.layout,
-      d = this.dice,
-      pencil = glue(
-        cut(
-          poly([
-            [0, -0.16],
-            [5.2, -0.16],
-            [5.2, 0.16],
-            [0, 0.16],
-          ]),
-          '#ff7dbd',
-          { depth: 0.3, edge: 0 },
-        ),
-        cut(
-          poly([
-            [5.2, -0.16],
-            [5.95, 0],
-            [5.2, 0.16],
-          ]),
-          '#ffe0b8',
-          { z: 0.02, depth: 0.26, edge: 0 },
-        ),
-        cut(
-          poly([
-            [5.75, -0.045],
-            [5.98, 0],
-            [5.75, 0.045],
-          ]),
-          INK,
-          { depth: 0.32, edge: 0 },
-        ),
-        cut(
-          poly([
-            [-0.5, -0.16],
-            [0, -0.16],
-            [0, 0.16],
-            [-0.5, 0.16],
-          ]),
-          '#8b5cff',
-          { depth: 0.3, edge: 0 },
-        ),
-      );
-    pencil
-      .rotateX(-Math.PI / 2)
-      .rotateY(1.9)
-      .translate(W + 1.5, 0, tall ? 9 : 5.4);
-    const scraps = Array.from({ length: 30 }, (_, i) => {
-      const a = d() * TAU,
-        r = 1.06 + d() * 0.32,
-        s = 0.14 + d() * 0.3;
-      return cut(
-        i % 2
-          ? poly([
-              [0, 0],
-              [s, s * 0.3],
-              [s * 0.4, s],
-            ])
-          : oval(0, 0, s * 0.42, s * 0.42, 10),
-        ['#ff7dbd', '#8b5cff', '#36c9ff', '#fff3e2', '#7cf0c4'][i % 5],
-        { depth: 0.02 },
-      )
-        .rotateX(-Math.PI / 2)
-        .rotateY(d() * 6)
-        .translate(clamp(Math.cos(a) * 1.5, -1, 1) * W * r, 0.01, clamp(Math.sin(a) * 1.5, -1, 1) * D * r);
-    });
+    const d = this.dice;
     this.desk = new THREE.Group();
     this.kit.scene.add(this.desk);
     this.top = mesh(new THREE.PlaneGeometry(170, 170), printed(this.kit.own(printDesk(d)), '#ffffff', this.shade));
     this.top.rotation.x = -Math.PI / 2;
     this.top.castShadow = false;
-    this.desk.add(this.top, mesh(glue(pencil, scraps), card));
+    this.desk.add(this.top, mesh(clutter(this.layout, d), card));
   }
 
-  // ----- shapes -----
-  #dip(x) {
-    return -0.3 * Math.exp(-Math.abs(x) / 0.42);
-  }
-  #page(side) {
-    const { W, D } = this.layout,
-      p = [],
-      u = [],
-      index = [];
-    for (let i = 0; i <= 20; i++) {
-      const x = side * (i / 20) ** 2.2 * W;
-      for (const z of [-D, D]) {
-        p.push(x, this.#dip(x), z);
-        u.push((x + W) / (2 * W), z < 0 ? 1 : 0);
-      }
-      if (i) {
-        const a = i * 2 - 2;
-        index.push(...(side > 0 ? [a, a + 1, a + 2, a + 1, a + 3, a + 2] : [a, a + 2, a + 1, a + 1, a + 2, a + 3]));
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2));
-    g.setIndex(index);
-    g.computeVertexNormals();
-    return g;
-  }
-  /** The front and the outer side of the block of sheets; it is one high and is stretched to the thickness of the book. */
-  #edge(side) {
-    const { W, D } = this.layout,
-      p = [],
-      u = [],
-      quad = (...c) => {
-        for (const i of [0, 1, 2, 0, 2, 3]) {
-          p.push(...c[i].slice(0, 3));
-          u.push(c[i][3], c[i][1] < -0.9 ? 0 : 1);
-        }
-      };
-    for (let i = 0; i < 14; i++) {
-      const [a, b] = [i, i + 1].map((n) => side * (n / 14) ** 2 * W).sort((x, y) => x - y),
-        h = (x) => this.#dip(x) * 0.8;
-      quad([a, -1, D, (a + W) / W / 2], [b, -1, D, (b + W) / W / 2], [b, h(b), D, (b + W) / W / 2], [a, h(a), D, (a + W) / W / 2]);
-    }
-    const f = side < 0 ? -D : D;
-    quad([side * W, -1, f, 0], [side * W, -1, -f, 1], [side * W, 0, -f, 1], [side * W, 0, f, 0]);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2));
-    g.computeVertexNormals();
-    return g;
-  }
-  #leafShape() {
-    const g = new THREE.PlaneGeometry(1, 1, PIECES, 1);
-    g.attributes.position.setUsage(THREE.DynamicDrawUsage);
-    return g;
-  }
-
-  // ----- what is printed -----
-  /** Prints the spread of now; again only when the project was blank and is no longer. */
   print(name, blank) {
     if (this.printed === `${name}/${blank}`) return;
     this.printed = `${name}/${blank}`;

@@ -2920,6 +2920,8 @@ function runEffort(project, release, selection, workflow, task, level, source) {
   return { level: release?.archon?.effort ?? null, source: 'manifest' };
 }
 const effortLines = ({ level, source, review, note }) => [`effort: ${level} (${source})${review && review !== level ? `; review at ${review}` : ''}`, ...(note ? [note] : [])];
+// The same lines read back from what a launch printed, as one text for the pump's log; '' when it printed none.
+export const printedEffort = (text) => text.split(/\r?\n/).filter((line) => /^(effort|economy: this build keeps its level): /.test(line)).join('; ');
 
 const lineValue = (line) => scalar((line.match(/:\s*(.*)$/) ?? [])[1]);
 // A review round of the built workflow, or its fresh twin. A loop step has no effort of its own, so it is never one.

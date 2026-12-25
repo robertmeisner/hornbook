@@ -30,6 +30,13 @@ economy saving, short prompts: not in force: hornbook.json names no step in lean
 
 **Less thinking for small tasks.** A task build this pump starts runs one thinking level below the level it would otherwise have, and never below `low`. By default this covers tasks of size S. Every build of the task follows the same rule, repairs included. Reviews keep their level. The launch line and the run's record name the source: `effort: medium (economy); review at high`.
 
+The pump's log repeats the launch's words in the line of each task build it starts, with or without Economy mode, so you see there whether a build thinks less:
+
+```text
+build of APP-12 started: run 1a2b3c4d with effort: medium (economy); review at high
+build of APP-13 started: run 5e6f7a8b with effort: high (manifest); economy: this build keeps its level: the task is of size M, and agentPool.lessThinking covers size S
+```
+
 A build keeps its level, and the launch says why on a line that begins `economy: this build keeps its level:`, when one of these holds:
 
 - the task's card names an [`effort`](tasks.md) or says `taskSize: large`;

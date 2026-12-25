@@ -26,7 +26,7 @@ import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
 import { runsElsewhere } from './run-elsewhere.mjs';
-import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, economyStart, goneAnswer, journalLines, ownerGone, pausedOnQuota, quotaCustodyRefusal, recordLockHolder, releaseStaleRun, resolveTaskLaunch, resumeFirst, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
+import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, economyStart, goneAnswer, journalLines, ownerGone, pausedOnQuota, printedEffort, quotaCustodyRefusal, recordLockHolder, releaseStaleRun, resolveTaskLaunch, resumeFirst, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
@@ -634,7 +634,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
     if (s?.run) {
       detail.run = s.run;
-      say(`${what} of ${task} started: run ${s.run}`);
+      say(`${what} of ${task} started: run ${s.run}${s.effort ? ` with ${s.effort}` : ''}`);
       runs.push({ id: s.run, workflow, task, status: 'running', live: true, stale: false, started: now, ended: now });
       return true;
     }
@@ -1937,7 +1937,10 @@ export function pumpStartResult(r) {
   }
   // Under --json a started run prints its JSON and a launch with nothing to do one object with status no-work
   // (docs/guide/pump-start-result.md); anything else may hide a started run, so it is an error, never no work (DH-2246).
-  if (typeof out?.run === 'string') return { run: out.run };
+  if (typeof out?.run === 'string') {
+    const effort = printedEffort(r.stderr);
+    return { run: out.run, ...(effort && { effort }) };
+  }
   if (out?.status === 'no-work') return { noWork: String(out.message ?? ''), status: 'no-work' };
   return { error: `hb run printed output the pump cannot read: ${String(r.stdout).trim().split(/\r?\n/)[0].slice(0, 200)}`, unreadable: true };
 }

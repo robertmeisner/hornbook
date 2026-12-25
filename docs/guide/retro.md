@@ -30,6 +30,8 @@ Each threshold is a positive integer, or `null` to leave it out; a key you leave
 
 The last retrospective is read from the run journal (`.hornbook/runs.jsonl`): the newest passed `hornbook-retro` verdict. With none, the period starts at the journal's first recorded run. The pump reads the setting from `hornbook.json` when it looks, at most every 15 minutes, so a change applies without a new release. It takes no build or groom place, starts none while one runs, records the run's verdict when it ends as it does for builds, and starts one run per period: a run that fails is not started again by that pump, and its `recorded` line shows it to you.
 
+When twice one of these thresholds has passed and no retrospective is running, for example because the project has no pump, `hb brief` says in one line that the delivery report is overdue, with the date of the last one and the command that writes it.
+
 ## What it reads
 
 The `evidence` step runs four read-only commands on the project's main checkout, where the run journal (`.hornbook/runs.jsonl`) is kept, and writes what they say into `evidence.json`:

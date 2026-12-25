@@ -32,6 +32,7 @@ import { loweredClause } from './pump-priority.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
 import { coverageLines, coveragePart } from './test-coverage.mjs';
 import { agentSession, liveSessionLines, liveSessions } from './session.mjs';
+import { RETRO, retroOverdue } from './retro-due.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -578,6 +579,13 @@ function optimisationOf(read, now) {
 const optimisationRows = (o) => (!o ? [] : [`  optimisation: ${o.unavailable ? `unavailable: ${o.unavailable}`
   : `${o.active} active, ${o.overdue} overdue for a re-test or archive (hb task optimise list)`}`]);
 
+// DH-2941: the overdue delivery report. While Archon's run list or the task list cannot be read, the brief says so in their own
+// sections: without the run list no report is asked for, since one may be running; without the task list no task counts.
+const retroOf = (project, { now, active, tasks }) => (!Array.isArray(active) || active.some((r) => currentWorkflow(r.workflow) === RETRO && !r.stale) ? null
+  : retroOverdue(project, { now, accepted: Array.isArray(tasks) ? tasks.filter((t) => t.stage === 'DONE').map((t) => t.stageSince) : [] }));
+const retroLine = (r) => `delivery report: ${r.unavailable ? `unavailable: ${r.unavailable}`
+  : `overdue, ${r.first ? 'none since the first run on' : 'the last one is from'} ${r.since.slice(0, 10)}; write it with hb run ${RETRO} --as <coordinator>`}`;
+
 const reviewLine = (r) => (r.unavailable ? `goal review: unavailable: ${r.unavailable}`
   : r.days === null ? 'goal review: never' : `goal review: ${r.days === 0 ? 'today' : `${r.days} day${r.days === 1 ? '' : 's'} ago`}, ${r.weak} partly or no`);
 
@@ -739,6 +747,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   let sessions = [];
   try { const own = agentSession({ env }); sessions = as ? liveSessions({ project, actor: as, own: own?.pid ? own : null, env }) : []; } catch { /* nothing to name */ }
   const optimisation = part(() => optimisationOf(read, now));
+  const retro = part(() => retroOf(project, { now, active: runs.active, tasks }));
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
   const flow = flowPart(read, now);
@@ -772,6 +781,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks, now, read)),
     ...(optimisation && { optimisation }),
+    ...(retro && { retro }),
     ...(sessions.length && { sessions }),
     ...(you && { you }),
     ...(ui && { uiState: ui }),
@@ -973,6 +983,7 @@ export function briefText(result, now = new Date().toISOString()) {
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   if (result.monitor) lines.push(monitorLine(result.monitor), pumpLine(result.monitor));
   if (result.privatePump) lines.push(privatePumpLine(result.privatePump));
+  if (result.retro) lines.push(retroLine(result.retro));
   section(lines, 'release', releaseRows(result.release));
   section(lines, 'implement guidance', result.implementGuidance.unavailable ? unavailableRows(result.implementGuidance) : [`  ${result.implementGuidance.configuration.provider}/${result.implementGuidance.configuration.model} ${result.implementGuidance.configuration.effort}: ${result.implementGuidance.guidance.observation} Recommendation: ${result.implementGuidance.guidance.recommendation} Evidence: ${result.implementGuidance.guidance.evidence}`]);
   section(lines, 'runs in progress', activeRows(result.runs.active, now));

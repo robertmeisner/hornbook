@@ -1,6 +1,6 @@
 // The page of `hb world look`: the worlds of one folder in the closed frame, with the invented bakery of sample.js. A real caller of the frame, written from
-// the handbook. Its address may say: world, moment (quiet, usual, busy, failed, begun, past, pile or day), look, still=1, calm=1, size=320x200 for a small,
-// quick picture, picture=1 for a world without a label or a panel, and patience=2000, the milliseconds until a frame that hangs is taken away.
+// the handbook. Its address may say: world, moment (quiet, usual, busy, failed, begun, past, pile, several or day), look, still=1, calm=1, size=320x200 for a
+// small, quick picture, picture=1 for a world without a label or a panel, and patience=2000, the milliseconds until a frame that hangs is taken away.
 import { moments, day } from '/components/fun-worlds/sample.js';
 import { finishedWork } from '/components/fun-worlds/stage/finished.js';
 import { hasWebGL, makeDoor } from '/components/fun-worlds/stage/door.js';
@@ -10,7 +10,7 @@ const SHARED = '/components/fun-worlds/';
 const REASONS = { threw: 'it threw an error', silent: 'it gave no sign for ten seconds', empty: 'it drew nothing for ten seconds',
   left: 'it tried to lead somewhere else' };
 const NAMES = { quiet: 'A quiet one', usual: 'A usual one', busy: 'A busy one', failed: 'Something failed', begun: 'A project just begun',
-  past: 'An hour that has passed', pile: 'A big pile of work' };
+  past: 'An hour that has passed', pile: 'A big pile of work', several: 'Several projects' };
 // inPage: draw the stage in the page itself, with /in-page.js. Only the server of hb's own tests says so and has that file.
 const { worlds, inPage = false } = await (await fetch(`/worlds.json${location.search}`)).json();
 const books = new Map();

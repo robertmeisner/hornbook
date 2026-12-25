@@ -3,7 +3,7 @@
 // closed and named, and the plain page stands again. Without the document: page.mjs gives the frame, tests a stand-in.
 import { aboutThing } from './world-card.mjs';
 import { drawOver } from './world-draw.mjs';
-import { newlyDone, worldFacts, worldMoments } from './world-facts.mjs';
+import { inProject, newlyDone, worldFacts, worldMoments } from './world-facts.mjs';
 
 // A state holds what happened in its last ten minutes, so between two states further apart something would be left out.
 const LATELY = 600000;
@@ -14,7 +14,7 @@ const WHY = {
 export const closedWords = (name, reason) => `The world “${name}” ${WHY[reason]}. This page shows the same facts without it.`;
 
 /**
- * `world` is { id, name, about, file } and `project` the key of the one it shows; `makeDoor` and `finishedWork` are those
+ * `world` is { id, name, about, file } and `project` the key of the one it shows, null for all; `makeDoor` and `finishedWork` are those
  * of the stage, `frame()` puts an empty frame into the page and `door` holds more options of makeDoor. `changed` is
  * called when the page must be drawn again, `closed(words)` when the world is gone, before that.
  */
@@ -45,6 +45,9 @@ export function worldPage({ world, project, makeDoor, finishedWork, frame, door:
     door = makeDoor({ ...options, frame: place, worlds: [world], finished: book, on });
   }
 
+  // Can the finished work be told? That of all projects waits only while one is still being read; what cannot be read the page names.
+  const ready = ({ problems }) => (project === null ? !problems.some((p) => p.problem === 'reading') : !problems.length);
+
   // The finished tasks of the project as the page has them. One that is gone again, or came in between, makes a new list.
   function keep(tasks, open) {
     const ids = new Set(tasks.map((t) => t.id)), stays = (x) => ids.has(x.key) || (early.has(x.key) && !open.has(x.key)), last = book?.list.at(-1)?.at ?? '';
@@ -61,8 +64,8 @@ export function worldPage({ world, project, makeDoor, finishedWork, frame, door:
     if (gone || !history || !done || next.every((x, i) => x === input?.[i])) return;
     input = next;
     const past = at !== null, answer = { now: past ? state : now, history, key: project, past };
-    const own = answer.now.projects.find((p) => p.key === project);
-    if (own?.tasks && !done.problems.length) keep(done.tasks, new Set(past ? [] : own.tasks.map((t) => t.id)));
+    const shown = answer.now.projects.filter((p) => p.tasks && [null, p.key].includes(project));
+    if (shown.length && ready(done)) keep(done.tasks, new Set(past ? [] : shown.flatMap((p) => p.tasks.map((t) => (project === null ? inProject(p.key, t.id) : t.id)))));
     let is = worldFacts({ ...answer, finished: book });
     if (!is) return;
     const on = is.state.time - (facts?.state.time ?? 0), moments = facts && on > 0 && on < LATELY ? worldMoments(facts, is) : [];
@@ -120,7 +123,7 @@ export function worldPage({ world, project, makeDoor, finishedWork, frame, door:
     get chosen() { return chosen; },
     /** The finished work as done-page.mjs has it: { tasks, problems, found, day }. */
     finished(next) {
-      const own = (tasks) => tasks?.filter((t) => t.project === project) ?? null;
+      const own = (tasks) => (project === null ? tasks?.map((t) => ({ ...t, id: inProject(t.project, t.id) })) : tasks?.filter((t) => t.project === project)) ?? null;
       if (next.tasks !== done?.all) done = { all: next.tasks, tasks: own([...next.tasks.values()]), problems: next.problems };
       light({ found: own(next.found), day: next.day && { day: next.day.day, tasks: own(next.day.tasks) } });
     },

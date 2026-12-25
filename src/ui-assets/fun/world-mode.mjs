@@ -38,9 +38,9 @@ export async function worldMode({ stage, changed }) {
 
   mark(world.id);
   byId('fun-shown').textContent = world.name;
-  // Another project opens in this world, also when it was opened by its address; all projects are a page without one.
+  // Another project opens in this world, also when it was opened by its address, and so do all of them unless a project added it.
   // The choice goes back to its own project first, or the browser's Back would show this page under the name of the other.
-  projects.addEventListener('change', () => { const next = projects.value; projects.value = addressOf(project); keep(world.id); location.assign(next === addressOf() ? next : `${next}?world=${encodeURIComponent(world.id)}`); });
+  projects.addEventListener('change', () => { const next = projects.value; projects.value = addressOf(project); keep(world.id); location.assign(next === addressOf() && world.project ? next : `${next}?world=${encodeURIComponent(world.id)}`); });
   const system = matchMedia('(prefers-color-scheme: light)'), theme = () => document.documentElement.dataset.theme;
   const look = () => (['light', 'dark'].includes(theme()) ? theme() : system.matches ? 'light' : 'dark');
   const over = worldPage({
@@ -58,7 +58,7 @@ export async function worldMode({ stage, changed }) {
   system.addEventListener('change', worn);
   new MutationObserver(worn).observe(document.documentElement, { attributeFilter: ['data-theme'] });
 
-  const named = (target) => { const did = target.closest?.('[data-key^="did:"]'); return target.closest?.('[data-choose]')?.dataset.choose ?? (did && `task:${did.dataset.key.slice(`did:${project}:`.length)}`); };
+  const named = (target) => { const did = target.closest?.('[data-key^="did:"]'); return target.closest?.('[data-choose]')?.dataset.choose ?? (did && `task:${did.dataset.key.slice((project === null ? 'did:' : `did:${project}:`).length)}`); };
   stage.addEventListener('click', (e) => {
     if (!over.shown || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const id = named(e.target), open = e.target.closest('[data-open]')?.dataset.open;

@@ -12,7 +12,7 @@ export function choiceOf({ asked, kept, told, project }) {
   if (elsewhere) return { elsewhere };
   // An example that was kept counts only while it is still offered.
   if (!world || (asked === null && !world.offered)) return {};
-  if (project !== null) return { world };
-  // All projects have a plain page of their own; the kept world waits for the next project.
-  return asked === null ? {} : { to: addressOf(world.project ?? told.projects[0], world.id) };
+  // A world that a project added shows that project only: asked for, it opens there, and kept, it waits for that project.
+  if (project !== null || !world.project) return { world };
+  return asked === null ? {} : { to: addressOf(world.project, world.id) };
 }

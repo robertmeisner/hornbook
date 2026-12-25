@@ -83,12 +83,15 @@ function landingOf(l) {
 // The alarms are lines of what the page says must be seen first; one a world has no place for stands on the page alone.
 // Of the past the page lists none (attention() in draw.mjs), so a world gets none.
 const ALARMS = { failed: (x) => x.landing && ['failed', 'landing'], stopped: (x) => ['stopped', `agent:${x.run}`], waits: () => ['needs', 'needs'], unknown: () => null };
-function alarmsOf(project, landing) {
-  return first({ projects: [project] }).flatMap((x) => {
-    const [kind, target] = ALARMS[x.kind](x) || [];
-    return kind && (target !== 'landing' || landing) ? [{ kind, target, words: x.text }] : [];
+function alarmsOf(projects, landing, name = (key, id) => id) {
+  return first({ projects }).flatMap((x) => {
+    const [kind, target] = ALARMS[x.kind]({ ...x, run: x.run && name(x.project, x.run) }) || [];
+    return kind && (target !== 'landing' || name(x.project, x.landing) === landing?.key) ? [{ kind, target, words: x.text }] : [];
   });
 }
+
+// How much goes on: the agents and landings at work and what went on in the last hour.
+const workOfHour = (busy, went) => 0.6 * Math.min(1.5, busy / 15) + 0.4 * Math.min(1.5, went / 100);
 
 // What went along each way in the hour before `t`, the strongest first.
 function flowsOf(went) {
@@ -107,9 +110,11 @@ const PRIORITIES = ['high', 'medium', 'low'];
 /**
  * What a world is told of the project `key`: { state, flows, project (as the page has it) }, or null while something a
  * world must know is not known. `now` is the answer of now.json with all projects, or stateAt() of it with `past`;
- * `history` the history of the project; `finished` the finishedWork() of the stage, holding the project's.
+ * `history` the history of the project; `finished` the finishedWork() of the stage, holding the project's. Without a
+ * `key` it is told of all projects as one, see allFacts().
  */
 export function worldFacts({ now, history, finished, key, past = false }) {
+  if (key === null) return allFacts({ now, history, finished, past });
   const p = now.projects.find((x) => x.key === key), record = history?.projects.find((x) => x.key === key), t = Date.parse(now.at);
   if (!p?.runs || !p.tasks || !record || !finished) return null;
   const last = new Map(moves(record, -Infinity, t).map((m) => [m.task, m])), runs = new Map();
@@ -136,7 +141,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
   const today = finished.days.find((d) => d.day === dayOf(t))?.items.filter((x) => x.time <= t || !past).length ?? 0;
   const state = {
     at: iso(t), time: t, past, project: { key, name: p.name, release: p.release, needsYou: past ? null : p.waiting },
-    work: 0.6 * Math.min(1.5, busy / 15) + 0.4 * Math.min(1.5, went.length / 100), sentence: sentence({ projects: [p] }), alarms: past ? [] : alarmsOf(p, landing), tasks, agents, landing,
+    work: workOfHour(busy, went.length), sentence: sentence({ projects: [p] }), alarms: past ? [] : alarmsOf([p], landing), tasks, agents, landing,
     stations: STATIONS.map(({ key: k, name, about }) => {
       const here = tasks.filter((x) => x.station === k);
       return { id: `station:${k}`, key: k, name, about, count: k === 'done' ? done : k === 'version' ? null : here.length, tasks: here.map((x) => x.key), agents: agents.filter((a) => a.station === k).map((a) => a.id), known: !(past && k === 'review') };
@@ -148,17 +153,69 @@ export function worldFacts({ now, history, finished, key, past = false }) {
       landing: Boolean(landingNow(x)), failed: landingNow(x) ? failuresOf(x.landing).length : 0, open: x.tasks.length, done: null,
     })),
   };
-  return { state, flows: flowsOf(went), project: p };
+  return { state, flows: flowsOf(went), project: p, busy, went };
+}
+
+// ----- all projects as one -----
+// Two projects can have a task of the same number, so in this picture each number, run and landing carries the key of its project.
+export const inProject = (key, id) => `${key}:${id}`;
+const named = (key, x) => ({ ...x, ...(x.id && { id: inProject(key, x.id) }), ...(x.task && { task: inProject(key, x.task) }), ...Object.fromEntries(['tasks', 'brought'].filter((k) => x[k]).map((k) => [k, x[k].map((id) => inProject(key, id))])) });
+// past.mjs works a history out once for each object, so the one with these names is kept as well.
+const records = new WeakMap(), NOTHING = { events: [], landing: null, unknown: [], tasks: {} };
+function recordOf(record) {
+  const { key } = record;
+  if (!records.has(record)) records.set(record, { ...record, events: record.events.map((e) => named(key, e)), landing: record.landing && named(key, record.landing), tasks: Object.fromEntries(Object.entries(record.tasks).map(([id, info]) => [inProject(key, id), info])) });
+  return records.get(record);
+}
+const sum = (numbers) => numbers.reduce((n, x) => n + x, 0);
+
+/**
+ * The facts of every project, worked out one by one and put together: { state, flows, parts }. Of a project that cannot be read
+ * the known half is told, and the page names what is missing. Null while no project can be read.
+ */
+function allFacts({ now, history, finished, past }) {
+  const { projects } = now, readable = (p) => Boolean(p.runs && p.tasks);
+  if (!history || !finished || !projects.some(readable)) return null;
+  const parts = projects.map((p) => {
+    const names = (list) => (list ?? []).map((x) => named(p.key, x)), own = { ...p, tasks: names(p.tasks), runs: names(p.runs), lately: names(p.lately), landing: p.landing && named(p.key, p.landing) };
+    const record = history.projects.find((x) => x.key === p.key);
+    return { ...worldFacts({ now: { at: now.at, projects: [own] }, history: { projects: [record ? recordOf(record) : { ...NOTHING, key: p.key }] }, finished, key: p.key, past }), readable: readable(p) };
+  });
+  const states = parts.map((x) => x.state), all = (of) => states.flatMap((x) => x[of]), [{ state: one }] = parts, releases = new Set(states.map((x) => x.project.release));
+  // The landing that needs a look first: one that failed, then the oldest.
+  const landing = states.flatMap((x) => x.landing ?? []).sort((a, b) => Boolean(b.failed.length) - Boolean(a.failed.length) || b.minutes - a.minutes)[0] ?? null, more = projects.filter(landingNow).length - 1;
+  const waiting = states.map((x) => x.project.needsYou).filter((n) => n !== null), went = parts.flatMap((x) => x.went).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const state = {
+    ...one, project: { key: '', name: 'All projects', release: releases.size === 1 ? one.project.release : null, needsYou: waiting.length ? sum(waiting) : null },
+    work: workOfHour(sum(parts.map((x) => x.busy)), went.length), sentence: sentence({ projects }), alarms: past ? [] : alarmsOf(projects, landing, inProject), tasks: all('tasks'), agents: all('agents'),
+    landing: landing && more ? { ...landing, words: `${landing.words}; ${count(more, 'other landing')} ${more === 1 ? 'is' : 'are'} under way` } : landing,
+    // The finished work holds that of every project already, so only what is open is counted together.
+    stations: one.stations.map((s, i) => { const same = states.map((x) => x.stations[i]), tasks = same.flatMap((x) => x.tasks); return { ...s, tasks, agents: same.flatMap((x) => x.agents), count: ['done', 'version'].includes(s.key) ? s.count : tasks.length }; }),
+    others: [],
+  };
+  return { state, flows: flowsOf(went), parts };
+}
+
+const momentOf = (now, kind, target, station, tone, words, more, at = now) => ({ kind, target, place: station && `station:${station}`, tone, words, at: iso(at), time: Date.parse(at), ...more });
+function needsOf({ project: old }, { at, project: { needsYou } }) {
+  return needsYou !== null && needsYou > (old.needsYou ?? needsYou) ? [momentOf(at, 'needs', 'needs', null, 'warn', `${count(needsYou, 'thing')} ${needsYou === 1 ? 'waits' : 'wait'} for a person`, { count: needsYou })] : [];
 }
 
 /**
  * What happened between two of these facts, in order. Each moment comes from a record: a run, a landing or a task that is
- * only gone tells nothing, and one that both the state and an event record is told once.
+ * only gone tells nothing, and one that both the state and an event record is told once. Of all projects each tells its own.
  */
 export function worldMoments(was, is) {
   const a = was.state, b = is.state;
   if (a.project.key !== b.project.key || a.past !== b.past) return [];
-  const out = [], add = (kind, target, station, tone, words, more, at = b.at) => out.push({ kind, target, place: station && `station:${station}`, tone, words, at: iso(at), time: Date.parse(at), ...more });
+  if (!is.parts) return momentsOf(was, is);
+  // A world shows one landing, so what happens to another one is told by its tasks alone.
+  const shown = (key) => !b.landing || [a.landing?.key, b.landing.key].includes(key);
+  const out = is.parts.flatMap((part) => { const old = was.parts.find((x) => x.state.project.key === part.state.project.key); return old?.readable && part.readable ? momentsOf(old, part, shown, b.landing?.key) : []; });
+  return [...out.filter((m) => m.kind !== 'needs'), ...needsOf(a, b)].sort((x, y) => x.time - y.time);
+}
+function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.key) {
+  const a = was.state, b = is.state, out = [], add = (...told) => out.push(momentOf(b.at, ...told));
   const open = new Map(a.tasks.map((t) => [t.key, t])), still = new Map(b.tasks.map((t) => [t.key, t])), before = new Map(a.agents.map((x) => [x.id, x]));
   const known = new Set(was.project.lately.map((e) => JSON.stringify(e))), events = is.project.lately.filter(worthTelling), fresh = events.filter((e) => !known.has(JSON.stringify(e)));
   const move = (task, from, to, at) => {
@@ -196,8 +253,8 @@ export function worldMoments(was, is) {
   }
 
   const closed = new Set(events.filter((e) => e.step === 'close').map((e) => e.task)), joined = (id) => (still.has(id) ? still.get(id).station === 'accept' : !closed.has(id));
-  const l = b.landing, old = a.landing?.key === l?.key ? a.landing : null;
-  for (const e of fresh.filter((x) => x.kind === 'landing')) {
+  const l = b.landing?.key === landingKey ? b.landing : null, old = a.landing?.key === l?.key ? a.landing : null;
+  for (const e of fresh.filter((x) => x.kind === 'landing' && shown(x.id))) {
     const { text } = told(e, is.project), brought = e.outcome === 'landed in part' ? e.tasks.filter(joined) : e.tasks;
     if (e.outcome === 'given up') add('dropped', 'landing', 'landing', 'bad', text, { tasks: e.tasks }, e.at);
     else if (e.outcome !== 'failed') add('landed', 'landing', 'landing', 'good', text, { tasks: brought }, e.at);
@@ -211,9 +268,7 @@ export function worldMoments(was, is) {
     if (l.step !== null && l.step !== old.step) add('landing-step', 'landing', 'landing', 'plain', `The landing is at “${l.stepName}”`, { step: l.step });
   }
   for (const e of fresh.filter((x) => x.kind === 'version')) add('release', `version:${e.release}`, 'version', 'good', told(e, is.project).text, { version: e.release, tasks: [] }, e.at);
-  const { needsYou } = b.project;
-  if (needsYou !== null && needsYou > (a.project.needsYou ?? needsYou)) add('needs', 'needs', null, 'warn', `${count(needsYou, 'thing')} ${needsYou === 1 ? 'waits' : 'wait'} for a person`, { count: needsYou });
-  return out.sort((x, y) => x.time - y.time);
+  return [...out, ...needsOf(a, b)].sort((x, y) => x.time - y.time);
 }
 
 /** The tasks the moments tell as done, for the list of finished work: it must hold a task before a moment speaks of it. */

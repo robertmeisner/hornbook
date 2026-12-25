@@ -7,7 +7,7 @@ import { Pearls } from './pearls.js';
 import { BOAT, LEAST, RIDER, TASK, berth, boatScale, eddy, hanging, rider, roomy, seated } from './places.js';
 import { jelly } from './shapes.js';
 
-const MOST = 520;                                                   // the tasks here and the few shown for each other project
+const MOST = 520, MANY = 200;                                       // the tasks here and the few shown for each other project; more than MANY are simple
 const GROWN = { idea: 0.05, refine: 0.2, ready: 0.42, build: 0.62, review: 0.75, waiting: 0.85, landing: 0.7, accept: 1 };   // how long its threads are
 // aAt: place, size · aTint: colour, how visible · aMind: chance, grown, stopped, picked · aLean: where it swims
 const JELLY = {
@@ -43,7 +43,9 @@ export class Swarm {
       falling: 0, below: Infinity, riders: [], before: [], seats: null });
     this.pearls = new Pearls(kit, paint, whale, { spray, eye });
     for (const [k, [x, y, z]] of Object.entries(spots.centres)) this.middles[k] = new THREE.Vector3(x, y, z);
-    this.pool = kit.pool(kit.own(jelly()), { aAt: 4, aTint: 4, aMind: 4, aLean: 3 }, MOST, paint.light(JELLY, {}, { side: THREE.DoubleSide }), { order: 6 });
+    const skin = paint.light(JELLY, {}, { side: THREE.DoubleSide });
+    this.pools = [false, true].map((simple) => kit.pool(kit.own(jelly(simple)), { aAt: 4, aTint: 4, aMind: 4, aLean: 3 }, MOST, skin, { order: 6 }));
+    [this.pool] = this.pools;
     this.cast = kit.cast({ place: (d, out, a) => this.#place(d, out, a), way: (a, from, to) => ways[`${from}>${to}`] ?? null, seconds: 2.6,
       exit: (a) => { const p = coralOf(a.data.key); if (!p) return null;
         if (this.#pearly(a)) this.pearls.accept(a, p, 0.25 + 0.4 * this.falling++, this.fast);
@@ -75,7 +77,7 @@ export class Swarm {
   settles(key) { const a = this.get(`task:${key}`); return Boolean(a?.leaving && a.tale); }
 
   tell(state, instant, fast) {
-    this.fast = fast; this.falling = 0;
+    this.fast = fast; this.falling = 0; this.pool = this.pools[Number(state.tasks.length > MANY)];
     this.boats = new Map(); for (const a of state.agents) if (a.task) this.boats.set(a.task, (this.boats.get(a.task) ?? 0) + 1);
     this.before = this.riders; this.riders = state.tasks.filter((t) => t.station === 'landing').map((t) => t.id); this.homes.clear();
     for (const [key, room] of Object.entries(this.spots.room)) {
@@ -121,7 +123,7 @@ export class Swarm {
   }
 
   frame(dt) {
-    const { kit, pool, pearls } = this, { ink, lights } = kit; pool.begin(); pearls.begin(); let settled = false;
+    const { kit, pearls } = this, { ink, lights } = kit; for (const p of this.pools) p.begin(); pearls.begin(); let settled = false;
     this.cast.frame(dt, kit.pace > 1 ? kit.pace * 1.7 : 1);          // in the replay an hour is short: a task must be where the numbers say it is
     const glow = kit.dark ? 0.55 : 0.26;
     for (const a of this.cast) {
@@ -166,5 +168,5 @@ export class Swarm {
     const { pool } = this, i = shown > 0.004 ? pool.next() : -1; if (i < 0) return; const c = this.kit.seen(colour); pool.set('aAt', i, at.x, at.y, at.z, size);
     pool.set('aTint', i, c.r, c.g, c.b, shown); pool.set('aMind', i, seed, grown, bad, pick); pool.set('aLean', i, lean?.x ?? 0, 0, lean?.z ?? 0);
   }
-  end() { this.pool.end(); this.pearls.end(); }
+  end() { for (const p of this.pools) p.end(); this.pearls.end(); }
 }

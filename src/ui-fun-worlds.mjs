@@ -77,11 +77,11 @@ export function funWorlds(state, { base, page }) {
     // switched on nowhere, and `elsewhere` names the worlds that only another project has.
     about(chosen) {
       if (!files.has('frame.html')) return null;
-      const projects = on(), added = (chosen ? [chosen] : state.projects).flatMap((p) => addedBy(p, !chosen && state.projects.length > 1));
-      const shown = [...added, ...(projects.length ? worlds : [])], ids = new Set(shown.map((w) => w.id));
+      const some = on().length > 0, added = (chosen ? [chosen] : state.projects).flatMap((p) => addedBy(p, !chosen && state.projects.length > 1));
+      const shown = [...added, ...(some ? worlds : [])], ids = new Set(shown.map((w) => w.id));
       const elsewhere = chosen ? state.projects.flatMap((p) => of(p).added.filter((w) => !ids.has(w.id)).map(({ id, name }) => ({ id, name, project: p.name }))) : [];
       const frame = shown.length ? `${base}frame.html${chosen && added.length ? `?project=${encodeURIComponent(chosen.key)}` : ''}` : null;
-      return { frame, projects: projects.map((p) => p.key), worlds: shown, off: !projects.length, elsewhere };
+      return { frame, worlds: shown, off: !some, elsewhere };
     },
     pageHeaders: (origin) => ({ 'content-security-policy': `${headers(page, origin)['content-security-policy']}; frame-ancestors 'none'` }),
   };

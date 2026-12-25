@@ -143,3 +143,61 @@ test('during a replay the moments come from the records between the two times', 
   assert.deepEqual(worldMoments(at(41), at(39)).filter((m) => m.kind.startsWith('agent')).map((m) => [m.kind, m.target]), [['agent-end', 'agent:z']]);
   assert.deepEqual(worldMoments(at(41), facts(now(busy))), [], 'a jump from the past to now tells no story');
 });
+
+// Three projects whose tasks have the same numbers: DH-6 and DH-3 are three tasks each.
+const named = (key, more = {}) => project({ key, name: key[0].toUpperCase() + key.slice(1), tasks: open, ...more });
+const three = (mill = {}, yard = {}, at = ago(0)) => ({ ...now(busy, [], at), projects: [project(busy), named('mill', { runs: [run('a', { task: 'DH-3' })], ...mill }), named('yard', { tasks: [task('DH-6', 'VERIFY'), task('DH-3', 'IDEA')], waiting: 2, ...yard })] });
+const ofAll = [['shop', DONE], ['mill', DONE.slice(1)], ['yard', []]].flatMap(([key, tasks]) => tasks.map((t) => ({ ...t, id: `${key}:${t.id}` })));
+const all = (answer, more = {}) => facts(answer, { key: null, finished: finishedWork(ofAll), history: { at: ago(0), projects: ['shop', 'mill'].map((key) => ({ ...history.projects[0], key })) }, ...more });
+const pages = (projects) => projects.map((p) => Object.fromEntries(stations(p).map((x) => [x.name, x.tasks.length])));
+
+test('DH-2949: all projects are one picture with the sums of the plain page, and equal numbers of two projects stay apart', () => {
+  for (const [name, answer, more] of [['now', three()], ['past', stateAt(three(), { at: ago(0), projects: ['shop', 'mill', 'yard'].map((key) => ({ ...history.projects[0], key })) }, T - 42 * 60000), { past: true }]]) {
+    const told = all(answer, more), { state } = told, page = pages(answer.projects), sum = (at) => page.reduce((n, p) => n + p[at], 0);
+    form(told, name);
+    assert.deepEqual([state.project.key, state.project.name, state.others], ['', 'All projects', []], name);
+    assert.equal(state.sentence, sentence({ projects: answer.projects }), name);
+    assert.deepEqual(['idea', 'refine', 'ready', 'waiting', 'landing', 'accept'].map((k) => count(state, k)), ['Idea', 'Refinement', 'Ready', 'Waiting to land', 'Landing', 'To accept'].map(sum), name);
+    assert.equal(count(state, 'build') + count(state, 'review'), sum('Build'), name);
+    assert.equal(new Set(state.tasks.map((t) => t.id)).size, state.tasks.length, `${name}: no two tasks are one`);
+    assert.equal(state.agents.length, answer.projects.reduce((n, p) => n + p.runs.length, 0), name);
+  }
+  const { state, flows } = all(three());
+  assert.deepEqual(state.tasks.filter((t) => t.key.endsWith(':DH-3')).map((t) => [t.id, t.station, t.agent]), [['task:shop:DH-3', 'build', 'agent:shop:a'], ['task:mill:DH-3', 'build', 'agent:mill:a'], ['task:yard:DH-3', 'idea', null]]);
+  assert.deepEqual([state.project.needsYou, state.done.count, state.done.today, count(state, 'done')], [3, 5, 2, 5]);
+  assert.deepEqual(flows.map((f) => [f.id, f.count]), facts(now(busy)).flows.map((f) => [f.id, 2 * f.count]), 'both histories went the same ways');
+  assert.deepEqual([state.project.release, all(three({ release: 'rel-2' })).state.project.release], ['rel-1', null], 'one version only where all use it');
+  assert.deepEqual(state.alarms.map((a) => a.target), ['landing', 'agent:shop:b', 'needs']);
+});
+
+test('DH-2949: of several landings the failed one is shown before the oldest, and its words name how many others are under way', () => {
+  const shown = (mill, yard) => { const told = all({ ...three(mill, yard), projects: three(mill, yard).projects.map((p) => (p.key === 'shop' ? { ...p, landing: landing() } : p)) }); form(told, 'landings'); return told.state; };
+  const running = shown({ landing: landing({ id: 'lane-7', minutes: 9 }) });
+  assert.deepEqual([running.landing.key, running.landing.tasks, count(running, 'landing')], ['mill:lane-7', ['mill:DH-6'], 2], 'the one that runs longest');
+  assert.match(running.landing.words, /^A landing of 1 task has passed 3 of 10 test files, about 6 min left; 1 other landing is under way$/);
+  const failed = shown({ landing: landing({ minutes: 9 }) }, { landing: landing({ id: 'lane-9', minutes: 1, failures: ['test/b.test.mjs'] }) });
+  assert.deepEqual([failed.landing.key, failed.landing.failed, failed.alarms.filter((a) => a.target === 'landing').length], ['yard:lane-9', ['test/b.test.mjs'], 1]);
+  assert.match(failed.landing.words, /has failed: test\/b\.test\.mjs; 2 other landings are under way$/);
+  assert.doesNotMatch(shown({}).landing.words, /other/, 'a lone landing names no others');
+});
+
+test('DH-2949: a project that cannot be read is named and does not empty the world of the others', () => {
+  for (const [what, more] of [['tasks', { tasks: null }], ['runs', { runs: null }]]) {
+    const answer = three({ ...more, unknown: [what] }), told = all(answer), { state } = told;
+    form(told, what);
+    for (const key of ['shop', 'yard']) assert.equal(state.tasks.filter((t) => t.key.startsWith(`${key}:`)).length, answer.projects.find((p) => p.key === key).tasks.length, key);
+    const says = attention({ projects: answer.projects }, { at: null });
+    assert.match(says, /Mill/, 'the page over the world names it');
+    assert.deepEqual(worldMoments(told, all(three({}, {}, ago(-1 / 60)))).filter((m) => /mill:/.test(m.target)), [], 'once it is read again nothing in it is told as new');
+  }
+  const none = three(); assert.equal(all({ ...none, projects: none.projects.map((p) => ({ ...p, tasks: null })) }), null, 'only where nothing can be read is there nothing to tell');
+});
+
+test('DH-2949: each project tells its own moments, and of the landings only the one that is shown', () => {
+  const at = ago(-1 / 60), was = all(three({ landing: landing({ id: 'lane-7' }) })), kinds = (is) => { const told = worldMoments(was, is); assert.deepEqual(wrongScene({ ...is, moments: told }, 'x'), []); return told.map((m) => [m.kind, m.target]); };
+  assert.equal(was.state.landing.key, 'shop:lane-1');
+  assert.deepEqual(kinds(all(three({ landing: landing({ id: 'lane-7' }) }, {}, at))), []);
+  assert.deepEqual(kinds(all(three({ landing: landing({ id: 'lane-7', done: 9, step: 'Land' }), tasks: open.map((t) => (t.id === 'DH-2' ? { ...t, stage: 'IMPLEMENTING' } : t)) }, { waiting: 3 }, at))), [['move', 'task:mill:DH-2'], ['needs', 'needs']]);
+  const accepted = all(three({ landing: landing({ id: 'lane-7' }), tasks: open.filter((t) => t.id !== 'DH-7'), lately: [{ kind: 'accepted', task: 'DH-7', at }] }, {}, at)), told = worldMoments(was, accepted);
+  assert.deepEqual([told.map((m) => [m.kind, m.task]), newlyDone(was, told).map((t) => t.id)], [[['done', 'mill:DH-7']], ['mill:DH-7']]);
+});

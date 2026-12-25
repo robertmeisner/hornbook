@@ -135,14 +135,14 @@ class Session {
     const good = Object.entries(samples).every(([key, sample]) => part(`${this.name}, “${key}”`, () => this.still(key, sample)));
     if (good) then(); part(`${this.name}, at the end`, () => this.act.dispose()); return good;
   }
-  play({ begun, ...bakery }) {
+  play({ begun, several, ...bakery }) {
     const { name } = this, { quiet: calm, busy, failed, pile } = bakery, order = [calm, busy, failed, pile, calm], echo = new Echo(); let at = 0;
     return this.project(bakery, () => {
       for (let i = 1; i < order.length; i++) for (const fast of [false, true]) {
         part(`${name}, change ${i}${fast ? ' in the replay' : ''}`, () => this.change(order[i - 1], order[i], echo, at += 9, fast));
       }
       part(`${name}, a day in the replay`, () => this.replay(echo)); part(`${name}, setLook()`, () => this.otherLook());
-    }) && this.project({ begun });
+    }) && this.project({ begun }) && this.project({ several });
   }
 }
 

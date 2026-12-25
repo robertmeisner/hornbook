@@ -448,6 +448,32 @@ Warn lines a new project can meet:
 - `warn  .codex/config.toml has a features table next to hb's omit_skill_descriptions line, and Codex does not start on both; run hb sync to repair it`: a `[features]` table was added after hb wrote its line. Doctor may also say that Codex is not signed in, because Codex cannot read the file. `hb sync` takes hb's line out and leaves the table as it is.
 - `warn  Archon project <folder> is in a temporary folder: remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME`: the code's line covers a project registered in a temporary folder; it appears only after a run has registered the project, so no doctor run taken before the first task printed it. Copy A2's doctor, run after its walkthrough, printed it for its scratch project; every scratch run set its own `ARCHON_HOME`, which kept the registration in the scratch home.
 
+### What your project protects and never does
+
+Agents judge danger better when the project says what could really go wrong. Write two short lists into your `AGENTS.md` or `CLAUDE.md`, at most about ten lines together, and commit the file. Your product owner agent asks you for them once; reviewers weigh findings about security, privacy and protection against them. What you name as no worry then blocks nothing, but lost data, a leaked secret and a broken build always do. Without the lists nothing changes. Copy the example nearer to your work and change it.
+
+For code, such as a small web shop:
+
+```markdown
+## What we protect
+- Customers' names, addresses and orders, from strangers on the internet.
+- No worry: our own staff, who may see every order.
+## What we never do
+- Store a card number.
+- Send a customer an e-mail that no person approved.
+```
+
+For other work, such as a research report:
+
+```markdown
+## What we protect
+- The names of the people we interviewed, from every reader.
+- No worry: someone copying our text, which is public anyway.
+## What we never do
+- Print a figure without its source.
+- Change a quotation.
+```
+
 ### Your first task
 
 Follow [A task from idea to done](tasks.md#a-task-from-idea-to-done). Its commands, in the order the test copy ran them:

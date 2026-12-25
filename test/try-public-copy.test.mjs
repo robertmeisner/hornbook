@@ -39,8 +39,8 @@ const release = () => {
 };
 if (args[0] === 'init') {
   const bare = path.join(env.HB_HOME, 'remotes', path.basename(cwd) + '.git');
-  execFileSync('git', ['init', '-q', '--bare', bare]);
-  execFileSync('git', ['remote', 'add', 'origin', bare]);
+  execFileSync('git', ['init', '-q', '--bare', bare], { windowsHide: true });
+  execFileSync('git', ['remote', 'add', 'origin', bare], { windowsHide: true });
   write('hornbook.json', {});
   fs.mkdirSync('.hornbook');
 }
@@ -129,5 +129,5 @@ test('it refuses a published commit that the copy does not hold and starts nothi
   assert.equal(r.status, 1);
   assert.match(r.stderr, /published commit/);
   assert.deepEqual([r.calls, r.left], [[], []]);
-  assert.match(spawnSync(process.execPath, [script], { encoding: 'utf8' }).stderr, /usage: try-public-copy/);
+  assert.match(spawnSync(process.execPath, [script], { encoding: 'utf8', windowsHide: true }).stderr, /usage: try-public-copy/);
 });

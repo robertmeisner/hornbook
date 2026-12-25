@@ -69,9 +69,31 @@ const isRelay = (p, parentName) => (/^Relay\(\d+\)$/.test(p.name) && parentName(
 // The ids by which an agent program names its chat to the commands it runs, or null in a person's own terminal.
 const chatIds = ({ CLAUDE_CODE_SESSION_ID: claude, CODEX_SESSION_ID: codex, CODEX_THREAD_ID: thread }) => (claude || codex ? { claude, codex } : thread ? { thread } : null);
 
+// The process table and where the walk up from this command starts.
+const procRoot = (env) => (testRun(env) && env.HB_PROC_ROOT) || '/proc';
+const walkStart = (env) => (testRun(env) && Number(env.HB_PROC_START)) || process.ppid;
+function readProcess(proc, pid) {
+  const stat = fs.readFileSync(path.join(proc, String(pid), 'stat'), 'utf8');
+  return {
+    argv: fs.readFileSync(path.join(proc, String(pid), 'cmdline'), 'utf8').split('\0').filter(Boolean),
+    name: stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')')),
+    fields: stat.slice(stat.lastIndexOf(') ') + 2).split(' '),
+  };
+}
+
+// Whether the processes above this command end at the system's own first process. In a sandbox (Codex's own, bwrap) or a
+// container another program is process 1, and the chat may stand outside what the process table shows.
+function endsAtSystem(env) {
+  try {
+    let pid = walkStart(env);
+    while (pid > 1) pid = Number(readProcess(procRoot(env), pid).fields[1]);
+    return pid === 1 && /^(?:systemd|init)\b/.test(base(readProcess(procRoot(env), 1).argv[0]));
+  } catch { return false; }
+}
+
 // A command whose environment names an agent's chat while no agent is found above it: the chat's own hb start cannot be
-// recorded from there (DH-2960). A process table that cannot be read says nothing about it.
-export const cutOffFromChat = (session, env = process.env) => session === null && !!chatIds(env);
+// recorded from there (DH-2960). A process table that cannot be read, or not up to the system's top, says nothing about it.
+export const cutOffFromChat = (session, env = process.env) => session === null && !!chatIds(env) && endsAtSystem(env);
 
 // A computer without a process table: the chat is known only by the id its agent program gives its commands, as a hash,
 // so the id is never stored or printed. A Codex child agent shares CODEX_SESSION_ID; CODEX_THREAD_ID is its own, so it
@@ -92,17 +114,10 @@ function unreadable(env) {
 // - { unknown: true }: the process tree cannot be read here. Without a process table at all (no /proc) `chat` may hold the
 //   hash of the chat's id: it only carries the hb start mark, and every rule that needs a recognised process passes it by.
 export function agentSession({ env = process.env, start, isTty = () => tty.isatty(0) || tty.isatty(1) } = {}) {
-  const proc = (testRun(env) && env.HB_PROC_ROOT) || '/proc';
-  let pid = start ?? ((testRun(env) && Number(env.HB_PROC_START)) || process.ppid);
+  const proc = procRoot(env);
+  let pid = start ?? walkStart(env);
   if (!fs.existsSync(proc === '/proc' ? '/proc/self' : proc)) return unreadable(env);
-  const read = (at) => {
-    const stat = fs.readFileSync(path.join(proc, String(at), 'stat'), 'utf8');
-    return {
-      argv: fs.readFileSync(path.join(proc, String(at), 'cmdline'), 'utf8').split('\0').filter(Boolean),
-      name: stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')')),
-      fields: stat.slice(stat.lastIndexOf(') ') + 2).split(' '),
-    };
-  };
+  const read = (at) => readProcess(proc, at);
   for (let i = 0; i < 32 && pid > 1; i++) {
     let p;
     try { p = read(pid); } catch { return { unknown: true }; }

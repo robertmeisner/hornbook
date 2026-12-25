@@ -1,6 +1,6 @@
 // figures.js: everything that stands on the page, as cut and folded paper: tools, desks, boats, birds, letters, flags, the mill.
 import { ANIMALS } from './animals.js';
-import { AMBER, CREAM, CYAN, GOLD, INK, MINT, PINK, RED, VIOLET, WHITE, blob, box, cut, folded, glue, oval, poly } from './paper.js';
+import { CREAM, CYAN, INK, MINT, PINK, RED, VIOLET, WHITE, blob, box, cut, folded, glue, oval, poly, amber, gold } from './paper.js';
 import { TREES } from './trees.js';
 
 const quad = (w0, w1, y0, y1, z0, z1) => [
@@ -283,7 +283,7 @@ const PIECES = {
     ),
   letter: () =>
     glue(
-      folded([quad(0.95, 0.95, 0, 1.25, 0, 0), quad(0.95, 0.95, 0, 1.25, -0.06, -0.06)], AMBER, 0.42),
+      folded([quad(0.95, 0.95, 0, 1.25, 0, 0), quad(0.95, 0.95, 0, 1.25, -0.06, -0.06)], amber(), 0.42),
       folded(
         [
           [
@@ -292,7 +292,7 @@ const PIECES = {
             [0, 0.5, 0.1],
           ],
         ],
-        '#ffcf6b',
+        amber(1.25),
         0.46,
       ),
       folded(
@@ -308,7 +308,7 @@ const PIECES = {
             [0.95, 1.2, 0.01],
           ],
         ],
-        '#ffa817',
+        amber(0.82),
         0.36,
       ),
       cut(oval(0, 0.56, 0.24), '#8a3d00', { z: 0.1, depth: 0.05, edge: 0 }),
@@ -382,7 +382,7 @@ const PIECES = {
         '#e9d3b4',
         { depth: 0.07 },
       ),
-      cut(oval(0, 1.98, 0.08, 0.08, 10), GOLD, { z: -0.01, depth: 0.09, glow: 0.2 }),
+      cut(oval(0, 1.98, 0.08, 0.08, 10), WHITE, { z: -0.01, depth: 0.09, glow: 0.2 }),
     ),
   pennant: () =>
     cut(
@@ -448,7 +448,7 @@ const PIECES = {
         '#6b42d8',
         { z: 0.68 },
       ),
-      cut(oval(0, 1.35, 0.15), '#ffd98a', { z: 0.55, glow: 0.7 }),
+      cut(oval(0, 1.35, 0.15), '#fff3d6', { z: 0.55, glow: 0.7 }),
     ),
   sails: () =>
     glue(
@@ -474,7 +474,7 @@ const PIECES = {
           Math.cos((i / 5) * Math.PI) * (i % 2 ? 0.17 : 0.42),
         ]),
       ),
-      '#ffd45e',
+      gold(),
       { depth: 0.07, glow: 0.7, edge: 0.2 },
     ),
   worm: () =>

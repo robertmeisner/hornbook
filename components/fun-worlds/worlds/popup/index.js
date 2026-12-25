@@ -275,7 +275,7 @@ class PopUp {
       .setPosition(x + 0.2 * s, y + 2.85 * s * up, z + 0.92 * s);
     bits.put('sails', M);
     const lit = lampLight(this.hour) * (kit.dark ? 0.7 : 0);
-    if (lit > 0.05) kit.lights.glow(HERE.set(x + 0.16, y + 1.35 * s * up, z + 0.72 * s), 0.7, kit.ink.gold, lit);
+    if (lit > 0.05) kit.lights.glow(HERE.set(x + 0.16, y + 1.35 * s * up, z + 0.72 * s), 0.7, kit.ink.pale, lit);
   }
   /** What waits for the person lies in front of the book as amber letters. */
   #letters(dt, bits, t) {
@@ -551,6 +551,7 @@ class PopUp {
   setLook(look) {
     this.look = look;
     this.lamp.set(look, this.book.top.material, this.state.others.length > 0);
+    this.book.count(this.state.done.count, this.kit.finished.days, true);
   }
 }
 const MILL = new THREE.Matrix4();

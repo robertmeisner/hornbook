@@ -8,8 +8,8 @@ import { Flight } from './flight.js';
 import { BACK, REST, curled, lineThrough, placed, seatOf } from './lines.js';
 import { nestOf } from './places.js';
 
-// where a failed file shows: on a slope of the body that is seen from the front and on which nobody rides
-const WOUND = { wide: 0.42, tall: 0.46 };
+// where a failed file shows: where the body is seen from the front, the hanging head does not cover it and nobody rides
+const WOUND = { wide: 0.47, tall: 0.6 };
 const N = 150,
   SPOTS = 24,
   UNKNOWN = 900, // scales while nobody knows how many test files there are

@@ -1,7 +1,7 @@
 // balloon.js: the version in use hangs over the hills as a paper balloon with its number on a band. When a new version is out, the old
 // balloon drifts away to the side and a new one is blown up in its place.
 import * as THREE from 'three';
-import { CREAM, GOLD, PINK, VIOLET, WHITE, box, folded, glue } from './paper.js';
+import { CREAM, PINK, VIOLET, WHITE, box, folded, glue, gold } from './paper.js';
 
 const M = new THREE.Matrix4(),
   N = new THREE.Matrix4(),
@@ -44,7 +44,7 @@ export const BALLOON_PIECES = {
           0.16,
         );
       }),
-      box(0.44, 0.34, 0.44, '#c99a63', 0, -2.15, 0),
+      box(0.44, 0.34, 0.44, '#a98a7c', 0, -2.15, 0),
       box(0.5, 0.06, 0.5, CREAM, 0, -1.96, 0),
       [
         [1, 1],
@@ -61,7 +61,7 @@ export const BALLOON_PIECES = {
               [x * 0.15, -1.4, z * 0.15],
             ],
           ],
-          '#a07b52',
+          '#8a6f66',
         ),
       ),
       [-1, 0, 1].map((k) =>
@@ -78,8 +78,8 @@ export const BALLOON_PIECES = {
           0.3,
         ),
       ),
-      box(2.14, 0.035, 0.02, GOLD, 0, 0.44, 1.15, 0.2),
-      box(2.14, 0.035, 0.02, GOLD, 0, -0.04, 1.15, 0.2),
+      box(2.14, 0.035, 0.02, gold(), 0, 0.44, 1.15, 0.2),
+      box(2.14, 0.035, 0.02, gold(), 0, -0.04, 1.15, 0.2),
     ),
 };
 

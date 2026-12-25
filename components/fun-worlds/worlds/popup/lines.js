@@ -52,8 +52,8 @@ export function curled(tall) {
 }
 /** Where the riders sit, from the head (0) to the tail (1): on the tops of its curves. */
 export const RIDERS = {
-  wide: [0.6, 0.82, 0.47, 0.71, 0.93, 0.54, 0.77, 0.66, 0.87, 0.5],
-  tall: [0.62, 0.9, 0.56, 0.96, 0.67, 0.86, 0.52, 0.78, 0.72, 0.82],
+  wide: [0.6, 0.83, 0.69, 0.92, 0.55, 0.78, 0.64, 0.88, 0.74, 0.97],
+  tall: [0.67, 0.87, 0.53, 0.95, 0.75, 0.83, 0.49, 0.71, 0.91, 0.79],
 };
 
 /** The part of the back that riders share when there are more of them than tops: from behind the neck to the tail. */

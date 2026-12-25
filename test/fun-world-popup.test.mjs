@@ -477,3 +477,16 @@ test('another day instead of a leaf that has not moved: one leaf turns, from the
   play([[0, 'now', false], [0.5, 'next', true]], (s, up, turn) => turn && leafShare(turn, turn.s) > 0 && turns.add(`${turn.from}>${turn.to}`), 'day');
   assert.deepEqual([...turns], ['day>next']);
 });
+
+test('a third day chosen while a leaf is in the air waits for it: what the leaf carries stays as it was printed', () => {
+  const { days } = SCENES.usual.finished, [a, b, c] = days.slice(-3).map((d) => d.items.map((t) => t.id));
+  for (const from of [null, a]) {
+    const act = open(SCENES.usual), { book } = act.live; run(act, 6);
+    if (from) { act.live.finished(from); run(act, 7); }
+    act.live.finished(b); for (let i = 0; i < 200 && !(book.share > 0.3 && book.share < 1); i++) run(act, 0.05);
+    const { to } = book.turn, key = book.sheets[to].key; assert.ok(book.share < 0.7, 'the leaf is in the air');
+    act.live.finished(c); assert.equal(book.sheets[to].key, key, 'the print of the leaf in the air');
+    run(act, 8); assert.equal(book.sheets[book.open].key, days.at(-1).id); assert.equal(book.turn, null);
+    act.dispose();
+  }
+});

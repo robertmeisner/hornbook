@@ -15,7 +15,6 @@ export class Confetti {
     this.kit = kit;
     this.scraps = [];
     this.tones = TONES.map((c) => new THREE.Color(c));
-    this.gold = new THREE.Color('#ffc94d');
     this.crowd = kit.crowd(
       kit.own(cut(oval(0, 0, 0.12, 0.12, 7), '#ffffff', { depth: 0.01, glow: 0.12 })),
       paper,
@@ -38,7 +37,7 @@ export class Confetti {
         s: 3 + r() * 8,
         life: (3 + r() * 2.4) / Math.sqrt(this.kit.pace),
         size: 0.7 + r() * 0.8,
-        tone: gold ? this.gold : this.tones[i % 5],
+        tone: gold ? this.kit.ink.gold : this.tones[i % 5],
       });
   }
   frame(dt) {

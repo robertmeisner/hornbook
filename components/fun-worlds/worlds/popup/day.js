@@ -1,7 +1,6 @@
 // day.js: an opened day. The book turns to the spread of that day, and every task that was finished on it stands there as a tree of its own,
 // with its number printed under it. While the spread is open, the places of the finished work are those on the pages.
 import * as THREE from 'three';
-import { smooth } from '../../stage/kit/ease.js';
 import { steady } from './chance.js';
 import { daySpread, nestOf } from './places.js';
 import { jitter, printDay } from './prints.js';
@@ -54,10 +53,7 @@ export class OpenDay {
         }),
       { key: day.id, instant, back },
     );
-    // the trees of two days can be seen for a moment, when one day is opened straight from another
-    const was = this.spreads.get(on),
-      seen = was && this.book.fold(-1, on) > 0.02;
-    this.spreads.set(on, { id: day.id, items, spread, since: seen ? (was.id === day.id ? was.since : this.kit.now) : -9 });
+    this.spreads.set(on, { items, spread }); // the trees of two days can be seen for a moment, when one day is opened straight from another
   }
   close(instant) {
     if (!this.day) return;
@@ -101,13 +97,12 @@ export class OpenDay {
   frame(bits) {
     for (const [on, spread] of this.spreads) if (this.book.shows(on)) this.#trees(bits, on, spread);
   }
-  #trees(bits, on, { items, spread, since }) {
+  #trees(bits, on, { items, spread }) {
     const { kit } = this,
-      wind = kit.still ? 0 : 1,
-      grown = smooth(kit.now - since, 0, 0.4); // when the page was printed anew in the air, new trees grow
+      wind = kit.still ? 0 : 1;
     items.forEach((t, i) => {
       const { x, z } = spread.spots[i],
-        up = this.book.fold(x, on) * grown;
+        up = this.book.fold(x, on);
       if (up < 0.01) return;
       const s = spread.size * 0.78 * jitter(t.key, 0.88, 1.1) * (kit.marked(t.id) ? 1.22 : 1),
         a = steady(t.key);

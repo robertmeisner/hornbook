@@ -285,7 +285,7 @@ export const ANIMALS = {
             [0.1, 0.18],
             [0, -0.1],
           ]),
-          '#ffc9a0',
+          '#ffdccf',
           { z: 0.26 },
         ),
       ),

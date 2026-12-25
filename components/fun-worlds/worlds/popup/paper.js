@@ -9,9 +9,10 @@ export const INK = '#241a3d',
   VIOLET = '#8b5cff',
   CYAN = '#36c9ff',
   MINT = '#4fdcae',
-  AMBER = '#ffb52e',
-  RED = '#ff2f3f',
-  GOLD = '#ffc94d';
+  RED = '#ff2f3f';
+// colours that mean the same in all worlds and change with the look: the card takes them from the ink of the kit. k: how light this piece is
+export const gold = (k = 1) => ({ ink: 1, k }),
+  amber = (k = 1) => ({ ink: 2, k });
 const ONE = new THREE.Color(),
   TWO = new THREE.Color(),
   CORE = new THREE.Color(WHITE);
@@ -43,15 +44,16 @@ export const mirror = (pts) => pts.map(([x, y]) => [-x, y]);
 function paint(shape, colour, glow, edge) {
   const n = shape.attributes.position.count,
     c = new Float32Array(n * 3);
-  ONE.set(colour);
-  TWO.copy(ONE).lerp(CORE, edge);
+  if (colour.ink) ONE.setScalar(colour.k);
+  else ONE.set(colour);
+  TWO.copy(ONE).lerp(CORE, colour.ink ? 0 : edge);
   const fill = (from, count, k) => {
     for (let i = from; i < from + count; i++) k.toArray(c, i * 3);
   };
   fill(0, n, ONE);
   for (const g of shape.groups ?? []) fill(g.start, g.count, g.materialIndex === 1 ? TWO : ONE);
   shape.setAttribute('color', new THREE.BufferAttribute(c, 3));
-  shape.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(n).fill(glow), 1));
+  shape.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(n).fill((colour.ink ?? 0) * 10 + glow), 1));
   shape.clearGroups();
   return shape;
 }
@@ -123,17 +125,20 @@ export function printed(map, color = '#ffffff', shade) {
   return m;
 }
 
-/** Card as a material: soft, two-sided, with light of its own where a piece asks for it. `light` = { lift, power } are shared by all paper of the world. */
+/**
+ * Card as a material: soft, two-sided, with light of its own where a piece asks for it. `light` = { lift, power, gold, amber } are shared by all paper of
+ * the world. The tens of `glow` say which ink a piece takes: 1 gold, 2 amber.
+ */
 export function card(light, options = {}) {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...options });
   m.onBeforeCompile = (s) => {
-    s.uniforms.uLift = light.lift;
-    s.uniforms.uPower = light.power;
+    Object.assign(s.uniforms, { uLift: light.lift, uPower: light.power, uGold: light.gold, uAmber: light.amber });
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float glow; varying float vGlow;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;');
+      .replace('#include <common>', '#include <common>\nattribute float glow; varying float vGlow, vInk;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInk = floor(glow / 10. + .01); vGlow = glow - vInk * 10.;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vGlow; uniform float uLift, uPower;')
+      .replace('#include <common>', '#include <common>\nvarying float vGlow, vInk; uniform float uLift, uPower; uniform vec3 uGold, uAmber;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\nif (vInk > .5) diffuseColor.rgb *= vInk < 1.5 ? uGold : uAmber;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * (vGlow * uPower + uLift);');
   };
   return m;

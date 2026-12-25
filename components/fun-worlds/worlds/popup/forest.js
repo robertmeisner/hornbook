@@ -108,28 +108,28 @@ export class Forest {
         // many low ones and here and there a high one, as in a real wood; the newest day stands a little higher
         s = 0.6 * size * (gold ? 2.1 : (0.58 + 0.24 * a + 1.05 * b ** 4) * (TALL[p] ?? 0.98) * (fresh ? 1.25 : 1));
       g.attributes.aAt.setXYZW(i, at[i * 3], at[i * 3 + 1], at[i * 3 + 2], s);
-      g.attributes.aTree.setXYZW(i, (a - 0.5) * 0.9, gold ? 0 : kinds[Math.floor(steady(`k${i}`) * kinds.length)], -99, 0);
+      g.attributes.aTree.setXYZW(i, (a - 0.5) * 0.9, gold ? 0 : kinds[Math.floor(steady(`k${i}`) * kinds.length)], -99, gold ? 1 : 0);
       this.places.set([at[i * 3], at[i * 3 + 1] + s * 0.6, at[i * 3 + 2]], i * 3);
-      if (gold) C.set('#ffc62e');
+      if (gold) C.setRGB(1, 1, 1); // takes the shared gold
       else C.setHSL(dayHue(dayOf[i] ?? 1) + (a - 0.5) * 0.06, 0.82, (fresh ? 0.62 : 0.52) + steady(`c${i}`) * 0.24);
       C.toArray(g.attributes.aTint.array, i * 3);
     }
-    const mine = { uNow: kit.uniforms.uNow, uLit: this.lamps.uniforms.uLit, uFold: (this.fold = { value: new THREE.Vector2(1, 1) }) },
+    const mine = { uNow: kit.uniforms.uNow, uLit: this.lamps.uniforms.uLit, uFold: (this.fold = { value: new THREE.Vector2(1, 1) }), uGold: { value: kit.ink.gold } },
       m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, mine);
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', `#include <common>\n${HEAD} attribute vec3 aTint; varying vec4 vTree; varying float vHigh;`)
+        .replace('#include <common>', `#include <common>\n${HEAD} attribute vec3 aTint; uniform vec3 uGold; varying vec4 vTree; varying float vHigh;`)
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal.xz = spun(aTree.x) * objectNormal.xz;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${PLACE} vTree = vec4(aTint, aLit); vHigh = position.y;`);
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${PLACE} vTree = vec4(mix(aTint, uGold, aTree.w), aLit); vHigh = position.y;`);
       s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec4 vTree; varying float vHigh; uniform float uLit;')
+        .replace('#include <common>', '#include <common>\nvarying vec4 vTree; varying float vHigh; uniform float uLit; uniform vec3 uGold;')
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
           // darker towards the foot, so that each tree stands out against the one behind it
           vec3 tint = vTree.rgb * mix(.5, 1.12, smoothstep(.05, .95, vHigh)) * mix(1., .3, uLit * (1. - vTree.a));
-          diffuseColor.rgb *= mix(tint, vec3(1., .74, .2), uLit * vTree.a * .8);`,
+          diffuseColor.rgb *= mix(tint, uGold, uLit * vTree.a * .8);`,
         )
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * (.1 + .32 * uLit * vTree.a);');
     };

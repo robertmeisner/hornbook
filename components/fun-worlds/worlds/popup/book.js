@@ -43,7 +43,7 @@ export class Book {
       };
     this.shade = new Shade(); // of whom flies over the paper
     const paper = (map, colour) => printed(map, colour, this.shade);
-    this.sheets = { now: this.#sheet(k) }; // and `day` and `next`, when they are needed
+    this.sheets = { now: this.#sheet(k) }; // and `day`, `next` and `third`, when they are needed
     this.fine = k;
     this.dice = kit.dice(11);
     this.pages = [-1, 1].map((s) => {
@@ -216,14 +216,14 @@ export class Book {
     map.needsUpdate = true;
     this.blankProject = blank;
   }
-  /** The edge gets a new print when a few more tasks are done, not for each one. */
-  count(done, days) {
+  /** The edge gets a new print when a few more tasks are done, not for each one, and in another look (anew). */
+  count(done, days, anew = false) {
     this.goal = thickness(done);
-    if (Math.abs(done - this.edged) < 12 && this.edged >= 0) return;
+    if (Math.abs(done - this.edged) < 12 && this.edged >= 0 && !anew) return;
     this.edged = done;
     const old = this.edges[0].material.map,
       m = this.edges[0].material;
-    m.map = this.kit.own(printEdge(days, done, this.kit.dice(9)));
+    m.map = this.kit.own(printEdge(days, done, this.kit.dice(9), `#${this.kit.ink.gold.getHexString()}`));
     if (old !== this.blank) this.kit.drop(old);
   }
   /**
@@ -240,14 +240,13 @@ export class Book {
     return on;
   }
   #sheetFor(key) {
-    const { turn, open } = this,
+    const { turn, open, sheets } = this,
       air = turn && turn.s < turn.flat ? turn : null;
-    if (air) {
-      if (open !== 'now' && (this.then || leafShare(air, air.s) <= 0)) return open; // nobody has seen it yet
-      if (air.to !== 'now') return air.to; // in the air it is printed anew
-      if (air.from !== 'now' && this.sheets[air.from].key === key) return air.from; // the same day once more: the leaf goes back
-    }
-    return open === 'day' || air?.from === 'day' ? 'next' : 'day';
+    const seen = air ? [air.from, air.to] : [open],
+      same = air && seen.find((on) => on !== 'now' && sheets[on].key === key);
+    if (same) return same; // the same day once more: the leaf goes on, or back
+    if (air && open !== 'now' && (this.then || leafShare(air, air.s) <= 0)) return open; // nobody has seen it yet
+    return ['day', 'next', 'third'].find((on) => !seen.includes(on)); // what the leaf in the air carries stays as it is
   }
   toNow(instant) {
     if (this.open !== 'now') this.#start('now', { instant, back: false });

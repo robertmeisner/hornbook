@@ -367,7 +367,7 @@ function wrap(p, text, wide, most) {
 }
 
 /** The edge of the pages: one layer for each day, as thick as the work that was finished on it, with a golden line at every 500th sheet. */
-export function printEdge(days, count, dice) {
+export function printEdge(days, count, dice, gold = '') {
   const c = canvas(1024, 256),
     g = c.getContext('2d');
   g.fillStyle = '#efe4d2';
@@ -386,7 +386,7 @@ export function printEdge(days, count, dice) {
     y -= high;
   });
   for (let n = 500; n <= count; n += 500) {
-    g.fillStyle = '#ffcf4a';
+    g.fillStyle = gold;
     g.fillRect(0, 256 - (n / total) * 256 - 2.5, 1024, 5);
   }
   for (let i = 0; i < 260; i++) {
@@ -441,7 +441,7 @@ export function printSky(dice) {
       g.arc(x, y, R, 0, 7);
       g.fill();
     };
-  g.fillStyle = '#fff1c9';
+  g.fillStyle = '#fffbea';
   g.beginPath();
   for (let i = 0; i < 32; i++) {
     const a = (i / 32) * TAU,
@@ -449,7 +449,7 @@ export function printSky(dice) {
     g.lineTo(Math.cos(a) * R, -r + Math.sin(a) * R);
   }
   g.fill();
-  disc(0, -r, 62, '#ffd97a');
+  disc(0, -r, 62, '#fff0a8');
   disc(0, r, 72, '#fdf6ff');
   disc(-29, r - 12, 63, '#2a1c66');
   for (let i = 0; i < 90; i++) {

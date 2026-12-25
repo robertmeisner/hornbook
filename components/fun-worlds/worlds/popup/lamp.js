@@ -42,7 +42,7 @@ export class Lamp {
     this.kit = kit;
     this.renderer = renderer;
     this.tall = tall;
-    this.light = { lift: { value: 0 }, power: { value: 1 } };
+    this.light = { lift: { value: 0 }, power: { value: 1 }, gold: { value: kit.ink.gold }, amber: { value: kit.ink.amber } };
     const s = kit.scene,
       k = (this.key = new THREE.SpotLight(0xffffff, 3, 0, 0.6, 0.95, 0));
     k.castShadow = true;

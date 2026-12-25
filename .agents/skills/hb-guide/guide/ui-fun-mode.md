@@ -23,7 +23,7 @@ Point at anything with the mouse, touch it, or reach it with Tab to read what it
 
 The stations fill as tasks gather there, and `+4` on one says that four more stand there than an hour ago. An arrow between two stations is wider the more tasks went that way in the last day, and its dots run closer together and faster the more went in the last hour. Arrows that point back show work that was sent back.
 
-**Play the last day** replays the last 24 hours in about 75 seconds and ends at now. You can also move the handle on the strip with the mouse, with a finger or with the arrow keys. The whole page then shows that earlier time and names it at the top; **Back to now** leads back in one press. The finished tasks by day stay as they are now. An agent whose work a new one took over is shown until it was cut off, and the new one from its own start.
+**Play the last day** replays the last 24 hours in about 75 seconds and ends at now, also when your computer's clock is corrected meanwhile. You can also move the handle on the strip with the mouse, with a finger or with the arrow keys. The whole page then shows that earlier time and names it at the top; **Back to now** leads back in one press. The finished tasks by day stay as they are now. An agent whose work a new one took over is shown until it was cut off, and the new one from its own start.
 
 With reduced motion switched on in your system, the replay goes in steps of an hour and nothing drifts.
 

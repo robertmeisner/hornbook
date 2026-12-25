@@ -9,7 +9,7 @@ import tty from 'node:tty';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { agentSession, testRun, workflowStep } from './agent-session.mjs';
-export { agentSession, personNameRefusal, workflowStep } from './agent-session.mjs';
+export { agentSession, cutOffFromChat, personNameRefusal, workflowStep } from './agent-session.mjs';
 import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';

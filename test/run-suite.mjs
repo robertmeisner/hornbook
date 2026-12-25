@@ -594,7 +594,10 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example
 // two-engine rehearsal's flag is in the acceptance command). A build's checks depend on the code, not on the shell that
 // started its run.
 const TEST_OPT_INS = new Set(['HB_DH1131_REAL_ARCHON_TEST']);
-const LAUNCHER_NAMES = new Set(['PI_CODING_AGENT_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'NODE_COMPILE_CACHE']);
+export const CHAT_NAMES = ['CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID'];
+const LAUNCHER_NAMES = new Set(['PI_CODING_AGENT_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'NODE_COMPILE_CACHE',
+  // An agent's chat: a test's command is cut off from it, so hb start would end with a failure (DH-2960).
+  ...CHAT_NAMES]);
 const launcherVariable = (k) => ((k.startsWith('HB_') && !k.startsWith('HB_TEST_')) && !TEST_OPT_INS.has(k)) || k.startsWith('ANTHROPIC_') || LAUNCHER_NAMES.has(k);
 
 // The environment of a test process: its own home, XDG and hb folders and a global Git config with only maintenance, gc and https off, all under dir, without

@@ -36,6 +36,7 @@ function fakeProc(chain) {
 // WSL 2 with systemd, as measured: a Windows program's `wsl -d <distro> -- bash -l script` runs the script's bash
 // under Relay(<its pid>) (cmdline /init), under SessionLeader (/init), under init-systemd (pid 2), under systemd (pid 1).
 const WSL = [[100, 50, ['/init'], 5, 'Relay(300)'], [50, 2, ['/init'], 4, 'SessionLeader'], [2, 1, ['/init'], 2, 'init-systemd(Ub']];
+const INIT = [1, 0, ['/sbin/init'], 1, 'systemd'];
 // The seams count only under the test runner, which sets NODE_TEST_CONTEXT for every process it starts.
 const seam = (root, extra = {}) => ({ NODE_TEST_CONTEXT: 'child', HB_PROC_ROOT: root, HB_PROC_START: '300', ...extra });
 // An agent (Claude Code) that runs hb through bash: the usual tree of an agent's command.
@@ -197,7 +198,7 @@ const cleanEnv = () => {
   return env;
 };
 // No agent above the command: gate 2 stays out of these tests.
-const noAgent = () => ({ ...cleanEnv(), ...seam(fakeProc([[300, 250, ['bash'], 9], [250, 1, ['node', 'script.mjs'], 8]])), HB_HOME: tmp('home') });
+const noAgent = () => ({ ...cleanEnv(), ...seam(fakeProc([[300, 250, ['bash'], 9], [250, 1, ['node', 'script.mjs'], 8], INIT])), HB_HOME: tmp('home') });
 const withAgent = () => ({ ...cleanEnv(), ...seam(agentTree()), HB_HOME: tmp('home') });
 const hbIn = (project, env) => (...args) => spawnSync(process.execPath, [HB, ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
 const tipOf = (remote) => spawnSync('git', ['rev-parse', 'refs/heads/hb/backlog'], { cwd: remote, encoding: 'utf8', windowsHide: true }).stdout.trim();
@@ -793,6 +794,56 @@ test('hb start --json marks the session and keeps stdout JSON; a failed start sa
   const failed = hbIn(project, other)('start', '--as', 'claude:coord', '--no-fetch');
   assert.equal(failed.status, 3);
   assert.match(failed.stderr, /^hb: this session was NOT marked as knowing release fx-1\.0\.0: the start screen failed \(exit 3, above\); run hb start --as claude:coord again$/m);
+});
+
+test('hb start of an agent that is cut off from its chat fails, and its first line says that nothing was recorded, why and what to do', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  const CUT = /^hb: nothing was recorded: .*cut off from the chat.*run hb start --as claude:coord in the chat itself/;
+  const orphan = { ...withAgent(), HB_PROC_ROOT: fakeProc([[300, 1, ['bash'], 9], INIT]) };
+  const start = (env, ...args) => hbIn(project, env)('start', '--as', 'claude:coord', ...args);
+  // A script under node, and a background command adopted at the top of the tree, each with the chat's id.
+  for (const env of [{ ...noAgent(), CLAUDE_CODE_SESSION_ID: 'chat-id-7f3a' }, { ...orphan, CODEX_THREAD_ID: 'chat-id-7f3a' }]) {
+    const res = start(env);
+    assert.equal(res.status, 1, res.stdout + res.stderr);
+    assert.match(res.stdout.split('\n')[0], CUT);
+    assert.doesNotMatch(res.stdout + res.stderr, /chat-id-7f3a/);
+  }
+  const json = start({ ...noAgent(), CODEX_SESSION_ID: 'chat-id-7f3a' }, '--json');
+  assert.equal(json.status, 1);
+  JSON.parse(json.stdout);
+  assert.match(json.stderr.split('\n')[0], CUT);
+  // The chat itself, and a person or a script without a named chat, start as before.
+  for (const env of [{ ...withAgent(), CLAUDE_CODE_SESSION_ID: 'chat-id-7f3a' }, noAgent(), orphan]) {
+    const res = start(env);
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(res.stdout + res.stderr, /nothing was recorded/);
+  }
+});
+
+test('hb start in a sandbox or container, whose first process is not the system\'s own, is not called cut off from the chat', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  // Codex's Linux sandbox as measured (its process list starts at the sandbox program), and an agent that is process 1 of a container.
+  for (const first of [[1, 0, ['codex-linux-sandbox', '--sandbox-policy-cwd', '/p'], 1, 'codex'], [1, 0, ['claude'], 1]]) {
+    const res = hbIn(project, { ...noAgent(), HB_PROC_ROOT: fakeProc([[300, 1, ['bash'], 9], first]), CODEX_THREAD_ID: 'chat-id-7f3a' })('start', '--as', 'claude:coord');
+    assert.equal(res.status, 0, `${first[2][0]}: ${res.stdout.split('\n')[0]}${res.stderr}`);
+    assert.doesNotMatch(res.stdout + res.stderr, /nothing was recorded/);
+  }
+});
+
+test('a guest and a release without a start screen: hb start cut off from the chat fails there too', () => {
+  const env = { ...noAgent(), CLAUDE_CODE_SESSION_ID: 'chat-id-7f3a' };
+  const { project } = publicClone();
+  const old = releasedProject(thisHb(), thisHb()).project;
+  fs.writeFileSync(path.join(old, '.harness/bin/task.mjs'), "const HELP = `usage: task.mjs <command> [args]`;\nconsole.log(HELP); process.exit(1);\n");
+  const release = path.join(old, '.harness/releases/fx-1.0.0');
+  fs.mkdirSync(path.join(release, 'skills/hb-guide'), { recursive: true });
+  fs.writeFileSync(path.join(release, 'skills/hb-guide/SKILL.md'), '---\nname: hb-guide\n---\nInstalled legacy guidance');
+  fs.writeFileSync(path.join(release, 'release.json'), JSON.stringify({ skills: { 'hb-guide': {} }, content: treeHash(release, []) }));
+  for (const dir of [project, old]) {
+    const res = hbIn(dir, env)('start', '--as', 'claude:guest');
+    assert.equal(res.status, 1, res.stderr);
+    assert.match(res.stdout.split('\n')[0], /^hb: nothing was recorded: /, res.stderr);
+  }
 });
 
 // The last line of a failed hb start: the session is not marked, and the line names the command that leads on (DH-2703).

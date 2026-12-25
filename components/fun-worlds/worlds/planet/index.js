@@ -185,8 +185,6 @@ class Planet {
 }
 
 export default {
-  name: 'Little winter planet',
-  about: 'Robots grow your tasks into trees, a train lands them, and finished work is a forest.',
   lens: { fov: [30, 40], near: 1, far: 220 },
   picture: { shadows: true },
   legend: [

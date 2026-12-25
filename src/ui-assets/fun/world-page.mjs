@@ -1,6 +1,7 @@
 // The page's side of a 3D world of Fun mode (DH-2895): it opens the frame once everything a world must know is known,
 // tells it what the page shows, and keeps what was chosen, lit up and opened the same in both. A world that fails is
 // closed and named, and the plain page stands again. Without the document: page.mjs gives the frame, tests a stand-in.
+import { cardTeller } from './card-name.mjs';
 import { aboutThing } from './world-card.mjs';
 import { drawOver } from './world-draw.mjs';
 import { inProject, newlyDone, worldFacts, worldMoments } from './world-facts.mjs';
@@ -17,13 +18,14 @@ export const closedWords = (name, reason) => `The world “${name}” ${WHY[reas
  * `world` is { id, name, about, file } and `project` the key of the one it shows, null for all; `makeDoor` and `finishedWork` are those
  * of the stage, `frame()` puts an empty frame into the page and `door` holds more options of makeDoor. `sound` is the switch of
  * sound-switch.mjs, null for a page that is never heard. `changed` is
- * called when the page must be drawn again, `closed(words)` when the world is gone, before that.
+ * called when the page must be drawn again, `closed(words)` when the world is gone, before that. `agent` is how the browser names itself.
  */
-export function worldPage({ world, project, makeDoor, finishedWork, frame, door: options = {}, sound = null, changed, closed }) {
+export function worldPage({ world, project, makeDoor, finishedWork, frame, door: options = {}, sound = null, changed, closed, agent = navigator.userAgent, clock = () => performance.now() }) {
   let door = null, gone = false, view = null, off = null;
   let book = null, early = new Set(), done = null;                     // the finished work; those only a moment has told
   let input = null, facts = null, fast = false;                        // what was told last, and whether the last day was played
   let chosen = null, words = null, went = false, open = null, folded = false, lit = 'null';
+  const card = cardTeller(agent);
 
   function end(reason) {
     if (gone) return;
@@ -135,7 +137,7 @@ export function worldPage({ world, project, makeDoor, finishedWork, frame, door:
     look: (look) => door?.setLook(look),
     get folded() { return Boolean(door) && folded; },
     /** The page over the world, as HTML. */
-    draw: (state, shown) => drawOver(state, shown, { told: told(), about: about(), open, folded, sound: sound?.state ?? null, legend: door?.current?.legend ?? [] }),
+    draw: (state, shown) => drawOver(state, shown, { told: told(), about: about(), open, folded, sound: sound?.state ?? null, legend: door?.current?.legend ?? [], card: door ? card(door.info(), clock()) : [] }),
     end,
   };
 }

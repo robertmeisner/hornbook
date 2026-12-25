@@ -32,7 +32,7 @@ function hitOf(hit, known) {
 function infoOf(info, known) {
   const labels = some(info?.labels, 60).filter((l) => typeof l?.id === 'string' && known.thing(l.id));
   const numbers = Object.fromEntries(NUMBERS.map((name) => [name, count(info?.[name])]));
-  return { ...numbers, world: known.world(info?.world) ? info.world : null, mode: text(info?.mode, 20),
+  return { ...numbers, world: known.world(info?.world) ? info.world : null, mode: text(info?.mode, 20), card: text(info?.card, 200),
     labels: labels.map((l) => ({ id: l.id, text: text(l.text, 200), box: [0, 1, 2, 3].map((i) => count(l.box?.[i])) })) };
 }
 const legendOf = (legend) => some(legend, 24).map((s) => ({ sign: text(s?.sign, 3), means: text(s?.means, 300) }));

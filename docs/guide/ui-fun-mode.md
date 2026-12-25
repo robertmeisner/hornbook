@@ -6,7 +6,7 @@ It shows every project together. Choose a project at the top to see it alone; it
 
 ## What it shows
 
-1. The sentence: how many agents work, what is landing, what has failed and what waits for a person.
+1. The sentence: how many agents work, what is landing, what has failed and what waits for a person. When no workflow runs, it says so and how many tasks are ready to be built. Agents that somebody talks to outside a workflow do not show here.
 2. What needs a look first: failures, agents that stand still, and what waits for a person.
 3. Each agent at its step, with its task, its time, and its model and effort.
 4. The stations of a task, from idea to done, with the tasks at each, and between them how many tasks went each way in the last hour and the last day. A click on a station's number opens its tasks.

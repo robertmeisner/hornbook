@@ -6,6 +6,7 @@ import { aggregateToolWindow, collectRunToolEvidence, extractRunTask, summarizeP
 import { landingIndex } from './metrics-landings.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { commonDir, runReads } from '../components/backlog/lib/cache.mjs';
+import { effectiveRoles } from '../components/backlog/lib/state.mjs';
 import { computeFlowWindow, flowCatalogue } from './metrics-flow.mjs';
 import { readReliability, reliabilityCatalogue, reliabilityRows } from './metrics-reliability.mjs';
 import { computeTiming, formatTiming, readBuildTiming, readHostTiming, readStepTiming, timingCatalogue, timingRows } from './metrics-timing.mjs';
@@ -91,9 +92,9 @@ const final = new Set(['passed', 'blocked', 'launch-failed']);
 const contradicts = (a, b) => a != null && b != null && a !== b;
 
 // Rows hb writes itself that add no run and change no verdict (DH-1917): hb deliver's admission, hb pump's deferred
-// launch, and hb run's interrupted verdict, which the pass rate leaves out.
+// launch or its note about a missing plugin (DH-2939), and hb run's interrupted verdict, which the pass rate leaves out.
 const ownRow = (row) => object(row) && (row.run === undefined
-  ? object(row.admission) || (label(row.workflow) && label(row.task) && label(row.deferred))
+  ? object(row.admission) || label(row.launchBlocked) || (label(row.workflow) && label(row.task) && label(row.deferred))
   : label(row.run) && row.verdict === 'interrupted');
 
 // The code that turns a run's transcripts and log into tool evidence; a kept read made by other code is not reused, and
@@ -295,7 +296,17 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   progress?.(read, candidates.length);
   kept.save(new Set(latest.keys()));
   const evidence = summarizeProjectEvidence(runs);
-  const reliability = readReliability(content, { timestamp, readRecord });
+  // Whether an actor coordinates the run's task, or the project where the run has no task on the ledger.
+  // shortcut: judged by the roles in force now, so after a handover the earlier coordinator's cancels count as another caller's; read the roles at the cancel's time when that misleads.
+  const coordinates = (actor, run) => {
+    const model = ledger.tipModel;
+    const task = tasksOf({ run }).map(id => model?.tasks.get(id)).find(Boolean);
+    try {
+      const actors = task ? effectiveRoles(model, task).coordinator.actors : [model?.defaults?.coordinator].filter(Boolean);
+      return actors.length ? actors.includes(actor) : null;
+    } catch { return null; }
+  };
+  const reliability = readReliability(content, { timestamp, readRecord, coordinates });
   const hostTiming = readHostTiming(project, { timestamp });
   const lane = readLaneEvidence(project);
   const cohorts = readCohorts(project, { runs: [...runs, ...olderBuilds], launches, launchWorkflows, ledger });

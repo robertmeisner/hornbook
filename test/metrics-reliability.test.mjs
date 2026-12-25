@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -91,7 +92,8 @@ test('causes fixture gives each incident one recorded cause and keeps raw diagno
   const result = report(f.project);
   const [p] = result.projects;
   assert.deepEqual(series(p.current, 'reliability.causes', 'cause'), {
-    'provider-limit': 1, 'project-spend': 1, 'launch-failure': 1, 'coordinator-stop': 1, 'fast-lane-stop': 0, 'operator-stop': 1, duplicate: 2, unclassified: 2,
+    'provider-limit': 1, 'project-spend': 1, 'launch-failure': 1, 'coordinator-stop': 1, 'fast-lane-stop': 0, 'operator-stop': 1,
+    'cancelled-by-caller': 0, 'cancelled-by-unknown': 0, duplicate: 2, unclassified: 2,
   });
   assert.deepEqual(incidents(p.current), { failed: 6, paused: 0, stopped: 3 });
   for (const output of [formatMetrics(result), JSON.stringify(result)]) assert.doesNotMatch(output, /PRIVATE_/);
@@ -156,18 +158,85 @@ test('coverage fixture shows unavailable counts without a journal and zero count
   const json = JSON.parse(JSON.stringify(result));
   const reliability = p => p.current.rows.filter(r => r.measureId.startsWith('reliability.'));
   const [gone, none] = json.projects;
-  assert.equal(reliability(gone).length, 13);
+  assert.equal(reliability(gone).length, 15);
   for (const r of reliability(gone)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [null, null, 'unavailable']);
   for (const r of reliability(none)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [0, 0, 'complete']);
-  assert.equal(reliability(none).length, 13);
+  assert.equal(reliability(none).length, 15);
   const sections = formatMetrics(result).split('\n\n').slice(1).map(section => section.split('\n'));
   assert.deepEqual(sections.map(lines => lines[0]),
     [missing.project, empty.project].map(project => project.replaceAll('\\', '\\u{5c}')));
   const [unavailable, zero] = sections;
   for (const lines of sections) {
-    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 26); // 13 per period
+    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 30); // 15 per period
   }
   assert.ok(unavailable.includes('reliability.incidents | Outcome | failed | unavailable | 0 | unknown | unavailable'));
   assert.ok(zero.includes('reliability.incidents | Outcome | failed | 0 | 0 | 0 | complete'));
   assert.ok(zero.includes('reliability.causes | Cause | unclassified | 0 | 0 | 0 | complete'));
+});
+
+// DH-2939: the pump's note about a missing plugin has no run and makes no count unknown.
+test('missing-plugin fixture keeps every interruption count known', () => {
+  const f = fixture('missing-plugin');
+  f.append({ launchBlocked: 'workflow-plugins', text: 'a plugin is missing', task: 'APP-1', actor: 'claude:coord', at: at('01:00') });
+  const [p] = report(f.project).projects;
+  assert.equal(p.coverage.journal.invalid, 0);
+  assert.deepEqual(incidents(p.current), { failed: 0, paused: 0, stopped: 0 });
+  assert.ok(p.current.rows.filter(r => r.measureId.startsWith('reliability.')).every(r => r.sourceCoverage === 'complete'));
+});
+
+// A local ledger whose project default coordinator is claude:lead, and whose task APP-1 is coordinated by claude:coord.
+function ledger(project) {
+  const source = `${project}-ledger`;
+  fs.mkdirSync(path.join(source, 'tasks'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'config.yml'), "role_defaults:\n  coordinator: 'claude:lead'\n");
+  fs.writeFileSync(path.join(source, 'tasks', 'app-1 - One.md'),
+    "---\nid: APP-1\ntitle: One\nstatus: IDEA\ncreated_date: '2026-11-01 00:00'\nlabels: []\ndependencies: []\ncoordinator: 'claude:coord'\n---\n\n## Description\n\nOne.\n");
+  const env = { ...process.env, GIT_INDEX_FILE: `${project}-index`, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: project, encoding: 'utf8', env, windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git('init', '-q');
+  git('--work-tree', source, 'add', '-A');
+  git('update-ref', 'refs/remotes/origin/hb/backlog', git('commit-tree', git('write-tree'), '-m', 'ledger'));
+}
+const cancelCauses = window => {
+  const causes = series(window, 'reliability.causes', 'cause');
+  return ['coordinator-stop', 'cancelled-by-caller', 'cancelled-by-unknown', 'provider-limit', 'unclassified'].map(cause => causes[cause]);
+};
+
+// DH-2939: a cancelled run is counted by who asked for it; the coordinator is the one the ledger names for the run's task.
+test('cancelled fixture counts a run by who cancelled it: its coordinator, another caller or nobody named', () => {
+  const f = fixture('cancelled');
+  ledger(f.project);
+  const cancelled = (run, hour, cancelledBy, { task, ...extra } = {}) => {
+    const artifacts = f.record(run, { startedAt: at(`${hour}:00`), completedAt: at(`${hour}:10`), status: 'cancelled', verdict: 'blocked', ...extra });
+    f.append({ launch: run, run, task, at: at(`${hour}:00`) }, { run, verdict: 'blocked', artifacts, at: at(`${hour}:10`), cancelledBy });
+  };
+  cancelled('C1', '01', 'claude:coord', { task: 'APP-1' });
+  // A run without a task belongs to the project's coordinator, and a cancel ends a run that waits for the provider's limit.
+  cancelled('C2', '02', 'claude:lead', { nodeErrors: { implement: "the provider's usage or credit limit is used up" } });
+  cancelled('N1', '03', 'human:pat', { task: 'APP-1' });
+  // hb writes these words when the caller gave no name; a run cancelled past hb has no caller at all.
+  cancelled('U1', '04', 'name not supplied', { task: 'APP-1' });
+  cancelled('U2', '05', undefined, { task: 'APP-1' });
+  // A cancel recorded as an interruption is the same stop.
+  f.append({ launch: 'I1', run: 'I1', task: 'APP-1', at: at('06:00') }, { run: 'I1', verdict: 'interrupted', cause: 'signal', cancelledBy: 'claude:coord', at: at('06:10') },
+    { launch: 'I2', run: 'I2', task: 'APP-1', at: at('07:00') }, { run: 'I2', verdict: 'interrupted', cause: 'signal', at: at('07:10') });
+  const result = report(f.project);
+  const [p] = result.projects;
+  assert.deepEqual(cancelCauses(p.current), [3, 1, 2, 0, 0]);
+  assert.deepEqual(incidents(p.current), { failed: 0, paused: 0, stopped: 6 });
+  assert.equal(row(p.current, 'reliability.timeLost').value, 6 * 600000);
+  assert.doesNotMatch(JSON.stringify(p.current.rows), /human:pat|claude:coord/);
+});
+
+test('a named cancel without a readable ledger leaves the coordinator stops unknown, not zero', () => {
+  const f = fixture('cancelled-no-ledger');
+  f.append({ run: 'C1', verdict: 'blocked', at: at('01:10'), cancelledBy: 'claude:coord' });
+  const [p] = report(f.project).projects;
+  assert.deepEqual(cancelCauses(p.current), [null, 1, 0, 0, 0]);
+  assert.deepEqual(cancelCauses(p.previous), [0, 0, 0, 0, 0]);
 });

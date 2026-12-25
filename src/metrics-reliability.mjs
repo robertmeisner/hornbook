@@ -4,7 +4,11 @@ import { isFastLaneStop, isProbeBlock, runJournalRows } from './runs.mjs';
 import { currentWorkflow } from './names.mjs';
 
 const OUTCOMES = ['failed', 'paused', 'stopped'];
-const CAUSES = ['provider-limit', 'project-spend', 'launch-failure', 'coordinator-stop', 'fast-lane-stop', 'operator-stop', 'duplicate', 'unclassified'];
+const CAUSES = ['provider-limit', 'project-spend', 'launch-failure', 'coordinator-stop', 'fast-lane-stop', 'operator-stop',
+  'cancelled-by-caller', 'cancelled-by-unknown', 'duplicate', 'unclassified'];
+const STOPS = ['operator-stop', 'project-spend', 'coordinator-stop', 'fast-lane-stop', 'cancelled-by-caller', 'cancelled-by-unknown'];
+// src/detach.mjs writes this where the caller of hb run --cancel gave no name.
+const NO_NAME = 'name not supplied';
 const NS_PER_MS = 1000000n;
 const SOURCE = 'runs.jsonl and the run-record.json each row links';
 const PROVIDER_LIMIT = /usage or credit limit|exceeded your current quota/i;
@@ -38,7 +42,9 @@ const isStart = row => row.launch !== undefined || row.state === 'starting' || r
 const isEnd = row => ['passed', 'blocked', 'launch-failed'].includes(row.verdict) || (!row.verdict && text(row.stopped));
 
 // The interruptions of one journal, each { run, outcome, cause, at, start, end } with times in nanoseconds or null.
-export function readReliability(content, { timestamp, readRecord }) {
+// `coordinates(actor, run)` says whether the actor coordinates the run's task, or null when that is not known; a cancel it
+// cannot judge is `unjudged`, so the count of coordinator stops is not sure.
+export function readReliability(content, { timestamp, readRecord, coordinates = () => null }) {
   const runs = new Map();
   for (const { row } of runJournalRows(content)) {
     if (!object(row) || !text(row.run)) continue;
@@ -59,7 +65,7 @@ export function readReliability(content, { timestamp, readRecord }) {
     rows.forEach((row, i) => {
       const attempt = row.attempt ?? null;
       let incident;
-      if (row.verdict === 'launch-failed' || row.verdict === 'blocked' || row.verdict === 'paused') {
+      if (['launch-failed', 'blocked', 'paused'].includes(row.verdict) || (row.verdict === 'interrupted' && text(row.cancelledBy))) {
         // A check replays a verdict with the run's completion time, even under a newer attempt number.
         const key = row.time !== null ? `at\0${row.verdict === 'paused'}\0${row.time}` : `attempt\0${attempt}\0${row.verdict}`;
         const seen = episodes.get(key);
@@ -83,11 +89,13 @@ export function readReliability(content, { timestamp, readRecord }) {
           episodes.set(key, {});
           return;
         }
-        const cause = causeOf(row, record);
-        const stop = ['operator-stop', 'project-spend', 'coordinator-stop', 'fast-lane-stop'].includes(cause) || record?.status === 'cancelled';
+        const coordinated = text(row.cancelledBy) && row.cancelledBy !== NO_NAME ? coordinates(row.cancelledBy, run) : false;
+        const cause = causeOf(row, record, coordinated);
+        const stop = STOPS.includes(cause) || record?.status === 'cancelled';
         incident = row.verdict === 'paused'
           ? { run, outcome: 'paused', cause, at: row.time, start: row.time, end: pauseEnd(rows, i) }
           : { run, outcome: stop ? 'stopped' : 'failed', cause, at: row.time, start: recordStart ?? startOf(i, attempt), end: row.time };
+        if (cause === 'cancelled-by-caller' && coordinated === null) incident.unjudged = true;
         episodes.set(key, incident);
       } else if (!row.verdict && text(row.stopped)) {
         // A spend stop recorded while the run went; its later blocked verdict with the same reason is the same stop.
@@ -114,17 +122,19 @@ export function readReliability(content, { timestamp, readRecord }) {
   return { incidents, undated: incidents.filter(incident => incident.at === null).length };
 }
 
-function causeOf(row, record) {
+function causeOf(row, record, coordinated) {
   if (row.verdict === 'launch-failed') return 'launch-failure';
   if (object(row.operatorStop)) return 'operator-stop';
   if (text(row.stopped) || text(record?.stopped)) return 'project-spend';
+  // A cancel ends a run that waits for the provider's limit too, so who asked for it goes first.
+  if (text(row.cancelledBy)) return row.cancelledBy === NO_NAME ? 'cancelled-by-unknown' : coordinated ? 'coordinator-stop' : 'cancelled-by-caller';
   if (record && PROVIDER_LIMIT.test(Object.values(object(record.nodeErrors) ? record.nodeErrors : {}).join('\n'))) return 'provider-limit';
   // A planned fast-lane stop (DH-2218): the task goes on by the full route, so it is named apart from coordinator stops and failures.
   if (record && currentWorkflow(text(record.workflow) ?? text(row.workflow)) === 'hornbook-task' && isFastLaneStop(record, row.verdict)) return 'fast-lane-stop';
   if (record && (Array.isArray(record.problems) ? record.problems : []).some(p => typeof p === 'string' && p.startsWith('review not started:'))) {
     return 'coordinator-stop';
   }
-  return null;
+  return record?.status === 'cancelled' ? 'cancelled-by-unknown' : null;
 }
 
 // The linked run record when it describes this verdict: a resume overwrites it, so run, attempt and completion must agree.
@@ -174,12 +184,14 @@ function duplicateRuns(runs) {
 export function reliabilityRows({ reliability, coverage }, [since, until]) {
   const gaps = coverage.journal.status !== 'readable' || coverage.journal.invalid > 0;
   const placed = reliability.incidents.filter(incident => incident.at !== null && since <= incident.at && incident.at < until);
-  const count = (measureId, dimensions, sample, value = sample) => ({
-    measureId, dimensions, value: gaps && !sample ? null : value, sampleSize: sample, eligibleCount: gaps ? null : sample,
-    sourceCoverage: gaps ? (sample ? 'partial' : 'unavailable') : 'complete',
+  const count = (measureId, dimensions, sample, value = sample, gap = gaps) => ({
+    measureId, dimensions, value: gap && !sample ? null : value, sampleSize: sample, eligibleCount: gap ? null : sample,
+    sourceCoverage: gap ? (sample ? 'partial' : 'unavailable') : 'complete',
   });
   const rows = OUTCOMES.map(outcome => count('reliability.incidents', { outcome }, placed.filter(i => i.outcome === outcome).length));
-  rows.push(...CAUSES.map(cause => count('reliability.causes', { cause }, placed.filter(i => i.cause === cause).length)));
+  const unjudged = placed.some(i => i.unjudged);
+  rows.push(...CAUSES.map(cause => count('reliability.causes', { cause }, placed.filter(i => i.cause === cause).length, undefined,
+    gaps || (unjudged && cause === 'coordinator-stop'))));
   // Clip each measured interval to the window and merge the intervals of one run, so a contained pause adds nothing.
   const intervals = new Map();
   let samples = 0;

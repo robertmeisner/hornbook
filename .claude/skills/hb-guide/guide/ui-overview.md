@@ -24,6 +24,27 @@ The top bar's `N need you` and `N runs` (with `N landings` and `N paused` only w
 
 On **All projects**, every row of Running now, Done and Failed attempts names its project in a small label beside the task, as the Needs you cards do. A single project's page shows no label.
 
+## Where else you find each part
+
+Everything this page tells also stands in another view, with the same values. Use the table to find it there.
+
+| On the Overview | Where else |
+|---|---|
+| Needs you: each waiting task, what to do and the sign for pictures | [Live](ui-fun-mode.md), **Look here first** |
+| The table of projects: waiting on you, running with the open landing, paused, done in the last 24 hours | Live with all projects, [**Projects**](ui-fun-mode.md#compare-your-projects) |
+| What runs on your other systems, how old the report is, and connected projects that are not in the table | Live with all projects, **Projects**; for one project under **Agents at work** |
+| Tasks per stage, with `piles up here` and its reason | Live with all projects, **Projects**; for one project **The way of a task** |
+| Flow: started and landed per day, the time from READY to VERIFY, the bottleneck | Live of one project, under **The way of a task** |
+| The pump line | Live of one project, near the end |
+| Running now: task, title, workflow, state, step, time and the track of steps | [Workflows](ui-workflows.md), the run list; at a glance in Live, **Agents at work** |
+| Over the usual time | Live, **Agents at work**, in whole minutes; Workflows shows the usual time of each workflow |
+| The open landing | Live, **Landing**; Workflows, the first row |
+| Done, last 24 hours: finished, task, title, workflow, step, started, elapsed and the sign for pictures | Live, **Finished, day by day**: open the day |
+| The number of open failed attempts | Live, **Look here first** and **Projects** |
+| Failed attempts: step, start, reason, what became of the task, and the cancelled runs with who cancelled | Workflows, [**Failed or cancelled**](ui-workflows.md#what-failed-in-the-last-24-hours) and **Still open** |
+| Worktree space | [Setup](ui-setup.md), **Worktree space** |
+| Quality and cost: first-pass rate, cost per task and the trend of the last six weeks | [Metrics](ui-metrics.md#all-projects-side-by-side), **All projects side by side** |
+
 ## Projects on your other system
 
 Connect the [reports of your Windows and WSL projects](ui-run-sources.md), and the project table on **All projects** covers them too.

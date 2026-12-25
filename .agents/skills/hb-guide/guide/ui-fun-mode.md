@@ -7,29 +7,42 @@ It shows one project at `/p/<project>/live` and every project together at `/live
 ## What it shows
 
 1. The sentence: how many agents work, what is landing, what has failed and what waits for a person. When no workflow runs, it says so and how many tasks are ready to be built. Agents that somebody talks to outside a workflow do not show here.
-2. What needs a look first: failures, agents that stand still, and what waits for a person.
-3. Each agent at its step, with its task, its time, and its model and effort.
-4. The stations of a task, from idea to done, with the tasks at each, and between them how many tasks went each way in the last hour and the last day. A click on a station's number opens its tasks.
-5. Every finished task, day by day since the first, and a search.
-6. The landing, with its progress and about how long it still takes.
-7. What ended or moved in the last ten minutes, one line for each task's steps. The end of a run less than a minute before or after them shares that line; a landing always has its own.
-8. At the foot, a strip of the last 24 hours with its landings, new versions and failures.
+2. What needs a look first: failures, agents that stand still, how many failed runs of the last 24 hours are still open, and what waits for a person. Waiting work says what to do, such as Accept result, and shows a sign when it left pictures, sound or video.
+3. The stations of a task, from idea to done, with the tasks at each, and between them how many tasks went each way in the last hour and the last day. A click on a station's number opens its tasks.
+4. Each agent at its step, with its task, its time, and its model and effort. One that takes longer than its workflow usually does says by how much.
+5. With all projects shown, the projects side by side.
+6. Every finished task, day by day since the first, and a search.
+7. The landing, with its progress and about how long it still takes.
+8. What ended or moved in the last ten minutes, one line for each task's steps. The end of a run less than a minute before or after them shares that line; a landing always has its own.
+9. The versions of hb in use and how busy the computer is; for one project also whether its pump, which starts builds and landings by itself, runs.
+10. At the foot, a strip of the last 24 hours with its landings, new versions and failures.
 
 The [manual page](manual/fun-mode.md) explains each part.
 
 Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.
 
+## Compare your projects
+
+**Projects**, on `/live`, has one row for each project: how many of its tasks wait for a person, its runs and its open landing, its paused runs, and what was finished in the last 24 hours. Below them stand its tasks at each open stage. A stage where work piles up is marked **piles up here**, with the reason. Each number opens the list behind it, and the name opens that project alone in Live.
+
+- **Open failures:** a project with failed runs that nothing has settled says how many, and a click lists exactly these in [Workflows](ui-workflows.md#what-failed-in-the-last-24-hours).
+- **Other systems:** with the [reports of your other systems](ui-run-sources.md) connected, the row says what runs there and how old the report is. A connected project that this panel does not list has a row of its own. When the list of reports cannot be used, one line says so.
+- **Two checkouts of one backlog** each keep their runs, but the tasks are told once, in the row of the first.
+- **What cannot be read** says so and is never shown as 0.
+
+With one project shown, the same facts stand where they belong. Under the stations, a few sentences say how many tasks started and landed on a day of the last three, how long the work from READY to VERIFY takes at that pace, and when landing is the bottleneck. What runs on its other systems stands under the agents.
+
 ## The flow and the last day
 
 The stations fill as tasks gather there, and `+4` on one says that four more stand there than an hour ago. An arrow between two stations is wider the more tasks went that way in the last day, and its dots run closer together and faster the more went in the last hour. Arrows that point back show work that was sent back.
 
-**Play the last day** replays the last 24 hours in about 75 seconds and ends at now, also when your computer's clock is corrected meanwhile. You can also move the handle on the strip with the mouse, with a finger or with the arrow keys. The whole page then shows that earlier time and names it at the top; **Back to now** leads back in one press. The finished tasks by day stay as they are now. An agent whose work a new one took over is shown until it was cut off, and the new one from its own start.
+**Play the last day** replays the last 24 hours in about 75 seconds and ends at now, also when your computer's clock is corrected meanwhile. You can also move the handle on the strip with the mouse, with a finger or with the arrow keys. The whole page then shows that earlier time and names it at the top; **Back to now** leads back in one press. The finished tasks by day stay as they are now, and what is known for now only is left out: the comparison of the projects, the pace, the open failures, the pump and what runs on other systems. An agent whose work a new one took over is shown until it was cut off, and the new one from its own start.
 
 With reduced motion switched on in your system, the replay goes in steps of an hour and nothing drifts.
 
 ## Find a finished task
 
-The strip under **Finished, day by day** has every day since the first finished task, with the number of tasks finished on it. It opens at today; scroll back for earlier days. Choose a day with the mouse or a touch to list its tasks with title and time, and choose a task to open its page. With the keyboard, the left and right arrow keys open the day before and the day after, Home and End the first day and today, and Escape closes the day.
+The strip under **Finished, day by day** has every day since the first finished task, with the number of tasks finished on it. It opens at today; scroll back for earlier days. Choose a day with the mouse or a touch to list its tasks with title and time, and choose a task to open its page. Under each task stands when its first build began, how long it took from there to its acceptance, a link to its newest build and a sign for pictures, sound or video; for tasks of the last 24 hours also how they ended. What no record says is left out. With the keyboard, the left and right arrow keys open the day before and the day after, Home and End the first day and today, and Escape closes the day.
 
 A task's time is the time of its last recorded acceptance decision, on the day it had where you are. Tasks without one stand together under a line of their own with their number, and on no day.
 
@@ -91,6 +104,8 @@ With reduced motion switched on in your system, worlds are told to keep still. T
 ## The answer behind the page
 
 `/hb-ui/fun/now.json` gives the same state as data, for all projects or with `?project=<project>` for one. A value that is not known is `null`, and `unknown` names in words what could not be read. It holds no log text, no paths and no costs.
+
+`/hb-ui/fun/day.json?project=<project>&tasks=<id>,<id>` gives for up to 500 finished tasks when the first build of each began, its newest build and the workflow of that, how it ended and the kinds of results it left. The page asks for it when a day is opened, and only the run records of these tasks are read.
 
 `/hb-ui/fun/history.json` gives the events of the last three days for each project, with the titles of the tasks they name. With `?since=<time>` it gives only what came after that time. The page asks for all of it once and afterwards only for what is new. A project whose records cannot be read says so in its own `unknown`, and the others are complete.
 

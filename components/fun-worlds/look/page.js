@@ -11,8 +11,8 @@ const REASONS = { threw: 'it threw an error', silent: 'it gave no sign for ten s
   left: 'it tried to lead somewhere else' };
 const NAMES = { quiet: 'A quiet one', usual: 'A usual one', busy: 'A busy one', failed: 'Something failed', begun: 'A project just begun',
   past: 'An hour that has passed', pile: 'A big pile of work' };
-// maker: a file that draws the stage in the page itself. Only the server of hb's own tests names one.
-const { worlds, maker = null } = await (await fetch(`/worlds.json${location.search}`)).json();
+// inPage: draw the stage in the page itself, with /in-page.js. Only the server of hb's own tests says so and has that file.
+const { worlds, inPage = false } = await (await fetch(`/worlds.json${location.search}`)).json();
 const books = new Map();
 /** The same finished work is handed over as the same thing, so that a world is not made anew for it. */
 function book(source) {
@@ -50,7 +50,7 @@ const common = { worlds, still, calm: plain || asked.has('calm'), ...(plain && {
 } };
 /** The picture, in the closed frame. */
 async function open() {
-  const made = maker && await (await import(maker)).make({ ...common, look, asked, shared: SHARED, picture: $('picture') }); if (made) return made;
+  const made = inPage && await (await import('/in-page.js')).make({ ...common, look, asked, shared: SHARED, picture: $('picture') }); if (made) return made;
   const frame = $('picture').appendChild(document.createElement('iframe')); frame.title = 'The work as a small 3D world';
   return makeDoor({ ...common, look, frame, address: `${SHARED}frame.html`, patience: fun.patience });
 }

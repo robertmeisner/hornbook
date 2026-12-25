@@ -22,7 +22,7 @@ function fileOf(name) {
   return /^\/(in-page\.js|worlds\/[\w-]+\.js)$/.test(name) ? path.join(FIXTURES, name) : null;
 }
 /** Serves the page at a free port of this computer, without the headers named in `lacking`. Answers { url, asked, close }; asked: every address asked for. */
-export const servePage = ({ port = 0, lacking = [] } = {}) => serveLook({ port, lacking, fileOf, places: ['/worlds/'], more: { maker: '/in-page.js' },
+export const servePage = ({ port = 0, lacking = [] } = {}) => serveLook({ port, lacking, fileOf, places: ['/worlds/'], more: { inPage: true },
   list: (words) => [...shipped(), ...tried(words.get('to') ?? '')] });
 
 if (isMain(import.meta.url)) { const { url } = await servePage(); console.log(`The worlds are at ${url}\nCtrl+C ends this.`); }

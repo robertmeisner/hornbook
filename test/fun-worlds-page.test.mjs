@@ -30,7 +30,7 @@ const work = (more = {}, tasks = DONE) => ({ tasks: new Map(tasks.map((t) => [`$
 
 const open = []; after(() => { for (const page of open) page.end('lost'); });      // an open channel would keep the test alive
 /** The page with a world whose frame only the test plays. */
-function setup(door = {}, project = 'shop') {
+function setup(door = {}, project = 'shop', sound = null) {
   assert.equal(typeof worldPage, 'function', 'the page can lie over a world');
   let now = 0, port = null; const heard = [], said = [], jobs = [], view = Object.assign(new EventTarget(), { focused: 0, focus() { this.focused += 1; } });
   const doc = { defaultView: view, hidden: false, activeElement: null, baseURI: 'http://panel.test/live', querySelectorAll: () => [] };
@@ -44,7 +44,7 @@ function setup(door = {}, project = 'shop') {
   let html = '';
   const page = worldPage({
     world: { id: 'reef', name: 'Reef', about: 'Fish swim.', file: '/worlds/reef/index.js' }, project, makeDoor, finishedWork,
-    frame: () => { frame.there = true; return frame; }, door: { address: '/frame.html', clock, ...door }, closed: (words) => said.push(words), changed: () => render(),
+    frame: () => { frame.there = true; return frame; }, door: { address: '/frame.html', clock, ...door }, sound, closed: (words) => said.push(words), changed: () => render(),
   });
   open.push(page);
   // As page.mjs does it.
@@ -137,6 +137,29 @@ test('a step chosen on the strip shows the same hour in both, and a replay tells
   assert.deepEqual([s.last('state').fast, s.last('state').moments.map((m) => m.kind)], [true, ['move', 'agent-start']]);
   s.render({ ...view(), view: { history: HISTORY, way: null, playing: false, at: null } }); await s.settle();
   assert.deepEqual([s.last('state').state.past, s.last('state').state.time], [false, T]);
+});
+
+test('DH-2952: what happens is told to the sound once, with the turn of a page and whether the last day is played, and the end of a world ends it', async () => {
+  const told = [], sound = { state: 'on', heard: (kinds, soft) => told.push([kinds, soft]), close: () => told.push('closed') }, s = setup({}, 'shop', sound); await s.plays();
+  assert.deepEqual(told.filter(([kinds]) => kinds.length), [], 'an opened world tells no old events'); told.length = 0;
+  const later = { now: answer({ tasks: [...TASKS, task('DH-5', 'READY')], waiting: 1, waits: [{ task: 'DH-4', what: 'accept it' }] }, 5) };
+  s.render(later); s.render(later); await s.settle();
+  assert.deepEqual(told, [[s.last('state').moments.map((m) => m.kind), false]]); assert.ok(told[0][0].includes('new'), told[0][0].join());
+  await s.out({ type: 'sound', name: 'page' }); assert.deepEqual(told.at(-1), [['page'], false]);
+  const at = T - 201 * 60000, view = (more) => ({ view: { history: HISTORY, way: null, playing: true, ...more } });
+  s.render(view({ at })); s.render(view({ at: at + 120000 })); await s.settle();
+  assert.deepEqual(told.at(-1), [['move', 'agent-start'], true]);
+  await s.out({ type: 'sound', name: 'page' }); assert.deepEqual(told.at(-1), [['page'], true]);
+  await s.out({ type: 'lost' }); assert.equal(told.at(-1), 'closed');
+  const n = told.length; s.render({ now: answer({}, 9) }); await s.settle(); assert.equal(told.length, n, 'nothing is told after the end');
+});
+
+test('DH-2952: the sound button says its state in words, stays when the words are hidden, and is not there without sound', async () => {
+  const sound = { state: 'off', heard() {}, close() {} }, s = setup({}, 'shop', sound); await s.plays();
+  const button = () => /<button[^>]*data-sound[^>]*>[\s\S]*?<\/button>/.exec(s.render())?.[0] ?? '', said = () => [button().replace(/<[^>]*>/g, ''), /aria-pressed="(\w+)"/.exec(button())?.[1]];
+  for (const [state, words, pressed] of [['off', 'Sound is off', 'false'], ['waits', 'Sound waits for a click', 'false'], ['on', 'Sound is on', 'true']]) { sound.state = state; assert.deepEqual(said(), [words, pressed]); }
+  s.page.show('fold'); assert.equal(s.page.folded, true); assert.deepEqual(said(), ['Sound is on', 'true']);
+  sound.state = null; assert.equal(button(), '', 'a browser that cannot make sound');
 });
 
 test('an accepted task is told as finished work before the moment that speaks of it', async () => {

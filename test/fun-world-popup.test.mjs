@@ -54,6 +54,18 @@ test('a day or one task that is lit up is marked, and nothing else', () => {
   }
 });
 
+test('DH-2952: a day that is opened and left again turns one page each, and each is heard once; a leaf that turns back is no new one', () => {
+  const scene = SCENES.usual, day = scene.finished.days.at(-1).items.map((t) => t.id);
+  for (const [size, tall] of SIZES) {
+    const act = open(scene, { tall }), heard = []; act.kit.sound = (name) => heard.push(name); run(act, 8); assert.deepEqual(heard, [], size);
+    act.live.finished(day); run(act, 8); assert.deepEqual(heard, ['page'], `${size}: the day is opened`);
+    act.live.finished(null); run(act, 8); assert.deepEqual(heard, ['page', 'page'], `${size}: and left again`);
+    act.live.finished(day); while (!(act.live.book.share > 0.2)) run(act, 0.05); act.live.finished(null); run(act, 8);
+    assert.deepEqual(heard, ['page', 'page', 'page'], `${size}: it turns back in the air`); act.dispose();
+  }
+  const still = open(scene, { still: true }), heard = []; still.kit.sound = (name) => heard.push(name); still.live.finished(day); run(still, 4); assert.deepEqual(heard, [], 'without motion no page turns'); still.dispose();
+});
+
 test('in reduced motion the dragon does not fly: it lies at its place at once', () => {
   const scene = SCENES.usual, { days } = scene.finished;
   for (const [size, tall] of SIZES) {

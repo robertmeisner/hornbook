@@ -204,7 +204,8 @@ const TEXT_READERS = [
   // A world runs the two files of its own; the stage or the sample facts run only the ones that need no browser.
   [/^components\/fun-worlds\/worlds\/planet\//, 'fun-world-planet fun-world-planet-drawn'],
   [/^components\/fun-worlds\/worlds\/city\//, 'fun-world-city fun-world-city-drawn'],
-  [/^components\/fun-worlds\/(?:sample\.js|stage\/|three\/)/, 'fun-world-planet fun-world-city'],
+  [/^components\/fun-worlds\/worlds\/marbles\//, 'fun-world-marbles fun-world-marbles-drawn'],
+  [/^components\/fun-worlds\/(?:sample\.js|stage\/|three\/)/, 'fun-world-planet fun-world-city fun-world-marbles'],
   ['components/fun-worlds/frame.html', 'fun-stage-library fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
   [/^components\/fun-worlds\/tools\//, 'fun-stage-handbook fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
   [/^test\/fixtures\/fun-stage\//, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-worlds-door fun-worlds-frame'],

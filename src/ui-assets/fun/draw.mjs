@@ -123,7 +123,7 @@ function machine(state) {
 
 // The finished work (DH-2890) is drawn by done.mjs, in the browser alone: it has its own answer and what a person has
 // chosen or typed in it. `data-own` keeps the page's own drawing out of it.
-export const FINISHED = '<div id="fun-done" data-own><p class="fun-rest">Reading what was finished…</p></div>';
+export const FINISHED = '<div id="fun-done" data-key="finished" data-own><p class="fun-rest">Reading what was finished…</p></div>';
 const finished = () => part('done', 'Finished, day by day', FINISHED);
 
 const PARTS = [attention, flow, agents, finished, landings, lately, machine];

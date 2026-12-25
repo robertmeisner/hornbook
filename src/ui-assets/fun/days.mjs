@@ -16,7 +16,7 @@ export function take(kept, answer) {
 
 const two = (n) => String(n).padStart(2, '0');
 // The day a time falls on for the person who looks, as YYYY-MM-DD.
-const dayOf = (at) => { const d = new Date(at); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+export const dayOf = (at) => { const d = new Date(at); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
 export const dayAfter = (day, n = 1) => new Date(Date.parse(day) + n * DAY_MS).toISOString().slice(0, 10);
 
 // `days` is every day from the first task to today, { day, tasks }, the latest task of a day first; a task without a

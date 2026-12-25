@@ -11,7 +11,7 @@ Three parts work together:
 
 The stage and the world run in a closed frame. A world from a stranger can draw there and do nothing else: see "The rules of the frame".
 
-The Fun mode page of `hb ui` does not show these worlds yet, and there is no list of worlds to choose from in it. Until then you see them on the look page of the next chapter.
+The Fun mode page of `hb ui` offers the worlds to a project that has switched them on. While you write one, the look page of the next chapter is quicker.
 
 All worlds are told the same facts in the same form. [STATE.md](STATE.md) lists them: read its first page before you go on.
 
@@ -27,6 +27,10 @@ folder of the source, and find `worlds/` in `components/fun-worlds/`, beside thi
 4. Let the check read and play your world: `node components/fun-worlds/tools/check-world.mjs components/fun-worlds/worlds/harbour`. It says in plain words what to change.
 5. Add `&bare=1&calm=1` to the address: now your world stands there without labels and without the panel. Take a picture of the window, make it 320 × 200 pixels and save it over the
    `thumb.jpg` you copied.
+6. Write into the `world.json` you copied what your world is called, `name` with at most 24 letters, and one sentence about it, `about` with at most 90. Fun mode shows both beside
+   the picture where a person chooses a world.
+
+To see it in Fun mode, start `hb ui` again from your copy of the source: it reads `worlds/` once, when it starts. The example world is offered there only while it is the only one.
 
 The look page shows the invented bakery of [sample.js](sample.js). You choose the moment on the page or in its address, for example `?world=harbour&moment=busy`:
 
@@ -52,7 +56,8 @@ The frame has no network, no storage and no way to the page around it. That prot
 - Titles of tasks are written by people. Draw them as text and never use them as code or as a page.
 - A world that throws an error, hangs, or draws nothing for ten seconds is closed, and the page says so.
 - What a world says to the page is cut to plain text: the words of a surprise after 80 letters in `head` and 200 in `text`, a line of the legend after 300, the legend after 24 signs.
-- The folder holds `index.js`, other `.js` files, `.jpg` and `.png` pictures, and `thumb.jpg`: 320 × 200 pixels and at most 25 KB. All together that is at most 1 MB.
+- The folder holds `index.js`, other `.js` files, `.jpg` and `.png` pictures, `thumb.jpg`: 320 × 200 pixels and at most 25 KB,
+  and `world.json`: `{ "name": "Harbour", "about": "One sentence." }`. All together that is at most 1 MB. Without a right `world.json` and `thumb.jpg`, Fun mode does not offer the world.
 - Some things may lie beside them that are no part of the world: notes (`.md`, `.txt`), a `LICENSE`, tests (`.test.mjs`), pictures from trying it out in folders named `pics` or `critic`,
   and whatever has a name that begins with a dot. The check does not count them, and your world may not load them.
 

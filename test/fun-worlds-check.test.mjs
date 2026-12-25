@@ -12,10 +12,10 @@ import { TEST_TMP } from './temp-root.mjs';
 import { day, moments } from '../components/fun-worlds/sample.js';
 import { playCommand } from '../components/fun-worlds/tools/play-command.mjs';
 import { runChild } from '../components/fun-worlds/tools/run-child.mjs';
-import { readFiles, sizeOfJpeg, strip } from '../components/fun-worlds/tools/world-text.mjs';
+import { readAbout, readFiles, sizeOfJpeg, strip } from '../components/fun-worlds/tools/world-text.mjs';
 
 const FUN = path.join(path.dirname(fileURLToPath(import.meta.url)), '../components/fun-worlds'), TEMPLATE = path.join(FUN, 'worlds/_template');
-const picture = fs.readFileSync(path.join(TEMPLATE, 'thumb.jpg')), source = fs.readFileSync(path.join(TEMPLATE, 'index.js'), 'utf8');
+const picture = fs.readFileSync(path.join(TEMPLATE, 'thumb.jpg')), about = fs.readFileSync(path.join(TEMPLATE, 'world.json')), source = fs.readFileSync(path.join(TEMPLATE, 'index.js'), 'utf8');
 
 let made = 0;
 /** Runs the check as its author does, beside others. */
@@ -28,7 +28,7 @@ function run(folder) {
 function check({ change: [from, to] = ['', ''], files = {} } = {}) {
   assert.ok(source.includes(from), `the example no longer holds: ${from}`);
   const folder = path.join(TEST_TMP, `world ${++made}`); fs.mkdirSync(folder);             // a space in the path, as many people have one
-  const all = { 'index.js': source.replace(from, () => to), 'thumb.jpg': picture, ...files };
+  const all = { 'index.js': source.replace(from, () => to), 'thumb.jpg': picture, 'world.json': about, ...files };
   for (const [name, bytes] of Object.entries(all)) if (bytes !== null) {
     const file = path.join(folder, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes);
   }
@@ -38,6 +38,7 @@ const SHOW = 'this.state = state; this.seats', LOOK = 'setLook() {}';
 /** What is wrong with the copy, how it is made so, and what the check says about it. */
 const FAULTS = [
   ['no picture', { files: { 'thumb.jpg': null } }, /There is no thumb\.jpg\. Add a picture of your world, 320 × 200/],
+  ['no name and sentence', { files: { 'world.json': null } }, /There is no world\.json\. Write down the name of your world and one sentence about it/],
   ['no legend', { change: ['  legend: [', '  signs: ['] }, /`legend` must explain the signs of your world: at least three/],
   ['an agent left out', { change: ['own(this.agents, 0.6)', 'own(this.agents, 0.6).slice(1)'] },
     /agent:a1 is missing in things\(\)\. Whatever is there must be found/],
@@ -91,7 +92,7 @@ test('a world may have folders of its own, a licence, and pictures it paints its
       + "  const pen = document.createElement('canvas').getContext('2d'), way = new Path2D(); way.lineTo(near(0, wide, 1, 1), 0); pen.stroke(way);\n"
       + '  const some = new ImageData(4, 2), same = new ImageData(some.data, 4); if (same.height !== 2) throw new Error(`${same.height} high`);\n}\n',
     'wide.js': 'export const wide = 3;\n', LICENSE: 'MIT', '.DS_Store': 'x', '.git/config': 'x' } });
-  assert.equal(code, 0, out); assert.match(out, /: 4 files, /);
+  assert.equal(code, 0, out); assert.match(out, /: 5 files, /);
 });
 for (const [fault, how, sentence] of FAULTS) {
   test(`a copy with a fault (${fault}) is told in words what to change, and the check ends with 1`, async () => {
@@ -126,16 +127,22 @@ test('elsewhere the player gets no part of the environment', () => {
   assert.deepEqual(options.env, {});
 });
 
-/** Starts a process that says its number to this test and then hangs. Answers { number, ended }: the promise that it is gone, told by its connection. */
+/** Starts a process that says its number to this test and then hangs. Answers { number, line, ended }: its connection, and the promise that it is gone, told by the close of that. */
 async function hanging(start) {
-  const server = net.createServer(); await once(server.listen(0, '127.0.0.1'), 'listening');
+  const server = net.createServer().unref(); await once(server.listen(0, '127.0.0.1'), 'listening');
   start(['-e', `const s = require('net').connect(${server.address().port}, '127.0.0.1', () => s.write(String(process.pid), () => { for (;;); }))`]);
-  const [line] = await once(server, 'connection'); line.on('error', () => {}); const number = Number(String((await once(line, 'data'))[0]));
-  return { number, ended: once(line, 'close').then(() => server.close()) };
+  const [line] = await once(server, 'connection'); line.on('error', () => {});
+  // A listener and not once(): Windows reports ECONNRESET before the close, and an error refuses the promise of once().
+  const ended = new Promise((tell) => { line.on('close', () => { server.close(); tell(); }); });
+  return { number: Number(String((await once(line, 'data'))[0])), line, ended };
 }
 test('a world that hangs is ended at the limit', { timeout: 60000 }, async () => {
   let answer; const { ended } = await hanging((args) => { answer = runChild(process.execPath, args, { timeout: 2000 }); });
   assert.equal((await answer).late, true); await ended;
+});
+test('that a program is gone is told also when its connection reports an error before it closes, as on Windows', { timeout: 60000 }, async () => {
+  let program; const { line, ended } = await hanging((args) => { program = spawn(process.execPath, args, { stdio: 'ignore', windowsHide: true }); });
+  program.kill('SIGKILL'); line.destroy(new Error('read ECONNRESET')); await ended;
 });
 test('a check that is ended from outside ends the world it plays first', { skip: process.platform === 'win32' && 'Windows ends a process without telling it',
   timeout: 60000 }, async () => {
@@ -152,8 +159,9 @@ test('a check that is ended from outside ends the world it plays first', { skip:
 });
 
 // ----- reading the text -----
-const file = (name, text) => ({ name, bytes: Buffer.from(text) }), thumb = { name: 'thumb.jpg', bytes: picture };
-const said = (text, name = 'index.js') => readFiles([file(name, text), ...(name === 'index.js' ? [] : [file('index.js', '')]), thumb]).must;
+const file = (name, text) => ({ name, bytes: Buffer.from(text) }), thumb = { name: 'thumb.jpg', bytes: picture },
+  words = { name: 'world.json', bytes: about };
+const said = (text, name = 'index.js') => readFiles([file(name, text), ...(name === 'index.js' ? [] : [file('index.js', '')]), thumb, words]).must;
 test('comments and words in strings do not count as code, and lines keep their numbers', () => {
   const { all, code } = strip("a(); // fetch(1)\n/* top.x\n */ b('fetch(2)', `x ${top.y} fetch`); const q = /['\"]/; c();");
   assert.equal(code.split('\n').length, 3); assert.ok(!code.includes('fetch')); assert.ok(code.includes('top.y')); assert.ok(code.includes('c()'));
@@ -204,6 +212,14 @@ test('files, their size and the picture', () => {
   assert.ok(must.some((m) => m.startsWith('data.json: only .js, .jpg and .png are loaded')));
   assert.deepEqual(better.filter((m) => m.includes('lines')), ['long.js has 700 lines. Split it by theme: at most 600 are easy to read.']);
   assert.ok(better.some((m) => m.includes('Leave pics/')));
+});
+test('the name and the sentence of a world are short, and what is missing or too long is named', () => {
+  const wrong = (text) => readAbout(Buffer.from(text)).wrong.join(' '), json = (name, about) => JSON.stringify({ name, about });
+  assert.deepEqual(readAbout(Buffer.from(json(' Reef ', 'Fish swim.'))), { name: 'Reef', about: 'Fish swim.', wrong: [] });
+  assert.equal(wrong(json('n'.repeat(24), 'a'.repeat(90))), '');
+  assert.match(wrong(json('n'.repeat(25), 'a'.repeat(91))), /`name` has 25 letters\. Bring it to 24 or fewer\. .*`about` has 91 letters\. Bring it to 90/);
+  assert.match(wrong(json(7, '')), /`name` is missing.*`about` is missing/);
+  for (const text of ['{"name":', 'null', '"Reef"']) assert.match(wrong(text), /world\.json cannot be read/, text);
 });
 test('the sample day holds every kind of event, so a world has met each one before a person sees it', () => {
   const kinds = new Set(day.flatMap((step) => step.moments).map((m) => m.kind));

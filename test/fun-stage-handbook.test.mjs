@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import './fixtures/fun-stage/three.mjs';
+import { STATIONS, facts, named, wrong, wrongIn, wrongScene } from './fun-worlds-form.mjs';
 
 const at = (path) => new URL(`../components/fun-worlds/${path}`, import.meta.url);
 const read = (path) => readFileSync(at(path), 'utf8').replaceAll('\r\n', '\n');
@@ -19,7 +20,6 @@ const newKit = (more = {}) => new Kit({ scene: new THREE.Scene(), look: 'dark', 
 
 // ----- the calls -----
 const calls = (thing) => Object.getOwnPropertyNames(thing.prototype).filter((name) => name !== 'constructor' && !thing.stageOnly?.includes(name));
-const named = (text, pattern) => [...text.matchAll(pattern)].map((m) => m[1]);
 /** What one hands over when a stage or a door is made: the names in its constructor. */
 const optionsOf = (text) => text.match(/constructor\(\{([\s\S]+?)\}\) \{/)[1].replaceAll(/\(\[\]\)|\{\}/g, '').split(',').map((o) => o.split('=')[0].trim());
 /** Every name a world or a page may use, as the handbook writes it, read from the code. */
@@ -116,43 +116,6 @@ test('every word for the address of the look page, and every moment, is one the 
 });
 
 // ----- the facts -----
-/** The tables of STATE.md, as { anchor: { fact: what it can be } }. */
-function formOfFacts(text) {
-  const form = {}; let table = null;
-  for (const line of text.split('\n')) {
-    if (line.startsWith('#')) table = form[line.replace(/^#+ /, '').toLowerCase().replaceAll(' ', '-')] = {};
-    const cells = line.startsWith('| `') ? line.split('|').map((c) => c.trim()) : null; if (cells && table) table[cells[1].replaceAll('`', '')] = cells[2];
-  }
-  return form;
-}
-const facts = formOfFacts(read('STATE.md')), STATIONS = Object.keys(facts['in-a-few-words']);
-const isTime = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v) && !Number.isNaN(Date.parse(v));
-/** What is wrong with a value, told by what the handbook says it can be: a list of sentences, empty when all is well. */
-function wrong(value, type, where) {
-  if (type.endsWith(', or null')) return value === null ? [] : wrong(value, type.slice(0, -9), where);
-  if (type.startsWith('list of ')) return Array.isArray(value) ? value.flatMap((v, i) => wrong(v, type.slice(8), `${where}[${i}]`)) : [`${where} is no list`];
-  const link = type.match(/^\[.+\]\(#(.+)\)$/); if (link) return wrongIn(value, facts[link[1]], where);
-  const plain = { text: () => typeof value === 'string', number: () => Number.isFinite(value), 'yes or no': () => typeof value === 'boolean',
-    time: () => isTime(value), station: () => STATIONS.includes(value) }[type];
-  const words = named(type, /`([^`]+)`/g); if (!plain && !words.length) return [`${where}: the handbook says "${type}", which means nothing`];
-  const right = plain ? plain() : words.some((w) => (w.endsWith('…') ? String(value).startsWith(w.slice(0, -1)) : value === w));
-  return right ? [] : [`${where} is ${JSON.stringify(value)}`];
-}
-function wrongIn(value, table, where) {
-  if (!table || !Object.keys(table).length) return [`${where}: the handbook has no table for it`];
-  if (!value || typeof value !== 'object') return [`${where} is not there`];
-  const extra = Object.keys(value).filter((k) => !(k in table)).map((k) => `${where}.${k} is not in the handbook`);
-  return [...extra, ...Object.entries(table).flatMap(([k, type]) => (k in value ? wrong(value[k], type, `${where}.${k}`) : [`${where}.${k} is missing`]))];
-}
-function wrongMoment(m, where) {
-  const parts = (facts['more-facts-of-each-kind'][m.kind] ?? '').split('; ').filter(Boolean).map((part) => part.split(/: (.+)/));
-  const more = Object.fromEntries(parts.map(([name, type]) => [name.replaceAll('`', ''), type]));
-  const { nth, ...told } = facts['a-moment'];                        // the stage counts it, so the sample has none
-  return wrongIn(m, { ...told, ...more }, where);
-}
-const wrongScene = ({ state, flows, moments: told }, where) => [...wrongIn(state, facts['the-state'], `${where}: state`),
-  ...flows.flatMap((f, i) => wrongIn(f, facts['a-way'], `${where}: flows[${i}]`)), ...told.flatMap((m, i) => wrongMoment(m, `${where}: moments[${i}]`))];
-
 test('every sample moment and every step of the sample day has the facts of STATE.md and no others', () => {
   assert.deepEqual(Object.keys(moments), ['quiet', 'usual', 'busy', 'failed', 'begun', 'past', 'pile']); assert.equal(STATIONS.length, 10);
   for (const [name, scene] of scenes) {
@@ -171,6 +134,7 @@ test('the sample moments show what their names say, and the day goes on in time 
   assert.deepEqual([past.state.past, past.state.project.needsYou, past.state.landing.tests, past.state.agents[0].life], [true, null, null, null]);
   const done = finishedWork(past.finished).list.slice(0, past.state.done.listed).map((f) => f.id);
   assert.deepEqual(past.state.tasks.filter((t) => done.includes(t.id)), [], 'no task is open and finished at once');
+  assert.deepEqual(busy.state.agents.filter((a) => a.minutes === null).map((a) => a.words), ['BK-107, being built'], 'when an agent began can be unknown');
   assert.ok(quiet.state.work < usual.state.work && usual.state.work < busy.state.work);
   assert.deepEqual([...new Set(failed.state.alarms.map((a) => a.kind))].sort(), ['failed', 'needs', 'stopped']); assert.equal(begun.state.done.count, 0);
   const times = day.map((step) => step.state.time); assert.deepEqual(times, [...times].sort((a, b) => a - b)); assert.ok(new Set(times).size === times.length);

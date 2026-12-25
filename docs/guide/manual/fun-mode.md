@@ -90,6 +90,20 @@ The number of test files in all and the time left come from the same check of th
 
 Click it to open the landing's page with every step and check.
 
+## Worlds
+
+### What it shows
+
+**Worlds** at the top lists the plain page and the 3D worlds, each with a small picture, its name and one sentence. A world draws one project behind the words of the page: its agents, tasks, stations and landing. The button is there only for a project that has switched on the component `fun-worlds` (`hb component enable fun-worlds`, then `hb upgrade`).
+
+### The rule
+
+A world is told the same facts as the plain page and can change nothing. When it cannot be drawn, breaks or gives no sign for ten seconds, the plain page comes back and one sentence says why. The choice is remembered in this browser.
+
+### How to use it
+
+Choose a world, then choose a thing in it to read about it and to open its page. **Everything here** lists the same things for the keyboard, **What the signs mean** explains the world's signs, and **Hide the words** folds the page away. **Plain page** in the list of worlds leads back.
+
 ## In the last ten minutes
 
 ### What it shows

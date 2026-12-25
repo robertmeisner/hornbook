@@ -198,8 +198,8 @@ test('both lists follow the verified launch across parallel steps with detail on
   f.ctx.ownRuns = async () => ({ runs: [run] });
   const reads = [];
   f.ctx.runState = (project, id) => { reads.push(['workflows', project.key, id]); };
-  // DH-2876: the Overview asks a reader of its own, so the run's page never shows an older state because of it.
-  f.ctx.stepStates = (project, id) => { reads.push(['overview', project.key, id]); return null; };
+  // DH-2876, DH-2942: both lists ask one reader of their own, so the run's page never shows an older state because of it.
+  f.ctx.stepStates = (project, id) => { reads.push(['strip', project.key, id]); return null; };
   for (const ids of [null, ['review', 'audit']]) {
     run.active_nodes = ids;
     const { overview, workflows } = await pages(f);
@@ -211,7 +211,7 @@ test('both lists follow the verified launch across parallel steps with detail on
   }
   const of = (page) => reads.filter(([from]) => from === page).map(([, ...read]) => read);
   assert.deepEqual(of('workflows'), [['shop', ACTIVE], ['shop', ACTIVE]], 'one selected run per Workflows render');
-  assert.deepEqual(of('overview'), [['shop', ACTIVE], ['shop', ACTIVE]], 'and the run once per Overview');
+  assert.deepEqual(of('strip'), Array(4).fill(['shop', ACTIVE]), 'and its steps once per Overview and once per list, from the shared reader');
 });
 
 // DH-2878: a build whose second review failed, as hb records one: of the third round only the closing check ran.

@@ -55,6 +55,7 @@ The worlds that come with hb:
 - **City at night:** ideas come by boat, are built one storey per step and cross a bridge of lamps into the tower of the day, where every finished task is a lit window.
 - **The marble run:** every task is a marble that rolls through a music box machine, tended by little gnomes.
 - **The glowing reef:** open tasks are jellyfish at their stations, agents are small submarines, a whale carries the landing with one light for each test file, and finished tasks grow as coral on a hill, one head for each day.
+- **First Light:** the work is white light that runs through rings of cut gems, your open tasks, into a glass prism, the landing, and leaves it as a galaxy with one star for each finished task; birds of light are the agents.
 
 With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/fun?world=_template` opens it. How to write a world is told in [the handbook](../../components/fun-worlds/WORLD.md).
 

@@ -207,6 +207,43 @@ test('a conflict stops with the commit and the path, and a public version of the
   assert.equal(good({ ...options, extra: ['--public-files', list([['app.txt', 'app-public.txt']])] }).show(p4, 'app.txt'), 'decided by hand\n');
 });
 
+// A private repository whose state file changes in both new commits. The published version was shortened by hand, from an older release.
+const STATE = '.hornbook/active.json';
+const stateFile = (over = {}) => JSON.stringify({ release: '1', content: 'one', activatedBy: `someone on ${HOST}`, previous: { release: '0' }, history: [{ release: '0' }], caps: { build: 3 }, ...over }, null, 2) + '\n';
+const stateHistory = () => {
+  const from = init(`state-${++sequence}`);
+  const old = commit(from, 'First', { [STATE]: stateFile(), 'app.txt': 'one\n' });
+  const publicClone = fresh('state-public');
+  const copy = fresh('state-whole');
+  assert.equal(run('--map', list(MAP), from, copy).status, 0);
+  git(root, 'clone', '-q', copy, publicClone);
+  const published = commit(publicClone, 'Shorten the state file', { [STATE]: '{ "release": "0", "previous": null, "history": [] }\n' }, undefined, NOREPLY);
+  const states = [
+    { release: '2', content: 'two', previous: { release: '1' }, history: [{ release: '1' }, { release: '0' }] },
+    // Only the two private fields change here.
+    { release: '2', content: 'two', previous: { release: '1', at: 'noon' }, history: [{ release: '1', at: 'noon' }, { release: '0' }] }].map(stateFile);
+  const added = states.map((text, i) => commit(from, `Activate ${i}`, { [STATE]: text }));
+  return { from, states, added, options: { from, publicClone, published, commits: list([[old, published]]) } };
+};
+
+test('the state file goes on from the private commit, without when this computer activated what', () => {
+  const { from, states, added, options } = stateHistory();
+  const { show } = good(options);
+  added.forEach((id, i) => assert.deepEqual(JSON.parse(show(id, STATE)), { ...JSON.parse(states[i].replaceAll(HOST, 'buildhost')), previous: null, history: [] }));
+
+  // The parser's own message would quote the file.
+  const broken = commit(from, 'Break it', { [STATE]: `${HOST} is no JSON\n` });
+  stopped(go(options), new RegExp(`${broken}.*active\\.json.*--public-files`));
+});
+
+test('a public version of the state file that a list names is used unchanged', () => {
+  const { added, options } = stateHistory();
+  const text = '{"release":"by hand","history":["kept"]}';
+  fs.writeFileSync(path.join(root, 'state-public.json'), text);
+  const { show } = good({ ...options, extra: ['--public-files', list([[STATE, 'state-public.json']])] });
+  for (const id of added) assert.equal(show(id, STATE), text);
+});
+
 test('it stops when the published commit or an older private commit has no place in the commit map', () => {
   stopped(go({ commits: list([[p1, q1]]) }), /published commit is not in the commit map/);
   stopped(go({ commits: list([[p2, q2]]) }), new RegExp(`${p1}.*no place in the commit map`));

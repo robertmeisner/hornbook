@@ -19,6 +19,9 @@
 //   --leave-out     a path, or a folder with everything in it when it ends in a slash; docs/costs.md always stays out
 //   --public-files  path, file that holds its public version, which every new commit then has
 //   --messages      private commit id, file that holds the whole new message
+// The state file .hornbook/active.json needs no entry: a new commit that changes it gets its private version without when
+// this computer activated which release (`previous` null, `history` empty). A version that --public-files names still wins.
+// docs/guide/maintainers.md says how to find what --leave-out has to name and how to complete a --commits file.
 // This mode does not scan: scripts/scan-public-range.mjs does. Exit 0 when the copy is finished or nothing is new, 2 with
 // the reason and no copy on a refusal, a merge conflict or an error. Each list must lie outside the private repository.
 import { spawn, spawnSync } from 'node:child_process';
@@ -31,6 +34,7 @@ import { isMain } from '../src/util.mjs';
 import { scanText, termMatcher } from './scan-private-material.mjs';
 
 const COSTS = 'docs/costs.md';
+const STATE = '.hornbook/active.json';
 const RELEASE = /^refs\/tags\/v?\d+\.\d+\.\d+$/;
 const SOURCE_ENV = { ...process.env, GIT_NO_LAZY_FETCH: '1' };
 const USAGE = `usage: export-public-history.mjs --map <file> [--public <text>]... <source> <destination>
@@ -431,6 +435,13 @@ async function continueHistory(job, scratch) {
     }
     return versions.get(oid);
   };
+  const stateVersion = async (commit, oid) => {
+    const content = await blobs.read(oid);
+    let state;
+    try { state = JSON.parse(content.toString('utf8')); }
+    catch { throw new Refusal(`${commit}: ${STATE} is not JSON; give it a public version with --public-files`); }
+    return store('blob', rewrite(bytes(JSON.stringify({ ...state, previous: null, history: [] }, null, 2) + '\n')));
+  };
   const writeTree = (entries, base) => {
     fs.rmSync(env.GIT_INDEX_FILE, { force: true });
     if (base) git(['read-tree', base]);
@@ -451,9 +462,9 @@ async function continueHistory(job, scratch) {
         if (publicFiles.has(name)) { if (mode === '100755') programs.add(name); continue; }
         if (gone?.has(name) || listedOut(file, name) || excluded(file) || excluded(name)) { left.add(name); continue; }
         if (entries.has(name)) throw new Refusal(`${commit}: two files would get the public name ${shown(name)}`);
-        entries.set(name, [mode, mode === '160000' ? oid : await version(oid), name]);
+        entries.set(name, [mode, mode === '160000' ? oid : name === nameOf(STATE) ? await stateVersion(commit, oid) : await version(oid), name, oid]);
       }
-      trees.set(tree, { tree: entries.size ? writeTree([...entries.values()]) : empty, programs, left });
+      trees.set(tree, { tree: entries.size ? writeTree([...entries.values()]) : empty, programs, left, state: entries.get(nameOf(STATE)) });
     }
     return trees.get(tree);
   };
@@ -486,7 +497,10 @@ async function continueHistory(job, scratch) {
       if (parents.length) {
         const first = twin.get(parents[0]);
         const base = await publicTree(commit, treeOf(parents[0]));
-        result = merge(commit, base.tree, bare.get(first) ?? (await publicTree(commit, treeOf(first), base.left)).tree, theirs.tree);
+        let ours = bare.get(first) ?? (await publicTree(commit, treeOf(first), base.left)).tree;
+        // The private state file is taken whole: a public one that was written by hand would conflict.
+        if (theirs.state && theirs.state[3] !== base.state?.[3]) ours = writeTree([theirs.state], ours);
+        result = merge(commit, base.tree, ours, theirs.tree);
       }
       const full = publicFiles.size ? writeTree([...publicFiles].map(([name, oid]) => [theirs.programs.has(name) ? '100755' : '100644', oid, name]), result) : result;
       const text = job.messages.has(commit) ? job.messages.get(commit).toString('latin1') : rewrite(message);

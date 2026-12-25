@@ -35,7 +35,7 @@ test('with the worlds off nothing of them is there; switched on in one project, 
   const own = worldsIn((await page.get('/fun?project=shop')).body);
   assert.equal(own.frame, `${BASE}frame.html`);
   assert.deepEqual(own.projects, ['shop']);
-  assert.deepEqual(own.worlds.map((w) => [w.id, w.offered]), [['_template', true]]);
+  assert.deepEqual(own.worlds.map((w) => [w.id, w.offered]), [['_template', false], ['first-light', true]]);
   await plain('?project=mill');
   assert.deepEqual(worldsIn((await page.get('/fun')).body), own, 'all projects knows which one to open');
   for (const [name, type] of [['frame.html', 'text/html; charset=utf-8'], ['stage/stage.js', 'text/javascript; charset=utf-8'], ['stage/kit/ink.js', 'text/javascript; charset=utf-8'], ['three/build/three.module.js', 'text/javascript; charset=utf-8'], ['worlds/_template/index.js', 'text/javascript; charset=utf-8'], ['worlds/_template/thumb.jpg', 'image/jpeg']]) {
@@ -66,6 +66,8 @@ test('a world is offered with its name, sentence and picture; one without them i
   ]);
   assert.ok(!body.includes('<b>Reef'), 'the text of a world stands in the page as text');
   assert.equal((await page.get(told.worlds[0].picture)).status, 200);
+  const alone = await serve(t, time, [shop], { worlds: worldsFolder('alone', {}) });
+  assert.deepEqual(worldsIn((await alone.get('/fun')).body).worlds.map((w) => [w.id, w.offered]), [['_template', true]]);
 });
 
 // hb keeps a copy of itself for each release, and components/fun-worlds is not in it.

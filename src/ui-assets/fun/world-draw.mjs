@@ -1,0 +1,40 @@
+// What stands over a 3D world of Fun mode (DH-2895), as HTML: the parts of the plain page (draw.mjs, flow.mjs) in another
+// place, a list of everything the world shows for the keyboard and for screen readers, and the card (world-card.mjs). The
+// server draws the choice of worlds with chooser(). page.mjs lays each drawing over what stands there, as it does alone.
+import { FINISHED, attention, escape, folded, headline, known, minutes, unbroken } from './draw.mjs';
+import { strip } from './flow.mjs';
+import { drawCard } from './world-card.mjs';
+
+const SHOWN = 12;
+export const addressOf = (project, world) => `/fun?${project ? `project=${encodeURIComponent(project)}&` : ''}world=${encodeURIComponent(world)}`;
+export const PLAIN = 'plain';
+
+// The choice in the head of the page: the plain page first, then each world with its picture, name and sentence.
+export function chooser({ worlds, projects }, project) {
+  const own = project ?? projects[0];
+  const entry = (id, href, picture, name, about) => `<li><a href="${escape(href)}" data-world="${escape(id)}">${picture}<span class="fun-words"><b>${escape(name)}</b><span class="fun-quiet">${escape(about)}</span></span></a></li>`;
+  return `<details class="fun-worlds" id="fun-choice"><summary>Worlds</summary><ul>${entry(PLAIN, addressOf(project, PLAIN), '<span class="fun-plain" aria-hidden="true"><i></i><i></i><i></i></span>', 'Plain page', 'Everything in words and signs, without 3D.')}`
+    + `${worlds.filter((w) => w.offered).map((w) => entry(w.id, addressOf(own, w.id), `<img src="${escape(w.picture)}" alt="" width="320" height="200" loading="lazy">`, w.name, w.about)).join('')}</ul></details>`;
+}
+
+const row = (id, name, more) => `<li data-key="${escape(id)}"><button type="button" class="fun-event" data-key="row:${escape(id)}" data-choose="${escape(id)}">${name} <span class="fun-quiet">${more}</span></button></li>`;
+const rows = (all) => (all.length ? `<ul class="fun-events">${all.join('')}</ul>` : '');
+
+function everything({ state }, legend) {
+  const agents = [...state.agents].sort((a, b) => Boolean(b.stopped) - Boolean(a.stopped)).map((a) => row(a.id, `<b>${unbroken(escape(a.task ?? 'Agent'))}</b> ${escape(a.title)}`, escape(a.stopped ? 'has stopped' : [a.doing, a.stepMinutes !== null && `for ${minutes(a.stepMinutes)}`].filter(Boolean).join(' '))));
+  const stations = state.stations.map((s) => row(s.id, `<b>${escape(s.name)}</b>`, s.key === 'version' ? escape(state.project.release ?? 'not known') : s.known ? s.count.toLocaleString('en') : 'not on record'));
+  return `<h3>Agents</h3>${agents.length ? folded('all-agents', agents, SHOWN, rows) : '<p class="fun-quiet">No agent is at work.</p>'}`
+    + `<h3>Landing</h3>${state.landing ? rows([row('landing', `<b>${unbroken(escape(state.landing.tasks.join(', ')))}</b>`, escape(state.landing.failed.length ? 'has failed' : state.landing.stepName ?? 'under way'))]) : '<p class="fun-quiet">Nothing is landing.</p>'}`
+    + `<h3>Stations</h3>${rows(stations)}`
+    + `${legend.length ? `<details class="fun-more" data-key="more:legend"><summary>What the signs mean</summary><dl class="fun-signs-of">${legend.map((l) => `<div><dt>${escape(l.sign)}</dt><dd>${escape(l.means)}</dd></div>`).join('')}</dl></details>` : ''}`;
+}
+
+/** `over` is what world-page.mjs shows: { told, about, open (`all`, `done` or null), folded, legend }. */
+export function drawOver(state, view, over) {
+  const shown = known(state, view), { told, about, open, legend } = over;
+  const panel = (name, title, inner) => `<section class="fun-part part-${name}" data-key="part:${name}" aria-label="${title}"${open === name && !over.folded ? '' : ' hidden'}>${inner}</section>`;
+  const tab = (name, title) => `<button type="button" class="fun-play" data-key="open:${name}" data-open="${name}" aria-expanded="${open === name}">${title}</button>`;
+  return `<div class="fun-head" data-key="head">${headline(state, view)}${attention(shown, view)}</div>${drawCard(about)}`
+    + `<div class="fun-parts" data-key="parts"><div class="fun-tabs" data-key="tabs">${over.folded ? '' : tab('all', 'Everything here') + tab('done', 'Finished work')}<button type="button" class="fun-play" data-key="open:fold" data-open="fold" aria-expanded="${!over.folded}">${over.folded ? 'Show the words' : 'Hide the words'}</button></div>`
+    + `${panel('all', 'Everything here', everything(told, legend))}${panel('done', 'Finished work', FINISHED)}</div>${strip(view)}`;
+}

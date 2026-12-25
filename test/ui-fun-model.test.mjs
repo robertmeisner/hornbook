@@ -97,6 +97,7 @@ test('a number over a station opens the board of its project at that stage, or T
   const one = now(project({ tasks: [task] })), all = now(project({ tasks: [task], landing: landing() }), project({ key: 'shelf', name: 'shelf' }));
   assert.equal(stop(one, 'Ready'), '/p/shop/tasks?layout=board#stage-READY');
   assert.equal(stop(one, 'Build'), '/p/shop/tasks?layout=board#stage-IMPLEMENTING');
+  assert.deepEqual([stop(one, 'Done'), stop(all, 'Done')], ['/p/shop/tasks?layout=board#stage-DONE', '/overview#tasks-per-stage']);
   for (const { name } of stations(project())) assert.equal(stop(all, name), name === 'Landing' ? '/p/shop/workflows/landing/lane-1' : '/overview#tasks-per-stage', name);
 });
 

@@ -52,7 +52,7 @@ const ABOUT_FIRST = {
   waits: 'Nothing goes on with this task until a person has answered. Its page shows what is asked.',
 };
 // Of an earlier time only what cannot be read is said here: what waited for a person then is not on record.
-function attention(state, view) {
+export function attention(state, view) {
   const items = first(state).filter((i) => i.kind === 'unknown' || !past(view));
   if (!items.length) return '';
   const of = (item) => state.projects.find((p) => p.key === item.project);
@@ -123,16 +123,24 @@ function machine(state) {
 
 // The finished work (DH-2890) is drawn by done.mjs, in the browser alone: it has its own answer and what a person has
 // chosen or typed in it. `data-own` keeps the page's own drawing out of it.
-const finished = () => part('done', 'Finished, day by day', '<div id="fun-done" data-own><p class="fun-rest">Reading what was finished…</p></div>');
+export const FINISHED = '<div id="fun-done" data-own><p class="fun-rest">Reading what was finished…</p></div>';
+const finished = () => part('done', 'Finished, day by day', FINISHED);
 
 const PARTS = [attention, flow, agents, finished, landings, lately, machine];
 const past = (view) => (view.at ?? null) !== null;
+// The state with what the history does not know either, so the page names it.
+export function known(state, view) {
+  const dark = new Map(view.history?.projects.map((p) => [p.key, p.unknown]));
+  return { ...state, projects: state.projects.map((p) => ({ ...p, unknown: [...new Set([...p.unknown, ...(dark.get(p.key) ?? [])])] })) };
+}
+export function headline(state, view) {
+  const then = past(view) ? `<span class="fun-then">${clockOf(view.at)}, ${agoOf(view.at, nowOf(view))}</span> ` : '';
+  return `<h1 class="fun-now" id="fun-now-said" tabindex="-1">${then}${escape(sentence(state))}</h1>`;
+}
 // `view` is what the page adds to the state (flow.mjs names it); without it the state of now is drawn alone.
 export function draw(state, view = {}) {
-  const dark = new Map(view.history?.projects.map((p) => [p.key, p.unknown]));
-  const shown = { ...state, projects: state.projects.map((p) => ({ ...p, unknown: [...new Set([...p.unknown, ...(dark.get(p.key) ?? [])])] })) };
+  const shown = known(state, view);
   const busy = view.history ? amount(view.history, Date.parse(state.at)) : state.projects.reduce((n, p) => n + working(p).length + (p.landing ? 1 : 0), 0);
-  const then = past(view) ? `<span class="fun-then">${clockOf(view.at)}, ${agoOf(view.at, nowOf(view))}</span> ` : '';
-  return `<h1 class="fun-now" id="fun-now-said" tabindex="-1">${then}${escape(sentence(state))}</h1><span class="fun-pulse${busy ? '' : ' still'}" style="--beat:${(6 / Math.sqrt(busy || 1)).toFixed(1)}s" aria-hidden="true"></span>`
-    + `<div class="fun-parts">${PARTS.map((draws) => draws(shown, view)).join('')}</div>${strip(view)}`;
+  return `${headline(state, view)}<span class="fun-pulse${busy ? '' : ' still'}" style="--beat:${(6 / Math.sqrt(busy || 1)).toFixed(1)}s" aria-hidden="true"></span>`
+    + `<div class="fun-parts" data-key="parts">${PARTS.map((draws) => draws(shown, view)).join('')}</div>${strip(view)}`;
 }

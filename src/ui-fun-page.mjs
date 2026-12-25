@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { draw } from './ui-assets/fun/draw.mjs';
+import { chooser } from './ui-assets/fun/world-draw.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { nowReader } from './ui-fun-data.mjs';
 import { doneReader } from './ui-fun-done.mjs';
@@ -13,7 +14,7 @@ import { barePage, releaseBanner } from './ui-shell.mjs';
 import { funWorlds } from './ui-fun-worlds.mjs';
 
 const BASE = '/hb-ui/fun/', TYPES = { '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'place.mjs', 'flow.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs'].flatMap((name) => {
+const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'place.mjs', 'flow.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs', 'world.css', 'world-mode.mjs', 'world-choice.mjs', 'world-page.mjs', 'world-facts.mjs', 'world-draw.mjs', 'world-card.mjs'].flatMap((name) => {
   try { return [[name, fs.readFileSync(path.join(builderRoot, 'src', 'ui-assets', 'fun', name), 'utf8')]]; } catch { return []; }
 }));
 const ANSWERS = { 'now.json': nowReader, 'history.json': historyReader, 'done.json': doneReader };
@@ -25,9 +26,9 @@ function page(projects, chosen, state, { boot, notice, worlds }) {
   const filter = projects.length < 2 ? '' : `<nav class="fun-filter" aria-label="Project">${link('/fun', 'All projects', !chosen)}${projects.map((p) => link(`/fun?project=${encodeURIComponent(p.key)}`, p.name, p === chosen)).join('')}</nav>`;
   return barePage({
     title: `Fun mode · ${chosen?.name ?? (projects.length > 1 ? 'All projects' : projects[0].name)}`, scene: 'figure', boot,
-    head: [...FILES.keys()].filter((name) => name.endsWith('.css')).map((name) => `<link rel="stylesheet" href="${BASE}${name}">`).join(''),
-    body: `<div class="fun-page"><header class="fun-top"><a class="fun-back" href="/">Back to the panel</a>${filter}</header>
-${notice ? releaseBanner(notice) : ''}<p class="fun-lost" id="fun-lost" role="status" hidden></p>
+    head: [...FILES.keys()].filter((name) => name.endsWith('.css') && (worlds || name !== 'world.css')).map((name) => `<link rel="stylesheet" href="${BASE}${name}">`).join(''),
+    body: `<div class="fun-page"><header class="fun-top"><a class="fun-back" href="/">Back to the panel</a>${worlds ? chooser(worlds, chosen?.key) : ''}${filter}</header>
+${notice ? releaseBanner(notice) : ''}<p class="fun-lost" id="fun-lost" role="status" hidden></p>${worlds ? '<p class="fun-lost" id="fun-world-said" role="status" hidden></p>' : ''}
 <main class="main" id="fun-stage">${draw(state)}</main></div>
 <div class="fun-sky" id="fun-moments" aria-hidden="true"></div><p class="sr-only" id="fun-said" role="status"></p><div class="fun-about" id="fun-about" role="tooltip" hidden></div>
 ${data('fun-first', state)}${worlds ? data('fun-worlds', worlds) : ''}<script type="module" src="${BASE}page.mjs"></script>`,

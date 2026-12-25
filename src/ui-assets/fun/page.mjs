@@ -15,6 +15,8 @@ const stage = byId('fun-stage'), bubble = byId('fun-about'), sky = byId('fun-mom
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const at = (key) => stage.querySelector(`a[data-key="${CSS.escape(key)}"]`);
 let state = JSON.parse(byId('fun-first').textContent), drawn = draw(state), ahead = Date.parse(state.at) - Date.now();
+// The 3D world behind this page (world-mode.mjs), or null; it is told of every project, so `all` is the last whole answer.
+let over = null, all = state, done = null;
 const view = { history: null, at: null, way: null, playing: false }, now = () => Date.now() + ahead;
 
 // Makes `old` read as `next` and keeps every element that stays, so the focus and an open fold stay with it.
@@ -49,7 +51,10 @@ function redraw(html) {
 function render() {
   view.playing = replay.playing;
   stage.classList.toggle('playing', view.playing);
-  redraw(draw(view.at === null ? state : stateAt(state, view.history, view.at), view));
+  const shown = view.at === null ? state : stateAt(state, view.history, view.at);
+  over?.tell({ now: all, state: shown, view });
+  stage.classList.toggle('folded', Boolean(over?.folded));
+  redraw(over?.shown ? over.draw(shown, view) : draw(shown, view));
   // A handle somebody has moved keeps its own value, whatever its attribute says.
   const handle = byId('fun-handle');
   if (handle) handle.value = handle.getAttribute('value');
@@ -154,9 +159,11 @@ addEventListener('scroll', again, { passive: true });
 
 async function ask() {
   try {
-    const answer = await fetch(`/hb-ui/fun/now.json${location.search}`, { signal: AbortSignal.timeout(20000) });
+    const answer = await fetch(`/hb-ui/fun/now.json${over ? '' : location.search}`, { signal: AbortSignal.timeout(20000) });
     if (!answer.ok) throw new Error('no answer');
-    const next = await answer.json();
+    all = await answer.json();
+    const next = over ? { ...all, projects: all.projects.filter((p) => p.key === state.projects[0].key) } : all;
+    if (!next.projects.length) throw new Error('the project is gone');
     lost.hidden = true;
     take(next);
   } catch {
@@ -184,4 +191,8 @@ async function askHistory() {
 const hidden = () => document.hidden, asking = [asker({ ask, hidden }), asker({ ask: askHistory, hidden, everyMs: HISTORY_MS })];
 document.addEventListener('visibilitychange', () => asking.forEach((a) => a.seen()));
 asking.forEach((a) => a.start());
-finishedWork({ box: byId('fun-done'), state: () => state, morph });
+finishedWork({ box: byId('fun-done'), state: () => state, morph, told: (next) => { done = next; over?.finished(next); } });
+if (byId('fun-worlds')) {
+  over = await (await import('./world-mode.mjs')).worldMode({ stage, changed: render });
+  if (over) { if (done) over.finished(done); render(); }
+}

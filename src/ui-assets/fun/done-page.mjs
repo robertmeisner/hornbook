@@ -1,20 +1,23 @@
 // The finished work of Fun mode in the browser (DH-2890): it asks for everything once and then only for what is new,
 // opens the day a person chooses with the mouse, by touch or with the arrow keys, and searches while they type.
 import { asker } from './ask.mjs';
-import { dayAfter, openTasks, take } from './days.mjs';
+import { dayAfter, find, finishedDays, openTasks, take } from './days.mjs';
 import { drawDone } from './done.mjs';
 
 // The backlog is read again about once a minute, so a finished task is at most this much later here.
 const EVERY_MS = 15000, SOON_MS = 1000;
 
-// `state` gives the page's state of now and `morph` lays a drawing over what stands there (page.mjs).
-export function finishedWork({ box, state, morph }) {
+// `state` gives the page's state of now and `morph` lays a drawing over what stands there (page.mjs). `told` hears what is
+// kept, found and open, so a 3D world shows the same.
+export function finishedWork({ box, state, morph, told = () => {} }) {
   let kept = null, day = null, opened = false, text = '', drawn = '';
   const strip = () => box.querySelector('.fun-days');
   const button = () => day && box.querySelector(`[data-day="${day}"]`);
 
   function show() {
     if (!kept) return;
+    const all = [...kept.tasks.values()], own = opened && finishedDays(all, kept.at).days.find((d) => d.day === day);
+    told({ tasks: kept.tasks, problems: kept.problems, found: text.trim() ? find(all, text) : null, day: own || null });
     const now = state(), html = drawDone({ kept, open: openTasks(now), several: now.projects.length > 1, day, opened, text });
     if (html === drawn) return;
     const was = strip(), end = !was || was.scrollLeft + was.clientWidth >= was.scrollWidth - 2;
@@ -42,7 +45,7 @@ export function finishedWork({ box, state, morph }) {
   });
   box.addEventListener('keydown', (e) => {
     const from = e.target.closest('.fun-day')?.dataset.day;
-    if (e.key === 'Escape' && opened && e.target.closest('.fun-day,.fun-opened')) go(day, { open: false });
+    if (e.key === 'Escape' && opened && e.target.closest('.fun-day,.fun-opened')) { e.preventDefault(); go(day, { open: false }); }
     if (!from || e.altKey || e.ctrlKey || e.metaKey) return;
     const days = box.querySelectorAll('[data-day]');
     const to = { ArrowLeft: dayAfter(from, -1), ArrowRight: dayAfter(from), Home: days[0].dataset.day, End: days[days.length - 1].dataset.day }[e.key];

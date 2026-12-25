@@ -130,6 +130,14 @@ test('setting: continue takes codex only, with both limits as whole numbers in r
   }
 });
 
+test('setting: lessThinking takes S, M or off, and another value is refused with the allowed ones', () => {
+  for (const lessThinking of ['S', 'M', 'off']) assert.equal(agentPoolProblem({ total: 2, lessThinking }), null, lessThinking);
+  for (const lessThinking of ['L', 's', '', true, null]) {
+    assert.match(agentPoolProblem({ total: 2, lessThinking }), /^agentPool\.lessThinking must be "S", "M" or "off"$/);
+    assert.throws(() => validate({ name: 'x', version: '0.0.1', components: {}, agentPool: { total: 2, lessThinking } }), /agentPool\.lessThinking must be "S", "M" or "off"/);
+  }
+});
+
 test('carried: the next implement agent of another run continues the idle session in its own folder', posixOnly, async () => {
   const env = poolEnv(project({ total: 2, continue: { codex: LIMITS } }));
   const first = await once(env, 'implement', startReq('/work/run-a'));

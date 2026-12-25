@@ -35,6 +35,12 @@ test('a profiled run records its effective effort', () => {
   assert.deepEqual(efforts(record), { effort: 'medium', effortSource: 'profile build', releaseEffort: 'low' });
 });
 
+test('a run the economy pump started lower records economy as the source', () => {
+  const { r, record } = provenance('medium (economy)');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(efforts(record), { effort: 'medium', effortSource: 'economy', releaseEffort: 'low' });
+});
+
 test('without HB_RUN_EFFORT the record names the manifest effort', () => {
   const { r, record } = provenance(undefined);
   assert.equal(r.status, 0, r.stderr);

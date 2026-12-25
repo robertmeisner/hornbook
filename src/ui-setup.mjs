@@ -707,7 +707,7 @@ function settingsPart(project, { release, manifest, settings, brief }) {
 
 // DH-2959: the space the worktrees of ended runs keep, as Overview tells it: the saved estimate, never a scan of its own.
 const spacePart = (project, { space }) => part(project, { id: 'space', title: 'Worktree space', sources: [{ label: 'the saved estimate of hb clean' }],
-  body: `<p>${space}</p><p class="note">Renew the estimate in a terminal with <code>${RENEW_SPACE}</code>.</p>` });
+  body: `<p>${space}</p><p class="note">Refresh the estimate in a terminal with <code>${RENEW_SPACE}</code>.</p>` });
 
 function rolesPart(project, { start, brief }) {
   let body = '';

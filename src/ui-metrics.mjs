@@ -27,6 +27,7 @@ import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
 import { ago, chip, details, escapeHtml as esc, howLink, label, panel, problems, table, tabs } from './ui-components.mjs';
 import { duration, money, percent, tokenText, tokens as tokenCount, unitsJoined } from './ui-numbers.mjs';
+import { sideBySide } from './ui-metrics-projects.mjs';
 import { missedBuilds, runRecorded } from './ui-metrics-reasons.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { NOUN } from './ui-workflows.mjs';
@@ -870,14 +871,24 @@ function dashboard(project, p, when, asked, compare, trend, picker) {
   return `<div class="picker dash-cohort">${label('Cohort')}${how('the-model-cohort')}${link(entryOf(key))}${share}${more}</div>${tiles(p, key, trend, how)}${part('metrics-misses', missed.pending, missed.html)}${picker}<div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
 }
 
-function metricsPage(project, query, read, signal, now) {
+// DH-2959: every project of the panel side by side, as Overview shows it. Another project is read only once somebody opens it.
+function allProjects(project, projects, query, when, read, signal, now) {
+  if (projects.length < 2) return '';
+  const how = howLink(project.key, 'metrics', 'all-projects-side-by-side'), asked = [...when.params, ['cohort', query.get('cohort')]];
+  const at = (params) => `${esc(addr(project.key, '', params))}#metrics-projects`;
+  if (query.get('projects') !== '1') return part('metrics-projects', false, `<p class="ov-line metrics-projects"><a href="${at([['projects', '1'], ...asked])}">All projects side by side</a>${how}</p>`);
+  const sides = sideBySide(projects.filter((p) => !p.error), read, now, signal), unread = projects.filter((p) => p.error).map((p) => p.name);
+  return part('metrics-projects', sides.includes('aria-busy'), `<section class="panel ov-quality metrics-projects"><div class="ov-line"><h2>All projects side by side</h2>${how}<a href="${at(asked)}">Close</a></div>${sides}${unread.length ? `<p class="meta">Cannot be read: ${esc(unread.join(', '))}.</p>` : ''}</section>`);
+}
+
+function metricsPage(project, query, read, signal, now, projects) {
   const when = periodOf(query, now);
   const picker = periodPicker(project.key, when);
   // The Period picker sits in the head unless the dashboard draws it after its tiles.
   const head = (body, withPicker = true, pending = false, shown = []) => live(`<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}
 ${details('About this page', `<p>Read-only: this page shows what <code>hb metrics</code> reports and computes no measure; it only sets a reported value beside the previous period's to say lower, higher or same and whether that is better or worse, and gives each tile's change over six weekly reports the same way, with its percent of the first week. The Cohort line names the runs the numbers cover and counts them among all runs of the period; runs without a readable record are not counted.</p>
 <p class="stable">Stable link: <a class="stable-link" href="${esc(addr(project.key, '', when.params))}">${esc(addr(project.key, '', when.params))}</a>. The period is <code>?days=</code> (7, 14 or 30) or <code>?since=</code> and <code>?until=</code> (UTC); without them the last seven days. Each report is read on the first request that needs it and kept, also for the next start of <code>hb ui</code>. Two reports are read at a time, never two of one project; the others say that they wait. A request that comes ${esc(STALE_MS / 60000)} minutes or more after the last read ended gets the kept report at once, with its age, and has a new one made; this page then changes the numbers and their age together. A report that makes no progress for ${esc(SILENCE_MS / 60000)} minutes is stopped, and the next one goes on from what was read.</p>`)}
-${metricTabs(project.key, when.params, '')}${problems(when.notes)}${ageLine(shown, now)}${part('metrics-report', pending, `${withPicker ? picker : ''}${body}`)}`);
+${metricTabs(project.key, when.params, '')}${problems(when.notes)}${ageLine(shown, now)}${part('metrics-report', pending, `${withPicker ? picker : ''}${body}${allProjects(project, projects, query, when, read, signal, now)}`)}`);
   if (when.problems.length) return head(problems(when.problems));
   const only = query.get('cohort') && query.get('group') ? { cohort: query.get('cohort'), group: query.get('group') } : null;
   // DH-1571: the request demands its reads, the report first, then the comparison and the trend; each is kept.
@@ -1048,6 +1059,7 @@ table.metrics.compare td{white-space:nowrap;font-variant-numeric:tabular-nums}
 .trend-finding{font-size:var(--text-xs);color:var(--muted)}
 .metrics-age{margin:0 0 10px;font-size:var(--text-sm);color:var(--muted);overflow-wrap:anywhere}
 .metrics-age:empty{display:none}
+.metrics-projects{margin:var(--space-4) 0 0}
 .trend-note{margin:0 0 14px;font-size:var(--text-sm);color:var(--muted)}
 @keyframes cm-bar{from{transform:scaleX(0)}}
 @keyframes cm-split{from{opacity:0;transform:translate3d(0,12px,0);filter:blur(4px);text-shadow:-6px 0 var(--ca-1),6px 0 var(--ca-2)}}
@@ -1072,13 +1084,13 @@ export const METRICS_VIEW = {
   label: 'Metrics',
   manual: 'metrics',
   icon: ICON,
-  help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. It is read-only and computes nothing. The line above the numbers says how old they are and whether a new report is being made. The Cohort line says which runs they cover and how many of all runs of the period; runs without a readable record are not counted. A model setup is unknown when a run names no release, when its release is no longer kept or does not show its models, when the profile it ran with is not recorded, or when a step ran another model or effort than its release sets.',
+  help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. It is read-only and computes nothing. The line above the numbers says how old they are and whether a new report is being made. The Cohort line says which runs they cover and how many of all runs of the period; runs without a readable record are not counted. A model setup is unknown when a run names no release, when its release is no longer kept or does not show its models, when the profile it ran with is not recorded, or when a step ran another model or effort than its release sets. All projects side by side, at the end, compares the first-pass rate, the cost per task and the six-week trend of every project; it is read only when you open it.',
   style: STYLE,
   keepOnSwitch: true,
-  route({ project, parts, query, ctx, metrics = readMetrics, signal }) {
+  route({ project, projects = [project], parts, query, ctx, metrics = readMetrics, signal }) {
     if (parts[2] !== 'metrics') return null;
     const now = ctx?.now ?? Date.now();
-    if (parts.length === 3) return drawn(project, () => metricsPage(project, query, metrics, signal, now));
+    if (parts.length === 3) return drawn(project, () => metricsPage(project, query, metrics, signal, now, projects));
     if (parts.length === 4 && Object.hasOwn(VIEWS, parts[3])) return drawn(project, () => ladderView(project, parts[3], query, metrics, signal, now));
     return null;
   },

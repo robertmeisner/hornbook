@@ -80,7 +80,8 @@ test('every relative link in the README and the docs reaches an existing file an
   assert.deepEqual(problems, []);
 });
 
-const over600 = (file, text) => text.replace(/\n$/, '').split('\n').length > 600;
+// Rebuilt from no pages, the index keeps all but the generated entries, so only src/guide-index.mjs knows where they are.
+const over600 = (file, text) => (file === 'guide.md' ? guideFile.guideIndex(text, {}) : text).replace(/\n$/, '').split('\n').length > 600;
 
 test('the guide is its index and the topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
   assert.deepEqual(fs.readdirSync(path.join(DOCS, 'guide')).filter((f) => !f.endsWith('.md')), [MANUAL]);

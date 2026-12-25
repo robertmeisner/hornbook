@@ -117,7 +117,7 @@ export function endedAttempts(p, { journal, listed, active }, now, readRecord = 
   for (const [i, r] of listed.entries()) {
     if (r.verdict !== 'running') continue;
     const launch = journal.launches.get(r.run);
-    const task = taskOfRun(launch) ?? r.task ?? taskIdInRun(active[i].user_message);
+    const task = taskOfRun(launch) ?? r.task ?? taskIdInRun(active?.[i]?.user_message ?? '');
     remember(task, r.workflow ?? launch?.workflow, r.run, r.started, 'Running now');
   }
   return failures.map((v) => {

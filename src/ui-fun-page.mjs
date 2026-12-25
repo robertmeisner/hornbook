@@ -8,16 +8,17 @@ import { draw } from './ui-assets/fun/draw.mjs';
 import { PLAIN, addressOf, chooser, projectChoice } from './ui-assets/fun/world-draw.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { nowReader } from './ui-fun-data.mjs';
+import { dayReader } from './ui-fun-day.mjs';
 import { doneReader } from './ui-fun-done.mjs';
 import { historyReader } from './ui-fun-history.mjs';
 import { builderRoot } from './identity.mjs';
 import { funWorlds } from './ui-fun-worlds.mjs';
 
 const BASE = '/hb-ui/fun/', TYPES = { '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'place.mjs', 'flow.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs', 'world.css', 'world-mode.mjs', 'copy.mjs', 'world-choice.mjs', 'world-page.mjs', 'world-facts.mjs', 'world-draw.mjs', 'world-card.mjs', 'sound-switch.mjs', 'sound-choice.mjs', 'sound.mjs'].flatMap((name) => {
+const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'place.mjs', 'flow.mjs', 'projects.mjs', 'media-icons.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs', 'world.css', 'world-mode.mjs', 'copy.mjs', 'world-choice.mjs', 'world-page.mjs', 'world-facts.mjs', 'world-draw.mjs', 'world-card.mjs', 'sound-switch.mjs', 'sound-choice.mjs', 'sound.mjs'].flatMap((name) => {
   try { return [[name, fs.readFileSync(path.join(builderRoot, 'src', 'ui-assets', 'fun', name), 'utf8')]]; } catch { return []; }
 }));
-const ANSWERS = { 'now.json': nowReader, 'history.json': historyReader, 'done.json': doneReader };
+const ANSWERS = { 'now.json': nowReader, 'history.json': historyReader, 'done.json': doneReader, 'day.json': dayReader };
 
 const data = (id, value) => `<script type="application/json" id="${id}">${JSON.stringify(value).replace(/</g, '\\u003c')}</script>`;
 

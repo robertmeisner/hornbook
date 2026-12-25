@@ -5,13 +5,16 @@
 import { heavyCheckSettings, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { STATUSES } from '../components/backlog/lib/format.mjs';
 import { listArgs } from './ui-backlog.mjs';
+import { repeatsBacklog } from './ui-components.mjs';
 import { landingReader } from './ui-fun-landing.mjs';
+import { othersOf, projectFacts, reportsReader, unlisted } from './ui-fun-projects.mjs';
 import { runsReader } from './ui-fun-runs.mjs';
 import { KEPT_MS, LATELY_MS, releaseReader, stepsReader } from './ui-fun-watch.mjs';
+import { ACTIONS } from './ui-overview-facts.mjs';
+import { allArgs } from './ui-tasks.mjs';
 
 // How long the first look waits for a project that is still being read, and a later one while the last answer stands.
 export const FIRST_MS = 2000, PATIENCE_MS = 50;
-const WAITS = { Acceptance: 'accept its result', Decision: 'answer its question', 'PO approval': 'approve it as ready to build' };
 // What a receipt on the backlog says happened to its task, by the kind in its file name.
 const STEPS = {
   draft: 'a draft was written', grill: 'its text was examined', 'goal-fit': 'its goal was checked', 'po-decision': 'the product owner decided', 'owner-decision': 'a decision was made',
@@ -23,12 +26,12 @@ export const within = (promise, ms) => { let timer; return Promise.race([promise
 
 // `state` is the page server's (src/ui.mjs). The reader answers the state of now for the projects given.
 export function nowReader(state) {
-  const now = () => state.now().getTime(), kept = new Map();
+  const now = () => state.now().getTime(), kept = new Map(), reports = reportsReader(state, now);
   let places = null;
   const readers = (project) => {
     if (!kept.has(project)) {
       const { dir } = project;
-      kept.set(project, { runs: runsReader(project, { ownRuns: state.ownRuns, now }), landing: landingReader(project, { now }), steps: stepsReader(dir, now), release: releaseReader(dir, now), tasks: null });
+      kept.set(project, { runs: runsReader(project, { ownRuns: state.ownRuns, now }), landing: landingReader(project, { now }), steps: stepsReader(dir, now), release: releaseReader(dir, now), facts: projectFacts(state, project, now), list: null, tasks: null, whole: false });
     }
     return kept.get(project);
   };
@@ -40,7 +43,8 @@ export function nowReader(state) {
     return places.value;
   };
 
-  async function read(project) {
+  // `alone` says that the page is about this project: only then it asks for the pump and tells the pace.
+  async function read(project, sources, alone) {
     const own = readers(project), unknown = [], at = now(), recent = (time) => at - Date.parse(time) <= LATELY_MS;
     const tryTo = async (fn, or, sentence) => { try { return await fn(); } catch { unknown.push(sentence); return or; } };
     if (state.starting.has(project)) await within(state.starting.get(project), FIRST_MS);
@@ -51,21 +55,31 @@ export function nowReader(state) {
     const { landing, lately: landed, unknown: dark } = await tryTo(own.landing, { landing: null, lately: [] }, 'its landing is not known');
     if (dark) unknown.push(dark);
     const steps = await tryTo(own.steps, [], 'the steps of its tasks are not known');
+    const { facts } = own, attempts = await tryTo(() => facts.attempts(runs ?? []), null, 'its failed runs cannot be read');
+    // A failed attempt is settled once its task is done or closed, which only the list of all tasks says.
+    const whole = Boolean(attempts?.some((a) => a.task));
     if (!project.error) {
-      const list = await within(state.read(project, listArgs(project)).then((r) => r.tasks, () => null), own.tasks ? PATIENCE_MS : FIRST_MS);
-      if (list) own.tasks = list;
+      const list = await within(state.read(project, whole ? allArgs(project) : listArgs(project)).then((r) => r.tasks, () => null), own.tasks ? PATIENCE_MS : FIRST_MS);
+      if (list && list !== own.list) Object.assign(own, { list, whole, tasks: list.filter((t) => t.stage !== 'DONE' && t.stage !== 'CLOSED') });
     }
     const tasks = project.error ? null : own.tasks;
     if (!tasks) unknown.push(pending ? 'its backlog is still being read' : 'its backlog cannot be read');
     else if (pending) unknown.push('what waits for a person there is still being read');
-    const titles = new Map((tasks ?? []).map((t) => [t.id, t.title]));
-    const waits = (project.needsYou ?? []).map((i) => ({ task: i.id, what: WAITS[i.outcome] ?? i.outcome ?? 'look at it' }));
+    const ready = pending ? null : tasks; // the history of a project that is still being read is not asked for
+    const titles = new Map((tasks ? own.list : []).map((t) => [t.id, t.title]));
+    const waits = (project.needsYou ?? []).map((i) => ({ task: i.id, what: ACTIONS[i.outcome] ?? i.outcome ?? 'look at it', media: facts.media(i.id) }));
     return {
       key: project.key, name: project.name, release: release ?? project.release ?? null,
+      // The first checkout of the same backlog, which tells what stands in it.
+      sameAs: (repeatsBacklog(project, state.projects) && state.projects.find((p) => !p.error && p.backlog === project.backlog)?.name) || null,
       waiting: project.error || pending ? null : waits.length, waits,
       stages: tasks && Object.fromEntries(STATUSES.filter((s) => s !== 'DONE').map((s) => [s, tasks.filter((t) => t.stage === s).length])),
-      tasks: tasks && tasks.filter((t) => t.stage !== 'DONE').map((t) => ({ id: t.id, title: t.title ?? null, stage: t.stage, priority: t.priority ?? null, holder: t.claimant ?? null })),
-      runs: runs?.map((r) => ({ ...r, title: titles.get(r.task) ?? null })) ?? null, landing,
+      tasks: tasks && tasks.map((t) => ({ id: t.id, title: t.title ?? null, stage: t.stage, priority: t.priority ?? null, holder: t.claimant ?? null })),
+      runs: runs?.map(({ begun, ...r }) => ({ ...r, title: titles.get(r.task) ?? null, over: facts.over({ ...r, begun }) })) ?? null, landing,
+      facts: {
+        done: project.error || pending ? null : (project.done ?? []).length, pile: facts.pile(ready), others: othersOf(project, sources),
+        open: attempts && (!whole || own.whole || !tasks) ? facts.open(attempts, own.list ?? []) : null, ...(alone && { flow: facts.flow(ready), pump: facts.pump() }),
+      },
       lately: [
         ...ended, ...landed, ...versions.map((v) => ({ kind: 'version', ...v })),
         ...steps.filter((s) => STEPS[s.step]).map((s) => ({ kind: 'step', ...s, says: STEPS[s.step] })),
@@ -75,9 +89,13 @@ export function nowReader(state) {
     };
   }
 
-  return async (projects) => {
+  // `about` names the project the page is about when it asks for all of them, as a page with a 3D world does.
+  return async (projects, query) => {
     state.look(projects);
-    const load = state.hostLoad?.latest();
-    return { at: state.now().toISOString(), computer: { cpu: Number.isFinite(load?.cpu) ? load.cpu : null, places: placesNow() }, projects: await Promise.all(projects.map(read)) };
+    const load = state.hostLoad?.latest(), sources = reports(), about = query?.get('about'), alone = (p) => (about ? p.key === about : projects.length === 1);
+    return { at: state.now().toISOString(), computer: { cpu: Number.isFinite(load?.cpu) ? load.cpu : null, places: placesNow() },
+      // The other systems whose reports are connected, or null; the projects reported there that have no row of their own.
+      systems: sources === undefined ? null : { usable: sources !== null, unlisted: projects === state.projects && !about ? unlisted(projects, sources) : [] },
+      projects: await Promise.all(projects.map((p) => read(p, sources, alone(p)))) };
   };
 }

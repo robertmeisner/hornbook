@@ -43,7 +43,7 @@ export class Strings {
     );
     this.mesh.frustumCulled = false;
     kit.scene.add(this.mesh);
-    // with a gap in the records the hour is a thing of its own, on the string from which most of the work goes on
+    // a calm hour and one with a gap in its records are told in words, on the string from which most of the work goes on
     this.hour = { id: 'extra:hour', at: new THREE.Vector3(), size: 0.7, side: 'above', rank: 320, words: null };
     this.#tie(WAYS);
     this.hour.at.copy(this.places[WAYS.indexOf('ready>build')].along[7]);
@@ -91,19 +91,19 @@ export class Strings {
     const { ink } = this.kit;
     return isBack(way) ? ink.amber : way === 'done>version' ? ink.gold : ink.station(way.split('>')[1]);
   }
-  /** The ways of the last hour. since: from when on they are on record, or null for the whole hour; none at all: nobody knows of any. */
+  /** The ways of the last hour. since: from when on they are on record, or null for the whole hour: then no way at all is a calm hour. */
   set(flows, since, instant) {
     const fresh = flows.map((f) => f.id.slice(4)).filter((name) => !this.paths[name]);
     if (fresh.length) this.#tie(fresh);
-    this.open = !flows.length || since !== null;
-    this.hour.words = !this.open
-      ? null
+    this.open = since !== null;
+    this.hour.words = this.open
+      ? {
+          head: 'A part of the last hour is not known',
+          text: `The steps of the tasks are on record only from ${clock(since)}: few birds do not mean a calm hour`,
+        }
       : flows.length
-        ? {
-            head: 'A part of the last hour is not known',
-            text: `The steps of the tasks are on record only from ${clock(since)}: few birds do not mean a calm hour`,
-          }
-        : { head: 'The last hour is not known', text: 'No step of a task is on record for it, so the strings between the flags are only pencilled' };
+        ? null
+        : { head: 'No task moved in the last hour', text: 'So no bird is on the strings between the flags' };
     this.names.forEach((name, i) => {
       const w = flows.find((x) => x.id === `way:${name}`),
         n = this.now[i];
@@ -153,7 +153,7 @@ export class Strings {
     return n;
   }
   things() {
-    return this.open ? [...this.places, this.hour] : this.places;
+    return this.hour.words ? [...this.places, this.hour] : this.places;
   }
 }
 export const MASTS = HARBOURS.filter((k) => k !== 'landing');

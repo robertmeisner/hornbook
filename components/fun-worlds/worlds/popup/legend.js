@@ -39,7 +39,7 @@ export const legend = [
   { sign: '◯', means: 'The balloon carries the version in use. A new version blows up a new one.' },
   {
     sign: '┄',
-    means: 'Grey scales are test files whose number is not known, and dashed strings an hour of which nothing is known.',
+    means: 'Grey scales are test files whose number is not known, and dashed strings an hour that is on record only in part.',
   },
   { sign: '✉', means: 'Amber letters in front of the book wait for you.' },
 ];

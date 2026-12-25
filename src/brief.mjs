@@ -7,6 +7,7 @@ import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, che
 import { waitOf } from '../components/backlog/lib/heavy-checks.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
+import { noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT } from '../components/backlog/lib/no-harness.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
 import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
@@ -32,6 +33,7 @@ import { loweredClause } from './pump-priority.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
 import { coverageLines, coveragePart } from './test-coverage.mjs';
 import { agentSession, liveSessionLines, liveSessions } from './session.mjs';
+export { noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT };
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -43,21 +45,6 @@ export const errorLine = (stderr) => String(stderr ?? '').split(/\r?\n/).find((l
 const part = (read) => {
   try { return read(); } catch (e) { return { unavailable: firstLine(e.message) }; }
 };
-
-// --- no harness yet ---
-
-// None of the files an installation writes exists, so there is nothing to read and no script to run.
-export const noHarnessProject = (project) => !exists(manifestPath(project))
-  && !exists(statePath(project, 'active.json')) && !exists(statePath(project, 'bin/task.mjs'));
-
-// The install question comes first, where an agent meets hb in a project that has none: the person decides.
-const SETUP = 'first ask the person whether this project uses the hb shared on this machine (one update moves every project to a new hb) or keeps its own (npm install --save-dev <the hornbook folder>, run as npx hb; it changes only when this project updates it), and install nothing before the answer; then run hb init (--local-remote if there is no origin), then hb apply --as <host>:<name>';
-// migrate writes the people of the old list into roles, so the person runs it as themselves (RECORDING).
-const IMPORT = 'a project with its own backlog: a non-empty backlog/ folder is moved aside before hb apply (it is not imported); the person then imports a Markdown task list one time, as themselves, since it writes their names into roles (an agent shows them the line): hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>';
-
-// `hb brief` prints the block; the `hb task` forwarder prints the same route as one line.
-export const NO_HARNESS_TEXT = `no harness yet\n  ${SETUP}\n  ${IMPORT}`;
-export const NO_HARNESS_LINE = `hb: this project has no harness yet; ${SETUP}; ${IMPORT}`;
 
 // --- backlog ---
 

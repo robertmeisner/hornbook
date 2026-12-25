@@ -8,7 +8,7 @@
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
 import { pumpStarts } from './pump-starts.mjs';
-import { closeTasks, gatherWait, landingTasks, waitLine } from './pump-gather.mjs';
+import { LANE, closeTasks, gatherWait, landingTasks, waitLine } from './pump-gather.mjs';
 import { runStep } from './run-step.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
 import { spawn } from 'node:child_process';
@@ -86,9 +86,8 @@ const RELEASE_FILES = new Set(['hornbook.lock.json', 'hornbook.json', 'package.j
 const RELEASE_DIRS = ['.hornbook/', '.claude/skills/', '.agents/skills/', '.archon/workflows/'];
 const releaseWrites = (files) => !files?.length || files.some((f) => RELEASE_FILES.has(f) || RELEASE_DIRS.some((d) => f.startsWith(d)));
 export const GROOMS = 2;
-// A lane under --land takes at most this many tasks unless --lane or the project's pump.lane names another size from 1
+// A lane under --land takes at most LANE tasks unless --lane or the project's pump.lane names another size from 1
 // to LANE_MAX (DH-1725).
-const LANE = 5;
 export const LANE_MAX = 30;
 export const laneSizeOk = (n) => Number.isInteger(n) && n >= 1 && n <= LANE_MAX;
 const CYCLES = 360;

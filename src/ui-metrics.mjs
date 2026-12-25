@@ -542,7 +542,9 @@ function finding(now, before, format, better) {
 const wholeRow = (w, id, key) => (w?.rows ?? []).find((r) => r.measureId === id && r.cohort === key && isWhole(r));
 // The project's own full-suite row (lane and integration runs and runs with no model work), never a model cohort's build-side row.
 const suiteRow = (w) => (w?.rows ?? []).find((r) => r.measureId === 'timing.suite.ms' && r.cohort === 'none' && r.dimensions?.tier === 'full' && r.dimensions?.check === 'test' && Object.keys(r.dimensions).length === 2);
-// The six tiles, each reading its figure from one window for the shown cohort; three answer a question against the
+// Whether landing got cheaper (DH-2970), for the whole project; `landings` tiles are left out of a project that landed nothing.
+const landingRow = (w, id, scale = 1) => { const r = wholeRow(w, id, 'none'); return r && { ...r, value: known(r.value) ? r.value * scale : null }; };
+// The tiles, each reading its figure from one window for the shown cohort; three answer a question against the
 // previous period, and Spend (DH-1747, the cohort's whole task.usd row, never a sum across cohorts) is compared with it too.
 // `better` is the direction that is good; `project` marks the tile that reads the project's own row rather than the cohort's.
 // DH-2884: `own` marks the two sums of money whose label says they are the cohort's, not the project's.
@@ -553,6 +555,8 @@ const TILES = [
   { label: 'Cost per task', get: (w, key) => w?.headline?.[key]?.usdPerTask, format: 'usd', question: 'Are they cheaper?', better: 'lower', own: true },
   { label: 'Spend', get: (w, key) => wholeRow(w, 'task.usd', key), format: 'usd', compare: true, better: 'lower', own: true },
   { label: 'Suite time', get: suiteRow, format: 'duration', project: true, better: 'lower' },
+  { label: 'Tasks per landing', get: (w) => landingRow(w, 'landing.tasks_per_landing'), format: 'rounds', compare: true, project: true, landings: true, better: 'higher' },
+  { label: 'Check time per landed task', get: (w) => landingRow(w, 'landing.check_minutes_per_task', 60000), format: 'duration', compare: true, project: true, landings: true, better: 'lower' },
 ];
 
 // DH-2884: what the marks of activated releases are, with the mark itself, drawn once beside the marks and only with them.
@@ -561,9 +565,9 @@ const releaseKey = (marks) => (marks.length ? '<span class="release-key"><svg st
 
 // how: the manual link for an anchor. DH-2897: above the tiles stands only what their trend's marks are, with its "?".
 function tiles(p, key, trend, how) {
-  return part('metrics-trend', trend.pending, `${trend.read && trend.marks.length ? `<p class="dash-how">${releaseKey(trend.marks)}${how('the-six-week-trend-and-release-ticks')}</p>` : ''}<div class="dash-tiles">${TILES.map((t) => {
+  return part('metrics-trend', trend.pending, `${trend.read && trend.marks.length ? `<p class="dash-how">${releaseKey(trend.marks)}${how('the-six-week-trend-and-release-ticks')}</p>` : ''}<div class="dash-tiles">${TILES.filter((t) => !t.landings || t.get(p.current) || t.get(p.previous)).map((t) => {
     const stat = t.get(p.current, key);
-    const note = t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
+    const note = t.landings ? `the whole project, ${stat?.sampleSize ?? 0} landings` : t.project ? (stat ? "the project's full-suite time" : 'no full-suite run was recorded') : `sample ${stat?.sampleSize ?? 0}`;
     const compared = t.question || t.compare ? finding(stat, t.get(p.previous, key), t.format, t.better) : null;
     // DH-1852: the question, finding, sample and six-week caption are the tile's hover text, one per line.
     const title = [t.question && esc(t.question), compared?.detail, esc(note), trend.read && plain(trendFinding(trendValues(t, trend, key), t.better))].filter(Boolean).join('\n');

@@ -1,6 +1,9 @@
 // DH-2970: whether hb pump --land lands the ready tasks now or waits for one that is about to be ready, so they share one
 // landing and its check. Pure: the pump gives the facts and the time, and the replay of past days gives its own.
-import { landedTasks } from './lane.mjs';
+import { landedTasks } from './metrics-landings.mjs';
+
+// How many tasks the pump lands together at most, where neither --lane nor pump.lane says.
+export const LANE = 5;
 
 // The steps of a build before its checks and reviews begin, and the fix that sends it back; a loop's step carries its round.
 const IMPLEMENTING = /^(provenance|implement(-.*)?|fix)$/;

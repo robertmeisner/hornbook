@@ -123,9 +123,10 @@ test('the Metrics view shows both figures for the whole project, beside the peri
   const report = { schemaVersion: 2, measures: {}, projects: [{ project: '/p', coverage: {}, cohortChange: { onlyCurrent: [], onlyPrevious: [] },
     cohorts: [{ key: KEY, workflow: 'hornbook-task', steps: [{ step: 'implement', provider: 'claude', model: 'claude-opus-5-5', class: 'frontier', effort: 'high' }] }],
     current: windowOf('2026-12-02T00:00:00.000Z', '2026-12-09T00:00:00.000Z', 1.7, 5.7), previous: windowOf('2026-11-25T00:00:00.000Z', '2026-12-02T00:00:00.000Z', 4.9, 6.2) }] };
+  const project = { key: 'overhead', dir: '/nowhere' }; // one object, as the view keeps the reports of each
   let html;
   for (let i = 0; i < 100 && (html === undefined || html.includes(' data-pending>')); i++) {
-    html = await METRICS_VIEW.route({ project: { key: 'overhead', dir: '/nowhere' }, parts: ['p', 'overhead', 'metrics'], query: new URLSearchParams(), ctx: { now: NOW }, metrics: async () => report });
+    html = await METRICS_VIEW.route({ project, parts: ['p', 'overhead', 'metrics'], query: new URLSearchParams(), ctx: { now: NOW }, metrics: async () => report });
     await new Promise((resolve) => setImmediate(resolve));
   }
   const tiles = [...html.matchAll(/<div class="tile"[^>]*>([\s\S]*?)<\/div>/g)].map(([, inner]) => inner.replace(/<title>[\s\S]*?<\/title>/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());

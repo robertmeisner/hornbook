@@ -32,6 +32,8 @@ import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
 import { movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine, pumpUp } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 import { waitLine } from './pump-gather.mjs';
+import { overheadLine } from './landing-overhead.mjs';
+import { primaryOf } from './changes.mjs';
 import { loweredClause } from './pump-priority.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
 import { coverageLines, coveragePart } from './test-coverage.mjs';
@@ -805,6 +807,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   });
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const pumpSettings = readJson(manifestPath(project), null)?.pump;
+  const landingOverhead = overheadLine(primaryOf(project) ?? project, { now: nowMs, lane: pumpSettings?.lane, byHand: Boolean(route.key) });
   const landYes = landYesOf(pumpSettings?.landAfterYes, tasks);
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
@@ -824,6 +827,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
     nextMoves: moves,
     ...(landYes.length && { landYes }),
+    ...(landingOverhead && { landingOverhead }),
     ...(route.key && { privatePump: privatePump(route.alias, as ?? undefined) }),
     release, runs, lane, staleBranches, backlog, flow, changed,
     implementGuidance: part(() => implementGuidance(project)),
@@ -1033,6 +1037,7 @@ export function briefText(result, now = new Date().toISOString()) {
   if (result.nextMoves) lines.push(...movesLines(result.nextMoves));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   if (result.monitor) lines.push(monitorLine(result.monitor), pumpLine(result.monitor));
+  if (result.landingOverhead) lines.push(result.landingOverhead);
   if (result.privatePump) lines.push(privatePumpLine(result.privatePump));
   if (result.retro) lines.push(retroLine(result.retro));
   section(lines, 'release', releaseRows(result.release));

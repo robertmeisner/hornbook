@@ -77,6 +77,7 @@ export function fastLaneEmptyFields(task) {
   ];
 }
 const harnessReason = (file) => `planned path is harness-managed: ${file}`;
+const sensitiveReason = (file) => `planned path names a sensitive area: ${file}`;
 
 function plannedClass(file, project) {
   const path = file.replaceAll('\\', '/');
@@ -90,6 +91,12 @@ function plannedClass(file, project) {
 export function fastLaneHarnessProblem(task, project) {
   const managed = plannedPaths(task).filter((file) => plannedClass(file, project) === 'harness');
   return managed.length ? managed.map(harnessReason).join('; ') : null;
+}
+
+// An economy build of a task with such a path keeps its level (DH-2925).
+export function fastLaneSensitiveProblem(task) {
+  const named = plannedPaths(task).filter((file) => SENSITIVE_PATH.test(file));
+  return named.length ? named.map(sensitiveReason).join('; ') : null;
 }
 
 export function fastLaneProposal(task, limits, { project, stage, condition, claim, parent, regrill, groomed, hasSelection, checksNone }) {
@@ -110,7 +117,7 @@ export function fastLaneProposal(task, limits, { project, stage, condition, clai
     const kind = plannedClass(file, project);
     if (kind === 'harness') reasons.push(harnessReason(file));
     else files[kind]++;
-    if (SENSITIVE_PATH.test(file)) reasons.push(`planned path names a sensitive area: ${file}`);
+    if (SENSITIVE_PATH.test(file)) reasons.push(sensitiveReason(file));
   }
   if (files.source > limits.maxFiles) reasons.push(`planned paths exceed the source cap of ${limits.maxFiles}`);
   if (files.support > limits.maxSupportFiles) reasons.push(`planned paths exceed the support cap of ${limits.maxSupportFiles}`);

@@ -1915,7 +1915,7 @@ function provenance(outDir, runId, workflow, task, commit) {
   // make, which runs at the release level. A garbled value is refused before anything is written.
   const runEffort = process.env.HB_RUN_EFFORT;
   const effort = runEffort === undefined || runEffort === '' ? [null, identity.effort, 'manifest']
-    : runEffort.match(/^([a-z]+) \((task \S+|profile [a-z][a-z0-9-]*|manifest)\)$/) ?? die(`HB_RUN_EFFORT is not "<level> (<source>)": ${JSON.stringify(runEffort)}`);
+    : runEffort.match(/^([a-z]+) \((task \S+|profile [a-z][a-z0-9-]*|manifest|economy)\)$/) ?? die(`HB_RUN_EFFORT is not "<level> (<source>)": ${JSON.stringify(runEffort)}`);
   const originalTask = task;
   let snapshot;
   // With a file route the message here is the short pointer; the checks below read the full message it names.

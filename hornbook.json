@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.777",
+  "version": "0.12.779",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -52,6 +52,9 @@
       "enabled": true
     },
     "pi": {
+      "enabled": true
+    },
+    "fun-worlds": {
       "enabled": true
     }
   },

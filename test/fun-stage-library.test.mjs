@@ -11,21 +11,26 @@ const home = path.join(root, 'components/fun-worlds');
 const fingerprint = (file) => (fs.existsSync(file) ? createHash('sha256').update(fs.readFileSync(file)).digest('hex') : 'no such file');
 
 const SCRIPTS = {
-  'build/three.module.js': '104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341',
-  'build/three.core.js': '613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578',
+  'build/three.module.js': '39285d39d35cc2200d6f702a4ecdd72289ee905fdc47efee823b3b254221e25d',
+  'build/three.core.js': 'd1b39908842386771ba74ea324af1e0e9778f9c3667a95fb2e4bef07038519a7',
 };
 
 test('the two script files of the library are unchanged, and the file beside them records what they are', () => {
   for (const [name, sum] of Object.entries(SCRIPTS)) assert.equal(fingerprint(path.join(home, 'three', name)), sum, name);
   const record = JSON.parse(fs.readFileSync(path.join(home, 'three/version.json'), 'utf8'));
-  assert.deepEqual([record.name, record.version, record.licence], ['three.js', '0.187.0', 'MIT']);
+  assert.deepEqual([record.name, record.version, record.licence], ['three.js', '0.188.0', 'MIT']);
   assert.deepEqual(record.sha256, { LICENSE: fingerprint(path.join(home, 'three/LICENSE')), ...SCRIPTS });
+});
+
+test('the library itself names the version that the file beside it records', () => {
+  const [, revision] = /^const REVISION = '(\d+)';$/m.exec(fs.readFileSync(path.join(home, 'three/build/three.core.js'), 'utf8')) ?? [];
+  assert.equal(`0.${revision}.0`, '0.188.0');
 });
 
 test('the notices name the library with its version and its licence', () => {
   const lines = fs.readFileSync(path.join(root, 'THIRD-PARTY-NOTICES.md'), 'utf8').split('\n').filter((l) => l.startsWith('- **three.js** '));
   assert.equal(lines.length, 1, 'three.js is listed once');
-  assert.match(lines[0], /^- \*\*three\.js\*\* 0\.187\.0, licence MIT, /);
+  assert.match(lines[0], /^- \*\*three\.js\*\* 0\.188\.0, licence MIT, /);
 });
 
 // What would leave the closed frame: an address outside, the browser's storage, a connection.

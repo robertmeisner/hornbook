@@ -14,9 +14,10 @@ You need:
 
 Using Claude Code or Codex as your editor is optional: the harness installs the same skills and policy into both. Running workflows needs the provider the active mapping names. The shipped default runs its AI steps on Codex, so it needs Codex installed and signed in; a DeepSeek mapping, such as `deepseek-only`, needs `DEEPSEEK_API_KEY` in your environment instead of a Codex login. `hb validate` needs Claude Code, whose `claude` command checks a candidate release. When `claude` cannot be started, `hb upgrade` and `hb validate` name the missing program and the fix (install it, or run `hb` from a shell that has it on the PATH); `hb upgrade` prints that cause once with the failed steps listed under it, while `hb validate` prints JSON with a `cause` field per step. On a handled failure before activation, `hb upgrade` restores its saved manifest, lock and `.hornbook/.gitignore`; incomplete restoration is reported with the original error. An error after the active switch can leave changes. Archon and RTK are pinned downloads handled by `hb apply`, `hb sync` or `hb tools`.
 
-1. Install the builder once per machine:
+1. Install the builder once per machine, from a new clone at the newest published version (the newest `v<x.y.z>` tag):
 
    ```bash
+   git clone https://github.com/robertmeisner/hornbook hornbook && git -C hornbook checkout "$(git -C hornbook tag --list 'v*' --sort=-v:refname | head -n 1)"
    npm install -g <path-to>/hornbook
    hb --version
    ```
@@ -104,7 +105,7 @@ A teammate who clones the project runs `hb sync`, which sets up their machine to
 
 A project can keep its own copy of hb in a folder of its own and call it by its path, so it stays on its version while other projects on the machine move on, with no global install and no `package.json` entry:
 
-1. Clone the builder at a plain version tag, such as `0.12.262`, into a folder only this project uses, outside the project's repository:
+1. Clone the builder at a version tag into a folder only this project uses, outside the project's repository. Take a published version, a `v<x.y.z>` tag; the first line of `git ls-remote --tags --sort=-v:refname "<hornbook repository URL or folder>" 'v*'` names the newest one. A plain tag without the `v`, such as `0.12.262`, marks a release that need not be published:
 
    ```bash
    git clone --branch <version tag> "<hornbook repository URL or folder>" "<folder>"
@@ -149,7 +150,7 @@ You need:
 - Node 22 or later, and Git 2.38 or later. On Windows, Git Bash.
 - A repository with at least one commit and a remote. Set hb up in its top folder, not in a subfolder. With no remote, `hb init --local-remote --as <host>:<name>` creates a local bare one whose default branch is `main` and publishes the current commit there as `main`; in a project that uses Git LFS, read [Projects that use Git LFS](#projects-that-use-git-lfs) first.
 - Claude Code or Codex, installed and signed in (or, for steps on Pi, an API key such as `OPENAI_API_KEY` set in your environment; see [Choosing the model for each step](models.md#choosing-the-model-for-each-step)). Codex is the default workflow provider: the workflows run their AI steps on Codex. `hb init` picks the model set from the tools signed in and prints a `models:` line saying what it chose: only Claude Code gives `"modelSet": "sonnet-only"` in `hornbook.json`; Codex signed in (alone or with Claude Code), or neither tool, keeps the default Codex profile. On that default the line also names the model and effort that will build and that will review, before any AI step runs, and says that hb classes this model as light. If the list of models that Codex saves in its own folder names `gpt-6.3-astra` with low and medium effort, the line recommends `"modelSet": "codex-astra"`, which builds at low effort and reviews at medium. Otherwise it says that hb cannot tell whether the account offers a newer model, and recommends nothing. hb asks no provider and switches nothing by itself. To change it later, edit `modelSet` in the project manifest, then run `hb build --bump patch` and `hb apply`; a build from the `sonnet-only` file reports `"modelSource": "set:sonnet-only"`. See [Choosing the model for each step](models.md#choosing-the-model-for-each-step).
-- hb itself, installed once per machine. It is not published to npm, so clone https://github.com/robertmeisner/hornbook, then run `npm install -g <path-to>/hornbook`. To keep hb for this project only, use [a clone of hb for one project](#a-clone-of-hb-for-one-project) instead.
+- hb itself, installed once per machine. It is not published to npm, so clone https://github.com/robertmeisner/hornbook and check out its newest published version, a `v<x.y.z>` tag, with the command in step 1 of [Getting started](#getting-started), then run `npm install -g <path-to>/hornbook`. A project that already has a release needs an hb at least as new as the one that built it. To keep hb for this project only, use [a clone of hb for one project](#a-clone-of-hb-for-one-project) instead.
 
 You do not install Archon or RTK. `hb apply` and `hb sync` download the pinned versions of both before they write the machine-local files, and `hb tools` downloads them and prints their paths. RTK is optional; the RTK effects are under [Install and initialise](#install-and-initialise).
 

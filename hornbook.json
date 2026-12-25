@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.783",
+  "version": "0.12.784",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -252,5 +252,21 @@
       "davero-api-key"
     ],
     "failover": false
+  },
+  "agentPool": {
+    "total": 5,
+    "roles": {
+      "build": 2,
+      "small-fix": 2,
+      "review": 1,
+      "refine": 2
+    },
+    "continue": {
+      "codex": {
+        "idleSeconds": 240,
+        "contextTokens": 64000
+      }
+    },
+    "lessThinking": "M"
   }
 }

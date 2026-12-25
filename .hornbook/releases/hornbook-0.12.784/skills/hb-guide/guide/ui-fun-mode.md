@@ -1,0 +1,76 @@
+# Hornbook guide: hb ui Fun mode
+
+Fun mode is a page for watching your agents work, or for showing somebody what they do. Choose **Fun mode** at the foot of the menu on any page. It fills the window, says in one sentence what is going on, and follows the work while it is open.
+
+It shows every project together. Choose a project at the top to see it alone; its address is `/fun?project=<project>`, and `/p/<project>/fun` leads there. **Back to the panel** takes you back.
+
+## What it shows
+
+1. The sentence: how many agents work, what is landing, what has failed and what waits for a person.
+2. What needs a look first: failures, agents that stand still, and what waits for a person.
+3. Each agent at its step, with its task, its time, and its model and effort.
+4. The stations of a task, from idea to done, with the tasks at each, and between them how many tasks went each way in the last hour and the last day. A click on a station's number opens its tasks.
+5. Every finished task, day by day since the first, and a search.
+6. The landing, with its progress and about how long it still takes.
+7. What ended or moved in the last ten minutes, one line for each task's steps. The end of a run less than a minute before or after them shares that line; a landing always has its own.
+8. At the foot, a strip of the last 24 hours with its landings, new versions and failures.
+
+The [manual page](manual/fun-mode.md) explains each part.
+
+Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.
+
+## The flow and the last day
+
+The stations fill as tasks gather there, and `+4` on one says that four more stand there than an hour ago. An arrow between two stations is wider the more tasks went that way in the last day, and its dots run closer together and faster the more went in the last hour. Arrows that point back show work that was sent back.
+
+**Play the last day** replays the last 24 hours in about 75 seconds and ends at now. You can also move the handle on the strip with the mouse, with a finger or with the arrow keys. The whole page then shows that earlier time and names it at the top; **Back to now** leads back in one press. The finished tasks by day stay as they are now.
+
+With reduced motion switched on in your system, the replay goes in steps of an hour and nothing drifts.
+
+## Find a finished task
+
+The strip under **Finished, day by day** has every day since the first finished task, with the number of tasks finished on it. It opens at today; scroll back for earlier days. Choose a day with the mouse or a touch to list its tasks with title and time, and choose a task to open its page. With the keyboard, the left and right arrow keys open the day before and the day after, Home and End the first day and today, and Escape closes the day.
+
+A task's time is the time of its last recorded acceptance decision, on the day it had where you are. Tasks without one stand together under a line of their own with their number, and on no day.
+
+**Find a task** looks through all finished and open tasks while you type. Give a number, such as `DH-12` or just `12`, or words of the title; capital letters make no difference. Each result opens the task's page, and one line says so when there is none. The search does not look into the text of tasks, and it does not find tasks that were closed without being finished.
+
+## How soon a change shows
+
+An open page asks about once a second, and not at all while its tab is hidden. A run that starts, stops, ends or goes a step on, a finished test file of a landing and a recorded step of a task show about two seconds after hb has them on record. The number of tasks at each station follows the panel's reading of the backlog, about once a minute; a finished task joins its day within 15 seconds after that reading. What moved between the stations and the strip of the last day follow within about ten seconds.
+
+## Watch it as a 3D world
+
+A project can switch on the optional component `fun-worlds`: run `hb component enable fun-worlds`, then `hb upgrade`. After that **Worlds** stands at the top of Fun mode. It lists the plain page and each world with a small picture, its name and one sentence. This browser remembers your choice, and `/fun?world=<name>` opens one world directly. `hb component disable fun-worlds` and `hb upgrade` take the worlds away again.
+
+- **What you need:** a browser that can draw 3D, on a computer with a graphics card for smooth movement. Nothing is copied into your project: the worlds come with hb itself.
+- **What you see:** the same facts as on the plain page. The world fills the window; over it stand the sentence, what needs a look, the last day with its replay, and **Finished work** with the search. Choose a thing in the world to read about it and open its page. **Everything here** lists agents, stations and the landing for the keyboard and for screen readers. **Hide the words** leaves only the world.
+- **One project at a time:** a world shows one project. Chosen while all projects are shown, it opens the first project that has worlds; the names at the top change to another. A project without the component shows its plain page.
+- **What a world cannot do:** it runs in a closed frame. It gets the facts of the page and nothing else, cannot reach the panel, your files or the internet, and cannot start, stop or change work.
+- **When it cannot go on:** if the browser cannot draw 3D, the graphics stop, or a world has a mistake or gives no sign for ten seconds, the plain page is back at once, and one sentence says which world and why. A world made to keep the browser busy without end can still make the page stand still; close the tab then.
+
+The worlds that come with hb:
+
+- **Little winter planet:** the work as a small planet in winter, with robots that build, a train that lands the work and a tree for every finished task.
+- **City at night:** ideas come by boat, are built one storey per step and cross a bridge of lamps into the tower of the day, where every finished task is a lit window.
+- **The marble run:** every task is a marble that rolls through a music box machine, tended by little gnomes.
+- **The glowing reef:** open tasks are jellyfish at their stations, agents are small submarines, a whale carries the landing with one light for each test file, and finished tasks grow as coral on a hill, one head for each day.
+- **First Light:** the work is white light that runs through rings of cut gems, your open tasks, into a glass prism, the landing, and leaves it as a galaxy with one star for each finished task; birds of light are the agents.
+- **The living pop-up book:** the work as paper that stands up from an open book. Tasks are boats on a river, agents are animals at their desks, a dragon carries what is landing, and each finished day is a page you can turn to.
+
+With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/fun?world=_template` opens it. How to write a world is told in [the handbook](../../components/fun-worlds/WORLD.md).
+
+## What it does not do
+
+- It changes nothing and has no buttons that start or stop work.
+- It loads nothing from the internet.
+- It adds no second reading of the run list or the backlog: it uses those the other pages keep, and otherwise looks only at what was added to a few files.
+- It guesses nothing. A move that the records do not settle is left out. What cannot be read is named on the page, and a number that no record gives is left out.
+
+## The answer behind the page
+
+`/hb-ui/fun/now.json` gives the same state as data, for all projects or with `?project=<project>` for one. A value that is not known is `null`, and `unknown` names in words what could not be read. It holds no log text, no paths and no costs.
+
+`/hb-ui/fun/history.json` gives the events of the last three days for each project, with the titles of the tasks they name. With `?since=<time>` it gives only what came after that time. The page asks for all of it once and afterwards only for what is new. A project whose records cannot be read says so in its own `unknown`, and the others are complete.
+
+`/hb-ui/fun/done.json` gives every finished task with its title and, where recorded, its time (`at`). Each answer carries a mark, `since`; ask again with `?since=<mark>` to get only what is new, where a task that was opened again comes as `gone`. After a restart of `hb ui` an old mark gives everything once more.

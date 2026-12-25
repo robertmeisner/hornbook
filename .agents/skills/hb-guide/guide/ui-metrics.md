@@ -14,7 +14,7 @@ The deliberate comparisons across model setups are separate, labelled views at `
 
 ## All projects side by side
 
-With more than one project in `hb ui`, the last line of the dashboard is **All projects side by side**. Open it to compare the first-pass build rate and the cost per task of the last 7 days, and the trend of the last six weeks, project by project, as Quality and cost on the Overview does. Nothing is read for it until you open it (`?projects=1`). A value that is still being read says `Loading…` and fills itself in; `No builds` and `Cannot read` say why there is none. Each project keeps its own group of runs, and no number is added up across projects. **Close** puts it away.
+With more than one project in `hb ui`, the last line of the dashboard is **All projects side by side**. Open it to compare the first-pass build rate and the cost per task of the last 7 days, and the trend of the last six weeks, project by project, as Quality and cost on the Overview does. Nothing is read for it until you open it (`?projects=1`). A value that is still being read says `Loading…` and fills itself in; `No builds` and `Cannot read` say why there is none. Each project keeps its own group of runs, and no number is added up across projects. On a phone each project stands above its two figures, each with its name beside it, so nothing has to be pushed aside. **Close** puts it away.
 
 ## Builds that did not pass at first
 

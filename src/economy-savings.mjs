@@ -69,7 +69,7 @@ export function savingLines(project, { provider, short, ...start }, platform = p
   return [
     line('less thinking', lower.level, lower.level ? `a build of a task of size ${upTo === 'M' ? 'S or M' : 'S'} starts at ${lower.level} instead of ${start.level}, unless its card or its files ask for more; reviews keep their level` : lower.reason),
     line('carried conversations', !carry, carry ? carry.reason : `a build continues an idle Codex conversation of the same step, model and level, up to ${carried.idleSeconds} seconds idle and ${carried.contextTokens} tokens long`),
-    line('short prompts', steps.length, steps.length ? `${steps.join(', ')} get the short text`
+    line('short prompts', steps.length, steps.length ? `the short text goes to ${steps.join(', ')}`
       : problem ?? (lean.length ? 'the active release has no short text for the steps leanPrompts names; it works for steps on a frontier model, from the next release on' : `${manifestName(project)} names no step in leanPrompts`)),
   ];
 }

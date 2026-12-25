@@ -44,11 +44,15 @@ describe('the pop-up book in a browser', { skip: lookup.reason ?? false }, () =>
       const answers = [], done = `task:${newest.id}`;
       for (const id of ['landing', state.agents.find((a) => a.stopped).id, 'needs']) { answers.push(answer(id)); stage.choose(null); }
       answers.push(answer(done));
-      stage.go(null); stage.choose(`day:${newest.day}`); await drawn(6);
-      return { answers, onDay: answer('landing'), errors: window.fun.errors };
+      // The day opens as the page opens it: it hands over the finished tasks of that day. The dragon then lies on the page of the day.
+      const onDate = (t) => new Date(t.at).toDateString(), river = stage.where('landing');
+      stage.finished(finished.slice(0, state.done.listed).filter((t) => onDate(t) === onDate(newest)).map((t) => `task:${t.id}`)); stage.go(null); await drawn(6);
+      const day = stage.where('landing'), moved = Math.hypot(day.x - river.x, day.y - river.y);
+      return { answers, moved, onDay: answer('landing'), errors: window.fun.errors };
     });
     assert.deepEqual(seen.errors, []);
     assert.equal(seen.answers.length, 4);
+    assert.ok(seen.moved > 20, `the dragon lies on the page of the day: ${seen.moved}`);
     for (const { id, ...answer } of [...seen.answers, seen.onDay]) assert.deepEqual(answer, { inside: true, seen: true, pointed: true, chosen: id }, id);
   });
 

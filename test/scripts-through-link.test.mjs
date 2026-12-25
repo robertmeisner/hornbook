@@ -34,6 +34,8 @@ const scripts = [
   { script: 'src/pump-monitor.mjs', says: /cannot identify the project Git common directory/ },
   { script: 'scripts/export-public-candidate.mjs', says: /usage: node scripts\/export-public-candidate/ },
   { script: 'scripts/export-public-history.mjs', says: /usage: export-public-history/ },
+  { script: 'scripts/scan-public-range.mjs', says: /usage: scan-public-range/ },
+  { script: 'scripts/try-public-copy.mjs', says: /usage: try-public-copy/ },
   // Without a temporary folder it stops before it asks the registry; off Linux x64 it stops before that.
   { script: 'scripts/fetch-bun.mjs', env: { TMPDIR: path.join(dir, 'missing') }, says: /fetch-bun: (ENOENT|Bun is fetched on Linux x64)/ },
   { script: 'scripts/profile-suite-setup.mjs', args: ['--wrong'], says: /unknown or incomplete argument --wrong/ },

@@ -42,7 +42,7 @@ Copied into every release with `src/ui-assets/`: free photos under the Unsplash 
 
 Copied unchanged into the package with `components/fun-worlds/three/`, its licence text beside it.
 
-- **three.js** 0.187.0, licence MIT, source https://github.com/mrdoob/three.js
+- **three.js** 0.188.0, licence MIT, source https://github.com/mrdoob/three.js
 
 ## Sounds of the 3D worlds
 

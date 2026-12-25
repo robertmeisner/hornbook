@@ -50,7 +50,7 @@ const LIGHT = {
   dark: {
     key: ['#ffe2cc', 3.7],
     rim: ['#8f78ff', 2.2],
-    sky: ['#a796ff', '#3c1f3c', 0.95],
+    sky: ['#a796ff', '#3c1f3c', 0.28],
     room: 1.05,
     glass: '#cbb8ff',
     shine: '#ffeee0',
@@ -59,7 +59,7 @@ const LIGHT = {
   light: {
     key: ['#fff0e2', 3.1],
     rim: ['#c7b2ff', 1.1],
-    sky: ['#ffffff', '#c3aee0', 1.0],
+    sky: ['#ffffff', '#c3aee0', 0.3],
     room: 0.78,
     glass: '#7f68cc',
     shine: '#ffffff',

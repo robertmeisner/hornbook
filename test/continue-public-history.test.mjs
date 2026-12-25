@@ -241,11 +241,11 @@ const guard = path.join(root, 'folder-in-use.mjs');
 fs.writeFileSync(guard, `import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-const { spawn } = childProcess;
+const original = childProcess.spawn;
 const { rmSync } = fs;
 const started = [];
-childProcess.spawn = (command, args, options) => {
-  const child = spawn(command, args, options);
+childProcess.spawn = function (command, args, options) {
+  const child = original.call(this, command, args, options);
   started.push({ child, cwd: options.cwd });
   return child;
 };

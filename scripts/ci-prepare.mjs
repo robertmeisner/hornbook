@@ -7,17 +7,17 @@
 // It also stages the retained 0.14.0 executable the historical-recovery and rollback cases need, verified against
 // test/fixtures/archon/engines.json. A missing or mismatched byte fails here, never inside a test. Exits non-zero
 // naming the step that failed.
-import { spawnSync } from 'node:child_process';
 import { prepareBrowser } from './ci-browser.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { retryRegistration } from '../src/provider-retry.mjs';
 import { installTool } from '../src/tools.mjs';
-import { readJson, storeDir } from '../src/util.mjs';
+import { readJson, run, storeDir } from '../src/util.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const platform = `${process.platform}-${process.arch}`;
 const fail = (step, r) => {
-  console.error(`ci-prepare: ${step} failed (${r?.error?.message ?? `exit ${r?.status}`})`);
+  console.error(`ci-prepare: ${step} failed (${r.error.message})`);
   process.exit(1);
 };
 const asTool = (entry) => ({
@@ -35,12 +35,13 @@ async function stage(engine) {
   const bin = await installTool('archon', asTool(engine));
   const fixtureHome = path.join(storeDir(), 'tools/archon', engine.version);
   for (const provider of PROVIDERS) {
-    const r = spawnSync(bin, ['provider', 'add', provider], {
-      cwd: root, encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit'],
-      env: { ...process.env, ARCHON_HOME: fixtureHome, DO_NOT_TRACK: '1' },
-    });
-    process.stdout.write(r.stdout ?? '');
-    if (r.error || r.status !== 0) fail(`archon provider add ${provider}`, r);
+    try {
+      const r = retryRegistration(() => run(bin, ['provider', 'add', provider], {
+        cwd: root, env: { ...process.env, ARCHON_HOME: fixtureHome, DO_NOT_TRACK: '1' },
+      }));
+      process.stdout.write(r.stdout);
+      process.stderr.write(r.stderr);
+    } catch (error) { fail(`archon provider add ${provider}`, { error }); }
   }
   console.log(`ci-prepare: ok ${engine.version} ${bin} providers ${PROVIDERS.join(',')}`);
 }

@@ -727,7 +727,7 @@ function filterForm(project, { f, workflows, filtering }, ended = null) {
   const hidden = ['workflow', 'verdict'].filter((k) => f[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(f[k])}" class="control">`).join('');
   return `<div class="run-filters"><form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10" class="control"></label>${hidden}
 <button type="submit" class="control">Filter</button>${filtering ? ` <a href="${base}">Clear filters</a>` : ''}</form>
-${group('workflow', 'Workflow', workflows, workflowName)}${group('verdict', 'Status', VERDICTS, word)}${chipGroup('Last 24 hours', Object.keys(ENDED), ended, (v) => `${base}${v ? `?ended=${v}` : ''}`, (v) => ENDED[v].name, 'All runs')}</div>`;
+${group('workflow', 'Workflow', workflows, workflowName)}${group('verdict', 'Status', VERDICTS, word)}${chipGroup('Last 24 hours', Object.keys(ENDED), ended ?? '', (v) => `${base}${v ? `?ended=${v}` : ''}`, (v) => ENDED[v].name, 'All runs')}</div>`;
 }
 
 // DH-1472: today (the UTC day of the page clock) over recorded delivery runs, whatever the filters: the runs settled and the

@@ -3,37 +3,20 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
-import './fixtures/fun-stage/three.mjs';
+import { actOf, finishedWork, pageOf, THREE } from './fun-world-scene.mjs';
 import { facts } from './fun-worlds-form.mjs';
 
 const root = new URL('../components/fun-worlds/', import.meta.url), of = (path) => import(new URL(path, root).href);
 /** A file of the world. A world that is not there is a failed case, never a broken test file. */
 const part = async (file) => { const url = new URL(`worlds/reef/${file}`, root); assert.ok(existsSync(url), `the world reef has no ${file}`); return import(url.href); };
-const THREE = await import('three'), { Act } = await of('stage/act.js'), { Echo } = await of('stage/echo.js'), { finishedWork } = await of('stage/finished.js'), { eye, fit } = await of('stage/camera-pose.js');
+const { Echo } = await of('stage/echo.js'), { eye, fit } = await of('stage/camera-pose.js');
 const { Cast } = await of('stage/kit/cast.js'), { day, moments } = await of('sample.js');
-
-// ----- a page that can only make a canvas, and a renderer that draws nothing: what is asked is where things stand and which numbers go to the shaders -----
-const quiet = (own) => new Proxy(own, { get: (t, k) => (k in t ? t[k] : () => undefined) }), gradient = () => ({ addColorStop() {} });
-const pixels = (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) });
-function canvas() {
-  const c = { width: 300, height: 150, style: {} }, pen = quiet({ canvas: c, measureText: (t) => ({ width: String(t).length * 12 }), getImageData: (x, y, w, h) => pixels(w, h),
-    createImageData: pixels, createLinearGradient: gradient, createRadialGradient: gradient, createConicGradient: gradient });
-  return Object.assign(c, { getContext: () => pen });
-}
-globalThis.document = { createElement: canvas, createElementNS: () => quiet({}) };
-globalThis.Path2D = function Path2D() { return quiet({}); };
-globalThis.ImageData = function ImageData(a, b, c) { return typeof a === 'number' ? pixels(a, b) : { width: b, height: c ?? a.length / 4 / b, data: a }; };
-const renderer = () => quiet({ shadowMap: { autoUpdate: true }, info: { render: {}, memory: {}, reset() {} }, renderLists: { dispose() {} },
-  capabilities: { getMaxAnisotropy: () => 4, maxTextureSize: 8192, isWebGL2: true, maxSamples: 4 }, coordinateSystem: THREE.WebGLCoordinateSystem,
-  extensions: { has: () => true, get: () => null }, xr: { enabled: false }, getRenderTarget: () => null, getPixelRatio: () => 1,
-  getSize: (v) => v.set(1440, 900), getDrawingBufferSize: (v) => v.set(1440, 900), getClearColor: (c) => c.set(0), getClearAlpha: () => 1 });
 
 /** The world on a wide page or on a phone. `still`: reduced motion, in which everything stands where it belongs at once. */
 class Play {
   constructor(def, list, { tall = false, still = true, look = 'dark' } = {}) {
     this.name = tall ? 'phone' : 'wide'; this.echo = new Echo(); this.at = 0;
-    this.act = new Act(def, renderer(), { look, still, tall, finished: finishedWork(list) }); this.live = this.act.live; this.kit = this.act.kit;
-    this.act.size({ w: tall ? 390 : 1440, h: tall ? 844 : 900, ratio: 1, quality: 1 });
+    this.act = actOf(def, finishedWork(list), { tall, look, still }); this.live = this.act.live; this.kit = this.act.kit;
   }
   tell({ state, flows }, { since = null, moments: told = [], fast = false } = {}) {
     this.work = state.work; this.pace = fast ? 2.6 : 1;
@@ -44,7 +27,7 @@ class Play {
   things() { return new Map(this.live.things().filter((t) => !t.hidden).map((t) => [t.id, t])); }
   /** Puts the eye where the first view wants it. Answers (x, y, z) → [x, y in pixels of the page, pixels for one unit there]. */
   eye() {
-    const { camera } = this.act, { h, w } = this.name === 'phone' ? { w: 390, h: 844 } : { w: 1440, h: 900 }, ty = Math.tan(camera.fov * Math.PI / 360), first = this.live.view(null);
+    const { camera } = this.act, { h, w } = pageOf(this.name === 'phone'), ty = Math.tan(camera.fov * Math.PI / 360), first = this.live.view(null);
     const p = fit(first, first.holds, { tx: ty * w / h, ty }), v = new THREE.Vector3(); this.live.guard?.(p); camera.position.set(...eye(p)); camera.lookAt(...p.at); camera.updateMatrixWorld();
     return (x, y, z) => { v.set(x, y, z).applyMatrix4(camera.matrixWorldInverse); const one = h / 2 / ty / -v.z; return [w / 2 + v.x * one, h / 2 - v.y * one, one]; };
   }
@@ -390,9 +373,34 @@ test('what has landed stays under the whale until the word comes, whatever pulls
 test('a landing is told apart from one that was given up', async () => {
   const { outcome } = await part('leap.js'), was = { key: 'A+B', tasks: ['A', 'B'] }, open = (...own) => ({ landing: null, tasks: own });
   assert.equal(outcome(null, open()), null); assert.equal(outcome(was, { landing: was, tasks: [] }), null);
-  assert.deepEqual(outcome(was, open(task('A', 'accept'))), { landed: ['A', 'B'], dropped: false });
-  assert.deepEqual(outcome(was, open(task('A', 'waiting'), task('B', 'accept'))), { landed: ['B'], dropped: false });
+  const done = (...ids) => finishedWork(ids.map((id) => ({ id, title: id, at: null })));
+  assert.deepEqual(outcome(was, open(task('A', 'accept')), done('B')), { landed: ['A', 'B'], dropped: false });
+  assert.deepEqual(outcome(was, open(task('A', 'accept')), done()), { landed: ['A'], dropped: false }, 'B was closed: it did not land');
+  assert.deepEqual(outcome(was, open(task('A', 'waiting')), done()), { landed: [], dropped: true }, 'given up, and B was closed');
+  assert.deepEqual(outcome(was, open(task('A', 'waiting'), task('B', 'accept')), done()), { landed: ['B'], dropped: false });
   // a newer one stands before it
   assert.equal(outcome(was, { landing: { key: 'C', tasks: ['C'] }, tasks: [task('A', 'landing'), task('B', 'landing')] }), null);
-  assert.deepEqual(outcome(was, open(task('A', 'waiting'), task('B', 'waiting'))), { landed: [], dropped: true });
+  assert.deepEqual(outcome(was, open(task('A', 'waiting'), task('B', 'waiting')), done()), { landed: [], dropped: true });
+});
+/** Two tasks in a landing, and what the page tells when it is over. after: the tasks that are still open then. */
+async function ending(page, after, told, use) {
+  const { state, flows, finished } = moments.usual, own = [task('A', 'landing'), task('B', 'landing')], rest = state.tasks.filter((t) => t.station !== 'landing');
+  const say = (tasks, landing) => ({ flows, state: { ...state, tasks: [...rest, ...tasks], landing } }), play = new Play(await world(), finished, { ...page, still: false });
+  play.tell(say(own, { ...state.landing, key: 'A+B', tasks: ['A', 'B'] })).run(1);
+  play.tell(say(after, null), { moments: told.map((m) => ({ target: 'landing', place: 'station:landing', time: state.time, ...m })) }).run(4.4); use(play); play.end();
+}
+test('a landing that was given up while one of its tasks was closed makes no leap and no ball', async () => {
+  for (const page of PAGES) for (const told of [[{ kind: 'dropped', tone: 'bad', tasks: ['A', 'B'] }], [{ kind: 'closed', target: 'task:B', task: 'B', from: 'landing' }]]) {
+    await ending(page, [task('A', 'waiting')], told, ({ live, name }) => {
+      assert.equal(live.whale.leaping, false, `${name}: no leap`); assert.equal(live.whale.busy, false, name); assert.equal(live.story.held, null, name);
+      for (const key of ['A', 'B']) assert.ok(!live.swarm.get(`task:${key}`)?.tale, `${name}: ${key} is no ball`);
+    });
+  }
+});
+test('a landing that brought in one of its two tasks makes one ball', async () => {
+  for (const page of PAGES) for (const after of [[task('A', 'accept')], [task('A', 'accept'), task('B', 'waiting')]]) {
+    await ending(page, after, [{ kind: 'landed', tone: 'good', tasks: ['A'] }], ({ live, name }) => {
+      assert.ok(live.whale.leaping, `${name}: it leaps`); assert.deepEqual(['A', 'B'].filter((key) => live.swarm.get(`task:${key}`)?.tale), ['A'], `${name}: one ball`);
+    });
+  }
 });

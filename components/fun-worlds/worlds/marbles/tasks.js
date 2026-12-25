@@ -7,6 +7,7 @@ import { goesBack } from './ways.js';
 const TRAYS = ['refine', 'ready', 'waiting', 'accept'],
   ON_TOP = new Set(['idea', 'refine', 'ready']),
   AT_WORK = ['build', 'review'], // a task there that no agent holds waits on the rail
+  WORKED_ON = new Set(['refine', ...AT_WORK]), // where a stage is the station itself, so that even an agent that stopped holds its task there
   PLACES = new Set([...TRAYS, ...AT_WORK, 'idea', 'landing']),
   UP = new THREE.Vector3(0, 1, 0),
   V = new THREE.Vector3(),
@@ -71,8 +72,11 @@ export class Tasks {
     const { plan } = this,
       lists = {};
     this.spots.clear();
-    const held = new Map();
-    for (const a of state.agents) if (a.task && !held.has(a.task)) held.set(a.task, a.id);
+    const held = new Map(),
+      at = new Map(state.tasks.map((t) => [t.key, t.station]));
+    // an agent holds its task only at the station of the task: one that stopped elsewhere keeps its place, and the task lies where it stands
+    for (const a of state.agents)
+      if (a.task && !held.has(a.task) && a.station === at.get(a.task) && (!a.stopped || WORKED_ON.has(a.station))) held.set(a.task, a.id);
     for (const t of state.tasks) {
       const agent = held.get(t.key),
         staged = agent && t.station !== 'landing' && this.stages.get(agent);

@@ -15,9 +15,12 @@ const stopped = (project) => (project.runs ?? []).filter((r) => r.stopped);
 const failedRuns = ({ lately, runs }) => lately.filter((e) => e.kind === 'run' && !['passed', 'cancelled'].includes(e.verdict)
   && !(e.task && ((runs ?? []).some((r) => r.task === e.task) || lately.some((l) => l.kind === 'run' && l.task === e.task && l.at > e.at))));
 
+// The open landing. One that holds no task yet, or no more, is told nowhere (DH-2935).
+export const landingNow = ({ landing }) => (landing?.tasks.length ? landing : null);
+
 export function sentence({ projects }) {
-  const agents = sum(projects, (p) => working(p).length), landings = projects.filter((p) => p.landing).length;
-  const files = sum(projects, (p) => p.landing?.failures.length ?? 0), checks = projects.filter((p) => p.landing?.failed && !p.landing.failures.length).length;
+  const agents = sum(projects, (p) => working(p).length), landings = projects.filter(landingNow).length;
+  const files = sum(projects, (p) => landingNow(p)?.failures.length ?? 0), checks = projects.filter((p) => landingNow(p)?.failed && !p.landing.failures.length).length;
   const ended = sum(projects, (p) => failedRuns(p).length), still = sum(projects, (p) => stopped(p).length), waiting = sum(projects, (p) => p.waiting ?? 0);
   const work = [agents && `${count(agents, 'agent')} ${agents === 1 ? 'is' : 'are'} at work`, landings && `${count(landings, 'landing')} ${landings === 1 ? 'is' : 'are'} under way`].filter(Boolean);
   const trouble = [files && `${count(files, 'test file')} ${files === 1 ? 'has' : 'have'} failed`, checks && `${count(checks, 'landing check')} ${checks === 1 ? 'has' : 'have'} failed`,
@@ -33,8 +36,8 @@ export function sentence({ projects }) {
 export function first({ projects }) {
   const each = (of) => projects.flatMap((p) => of(p).map((item) => ({ project: p.key, ...item })));
   return [
-    ...each((p) => (p.landing ? p.landing.failures.map((file) => ({ kind: 'failed', key: `failed:${p.key}:${file}`, landing: p.landing.id, text: `${file} failed in the landing of ${list(p.landing.tasks)}` })) : [])),
-    ...each((p) => (p.landing?.failed && !p.landing.failures.length ? [{ kind: 'failed', key: `failed:${p.landing.id}`, landing: p.landing.id, text: `The check of the landing of ${list(p.landing.tasks)} failed` }] : [])),
+    ...each((p) => (landingNow(p) ? p.landing.failures.map((file) => ({ kind: 'failed', key: `failed:${p.key}:${file}`, landing: p.landing.id, text: `${file} failed in the landing of ${list(p.landing.tasks)}` })) : [])),
+    ...each((p) => (landingNow(p)?.failed && !p.landing.failures.length ? [{ kind: 'failed', key: `failed:${p.landing.id}`, landing: p.landing.id, text: `The check of the landing of ${list(p.landing.tasks)} failed` }] : [])),
     ...each((p) => failedRuns(p).map((e) => ({ kind: 'failed', key: `failed:${e.id}`, run: e.id, text: `${about(e)} ${e.says}` }))),
     ...each((p) => stopped(p).map((r) => ({ kind: 'stopped', key: `run:${r.id}`, run: r.id, text: `${r.kind}${r.task ? ` of ${r.task}` : ''} has stopped. ${r.stopped}` }))),
     ...each((p) => p.waits.map((w) => ({ kind: 'waits', key: `waits:${p.key}:${w.task}:${w.what}`, task: w.task, text: `${w.task} waits for a person: ${w.what}` }))),
@@ -67,6 +70,21 @@ export const stationOf = (project, task) => stations(project).find((s) => s.task
 // A landing that held no task brought nothing and gave nothing up, so nothing tells of it (DH-2908).
 export const worthTelling = (event) => event.tasks?.length !== 0;
 
+// Of the events, the newest first, the records of one task as one, the newest. With `apart`, in milliseconds, an event of a
+// task that is less than that away from the last one kept of it goes too, so the end of a run and a record beside it are
+// one line. It counts from event to event and never from now, or a line would come and go as the clock runs (DH-2935).
+export function newest(events, apart = 0) {
+  const steps = new Set(), kept = new Map();
+  return events.filter((e) => {
+    if (!e.task) return true;
+    const time = Date.parse(e.at), step = ['step', 'accepted'].includes(e.kind);
+    if ((step && steps.has(e.task)) || Math.abs(kept.get(e.task) - time) < apart) return false;
+    if (step) steps.add(e.task);
+    kept.set(e.task, time);
+    return true;
+  });
+}
+
 const LANDED = { failed: ['landing-failed', 'failed its check'], 'given up': ['landing-given-up', 'was given up'], 'landed in part': ['landing-passed', 'landed in part'], landed: ['landing-passed', 'landed'] };
 // What a thing that lately ended or moved is called: { kind, key (where it happens), text }.
 export function told(event, project) {
@@ -95,7 +113,7 @@ export function moments(before, after) {
     }
     const joined = (now.landing?.tasks ?? []).filter((id) => old.landing?.id !== now.landing.id || !old.landing.tasks.includes(id));
     if (joined.length && !old.unknown.length) out.push({ kind: 'landing-tasks', key: `landing:${now.key}`, text: `${list(joined)} ${joined.length === 1 ? 'goes' : 'go'} into a landing` });
-    const seen = new Set(old.lately.map((e) => JSON.stringify(e)));
-    return [...out, ...now.lately.filter((e) => worthTelling(e) && !seen.has(JSON.stringify(e))).map((e) => told(e, now))].map((m) => ({ project: now.key, ...m }));
+    const seen = new Set(old.lately.map((e) => JSON.stringify(e))), fresh = now.lately.filter((e) => worthTelling(e) && !seen.has(JSON.stringify(e)));
+    return [...out, ...newest(fresh).map((e) => told(e, now))].map((m) => ({ project: now.key, ...m }));
   });
 }

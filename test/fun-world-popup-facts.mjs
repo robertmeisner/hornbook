@@ -1,34 +1,21 @@
 // The pop-up book made in Node, with a canvas that draws nothing and a renderer that does nothing, and the comparison of what it shows with the facts it
 // was told. fun-world-popup.test.mjs asks it for every sample moment and for every step of the sample day.
-import './fixtures/fun-stage/three.mjs';
 import assert from 'node:assert/strict';
-import { finishedWork } from '../components/fun-worlds/stage/finished.js';
+import { actOf, finishedWork, THREE } from './fun-world-scene.mjs';
 import { facts } from './fun-worlds-form.mjs';
 
-const THREE = await import('three'), { Act } = await import('../components/fun-worlds/stage/act.js');
 const HOME = '../components/fun-worlds/worlds/popup', { default: popup } = await import(`${HOME}/index.js`);
 const { PLAIN, UNTOLD } = await import(`${HOME}/dragon-coat.js`), { RED } = await import(`${HOME}/paper.js`);
-
-// ----- stand-ins -----
-const quiet = (own) => new Proxy(own, { get: (t, k) => (k in t ? t[k] : () => undefined) }), gradient = () => ({ addColorStop() {} });
-const pixels = (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
-function canvas() {
-  const c = { width: 300, height: 150, style: {} }, pen = quiet({ canvas: c, measureText: (t) => ({ width: String(t).length * 12 }),
-    getImageData: (x, y, w, h) => pixels(w, h), createImageData: pixels, createLinearGradient: gradient, createRadialGradient: gradient, createConicGradient: gradient });
-  return Object.assign(c, { getContext: () => pen });
-}
-globalThis.document = { createElement: canvas };
-const renderer = () => quiet({ shadowMap: {}, renderLists: { dispose() {} }, capabilities: { getMaxAnisotropy: () => 4 } });
 
 // ----- the world, moment by moment -----
 export const sceneOf = ({ state, flows, finished, since = null }) => ({ state, flows, since, finished: finishedWork(finished) });
 /** One world that stands on a scene. act.paper(): [kind, colour] of every piece of paper of the last picture. */
 export function open(scene, { tall = false, still = false, look = 'dark' } = {}) {
-  const act = new Act(popup, renderer(), { look, still, tall, finished: scene.finished }), { bits } = act.live, put = bits.put.bind(bits), begin = bits.begin.bind(bits);
+  const act = actOf(popup, scene.finished, { tall, look, still }), { bits } = act.live, put = bits.put.bind(bits), begin = bits.begin.bind(bits);
   let paper = []; act.paper = () => paper;
   bits.begin = () => { paper = []; begin(); };
   bits.put = (kind, matrix, colour) => { paper.push([kind, colour?.getHexString?.() ?? null]); return put(kind, matrix, colour); };
-  act.size({ w: tall ? 390 : 1440, h: tall ? 844 : 900, ratio: 1, quality: 1 }); tell(act, scene); run(act, 0.2, scene.state.work);
+  tell(act, scene); run(act, 0.2, scene.state.work);
   return act;
 }
 export const tell = (act, { state, flows, since = null }, moments = [], fast = false) => act.tell({ state, flows, since, moments, fast, instant: !moments.length });

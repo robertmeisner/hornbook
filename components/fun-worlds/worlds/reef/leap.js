@@ -73,10 +73,11 @@ export function settling(k, from, to, seed, out, eye = AHEAD) {
 
 /**
  * What became of the landing `was`, now that `state` is told: null while it goes on (a newer one may stand before it),
- * else { landed, dropped }: the numbers of the tasks it brought in (they wait for their acceptance or are done already), or that it was given up.
+ * else { landed, dropped }: the numbers of the tasks it brought in (they wait for their acceptance or are among the finished ones already), or that it
+ * was given up. A task that is gone without being finished was closed. book: the finished work of the stage.
  */
-export function outcome(was, state) {
+export function outcome(was, state, book) {
   if (!was || was.key === state.landing?.key) return null; const open = new Map(state.tasks.map((t) => [t.key, t.station]));
   if (was.tasks.some((key) => open.get(key) === 'landing')) return null;
-  const landed = was.tasks.filter((key) => (open.get(key) ?? 'accept') === 'accept'); return { landed, dropped: !landed.length };
+  const landed = was.tasks.filter((key) => (open.has(key) ? open.get(key) === 'accept' : book.get(key))); return { landed, dropped: !landed.length };
 }

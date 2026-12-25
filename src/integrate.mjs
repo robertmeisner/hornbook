@@ -16,6 +16,7 @@ import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { stoodStill } from '../components/backlog/lib/quiet-picture.mjs';
 import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
+import { settingsFault } from '../components/backlog/lib/settings-fault.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, NEVER_STARTED_MS, routeId, runHomeFor, runRoute, taskScript, verifyRun, withRunHome } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
@@ -147,7 +148,7 @@ export function permission(project, commit, branch, actor) {
   const shown = manifestAt(project, commit);
   if (!shown.ok) return no(`${MANIFEST_NAMES.join(' or ')} is missing at ${commit.slice(0, 12)}`);
   let allow;
-  try { allow = JSON.parse(shown.stdout).integration?.allow; } catch { return no(`${shown.name} at ${commit.slice(0, 12)} is not valid JSON`); }
+  try { allow = JSON.parse(shown.stdout).integration?.allow; } catch (e) { return no(`${shown.name} at ${commit.slice(0, 12)} is not valid JSON${settingsFault(shown.stdout, e)}`); }
   if (allow === undefined) return no(`${shown.name} at ${commit.slice(0, 12)} has no integration.allow`);
   const words = (e) => [e?.target, ...(Array.isArray(e?.actors) ? e.actors : [])];
   if (!Array.isArray(allow) || allow.some((e) => typeof e?.target !== 'string' || !Array.isArray(e.actors) || words(e).some((w) => typeof w !== 'string' || !w) || e.actors.some((actor) => !ACTOR.test(actor)))) {

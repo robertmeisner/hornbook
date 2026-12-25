@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readInFlight, readWaiting, watchAll } from '../src/waiting.mjs';
-import { fixtures, refine, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
+import { fixtures, makeReady, refine, setup, snapshot, stageOf, task, tmp } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2026-12-01T10:30:00.000Z';
@@ -146,9 +146,9 @@ test('on a real backlog only a task that nothing holds back counts: not one held
   assert.equal(await last(fixtures.tasks(0).project), 'RESULT: settled');
   // DH-2 is approved and waits for DH-1, which is not built.
   const two = fixtures.tasks(2).project;
-  const { version } = refine(two, 'DH-2', 'claude:coord', { dependencies: '[DH-1]' });
-  task(two, ['ready', 'DH-2', '--channel', 'chat: ready', '--expect-version', version ?? task(two, ['show', 'DH-2', '--json']).version], { as: 'human:robert' });
-  assert.equal(task(two, ['show', 'DH-2', '--json']).stage, 'READY');
+  refine(two, 'DH-2', 'claude:coord', { dependencies: '[DH-1]' });
+  makeReady(two, 'DH-2');
+  assert.equal(stageOf(two, 'DH-2'), 'READY');
   assert.equal(await last(two), 'RESULT: settled');
 });
 

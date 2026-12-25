@@ -8,6 +8,7 @@ import { readJson } from './util.mjs';
 import { INTEGRATE, REFUSALS, journalFiles } from './integrate.mjs';
 import { recordLockHolder, runRoute } from './archon.mjs';
 import { laneWaiting } from './lane.mjs';
+import { classifyPump, probePump, readStatusFile } from './pump-monitor.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
@@ -31,10 +32,10 @@ export function waitingItemsOf({ decisions = [], entries = [] }) {
 
 // What waits for the coordinator now, by part: { items: [{ part, kind, id, run, stage, since, action }], unavailable: { part: reason } }.
 // A part that cannot be read gives no items, so its items are never compared with a baseline that lacked them.
-export function readWaiting(project, { fetch = false, tracked, now = new Date().toISOString() } = {}) {
+export function readWaiting(project, { fetch = false, tracked, now = new Date().toISOString(), client } = {}) {
   const decisions = [], unavailable = {};
-  let listing = null, client = null, entries = [];
-  try { client = defaultArchon(project, 1000); listing = runList(client); } catch (e) { unavailable.decisions = `Archon runs: ${firstLine(e.message)}`; }
+  let listing = null, entries = [], ready = [];
+  try { client ??= defaultArchon(project, 1000); listing = runList(client); } catch (e) { unavailable.decisions = `Archon runs: ${firstLine(e.message)}`; }
   for (const r of listing ?? []) {
     if (r.status !== 'paused') continue;
     const row = activeRow(r, now, client);
@@ -44,6 +45,7 @@ export function readWaiting(project, { fetch = false, tracked, now = new Date().
     if (!listing) throw new Error(unavailable.decisions);
     const route = runRoute(project);
     const backlog = backlogOf(project, { fetch, now });
+    ready = backlog.plan?.parallel ?? [];
     const read = toRecordOf({ project, listing, backlog, client, route });
     entries = Array.isArray(read) ? read : read.entries;
     if (!Array.isArray(read)) unavailable.runsPartly = read.unavailable.join('; ');
@@ -52,7 +54,7 @@ export function readWaiting(project, { fetch = false, tracked, now = new Date().
   const index = tracked && new Map();
   items.push(...readLane(project, unavailable, index));
   const integrations = tracked && listing ? integrationRows(project, listing, index, tracked, now) : [];
-  return { items, unavailable, ...(tracked && { integrations }) };
+  return { items, unavailable, ready, ...(tracked && { integrations }) };
 }
 
 // The lane's stage and its refused landings as waiting items; an unreadable lane sets unavailable.lane and gives none.
@@ -202,6 +204,13 @@ export async function watch(project, {
   return 0;
 }
 
+// Whether a pump starts the waiting tasks itself: one holds the lock, or one hands over to a new release.
+async function pumpRuns(project) {
+  const holder = await probePump(project);
+  if (holder instanceof Error) throw holder;
+  return !!holder || classifyPump(readStatusFile(project), null, null).state === 'working';
+}
+
 // Reads a baseline, then polls every everySeconds: says one CHANGED: line per run whose state changed since its last
 // known state (a run first seen after the baseline was `new`) and lane items as plain watch's NEEDS COORDINATOR lines.
 // At the first read it also says one PENDING: line per runs or decisions item of a waiting read (what already waits) and
@@ -213,7 +222,7 @@ export async function watch(project, {
 // paused run is no longer in flight, and a parked decision wait keeps its PENDING line with the park named.
 export async function watchAll(project, {
   actor = '<you>', maxMinutes = 30, everySeconds = 60, read = readInFlight, waiting = (p, o) => readWaiting(p, { ...o, fetch: false }),
-  parks: readPark = readParks,
+  parks: readPark = readParks, pump = pumpRuns,
   say = console.log, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = () => new Date().toISOString(),
 } = {}) {
   const states = new Map(), knownLane = new Set(), said = new Set(), info = new Map(), knownParks = new Set();
@@ -268,20 +277,24 @@ export async function watchAll(project, {
   };
   // A waiting read's runs and decisions items, its unavailable reasons said once.
   const pending = () => {
-    const { items = [], unavailable = {}, integrations = [] } = waiting(project, { now: now(), tracked: info });
+    const { items = [], unavailable = {}, integrations = [], ready = [] } = waiting(project, { now: now(), tracked: info });
     observe(integrations);
     unread(unavailable);
-    return { items: items.filter((i) => i.part === 'runs' || i.part === 'decisions'), unavailable };
+    return { items: items.filter((i) => i.part === 'runs' || i.part === 'decisions'), unavailable, ready };
   };
-  // The last line: unreadable, then needs-coordinator, then active (only at --max), then settled, naming parked runs.
-  const result = ({ items, unavailable }) => {
+  // The last line: unreadable, then needs-coordinator, then active (only at --max), then waiting (approved
+  // tasks that could start while no pump runs), then settled; both name parked runs.
+  const result = async ({ items, unavailable, ready }) => {
     const inFlight = [...states].filter(([id, s]) => waits(id, s)).map(([id]) => id);
     const parked = [...states.keys()].filter((id) => parkOf(id)).length;
     const need = new Set([...items.map((i) => i.run), ...[...states].filter(([id, s]) => s === 'stale' || info.get(id).needsCoordinator).map(([id]) => id)]);
     if (runsDown || ['runs', 'runsPartly', 'decisions'].some((p) => p in unavailable)) say('RESULT: unreadable');
     else if (need.size) say(`RESULT: needs-coordinator ${[...need].join(' ')}`);
     else if (inFlight.length) say(`RESULT: active ${inFlight.join(' ')}`);
-    else say(parked ? `RESULT: settled ${parked} parked` : 'RESULT: settled');
+    else if (ready.length && !(await pump(project).catch((e) => unread({ pump: `pump: ${firstLine(e.message)}` })))) {
+      const one = ready.length === 1;
+      say(`RESULT: waiting ${ready.length} approved task${one ? '' : 's'}, and nothing builds ${one ? 'it' : 'them'}${parked ? `; ${parked} parked` : ''}; next: hb task next --parallel ${ready.length}`);
+    } else say(parked ? `RESULT: settled ${parked} parked` : 'RESULT: settled');
     return 0;
   };
   take();

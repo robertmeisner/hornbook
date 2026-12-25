@@ -824,7 +824,10 @@ test('a guest and a release without a start screen: hb start cut off from the ch
   const { project } = publicClone();
   const old = releasedProject(thisHb(), thisHb()).project;
   fs.writeFileSync(path.join(old, '.harness/bin/task.mjs'), "const HELP = `usage: task.mjs <command> [args]`;\nconsole.log(HELP); process.exit(1);\n");
-  fs.mkdirSync(path.join(old, '.harness/releases/fx-1.0.0/claude/hb-guide'), { recursive: true });
+  const release = path.join(old, '.harness/releases/fx-1.0.0');
+  fs.mkdirSync(path.join(release, 'skills/hb-guide'), { recursive: true });
+  fs.writeFileSync(path.join(release, 'skills/hb-guide/SKILL.md'), '---\nname: hb-guide\n---\nInstalled legacy guidance');
+  fs.writeFileSync(path.join(release, 'release.json'), JSON.stringify({ skills: { 'hb-guide': {} }, content: treeHash(release, []) }));
   for (const dir of [project, old]) {
     const res = hbIn(dir, env)('start', '--as', 'claude:guest');
     assert.equal(res.status, 1, res.stderr);

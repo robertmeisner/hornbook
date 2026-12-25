@@ -26,7 +26,7 @@ import { makeActor } from '../components/backlog/lib/state.mjs';
 import { quotaWays } from '../components/backlog/lib/continuation.mjs';
 import { clearNote, markNoteRead, noteLines, noteList, saveNote } from '../src/coordinator-note.mjs';
 import { CAP, OUTPUT_LIMIT, changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
-import { agentSession, coordinatorOf, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
+import { agentSession, coordinatorOf, cutOffFromChat, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { deferredLaunch } from '../src/task-launch.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
@@ -1620,6 +1620,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (!exists(script)) throw new Error(noTaskScript(project));
       const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
         { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, ...startEnv({ ...process.env, HB_PROJECT: project }), windowsHide: true });
+      // An agent's start that no session can be recorded for says so first and ends as a failure (DH-2960).
+      const cut = opts.as && cutOffFromChat(agentSession())
+        ? `hb: nothing was recorded: this command runs cut off from the chat that its environment names, so hb finds no agent session to record; run hb start --as ${opts.as} in the chat itself, not from a script or a detached background command` : null;
       const legacyHelp = fs.readFileSync(script, 'utf8').match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)?.[1];
       if (res.status === 1 && !res.signal && !res.error && !res.stderr && legacyHelp && res.stdout === `${legacyHelp.replace(/\r\n?/g, '\n')}\n`) {
         const release = readActive(project).release;
@@ -1631,6 +1634,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const message = `active release: ${release}\nThis release has no start screen; read its stored guidance:\n${guidance}`;
         // The first line says which hb ran, as the start screen below does (DH-1126).
         const origin = hbOrigin(project);
+        if (cut) { (opts.json ? toStderr : console.log)(cut); process.exitCode = 1; }
         if (opts.json) show({ release, origin: originLine(origin), ...(origin.warning && { warning: origin.warning }), guidance: message });
         else console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}\n${message}\n${modelPlanLines(project).join('\n')}`);
         if (opts.as) {
@@ -1653,6 +1657,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const origin = hbOrigin(project);
       let printed = 0;
       const say = (text) => { printed += text.length + 1; console.log(text); };
+      // A failed start screen has its own reason and way out, on its last line.
+      if (cut && (res.status === 0 || guest)) { (opts.json ? toStderr : say)(cut); process.exitCode = 1; }
       if (!opts.json) say(`${versionLine(builderIdentity())}; ${originLine(origin)}${count ? `; ${count}` : ''}${origin.warning ? `\nwarning: ${origin.warning}` : ''}`);
       else if (count) toStderr(count);
       if (guest) {
@@ -1673,7 +1679,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       // The planned models, on the plain screen only: the JSON of the start screen stays the task script's own.
       if (!opts.json && res.status === 0) say(modelPlanLines(project).join('\n'));
       process.stderr.write(res.stderr ?? '');
-      process.exitCode = res.status ?? 1;
+      if (res.status !== 0) process.exitCode = res.status ?? 1;
       if (!opts.as) return;
       if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed);
       else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${startWayOut(res.stderr ?? '')}`);

@@ -66,11 +66,18 @@ const isAgent = (program) => /^(?:claude|codex)(?:\.exe)?$/.test(base(program)) 
 // session without a terminal (sshd: <user>@notty). Matched by process name, never by a command's words.
 const isRelay = (p, parentName) => (/^Relay\(\d+\)$/.test(p.name) && parentName() === 'SessionLeader') || /^sshd(?:-session)?: \S+@notty\b/.test(p.argv[0] ?? '');
 
+// The ids by which an agent program names its chat to the commands it runs, or null in a person's own terminal.
+const chatIds = ({ CLAUDE_CODE_SESSION_ID: claude, CODEX_SESSION_ID: codex, CODEX_THREAD_ID: thread }) => (claude || codex ? { claude, codex } : thread ? { thread } : null);
+
+// A command whose environment names an agent's chat while no agent is found above it: the chat's own hb start cannot be
+// recorded from there (DH-2960). A process table that cannot be read says nothing about it.
+export const cutOffFromChat = (session, env = process.env) => session === null && !!chatIds(env);
+
 // A computer without a process table: the chat is known only by the id its agent program gives its commands, as a hash,
 // so the id is never stored or printed. A Codex child agent shares CODEX_SESSION_ID; CODEX_THREAD_ID is its own, so it
 // counts only alone. Ids of both programs count together: an agent started from the other program's chat is its own.
-function unreadable({ CLAUDE_CODE_SESSION_ID: claude, CODEX_SESSION_ID: codex, CODEX_THREAD_ID: thread }) {
-  const ids = claude || codex ? { claude, codex } : thread ? { thread } : null;
+function unreadable(env) {
+  const ids = chatIds(env);
   return { unknown: true, ...(ids && { chat: sha256(JSON.stringify(ids)) }) };
 }
 

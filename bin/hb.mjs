@@ -349,7 +349,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     With --all it waits on every run in flight instead: a PENDING: line per ended run not yet recorded and per
     decision wait when it starts, one CHANGED: line per run state change (full run IDs), lane lines as
     NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes, always
-    ending with RESULT: settled|needs-coordinator <ids>|active <ids>|unreadable; only settled means done;
+    ending with RESULT: settled|needs-coordinator <ids>|active <ids>|unreadable, or waiting <n> while approved
+    tasks wait and nothing builds them, with the next command; only settled means done;
     a run parked with hb run --park prints PARKED, leaves the wait and ends settled <n> parked
   events listen start|status|stop --as host:name
     register one agent, check host attachment and recovery, or stop listening without changing the pump
@@ -367,7 +368,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   monitor stop --as host:name
     asks the project's monitor to end
   start [--as host:name] [--json] [--no-fetch]
-    one screen that starts work: the project's goal, your roles and your next command; read only
+    one screen that starts work: the project's goal, your roles and your next command; read only;
+    exits 1 when it runs cut off from the agent's chat that its environment names, so nothing was recorded
   help [<command> | task <command>]     one command's usage and an example
   changes [--since <release>] [--json]  the policy rules and skills the active release changed for agents
   suggestions [--json]                  the harness suggestions queued on this machine; read only

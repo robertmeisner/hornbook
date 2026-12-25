@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { recentRuns } from '../src/brief.mjs';
 import { statePath } from '../src/names.mjs';
 import { readInFlight, readWaiting, watch, watchAll } from '../src/waiting.mjs';
 import { fixtures, makeReady, refine, setup, snapshot, stageOf, task, tmp } from './backlog-helpers.mjs';
@@ -165,7 +166,7 @@ const finishedProject = () => snapshot('watch-all finished tasks', () => {
 });
 const ranFor = (id, message, extra = {}) => ({ id, workflow_name: 'hornbook-task', status: 'failed', user_message: message, completed_at: '2026-12-01T10:20:00.000Z', ...extra });
 const DONE_RUN = ranFor('done-run', 'Backlog task DH-1'), CLOSED_RUN = ranFor('closed-run', 'Backlog task DH-2'), OPEN_RUN = ranFor('open-run', 'Backlog task DH-3');
-const LEFT_OUT = '2 runs of DONE or CLOSED tasks are not listed (hb runs recent --limit 1000 shows them)';
+const LEFT_OUT = '2 runs of DONE or CLOSED tasks are not listed (hb runs recent --limit 100 shows them)';
 const pendingRun = (id, what) => `PENDING: run ${id} failed hornbook-task ${what}, waiting 10m: record: hb run --check ${id} --as claude:coord`;
 const clientOf = (rows, wait) => ({ runs: () => rows, get: () => ({ metadata: { wait } }) });
 // watchAll with its own two readers on the project, over a fixed run list.
@@ -181,6 +182,16 @@ test('unrecorded runs of a DONE and a CLOSED task are one count line and never h
   assert.deepEqual((await watchingProject(project, old)).lines, [LEFT_OUT, 'hb watch --all: nothing in flight', 'RESULT: settled']);
   makeReady(project, 'DH-3');
   assert.deepEqual((await watchingProject(project, old)).lines, [LEFT_OUT, 'hb watch --all: nothing in flight', WAITS(1)]);
+});
+
+test('the command the count line names lists a run left out that lies beyond the newest 1000', async () => {
+  const { project } = finishedProject();
+  const newer = Array.from({ length: 1200 }, (_, i) => ({ id: `newer-${i}`, workflow_name: 'hornbook-selftest', status: 'completed', completed_at: '2026-12-01T10:25:00.000Z' }));
+  const client = clientOf([DONE_RUN, ...newer]);
+  const [line] = (await watchingProject(project, client)).lines;
+  assert.match(line, /^1 run of DONE or CLOSED tasks is not listed \(hb runs recent --limit \d+ shows them\)$/);
+  const limit = Number(line.match(/--limit (\d+)/)[1]);
+  assert.ok(recentRuns(project, { limit, now: NOW, archon: client }).rows.some((r) => r.run === 'done-run'), line);
 });
 
 test('hb watch counts them once and does not wake for a new one', async () => {

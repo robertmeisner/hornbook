@@ -31,11 +31,12 @@ export function waitingItemsOf({ decisions = [], entries = [] }) {
 }
 
 // What waits for the coordinator now, by part: { items: [{ part, kind, id, run, stage, since, action }], unavailable: { part: reason } }.
-// `leftOut` counts the ended runs of DONE or CLOSED tasks, which wait for nobody and give no item (DH-2964).
+// `leftOut` is the toRecordOf entry that counts the ended runs of DONE or CLOSED tasks, which wait for nobody and give no
+// item (DH-2964); undefined when there are none.
 // A part that cannot be read gives no items, so its items are never compared with a baseline that lacked them.
 export function readWaiting(project, { fetch = false, tracked, now = new Date().toISOString(), client } = {}) {
   const decisions = [], unavailable = {};
-  let listing = null, entries = [], ready = [], leftOut = 0;
+  let listing = null, entries = [], ready = [], leftOut;
   try { client ??= defaultArchon(project, 1000); listing = runList(client); } catch (e) { unavailable.decisions = `Archon runs: ${firstLine(e.message)}`; }
   for (const r of listing ?? []) {
     if (r.status !== 'paused') continue;
@@ -49,7 +50,7 @@ export function readWaiting(project, { fetch = false, tracked, now = new Date().
     ready = backlog.plan?.parallel ?? [];
     const read = toRecordOf({ project, listing, backlog, client, route, finished });
     entries = Array.isArray(read) ? read : read.entries;
-    leftOut = entries.find((e) => e.kind === 'finished-task-runs')?.count ?? 0;
+    leftOut = entries.find((e) => e.kind === 'finished-task-runs');
     if (!Array.isArray(read)) unavailable.runsPartly = read.unavailable.join('; ');
   } catch (e) { unavailable.runs = firstLine(e.message); }
   const items = waitingItemsOf({ decisions, entries });
@@ -168,7 +169,7 @@ export function readInFlight(project, { now = new Date().toISOString(), client, 
 // Says once per watch how many ended runs of finished tasks it leaves out, at the first read that has any.
 const leftOutSayer = (say) => {
   let told = false;
-  return (count) => { if (count && !told) { told = true; say(finishedRunsLine(count)); } };
+  return (leftOut) => { if (leftOut && !told) { told = true; say(finishedRunsLine(leftOut)); } };
 };
 
 // A lane's key holds its stage, so a stage change is a new item.

@@ -293,9 +293,18 @@ export const REGISTER_FIX = 'Archon does not list this project yet; any first ru
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 
-// The one line hb brief and hb watch give the runs they leave out. Both read at most 1000 runs, as hb runs recent does.
-const SHOWS_RUNS = 'hb runs recent --limit 1000 shows them';
-export const finishedRunsLine = (count) => `${count} ${count === 1 ? 'run' : 'runs'} of DONE or CLOSED tasks ${count === 1 ? 'is' : 'are'} not listed (${SHOWS_RUNS})`;
+// The ended runs, newest end first: the order hb runs recent cuts at its --limit.
+const endedRuns = (listing) => listing.filter((r) => TERMINAL.has(r.status) && Number.isFinite(Date.parse(r.completed_at)))
+  .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at));
+
+// The command that lists all the runs left out: its limit reaches the oldest of them in the merged run list, rounded up
+// with room for at least 50 runs that end before somebody types it.
+const showsRuns = (listing, ids) => {
+  const reach = endedRuns(listing).findLastIndex((r) => ids.includes(r.id)) + 1;
+  return `hb runs recent --limit ${Math.ceil((reach + 50) / 100) * 100} shows them`;
+};
+// The one line hb brief and hb watch give the runs they leave out, from their finished-task-runs entry.
+export const finishedRunsLine = ({ count, shows }) => `${count} ${count === 1 ? 'run' : 'runs'} of DONE or CLOSED tasks ${count === 1 ? 'is' : 'are'} not listed (${shows})`;
 
 // Finished runs not yet written down, and passing task runs whose head is not on the task branch (#8).
 // A run of a DONE or CLOSED task (`finished`, null when unread) owes no receipt, so it is counted, not listed as work.
@@ -320,7 +329,10 @@ export function toRecordOf({ project, listing, listErr, backlog, client, fetchEr
         } catch (e) { unavailable.push(`adjudication ${r.id}: ${firstLine(e.message)}`); }
       }
     }
-    if (done.length) out.push({ kind: 'finished-task-runs', count: done.length, runs: done, note: `runs of DONE or CLOSED tasks owe no record; ${SHOWS_RUNS}` });
+    if (done.length) {
+      const shows = showsRuns(listing, done);
+      out.push({ kind: 'finished-task-runs', count: done.length, runs: done, shows, note: `runs of DONE or CLOSED tasks owe no record; ${shows}` });
+    }
   }
   if (!backlog.unavailable) {
     const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
@@ -834,8 +846,7 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
   // A run the ledger names has its receipts; an assessment is confirmed only that way, as its inspection writes a verdict too.
   const named = new Set(backlog.unavailable ? [] : (backlog.runs ?? []).map((r) => r.run));
   const busy = new Set(listing.filter((r) => !TERMINAL.has(r.status)).map(taskOf).filter(Boolean));
-  const ended = listing.filter((r) => TERMINAL.has(r.status) && Number.isFinite(Date.parse(r.completed_at)))
-    .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at));
+  const ended = endedRuns(listing);
   const newest = new Map();
   for (const r of ended) if (taskOf(r) && r.status !== 'cancelled' && !newest.has(taskOf(r))) newest.set(taskOf(r), r.id);
   const owed = (r, task) => {
@@ -910,7 +921,7 @@ function toRecordRows(toRecord, now) {
   return [...(toRecord.unavailable || []).map((reason) => `unavailable: ${reason}`), ...entries.map((e) => (e.kind === 'task-run'
     ? `  ${e.task} ${e.note} ${e.run} ${e.head}`
     : e.kind === 'finished-task-runs'
-    ? `  ${finishedRunsLine(e.count)}`
+    ? `  ${finishedRunsLine(e)}`
     : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}${waiting(e.since, now)}`))];
 }
 

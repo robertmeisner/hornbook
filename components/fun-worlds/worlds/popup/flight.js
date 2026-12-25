@@ -31,7 +31,7 @@ const glide = (x) => {
  * near: where the body is on the map while it rises. sight: over this height only what is near enough can be seen, and how much nearer it must be for
  * each unit that it is higher.
  * uncurls: the gate for who lay curled up: first straight to the left, so that the body is laid out before the leaf stands under it. When the leaf goes
- * back to a day, the way from there keeps near the rear edge, where no trees stand; otherwise there is room for a wider curve.
+ * back to a day, the way from there keeps near the rear edge, or the tail would sweep over the first trees; otherwise there is room for a wider curve.
  * proud: the gates of a round of honour, how wide its curves are, how high it flies there, and its speed.
  */
 const SKY = {
@@ -41,7 +41,7 @@ const SKY = {
     near: 4.4,
     sight: [9.6, 1.6],
     choices: [[[0, 6]], [[-2.5, 6]], [[2.5, 6]], []],
-    uncurls: { back: [-8, -1.5], on: [-8, 2] },
+    uncurls: { back: [-7, -5, Math.PI / 4], on: [-8, 2, Math.PI / 2] },
     radii: [3.4, 4, 4.7, 5.4],
     room: [-11.4, 11.8, -8, 7.2],
     speed: 14,
@@ -53,7 +53,7 @@ const SKY = {
     near: 1.5,
     sight: [11.5, 1.2],
     choices: [[[0, 5]], [[-1.5, 4.5]], [[1.5, 5]], []],
-    uncurls: { back: [-4.8, -4], on: [-4.8, -2] },
+    uncurls: { back: [-4.8, -6, Math.PI / 4], on: [-4.8, -2, Math.PI / 2] },
     radii: [2.6, 3, 3.5, 4],
     room: [-6.3, 6.4, -9.8, 8.4],
     speed: 11,
@@ -164,7 +164,7 @@ export class Flight {
     const times = (flat) => Object.assign(this, { sinks: flat, lies: flat + down[0], ends: flat + down[0] + down[1] });
     times(leaf ? Math.max(leaf.flat, -0.6) : 0);
     const wish = Math.max(12, sky.speed * (this.ends - 1.4) - this.long1),
-      left = [...sky.uncurls[leaf?.back ? 'back' : 'on'], Math.PI / 2],
+      left = [...sky.uncurls[leaf?.back ? 'back' : 'on']],
       choices = (proud ? [sky.proud.choices] : curled > 0.5 ? [[left]] : sky.choices).map((c) => c.map(gate)),
       way = wayOn(start, end, { choices, radii: proud ? sky.proud.radii : sky.radii, wish, room: sky.room, step: STEP });
     const raw = [],
@@ -280,12 +280,12 @@ export class Flight {
       }
       if (look < LOOKS) even(tight, 3, 1);
     }
-    // the higher it is, the nearer it comes to the reader: over the rear edge it would leave the picture at the top. Neighbours do so together, or a
-    // curve would be pressed flat
+    // the higher it is, the nearer it comes to the reader: over the rear edge it would leave the picture at the top. Much of the body does so
+    // together, or a curve would be pressed flat and the head would lie on the neck
     for (let i = 0, j = 0; i < n; i++, j += 3) {
       nearer[i] = Math.log1p(Math.exp(clamp((out[j + 1] - sky.sight[0]) * sky.sight[1] - out[j + 2], -20, 20))) * air[i];
     }
-    even(nearer, 60, 1);
+    even(nearer, 500, 1);
     for (let i = 0; i < n; i++) out[i * 3 + 2] += nearer[i];
     for (let i = 0; i < n * 3; i++) {
       const here = out[i] + off[i] * still + run[i] * goes;

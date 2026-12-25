@@ -209,7 +209,6 @@ test('every way has points, every harbour a mast', () => {
   }
 });
 
-
 // ----- the flight over a page that turns -----
 const N = 150,
   STEP = 1 / 60,
@@ -348,6 +347,38 @@ test('who slept has opened its curl when the leaf rises: no part of it lies back
     }
 });
 
+test('who slept turns its head in a wide curve, and its tail is gone from the first trees soon after the leaf lies', () => {
+  const REACH = 24;
+  for (const given of cases.filter((c) => c.asleep))
+    for (const toDay of [true, false]) {
+      const { pictures, flight, layout } = film(given, { toDay }),
+        { spots, size } = daySpread(59, layout),
+        rear = Math.min(...spots.map(({ z }) => z)),
+        first = spots.filter(({ z }) => z < rear + 0.4),
+        far = given.tall ? 65 : 47,
+        eye = [0, far * Math.sin(0.8), far * Math.cos(0.8)];
+      for (const { P, s } of pictures) {
+        const gap = (flight.long0 + (flight.long1 - flight.long0) * Math.min(1, s / 4)) / (N - 1);
+        if (s > 0.7 && s < flight.lies - 0.8)
+          for (let a = 0, b = REACH * 3; b < N * 3; a += 3, b += 3) {
+            const away = Math.hypot(P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]);
+            assert.ok(away > gap * REACH * 0.3, `${given.name}, ${toDay ? 'to a day' : 'back'}: a tight turn behind point ${a / 3}, ${s.toFixed(2)} s`);
+          }
+        if (!toDay || s < TURN.flat + 0.6) continue;
+        for (const { x, z } of first) {
+          const d = [x - eye[0], size * 0.6 - eye[1], z - eye[2]],
+            long = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
+          for (let i = 0; i < N * 3; i += 3) {
+            const p = [P[i] - eye[0], P[i + 1] - eye[1], P[i + 2] - eye[2]],
+              k = Math.min(1, (p[0] * d[0] + p[1] * d[1] + p[2] * d[2]) / long);
+            const away = Math.hypot(p[0] - d[0] * k, p[1] - d[1] * k, p[2] - d[2] * k);
+            assert.ok(away > THICK[shape(given.tall)] * 0.5, `${given.name}: point ${i / 3} is before a tree, ${s.toFixed(2)} s`);
+          }
+        }
+      }
+    }
+});
+
 test('a turn that comes while it flies goes on from where it is, and it lands where the last one leads', () => {
   for (const given of cases)
     for (let when = 0.3; when < 4.4; when += 0.4) {
@@ -388,7 +419,6 @@ test('the leaf goes from one side to the other without a jump', () => {
   assert.equal(leafShare(TURN, 9), 1);
   for (let s = 0; s < 3; s += STEP) assert.ok(leafShare(TURN, s + STEP) - leafShare(TURN, s) < 0.03);
 });
-
 
 // ----- a turn of the book -----
 const W = 13.4,

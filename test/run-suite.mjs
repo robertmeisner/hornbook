@@ -196,6 +196,7 @@ const TEXT_READERS = [
   [/^components\/fun-worlds\/(?:WORLD|STATE)\.md$/, 'fun-stage-handbook fun-worlds-door fun-worlds-state'],
   [/^components\/fun-worlds\/(?:sample\.js|stage\/|worlds\/)/, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-stage-labels fun-stage-library ' +
     'fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
+  [/^components\/fun-worlds\/worlds\/marbles\//, 'fun-world-marbles fun-world-marbles-drawn'], // DH-2905: on top of the entry above
   ['components/fun-worlds/frame.html', 'fun-stage-library fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
   [/^components\/fun-worlds\/tools\//, 'fun-stage-handbook fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
   [/^test\/fixtures\/fun-stage\//, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-worlds-door fun-worlds-frame'],

@@ -5,8 +5,9 @@ import { DAY } from './past.mjs';
 // A day takes 75 seconds, in small steps, or hour by hour for somebody who wants no motion.
 const LENGTH = 75000, TICK = 200, MINUTE = 60000;
 
-// The replay asks `now` for the time and `wait(fn, ms)` for its next step, and hands each time to `show`.
-export function player({ now, wait = setTimeout, show, calm }) {
+// The replay asks `now` for the time of day, where it ends, and `even` for how far it is: a corrected time of day moves
+// only its end. `wait(fn, ms)` takes its next step, and `show` gets each time.
+export function player({ now, even = () => performance.now(), wait = setTimeout, show, calm }) {
   let turn = 0, playing = false;
   const stop = () => { turn += 1; playing = false; };
   return {
@@ -14,11 +15,11 @@ export function player({ now, wait = setTimeout, show, calm }) {
     get playing() { return playing; },
     start(from = now() - DAY) {
       stop();
-      const mine = turn, begun = now();
+      const mine = turn, begun = even();
       playing = true;
       const step = () => {
         if (mine !== turn) return;
-        const every = calm() ? LENGTH / 24 : TICK, at = from + (now() - begun) * (DAY / LENGTH);
+        const every = calm() ? LENGTH / 24 : TICK, at = from + (even() - begun) * (DAY / LENGTH);
         if (at >= now()) { playing = false; show(null); return; }
         show(at);
         wait(step, every);

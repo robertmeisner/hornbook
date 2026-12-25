@@ -112,7 +112,7 @@ test('the records of one task are one line, the newest, and another task and a r
 });
 
 // DH-2935: what the page and the worlds tell in words, of facts that are easily told wrong.
-const line = (lately) => [...draw(now(project({ lately }))).matchAll(/<a class="fun-event[^>]*>(.*?) <span class="fun-quiet">/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
+const line = (lately, seen = '10:00:00') => [...draw({ ...now(project({ lately })), at: `2026-12-20T${seen}.000Z` }).matchAll(/<a class="fun-event[^>]*>(.*?) <span class="fun-quiet">/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
 const story = (own = {}) => ({ at, projects: [{ key: 'shop', name: 'shop', events: [], landing: null, unknown: [], tasks: {}, ...own }] });
 const facts = (answer, more = {}) => worldFacts({ now: answer, history: story(), finished: finishedWork([]), key: 'shop', ...more });
 const later = (answer) => ({ ...answer, at: '2026-12-20T10:00:01.000Z' });
@@ -150,8 +150,20 @@ test('four records of one task in one minute are one line in plain words, and on
     { kind: 'step', task: 'DH-5', step: 'verify', says: 'it landed and was checked', at: same(50) }, { kind: 'run', id: 'a', task: 'DH-5', workflow: 'hornbook-task', name: 'Build', verdict: 'passed', says: 'passed', at: same(40) },
     { kind: 'step', task: 'DH-5', step: 'review', says: 'it was reviewed', at: same(30) }, { kind: 'step', task: 'DH-5', step: 'claim', says: 'an agent took it', at: same(20) }];
   assert.deepEqual(line(lately), ['DH-5: it landed and was checked']); assert.doesNotMatch(line(lately).join(), /recorded|receipt|step/);
+  for (const seen of ['10:00:35', '10:00:45', '10:00:55', '10:01:45', '10:02:45']) assert.deepEqual(line(lately, seen), ['DH-5: it landed and was checked'], `seen at ${seen}`);
   const receipts = lately.filter((e) => e.kind === 'step');
   assert.deepEqual(moments(now(project()), now(project({ lately: receipts }))).map((m) => m.text), ['DH-5: it landed and was checked']);
+});
+
+test('the end of a run has its own line only when it is a minute or more older than the line above it, whenever one looks', () => {
+  const step = { kind: 'step', task: 'DH-5', step: 'review', says: 'it was reviewed', at: '2026-12-20T09:59:05.000Z' };
+  const run = (time) => ({ kind: 'run', id: time, task: 'DH-5', workflow: 'hornbook-task', name: 'Build', verdict: 'passed', says: 'passed', at: `2026-12-20T${time}.000Z` });
+  for (const seen of ['09:59:10', '10:00:00', '10:00:45']) {
+    assert.deepEqual(line([step, run('09:58:06')], seen), ['DH-5: it was reviewed'], `seen at ${seen}`);
+    assert.deepEqual(line([step, run('09:58:05')], seen), ['DH-5: it was reviewed', 'Build of DH-5 passed'], `seen at ${seen}`);
+    // measured from the line that stays, not from one that was folded into it
+    assert.deepEqual(line([step, run('09:58:30'), run('09:58:00')], seen), ['DH-5: it was reviewed', 'Build of DH-5 passed'], `seen at ${seen}`);
+  }
 });
 
 test('an agent that stopped after its task was done stands at Done, and that it stopped is one line in plain words', () => {

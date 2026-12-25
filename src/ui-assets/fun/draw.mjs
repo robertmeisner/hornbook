@@ -97,7 +97,7 @@ function landings(state) {
 const NEXT = { run: 'Its page shows each step and how it ended.', landing: 'Its page shows what landed and how the checks went.', version: 'New runs start on this version.', accepted: 'The task is done.', step: 'The task’s page shows it with everything before it.' };
 function lately(state, view) {
   const since = (event) => Math.max(0, Math.floor((Date.parse(state.at) - Date.parse(event.at)) / 60000)), down = (a, b) => (a.at < b.at ? 1 : -1);
-  const items = state.projects.flatMap((project) => newest(project.lately.filter(worthTelling).sort(down), since).map((event) => ({ event, project }))).sort((a, b) => down(a.event, b.event));
+  const items = state.projects.flatMap((project) => newest(project.lately.filter(worthTelling).sort(down), 60000).map((event) => ({ event, project }))).sort((a, b) => down(a.event, b.event));
   if (!items.length) return '';
   const row = ({ event, project }) => {
     const { text, kind, task } = told(event, project), key = `lately:${project.key}:${event.kind}:${event.id ?? event.task ?? event.release}:${event.at}`;

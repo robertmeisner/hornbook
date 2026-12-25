@@ -70,14 +70,17 @@ export const stationOf = (project, task) => stations(project).find((s) => s.task
 // A landing that held no task brought nothing and gave nothing up, so nothing tells of it (DH-2908).
 export const worthTelling = (event) => event.tasks?.length !== 0;
 
-// Of the events, the newest first, the records of one task as one, the newest. With `minuteOf` a task has one event for
-// each minute as well, so the end of a run and a record of the same minute are one line (DH-2935).
-export function newest(events, minuteOf = null) {
-  const seen = new Set();
+// Of the events, the newest first, the records of one task as one, the newest. With `apart`, in milliseconds, an event of a
+// task that is less than that away from the last one kept of it goes too, so the end of a run and a record beside it are
+// one line. It counts from event to event and never from now, or a line would come and go as the clock runs (DH-2935).
+export function newest(events, apart = 0) {
+  const steps = new Set(), kept = new Map();
   return events.filter((e) => {
-    const keys = e.task ? [...(['step', 'accepted'].includes(e.kind) ? [e.task] : []), ...(minuteOf ? [`${e.task} ${minuteOf(e)}`] : [])] : [];
-    if (keys.some((key) => seen.has(key))) return false;
-    for (const key of keys) seen.add(key);
+    if (!e.task) return true;
+    const time = Date.parse(e.at), step = ['step', 'accepted'].includes(e.kind);
+    if ((step && steps.has(e.task)) || Math.abs(kept.get(e.task) - time) < apart) return false;
+    if (step) steps.add(e.task);
+    kept.set(e.task, time);
     return true;
   });
 }

@@ -795,6 +795,43 @@ test('hb start --json marks the session and keeps stdout JSON; a failed start sa
   assert.match(failed.stderr, /^hb: this session was NOT marked as knowing release fx-1\.0\.0: the start screen failed \(exit 3, above\); run hb start --as claude:coord again$/m);
 });
 
+test('hb start of an agent that is cut off from its chat fails, and its first line says that nothing was recorded, why and what to do', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  const CUT = /^hb: nothing was recorded: .*cut off from the chat.*run hb start --as claude:coord in the chat itself/;
+  const orphan = { ...withAgent(), HB_PROC_ROOT: fakeProc([[300, 1, ['bash'], 9]]) };
+  const start = (env, ...args) => hbIn(project, env)('start', '--as', 'claude:coord', ...args);
+  // A script under node, and a background command adopted at the top of the tree, each with the chat's id.
+  for (const env of [{ ...noAgent(), CLAUDE_CODE_SESSION_ID: 'chat-id-7f3a' }, { ...orphan, CODEX_THREAD_ID: 'chat-id-7f3a' }]) {
+    const res = start(env);
+    assert.equal(res.status, 1, res.stdout + res.stderr);
+    assert.match(res.stdout.split('\n')[0], CUT);
+    assert.doesNotMatch(res.stdout + res.stderr, /chat-id-7f3a/);
+  }
+  const json = start({ ...noAgent(), CODEX_SESSION_ID: 'chat-id-7f3a' }, '--json');
+  assert.equal(json.status, 1);
+  JSON.parse(json.stdout);
+  assert.match(json.stderr.split('\n')[0], CUT);
+  // The chat itself, and a person or a script without a named chat, start as before.
+  for (const env of [{ ...withAgent(), CLAUDE_CODE_SESSION_ID: 'chat-id-7f3a' }, noAgent(), orphan]) {
+    const res = start(env);
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(res.stdout + res.stderr, /nothing was recorded/);
+  }
+});
+
+test('a guest and a release without a start screen: hb start cut off from the chat fails there too', () => {
+  const env = { ...noAgent(), CLAUDE_CODE_SESSION_ID: 'chat-id-7f3a' };
+  const { project } = publicClone();
+  const old = releasedProject(thisHb(), thisHb()).project;
+  fs.writeFileSync(path.join(old, '.harness/bin/task.mjs'), "const HELP = `usage: task.mjs <command> [args]`;\nconsole.log(HELP); process.exit(1);\n");
+  fs.mkdirSync(path.join(old, '.harness/releases/fx-1.0.0/claude/hb-guide'), { recursive: true });
+  for (const dir of [project, old]) {
+    const res = hbIn(dir, env)('start', '--as', 'claude:guest');
+    assert.equal(res.status, 1, res.stderr);
+    assert.match(res.stdout.split('\n')[0], /^hb: nothing was recorded: /, res.stderr);
+  }
+});
+
 // The last line of a failed hb start: the session is not marked, and the line names the command that leads on (DH-2703).
 const failedStart = (project) => {
   const env = withAgent();

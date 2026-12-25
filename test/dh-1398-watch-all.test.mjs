@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readInFlight, watchAll } from '../src/waiting.mjs';
-import { setup, snapshot, tmp } from './backlog-helpers.mjs';
+import { readInFlight, readWaiting, watchAll } from '../src/waiting.mjs';
+import { fixtures, refine, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2026-12-01T10:30:00.000Z';
@@ -109,6 +109,53 @@ test('readInFlight gives each run its Archon status, a decision wait as paused a
     { id: 'run-3', workflow: 'hornbook-task', task: 'DH-3', state: 'running', next: 'hb watch --all --as <you>' },
     { id: 'run-4', workflow: 'hornbook-task', task: 'DH-4', state: 'cancelled', next: 'hb run --check run-4 --as <you>' },
   ]);
+});
+
+const WAITS = (n) => `RESULT: waiting ${n} approved task${n === 1 ? '' : 's'}, and nothing builds ${n === 1 ? 'it' : 'them'}; next: hb task next --parallel ${n}`;
+
+test('approved tasks that could start while nothing builds them: the last line says how many and names the next command, never settled', async () => {
+  const waiting = (ready) => () => ({ items: [], unavailable: {}, ready });
+  const ended = [{ runs: [A('completed')] }];
+  const stopped = { pump: async () => false };
+  assert.equal((await watching(ended, { ...stopped, waiting: waiting(['DH-1']) })).lines.at(-1), WAITS(1));
+  // The last read counts, not the first one.
+  let reads = 0;
+  const later = await watching([{ runs: [A('running')] }, ...ended], { ...stopped, waiting: () => waiting(reads++ ? ['DH-1', 'DH-2'] : [])() });
+  assert.deepEqual(later.lines.slice(-2), ['hb watch --all: nothing in flight', WAITS(2)]);
+  // A running pump builds them itself, and it is asked for only when a task waits.
+  assert.equal((await watching(ended, { pump: async () => true, waiting: waiting(['DH-1']) })).lines.at(-1), 'RESULT: settled');
+  assert.equal((await watching(ended, { pump: async () => assert.fail('not asked'), waiting: waiting([]) })).lines.at(-1), 'RESULT: settled');
+  // A pump that cannot be asked is named and hides no waiting task.
+  const unknown = await watching(ended, { pump: async () => { throw new Error('no answer'); }, waiting: waiting(['DH-1']) });
+  assert.deepEqual(unknown.lines.slice(-2), ['unavailable: pump: no answer', WAITS(1)]);
+  // What needs the coordinator, and a run in flight, still come first.
+  const decide = () => ({ items: [{ part: 'runs', kind: 'run', id: 'x', run: 'x-run', stage: 'completed', action: 'record' }], unavailable: {}, ready: ['DH-1'] });
+  assert.equal((await watching(ended, { ...stopped, waiting: decide })).lines.at(-1), 'RESULT: needs-coordinator x-run');
+  assert.equal((await watching([{ runs: [A('running')] }], { ...stopped, maxMinutes: 0.1, everySeconds: 6, waiting: waiting(['DH-1']) })).lines.at(-1), 'RESULT: active aaaa1111-run');
+});
+
+test('on a real backlog only a task that nothing holds back counts: not one held by a pause, a claim or a dependency', async () => {
+  const idle = { runs: () => [] };
+  // The pump is read for real here: none runs in these projects.
+  const last = async (project) => (await watching([{ runs: [] }], { read: () => ({ runs: [] }), waiting: () => readWaiting(project, { client: idle }) })).lines.at(-1);
+  const { project } = fixtures.ready();
+  assert.equal(await last(project), WAITS(1));
+  task(project, ['pause', 'DH-1', '--reason', 'away'], { as: 'claude:coord' });
+  assert.equal(await last(project), 'RESULT: settled');
+  assert.equal(await last(fixtures.claimed().project), 'RESULT: settled');
+  assert.equal(await last(fixtures.tasks(0).project), 'RESULT: settled');
+  // DH-2 is approved and waits for DH-1, which is not built.
+  const two = fixtures.tasks(2).project;
+  const { version } = refine(two, 'DH-2', 'claude:coord', { dependencies: '[DH-1]' });
+  task(two, ['ready', 'DH-2', '--channel', 'chat: ready', '--expect-version', version ?? task(two, ['show', 'DH-2', '--json']).version], { as: 'human:robert' });
+  assert.equal(task(two, ['show', 'DH-2', '--json']).stage, 'READY');
+  assert.equal(await last(two), 'RESULT: settled');
+});
+
+test('the shipped coordinator skill says, where it speaks of watching builds, that an alarm also ends on silence', () => {
+  const skill = fs.readFileSync(path.join(ROOT, 'components/delivery/skills/hb-coordinator/SKILL.md'), 'utf8');
+  const duty = skill.split('\n').find((line) => line.startsWith('- **Keep watching every build until it settles.**'));
+  assert.match(duty, /alarm of your own also ends on silence/);
 });
 
 // Every file under dir, with its bytes' hash, .git included.

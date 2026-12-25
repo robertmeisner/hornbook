@@ -13,7 +13,7 @@ import { builderRoot } from './identity.mjs';
 import { toolBinPath } from './tools.mjs';
 import { agentPoolProblem } from './agent-pool.mjs';
 
-const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules']);
+const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules', 'worlds']);
 const GIT = 'git:';
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 const SHA = /^[0-9a-f]{40}$/;

@@ -260,8 +260,10 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const linked = launchTasksByRun.get(entry.run) ?? [];
     const task = extractRunTask(workflow, record, [...linked, ...(buildLinks.get(entry.run) ?? [])]);
     const profile = recordedProfile(profiles.get(entry.run), record.profile, record.provenance?.profile);
+    // The level a card or Economy mode gave the run in place of the project's own (DH-2925).
+    const changedEffort = /^(task |economy$)/.test(record.provenance?.effortSource) ? label(record.provenance.effort) : null;
     if (metadataOnly(entry)) {
-      if (completed.has(task) && workflow === 'hornbook-task') olderBuilds.push({ run: entry.run, profile, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: record.bindings, release, task });
+      if (completed.has(task) && workflow === 'hornbook-task') olderBuilds.push({ run: entry.run, profile, changedEffort, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: record.bindings, release, task });
       continue;
     }
     const artifactsDir = label(entry.artifacts) ? path.resolve(project, label(entry.artifacts)) : null;
@@ -285,7 +287,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
     const wallMs = completedAt !== null && completedAt > startedAt ? activeWallMs(record) : null;
-    runs.push({ run: entry.run, profile, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, pool, usage, wallMs,
+    runs.push({ run: entry.run, profile, changedEffort, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, pool, usage, wallMs,
       timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes), jevAdvice: readJevAdvice(artifactsDir),
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });

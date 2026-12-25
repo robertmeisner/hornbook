@@ -503,7 +503,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
             catch (e) { needOnce([r.task], `answer:${r.id}:refused`, `run ${r.id}${of(r)} has every item answered, but the answer was refused: ${String(e.message).slice(0, 300)}; inspect it with hb run --check ${r.id} --as ${actor}`); }
           }
         } else {
-          need([r.task], `decision:${r.id}`, `run ${r.id}${of(r)} is paused for a coordinator decision: ${open.join('; ')}; record each answer with hb task interpret ${decision.task ?? '<task>'} --run ${r.id} --question '<item>' --as <po> (then --criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>'), then continue with hb run --answer ${r.id} --as ${actor}`);
+          need([r.task], `decision:${r.id}`, `run ${r.id}${of(r)} is paused for a coordinator decision: ${open.join('; ')}; record each answer with hb task interpret ${decision.task ?? '<task>'} --run ${r.id} --question '<item>' --as <po> (then --criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>'), then continue with hb run --answer ${r.id} --as ${actor}`, { kind: 'run-decision' });
         }
         continue;
       }
@@ -1488,7 +1488,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     for (const [task, at] of memo.conflicts ?? []) {
       const r = last(CONFLICT_RUN, task), key = `repair:${task}:${at}`;
       if (r && r.started >= at) {
-        if (r.status === 'failed') need([task], key, `the ${CONFLICT_RUN} run ${r.id} of ${task} failed and is not started again for this conflict; its conflict-handoff.json says why: merge by hand or change the task, then recheck the new head with hb run hornbook-recheck --task ${task}${onProfile} --subject code`);
+        // Said once: only the task's own facts, or a later recheck or build, show that a person dealt with it (DH-2980).
+        const dealt = ['hornbook-recheck', 'hornbook-task'].some((w) => last(w, task)?.started >= r.ended);
+        if (r.status === 'failed') { if (!dealt && once(`failed:${key}`)) needOnce([task], key, `the ${CONFLICT_RUN} run ${r.id} of ${task} failed and is not started again for this conflict; its conflict-handoff.json says why: merge by hand or change the task, then recheck the new head with hb run hornbook-recheck --task ${task}${onProfile} --subject code`); }
         else if (r.status === 'completed') {
           const build = repairBuild(r);
           if (build === undefined) continue;
@@ -1550,7 +1552,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     const holder = readStatus(task)?.claim?.actor?.id ?? null;
     const next = `hb run hornbook-task --task ${task}${onProfile} --as ${holder ?? '<claimant>'}`;
     const failing = `check ${build?.check ?? '(unnamed)'} fails on the merge the ${CONFLICT_RUN} run ${r.id} committed`;
-    if (holder !== actor) return need([task], key, `${task}: ${failing}, and its claim is held by ${holder ?? 'no one'}, not ${actor}, so this pump starts no build of it; start it with ${next}`);
+    if (holder !== actor) {
+      if (once(`holder:${key}`)) needOnce([task], key, `${task}: ${failing}, and its claim is held by ${holder ?? 'no one'}, not ${actor}, so this pump starts no build of it; start it with ${next}`);
+      return;
+    }
     if (!mine(task, 'its build after the conflict repair') || !buildFree(task) || held(task, 'build') || heldRoutes('hornbook-task').length) return;
     once(key);
     const detail = {};
@@ -1632,7 +1637,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if ([true, WAITING, QUOTA, FULL].includes(result)) recheckedBy.set(task, r.id);
       return;
     }
-    if (rc.status === 'failed') return need([task], `repair-recheck:${rc.id}`, `the recheck ${rc.id} of ${task} after the ${CONFLICT_RUN} run ${r.id} failed; inspect it with hb run --check ${rc.id} --as ${actor}, then recheck the head with hb run hornbook-recheck --task ${task}${onProfile} --subject code`);
+    if (rc.status === 'failed') {
+      if (once(`failed:${rc.id}`)) needOnce([task], `repair-recheck:${rc.id}`, `the recheck ${rc.id} of ${task} after the ${CONFLICT_RUN} run ${r.id} failed; inspect it with hb run --check ${rc.id} --as ${actor}, then recheck the head with hb run hornbook-recheck --task ${task}${onProfile} --subject code`);
+      return;
+    }
     const confirmKey = `repair-confirm:${rc.id}`;
     if (rc.status !== 'completed' || memo.tried.has(confirmKey)) return;
     // A task no longer at REVIEW has its head covered (its recheck was confirmed, perhaps before this pump started) or

@@ -54,8 +54,8 @@ async function pump(dir, io, between = [], over = {}) {
 const asked = (lines) => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')).map((l) => l.slice('NEEDS COORDINATOR: '.length));
 
 // The three places as a coordinator reads them: the brief's text, the report's With agents block, the panel's two lists;
-// `whole` reads the full report and views, for a decision that stands under Needs you.
-async function places(dir, whole = false) {
+// `whole` reads the full report and views, for a decision that stands under Needs you; `archon` holds the brief's runs.
+async function places(dir, whole = false, archon = { runs: () => ({ runs: [] }), get: () => ({}) }) {
   const now = new Date().toISOString();
   const result = await report(dir, { now, runs: async () => ({ runs: [] }), env: { ...process.env, DEEPSEEK_API_KEY: '' } });
   const { tasks } = task(dir, ['list', '--json']);
@@ -65,7 +65,7 @@ async function places(dir, whole = false) {
   const agents = (html) => whole ? html : /data-stage="with-agents"[\s\S]*?<\/(?:section|details)>/.exec(html)?.[0] ?? '';
   const read = (args) => (args[0] === 'list' ? { tasks } : task(dir, [...args, '--json']));
   return {
-    brief: briefText(brief(dir, { fetch: false, now, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: COORD }), now),
+    brief: briefText(brief(dir, { fetch: false, now, archon, as: COORD }), now),
     report: whole ? render(result) : /### With agents[\s\S]*?(?=\n### |$)/.exec(render(result))?.[0] ?? '',
     board: agents(boardView(project, { now: Date.now(), read: () => ({ tasks }) })),
     list: agents(tasksView(project, { read, selected: 'DH-2', ctx: { now: Date.now() } })),
@@ -123,11 +123,16 @@ test('a status file of an earlier pump, without the list, or no file at all leav
   assert.doesNotMatch(before.brief + after.brief, /open requests of the pump/);
 });
 
+// DH-3 with one open question.
+function openQuestion(project, text) {
+  const file = taskPath(project, 'DH-3');
+  fs.writeFileSync(file, `${fs.readFileSync(file, 'utf8').trimEnd()}\n\n## Open Questions\n\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n- [ ] ${text}\n<!-- SECTION:HB_QUESTIONS:END -->\n`);
+  task(project, ['save', 'DH-3', '--json'], { as: COORD });
+}
+
 test('a request the places already show as a decision stands there once', async () => {
   const { project } = fixture();
-  const file = taskPath(project, 'DH-3');
-  fs.writeFileSync(file, `${fs.readFileSync(file, 'utf8').trimEnd()}\n\n## Open Questions\n\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n- [ ] material: owner: which store?\n<!-- SECTION:HB_QUESTIONS:END -->\n`);
-  task(project, ['save', 'DH-3', '--json'], { as: COORD });
+  openQuestion(project, 'material: owner: which store?');
   const real = task(project, ['brief', '--json']);
   assert.equal(real.decisions.length, 1, JSON.stringify(real.decisions));
   await pump(project, quiet({ brief: () => ({ ...real, next: [] }) }));
@@ -135,6 +140,71 @@ test('a request the places already show as a decision stands there once', async 
   const all = await places(project, true);
   assert.deepEqual(holding(all, 'which store?'), EVERY);
   assert.deepEqual(['open question for the owner', 'open requests of the pump', 'Pump request'].flatMap((words) => holding(all, words)), [], 'and no place repeats it');
+});
+
+// The groom of DH-3 passed and left its question open; the roles, the task list and the brief are the real ledger's.
+test('after a passed groom the brief shows an owner question once, and a question for the PO as the pump asks it', async () => {
+  for (const [question, asks] of [['material: owner: which store?', /has an open question for the owner: .*which store\?/], ['material: which store?', /waits on 1 open material question\(s\) for the PO/]]) {
+    const { project } = fixture();
+    openQuestion(project, question);
+    const real = projectIo(project, COORD);
+    assert.equal(real.roles('DH-3').material, 1);
+    const groom = { id: 'groom-1', workflow: 'hornbook-groom', task: 'DH-3', status: 'completed', live: false, stale: false, started: Date.now(), ended: Date.now() };
+    const lines = await pump(project, quiet({ runs: () => [groom], recorded: () => new Map([['groom-1', 'passed']]), roles: real.roles, status: () => ({ stage: 'REFINING', condition: null, open: { task: [], code: [], owed: [] } }),
+      refining: () => task(project, ['list', '--status', 'REFINING', '--json']).tasks, brief: () => ({ ...task(project, ['brief', '--json']), next: [] }) }));
+    assert.equal(asked(lines).length, 1, lines.join('\n'));
+    assert.match(asked(lines)[0], asks);
+    const text = (await places(project)).brief, owner = question.includes('owner:');
+    assert.deepEqual([text.split('which store?').length - 1, /open requests of the pump/.test(text)], owner ? [1, false] : [0, true], text);
+  }
+});
+
+test('a run paused for a decision stands once in the brief, and as the request of the pump where no other row names it', async () => {
+  const { project } = fixture();
+  const row = { id: 'run-paused', workflow_name: 'hornbook-task', user_message: 'DH-1', status: 'paused', started_at: new Date().toISOString(), working_path: project,
+    metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message' } } };
+  const run = { id: row.id, workflow: 'hornbook-task', task: 'DH-1', status: 'paused', live: false, stale: false, started: Date.now(), ended: Date.now() };
+  await pump(project, quiet({ runs: () => [run], decision: () => ({ decision: true, items: ['coordinator: which store?'], answered: [], task: 'DH-1' }) }));
+  const all = await places(project, false, { runs: () => ({ runs: [row] }), get: () => row });
+  assert.match(all.brief, /run-paus hornbook-task DH-1 paused decision: /);
+  assert.deepEqual(holding(all, 'is paused for a coordinator decision'), ['report', 'board', 'list'], all.brief);
+});
+
+// A conflict of DH-2 whose repair ended a minute ago; `over` holds what each case adds. The ledger's facts are real.
+const repaired = (project, status, runs, over = {}) => {
+  const began = Date.now() - 120000;
+  runs.push({ id: 'repair-1', workflow: 'hornbook-conflict', task: 'DH-2', status, live: false, stale: false, started: began, ended: began + 60000 });
+  return quiet({ runs: () => runs.map((r) => ({ ...r })), recorded: () => new Map(runs.map((r) => [r.id, 'passed'])), requestFacts: projectIo(project, COORD).requestFacts, conflicts: () => [{ task: 'DH-2', at: new Date(began - 60000).toISOString(), files: ['src/a.mjs'] }],
+    verifying: () => [{ id: 'DH-2', condition: null }], ...over });
+};
+const HAND = { id: 'by-hand', workflow: 'hornbook-recheck', task: 'DH-2', subject: 'code', status: 'completed', live: false, stale: false };
+
+test('the request about a failed conflict repair stays while nothing is done and goes with a recheck by hand, also for the next pump', async () => {
+  const { project } = fixture();
+  const runs = [], seen = [], look = () => { seen.push(open(project).length); };
+  const io = repaired(project, 'failed', runs);
+  const lines = await pump(project, io, [look, () => { look(); runs.push({ ...HAND, started: Date.now(), ended: Date.now() }); }, look]);
+  assert.match(asked(lines).join('\n'), /^the hornbook-conflict run repair-1 of DH-2 failed .*$/);
+  assert.deepEqual(seen, [1, 1, 0]);
+  assert.deepEqual(asked(await pump(project, io)), [], 'a new pump asks nothing about a repair already dealt with');
+  assert.deepEqual(open(project), []);
+});
+
+test('the two requests after a completed conflict repair go when the task is decided on by hand', async () => {
+  const failedRecheck = { ...HAND, id: 'recheck-1', status: 'failed', started: Date.now() - 30000, ended: Date.now() - 20000 };
+  for (const [more, over, asks] of [
+    [[failedRecheck], {}, /^the recheck recheck-1 of DH-2 after the hornbook-conflict run repair-1 failed/],
+    [[], { repairBuild: () => ({ check: 'test' }), status: () => ({ stage: 'VERIFY', condition: null, claim: { actor: { id: 'codex:w1' } } }) }, /^DH-2: check test fails .* held by codex:w1/],
+  ]) {
+    const { project } = fixture();
+    const seen = [], look = () => { seen.push(open(project).length); };
+    const lines = await pump(project, repaired(project, 'completed', [...more], over), [look, () => {
+      look();
+      task(project, ['start-hold', 'DH-2', '--reason', 'merged by hand'], { as: COORD });
+    }, look]);
+    assert.match(asked(lines).join('\n'), asks);
+    assert.deepEqual(seen, [1, 1, 0], asked(lines).join('\n'));
+  }
 });
 
 // A landing whose one lane of both tasks fails its check: the pump says so once and holds both. The facts a said-once

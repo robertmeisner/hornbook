@@ -66,10 +66,11 @@ const EDDY = {
 };
 const P = {}, D = {}, C = new THREE.Color(), clock = (time) => new Date(time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-/** What the facts do not tell of the last hour, in words, or null when they tell all of it. `since` null with ways is a whole hour on record. */
-export function gap(since, flows, time) {
-  if (since === null) return flows.length ? null : { head: 'The last hour is not known', text: 'no way is given' };
-  return since > time - HOUR ? { head: `Known only since ${clock(since)}`, text: 'of the last hour' } : null;
+/** What the facts do not tell of the last hour, in words, or null when they tell all of it. `since` null is a whole hour on record, calm or not. */
+export function gap(since, time) {
+  if (since === null || since <= time - HOUR) return null;
+  return since < time ? { head: `Known only since ${clock(since)}`, text: 'of the last hour', known: 0.4 }
+    : { head: 'The last hour is not known', text: 'no way is on record', known: 0 };
 }
 
 export class Currents {
@@ -98,10 +99,10 @@ export class Currents {
       const r = this.#run(way, slot); this.runs.push(r); this.#lay(r);
     }
   }
-  /** since: from when on the ways are known, or null; time: the hour that is shown. */
+  /** since: from when on the ways are known, or null when all of the hour is; time: the hour that is shown. */
   tell(flows, instant, { since = null, time } = {}) {
-    this.#strange(flows); this.gap = gap(since, flows, time);
-    this.goal = !this.gap ? 1 : since === null ? 0 : 0.4; if (instant || this.kit.still) this.known = this.goal;
+    this.#strange(flows); this.gap = gap(since, time);
+    this.goal = this.gap?.known ?? 1; if (instant || this.kit.still) this.known = this.goal;
     // shortcut: more than SCHOOL fish at once are not drawn, raise it when an hour of one project moves that many tasks
     for (const r of this.runs) {
       const f = flows.find((x) => x.id === r.place.id); r.count = f?.count ?? 0; r.goal = f?.strength ?? 0; r.back = f?.back ?? isBack(r.way);

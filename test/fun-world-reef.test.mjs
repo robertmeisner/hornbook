@@ -202,8 +202,9 @@ test('a last hour that nobody knows does not look like one in which nothing move
     const play = new Play(def, finished).tell({ state, flows }, { since }).run(2), { strips } = play.live.currents, say = play.things().get('extra:hour');
     const out = { words: say && `${say.words.head}. ${say.words.text}`, label: say?.label, strips: ['aWay', 'aTone'].map((k) => [...strips.data[k].array.slice(0, strips.n * 4)].map((x) => x.toFixed(3)).join()).join('; ') }; play.end(); return out;
   };
-  // told since when: the whole hour is known, and nothing moved
-  const calm = draw(state.time - hour), unknown = draw(null), partly = draw(state.time - hour / 3), flows = moments.usual.flows, known = draw(null, flows);
+  // null: the whole hour is on record (STATE.md), and so it is on the live page; since the shown time: nothing of the hour is known
+  const calm = draw(null), whole = draw(state.time - hour), unknown = draw(state.time), partly = draw(state.time - hour / 3), known = draw(null, moments.usual.flows);
+  assert.deepEqual(calm, whole, 'a calm hour looks the same, however the facts say that all of it is known');
   assert.equal(calm.words, undefined); assert.equal(known.words, undefined);
   assert.match(unknown.words, /not known/); assert.notEqual(unknown.label, false, 'it stands in the picture'); assert.notEqual(unknown.strips, calm.strips, 'the ways themselves look different');
   assert.match(partly.words, /only since \d\d:\d\d/); assert.notEqual(partly.strips, calm.strips);

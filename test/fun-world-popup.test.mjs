@@ -98,6 +98,16 @@ test('another project keeps its place while others come and go, and a new one fi
   }
 });
 
+test('the covers of the other projects are neither red nor amber: those two mean something', () => {
+  const { state } = SCENES.quiet, others = Array.from({ length: 12 }, (_, i) => ({ ...state.others[0], key: `p${i}` })), act = open({ ...SCENES.quiet, state: { ...state, others } });
+  const covers = new Set(act.paper().filter(([kind, colour]) => kind === 'tab' && colour).map(([, colour]) => colour)); assert.ok(covers.size > 3);
+  for (const cover of covers) {
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(cover.slice(i, i + 2), 16)), pale = Math.max(r, g, b) - Math.min(r, g, b) < 50;
+    assert.ok(pale || r < Math.max(g, b) || b > g + 30, `#${cover}`);
+  }
+  act.dispose();
+});
+
 // ----- what nobody wrote down -----
 test('facts that are not on record are not drawn as if they were known', () => {
   const { state, flows, finished } = moments.usual, unknown = { ...forget(state), done: { ...state.done, today: null } }, scene = sceneOf({ state: unknown, flows, finished });

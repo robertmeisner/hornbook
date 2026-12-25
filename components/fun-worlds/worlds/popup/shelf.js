@@ -14,7 +14,7 @@ const SMALL = 0.36,
   Q = new THREE.Quaternion(),
   E = new THREE.Euler(),
   C = new THREE.Color();
-const COVERS = ['#2f8f86', '#b0487f', '#3f66c8', '#8a55c9', '#b07a35'],
+const COVERS = ['#2f8f86', '#b0487f', '#3f66c8', '#8a55c9', '#4f8f5f'],
   FEW = 60;
 
 export class Shelf {

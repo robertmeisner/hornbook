@@ -3,11 +3,14 @@
 // while a shown project runs a release that has the component on. What a world is called is data: none of its code runs here.
 import fs from 'node:fs';
 import path from 'node:path';
-import { headersOf } from '../components/fun-worlds/tools/policy.mjs';
-import { isAside, readAbout } from '../components/fun-worlds/tools/world-text.mjs';
 import { builderRoot } from './identity.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { readJson } from './util.mjs';
+
+// The copy of hb kept for a release (src/host.mjs) holds no worlds, so these two are asked for and not required.
+const optional = (e) => { if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e; return {}; };
+const { headersOf } = await import('../components/fun-worlds/tools/policy.mjs').catch(optional);
+const { isAside, readAbout } = await import('../components/fun-worlds/tools/world-text.mjs').catch(optional);
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png' };
 // What a browser may load: the frame, the stage, the library and the worlds. The handbook, the sample and the tools stay here.

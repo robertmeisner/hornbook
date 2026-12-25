@@ -57,7 +57,26 @@ export function runSources(project, id, row, readRecord, env = process.env) {
 // ---- DH-1739: why a run stopped and what to do next, from its own records ----
 
 const texts = (xs) => xs.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim());
-const whyList = (xs) => (xs.length ? `<ul class="why-list">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : null);
+// DH-2932: a long list scrolls in its own box, which says so while more of it is below (DETAIL_STYLE).
+export const whyBox = (lines) => `<div class="why-scroll"><ul class="why-list">${lines}</ul></div>`;
+const whyList = (xs, html = esc) => (xs.length ? whyBox(xs.map((x) => `<li>${html(x)}</li>`).join('')) : null);
+// DH-2932: a run's words as HTML in which the picture of a silent check (stoodStillSeen) is a link, when it is a file of the
+// run's own folder that the page can show; elsewhere its path stays text. `href`: a file of that folder to its address;
+// `full`: the whole message, by which a sentence that keeps only the file's name finds its path.
+const PICTURE = /(\bpicture )(\S.*?\.quiet\.txt)/;
+export function pictureLinks(sources, href, full = '') {
+  let files;
+  const relOf = (file) => [sources?.dir, sources?.recorded].filter((dir) => dir && path.isAbsolute(file)).map((dir) => path.relative(dir, file).split(path.sep))
+    .filter((parts) => parts.every(bareFileName)).map((parts) => parts.join('/')).find((rel) => {
+      const listed = (files ??= listArtifacts(sources.dir).files).get(rel);
+      return listed && !listed.problem;
+    });
+  const paths = full.split(PICTURE).filter((_, i) => i % 3 === 2);
+  return (text) => text.split(PICTURE).map((part, i) => {
+    const rel = i % 3 === 2 && relOf(paths.find((file) => path.basename(file) === part) ?? part);
+    return rel ? `<a href="${esc(href(rel))}">${esc(part)}</a>` : esc(part);
+  }).join('');
+}
 // Each hb command in a sentence as code: its words up to a comma, a semicolon or a joining word.
 const COMMAND = /(\bhb [a-z][\w-]*(?: (?!(?:for|to|then|and|or|with|before|after|if|once)\b)[^\s,;]*[^\s,;.])*)/;
 const commandText = (s) => s.split(COMMAND).map((part, i) => (i % 2 ? `<code>${esc(part)}</code>` : esc(part))).join('');
@@ -81,33 +100,33 @@ function diagnosticParts(d) {
 
 // The failing check and tests a node:test report in the message names, else the coordinator items, else the cause that
 // kept the checks from starting, else the message's own items or rule.
-function diagnosticWhy(d) {
+function diagnosticWhy(d, html) {
   const message = typeof d.message === 'string' ? d.message : '';
   const tests = [...message.matchAll(/^test at (.+?):(\d+):\d+\r?\n✖ (.+?)(?: \([\d.]+m?s\))?\r?$/gm)];
   if (tests.length) {
     const check = /^FAIL (.+)$/m.exec(message)?.[1];
     return `<p>${check ? `Check <code>${esc(check)}</code> failed` : 'A check failed'}: ${tests.length} failing test${tests.length === 1 ? '' : 's'}</p>
-<ul class="why-list">${tests.map((m) => `<li><code>${esc(`${m[1]}:${m[2]}`)}</code> ${esc(m[3])}</li>`).join('')}</ul>`;
+${whyBox(tests.map((m) => `<li><code>${esc(`${m[1]}:${m[2]}`)}</code> ${esc(m[3])}</li>`).join(''))}`;
   }
   const items = Array.isArray(d.coordinatorItems) ? texts(d.coordinatorItems) : [];
-  if (items.length) return whyList(items);
-  if (label(d.cannotStart)) return whyList([`the checks could not start: ${d.cannotStart}`]);
+  if (items.length) return whyList(items, html);
+  if (label(d.cannotStart)) return whyList([`the checks could not start: ${d.cannotStart}`], html);
   const { head, items: rest } = diagnosticParts(d);
-  return whyList(texts(rest.length ? rest : head));
+  return whyList(texts(rest.length ? rest : head), html);
 }
 
 // A stopped or paused run's `why` (HTML, or null when nothing names it): the whole of what its records say, folded below the
 // page's one sentence (DH-2878), and `next` (the first clause of its records that names an hb command, as HTML, or null).
 // DH-2897: advice at the end of an error hb cut ends after its last whole part. `nodeReason` is the failed or stopped step's own line, read from the step graph; `messages` those of runReason
-// (src/ui-run-reason.mjs).
-export function runStop(sources, nodeReason = null, messages = []) {
+// (src/ui-run-reason.mjs); `html` turns a line into HTML (pictureLinks).
+export function runStop(sources, nodeReason = null, messages = [], html = esc) {
   const record = object(sources?.record) ? sources.record : {};
   const found = sources?.dir ? readDiagnostic(sources.dir) : null;
   const diagnostic = found && found.ok !== true ? found : null;
   const problems = Array.isArray(record.problems) ? texts(record.problems) : [];
   const outside = label(record.stopped) || label(record.cause);
-  const why = (!outside && diagnostic && diagnosticWhy(diagnostic))
-    || whyList([!outside && nodeReason, ...messages.filter((m) => outside || !nodeReason?.includes(m))].filter(Boolean));
+  const why = (!outside && diagnostic && diagnosticWhy(diagnostic, html))
+    || whyList([!outside && nodeReason, ...messages.filter((m) => outside || !nodeReason?.includes(m))].filter(Boolean), html);
   const clauses = texts([record.nextAction, ...(diagnostic ? diagnosticParts(diagnostic).head : []), nodeReason, ...problems.map((p) => p.split('\n')[0])])
     .flatMap((t) => t.split(/;\s+|\n/)).map((c) => c.trim());
   // The step graph keeps 1,000 characters of a reason, after the step's state and name.
@@ -328,7 +347,7 @@ const took = (ms) => duration(ms) ?? 'not measured';
 // A log row keeps its time of day (rows of one run sit minutes apart), with the full time on hover.
 const clock = (at) => (at === null ? 'no time' : `<span title="${new Date(at).toISOString()}">${new Date(at).toISOString().slice(11, 19)}</span>`);
 const runBase = (project, id) => `/p/${encodeURIComponent(project.key)}/workflows/run/${encodeURIComponent(id)}`;
-const artifactHref = (project, id, rel) => `${runBase(project, id)}/artifact/${rel.split('/').map(encodeURIComponent).join('/')}`;
+export const artifactHref = (project, id, rel) => `${runBase(project, id)}/artifact/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
 // One value per cell: the bound one, or what the step holds when nothing is bound. Both show only when they differ.
 function pair(bound, said, extra = '') {
@@ -597,11 +616,19 @@ export function artifactView(project, id, rel, { row, readRecord, q = '', now = 
   if (!listed) return null;
   const head = `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / <a href="${esc(runBase(project, id))}#artifacts">${esc(id.slice(0, 8))}</a> / ${esc(name)}</p>
 <h1>${esc(rel.at(-1))}</h1>`;
-  if (listed.problem) return `${head}<p class="unavailable">${esc(name)} is not shown: ${esc(listed.problem)}.</p>`;
+  const body = textFile(sources.dir, rel, listed, { q, now });
+  return body && head + body;
+}
+
+// The file `rel` (names, folder by folder) of `dir` as `listed` by listArtifacts: its size and age, then its text; null when
+// it leads out of `dir`.
+export function textFile(dir, rel, listed, { q = '', now = Date.now() }) {
+  const name = rel.join('/');
+  if (listed.problem) return `<p class="unavailable">${esc(name)} is not shown: ${esc(listed.problem)}.</p>`;
   let text, cut = false;
   try {
-    const file = path.join(sources.dir, ...rel);
-    if (!isInsideDir(real(file), sources.dir)) return null;
+    const file = path.join(dir, ...rel);
+    if (!isInsideDir(real(file), dir)) return null;
     const fd = fs.openSync(file, 'r');
     try {
       const buf = Buffer.alloc(Math.min(listed.size, DETAIL_LIMITS.fileBytes));
@@ -609,19 +636,21 @@ export function artifactView(project, id, rel, { row, readRecord, q = '', now = 
       text = buf.subarray(0, n).toString('utf8');
       cut = listed.size > n;
     } finally { fs.closeSync(fd); }
-  } catch (e) { return `${head}<p class="unavailable">${esc(name)} is unreadable${e.code ? ` (${esc(e.code)})` : ''}.</p>`; }
+  } catch (e) { return `<p class="unavailable">${esc(name)} is unreadable${e.code ? ` (${esc(e.code)})` : ''}.</p>`; }
   const meta = `<p class="muted">${esc(size(listed.size))} · modified ${ago(listed.mtime, now, '')} · read-only${cut ? ` · first ${esc(size(DETAIL_LIMITS.fileBytes))} shown` : ''}</p>`;
   let body;
   if (/\.json$/i.test(name) && !cut) {
     try { body = `<div class="json">${jsonTree(JSON.parse(text))}</div>`; } catch { body = `<p class="unavailable">Not valid JSON; shown as text.</p>${textView(text, q)}`; }
   } else body = /\.md$/i.test(name) && !q ? markdown(text) : textView(text, q);
-  return `${head}${meta}<section class="viewer">${body}</section>`;
+  return `${meta}<section class="viewer">${body}</section>`;
 }
 
 // DH-1857: Chromatic Motion. Each section is a glass panel; the log, tool calls and files sit on a near-opaque surface in
 // the mono font, so they stay easy to read over the backdrop. Theme tokens only, no raw colour. DH-2743: at 1000 px or less,
 // a tablet held upright included, a table row is a block: its first cell on a line of its own, then the other facts, each
 // number after its name, a cell holding nothing or only a dash left out; no table scrolls sideways.
+// DH-2932: the "More below" mark sticks to the lower edge while the list goes on below; at its end the plain strip after the
+// list covers it. The style text is sent to the browser, so it holds no comment with a task number.
 export const DETAIL_STYLE = `
 .run-detail{margin:20px 0 0}
 table.detail-steps,table.detail-tools,table.detail-components,table.detail-artifacts{width:100%;border-collapse:collapse;font-size:var(--text-sm);margin:0 0 10px}
@@ -635,7 +664,11 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .calls{margin:6px 0;padding-left:0;list-style:none;font-size:var(--text-xs)}.calls>li,.calls summary,.e-body details.tool>summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .calls>li{padding:2px 0}
 .calls pre{margin:4px 0;padding:8px 10px;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:480px;overflow:auto}
-.calls summary{cursor:pointer}.why-list{margin:4px 0 0;padding-left:20px;max-height:320px;overflow:auto}.why-list li{white-space:pre-wrap;overflow-wrap:anywhere}.calls li.failed code,.o-blocked,.o-failed{color:var(--bad)}.o-rewrote{color:var(--accent)}
+.calls summary{cursor:pointer}.why-list li{white-space:pre-wrap;overflow-wrap:anywhere}.calls li.failed code,.o-blocked,.o-failed{color:var(--bad)}.o-rewrote{color:var(--accent)}
+.why-scroll{margin:4px 0 0;max-height:320px;overflow:auto;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm)}.why-list{margin:0;padding:8px 10px 0 28px}
+.why-list::after{content:"More below ↓";display:block;position:sticky;bottom:0;height:24px;margin:0 -10px 0 -28px;background:linear-gradient(transparent,var(--panel-2) 40%);color:var(--muted);font-size:var(--text-xs);font-weight:600;line-height:28px;text-align:center}
+.outcome-facts .why-scroll{display:block}
+.why-scroll::after{content:"";display:block;position:relative;z-index:1;height:24px;margin-top:-24px;background:var(--panel-2)}
 .loaded,.attached,.step-facts{font-size:var(--text-sm);margin:6px 0}.step-facts{font-variant-numeric:tabular-nums}
 .sources{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:var(--text-xs)}.sources li{padding:2px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2)}.sources li.unavailable{margin:0;border-color:transparent}
 .search{display:flex;gap:8px;margin:0 0 10px}.search input{flex:1;min-width:0;max-width:420px;padding:6px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--text);font:inherit}

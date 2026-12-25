@@ -3,6 +3,7 @@
 import { changedFiles, changedRange } from './ui-changed-files.mjs';
 import { escapeHtml as esc } from './ui-components.mjs';
 import { currentWorkflow } from './names.mjs';
+import { whyBox } from './ui-run-detail.mjs';
 import { newestReview } from './ui-run-reason.mjs';
 
 const FIRST_FILES = 5;
@@ -15,7 +16,7 @@ function reviewFact({ verdict, findings }) {
     const name = [f.severity, f.id].filter((x) => typeof x === 'string' && x).join(' ');
     return `<li>${esc(`${name && `${name}: `}${f.text.trim()}`)}</li>`;
   });
-  return `${esc(SAID[verdict] ?? verdict)}${lines.length ? fold(counted(lines.length, 'finding'), `<ul class="why-list">${lines.join('')}</ul>`) : ''}`;
+  return `${esc(SAID[verdict] ?? verdict)}${lines.length ? fold(counted(lines.length, 'finding'), whyBox(lines.join(''))) : ''}`;
 }
 
 function filesFact({ files, why }) {

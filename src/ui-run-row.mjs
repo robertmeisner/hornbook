@@ -21,7 +21,8 @@ export const workflowLink = (href, workflow, more = '') => `<${href ? `a class="
 // DH-2897: a task's title beside or under its number, or nothing where the page holds none.
 export const taskTitle = (title) => (title ? ` <span class="run-title">${esc(title)}</span>` : '');
 // A run's task as its row's lead cell, linked on project `key`; plain text without one (DH-2881).
-export const taskCell = (key, task, title) => `<td class="run-lead">${typeof task !== 'string' || !TASK.test(task) ? dash('no task recorded') : `${key ? taskLink(key, task) : esc(task)}${taskTitle(title)}`}</td>`;
+// DH-2932: `beside` is markup that stands right after the number, above the title.
+export const taskCell = (key, task, title, beside = '') => `<td class="run-lead">${typeof task !== 'string' || !TASK.test(task) ? dash('no task recorded') + beside : `${key ? taskLink(key, task) : esc(task)}${beside}${taskTitle(title)}`}</td>`;
 // A run in progress whose time counts: Archon has a start for it and it is not paused.
 export const counts = (r) => Boolean(r?.active) && Number.isFinite(r.started) && r.verdict !== 'paused';
 // DH-1682: a running run's step follows the shared pulsing dot.
@@ -46,7 +47,7 @@ export const settledRow = (r, status) => ({
     : r.recordStatus ? `no run record (${r.recordStatus})` : 'the run journal does not record this run',
 });
 
-// The six cells of one run as <td> markup. r: { run, attempt, task, title, workflow, verdict, status, active, started (ms), at
+// The six cells of one run as <td> markup. r: { run, attempt, task, title, beside, workflow, verdict, status, active, started (ms), at
 // (ISO: the start of an active run, the end of a settled one), step, unread, elapsed, elapsedWhy, usualMs }; now: ms.
 export function runCells(project, r, now) {
   // DH-1683: a paused run has no dot, but its clock and bar stay.
@@ -55,7 +56,7 @@ export function runCells(project, r, now) {
   const elapsed = timed ? `<time class="ticking" datetime="${new Date(r.started).toISOString()}">${esc(duration(Math.max(0, now - r.started)))}</time>${usualBar(now - r.started, r.usualMs)}`
     : r.elapsed ? esc(r.elapsed) : dash(r.elapsedWhy ?? 'no start or end time recorded');
   return [
-    taskCell(project.key, r.task, r.title),
+    taskCell(project.key, r.task, r.title, r.beside),
     `<td>${workflowLink(runHref(project, r.run), r.workflow, idTitle(r.run, r.attempt, r.status))}</td>`,
     `<td>${r.verdict ? sign(r.verdict) : dash('no verdict recorded yet')}</td>`,
     `<td class="run-step">${step}</td>`,

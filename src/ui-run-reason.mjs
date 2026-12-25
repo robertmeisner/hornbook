@@ -31,12 +31,17 @@ export const UNSUCCESSFUL = new Set(['failed', 'blocked', 'interrupted', 'cancel
 const NO_NAME = 'name not supplied';
 
 // `{ by }` for a run someone cancelled (`by` null when no name was recorded), else null. A run hb stopped itself or whose
-// merge it refused is never cancelled; one without a name is, only when its record ended before anything failed.
+// merge it refused is never cancelled; one without a name is when hb noted the cancel, or when its record ended before
+// anything failed. DH-2932: Archon marks the steps of a run failed when the provider's limit holds it, so a run cancelled
+// while it waited for that limit was stopped by a person too.
+const AT_LIMIT = "the provider's usage or credit limit";
+const stoppedAtLimit = (record) => record?.status === 'cancelled' && !texts(record.failedChecks).length
+  && Boolean(told(object(record.nodeErrors)[stoppedStep(record)])?.includes(AT_LIMIT));
 export function cancellation(row, record) {
   if (!UNSUCCESSFUL.has(row?.verdict) || row.refusal || told(row.stopped) || told(record?.stopped)) return null;
   const by = told(row.cancelledBy);
-  if (by && by !== NO_NAME) return { by };
-  if (row.verdict === 'cancelled') return { by: null };
+  if (by) return { by: by === NO_NAME ? null : by };
+  if (row.verdict === 'cancelled' || stoppedAtLimit(record)) return { by: null };
   return row.verdict !== 'interrupted' && record && stopCause(record, row.verdict) === 'interrupted' ? { by: null } : null;
 }
 

@@ -10,6 +10,9 @@ import { tmp } from './backlog-helpers.mjs';
 // The stand-ins log every start and write what they see into HB_REPLAY_FIXTURE_OUT. HB_REPLAY_FIXTURE_FIX names, per arm,
 // the files the attempt writes: the accepted fix, or nothing. With HB_REPLAY_FIXTURE_ALPHA set, hb apply installs the
 // hb-alpha skill and records it in the throwaway's install ledger (DH-1657).
+// HB_REPLAY_FIXTURE_STOP makes an attempt stop (DH-2929): { claude: { code, stderr, events } } ends the session that way;
+// { hb: { at, launch: <stderr> } } refuses the workflow `at`, and { hb: { at, code, body, record } } answers its hb run
+// --wait with body and adds record to its run record.
 const PRELUDE = `const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -20,6 +23,7 @@ const git = (...args) => execFileSync('git', args, { cwd: process.cwd(), encodin
 const fix = () => JSON.parse(process.env.HB_REPLAY_FIXTURE_FIX ?? '{}')[PROG === 'claude' ? 'direct' : 'harness'] ?? {};
 const start = () => fs.writeFileSync(path.join(OUT, PROG + '-start.json'), JSON.stringify({ head: git('rev-parse', 'HEAD'),
   files: Object.fromEntries(JSON.parse(process.env.HB_REPLAY_FIXTURE_HELD).map((f) => [f, fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null])) }));
+const stop = JSON.parse(process.env.HB_REPLAY_FIXTURE_STOP ?? '{}')[PROG];
 const write = (files) => { for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); } };
 `;
 const CLAUDE = `
@@ -27,7 +31,9 @@ start();
 fs.writeFileSync(path.join(OUT, 'claude-prompt.txt'), argv.at(-1));
 write(fix());
 const session = '11111111-1111-4111-8111-111111111111';
-process.stdout.write([{ type: 'system', session_id: session }, { type: 'result', session_id: session, total_cost_usd: 0.25, usage: { input_tokens: 10, output_tokens: 5 } }].map((e) => JSON.stringify(e)).join('\\n') + '\\n');
+process.stderr.write(stop?.stderr ?? '');
+process.exitCode = stop?.code ?? 0;
+process.stdout.write([{ type: 'system', session_id: session }, ...(stop?.events ?? [{ type: 'result', session_id: session, total_cost_usd: 0.25, usage: { input_tokens: 10, output_tokens: 5 } }])].map((e) => JSON.stringify(e)).join('\\n') + '\\n');
 `;
 const HB = `
 const cwd = process.cwd();
@@ -62,11 +68,16 @@ else if (cmd === 'task' && sub === 'new') {
   out({ id: 'BX-1' });
 } else if (cmd === 'task' && sub === 'show') out({ id: argv[2], file: 'tasks/bx-1.md' });
 else if (cmd === 'task') out({ ok: true });
-else if (cmd === 'run' && sub === '--wait') out({ run: argv[2], verdict: 'passed' });
+else if (cmd === 'run' && sub === '--wait') {
+  const { workflow } = JSON.parse(fs.readFileSync(path.join(cwd, 'runs', argv[2], 'run-record.json'), 'utf8'));
+  const stopped = stop?.at === workflow;
+  process.exitCode = stopped ? stop.code : 0;
+  out({ run: argv[2], verdict: 'passed', ...(stopped && stop.body) });
+} else if (cmd === 'run' && stop?.launch && stop.at === sub) { process.stderr.write(stop.launch); process.exitCode = 1; }
 else if (cmd === 'run') {
   const run = 'run-' + ++state.runs;
   save();
-  const record = { run, workflow: sub, costUsd: 0.5, tokens: { nodes: [] } };
+  const record = { run, workflow: sub, costUsd: 0.5, tokens: { nodes: [] }, ...(stop?.at === sub && stop.record) };
   if (sub === 'hornbook-groom') {
     fs.copyFileSync(path.join(cwd, 'backlog', 'tasks', 'bx-1.md'), path.join(OUT, 'hb-task.md'));
     // What this arm's first run sees, keyed by its folder (<instance>/<arm>), since <prog>-start.json holds the last arm only.

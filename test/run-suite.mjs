@@ -237,11 +237,11 @@ const TEXT_READERS = [
   ['src/diff.mjs', 'harness'], // it starts hb diff as a program (DH-2859)
   ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report role-card'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
-  ['components/delivery/skills/hb-coordinator/SKILL.md', 'dh-996-backlog-thinning start-changes'],
+  ['components/delivery/skills/hb-coordinator/SKILL.md', 'coordinator-balance dh-996-backlog-thinning start-changes'],
   [/^components\/delivery\/skills\/hb-(?:coordinator|po|owner|implementer)\/SKILL\.md$/, 'role-card'],
   ['components/delivery/skills/hb-delivery/SKILL.md', 'check-reuse'],
   ['components/delivery/skills/hb-delivery/backlog.md', 'dh-996-backlog-thinning'],
-  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks check-reuse dh-1293-doc-lines dh-996-backlog-thinning outdated'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks check-reuse coordinator-balance dh-1293-doc-lines dh-996-backlog-thinning outdated'],
   [/^components\/delivery\/skills\/hb-delivery\//, 'dh-74-backlog-skill groom-split-state'],
   ['components/delivery/.claude-plugin/plugin.json', 'dh-74-backlog-skill'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],

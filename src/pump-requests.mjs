@@ -54,7 +54,6 @@ export function openRequests(io = {}, halted = () => false) {
   return {
     // The start of a cycle, with its run list; the pump adds the runs it starts to the same array.
     see(list) { runs = list; raised.clear(); },
-    has: (prefix) => [...open.keys()].some((k) => k.startsWith(prefix)),
     // `again`: this pump said the line before. An entry still open then keeps its text, the one that was printed.
     raise(request, again = false) {
       if (halted()) return;
@@ -108,6 +107,7 @@ function statusFile(project) {
 // { task, kind }). Those of a pump that stopped begin with the time they were last seen. No status file, or one of an
 // older pump without a list, gives none.
 export function pumpRequests(project, shown = []) {
+  if (!project) return [];
   let status;
   try { status = JSON.parse(fs.readFileSync(statusFile(project), 'utf8')); } catch { return []; }
   const { requests } = status ?? {};
@@ -118,6 +118,11 @@ export function pumpRequests(project, shown = []) {
     .filter((e) => !(e.kind && e.tasks.every((t) => shown.some((s) => s.task === t && s.kind === e.kind))))
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
     .map((e) => ({ id: e.tasks[0], tasks: e.tasks, key: e.key, outcome: 'Pump request',
-      result: `${stopped ? `the pump has stopped, last seen ${seen(e)} UTC: ` : ''}${e.part ? `still open for ${e.tasks.join(', ')}: ` : ''}${e.text}`,
+      result: `${stopped ? `the pump has stopped, last seen ${seen(e)} UTC: ` : ''}${e.part ? `still open for ${e.tasks.join(', ')}: ` : ''}${e.text}`.replace(/\s+/g, ' '),
       waitsOn: status.actor ?? null, person: false, since: e.at }));
 }
+
+// The panel's With agents items: those of the ledger's report, then the pump's requests as they stand now, because the
+// panel keeps its report until the ledger moves.
+export const agentItems = (project) => [...(project.agentQueue ?? []),
+  ...pumpRequests(project.dir, shownInReport([...(project.needsYou ?? []), ...(project.agentQueue ?? [])]))];

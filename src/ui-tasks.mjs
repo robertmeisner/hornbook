@@ -26,6 +26,7 @@ import { runRecordReader } from './runs.mjs';
 import { FOCUS_SCRIPT, LINKS_FOCUS_SCRIPT } from './ui-task-focus.mjs';
 import { settledRow, taskRunsTable } from './ui-run-row.mjs';
 import { cancellation } from './ui-run-reason.mjs';
+import { agentItems } from './pump-requests.mjs';
 import { LIMITS, readActive, readJournal, recordedRow, taskRunStates } from './ui-workflows.mjs';
 
 // DH-1749: the Find results the page lists, and the longest Find text it reads.
@@ -361,7 +362,7 @@ ${ledgerToggle(project)}</div>`;
 
 // DH-1840: the list's task when none is chosen: the first Needs you item's task, else the first With agents item's; none
 // while the page's start report runs (DH-1578), as nothing is known to wait yet. The page handler and tasksView share it.
-export const defaultTask = (project, loading) => (loading ? null : project.needsYou?.[0]?.id ?? project.agentQueue?.[0]?.id ?? null);
+export const defaultTask = (project, loading) => (loading ? null : project.needsYou?.[0]?.id ?? agentItems(project)[0]?.id ?? null);
 
 // project: { key, name, ledger, needsYou, agentQueue }; read: the list and pane reads, from memory; selected: a task id or
 // null (defaultTask); ctx: the page context the workflow-runs card reads;
@@ -389,11 +390,12 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
   // DH-1750: the list leads with a Needs you and a With agents group, a row per waiting item naming whom it waits on;
   // like the board's Needs you copy, a waiting row is never marked selected.
   const titles = new Map(tasks.map((t) => [t.id, t.title]));
-  const waitRow = (n) => `<li class="task-row">${idLink(href, n.id, media)}<span class="row-title">${esc(titles.get(n.id) ?? '')}</span><span class="row-reason">${esc(cut(waitText(n, titles.get(n.id))))}</span></li>`;
+  // A With agents row keeps its whole text: the command it asks for stands at its end (DH-2980).
+  const waitRow = (short) => (n) => `<li class="task-row">${idLink(href, n.id, media)}<span class="row-title">${esc(titles.get(n.id) ?? '')}</span><span class="row-reason">${esc(short(waitText(n, titles.get(n.id))))}</span></li>`;
   // DH-1982: after Needs you, a Running now group, a row per task being built, refined or landed with its live line.
   const runRow = ({ id: task, line }) => `<li class="task-row" data-key="running:${esc(task)}">${idLink(href, task, media)}<span class="row-title">${esc(titles.get(task) ?? '')}</span><span class="row-reason">${line}</span></li>`;
   const running = loading ? [] : runningNow(project, live, lane, ctx?.now);
-  const waits = loading ? '' : [['needs-you', 'Needs you', needs.map(waitRow)], ['running-now', 'Running now', running.map(runRow)], ['with-agents', 'With agents', (project.agentQueue ?? []).map(waitRow)]].filter(([, , items]) => items.length)
+  const waits = loading ? '' : [['needs-you', 'Needs you', needs.map(waitRow(cut))], ['running-now', 'Running now', running.map(runRow)], ['with-agents', 'With agents', agentItems(project).map(waitRow(String))]].filter(([, , items]) => items.length)
     .map(([key, label, items]) => `<details class="stage-group" data-stage="${key}" open><summary>${label} ${badge(stageCount(key, items.length))}</summary>${fold(items, (html) => `<ul class="task-rows">${html}</ul>`)}</details>`).join('');
   // Done is folded unless it holds the selected task, so a long history does not push the open work away; inside a
   // group the rows past the first FOLD_AT fold too, open when they hold the selected task.

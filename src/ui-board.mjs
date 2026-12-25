@@ -15,6 +15,7 @@ import { laneConflicts } from './lane.mjs';
 import { refusedMerges } from './ui-merge-refusal.mjs';
 import { nextSteps, waitText } from './ui-next.mjs';
 import { runRecordReader } from './runs.mjs';
+import { agentItems } from './pump-requests.mjs';
 import { recordedRow, runHref } from './ui-workflows.mjs';
 
 // DH-1371: below 760 px one stage at a time: a stage chip marks itself current and its column `shown`, with no jump.
@@ -56,6 +57,7 @@ export const BOARD_STYLE = `
 .stage-card .card-title{color:inherit;text-decoration:none;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .stage-card .card-title:hover{text-decoration:underline}
 .stage-card .card-wait{color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
+[data-stage=with-agents] .card-wait{display:block}
 .stage-card.selected{border-color:var(--accent);background:var(--chroma-soft),var(--glass-2);box-shadow:inset 3px 0 0 var(--accent),var(--glow)}
 .stage-card .card-tag{align-self:flex-start;padding:0 8px;border-radius:var(--radius-pill);background:color-mix(in srgb,var(--dot) 15%,transparent);font-size:var(--text-xs);color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn);animation:hb-attention 1.2s ease-out 1}
@@ -191,8 +193,9 @@ export function boardView(project, { read, now, allDone = false, selected = null
   // first stage that does.
   const groups = byStage(tasks);
   const running = loading ? [] : runningNow(project, live, lane, now);
+  const agents = loading ? [] : agentItems(project);
   const start = tasks.find((t) => t.id === selected)?.stage ?? (!loading && project.needsYou?.length ? 'needs-you'
-    : running.length ? 'running-now' : !loading && project.agentQueue?.length ? 'with-agents' : groups.get('VERIFY')?.length ? 'VERIFY'
+    : running.length ? 'running-now' : agents.length ? 'with-agents' : groups.get('VERIFY')?.length ? 'VERIFY'
       : [...groups].find(([, list]) => list.length)?.[0] ?? 'with-agents');
   // The first FOLD_AT cards, then the rest in a "Show N more" toggle as the list's last item. A capped column (Done
   // unless `allDone`) gets only the cards it shows and, past FOLD_AT of `total`, a link to the whole list instead.
@@ -211,7 +214,7 @@ export function boardView(project, { read, now, allDone = false, selected = null
   const waiting = (col) => (n) => {
     const what = String(n.result ?? '').split(' — write the decision')[0];
     const title = byId.get(n.id)?.title ?? what;
-    return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.outcome ?? ''}`)}">${head(n.id)}${titleLink(n.id, title)}<span class="card-wait">${esc(waitText(n, title))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
+    return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.key ?? n.outcome ?? ''}`)}">${head(n.id)}${titleLink(n.id, title)}<span class="card-wait">${esc(waitText(n, title))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
   };
   // DH-1982: a Running now card: the task's title and what is happening, never marked selected, like a waiting card.
   const runningCard = ({ id, line }) => `<li class="stage-card" data-key="${esc(`running-now:${id}`)}">${head(id)}${titleLink(id, byId.get(id)?.title)}${line}</li>`;
@@ -221,7 +224,7 @@ export function boardView(project, { read, now, allDone = false, selected = null
   const calm = !loading && !needs.length;
   const idle = !loading && !running.length;
   const columns = loading ? [] : [...(calm ? [] : [column('needs-you', 'Needs you', needs.map(waiting('needs-you')))]),
-    ...(idle ? [] : [column('running-now', 'Running now', running.map(runningCard))]), column('with-agents', 'With agents', (project.agentQueue ?? []).map(waiting('with-agents')))];
+    ...(idle ? [] : [column('running-now', 'Running now', running.map(runningCard))]), column('with-agents', 'With agents', agents.map(waiting('with-agents')))];
   for (const [stage, list] of groups) {
     if (stage !== 'DONE') { columns.push(column(stage, stage, list.map(card))); continue; }
     const done = [...list].sort(byOrdinalDesc);

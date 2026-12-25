@@ -1225,12 +1225,12 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
         // A READY task passed over for a dependency is said once per wait (DH-1898); a dependency held from grooming or
         // paused cannot move, so that one asks the coordinator to order the tasks. A wait changes no claim or start.
-        // While that request is open its dependencies are read again, so it closes once they can move.
-        const asked = [];
+        // The dependencies of a task that asked are read again each time, so its request closes once they can move.
+        const asked = [], stuckTasks = (memo.stuckTasks ??= new Set());
         for (const w of proposed.waits ?? []) {
           const list = w.list.join(', ');
           const first = once(`ready-wait:${w.id}:${list}`);
-          if (!first && !requests.has(`ready-wait:${w.id}:`)) continue;
+          if (!first && !stuckTasks.has(w.id)) continue;
           let stuck = false;
           for (const dep of w.list.map((item) => item.match(/^dependency (\S+)/)?.[1]).filter(Boolean)) {
             let s = null;
@@ -1238,6 +1238,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
             const why = s?.groomHold ? `${dep} is held from grooming (${s.groomHold.reason})` : s?.condition === 'PAUSED' ? `${dep} is paused` : null;
             if (!why) continue;
             stuck = true;
+            stuckTasks.add(w.id);
             const key = `ready-wait:${w.id}:${dep}:${list}`;
             asked.push(key);
             needOnce([w.id], key, `${w.id} is READY and waits on ${dep}, which cannot move: ${why}; decide the order: override the dependency with hb task override ${w.id} --dependency ${dep} --reason <why>, or clear the hold or resume ${dep}`);

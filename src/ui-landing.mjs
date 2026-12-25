@@ -11,7 +11,8 @@ import { medianMs } from './metrics-flow.mjs';
 import { duration } from './ui-numbers.mjs';
 import { namesTask } from './ui-run-reason.mjs';
 import { runCells, usualBar, workflowLink } from './ui-run-row.mjs';
-import { QUIET_ADVICE, closedLanes, failedTestOf, laneState, quietCheckOf } from './lane.mjs';
+import { QUIET_ADVICE, closedLanes, failedReasonOf, failedTaskOf, failedTestOf, laneState, quietCheckOf } from './lane.mjs';
+import { shortReason } from './failure-reason.mjs';
 import { landedTasks } from './metrics-landings.mjs';
 import { landingPicture, landingPictureView, landingQuiet } from './ui-landing-picture.mjs';
 import { pumpReleaseOn } from './pump.mjs';
@@ -95,14 +96,14 @@ function usualCheckMs(project) {
 // a check and is asked for a running one only.
 export function landingFacts(state, now, pump, failed = '', usual = () => null) {
   const { stage, since } = shownStage(state), { next, conflicts } = state;
-  const split = next.startsWith('hb lane split');
+  const split = next.startsWith('hb lane split'), guilty = failedTaskOf(state.failedTest);
   // Keep the primary command without the CLI's process details or alternative recovery paths.
   const primary = next.split(/ \(| once /, 1)[0];
   const [action, command = primary] = {
     checking: ['Nothing to do.', ''],
     'checks passed': passAction(pump),
     // DH-2932: nothing failed in a check that stood still, so the advice is the command line's (timeLimitLine).
-    'checks failed': state.quiet ? [`${QUIET_ADVICE.replace(/hb build --bump patch|hb apply/g, '<code>$&</code>')}. Then the coordinator reruns the checks.`, 'hb lane check'] : [split ? 'The coordinator splits the lane to isolate the failure.' : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
+    'checks failed': state.quiet ? [`${QUIET_ADVICE.replace(/hb build --bump patch|hb apply/g, '<code>$&</code>')}. Then the coordinator reruns the checks.`, 'hb lane check'] : [split ? (guilty ? `The coordinator takes ${esc(guilty)} out of the lane.` : 'The coordinator splits the lane to isolate the failure.') : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
     'check interrupted': ['The coordinator reruns the checks.', 'hb lane check'],
     prepared: ['The coordinator starts the checks.'],
     empty: [conflicts.length ? 'The coordinator drops the lane before resolving conflicts.' : 'The coordinator adds tasks to the lane.', conflicts.length ? 'hb lane drop' : next],
@@ -134,6 +135,7 @@ export function openLane(project, now) {
     const lane = readJson(statePath(project.dir, 'integration/lane/current.json'), null), own = lane?.id === state.lane ? lane : null;
     state.at = own?.at ?? null;
     state.failedTest = failedTestOf(own);
+    state.failedReason = failedReasonOf(own);
     state.quiet = quietCheckOf(own);
     // For partial landings laneState dates the receipts, not the failed rerun.
     if (state.stage === 'landed in part' && state.checks === 'failed') state.since = own?.result?.at ?? null;
@@ -215,11 +217,14 @@ export function landingCells(project, r, now) {
 }
 
 // The tasks of a landing: each step's merge state, its contained tasks and the tasks it left out.
-function tasksPanel(project, lane, read) {
+function tasksPanel(project, lane, read, guilty) {
   const { key } = project;
   const node = (cls, mark, id, state) => `<li class="ld-task ${cls}">${MARK[mark]}${taskLink(key, id)}<span class="ld-state">${state}</span></li>`;
   const items = [
-    ...(lane.steps ?? []).map((s) => node(s.samePatch ? 'ld-clean' : 'ld-differs', s.samePatch ? 'clean' : 'warn', s.task, s.samePatch ? 'merged cleanly' : `patch differs, ${esc(recheckState(project, s, read))}`)),
+    ...(lane.steps ?? []).map((s) => {
+      const failed = s.task === guilty, clean = s.samePatch && !failed;
+      return node(clean ? 'ld-clean' : 'ld-differs', clean ? 'clean' : 'warn', s.task, `${s.samePatch ? 'merged cleanly' : `patch differs, ${esc(recheckState(project, s, read))}`}${failed ? ', but the failed test points to it' : ''}`);
+    }),
     ...(lane.contained ?? []).map((s) => node('ld-clean', 'clean', s.task, `already on ${esc(lane.integration)}`)),
   ];
   const off = (lane.conflicts ?? []).map((c) => node('ld-off', 'warn', c.task, `left out, conflict on ${files(c.files ?? [])}, ${when(c.at)}`));
@@ -242,6 +247,17 @@ function failedRow(project, failed) {
   const { file, task, uncertain } = failed;
   const link = !task ? 'No single change can be named' : uncertain ? `May point to ${taskLink(project.key, task)}, but the link is uncertain` : `Points to ${taskLink(project.key, task)}`;
   return `<dt>Failed test</dt><dd>${file ? `<code>${esc(file)}</code>` : 'Not named by the checks'}<br>${link}</dd>`;
+}
+
+// DH-2977: the failed case and what it said, else the check's last output: its start, the rest behind Show all, and where
+// the whole output lies. Nothing for a record without them.
+function reasonRows(reason) {
+  if (!reason) return '';
+  const pre = (text) => `<pre class="ld-said">${esc(text)}</pre>`;
+  const { message } = reason, short = shortReason(reason, 8, 600);
+  const text = short === message ? pre(message)
+    : `${pre(short)}<details class="more item-more"><summary><span class="when-closed">Show all</span><span class="when-open">Show less</span></summary>${pre(message)}</details>`;
+  return `${reason.case === null ? '' : `<dt>Failed case</dt><dd>${esc(reason.case)}</dd>`}${message ? `<dt>${reason.case === null ? 'Last output' : 'What it said'}</dt><dd>${text}</dd>` : ''}<dt>Full output</dt><dd><code>${esc(reason.output)}</code></dd>`;
 }
 
 // DH-2909: the check that stood still and where its picture lies, for a landing whose checks failed on it.
@@ -269,7 +285,8 @@ function broughtIn(project, { lane, outcome }) {
 
 // What /p/<project>/workflows/landing/<id> shows.
 export function landingView(project, record, { read, now, pump }) {
-  const { lane, open } = record, failed = quietRow(project, record) + failedRow(project, open ? lane.failedTest : failedTestOf(lane));
+  const { lane, open } = record, failedTest = open ? lane.failedTest : failedTestOf(lane);
+  const failed = quietRow(project, record) + failedRow(project, failedTest) + reasonRows(open ? lane.failedReason : failedReasonOf(lane));
   const steps = stepsOf(record).map((s) => `<li class="ld-step${s.current ? ' ld-current' : ''}"${s.current ? ' aria-current="step"' : ''}>${signIcon(s.sign, s.text)}<span class="ld-name">${esc(s.name)}</span><span class="ld-state">${esc(s.text)}</span></li>`);
   // The outcome and the release stand on their steps; the facts add the times the lane recorded and where a dropped task went.
   const check = open ? null : closedCheck(lane);
@@ -279,12 +296,13 @@ export function landingView(project, record, { read, now, pump }) {
 <h1>Landing</h1>${howLink(project.key, 'workflows', 'the-landing-page')}
 <p class="ld-sub">Lands on ${lane.integration ? `<code>${esc(lane.integration)}</code>` : 'an integration branch not recorded'}</p>
 ${panel('Steps', `<ol class="ld-steps" aria-label="Steps of the landing">${steps.join('')}</ol>${open ? landingFacts(lane, now, pump, failed, () => usualCheckMs(project)) : closedFacts()}`, 'ld-panel')}
-${tasksPanel(project, lane, read)}`;
+${tasksPanel(project, lane, read, failedTaskOf(failedTest))}`;
 }
 
 // DH-1857: Chromatic Motion. The steps are joined by chroma links; the current step is ringed; tasks left out keep the
-// warning colour.
+// warning colour. The fold's other rules are LONG_TEXT_STYLE's, which reach every page with the Tasks view's style.
 export const LANDING_STYLE = `
+.ld-said{margin:0;font-family:var(--font-mono);font-size:var(--text-sm);white-space:pre-wrap;overflow-wrap:anywhere}.ld-said:has(+details[open]){display:none}
 .pl-mark{flex:0 0 16px}.ld-sub{color:var(--muted);font-size:var(--text-md);margin:0 0 12px}.ld-panel code{overflow-wrap:anywhere}
 .ld-steps{list-style:none;margin:0;padding:4px 0;display:flex;flex-wrap:wrap;gap:8px 0}
 .ld-step{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:var(--radius-pill);font-size:var(--text-md)}

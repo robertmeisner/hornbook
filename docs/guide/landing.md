@@ -1,6 +1,6 @@
 # Hornbook guide: landing
 
-This page covers the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch`, landing privacy and landing on a private workflow remote.
+This page covers the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch`, what a failed check says, landing privacy and landing on a private workflow remote.
 
 To leave landings to hb, run `hb pump --land`. [Landing tasks together](landing-together.md) says how the pump gathers tasks that finish close together, how a coordinator says yes to each change first (`hb task land-yes`), and how hb tells you that landing got dearer.
 
@@ -115,6 +115,16 @@ hb promote APP-3 APP-4 --to main
   - the check fails, or a lane command is refused: the next step `hb lane status` prints. See [early retries and failure advice](parallel.md#integrating-several-tasks-in-one-batch).
 
   The CLI exits 1 in each of these cases. No task reaching VERIFY also gives `blocked`, with no lane.
+
+### What a failed check says
+
+When the check of a landing fails, its page in `hb ui` and `hb lane status` say what failed and why, so you need not open a log first.
+
+- **The case and its message.** The page shows the failed case (`Failed case`) and what it said (`What it said`). hb reads them from the reports of `node --test` and from TAP. For any other output, and for a check that ran out of time, it shows the check's last lines (`Last output`). A long text shows its start, or the end of a last output, with the rest behind `Show all`; hb keeps at most 40 lines or 4,000 characters of it. `Full output` names the file with everything, relative to the project folder.
+- **The task it points to.** When the failed test file, run alone, first fails at the merge of one task and nothing speaks against that link, `What to do` and the `next:` line offer `hb lane split <task>`, and the task's row says that the failed test points to it. When the link is uncertain, the command names no task and the row stays as it was. Nothing is split by itself.
+- **In the terminal.** `hb lane status` prints the failed case, at most three lines of what it said and the file with the full output, just above `next:`. With no open lane it prints them for the last closed one.
+
+A landing checked by an older hb has no case and message on record; its page and status show what they showed before.
 
 ### Landing privacy
 

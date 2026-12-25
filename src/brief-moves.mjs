@@ -1,6 +1,7 @@
 // hb brief's Best next moves (DH-1759): at most three ranked moves, each with the numbers it rests on and the command to
 // run, from parts the brief already reads. Pure: brief.mjs passes the parts in; the brief only prints the commands.
 import { priorityRank } from '../components/backlog/lib/groom.mjs';
+import { CHANNEL_SUMMARY } from '../components/backlog/lib/next-step.mjs';
 import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { shellFolder } from './claude-config.mjs';
 import { currentWorkflow } from './names.mjs';
@@ -103,8 +104,8 @@ function waitingBuildMove({ parallel, tasks, flow, pump, quotaStop, who, age }) 
 }
 
 // The command the brief prints as the task's next action (the `you` part), else the PO's approval line.
-const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.find((l) => l.startsWith('hb ')))
-  || `hb task ready ${id} --channel "<the PO's words and where they said them>" --as <po>`;
+const approvalCommand = (id, you, summary) => (you?.next?.task === id && you.next.lines?.find((l) => l.startsWith('hb ')))
+  || `hb task ready ${id} --channel "${summary ? CHANNEL_SUMMARY : "<the PO's words and where they said them>"}" --as <po>`;
 
 // Every applicable move in the Scope order: landing when it is due (landingReason), READY builds that have waited too long
 // while no pump starts them (waitingBuildMove), runs to record (oldest first),
@@ -169,7 +170,7 @@ export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSett
   for (const [i, d] of approvals.entries()) {
     moves.push({ action: `approve ${d.task} READY`,
       reason: `${d.task} is groomed and waits only for PO approval, ${i + 1} of ${approvals.length} such tasks`,
-      command: approvalCommand(d.task, you) });
+      command: approvalCommand(d.task, you, backlog?.settings?.keepQuotes?.value === false) });
   }
   if (waitingBuild) return moves;
   if (parallel.length && pumpStartsBuilds(pump)) {

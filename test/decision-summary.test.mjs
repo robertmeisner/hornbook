@@ -10,7 +10,7 @@ import { rankMoves } from '../src/brief-moves.mjs';
 import { pileUp } from '../src/flow-pace.mjs';
 import { recordNames } from '../src/ui-fun-watch.mjs';
 import { historyCard, settledLine } from '../src/ui-history.mjs';
-import { advance, fixtures, git, ledgerTip, refine, run, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, git, ledgerTip, refine, run, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 // Cases read the remote ledger right after a write made by the task script, so no read may reuse a fetch.
 process.env.HB_FETCH_WINDOW = '0';
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
@@ -175,16 +175,18 @@ test('reading: a summary reaches the next groom, the Final Summary and the histo
 test('counting: an approval, a rejection and an acceptance on a summary count in the panel, the flow figures and the file names it reads', () => {
   const p = under(false);
   passed(p, ['ready', 'DH-2', ...said('summary')]);
-  passed(p, ['reject', 'DH-1', '--to', 'IMPLEMENTING', '--reason', 'the export times out', ...said('summary')]);
-  assert.equal(stage(p, 'DH-1'), 'IMPLEMENTING');
-  advance(p.project, 'DH-1', 'ACCEPTANCE');
+  const { receipt } = history(p, 'DH-1').find((r) => r.type === 'verify');
+  passed(p, ['reject', 'DH-1', '--to', 'VERIFY', '--reason', 'the export times out', ...said('summary')]);
+  assert.equal(stage(p, 'DH-1'), 'VERIFY');
+  const { integrated, integration, range, reviewedHead, checks } = JSON.parse(git(p.remote, 'show', `${REF}:${receipt}`));
+  passed(p, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'v.json', { integrated, integration, range, reviewedHead, checks })]);
   passed(p, ['accept', 'DH-1', ...said('summary')]);
   assert.deepEqual([stage(p, 'DH-1'), stage(p, 'DH-2')], ['DONE', 'READY']);
 
   const now = new Date().toISOString();
   const rows = history(p, 'DH-1');
   assert.match(settledLine(rows, now), /accepted/i);
-  assert.match(historyCard(rows, now), /Owner decision: reject, back to IMPLEMENTING/);
+  assert.match(historyCard(rows, now), /Owner decision: reject, back to VERIFY/);
   assert.match(historyCard(rows, now), /Owner decision: accept/);
   assert.match(historyCard(history(p, 'DH-2'), now), /PO decision: approve/);
 

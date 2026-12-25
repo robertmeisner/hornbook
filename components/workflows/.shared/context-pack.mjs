@@ -182,9 +182,9 @@ const quote = (words) => String(words).split('\n').map((l) => `> ${l}`).join('\n
 const declinesText = declines.length ? `
 ## Product owner declines
 
-The product owner declined an earlier version of this task with these words. The new version must follow them and must not bring back what a decline refused.
+The product owner declined an earlier version of this task ${declines.every((d) => d.summary === undefined) ? 'with these words' : 'as follows; a text marked as a summary is the account of whoever recorded the decision'}. The new version must follow them and must not bring back what a decline refused.
 
-${declines.map((d) => `- Version ${String(d.version ?? 'unknown').slice(0, 12)}, ${d.at ?? 'date unknown'}${d.person ? `, ${d.person}` : ''}${d.source ? `, ${d.source}` : ''}:\n\n${quote(d.words)}`).join('\n\n')}
+${declines.map((d) => `- Version ${String(d.version ?? 'unknown').slice(0, 12)}, ${d.at ?? 'date unknown'}${d.person ? `, ${d.person}` : ''}${d.source ? `, ${d.source}` : ''}${d.summary === undefined ? '' : ', a summary of the decision'}:\n\n${quote(d.summary ?? d.words)}`).join('\n\n')}
 ` : '';
 
 const pack = `# Context pack${typeof task?.meta?.id === 'string' ? ` for ${task.meta.id}` : ''}

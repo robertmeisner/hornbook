@@ -51,7 +51,7 @@ export function recordOf(model, decision) {
   const verify = valid.find((r) => r.file === decision.verify);
   const authority = [...(model.receipts.get('*') ?? []), ...valid];
   const judge = withOwner(model, t, decision);
-  // The person whose words a coordinator recorded accepted, and the record names that coordinator too (DH-1114).
+  // The person whose words or decision a coordinator recorded accepted, and the record names that coordinator too (DH-1114).
   const who = decider(decision);
   const evidence = roleEvidence(authority, 'owner', who, judge, decision.order);
   const namedOwner = who.id === roleHolder(authority, 'owner', judge, decision.order);
@@ -62,8 +62,8 @@ export function recordOf(model, decision) {
   const reviews = valid.filter((r) => (r.type === 'review' || r.type === 'recheck') && r.order < decision.order)
     .map((r) => fields({ receipt: r.file, type: r.type, by: r.actor.id, at: r.at, base: r.base, head: r.head }));
   return [
-    `accepted by: ${who.id} (${via})${decision.said ? `; recorded by ${decision.actor.id} from their words` : ''}`,
-    `decision: ${fields({ receipt: decision.file, at: decision.at, channel: decision.channel, words: decision.said?.words, source: decision.said?.source, scope: decision.scope, residuals: decision.residuals, note: decision.note })}`,
+    `accepted by: ${who.id} (${via})${decision.said ? `; recorded by ${decision.actor.id} ${decision.said.summary === undefined ? 'from their words' : 'as a summary of their decision'}` : ''}`,
+    `decision: ${fields({ receipt: decision.file, at: decision.at, channel: decision.channel, words: decision.said?.words, summary: decision.said?.summary, source: decision.said?.source, scope: decision.scope, residuals: decision.residuals, note: decision.note })}`,
     `version: ${decision.taskVersion ?? 'none recorded'}`,
     // A task delivered outside the workflows says so, with who recorded it under which authority and its evidence.
     ...(verify.type === 'direct' ? [

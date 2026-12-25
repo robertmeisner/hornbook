@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "7af2613ab5309c7df7afa42ccc2dccc13b5c3f1707403ce5a1d74779eaeb72e1",
+  "fingerprint": "7cdf4db90f263e9472c297127bbce329d952f06dc9fab9f7ca410b33c0f82606",
   "components": {
     "archon": {
       "kind": "tool",
@@ -170,9 +170,9 @@
         "type": "local",
         "path": "../../components/fun-worlds"
       },
-      "version": "local-e8b223d7c450",
+      "version": "local-89f412be15cd",
       "snapshot": "content",
-      "treeSha256": "e8b223d7c45074c263ac8604b1e46c128bb03291c80edb1be54f23bec0d15100",
+      "treeSha256": "89f412be15cd1d74aeb9dcba59e68fc4ed989f11065909ea9a0212cd334eeec4",
       "license": "project"
     },
     "policy": {
@@ -192,9 +192,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-2033a6347b23",
+      "version": "local-5c1e75aa532f",
       "snapshot": "content",
-      "treeSha256": "2033a6347b2311af51f6db71ce0793fefc4b4bab3cb88a187887bc5a97864445",
+      "treeSha256": "5c1e75aa532ffbf268134f7a219437ea55333afa364f54b52f04cde138ba3272",
       "license": "project"
     },
     "delivery": {
@@ -203,9 +203,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-cf143be355d0",
+      "version": "local-1258172c3d53",
       "snapshot": "content",
-      "treeSha256": "cf143be355d0dfe195139023108200332a88719a7d203ea06877019163649fe3",
+      "treeSha256": "1258172c3d53cb20850cf4a9b38e051efc3e3f740e55b94705c5aa01b756e555",
       "license": "project"
     },
     "workflows": {
@@ -214,9 +214,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-54258a682100",
+      "version": "local-d6d3890821a6",
       "snapshot": "content",
-      "treeSha256": "54258a682100e30e0401afba836ba498dc9d72ae2291e0729f9812f9f706e15a",
+      "treeSha256": "d6d3890821a63572e85838b0d4943bcae1cdb39ee40ead24bded18d6543b153a",
       "license": "project"
     },
     "authoring": {

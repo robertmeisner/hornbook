@@ -6,10 +6,12 @@ import test from 'node:test';
 import { hashFile, sha256 } from '../src/util.mjs';
 import { validate } from '../src/manifest.mjs';
 import { compareReport, parseChange } from '../src/metrics-compare.mjs';
-import { cohortWindow, readCohorts } from '../src/metrics-cohorts.mjs';
+import { rewriteEffort } from '../src/archon.mjs';
+import { cohortWindow, formatView, parseView, readCohorts, viewReport } from '../src/metrics-cohorts.mjs';
 import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { modelClassOf } from '../src/model-classes.mjs';
 import { modelSets, parseModels, readModelSet } from '../src/models.mjs';
+import { workflowFile } from '../src/names.mjs';
 import { binding, buildMapping, retainRelease, stubLedger } from './metrics-cohort-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -419,4 +421,125 @@ test('DH-2885 a workflow file no run selected is checked against its bytes but n
   assert.deepEqual(cohorts(), [key('codex/gpt-6.3-astra', 'low', 'high'), FRONTIER]);
   fs.appendFileSync(yamlOf('unused'), '# changed\n');
   assert.deepEqual(cohorts(), ['unknown', 'unknown'], 'a file whose bytes changed makes the release\'s profiles unverifiable');
+});
+
+// --- DH-2925: a run whose changed effort is proven, the cost of a finished task, and one size class -------------------
+
+const WORKFLOW = 'hornbook-task', DAY2 = '2026-11-16T08:00:00Z';
+// A built workflow: implement is a loop step, so it takes the workflow's own effort, as `top` names it.
+const builtText = (steps, top) => `${top ? `effort: ${top}\n` : ''}nodes:\n${Object.entries(steps).map(([name, b]) => `  - id: ${name === 'implement' ? name : `${name}-r1`}
+    provider: ${b.provider}
+    model: ${b.model}
+${name === 'implement' && top ? '    loop:\n      prompt: x\n      max_iterations: 3\n' : `    effort: ${b.effort}\n    prompt: x\n`}`).join('')}`;
+// Retains a release whose one profile, `work`, has the given compiled text; returns that text and the selection a launch records.
+function profiled(f, release, steps, top) {
+  retainRelease(f.state, release, { [WORKFLOW]: steps });
+  const dir = path.join(f.state, 'releases', release), yaml = path.join(dir, 'provider-profiles', 'work', `${WORKFLOW}.yaml`);
+  const text = builtText(steps, top);
+  fs.mkdirSync(path.dirname(yaml), { recursive: true });
+  fs.writeFileSync(yaml, text);
+  const providerProfiles = { runtime: 'profile-selection', profiles: [{ id: 'work', variants: { [WORKFLOW]: hashFile(yaml) }, models: { [WORKFLOW]: steps } }] };
+  write(path.join(dir, 'release.json'), { ...JSON.parse(fs.readFileSync(path.join(dir, 'release.json'))), providerProfiles });
+  write(path.join(dir, 'provider-profiles.json'), providerProfiles);
+  return { text, select: (launched) => ({ id: 'work', workflow: WORKFLOW, variant: hashFile(yaml), source: sha256(launched) }) };
+}
+const levels = (work, review) => ({ 'implement': { effort: work }, 'review-r1': { effort: review } });
+
+test('DH-2925 a run whose changed effort the launched text proves counts under the setup it really had', () => {
+  const f = fixture('proven-effort', { releases: false });
+  const { text, select } = profiled(f, 'rel-p', buildMapping('claude', 'claude-opus-5-5', { work: 'high', review: 'high' }), 'high');
+  const lowered = rewriteEffort(text, { from: 'high', to: 'medium' });
+  f.run('unchanged', DAY2, { release: 'rel-p', record: { profile: select(text), bindings: levels('high', 'high') } });
+  f.run('lowered', DAY2, { release: 'rel-p', record: { profile: select(lowered), bindings: levels('medium', 'high') } });
+  f.run('other-text', DAY2, { release: 'rel-p', record: { profile: select(`${lowered}# edited\n`), bindings: levels('medium', 'high') } });
+  f.run('other-level', DAY2, { release: 'rel-p', record: { profile: select(lowered), bindings: levels('high', 'high') } });
+  const { cohorts } = sourcesOf(f.project);
+  assert.deepEqual(['unchanged', 'lowered', 'other-text', 'other-level'].map(cohorts.ofRun),
+    [key(OPUS, 'high', 'high'), key(OPUS, 'medium', 'high'), 'unknown', 'unknown']);
+});
+
+test('DH-2925 a retained text with only step levels is proof when every recorded step level equals it', () => {
+  const f = fixture('step-levels', { releases: false });
+  const { select } = profiled(f, 'rel-s', buildMapping('codex', 'gpt-6.3-astra', { work: 'low', review: 'high' }));
+  const record = (bindings) => ({ release: 'rel-s', record: { profile: select('another text'), ...(bindings && { bindings }) } });
+  f.run('equal', DAY2, record(levels('low', 'high')));
+  f.run('different', DAY2, record(levels('medium', 'high')));
+  f.run('not-recorded', DAY2, record());
+  const { cohorts } = sourcesOf(f.project);
+  assert.deepEqual(['equal', 'different', 'not-recorded'].map(cohorts.ofRun), [key('codex/gpt-6.3-astra', 'low', 'high'), 'unknown', 'unknown']);
+});
+
+test('DH-2925 a run without a profile counts under its changed effort when its steps recorded the same levels', () => {
+  const f = fixture('no-profile-effort', { releases: false });
+  const steps = buildMapping('claude', 'claude-opus-5-5', { work: 'high', review: 'high' });
+  retainRelease(f.state, 'rel-n', { [WORKFLOW]: steps }, { effort: 'high' });
+  const yaml = workflowFile(path.join(f.state, 'releases', 'rel-n'), WORKFLOW);
+  fs.mkdirSync(path.dirname(yaml), { recursive: true });
+  fs.writeFileSync(yaml, builtText(steps, 'high'));
+  const run = (id, effort, effortSource, bindings) => f.run(id, DAY2, { release: 'rel-n', record: { ...(bindings && { bindings }),
+    provenance: { release: 'rel-n', effort, effortSource, releaseEffort: 'high' } } });
+  run('economy', 'medium', 'economy', levels('medium', 'high'));
+  run('card', 'max', 'task APP-1', levels('max', 'max'));
+  run('project', 'high', 'manifest', levels('high', 'high'));
+  run('disagrees', 'medium', 'economy', levels('high', 'high'));
+  run('no-levels', 'medium', 'economy');
+  const { cohorts } = sourcesOf(f.project);
+  assert.deepEqual(['economy', 'card', 'project', 'disagrees', 'no-levels'].map(cohorts.ofRun),
+    [key(OPUS, 'medium', 'high'), key(OPUS, 'max', 'max'), key(OPUS, 'high', 'high'), 'unknown', 'unknown']);
+});
+
+test('DH-2925 a view puts two levels side by side with the tokens and minutes of a finished task, for one size class', () => {
+  const f = fixture('per-task', { releases: false });
+  const { text, select } = profiled(f, 'rel-p', buildMapping('claude', 'claude-opus-5-5', { work: 'high', review: 'high' }), 'high');
+  const lowered = rewriteEffort(text, { from: 'high', to: 'medium' });
+  let hour = 0;
+  // Each build takes one minute; `input` is its input tokens, null for a build whose record holds none.
+  const build = (task, launched, input, verdict = 'passed') => f.run(`${task}-${hour}`, `2026-11-16T${String(hour++).padStart(2, '0')}:00:00Z`, { task, release: 'rel-p', verdict,
+    record: { profile: select(launched), bindings: launched === text ? levels('high', 'high') : levels('medium', 'high'), ...(input && { tokens: { run: { input, cacheRead: 10, output: 5 } } }) } });
+  build('APP-1', text, 100, 'blocked');
+  build('APP-1', text, 200);
+  build('APP-2', text, 500);
+  build('APP-3', lowered, 60);
+  build('APP-4', lowered, 900, 'blocked');
+  build('APP-5', lowered, 40);
+  build('APP-5', text, 40);
+  build('APP-6', text, null);
+  build('APP-7', text, 7000);
+  build('APP-8', `${text}# edited\n`, 1);
+  const ledger = stubLedger(Array.from({ length: 8 }, (_, i) => ({ id: `APP-${i + 1}`, criteria: i === 6 ? 9 : 1, doneAt: ns('2026-11-17') })));
+  const sources = withLedger(f.project, sourcesOf(f.project), ledger);
+  const view = (size) => viewReport([{ project: f.project, sources }], metricWindows(range),
+    parseView({ view: 'provider', step: 'hornbook-task.implement', class: 'frontier', ...(size && { size }) }));
+  const small = view('S'), [p] = small.projects;
+  const tokens = (input, cacheRead, output, sampleSize) => ({ input: { value: input, sampleSize }, cacheRead: { value: cacheRead, sampleSize }, output: { value: output, sampleSize } });
+  assert.deepEqual(p.columns.map((c) => [c.column, c.runs, c.perTask]), [
+    // APP-1 needed two builds and both count; APP-6 has no token figure, so only its minute counts.
+    [`${OPUS} high`, 5, { tasks: 3, tokens: tokens(400, 15, 7.5, 2), minutes: { value: 4 / 3, sampleSize: 3 } }],
+    // APP-4 is not finished, and APP-5 was built at both levels.
+    [`${OPUS} medium`, 3, { tasks: 1, tokens: tokens(60, 10, 5, 1), minutes: { value: 1, sampleSize: 1 } }],
+  ]);
+  assert.deepEqual(p.excluded, { unknownRuns: 1, outsideRuns: 0, unknownTasks: 1, mixedTasks: 1, otherSizeRuns: 1 });
+  const lines = formatView(small).split('\n');
+  assert.match(lines[0], /provider view within class frontier of hornbook-task\.implement, tasks of size S only \|/);
+  assert.ok(lines.some((l) => l.startsWith('Left out | ') && l.includes('1 mixed tasks') && l.endsWith('1 runs of tasks of another or unknown size')));
+  assert.ok(lines.some((l) => l.startsWith('Column | ') && l.endsWith('Finished tasks | Tokens per finished task | Active minutes per finished task')));
+  assert.ok(lines.some((l) => l.startsWith(`${OPUS} high | `) && l.endsWith(' | 3 | input 400 (n=2), cacheRead 15 (n=2), output 7.5 (n=2) | 1.3 (n=3)')));
+  // Without --size the large task joins its column and nothing is left out for its size.
+  const [every] = view().projects;
+  assert.deepEqual([every.columns[0].runs, every.columns[0].perTask.tasks, Object.keys(every.excluded)],
+    [6, 4, ['unknownRuns', 'outsideRuns', 'unknownTasks', 'mixedTasks']]);
+});
+
+test('DH-2925 --size takes S, M, L or XL, and only with --view', () => {
+  const f = fixture('size-option');
+  const args = ['--view', 'class-ladder', '--step', 'hornbook-task.implement'];
+  assert.equal(JSON.parse(succeeds(invoke(f.project, [...args, '--size', 'M', '--json'])).stdout).size, 'M');
+  for (const [bad, error] of [[[...args, '--size', 'small'], /--size must be S, M, L, XL/], [['--size', 'S'], /--size needs --view/]]) {
+    const refused = invoke(f.project, bad);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, error);
+  }
+  const elsewhere = spawnSync(process.execPath, [CLI, 'runs', '--size', 'S'], { cwd: f.project, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(elsewhere.status, 0);
+  assert.match(elsewhere.stderr, /unknown option '--size'/i);
 });

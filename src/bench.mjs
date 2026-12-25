@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gone, runEnv } from './archon.mjs';
+import { pluginsRefused, refusalCause, runCause } from './bench-outside-cause.mjs';
 import { comparePairs, selectTasks } from './bench-stats.mjs';
 import { localRemotePath, NEW_PROJECT_LIMITS } from './edit.mjs';
 import { countStep } from './evidence.mjs';
@@ -102,7 +103,9 @@ function execute(argv, { cwd, env, allowFail = false } = {}) {
     fail(`${path.basename(argv[0])}: ${res.error.message}`);
   }
   const out = { code: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
-  if (out.code !== 0 && !allowFail) fail(`${path.basename(argv[0])} ${argv.slice(1, 2).join(' ')} exited ${out.code}: ${oneLine(out.stderr) || oneLine(out.stdout) || 'no message'}`);
+  if (out.code !== 0 && !allowFail) {
+    throw Object.assign(new Error(`${path.basename(argv[0])} ${argv.slice(1, 2).join(' ')} exited ${out.code}: ${oneLine(out.stderr) || oneLine(out.stdout) || 'no message'}`), { stderr: out.stderr });
+  }
   return out;
 }
 
@@ -380,13 +383,15 @@ function overlayThrowaway(overlay, dir) {
 // prepares dir with main at base; the setup is then committed as the pre-task main, so the patch, the diff from the setup
 // commit to the integrated head, never holds it. keepChecks keeps the project's own checks in place of BENCH_CHECK; an
 // overlay folder goes in before the setup commit (DH-1657), and an armSetup as rewriteManifest takes it before hb apply; a
-// profile setup's launches name it (DH-1962). Returns the arm, the runs it started and the integrated head.
+// profile setup's launches name it (DH-1962). Returns the arm, the runs it started, the integrated head and the outside
+// cause that kept the arm from running, or null (DH-2929).
 // Exported for hb bench-replay run (DH-1448).
 export function deliverThrowaway({ dir, checkout, label, title, description, hb, env, choice, harnessEffort, keepChecks = false, overlay = null, armSetup = null }) {
   const arm = { ok: false, reason: null, patch: null, project: dir, usd: null, input: null, output: null, toolCalls: null, bindings: [], nodes: [] };
   const runIds = [];
   let setup = null;
   let head = null;
+  let outside = null;
   let untrust = null;
   try {
     checkout();
@@ -435,6 +440,7 @@ export function deliverThrowaway({ dir, checkout, label, title, description, hb,
       const res = execute([...hbArgv(hb), 'run', '--wait', run, '--as', BENCH_ACTOR], { cwd: dir, env, allowFail: true });
       const body = parseObject(res.stdout) ?? {};
       if (res.code === 0 && body.verdict === 'passed') return;
+      outside = runCause(body, runRecords(dir, [run])[0]);
       const problems = Array.isArray(body.problems) && body.problems.length ? body.problems.join('; ')
         : body.verdict === 'paused' ? `it paused; inspect it: hb run --check ${run}`
           : (oneLine(res.stderr) || oneLine(res.stdout) || `exit ${res.code}`);
@@ -451,12 +457,13 @@ export function deliverThrowaway({ dir, checkout, label, title, description, hb,
     arm.ok = true;
   } catch (e) {
     if (e.stopsRun) throw e;
+    outside ??= refusalCause(e.stderr);
     arm.reason = oneLine(e.message);
   } finally {
     untrust?.();
   }
   Object.assign(arm, runEvidence(dir, runIds));
-  return { arm, runIds, head };
+  return { arm, runIds, head, outside };
 }
 
 // One harness arm: a disposable project cloned at the instance's base commit, delivered as above.
@@ -588,16 +595,14 @@ function throwawayCheck(dir) {
   return null;
 }
 
-// A harness run refused before any model call because Claude did not load the workflow plugins measures the machine,
-// not a solve: it is reported as an infrastructure refusal and leaves the paired counts (DH-1178).
-const infrastructureRefusal = (reason) => String(reason ?? '').includes('Workflow plugins are not ready');
-
+// An arm refused because the workflow plugins were not ready (pluginsRefused) is reported as an infrastructure refusal and
+// leaves the paired counts (DH-1178).
 function resultRows(entries) {
   return entries.flatMap((entry) => ARMS.map((arm) => {
     const { ok, reason, usd, toolCalls, input, output } = entry[arm];
     const grade = entry.grades[arm];
     const row = { instance: entry.instance, arm, usd, toolCalls, input, output };
-    if (!ok) return { ...row, result: 'unresolved', patchApply: 'not run', note: infrastructureRefusal(reason) ? `infrastructure refusal: ${reason}` : reason };
+    if (!ok) return { ...row, result: 'unresolved', patchApply: 'not run', note: pluginsRefused(reason) ? `infrastructure refusal: ${reason}` : reason };
     if (grade.error) return { ...row, result: 'unresolved', patchApply: 'unknown', note: `grading failed: ${grade.error}` };
     const note = grade.patchApply === 'failed' ? 'the grader reported an evaluation error (a patch that did not apply or failing tests)'
       : grade.patchApply === 'no patch' ? 'the arm produced no change' : '';
@@ -609,7 +614,7 @@ function pairedLine(entries, seed) {
   const counts = { both: 0, harness: 0, direct: 0, neither: 0 };
   const attempts = Object.fromEntries(entries.map((entry) => {
     const outcome = (arm) => {
-      if (!entry[arm].ok) return infrastructureRefusal(entry[arm].reason) ? { status: 'infrastructure-failure', reason: entry[arm].reason } : { status: 'agent-failure' };
+      if (!entry[arm].ok) return pluginsRefused(entry[arm].reason) ? { status: 'infrastructure-failure', reason: entry[arm].reason } : { status: 'agent-failure' };
       const grade = entry.grades[arm];
       if (grade.error) return { status: 'infrastructure-failure', reason: grade.error };
       return { status: 'scored', success: grade.result === 'resolved' };

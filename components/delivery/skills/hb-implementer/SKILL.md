@@ -13,28 +13,29 @@ The implementer claims a READY task and builds it on its own branch. A task name
 - Claim it: `hb task claim <id> --as <you>`
 - Build it the way `hb task next-step <id> --as <you>` names: `hb run hornbook-task --task <id> --as <you>`, then `hb run --wait <the run id it printed> --as <you>`; or, when you are the task's own coordinator or PO, `hb deliver <id> --as <you>`. Admission defaults to auto below `parallel.max`; under `declared` add `--admission "<the instruction you follow and your capacity decision>"` (the authorized owner opts out with `hb task set admission declared`).
 - After an operator stop (`outcome_unknown`), inspect the step's effects. Explicitly resume the same run if eligible, or preserve its checkout before explicitly abandoning it. Inspect any adopter of the checkout first, then check the original run again. Cleanup keeps its checkout and branch until resolved.
-- After an ordinary failed run: continue it in its worktree with `hb run --resume <run-id> --as <you>`, or start over with `hb run hornbook-task --task <id> --as <you>`. A quota-held run refuses `--resume`; see `hb-delivery`
+- After an ordinary failed run: continue it in its worktree with `hb run --resume <run-id> --as <you>`, or start over with the build command above. A quota-held run refuses `--resume`; see `hb-delivery`
 - Before touching a file the task does not list: `hb task path-ownership <id> <path...> --json`
 - Keep the claim alive during long work: `hb task heartbeat <id> --as <you>`
 - Give the task back: `hb task release <id> --reason "<why>" --as <you>`
 - Record friction: `hb task lesson "<what got in your way>" --task <id> --as <you>`
 
+Check only the part you work on, run related checks together in one command and repeat none whose work is unchanged: a start costs time and unchanged work gives no new answer. Required checks still run.
 Before writing tests, use `hb-testing` to choose the smallest check that runs alone and catches each failure.
-Put a unit's new text, code or data in its own file, as the `hb-project-shape` skill says.
-A task that changes a project's own workflows component runs `hb build --dry-run` before it reports done: it applies every rule of the release build, which otherwise refuses a mistake only after landing, and writes nothing in the project.
+Put a unit's new text, code or data in its own file (the `hb-project-shape` skill).
+A task that changes a project's own workflows component runs `hb build --dry-run` before it reports done: it applies every release-build rule, which otherwise refuses only after landing, and writes nothing in the project.
 
 ## When to stop and hand it to the coordinator
 
-- A check fails for a cause outside your task: record the command, its output and why, with `hb task lesson`, and stop.
-- A refusal the task itself cannot fix, a question of scope, or open review findings: the coordinator decides.
+- A check fails for a cause outside your task: record command, output and cause with `hb task lesson`.
+- A refusal the task cannot fix, a question of scope, or open review findings: the coordinator decides.
 - An integration conflict that would change another task's behaviour.
 
 ## What you never do
 
-- Review or recheck your own change, or record a review under a reviewer's name: a review by whoever built the change does not count.
-- Merge your branch into the integration branch as implementer: integrating is the coordinator's step; when you are also the coordinator, integrate as coordinator, by the `hb-coordinator` skill.
+- Review or recheck your own change, or record a review under a reviewer's name: the builder's own review does not count.
+- Merge your branch into the integration branch as implementer: that is the coordinator's step (`hb-coordinator` skill), also when you hold both roles.
 - Weaken, skip or delete a test to make a change pass.
 
 ## Where the detail lives
 
-The `hb-delivery` skill, stages 5 to 7 and "Preferred foreground delivery"; recovery from a stopped run is in the `hb-guide` skill's "When something refuses or blocks".
+The `hb-delivery` skill, stages 5 to 7 and "Preferred foreground delivery"; for a stopped run, the `hb-guide` skill's "When something refuses or blocks".

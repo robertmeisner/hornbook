@@ -271,7 +271,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         if (probe.id === active.release && content === active.content) {
           let was = null;
           try { was = readJson(path.join(releasePath(project, active.release), 'release.json'), null); } catch { /* a damaged record cannot be compared, and must not block recovery by upgrade */ }
-          const changes = was?.components ? componentChanges(was, record) : [];
+          // Another payload under this id is not what is active: the activation below refuses it.
+          const changes = was?.components && was.content === active.content ? componentChanges(was, record) : [];
           if (changes.length) why = `${changes.join(' ')} ${why ?? ''}`;
         }
         if (probe.id === active.release && content === active.content && !why) {

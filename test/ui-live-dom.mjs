@@ -37,6 +37,7 @@ export function element(tag, attrs = {}, parent = null) {
     set open(v) { if (v) e.attrs.open = ''; else delete e.attrs.open; },
     get textContent() { return e.childNodes.map((n) => n.textContent).join(''); },
     set textContent(v) { e.childNodes = [text(String(v), e)]; },
+    set innerHTML(v) { e.replaceChildren(...parse(v).childNodes); },
     getAttribute: (n) => (n in e.attrs ? e.attrs[n] : null),
     hasAttribute: (n) => n in e.attrs,
     setAttribute: (n, v) => { e.attrs[n] = String(v); },

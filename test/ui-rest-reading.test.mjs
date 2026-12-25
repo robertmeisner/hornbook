@@ -16,7 +16,7 @@ const HOUR = 60 * MINUTE;
 const revision = (dir) => git(dir, 'rev-parse', 'refs/remotes/origin/hb/backlog').slice(0, 12);
 // Only the counters: a failed comparison of a whole page prints 300 KB.
 const counters = (body) => /<div class="counters"[\s\S]*?<\/div>/.exec(body)?.[0] ?? assert.fail('the page has no counters');
-const age = (body) => /Backlog [^<]* old/.exec(counters(body))?.[0] ?? null;
+const age = (body) => /Backlog [^<]* old/.exec(counters(body)?.replace(/<[^>]+>/g, ''))?.[0] ?? null;
 
 async function page(t, label, names, { tipOf = ledgerTip } = {}) {
   t.mock.timers.enable({ apis: ['setInterval'] });

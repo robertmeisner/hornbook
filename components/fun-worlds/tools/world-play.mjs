@@ -73,6 +73,13 @@ const SAMPLES = Object.fromEntries(Object.entries(moments).map(([key, sample]) =
 /** One event of every kind the day knows, and one of a kind that nobody has thought of yet. */
 const EVENTS = [...new Map(day.flatMap((step) => step.moments).map((m) => [m.kind, m])).values()]; EVENTS.push({ ...EVENTS[0], kind: 'something-new' });
 const MUST = ['show', 'frame', 'things', 'view', 'finishedAt', 'finished'], told = { moments: 0, pictures: 0 };
+const CALLS = [...MUST, 'setLook', 'touched', 'draw', 'size', 'guard', 'hides', 'dispose'];
+/** A world that keeps a value of its own under the name of a call: the stage would call that value. */
+function clash(live) {
+  const name = CALLS.find((k) => live?.[k] !== undefined && typeof live[k] !== 'function');
+  if (name) throw new Error(`what create() answers keeps a value of its own under “${name}”. That name belongs to the stage, which calls ${name}(): give your value another name`);
+  return live;
+}
 /** Where in the world's own files a mistake happened. */
 const whereOf = (e, sign) => { const at = /^[^\s:)]+:\d+/.exec(String(e.stack).split(`${urlOf(folder)}/`)[1] ?? ''); return at ? sign + at[0] : ''; };
 function part(when, play) {
@@ -86,7 +93,7 @@ class Session {
   }
   begin(finished) {
     return part(`${this.name}, create()`, () => {
-      const start = performance.now(), act = this.act = new Act(this.def, renderer(), { ...this.shape, finished });
+      const start = performance.now(), act = this.act = new Act({ ...this.def, create: (given) => clash(this.def.create(given)) }, renderer(), { ...this.shape, finished });
       most.make = Math.max(most.make, performance.now() - start);
       const lack = MUST.filter((k) => typeof act.live?.[k] !== 'function');
       if (lack.length) throw new Error(`what create() answers has no ${lack.join('(), ')}()`);
@@ -101,7 +108,7 @@ class Session {
   /** A moment that stands still: everything is asked, and somebody points, chooses and lights up a finished task. */
   still(key, sample) {
     const when = `${this.name}, “${key}”`, { act } = this, { live, kit } = act, { state, finished } = sample;
-    this.tell(sample); this.run(2, state.work); told.moments++;
+    this.tell(sample); clash(live); this.run(2, state.work); told.moments++;
     lookAtThings(live, sample, said, when); lookAtEye(act, sample, said, when); lookAtFinished(live, sample, said, when);
     const pose = poseOf(act, live.view(null)); if (pose) live.guard?.(pose);        // as the stage does in every picture
     for (const { at } of live.things()) if (at) live.hides?.(new THREE.Vector3(at.x, at.y, at.z));

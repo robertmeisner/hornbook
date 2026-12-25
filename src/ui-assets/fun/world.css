@@ -1,13 +1,30 @@
 /* The choice of 3D worlds and the page that lies over one (DH-2895), in the same tokens as fun.css. */
+:root:not(.over-world) .fun-page{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
+/* The control stands in the row of the headline, which leaves its place free. */
+:root:not(.over-world) :is(.fun-top,.fun-stage){grid-area:3/1}
+:root:not(.over-world) .fun-top{z-index:4;justify-self:end;align-self:start}
+:root:not(.over-world) .fun-page>.fun-lost{margin-bottom:var(--space-3)}
+:root:not(.over-world) .fun-now{min-height:40px;margin-right:148px}
 .fun-worlds{position:relative}
-.fun-worlds>summary{padding:var(--space-1) var(--space-3);border:1px solid var(--glass-line);border-radius:var(--radius-pill);font-size:var(--text-sm);cursor:pointer}
+.fun-worlds>summary{display:flex;align-items:center;gap:var(--space-2);min-height:40px;padding:0 var(--space-4);border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--panel);font-size:var(--text-sm);font-weight:var(--weight-strong);white-space:nowrap;cursor:pointer}
+.fun-worlds>summary::-webkit-details-marker{display:none}
+.fun-worlds>summary svg{flex:none;color:var(--accent)}
+#fun-shown{overflow:hidden;max-width:14ch;text-overflow:ellipsis;color:var(--muted);font-weight:inherit}
+#fun-shown:empty{display:none}
 .fun-worlds>summary:hover{border-color:var(--accent)}
-.fun-worlds>ul{position:absolute;top:calc(100% + var(--space-2));left:0;z-index:5;display:flex;flex-direction:column;gap:var(--space-1);width:min(380px,calc(100vw - 36px));max-height:min(560px,70vh);overflow-y:auto;padding:var(--space-2);border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--panel);box-shadow:var(--elev-3)}
+.fun-worlds>ul{position:absolute;top:calc(100% + var(--space-2));right:0;z-index:5;display:flex;flex-direction:column;gap:var(--space-1);width:min(400px,calc(100vw - 36px));max-height:min(560px,70vh);overflow-y:auto;padding:var(--space-2);border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--panel);box-shadow:var(--elev-3)}
 .fun-worlds a{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2);border-radius:var(--radius-sm);color:var(--text);text-decoration:none}
 .fun-worlds a:hover{background:var(--glass-2)}
 .fun-worlds a[aria-current]{background:var(--chroma-soft)}
 .fun-worlds :is(img,.fun-plain){flex:none;width:112px;height:70px;border-radius:var(--radius-sm);object-fit:cover}
 .fun-worlds .fun-from{color:var(--muted);overflow-wrap:anywhere}
+.over-world .fun-worlds>ul{right:auto;left:0}
+.fun-add{display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-1);padding:var(--space-3) var(--space-2) var(--space-2);border-top:1px solid var(--line);font-size:var(--text-sm)}
+.fun-add p{margin:var(--space-1) 0 0}
+.fun-command{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-1) var(--space-1) var(--space-1) var(--space-3);border:1px solid var(--line);border-radius:var(--radius-sm)}
+.fun-command code{min-width:0;padding:0;border:0;background:none;overflow-wrap:anywhere}
+.fun-command button{flex:none;min-height:32px;padding:0 var(--space-3);border:0;border-radius:var(--radius-sm);background:var(--glass-2);color:var(--text);font:inherit;cursor:pointer}
+.fun-command button:hover{background:var(--chroma-soft)}
 .fun-plain{display:flex;flex-direction:column;justify-content:center;gap:8px;padding:0 var(--space-3);border:1px solid var(--line)}
 .fun-plain i{height:6px;border-radius:var(--radius-pill);background:var(--line)}
 .fun-plain i:first-child{width:70%;background:var(--accent)}
@@ -22,14 +39,15 @@
 .over-world .fun-page{flex:1;gap:0;min-height:0}
 .over-world .fun-page>*{flex:none}
 .over-world :is(.fun-top>*,.fun-lost,.fun-head,.fun-card,.fun-tabs,.fun-part,.fun-time,.release-banner){pointer-events:auto}
-.over-world .fun-top{padding:var(--space-4) clamp(18px,3vw,40px) 0}
+.over-world .fun-top{gap:var(--space-2);padding:var(--space-4) clamp(18px,3vw,40px) 0}
 .over-world .fun-lost{margin:var(--space-3) clamp(18px,3vw,40px) 0}
-/* The one way back to the menu is there only while a world is. */
-:root:not(.over-world) .fun-back{display:none}
-.fun-back{padding:var(--space-1) var(--space-3);color:var(--muted);font-size:var(--text-sm);font-weight:var(--weight-strong);text-decoration:none}
+/* The way back to the menu and the choice of project are there only while a world hides those of the page. */
+:root:not(.over-world) :is(.fun-back,#fun-project){display:none}
+#fun-project{max-width:min(220px,44vw);min-height:40px;padding:0 var(--space-3);border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--panel);color:var(--text);font:inherit;font-size:var(--text-sm);text-overflow:ellipsis}
+.fun-back{display:flex;align-items:center;min-height:40px;padding:var(--space-1) var(--space-3);color:var(--muted);font-size:var(--text-sm);font-weight:var(--weight-strong);text-decoration:none}
 .fun-back::before{content:"←";margin-right:var(--space-2)}
 .fun-back:hover{color:var(--text)}
-.over-world :is(.fun-back,.fun-worlds>summary){background:var(--panel);border-radius:var(--radius-pill)}
+.over-world .fun-back{background:var(--panel);border-radius:var(--radius-pill)}
 .over-world .fun-stage{flex:1;min-height:0;display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,400px) minmax(0,1fr) minmax(0,440px);gap:var(--space-3);max-width:none;padding:var(--space-3) clamp(18px,3vw,40px) 0}
 .over-world :is(.fun-head,.fun-card,.fun-parts>.fun-part){min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--space-3) var(--space-4);border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--panel);box-shadow:var(--elev-3)}
 .over-world .fun-head{grid-area:1/1;max-height:44vh}
@@ -90,5 +108,5 @@ button.fun-token{font:inherit;font-size:var(--text-xs);cursor:pointer}
 .over-world .fun-time{margin:0;padding:var(--space-2) var(--space-3)}
 .over-world .fun-signs{display:none}
 .over-world .folded{padding-bottom:var(--space-2)}
-.fun-worlds>ul{position:fixed;inset:auto 18px;top:auto;margin-top:var(--space-2);max-height:60vh}
+.fun-worlds>ul,.over-world .fun-worlds>ul{position:fixed;inset:auto 18px;top:auto;margin-top:var(--space-2);max-height:60vh}
 }

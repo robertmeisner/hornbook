@@ -195,7 +195,7 @@ const hidden = () => document.hidden, asking = [asker({ ask, hidden }), asker({ 
 document.addEventListener('visibilitychange', () => asking.forEach((a) => a.seen()));
 asking.forEach((a) => a.start());
 finishedWork({ box: byId('fun-done'), state: () => state, morph, told: (next) => { done = next; over?.finished(next); } });
-if (byId('fun-worlds')) {
+if (byId('fun-choice')) {
   over = await (await import('./world-mode.mjs')).worldMode({ stage, changed: render });
   if (over) { if (done) over.finished(done); render(); }
 }

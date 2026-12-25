@@ -27,7 +27,7 @@ const iso = (at) => new Date(at).toISOString(), clamp = (n, low, high) => Math.m
 const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 // Which of the five kinds of work of a world each workflow of hb is, what the agent does all the way through it, and in
-// which words. A project's own workflow counts as a task.
+// which words. A project's own workflow counts as a task, and nobody knows what its steps do, so its words are their names.
 const WORK = {
   'hornbook-groom': { workflow: 'groom' },
   'hornbook-conflict': { workflow: 'conflict', kind: 'merge' },
@@ -47,8 +47,8 @@ const STEP_KIND = {
 function workOf(run) {
   const { workflow, kind, doing } = WORK[run.workflow] ?? { workflow: 'task' }, step = run.step?.split(', ').at(-1) ?? null;
   if (kind) return { workflow, step, kind, doing: doing ?? DOING[kind] };
-  const by = STEP_KIND[workflow].find(([says]) => says.test(step ?? '-'))[1];
-  return { workflow, step, kind: by, doing: workflow === 'groom' && !step ? 'being refined' : DOING[by] };
+  const own = run.workflow !== 'hornbook-task' && !WORK[run.workflow], by = STEP_KIND[workflow].find(([says]) => says.test(step ?? '-'))[1];
+  return { workflow, step, kind: by, doing: own ? (step ? plain(step) : 'at work') : workflow === 'groom' && !step ? 'being refined' : DOING[by] };
 }
 // Where work of a kind stands when its task does not say it.
 const STANDS = { draft: 'refine', question: 'refine', settle: 'refine', build: 'build', repair: 'build', review: 'review', check: 'review', merge: 'landing' };

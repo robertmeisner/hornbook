@@ -1,6 +1,6 @@
 // The 3D worlds of Fun mode in the panel (DH-2895): which project shows them, which worlds there are, and their files. Those
 // that come with hb are in this hb's own components/fun-worlds, are read once at start and are served by name from that list,
-// only while a shown project runs a release that has the component on. Those a project added itself (DH-2936) are read from the
+// for every project of the panel while one of them runs a release that has the component on. Those a project added itself (DH-2936) are read from the
 // release it runs, for that project alone. What a world is called is data: none of its code runs here.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -73,13 +73,15 @@ export function funWorlds(state, { base, page }) {
       const more = state.projects.filter((p) => p.key === key || name.startsWith(folderOf(p))).map((p) => base + folderOf(p));
       return { body, type, headers: { ...headers(base + name, origin, more), ...(name === 'frame.html' && { 'x-frame-options': 'SAMEORIGIN' }) } };
     },
-    // What the page is told: null for a project that has no worlds, and for all projects when none has.
+    // What the page is told: null for an hb without the component; `frame` is null where no world can be shown, `off` says that those of hb are
+    // switched on nowhere, and `elsewhere` names the worlds that only another project has.
     about(chosen) {
       if (!files.has('frame.html')) return null;
       const projects = on(), added = (chosen ? [chosen] : state.projects).flatMap((p) => addedBy(p, !chosen && state.projects.length > 1));
-      const shipped = (chosen ? projects.includes(chosen) : projects.length) ? worlds : [];
-      if (!shipped.length && !added.length) return null;
-      return { frame: `${base}frame.html${chosen && added.length ? `?project=${encodeURIComponent(chosen.key)}` : ''}`, projects: projects.map((p) => p.key), worlds: [...added, ...shipped] };
+      const shown = [...added, ...(projects.length ? worlds : [])], ids = new Set(shown.map((w) => w.id));
+      const elsewhere = chosen ? state.projects.flatMap((p) => of(p).added.filter((w) => !ids.has(w.id)).map(({ id, name }) => ({ id, name, project: p.name }))) : [];
+      const frame = shown.length ? `${base}frame.html${chosen && added.length ? `?project=${encodeURIComponent(chosen.key)}` : ''}` : null;
+      return { frame, projects: projects.map((p) => p.key), worlds: shown, off: !projects.length, elsewhere };
     },
     pageHeaders: (origin) => ({ 'content-security-policy': `${headers(page, origin)['content-security-policy']}; frame-ancestors 'none'` }),
   };

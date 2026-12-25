@@ -81,6 +81,7 @@ function landingOf(l) {
 }
 
 // The alarms are lines of what the page says must be seen first; one a world has no place for stands on the page alone.
+// Of the past the page lists none (attention() in draw.mjs), so a world gets none.
 const ALARMS = { failed: (x) => x.landing && ['failed', 'landing'], stopped: (x) => ['stopped', `agent:${x.run}`], waits: () => ['needs', 'needs'], unknown: () => null };
 function alarmsOf(project, landing) {
   return first({ projects: [project] }).flatMap((x) => {
@@ -133,7 +134,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
   const today = finished.days.find((d) => d.day === dayOf(t))?.items.filter((x) => x.time <= t || !past).length ?? 0;
   const state = {
     at: iso(t), time: t, past, project: { key, name: p.name, release: p.release, needsYou: past ? null : p.waiting },
-    work: 0.6 * Math.min(1.5, busy / 15) + 0.4 * Math.min(1.5, went.length / 100), sentence: sentence({ projects: [p] }), alarms: alarmsOf(p, landing), tasks, agents, landing,
+    work: 0.6 * Math.min(1.5, busy / 15) + 0.4 * Math.min(1.5, went.length / 100), sentence: sentence({ projects: [p] }), alarms: past ? [] : alarmsOf(p, landing), tasks, agents, landing,
     stations: STATIONS.map(({ key: k, name, about }) => {
       const here = tasks.filter((x) => x.station === k);
       return { id: `station:${k}`, key: k, name, about, count: k === 'done' ? done : k === 'version' ? null : here.length, tasks: here.map((x) => x.key), agents: agents.filter((a) => a.station === k).map((a) => a.id), known: !(past && k === 'review') };

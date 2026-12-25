@@ -295,6 +295,7 @@ Each kind adds what is named here, and nothing else.
 The page can show an earlier moment, and play a whole day quickly (`fast`). For the past some facts are not recorded:
 
 - The project's `needsYou` is `null`, and a landing's `tests`, `share`, `step` and `minutesLeft` are `null`.
+- `alarms` is empty: the page says only of now what must be seen first. An agent that stood still then has its `stopped`.
 - An agent's `steps` are empty; `step`, `stepName`, `stepMinutes`, `quietMinutes` and `life` are `null`.
 - Reviews happen inside a build and are not recorded: the station `review` has `known: false`, and tasks go from `build` straight to `waiting`.
 - An agent that stopped may stand at another place than its task, because the task has moved on. So show a stopped agent at the agent, never at its task.

@@ -649,6 +649,8 @@ export function textFile(dir, rel, listed, { q = '', now = Date.now() }) {
 // the mono font, so they stay easy to read over the backdrop. Theme tokens only, no raw colour. DH-2743: at 1000 px or less,
 // a tablet held upright included, a table row is a block: its first cell on a line of its own, then the other facts, each
 // number after its name, a cell holding nothing or only a dash left out; no table scrolls sideways.
+// DH-2932: the "More below" mark sticks to the lower edge while the list goes on below; at its end the plain strip after the
+// list covers it. The style text is sent to the browser, so it holds no comment with a task number.
 export const DETAIL_STYLE = `
 .run-detail{margin:20px 0 0}
 table.detail-steps,table.detail-tools,table.detail-components,table.detail-artifacts{width:100%;border-collapse:collapse;font-size:var(--text-sm);margin:0 0 10px}
@@ -664,7 +666,6 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .calls pre{margin:4px 0;padding:8px 10px;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:480px;overflow:auto}
 .calls summary{cursor:pointer}.why-list li{white-space:pre-wrap;overflow-wrap:anywhere}.calls li.failed code,.o-blocked,.o-failed{color:var(--bad)}.o-rewrote{color:var(--accent)}
 .why-scroll{margin:4px 0 0;max-height:320px;overflow:auto;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm)}.why-list{margin:0;padding:8px 10px 0 28px}
-/* DH-2932: the mark sticks to the lower edge while the list goes on below; at its end the plain strip after the list covers it. */
 .why-list::after{content:"More below ↓";display:block;position:sticky;bottom:0;height:24px;margin:0 -10px 0 -28px;background:linear-gradient(transparent,var(--panel-2) 40%);color:var(--muted);font-size:var(--text-xs);font-weight:600;line-height:28px;text-align:center}
 .outcome-facts .why-scroll{display:block}
 .why-scroll::after{content:"";display:block;position:relative;z-index:1;height:24px;margin-top:-24px;background:var(--panel-2)}

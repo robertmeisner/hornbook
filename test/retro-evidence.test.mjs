@@ -308,3 +308,26 @@ test('planned fast-lane stops are counted from the same rows as the runs they ar
   assert.equal(runs.fastLaneStops, 1);
   assert.equal(runs.failed, 5 - 2 - 1);
 });
+
+// DH-2939: a week whose run records are on another computer is known only by the builds the ledger's receipts hold.
+test('a period without a run here but with builds on the ledger has unknown runs, and one without either has none', () => {
+  const report = (builds) => ({ rows: [], releases: [], conflictsByRelease: [], receipts: { builds } });
+  const activations = [{ release: 'rel-1', at: '2026-11-09T10:00:00Z' }];
+  const rows = [...['paused', 'stopped'].map((outcome) => row('reliability.incidents', 0, { outcome }, { sourceCoverage: 'complete' })),
+    row('reliability.causes', 0, { cause: 'coordinator-stop' }, { sourceCoverage: 'complete' }), row('reliability.timeLost', 0, {}, { sourceCoverage: 'complete' }),
+    row('flow.throughput', 3, {}, { sourceCoverage: 'complete' })];
+  const of = (builds, measured = rows) => periodEvidence(CUR, measured, report(builds), null, activations);
+  const counts = ({ runs, conflictRepairs, conflictRepairsOnOtherReleases, releases }) => [runs.total, runs.passed, runs.failed, runs.probeBlocks, runs.fastLaneStops,
+    runs.repeated, conflictRepairs, conflictRepairsOnOtherReleases, releases[0].conflictRepairs];
+  const stops = ({ tasks, needsCoordinator, time, coverage }) => [tasks.paused, tasks.stalled, needsCoordinator.coordinatorStops, time.timeLostMs, coverage.paused, coverage.coordinatorStops];
+  const elsewhere = of(472), nothing = of(0);
+  assert.deepEqual(counts(elsewhere), Array(9).fill(null));
+  assert.equal(elsewhere.runs.buildsFromReceipts, 472);
+  assert.deepEqual(stops(elsewhere), [null, null, null, null, 'unavailable', 'unavailable']);
+  assert.equal(elsewhere.tasks.accepted, 3, 'what the ledger counts stays');
+  assert.deepEqual(counts(nothing), Array(9).fill(0));
+  assert.equal(nothing.runs.buildsFromReceipts, 0);
+  assert.deepEqual(stops(nothing), [0, 0, 0, 0, 'complete', 'complete']);
+  // An interruption the journal does hold is still told.
+  assert.equal(of(472, [row('reliability.incidents', 2, { outcome: 'paused' })]).tasks.paused, 2);
+});

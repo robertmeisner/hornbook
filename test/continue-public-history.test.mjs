@@ -156,7 +156,8 @@ test('what is new on a list is gone from the first new commit on, also in and be
   }
   assert.equal(show(p4, 'app.txt'), app({ host: 'runs on buildhost', next: 'next to it, edited', tools: 'kit-public and tool and kit-public, edited', beside: 'beside the tools, edited', tail: 'tail, edited in public' }));
   assert.equal(git(copy, 'show', '-s', '--format=%B', map.get(p3)).trim(), 'Third, told for everybody');
-  const patches = git(copy, 'log', '-p', '-m', '--format=%B', `${map.get(p3)}..main`);
+  // A line that goes away was public before; whatever else a new commit shows is clean.
+  const patches = git(copy, 'log', '-p', '-m', '--format=%B', `${q2}..main`).replace(/^-.*$/gm, '');
   for (const word of ['acme', 'a new plan', 'private plan', HOST]) assert.ok(!patches.includes(word), `${word} is in the new commits`);
   const inCopy = new Set(git(copy, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)').trim().split('\n'));
   for (const place of [`${p3}:internal/plan.md`, `${p4}:internal/new.md`, `${p3}:README.md`]) assert.ok(!inCopy.has(git(source, 'rev-parse', place).trim()), `${place} is in the copy`);

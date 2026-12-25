@@ -1,8 +1,9 @@
 // train.js: the landing. The finished trees go once around the planet; along the railway stands one lamp for each test file, lit when it has passed.
 import * as THREE from 'three';
-import { DECK, GATE, HOUSE, RAD, TRACK, lampsFor, placeOf, pointAt, trainAngle } from './places.js';
+import { DECK, RAD, TRACK, lampsFor, pointAt, trainAngle } from './places.js';
 import { skyward, stand } from './shape.js';
-import { trainParts } from './village-shapes.js';
+import { trainParts } from './rail-shapes.js';
+import { engineAt, houseAt, landingName } from './stands.js';
 
 const WAGONS = 12,
   GAP = 7.7,
@@ -13,21 +14,20 @@ const WAGONS = 12,
     [0.37, 0.08],
     [-0.37, 0.08],
   ],
-  IDLE = 0.018,
-  CLEAR = 34, // degrees around the railway that the sign at the gate keeps for itself
-  PLACE = {};
+  IDLE = 0.018;
 const M = new THREE.Matrix4(),
   E = new THREE.Matrix4(),
   V = new THREE.Vector3(),
   W = new THREE.Vector3(),
   PAINT = new THREE.Color(),
+  PINK = new THREE.Color('#ff6ab5'), // the same in both looks: the pink of the light look, in the shade, is too near to the red of a failed test
   DARK = new THREE.Color('#6d648f');
 const LAMP = {
   v: /* glsl */ `attribute float aNumber; uniform float uLit, uAll, uBad, uSeen; varying vec3 vC; varying float vOn;
     void main() {
       vec4 m = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * m; float f = aNumber / uAll; vOn = step(aNumber + .5, uLit);
       float fresh = vOn * smoothstep(30., 0., uLit - aNumber), bad = step(.5, uBad) * vOn * step(uLit - uBad - 5.5, aNumber);
-      vC = f < .5 ? mix(uMag, uVio, f * 2.) : mix(uVio, uCya, f * 2. - 1.); vC = mix(mix(vC, uGold, fresh * .8), uRed, bad);
+      vC = f < .5 ? mix(uVio, uCya, f * 2.) : mix(uCya, uMint, f * 2. - 1.); vC = mix(mix(vC, uMint, fresh * .8), uRed, bad);
       gl_PointSize = max(1.6, uPx / -m.z * (vOn > .5 ? .27 + .12 * fresh + .3 * bad * (.75 + .25 * sin(uTime * 3.)) : .07)) * uSeen; }`,
   f: /* glsl */ `varying vec3 vC; varying float vOn;
     void main() { float r = length(gl_PointCoord * 2. - 1.); if (r > 1.) discard;
@@ -39,6 +39,7 @@ const LAMP = {
 export class Train {
   constructor(kit, look, marks) {
     this.kit = kit;
+    this.candle = look.candle;
     this.marks = marks;
     const p = trainParts(),
       dyed = { colour: true, cast: true };
@@ -48,7 +49,7 @@ export class Train {
     this.count = 0;
     this.after = null;
     this.run = 0;
-    this.house = pointAt(HOUSE.p, HOUSE.a, 1.3, new THREE.Vector3());
+    this.house = houseAt(new THREE.Vector3());
     this.engine = kit.crowd(p.engine.build(), look.solid, 1, dyed);
     this.wagon = kit.crowd(p.wagon.build(), look.solid, WAGONS, { cast: true });
     this.wheels = kit.crowd(p.wheels.build(), look.solid, WAGONS + 1);
@@ -154,7 +155,7 @@ export class Train {
     this.wagon.begin();
     this.wheels.begin();
     const place = (i) => stand(TRACK, this.#angle(i), DECK + 0.04 + (drives ? Math.sin(kit.t * 9 + i * 1.7) * 0.008 : 0), 0, SIZE, M);
-    this.engine.put(place(0), bad ? ink.red : shown ? ink.magenta : PAINT.copy(DARK).lerp(ink.magenta, 0.35));
+    this.engine.put(place(0), bad ? ink.red : shown ? PINK : PAINT.copy(DARK).lerp(PINK, 0.35));
     this.wheels.put(M);
     E.copy(M);
     for (let i = 1; i <= (shown ? this.count : 0); i++) {
@@ -162,12 +163,12 @@ export class Train {
       this.wheels.put(M);
     }
     for (const c of [this.engine, this.wagon, this.wheels]) c.end();
-    this.at.set(0, 0.45, 0).applyMatrix4(E);
+    engineAt(this.#angle(0), this.at);
     if (shown && !bad) {
       V.set(0.62, 0.36, 0).applyMatrix4(E);
       W.set(2.6, 0.1, 0).applyMatrix4(E);
-      kit.lights.glow(V, 0.5, ink.gold, 0.8);
-      kit.lights.beam(V, W, 0.05, 0.4, ink.gold, 0.35, 'pillar');
+      kit.lights.glow(V, 0.5, this.candle, 0.8);
+      kit.lights.beam(V, W, 0.05, 0.4, this.candle, 0.35, 'pillar');
     }
     if (bad) this.#alarm(ink.red);
   }
@@ -180,21 +181,12 @@ export class Train {
     lights.glow(this.at, 2.4, red, 0.6, 'call');
     lights.glow(this.house, 0.7, red, 0.9, 'call');
   }
-  /** Behind the planet the train is not seen: then the station house speaks for it. */
+  /** The landing as a thing. Behind the planet the train is not seen: then the station house speaks for it (see landingName). */
   tell(hidden) {
-    const t = this.thing;
-    t.at = hidden(this.at) ? this.house : this.at;
-    t.side = 'below';
-    if (this.kit.marked('landing') || t.at === this.house) {
-      // over the smoke, when one looks at the train itself
-      t.anchor.copy(t.at).setLength(t.at.length() + (t.at === this.house ? 0.6 : 1.9));
-      t.side = 'above';
-      return t;
-    }
-    // under the railway, below the first wagons, and never on the sign with the number of finished tasks
-    const a = placeOf(this.at, PLACE).a - 1.5 * GAP,
-      off = a - GATE.a;
-    pointAt(TRACK + 7, Math.abs(off) < CLEAR ? GATE.a + (off < CLEAR * 0.4 ? -CLEAR : CLEAR) : a, 0.3, t.anchor);
+    const t = this.thing,
+      { house, side } = landingName(this.at, hidden, this.kit.marked('landing'), t.anchor);
+    t.at = house ? this.house : this.at;
+    t.side = side;
     return t;
   }
   /** The smoke of the engine rises here. */

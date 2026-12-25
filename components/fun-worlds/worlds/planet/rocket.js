@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { PLAZAS, R, pointAt } from './places.js';
 import { stand } from './shape.js';
-import { rocket, satellite } from './village-shapes.js';
+import { rocket, satellite } from './rocket-shapes.js';
 
 const SIZE = 1.45,
   SECONDS = 5.4,
@@ -38,14 +38,15 @@ const TRAIL = {
       vec4 m = modelViewMatrix * vec4(position, 1.); vec3 s = normalize(cross((modelViewMatrix * vec4(aAlong, 0.)).xyz, m.xyz));
       m.xyz += s * aSpot.y * (.1 + .42 * clamp(old, 0., 1.)); gl_Position = projectionMatrix * m; }`,
   f: /* glsl */ `varying vec2 vQ; void main() { if (vQ.x < 0. || vQ.x > 1.) discard; float left = 1. - vQ.x, y = abs(vQ.y);
-      vec3 c = mix(uVio, mix(uMag, uGold, smoothstep(.75, 1., left)), smoothstep(0., .7, left));
+      vec3 c = mix(uVio, mix(uMag, uPale, smoothstep(.75, 1., left)), smoothstep(0., .7, left));
       gl_FragColor = lay(c, (exp(-y * y * 4.5) - .011) * left * left * .95 * smoothstep(0., .04, vQ.x)); }`,
 };
 
 export class Rocket {
-  constructor(kit, look, sky) {
+  constructor(kit, look, clouds) {
     this.kit = kit;
-    this.sky = sky;
+    this.look = look;
+    this.clouds = clouds;
     this.crowd = kit.crowd(rocket().build(), look.solid, 2, { cast: true });
     this.moons = kit.crowd(satellite().build(), look.solid, KEPT);
     this.age = null;
@@ -133,7 +134,7 @@ export class Rocket {
     moons.end();
   }
   #fly(dt) {
-    const { kit, sky } = this,
+    const { kit, clouds } = this,
       { ink } = kit;
     this.age += (dt * kit.pace) / SECONDS;
     const k = this.age,
@@ -152,12 +153,12 @@ export class Rocket {
       .multiply(T.makeScale(s, s, s));
     this.crowd.put(M);
     V.set(0, 0.1, 0).applyMatrix4(M);
-    kit.lights.glow(V, 1.5, ink.gold, 1);
+    kit.lights.glow(V, 1.5, this.look.candle, 1);
     kit.lights.glow(V, 3, ink.magenta, 0.5);
     this.puff = (this.puff ?? 0) + dt;
     if (this.puff < 0.035) return;
     this.puff = 0;
-    if (k < LIFT) sky.steam(V, { size: 0.34, seconds: 1.5, up: 0.1, wild: 1.6 });
+    if (k < LIFT) clouds.steam(V, { size: 0.34, seconds: 1.5, up: 0.1, wild: 1.6 });
     kit.sparks.burst(V, ink.magenta, 2, 0.6, { seconds: 1, size: 0.1 });
   }
   things() {

@@ -22,14 +22,14 @@ const LIT = {
   vertex: `vLit = aLit; vHigh = position.y; float age = uNow - aBorn, pop = age > 3. ? 1. : 1. - cos(age * 5.) * exp(-age * 2.6);
     vYoung = smoothstep(4., 0., age); transformed *= max(pop, .001) * (1. + .35 * aLit * uLit);`,
   paint: `diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.2, .16, .38), uLit * (1. - vLit) * .62);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1., .55, .12), vLit * uLit);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1., .82, .2), vLit * uLit);
     shine = max(shine, max(vLit * uLit * .55, vYoung * .7)) * (1. - uLit * (1. - vLit));
-    tone = mix(diffuseColor.rgb * 1.2, mix(vec3(.85, .3, .05), vec3(1.25, .95, .4), smoothstep(.1, .85, vHigh)), vLit * uLit);`,
+    tone = mix(diffuseColor.rgb * 1.2, mix(vec3(.75, .6, .05), vec3(1.2, 1.1, .5), smoothstep(.1, .85, vHigh)), vLit * uLit);`,
 };
 const TIP = {
   v: /* glsl */ `attribute vec2 aTip; uniform float uCount, uDim; varying vec3 vC; varying float vA;
     void main() { vec4 m = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * m; float k = aTip.y, h = fract(k * 7.);
-      vC = h < .34 ? uMag : h < .67 ? uGold : uCya; vA = (.65 + .35 * sin(uTime * (.8 + k * 1.4) + k * 50.)) * (1. - uDim);
+      vC = h < .34 ? uMag : h < .67 ? uMint : uCya; vA = (.65 + .35 * sin(uTime * (.8 + k * 1.4) + k * 50.)) * (1. - uDim);
         gl_PointSize = step(aTip.x, uCount) * max(1.5, uPx * .2 / -m.z); }`,
   f: /* glsl */ `varying vec3 vC; varying float vA;
     void main() { float r = length(gl_PointCoord * 2. - 1.); if (r > 1.) discard; float core = smoothstep(.42, .2, r), halo = pow(1. - r, 2.5) * .5;
@@ -128,7 +128,7 @@ export class Forest {
     for (let i = 0; i < this.n; i++)
       this.tree.setColorAt(
         i,
-        this.stripe[i] < 0 ? COL.set('#ffcf6a') : COL.set(greens[this.stripe[i] % greens.length]).offsetHSL(0, 0, (this.kit.hash(i) - 0.5) * 0.09),
+        this.stripe[i] < 0 ? COL.set('#ffe45c') : COL.set(greens[this.stripe[i] % greens.length]).offsetHSL(0, 0, (this.kit.hash(i) - 0.5) * 0.09),
       );
     if (this.tree.instanceColor) this.tree.instanceColor.needsUpdate = true;
   }

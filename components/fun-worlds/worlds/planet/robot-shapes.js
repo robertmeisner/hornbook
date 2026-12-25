@@ -41,7 +41,7 @@ export function toolParts() {
   for (const turn of [0, Math.PI]) loupe.add(new THREE.CircleGeometry(0.19, 20), '#bfefff', at(0, 0.4, 0, 0, turn), { glow: 0.35 });
   const wrench = new Shape().add(box(0.07, 0.36, 0.04), C.metal, at(0, 0.14, 0)).add(ring(0.09, 0.035, 10, 4.6), C.metal, at(0, 0.4, 0, 0, 0, -0.75));
   const pencil = new Shape()
-    .add(cyl(0.04, 0.04, 0.36, 6), C.warm, at(0, 0.1, 0))
+    .add(cyl(0.04, 0.04, 0.36, 6), C.candle, at(0, 0.1, 0))
     .add(cone(0.04, 0.1, 6), C.cream, at(0, 0.33, 0))
     .add(cyl(0.042, 0.042, 0.06, 6), C.magenta, at(0, -0.1, 0));
   const list = new Shape()
@@ -52,7 +52,7 @@ export function toolParts() {
     list.add(box(0.12, 0.02, 0.01), C.violet, at(0.03, 0.17 - i * 0.08, 0.035)).add(box(0.03, 0.03, 0.01), C.cyan, at(-0.08, 0.17 - i * 0.08, 0.035));
   const sign = new Shape()
     .add(cyl(0.03, 0.03, 0.9, 6), C.woodDark, at(0, 0.35, 0))
-    .add(soft(0.62, 0.46, 0.06, 0.03), C.amber, at(0, 0.95, 0), { smooth: true, glow: 0.75 })
+    .add(soft(0.62, 0.46, 0.06, 0.03), C.sign, at(0, 0.95, 0), { smooth: true, glow: 0.75 })
     .add(soft(0.07, 0.2, 0.03, 0.01), C.ink, at(0, 1, 0.035))
     .add(ball(0.04), C.ink, at(0, 0.83, 0.035));
   return { saw, loupe, wrench, pencil, list, sign };

@@ -2,21 +2,8 @@
 import * as THREE from 'three';
 import { R } from './places.js';
 import { C, SMOOTH, Shape, ball, cone, stand } from './shape.js';
+import { farPlace } from './stands.js';
 
-const WIDE = [
-    [17.5, -1, -7],
-    [-17, -4.6, -7],
-    [21, 6.4, -14],
-    [-25, 1.5, -16],
-    [24, -9, -14],
-  ],
-  TALL = [
-    [-6.4, 9.6, -12],
-    [6.6, 10.6, -14],
-    [-6.4, -9.8, -10],
-    [6.6, -9.6, -10],
-    [0, 15, -20],
-  ];
 const A = new THREE.Vector3(),
   B = new THREE.Vector3();
 
@@ -27,23 +14,24 @@ export class Others {
     this.far = new Map();
     this.things = [];
   }
+  /** Each keeps its place as long as it is there; a new one takes the first free place. */
   sync(list) {
-    const spots = this.kit.tall ? TALL : WIDE;
-    this.things = [];
     for (const [key, o] of this.far)
       if (!list.some((p) => p.key === key)) {
         this.kit.drop(o.mesh);
         this.far.delete(key);
       }
-    list.slice(0, spots.length).forEach((p, i) => {
+    this.things = list.map((p) => {
       let o = this.far.get(p.key);
       if (!o || o.done !== p.done) {
+        let { slot = 0 } = o ?? {};
         if (o) this.kit.drop(o.mesh);
-        o = this.#make(p, spots[i]);
+        else while ([...this.far.values()].some((x) => x.slot === slot)) slot++;
+        o = { ...this.#make(p, farPlace(slot, this.kit.tall)), slot };
         this.far.set(p.key, o);
       }
       o.data = p;
-      this.things.push(o.thing);
+      return o.thing;
     });
   }
   #make(p, spot) {
@@ -68,7 +56,7 @@ export class Others {
       for (let i = 0; i < Math.min(8, p.agents + p.stopped); i++) {
         const w = kit.t * 0.4 + i * 0.785;
         A.set(Math.cos(w) * (o.r + 0.55), Math.sin(w * 1.3) * 0.5, Math.sin(w) * (o.r + 0.55)).add(o.at);
-        lights.glow(A, 0.42, i < p.stopped ? ink.red : ink.magenta, 1);
+        lights.glow(A, 0.42, i < p.stopped ? ink.red : ink.violet, 1);
       }
       if (p.landing) {
         for (let i = 0; i < 10; i++) {

@@ -7,6 +7,7 @@ const ORDER = Object.keys(PLAZAS);
 export class Globe {
   constructor(kit, look) {
     this.kit = kit;
+    this.look = look;
     this.heat = ORDER.map(() => 0);
     this.goal = ORDER.map(() => 0);
     this.uniforms = {
@@ -62,25 +63,19 @@ export class Globe {
       p = g.attributes.position,
       v = new THREE.Vector3(),
       q = {},
-      where = [],
-      grain = [];
+      where = new Float32Array(p.count * 2),
+      grain = new Float32Array(p.count);
+    let turn = 0;
     for (let i = 0; i < p.count; i++) {
-      v.fromBufferAttribute(p, i);
-      placeOf(v, q);
+      placeOf(v.fromBufferAttribute(p, i), q);
       v.setLength(R + height(q.p, q.a));
       p.setXYZ(i, v.x, v.y, v.z);
+      if (i % 3 === 0) turn = q.a; // the three corners of a piece count the same way around, also where 180 becomes -180
+      where[i * 2] = q.p;
+      where[i * 2 + 1] = q.a + (q.a - turn > 180 ? -360 : q.a - turn < -180 ? 360 : 0);
+      grain[i] = Math.abs(Math.sin((i - (i % 3)) * 12.9898) * 43758.5453) % 1;
     }
-    for (let i = 0; i < p.count; i += 3) {
-      const k = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1;
-      let turn = null;
-      for (let j = 0; j < 3; j++) {
-        placeOf(v.fromBufferAttribute(p, i + j), q);
-        turn ??= q.a;
-        where.push(q.p, q.a + (q.a - turn > 180 ? -360 : q.a - turn < -180 ? 360 : 0));
-        grain.push(k);
-      }
-    }
-    const f = (a, w) => new THREE.Float32BufferAttribute(a, w);
+    const f = (a, w) => new THREE.BufferAttribute(a, w);
     g.computeVertexNormals();
     g.deleteAttribute('uv');
     g.setAttribute('aWhere', f(where, 2));
@@ -141,11 +136,11 @@ export class Globe {
     this.uniforms.uPlanted.value.set(plan.edge(count), plan.bare, count ? 1 : 0, plan.end);
   }
   frame(dt) {
-    const { ink, near } = this.kit,
+    const { near } = this.kit,
       u = this.floors;
     ORDER.forEach((k, i) => {
       u.uHeat2.value[i] = near(u.uHeat2.value[i], Math.max(this.goal[i], this.kit.marked(`station:${k}`) ? 1 : 0), 2, dt);
-      u.uTint.value[i].copy(ink.station(k));
+      u.uTint.value[i].copy(this.look.station(k));
     });
   }
   dress(dark) {

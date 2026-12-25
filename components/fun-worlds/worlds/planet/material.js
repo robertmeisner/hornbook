@@ -12,12 +12,19 @@ export class Look {
       uOwn: { value: new THREE.Color(0, 0, 0) },
     };
     this.dusk = { value: 0 };
+    this.candle = new THREE.Color(); // the light of windows, lamps and head lamps: pale, because amber means something
     this.solid = this.make();
+  }
+  /** The colour of a station. That of the versions would be golden, close to the amber that means something: here it is the blue of the launch pad. */
+  station(key) {
+    const { ink } = this.kit;
+    return key === 'version' ? ink.cyan : ink.station(key);
   }
   /** At night only the ground gets dark. What has a meaning keeps its colour: it gets a little cool light of its own. night: 0 to 1. */
   night(night, dark) {
     this.uniforms.uOwn.value.set(dark ? '#aab4ea' : '#c9c9f0').multiplyScalar(night * (dark ? 0.42 : 0.12));
     this.dusk.value = night * (dark ? 1 : 0.35);
+    this.candle.set(dark ? '#fff0b8' : '#f2e08a');
   }
   /**
    * ground: no light of its own at night. uniforms and `head` (declarations) for own numbers; vertex: lines after the corner is known

@@ -1,8 +1,8 @@
 // sky.js: what is around the planet: the night or the pale day, stars, sun and moon where the hour puts them, the light that comes from them,
-// northern lights as strong as the work, clouds and snow as heavy as the load of the computer, and steam.
+// and northern lights as strong as the work.
 import * as THREE from 'three';
 import { R, RAD, dirOf } from './places.js';
-import { SMOOTH, Shape, ball, into } from './shape.js';
+import { SMOOTH, Shape, ball } from './shape.js';
 
 const LOOKS = {
   dark: {
@@ -18,8 +18,6 @@ const LOOKS = {
     sun: 3,
     moon: 1.9,
     air: '#8a8cff',
-    cloud: '#c3b6ef',
-    lit: '#fff2f8',
   },
   light: {
     top: '#ece7f9',
@@ -34,8 +32,6 @@ const LOOKS = {
     sun: 2.3,
     moon: 1.7,
     air: '#a08cf0',
-    cloud: '#d5cdf0',
-    lit: '#ffffff',
   },
 };
 const BACK = /* glsl */ `uniform vec3 uTop, uLow, uLeft, uRight; uniform float uWide;
@@ -71,34 +67,34 @@ const CROWN = {
       c = mix(c, vec3(1.), uDay * .45);
       vec4 a = lay(uAir, air), b = lay(c, glow * mix(1., .55, uDay)); gl_FragColor = vec4(a.rgb + b.rgb, a.a + b.a); }`,
 };
-const SNOW = {
-  v: /* glsl */ `attribute float aK; uniform float uFall; varying float vA; void main() {
-    float h = fract(aK * 13. - uTime * (.05 + .03 * aK)); vec3 q = position + .03 * vec3(sin(uTime * .7 + aK * 30.), 0., cos(uTime * .6 + aK * 50.));
-    vec4 m = modelViewMatrix * vec4(normalize(q) * (${R.toFixed(1)} + h * 4.4), 1.); gl_Position = projectionMatrix * m;
-      vA = step(aK, uFall) * smoothstep(0., .08, h) * smoothstep(1., .8, h);
-      gl_PointSize = uPx * (.05 + .05 * fract(aK * 77.)) / -m.z * step(aK, uFall); }`,
-  f: /* glsl */ `varying float vA; void main() { float a = smoothstep(1., .3, length(gl_PointCoord * 2. - 1.)) * vA * .8;
-    gl_FragColor = vec4(mix(vec3(.97, .96, 1.), vec3(1.), uDay) * a, a); }`,
-};
-const CLOUDS = 13,
-  V = new THREE.Vector3(),
-  M = new THREE.Matrix4(),
-  N = new THREE.Matrix4(),
-  COL = new THREE.Color(),
-  STEAM = new THREE.Color('#ffffff');
-const PUFFS = [-2, -1, 0, 1, 2].map((j) => [j * 0.42, j % 2 ? 0.02 : 0.12, 0.16 * Math.cos(j * 3), [0.62, 1.02, 1.3, 1, 0.6][j + 2]]);
+const V = new THREE.Vector3(),
+  COL = new THREE.Color();
+
+/** n points of light. place(i, h): where the i-th is; h: a number from 0 to 1 that belongs to it. order: when they are drawn. */
+export function points(kit, n, shader, own, order, place) {
+  const pos = [],
+    k = [];
+  for (let i = 0; i < n; i++) {
+    const h = kit.hash(`p${i}`),
+      q = place(i, h);
+    pos.push(q.x, q.y, q.z);
+    k.push(h);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aK', new THREE.Float32BufferAttribute(k, 1));
+  const m = new THREE.Points(g, kit.light(shader, own));
+  m.frustumCulled = false;
+  m.renderOrder = order;
+  return m;
+}
 
 export class Sky {
   constructor(kit, look, camera) {
     this.kit = kit;
     this.look = look;
     this.camera = camera;
-    this.fall = { value: 0 };
-    this.on = 0;
-    this.grey = 0;
-    this.list = [];
     this.hour = 12;
-    this.open = false; // the clouds go while somebody looks at finished work: they would hide it
     const c = () => ({ value: new THREE.Color() });
     this.back = { uTop: c(), uLow: c(), uLeft: c(), uRight: c(), uWide: { value: 1.6 } };
     kit.screen(BACK, this.back);
@@ -107,9 +103,8 @@ export class Sky {
     crown.frustumCulled = false;
     crown.renderOrder = -5;
     kit.scene.add(
-      this.#points(1300, STAR, {}, (i, k) => dirOf(Math.acos(1 - 2 * ((i + 0.5) / 1300)) / RAD, i * 137.5 + k * 40, V).multiplyScalar(120), -90),
+      points(kit, 1300, STAR, {}, -90, (i, k) => dirOf(Math.acos(1 - 2 * ((i + 0.5) / 1300)) / RAD, i * 137.5 + k * 40, V).multiplyScalar(120)),
       crown,
-      this.#points(1500, SNOW, { uFall: this.fall }, (i) => dirOf(Math.acos(1 - 1.5 * ((i * 0.618034) % 1)) / RAD, i * 508.8, V), 4),
     );
     this.key = new THREE.DirectionalLight('#fff', 2.5);
     const s = this.key.shadow,
@@ -131,7 +126,7 @@ export class Sky {
       kit.scene.add(m);
       return m;
     };
-    this.sun = round(0.95, '#ffd58a');
+    this.sun = round(0.95, '#fff0c2');
     this.moon = round(0.72, (x, y, z) =>
       [
         [0.22, 0.27, 0.62, 0.24],
@@ -142,69 +137,10 @@ export class Sky {
         ? '#c2bdf0'
         : '#eeecff',
     );
-    this.puff = kit.crowd(
-      new Shape().add(ball(0.5, 3), '#ffffff', null, SMOOTH).build(),
-      look.make({
-        uniforms: (this.soft = { uCloud: c(), uLitCloud: c() }),
-        head: 'uniform vec3 uCloud, uLitCloud;',
-        paint:
-          'float up = .5 + .5 * dot(normalize(vNormal), normalize((viewMatrix * vec4(.4, 1., .5, 0.)).xyz)); shine = .82; ' +
-          'tone = mix(uCloud, uLitCloud, smoothstep(.2, .85, up)) * mix(vec3(1.), diffuseColor.rgb, .8);',
-      }),
-      260,
-      { colour: true },
-    );
-    this.clouds = Array.from({ length: CLOUDS }, (_, i) => ({
-      p: 74 + kit.hash(`c${i}`) * 12,
-      a: 75 + i * 137.5,
-      h: 2.2 + kit.hash(`h${i}`) * 1.7,
-      s: 0.75 + kit.hash(`z${i}`) * 0.5,
-      on: 0,
-    }));
-    this.weather = { id: 'extra:weather', at: new THREE.Vector3(), size: 0.9, label: false, words: { head: '', text: '' } };
   }
-  #points(n, shader, own, place, order) {
-    const pos = [],
-      k = [];
-    for (let i = 0; i < n; i++) {
-      const h = this.kit.hash(`p${i}`),
-        q = place(i, h);
-      pos.push(q.x, q.y, q.z);
-      k.push(h);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('aK', new THREE.Float32BufferAttribute(k, 1));
-    const m = new THREE.Points(g, this.kit.light(shader, own));
-    m.frustumCulled = false;
-    m.renderOrder = order;
-    return m;
-  }
-  /** The hour and the load of the computer. */
-  set(state) {
-    const c = state.computer,
-      per = c && Number.isFinite(c.load) ? c.load / Math.max(1, c.cores || 1) : null,
-      w = this.weather.words;
-    this.hour = this.kit.daylight(state.time).hour;
-    this.many = per === null ? 2 : per < 0.3 ? 1 : Math.round(this.kit.clamp(1.5 + per * 3, 2, CLOUDS));
-    this.heavy = per === null ? 0 : this.kit.clamp((per - 1.2) / 2);
-    this.dull = this.kit.clamp((per ?? 0.4) / 4, 0, 0.7);
-    w.head =
-      per === null
-        ? 'The weather'
-        : per < 0.3
-          ? 'A clear sky'
-          : per < 1
-            ? 'A few clouds'
-            : per < 2
-              ? 'Snow in the air'
-              : per < 3
-                ? 'Heavy snow'
-                : 'A snow storm';
-    w.text =
-      per === null
-        ? 'How busy the computer was is not recorded'
-        : `This computer has work for ${Math.max(0, per).toFixed(1)} times its ${c.cores} cores`;
+  /** time: the moment that is shown. */
+  set(time) {
+    this.hour = this.kit.daylight(time).hour;
     this.#light();
   }
   dress() {
@@ -216,8 +152,6 @@ export class Sky {
     seen(b.uLeft, L.left);
     seen(b.uRight, L.right);
     seen(this.crown.uAir, L.air);
-    this.soft.uCloud.value.set(L.cloud);
-    this.soft.uLitCloud.value.set(L.lit);
     this.around.color.set(L.sky);
     this.around.groundColor.set(L.under);
     this.#light();
@@ -253,66 +187,16 @@ export class Sky {
   size(wide) {
     this.back.uWide.value = wide;
   }
-  /** A small cloud of steam: from chimneys, the engine, the rocket. */
-  steam(at, { size = 0.13, seconds = 2, up = 0.45, wild = 0.12, colour = STEAM } = {}) {
-    if (this.list.length > 170 || this.kit.still) return;
-    const n = V.copy(at).normalize(),
-      r = () => (this.kit.random() - 0.5) * wild * 2;
-    this.list.push({
-      x: at.x,
-      y: at.y,
-      z: at.z,
-      vx: n.x * up + r(),
-      vy: n.y * up + r(),
-      vz: n.z * up + r(),
-      age: 0,
-      seconds: seconds * (0.75 + this.kit.random() * 0.5),
-      size,
-      colour,
-    });
-  }
-  frame(dt) {
-    const { kit, puff, camera, crown, now: L } = this,
+  frame() {
+    const { kit, camera, crown } = this,
       d = camera.position.length();
-    this.fall.value = kit.near(this.fall.value, kit.still ? 0 : this.heavy, 1, dt);
     crown.uLimb.value = d / Math.sqrt(Math.max(1, d * d - R * R));
     crown.uTurn.value = Math.atan2(camera.position.x, camera.position.z) * 0.7;
     crown.uAlive.value = Math.min(1.35, kit.work);
-    puff.begin();
     const awake = 0.8 + 0.2 * Math.min(1, kit.work * 2.5);
     this.key.intensity = this.bright * awake;
     this.around.intensity = this.gentle * awake;
-    const turn = Math.atan2(camera.position.x, camera.position.z);
-    for (const [i, c] of this.clouds.entries()) {
-      c.on = kit.near(c.on, i < this.many && !this.open ? 1 : 0, this.open ? 3 : 1.2, dt);
-      if (c.on < 0.02) continue;
-      const a = c.a + kit.t * (0.8 + (i % 3) * 0.22),
-        p = c.p + 34 * Math.cos(a * RAD),
-        s = c.s * c.on * (kit.marked(this.weather.id) ? 1.12 : 1);
-      M.makeRotationY(turn + Math.sin(i) * 0.5).setPosition(V.copy(dirOf(p, a)).multiplyScalar(R + c.h));
-      if (!i) {
-        this.weather.at.copy(V);
-        this.weather.size = 0.8 * s;
-      }
-      COL.set('#ffffff').lerp(GLOOM.set(L.cloud), this.dull);
-      for (const [x, y, z, k] of PUFFS)
-        puff.put(COPY.copy(M).multiply(into(N, x * s, y * s, z * s, 0, 0, 0, k * s, k * s * 0.72, k * s * 0.95)), COL);
-    }
-    this.list = this.list.filter((q) => (q.age += dt) < q.seconds);
-    for (const q of this.list) {
-      const k = q.age / q.seconds,
-        s = q.size * (0.5 + k * 1.5) * (1 - k * k * k) * 2,
-        slow = 1 - dt * 0.8;
-      q.x += q.vx * dt;
-      q.y += q.vy * dt;
-      q.z += q.vz * dt;
-      q.vx *= slow;
-      q.vy *= slow;
-      q.vz *= slow;
-      puff.put(into(N, q.x, q.y, q.z, 0, 0, 0, s), q.colour);
-    }
-    puff.end();
-    if (this.day > 0.05) kit.lights.glow(this.sun.position, 4.6, kit.ink.gold, 0.55 * this.day);
+    if (this.day > 0.05) kit.lights.glow(this.sun.position, 4.6, this.look.candle, 0.55 * this.day);
     if (this.day < 0.95) kit.lights.glow(this.moon.position, 3.2, kit.ink.pale, 0.35 * (1 - this.day));
     // from the far side one comes near them; they stay as small as from home
     for (const m of [this.sun, this.moon]) m.scale.setScalar(kit.clamp(camera.position.distanceTo(m.position) / 38, 0.25, 1));
@@ -322,5 +206,3 @@ export class Sky {
     this.moon.visible = this.day < 0.98;
   }
 }
-const COPY = new THREE.Matrix4(),
-  GLOOM = new THREE.Color();

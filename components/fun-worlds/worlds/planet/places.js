@@ -23,7 +23,7 @@ export const BENCH = { p: 56, a: -6.5, r: 1, wide: 2.2, deep: 1 };
 export const HOUSE = { p: 59, a: 62 },
   GATE = { p: 77, a: 1 },
   NEEDS = { p: 58.5, a: 5.5 },
-  SNOWMAN = { p: 54, a: 13 },
+  SNOWMAN = { p: 73, a: 19.5 },
   POND = { p: 56.5, a: 8 };
 
 /**

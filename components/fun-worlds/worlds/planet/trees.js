@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { PLAZAS, beside, heap, placeOf } from './places.js';
 import { into, standAt } from './shape.js';
 import { treeParts } from './tree-shapes.js';
-import { facing } from './robots.js';
+import { facing } from './seats.js';
 
 const MOST = 420,
   M = new THREE.Matrix4(),
@@ -109,9 +109,9 @@ export class Trees {
       work = t.agent ? this.robots.treeOf(t.key) : null,
       on = t.station === 'landing';
     const target = on ? 0.72 : (work?.size ?? home?.size ?? a.size ?? 0.6);
-    a.size = a.size === undefined ? target : kit.near(a.size, target, 5, kit.dt);
+    a.size = a.size === undefined || kit.still ? target : kit.near(a.size, target, 5, kit.dt);
     const marked = kit.marked(t.id),
-      size = a.size * kit.spring(a.show) * (marked ? 1.2 : 1),
+      size = a.size * (kit.still ? 1 : kit.spring(a.show)) * (marked ? 1.2 : 1),
       q = placeOf(a.at, Q),
       wobble = a.trip ? Math.abs(Math.sin(kit.now * 9 + a.seed * 6)) * 0.12 : 0;
     const base = standAt(a.at, facing(q.a) + a.seed * 40 - 20, size, B, wobble),
@@ -131,7 +131,7 @@ export class Trees {
       this.#tiers(base, 1, WHOLE, 0, 0);
       if (t.station === 'accept' && !a.leaving) part.bow.put(base);
       if (t.station !== 'review')
-        part.bauble.put(M.copy(base).multiply(into(N, 0, 1.56, 0, 0, 0, 0, 1)), t.station === 'accept' ? ink.gold : ink.cyan);
+        part.bauble.put(M.copy(base).multiply(into(N, 0, 1.56, 0, 0, 0, 0, 1)), t.station === 'accept' ? ink.mint : ink.cyan);
     }
     const thing = (a.thing ??= { id: t.id, at: new THREE.Vector3(), size: 0.3 });
     thing.at.set(0, t.station === 'idea' || t.station === 'ready' ? 0.45 : 0.75, 0).applyMatrix4(base);

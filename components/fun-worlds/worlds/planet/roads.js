@@ -6,7 +6,7 @@ import { C, Shape, at, ball, box, cone, cyl, soft, standAt } from './shape.js';
 const MOST = 16,
   BUSIEST = 40,
   STEP = 24,
-  BACK = new THREE.Color(),
+  QUIET = new THREE.Color('#8d83b5'), // a way back that nobody took: amber says that a task did go back
   A = {},
   B = {},
   M = new THREE.Matrix4(),
@@ -46,9 +46,9 @@ export class Roads {
   constructor(kit, look) {
     this.kit = kit;
     this.paths = Object.fromEntries(NAMES.map((n) => [n, roadPath(kit, WAYS[n])]));
-    this.rare = new Map();
+    this.look = look;
     this.flows = new Map();
-    this.traffic = new Map(NAMES.map((n) => [n, { on: [], goal: 0, power: 0, wait: 0 }]));
+    this.traffic = new Map(NAMES.map((n) => [n, this.#way(n, this.paths[n])]));
     const f = () => new Float32Array(MOST);
     this.uniforms = {
       uPower: { value: f() },
@@ -86,15 +86,16 @@ export class Roads {
       .add(cone(0.24, 0.36, 7), (x, y) => (y > 0 ? '#d9fff0' : '#8fe8c8'), at(0, 0.42, 0), { glow: 0.3 })
       .add(cone(0.17, 0.3, 7), (x, y) => (y > 0 ? '#ffffff' : '#b4f5dc'), at(0, 0.62, 0), { glow: 0.45 });
     const lantern = new Shape()
-      .add(cyl(0.2, 0.14, 0.34, 8), '#ffd27a', at(0, 0, 0), { glow: 1 })
-      .add(cone(0.21, 0.14, 8), '#fff0c4', at(0, 0.24, 0), { glow: 1 })
+      .add(cyl(0.2, 0.14, 0.34, 8), C.candle, at(0, 0, 0), { glow: 1 })
+      .add(cone(0.21, 0.14, 8), '#fffbe6', at(0, 0.24, 0), { glow: 1 })
       .add(ball(0.05, 0), C.magenta, at(0, -0.22, 0), { glow: 1 });
     this.sledges = kit.crowd(sledge.build(), look.solid, 420, { colour: true, cast: true });
     this.lanterns = kit.crowd(lantern.build(), look.solid, 60);
-    this.places = NAMES.map((n) => ({ id: `way:${n}`, along: this.#line(this.paths[n]), size: 0.24 }));
   }
-  #line(p) {
-    return Array.from({ length: 11 }, (_, i) => p.at(0.06 + i * 0.088, new THREE.Vector3()));
+  /** What goes on along one way. on: the sledges, k along it; thing: the way as something one can point at. */
+  #way(name, path) {
+    const along = Array.from({ length: 11 }, (_, i) => path.at(0.06 + i * 0.088, new THREE.Vector3()));
+    return { path, on: [], goal: 0, strength: 0, power: 0, wait: 0, back: false, thing: { id: `way:${name}`, along, size: 0.24 } };
   }
   #ribbons() {
     const pos = [],
@@ -143,22 +144,22 @@ export class Roads {
     g.setAttribute('house', f(new Float32Array(count), 1));
     return g;
   }
-  #tone(way) {
-    const { ink } = this.kit;
-    return isBack(way) ? BACK.copy(ink.amber) : ink.station(way.split('>')[1]);
-  }
-
   /** The way of a journey: a road if there is one, else through the air. */
   way(actor, from, to, end) {
     return this.paths[`${from}>${to}`] ?? hop(this.kit, actor.at, end);
   }
-  /** What went along the ways in the last hour. */
+  /** What went along the ways in the last hour. Somebody may go where no road is: that way leads through the air, with as many sledges. */
   set(flows, instant) {
     this.flows = new Map(flows.map((w) => [w.id.slice(4), w]));
+    for (const name of this.flows.keys()) {
+      const [from, to] = name.split('>').map((key) => this.#endOf(key));
+      if (!this.traffic.has(name) && from && to) this.traffic.set(name, this.#way(name, hop(this.kit, from, to)));
+    }
     for (const [name, t] of this.traffic) {
       const w = this.flows.get(name);
       t.goal = Math.min(BUSIEST, w?.count ?? 0);
       t.strength = w?.strength ?? 0;
+      if (w || !t.on.length) t.back = Boolean(w?.back);
       if (instant || this.kit.still) {
         t.on = Array.from({ length: t.goal }, (_, i) => ({ k: (i + 0.5) / t.goal, gone: false }));
         t.power = t.strength;
@@ -166,40 +167,41 @@ export class Roads {
     }
   }
   frame(dt) {
-    const { kit, uniforms: u } = this,
+    const { kit, look, uniforms: u } = this,
       { ink, near } = kit;
     this.sledges.begin();
     this.lanterns.begin();
-    NAMES.forEach((name, i) => {
-      const t = this.traffic.get(name),
-        path = this.paths[name],
-        move = kit.still ? 0 : (0.3 + 0.3 * t.strength) * (kit.pace > 1 ? 2 : 1) * dt;
+    for (const [name, t] of this.traffic) {
+      const move = kit.still ? 0 : (0.3 + 0.3 * t.strength) * (kit.pace > 1 ? 2 : 1) * dt,
+        tone = t.back ? ink.amber : isBack(name) ? QUIET : look.station(name.split('>')[1]),
+        i = NAMES.indexOf(name);
       t.power = near(t.power, t.strength, 1.5, dt);
-      u.uPower.value[i] = t.power;
-      u.uHot.value[i] = near(u.uHot.value[i], kit.marked(`way:${name}`) ? 1 : 0, 8, dt);
-      u.uRun.value[i] = (u.uRun.value[i] + move * 1.6) % 64;
-      const tone = this.#tone(name);
-      u.uTone.value[i].copy(tone);
-      this.#drive(t, move / path.length, dt);
-      const n = t.on.length,
-        size = Math.min(0.72, Math.max(0.36, (path.length / Math.max(1, n)) * 1.1));
-      for (const s of t.on) {
-        const ends = kit.smooth(s.k, 0, 0.09) * (1 - kit.smooth(s.k, 0.91, 1));
-        if (ends < 0.02) continue;
-        path.at(s.k, A);
-        if (FLYING.has(name)) {
-          const bob = Math.sin(kit.t * 1.6 + s.k * 21) * 0.05;
-          standAt(A, 0, size * ends * 1.1, M, bob);
-          this.lanterns.put(M);
-          kit.lights.glow(A, 0.5, ink.gold, 0.5 * ends);
-          continue;
-        }
-        path.ahead(s.k, B);
-        this.sledges.put(this.#facing(A, B, size * ends), tone);
+      if (i >= 0) {
+        u.uPower.value[i] = t.power;
+        u.uHot.value[i] = near(u.uHot.value[i], kit.marked(`way:${name}`) ? 1 : 0, 8, dt);
+        u.uRun.value[i] = (u.uRun.value[i] + move * 1.6) % 64;
+        u.uTone.value[i].copy(tone);
       }
-    });
+      this.#drive(t, move / t.path.length, dt);
+      for (const s of t.on) this.#carry(t, s.k, FLYING.has(name), tone);
+    }
     this.sledges.end();
     this.lanterns.end();
+  }
+  /** One sledge, or one lantern, at its place on the way. */
+  #carry({ path, on }, k, flies, tone) {
+    const { kit } = this,
+      ends = kit.smooth(k, 0, 0.09) * (1 - kit.smooth(k, 0.91, 1)),
+      size = Math.min(0.72, Math.max(0.36, (path.length / on.length) * 1.1)) * ends;
+    if (ends < 0.02) return;
+    path.at(k, A);
+    if (flies) {
+      this.lanterns.put(standAt(A, 0, size * 1.1, M, Math.sin(kit.t * 1.6 + k * 21) * 0.05));
+      kit.lights.glow(A, 0.5, this.look.candle, 0.5 * ends);
+      return;
+    }
+    path.ahead(k, B);
+    this.sledges.put(this.#facing(A, B, size), tone);
   }
   /** Sledges keep their place while the number changes: a new one starts at the beginning, one too many leaves at the end. */
   #drive(t, step, dt) {
@@ -232,24 +234,9 @@ export class Roads {
     e[14] = point.z;
     return M.multiply(T.makeScale(size, size, size));
   }
-  /** All roads, and the rare ways somebody took although there is no road. */
+  /** All roads, and the ways through the air that somebody took. */
   things() {
-    const out = [...this.places];
-    for (const name of this.flows.keys())
-      if (!this.paths[name]) {
-        const way = this.#rareWay(name);
-        if (way) out.push(way);
-      }
-    return out;
-  }
-  #rareWay(name) {
-    if (this.rare.has(name)) return this.rare.get(name);
-    const [from, to] = name.split('>'),
-      a = this.#endOf(from),
-      b = this.#endOf(to);
-    const way = a && b ? { id: `way:${name}`, along: this.#line(hop(this.kit, a, b)), size: 0.24 } : null;
-    this.rare.set(name, way);
-    return way;
+    return [...this.traffic].filter(([name]) => this.paths[name] || this.flows.has(name)).map(([, t]) => t.thing);
   }
   #endOf(key) {
     const name = NAMES.find((n) => n.startsWith(`${key}>`));

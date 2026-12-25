@@ -15,7 +15,7 @@ export function treeParts() {
     .add(ball(0.1), '#ffffff', at(0.09, 0.24, 0, 0, 0, 0.6, ...leaf))
     .add(ball(0.1), '#ffffff', at(-0.09, 0.27, 0, 0, 0, -0.6, ...leaf));
   const seed = new Shape()
-    .add(ball(0.19, 2), '#ffe2a6', at(0, 0.5, 0, 0, 0, 0, 0.92, 1.1, 0.92), { glow: 1, smooth: true })
+    .add(ball(0.19, 2), '#fff0b8', at(0, 0.5, 0, 0, 0, 0, 0.92, 1.1, 0.92), { glow: 1, smooth: true })
     .add(cyl(0.09, 0.07, 0.14), C.metal, at(0, 0.26, 0));
   const bauble = new Shape().add(ball(0.075, 1), '#ffffff', null, { glow: 1, smooth: true });
   const bow = new Shape()
@@ -47,6 +47,6 @@ export function forestParts() {
       { glow: 0.6 },
     );
   }
-  flower.add(ball(0.05, 0), C.warm, at(0, 0.345, 0), { glow: 1 });
+  flower.add(ball(0.05, 0), C.candle, at(0, 0.345, 0), { glow: 1 });
   return { tree, flower };
 }

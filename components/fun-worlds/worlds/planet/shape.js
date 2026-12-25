@@ -3,7 +3,10 @@
 import * as THREE from 'three';
 import { R, RAD, dirOf, placeOf } from './places.js';
 
-/** What things are made of. Colours that mean something come from kit.ink and are given to each thing when it is drawn. */
+/**
+ * What things are made of. Colours that mean something come from kit.ink and are given to each thing when it is drawn. Red and amber always mean something,
+ * so nothing here is red or amber but the sign of the robot that waits for the person; candle light is a pale yellow.
+ */
 export const C = {
   ink: '#1a1433',
   cream: '#f6f0ff',
@@ -16,9 +19,9 @@ export const C = {
   violet: '#8b5cff',
   cyan: '#36c9ff',
   mint: '#7cf0c4',
-  amber: '#ffb648',
+  sign: '#ffb648',
   metal: '#c9c6e6',
-  warm: '#ffd38a',
+  candle: '#fff0b8',
 };
 
 const X = new THREE.Vector3(),
@@ -83,61 +86,66 @@ export function into(out, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, s
 /** The same as a new matrix, for building shapes. */
 export const at = (...numbers) => into(new THREE.Matrix4(), ...numbers);
 
+const TINTS = new Map();
+/** A colour as numbers for the corners of a shape; the same few colours come thousands of times. */
+function rgb(colour) {
+  let c = TINTS.get(colour);
+  if (!c) TINTS.set(colour, (c = new THREE.Color(colour).toArray()));
+  return c;
+}
+/** Corners (or directions) after a matrix, as new numbers. */
+function moved(array, matrix, straight) {
+  const out = new Float32Array(array.length);
+  for (let i = 0; i < array.length; i += 3) {
+    P.fromArray(array, i);
+    if (straight) P.applyNormalMatrix(matrix);
+    else P.applyMatrix4(matrix);
+    P.toArray(out, i);
+  }
+  return out;
+}
 export class Shape {
   constructor() {
-    this.position = [];
-    this.normal = [];
-    this.color = [];
-    this.glow = [];
-    this.house = [];
+    this.parts = [];
   }
   /** colour: a colour or a function (x, y, z of the corner in the solid's own space) → colour. glow: shines by itself. house: whose window it is. */
   add(geometry, colour, matrix = null, { glow = 0, smooth = false, house = 0 } = {}) {
     const g = geometry.index ? geometry.toNonIndexed() : geometry,
-      own = g.attributes.position.array.slice(),
-      c = new THREE.Color();
+      own = g.attributes.position.array,
+      color = new Float32Array(own.length);
+    for (let i = 0; i < own.length; i += 3) color.set(rgb(typeof colour === 'function' ? colour(own[i], own[i + 1], own[i + 2]) : colour), i);
     if (matrix) g.applyMatrix4(matrix);
     if (!smooth) g.computeVertexNormals();
-    const p = g.attributes.position.array,
-      n = g.attributes.normal.array;
-    for (let i = 0; i < p.length; i += 3) {
-      this.position.push(p[i], p[i + 1], p[i + 2]);
-      this.normal.push(n[i], n[i + 1], n[i + 2]);
-      c.set(typeof colour === 'function' ? colour(own[i], own[i + 1], own[i + 2]) : colour);
-      this.color.push(c.r, c.g, c.b);
-      this.glow.push(glow);
-      this.house.push(house);
-    }
-    g.dispose();
-    if (g !== geometry) geometry.dispose();
+    this.parts.push({ position: g.attributes.position.array, normal: g.attributes.normal.array, color, glow, house });
     return this;
   }
   /** Everything of another shape, moved. */
   join(other, matrix) {
-    const g = other.build();
-    g.applyMatrix4(matrix);
-    const { position, normal } = g.attributes,
-      push = (to, from) => {
-        for (const v of from) to.push(v);
-      };
-    push(this.position, position.array);
-    push(this.normal, normal.array);
-    push(this.color, other.color);
-    push(this.glow, other.glow);
-    push(this.house, other.house);
-    g.dispose();
+    const straight = new THREE.Matrix3().getNormalMatrix(matrix);
+    for (const p of other.parts)
+      this.parts.push({ ...p, position: moved(p.position, matrix), normal: moved(p.normal, straight, true) });
     return this;
   }
   build() {
-    const g = new THREE.BufferGeometry();
-    for (const [k, w] of [
+    const g = new THREE.BufferGeometry(),
+      corners = this.parts.reduce((n, p) => n + p.position.length / 3, 0);
+    for (const [name, wide] of [
       ['position', 3],
       ['normal', 3],
       ['color', 3],
       ['glow', 1],
       ['house', 1],
-    ])
-      g.setAttribute(k, new THREE.Float32BufferAttribute(this[k], w));
+    ]) {
+      const all = new Float32Array(corners * wide);
+      let at0 = 0;
+      for (const p of this.parts) {
+        const n = (p.position.length / 3) * wide;
+        if (wide === 1) all.fill(p[name], at0, at0 + n);
+        else all.set(p[name], at0);
+        at0 += n;
+      }
+      g.setAttribute(name, new THREE.BufferAttribute(all, wide));
+    }
     return g;
   }
 }

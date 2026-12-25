@@ -74,6 +74,8 @@ A download or a registration that fails stops the upgrade like a failed check: i
 
 `hb release` and the pump download and register nothing: there, a tool this computer lacks fails the checks, and `hb tools --ref <ref>` installs it first.
 
+**When nothing has changed**, `hb upgrade` says `nothing newer` and builds nothing. A component you switched on or off counts as a change, also when it puts no file into the project, as with the 3D worlds: the last lines then name it, such as `The component fun-worlds was switched on since the active release.`
+
 **When the replay differs.** The replay runs after the backlog check and before the install, and only on the activation path: an up-to-date project, `--no-activate` and a candidate that failed validation replay nothing. When the candidate would judge a recent run differently (a gate the run did not pass, or another verdict), `hb upgrade` prints each change and a fingerprint, activates nothing, keeps the previous release active, restores the manifest, lock and package metadata byte for byte, leaves the candidate built and exits 1. If the difference is intended, accept that exact fingerprint with a reason:
 
 ```bash

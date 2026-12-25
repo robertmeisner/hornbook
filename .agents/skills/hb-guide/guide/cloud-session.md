@@ -45,7 +45,7 @@ In a container that a service makes for one session, most of hb works without an
 
    Checks run in a worktree of their own. A project whose tests need these files there links them with [`checkSetup`](checks.md#check-setup).
 
-5. Start the session, then fetch the tools. An agent's session runs `hb start` before any other hb command that writes. After `--as` goes the name you land under: the task's coordinator or product owner, and one that `integration.allow` in `hornbook.json` lists for the branch. The person or the project gives you that name; do not pick one yourself.
+5. Start the session, then fetch the tools. An agent's session runs `hb start` before any other hb command that writes, in the chat itself: from a script cut off from the chat it records nothing. After `--as` goes the name you land under: the task's coordinator or product owner, and one that `integration.allow` in `hornbook.json` lists for the branch. The person or the project gives you that name; do not pick one yourself.
 
    ```bash
    node ../hornbook/bin/hb.mjs start --as claude:coordinator

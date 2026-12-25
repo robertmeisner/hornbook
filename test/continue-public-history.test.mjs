@@ -171,6 +171,20 @@ test('what is new on a list is gone from the first new commit on, also in and be
   assert.equal(git(two.copy, 'rev-parse', 'main'), git(copy, 'rev-parse', 'main'));
 });
 
+test('a folder left out stays out whole when a private text reaches over its slash', () => {
+  const from = init('folder');
+  const map = list([...MAP, ['clients/acme', 'customer']]);
+  const old = commit(from, 'First', { 'clients/acme/old.md': 'old plan\n', 'app.txt': 'one\n' });
+  const publicClone = fresh('folder-public');
+  assert.equal(run('--map', map, from, publicClone).status, 0);
+  const published = git(publicClone, 'rev-parse', 'main').trim();
+  assert.equal(git(publicClone, 'show', 'main:customer/old.md'), 'old plan\n', 'public before the folder was listed');
+  const added = commit(from, 'Second', { 'clients/acme/new.md': 'new plan\n', 'clients/other.md': 'other plan\n' });
+  const edited = commit(from, 'Third', { 'clients/acme/old.md': 'old plan, edited\n', 'app.txt': 'two\n' });
+  const { files } = good({ from, publicClone, published, map, commits: list([[old, published]]), extra: ['--leave-out', list(['clients/'])] });
+  for (const id of [added, edited]) assert.deepEqual(files(id), ['app.txt']);
+});
+
 test('with nothing new to publish it says so and writes nothing', () => {
   const done = good();
   const { r, copy, out } = go({ published: done.map.get(p4), commits: done.out, publicClone: done.copy });

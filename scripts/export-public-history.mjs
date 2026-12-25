@@ -404,9 +404,11 @@ async function continueHistory(job, scratch) {
   const rewrite = publicReplacer(job.pairs);
   const names = new Map();
   const nameOf = (p) => { if (!names.has(p)) names.set(p, rewrite(p)); return names.get(p); };
-  const leaveOut = job.leaveOut.map((l) => ({ ...l, path: rewrite(l.path) }));
-  const listedOut = (name) => {
-    const hits = leaveOut.filter((l) => l.path.endsWith('/') ? name.startsWith(l.path) : name === l.path);
+  const leaveOut = job.leaveOut.map((l) => ({ ...l, name: rewrite(l.path) }));
+  const under = (entry, p) => entry.endsWith('/') ? p.startsWith(entry) : p === entry;
+  // Both spellings count: a private text that reaches over a folder's slash gives its files a name outside that folder.
+  const listedOut = (file, name) => {
+    const hits = leaveOut.filter((l) => under(l.path, file) || under(l.name, name));
     for (const l of hits) l.used = true;
     return hits.length > 0;
   };
@@ -431,19 +433,21 @@ async function continueHistory(job, scratch) {
   };
   // A tree with the lists applied and without the files that have a public version: those join after the merge.
   const trees = new Map();
-  const publicTree = async (commit, tree) => {
+  // `gone`: the public names left out on the private side, which a public tree cannot tell from its own names.
+  const publicTree = async (commit, tree, gone) => {
     if (!trees.has(tree)) {
       const entries = new Map();
       const programs = new Set();
+      const left = new Set();
       for (const line of git(['ls-tree', '-r', '-z', tree]).split('\0').filter(Boolean)) {
         const [, mode, oid, file] = /^(\d+) \w+ (\w+)\t([^]*)$/.exec(line);
         const name = nameOf(file);
         if (publicFiles.has(name)) { if (mode === '100755') programs.add(name); continue; }
-        if (listedOut(name) || excluded(file) || excluded(name)) continue;
+        if (gone?.has(name) || listedOut(file, name) || excluded(file) || excluded(name)) { left.add(name); continue; }
         if (entries.has(name)) throw new Refusal(`${commit}: two files would get the public name ${shown(name)}`);
         entries.set(name, [mode, mode === '160000' ? oid : await version(oid), name]);
       }
-      trees.set(tree, { tree: entries.size ? writeTree([...entries.values()]) : empty, programs });
+      trees.set(tree, { tree: entries.size ? writeTree([...entries.values()]) : empty, programs, left });
     }
     return trees.get(tree);
   };
@@ -475,7 +479,7 @@ async function continueHistory(job, scratch) {
       if (parents.length) {
         const first = twin.get(parents[0]);
         const base = await publicTree(commit, treeOf(parents[0]));
-        result = merge(commit, base.tree, bare.get(first) ?? (await publicTree(commit, treeOf(first))).tree, theirs.tree);
+        result = merge(commit, base.tree, bare.get(first) ?? (await publicTree(commit, treeOf(first), base.left)).tree, theirs.tree);
       }
       const full = publicFiles.size ? writeTree([...publicFiles].map(([name, oid]) => [theirs.programs.has(name) ? '100755' : '100644', oid, name]), result) : result;
       const text = job.messages.has(commit) ? job.messages.get(commit).toString('latin1') : rewrite(message);

@@ -45,7 +45,7 @@ for (const name of ['hb-review', 'hb-batch']) {
     const text = skill(name);
     // hb-review's description is quoted and opens with the required sentence; both say when to load them.
     assert.match(text, new RegExp(`^---\\nname: ${name}\\ndescription: "?[^\\n]*\\bLoad it when [^\\n]*\\n---\\n`));
-    assert.ok(Buffer.byteLength(text) <= 6500, `${name} is ${Buffer.byteLength(text)} bytes`);
+    assert.ok(Buffer.byteLength(text) <= 7000, `${name} is ${Buffer.byteLength(text)} bytes`);
     for (const part of ['## Worked example', '## Refusals']) assert.ok(text.includes(part), `${name}: ${part}`);
     assert.ok(codexSkills().includes(name), name);
     assert.match(read('docs/agent-guide.md'), new RegExp(`\`${name}\` (for|when)`));

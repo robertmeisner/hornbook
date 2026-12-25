@@ -166,9 +166,12 @@ export function stringifyYaml(data) {
   return out.join('\n');
 }
 
+// A list on one line whose items every YAML reader accepts: plain words, or text in single quotes.
+const FLOW_LIST = /^[\w-]+: \[(?:(?:'(?:[^'\n]|'')*'|[A-Za-z0-9_./][\w ./@()+-]*)(?:, *|(?=\])))*\]$/;
+
 // The same task file with every field of its head written as hb writes it, so each YAML reader accepts it (DH-2962). hb's
 // own reader is more lenient: it takes an unescaped quotation mark or colon and the last of a repeated field. Remarks,
-// the order of the fields and the text under the head stay.
+// valid lists on one line, the order of the fields and the text under the head stay.
 export function validHead(raw) {
   const text = raw.replace(/\r\n?/g, '\n');
   const m = text.match(/^(\uFEFF?---\n)([\s\S]*?)(?=\n---)/);
@@ -176,7 +179,7 @@ export function validHead(raw) {
   const meta = parseYaml(m[2]);
   const blocks = m[2].split(/\n(?=\S)/).map((block) => [block.match(/^([A-Za-z_][\w-]*):/)?.[1], block]);
   const last = new Map(blocks.map(([key], i) => [key, i]));
-  const head = blocks.filter(([key], i) => !key || last.get(key) === i).map(([key, block]) => (key ? stringifyYaml({ [key]: meta[key] }) : block));
+  const head = blocks.filter(([key], i) => !key || last.get(key) === i).map(([key, block]) => (key && !FLOW_LIST.test(block) ? stringifyYaml({ [key]: meta[key] }) : block));
   return `${m[1]}${head.join('\n')}${text.slice(m[0].length)}`;
 }
 

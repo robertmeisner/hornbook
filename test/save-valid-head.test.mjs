@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { parseTask } from '../components/backlog/lib/format.mjs';
+import { parseTask, validHead } from '../components/backlog/lib/format.mjs';
 import { fixtures, git, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { strictHead } from './strict-head.mjs';
 
@@ -26,6 +26,14 @@ test('a saved head with a quotation mark, a colon and a repeated field is valid,
   assert.deepEqual(parseTask(text).meta, typed);
   assert.match(text, /^# kept remark$/m);
   assert.equal(task(project, ['save', 'DH-1'], { as: ME }).split('\n')[0], 'DH-1 unchanged');
+});
+
+test('a valid list on one line stays as typed, and one that a strict reader refuses is written validly', () => {
+  const card = (list) => `---\nid: DH-1\nexpected_children: ${list}\n---\n\nText\n`;
+  for (const list of ['[]', "['DH-7', 'DH-8']", "[DH-7, 'Pat''s: one, two']"]) assert.equal(validHead(card(list)), card(list));
+  for (const [list, items] of [['[@sara, DH-8]', ['@sara', 'DH-8']], ['[a: b, #c]', ['a: b', '#c']]]) {
+    assert.deepEqual(strictHead(validHead(card(list))).expected_children, items);
+  }
 });
 
 test('an edit from a file repairs the whole head, and an old card nobody edited stays as it is', () => {

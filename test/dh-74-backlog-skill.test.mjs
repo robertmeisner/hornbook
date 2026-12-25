@@ -254,7 +254,7 @@ test('AC3: the board reference documents the view-only scratch route, refresh, e
   const board = read(BOARD);
   for (const text of [
     'Windows Git Bash', 'git archive origin/hb/backlog tasks config.yml',
-    'npx -y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open', 'http://127.0.0.1:6420',
+    'npx -y -p backlog.md@2.0.6 backlog browser --port 6420 --no-open', 'http://127.0.0.1:6420',
     'board export', 'search', 'Ctrl+C',
     'hb task save', 'hb task status', 'hb task show', 'backlog mcp',
   ]) assert.ok(board.includes(text), `board.md documents ${text}`);
@@ -263,11 +263,11 @@ test('AC3: the board reference documents the view-only scratch route, refresh, e
   assert.match(board, /never from the `backlog\/` checkout|never run the board on the project's `backlog\/` checkout/);
 
   const blocks = [...board.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).join('\n');
-  const invoked = [...blocks.matchAll(/backlog\.md@1\.55\.3 backlog ([^\n]*)/g)].map((m) => m[1].trim());
+  const invoked = [...blocks.matchAll(/backlog\.md@2\.0\.6 backlog ([^\n]*)/g)].map((m) => m[1].trim());
   assert.ok(invoked.length >= 5, `found ${invoked.length} Backlog.md commands`);
   const allowed = /^(browser\b|board export\b|search\b|task (list|view)\b)/;
   for (const command of invoked) assert.match(command, allowed, `view-only command: ${command}`);
-  assert.doesNotMatch(blocks, /backlog\.md@1\.55\.3 backlog (task (create|edit|archive|delete|restore)|doc|decision|mcp)\b/);
+  assert.doesNotMatch(blocks, /backlog\.md@2\.0\.6 backlog (task (create|edit|archive|delete|restore)|doc|decision|mcp)\b/);
   assert.doesNotMatch(board, /\bnpm (install|i)\b/);
 });
 
@@ -289,7 +289,7 @@ test('AC3: documented scratch snapshots refresh without retaining deleted tasks 
     ? board.split('## Windows Git Bash')[1].match(/```bash\n([\s\S]*?)```/)[1]
     : blocks.find((block) => block.includes('git archive origin/hb/backlog tasks config.yml') && !block.includes('npx'));
   assert.ok(recipe, 'snapshot commands are present');
-  const browser = windows ? `npx() { [ "$*" = "-y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open" ] && [ "$PWD" = "$scratch" ]; }; ` : '';
+  const browser = windows ? `npx() { [ "$*" = "-y -p backlog.md@2.0.6 backlog browser --port 6420 --no-open" ] && [ "$PWD" = "$scratch" ]; }; ` : '';
   const setup = browser + recipe;
   const root = mkdtempSync(path.join(TEST_TMP, 'hb-board-refresh-'));
   try {
@@ -377,7 +377,7 @@ test('AC4: README and guide point to the usable scratch board route', () => {
     assert.match(text, /search/, `${file} names search`);
   }
   assert.ok(readme.includes('creating, editing'));
-  assert.ok(readme.includes('npx -y -p backlog.md@1.55.3 backlog browser'));
+  assert.ok(readme.includes('npx -y -p backlog.md@2.0.6 backlog browser'));
   assert.ok(readme.includes('git archive origin/hb/backlog tasks config.yml'));
   assert.doesNotMatch(section, /rm\s+-rf|taskkill|scratch=<|mkdir -p "\$scratch\/backlog"/i, 'guide must not duplicate unsafe shell steps');
   const sourceLink = section.match(/\[board reference\]\(([^)]+)\)/)?.[1];

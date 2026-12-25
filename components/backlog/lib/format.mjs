@@ -1,4 +1,4 @@
-// Task file format, compatible with Backlog.md 1.55: YAML front matter plus marked sections.
+// Task file format, compatible with Backlog.md: YAML front matter plus marked sections.
 import { createHash } from 'node:crypto';
 
 const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
@@ -145,10 +145,10 @@ export function parseYaml(text) {
   return data;
 }
 
-const PLAIN = /^[A-Za-z0-9_./@][\w ./@()+-]*$/;
+const PLAIN = /^[A-Za-z0-9_./][\w ./@()+-]*$/;
 function scalar(v) {
   const s = String(v);
-  if (s.includes('\n') || s.includes('\r')) return JSON.stringify(s);
+  if (/[\x00-\x08\n-\x1f]/.test(s)) return JSON.stringify(s);
   if (s !== '' && PLAIN.test(s) && !/^(true|false|null|yes|no|~|\d[\d.:\- ]*)$/i.test(s) && !s.endsWith(' ')) return s;
   return `'${s.replace(/'/g, "''")}'`;
 }
@@ -164,6 +164,33 @@ export function stringifyYaml(data) {
     else out.push(`${k}: ${scalar(v)}`);
   }
   return out.join('\n');
+}
+
+// A list on one line whose items every YAML reader accepts: plain words, or text in single quotes; a remark may follow.
+const FLOW_LIST = /^[\w-]+: \[(?:(?:'(?:[^'\n]|'')*'|[A-Za-z0-9_./][\w ./@()+-]*)(?:, *|(?=\])))*\](?: +#.*)?$/;
+
+// Whether hb's reader carries over all of a field's text, so that writing its value loses nothing: not for a number it
+// cannot read, `|` and `>` text, or lines under an empty field that are not all items on one line, such as a remark.
+function carried(block, value) {
+  if (Number.isNaN(value)) return false;
+  const [first, ...rest] = block.trimEnd().split('\n');
+  if (/^[\w-]+:\s+[|>]-?\s*$/.test(first)) return false;
+  return !/^[\w-]+:\s*$/.test(first) || rest.every((line) => /^\s+-(?:\s|$)/.test(line));
+}
+
+// The same task file with the fields of its head written as hb writes them, so each YAML reader accepts it (DH-2962).
+// hb's own reader is more lenient: it takes an unescaped quotation mark or colon and the last of a repeated field.
+// Remarks, valid lists on one line, fields that hb does not carry over completely, the order of the fields and the text
+// under the head stay.
+export function validHead(raw) {
+  const text = raw.replace(/\r\n?/g, '\n');
+  const m = text.match(/^(\uFEFF?---\n)([\s\S]*?)(?=\n---)/);
+  if (!m) return raw;
+  const meta = parseYaml(m[2]);
+  const blocks = m[2].split(/\n(?=\S)/).map((block) => [block.match(/^([A-Za-z_][\w-]*):/)?.[1], block]);
+  const last = new Map(blocks.map(([key], i) => [key, i]));
+  const head = blocks.filter(([key], i) => !key || last.get(key) === i).map(([key, block]) => (key && !FLOW_LIST.test(block) && carried(block, meta[key]) ? stringifyYaml({ [key]: meta[key] }) : block));
+  return `${m[1]}${head.join('\n')}${text.slice(m[0].length)}`;
 }
 
 // --- task files ---

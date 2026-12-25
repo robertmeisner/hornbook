@@ -221,10 +221,11 @@ function pumpRoute(project, { alias, key, primary, file }) {
       if (!stop || / started: run \S+(?: with effort: .*)?$/.test(line)) say(line);
     },
     endedReason: () => { track(); return endedText(alias, [...tasks], held); },
+    // The pump's last request to the coordinator, with the tasks left unstarted.
     stopLine() {
       track();
-      return `NEEDS COORDINATOR: ${tasks.size ? [...tasks].join(', ') : 'no task was left unstarted'}: the pump stopped and starts nothing more on the private workflow route ${alias}: ${stop.cause}. ${
-        held.length ? `${heldWords(held)}. ` : ''}Restore the ${alias} remote and workflowRemote, then start the same pump again from this checkout; it starts each waiting build once. Do not start them by hand`;
+      return { tasks: [...tasks], text: `${tasks.size ? [...tasks].join(', ') : 'no task was left unstarted'}: the pump stopped and starts nothing more on the private workflow route ${alias}: ${stop.cause}. ${
+        held.length ? `${heldWords(held)}. ` : ''}Restore the ${alias} remote and workflowRemote, then start the same pump again from this checkout; it starts each waiting build once. Do not start them by hand` };
     },
   };
 }

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { plainTextFindings } from '../lib/plain-text.mjs';
 import { privateEmails } from '../lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from '../lib/fixes.mjs';
-import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normalizeText, normativeValues, parseTask, renderSkeleton, SECTIONS, setField, taskFileName, taskVersion, withExactWords } from '../lib/format.mjs';
+import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normalizeText, normativeValues, parseTask, renderSkeleton, SECTIONS, setField, taskFileName, taskVersion, validHead, withExactWords } from '../lib/format.mjs';
 import { RECOVERY, assertCheckoutRoute, assertNotElsewhere, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
 import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, refuse, withAdditive } from '../lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from '../lib/split.mjs';
@@ -735,6 +735,8 @@ export default {
         if (!seen || joined.clashes.length) throw new Error(`${id} changed on the ledger since your checkout${joined.clashes.length ? `, and both sides changed ${joined.clashes.join(', ')}` : ''}; to update: ${RECOVERY(rel, call.route)}`);
         ({ text: content, taken } = joined);
       }
+      // A card nobody edited keeps its bytes; every other one is stored with a head that each YAML reader accepts.
+      if (ledger !== content) content = validHead(content);
       if (current && ledger === content && current.file === rel) {
         // An unchanged file gets only the copies the ledger does not hold yet: its status, and its ticks and record where
         // the receipts differ (an older release may have left them). The view runs in write(), so a changed tick is noted.
@@ -859,7 +861,7 @@ export default {
       version = taskVersion(card);
       if (!edited) return null;
       const draft = version === t.version ? [] : [newReceipt('draft', id, { taskVersion: version, ...(refs && { exactWords: { from: t.version, findings: refs } }) }, actor, 'drafter')];
-      return { message: `Edit ${id}`, result: version, changes: [[t.file, edited.text], ...draft] };
+      return { message: `Edit ${id}`, result: version, changes: [[t.file, validHead(edited.text)], ...draft] };
     };
     let res;
     try { res = write(opts, actor, prepare); } finally { if (card) notePlainWords(id, card); }

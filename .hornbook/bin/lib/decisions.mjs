@@ -1,5 +1,5 @@
 // Decision records: the rules for writing, superseding and reading them. No I/O.
-// A decision is one Markdown file in decisions/ at the ledger root, in the form Backlog.md 1.55.3 reads (front matter, then Context, Decision, Consequences).
+// A decision is one Markdown file in decisions/ at the ledger root, in the form Backlog.md reads (front matter, then Context, Decision, Consequences).
 import { parseYaml, taskFileName } from './format.mjs';
 import { oneLine, scrub } from './jev.mjs';
 

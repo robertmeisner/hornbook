@@ -4,7 +4,8 @@
 import { journalLines, taskScript } from './archon.mjs';
 import { landedLaneTimes } from './lane.mjs';
 import { deliveryRetroSetting, readProjectManifest } from './manifest.mjs';
-import { manifestName } from './names.mjs';
+import { manifestName, manifestPath } from './names.mjs';
+import { exists } from './util.mjs';
 
 export const RETRO = 'hornbook-retro';
 const HOUR = 3600000;
@@ -38,13 +39,25 @@ export function journalRetroFacts(rows) {
   return { lastRetro, firstRun, integrated };
 }
 
-// The facts of a real project, read when the pump looks: the setting from the project's own manifest (a bad value
-// throws, naming its key), and, unless it is off, the journal, the landed lanes and the tasks accepted in the period.
-export function readRetroFacts(project) {
+const acceptedSince = (project, since) => taskScript(project, ['report', '--since', since, '--no-fetch', '--json']).done.map((d) => d.at);
+
+// The facts of a real project, read when the pump or the brief looks: the setting from the project's own manifest (a bad
+// value throws, naming its key), and, unless it is off, the journal, the landed lanes and the tasks accepted in the period.
+export function readRetroFacts(project, readAccepted = acceptedSince) {
   const setting = deliveryRetroSetting(readProjectManifest(project), manifestName(project));
   if (setting.off) return { setting };
   const { lastRetro, firstRun, integrated } = journalRetroFacts(journalLines(project));
   const since = lastRetro ?? firstRun;
-  const accepted = since && setting.everyAccepted !== null ? taskScript(project, ['report', '--since', since, '--no-fetch', '--json']).done.map((d) => d.at) : [];
+  const accepted = since && setting.everyAccepted !== null ? readAccepted(project, since) : [];
   return { setting, lastRetro, firstRun, accepted, landed: [...integrated, ...landedLaneTimes(project)] };
+}
+
+// DH-2941: hb brief's overdue report, { since, first }, or null. A pump starts the report when it is due, so overdue is the
+// same rule at twice the project's pace. accepted: the times of the DONE tasks the brief has read already.
+export function retroOverdue(project, { now, accepted }) {
+  if (!exists(manifestPath(project))) return null;
+  const { setting, ...facts } = readRetroFacts(project, () => accepted);
+  const twice = { ...setting, ...Object.fromEntries(ORDER.map(([, key]) => [key, setting[key] && setting[key] * 2])) };
+  const { due, since } = retroDue(twice, { ...facts, now: Date.parse(now) });
+  return due ? { since, first: !facts.lastRetro } : null;
 }

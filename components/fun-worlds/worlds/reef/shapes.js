@@ -5,19 +5,21 @@ import { Clay, TAU, add, cross, unit } from './clay.js';
 
 const { PI, abs, acos, cos, max, min, pow, sin } = Math;
 
-/** A jellyfish of radius 1. aJelly: part (0 bell, 1 thread, 2 arm), along (0 top, 1 end), around. */
-export function jelly() {
+/** A jellyfish of radius 1. aJelly: part (0 bell, 1 thread, 2 arm), along (0 top, 1 end), around. simple: a third of the corners, for a small one among
+ *  hundreds. */
+export function jelly(simple = false) {
   const c = new Clay(3), line = (t) => { const a = t * 1.75; return [sin(a) * (1 - 0.1 * t * t), cos(a) * 0.86 + 0.05]; };
-  c.sheet(11, 26, (u, v) => {
+  const [down, around, long, threads, arm] = simple ? [5, 24, 7, 7, 1] : [11, 26, 12, 14, 2];
+  c.sheet(down, around, (u, v) => {
     const a = v * TAU, [r, y] = line(u), [r2, y2] = line(u + 0.02), n = unit([y - y2, r2 - r, 0]), hem = u > 0.86 ? 1 + 0.35 * sin(a * 12) * (u - 0.86) : 1;
     return [[r * hem * cos(a), y, r * hem * sin(a)], [n[0] * cos(a), n[1], n[0] * sin(a)], [0, u, a]];
   });
-  const hanging = (part, a, r, top, long, wide, across) => c.sheet(12, across, (u, v) => {
+  const hanging = (part, a, r, top, length, wide, across) => c.sheet(long, across, (u, v) => {
     const w = (v - 0.5) * wide(u);
-    return [[r * cos(a) - w * sin(a), top - u * long, r * sin(a) + w * cos(a)], [cos(a), 0, sin(a)], [part, u, a]];
+    return [[r * cos(a) - w * sin(a), top - u * length, r * sin(a) + w * cos(a)], [cos(a), 0, sin(a)], [part, u, a]];
   });
-  for (let k = 0; k < 14; k++) hanging(1, k / 14 * TAU + 0.2, 0.86, -0.1, 2.1 + (k % 3) * 0.55, (u) => 0.075 * (1 - u * 0.75), 1);
-  for (let k = 0; k < 4; k++) hanging(2, k / 4 * TAU + 0.5, 0.2, 0.35, 2.2, (u) => 0.42 * (1 - u * 0.8) * (0.7 + 0.3 * sin(u * 17 + k)), 2);
+  for (let k = 0; k < threads; k++) hanging(1, k / threads * TAU + 0.2, 0.86, -0.1, 2.1 + (k % 3) * 0.55, (u) => 0.075 * (1 - u * 0.75), 1);
+  for (let k = 0; k < 4; k++) hanging(2, k / 4 * TAU + 0.5, 0.2, 0.35, 2.2, (u) => 0.42 * (1 - u * 0.8) * (0.7 + 0.3 * sin(u * 17 + k)), arm);
   return c.geometry({ aJelly: 3 });
 }
 

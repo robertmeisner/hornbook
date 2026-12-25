@@ -11,7 +11,7 @@ class MyWorld {
     this.spots = Object.fromEntries(KEYS.map((key, i) => [key, new THREE.Vector3(...place(i))]));
     this.stations = KEYS.map((key) => ({ id: `station:${key}`, at: this.spots[key], size: 1.8, side: 'below' }));
     // Light for the solid shapes, and a picture behind everything (GLSL; uBg and uVio are colours of the kit, which change with the look)
-    const sun = new THREE.DirectionalLight('#ffffff', 2); sun.position.set(4, 9, 6); scene.add(sun, new THREE.HemisphereLight('#ffffff', '#5b4a9a', 2.4));
+    const sun = new THREE.DirectionalLight('#ffffff', 3.4); sun.position.set(4, 9, 6); scene.add(sun, new THREE.HemisphereLight('#ffffff', '#5b4a9a', 1.2));
     kit.screen('void main() { gl_FragColor = vec4(mix(uBg, uVio, .10 - .10 * vAt.y), 1.); }');
     const crowd = (shape, most) => kit.crowd(shape, new THREE.MeshStandardMaterial({ roughness: 0.5 }), most, { colour: true });   // equal shapes, one call
     this.plates = crowd(new THREE.CylinderGeometry(1, 1, 0.12, 40), 40);

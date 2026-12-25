@@ -9,7 +9,7 @@ const A = new THREE.Vector3(), B = new THREE.Vector3(), FLOCK = 8, REST = 24;   
 export class Others {
   constructor(kit, { dim, sky, tall }) {
     Object.assign(this, { kit, dim, sky, tall, far: new Map(), rest: [] }); const at = new THREE.Vector3(...farAt(FAR_MOST, tall));
-    this.crowd = { id: 'extra:others', at, size: 5.5, side: 'below', label: true, rank: 290, anchor: at.clone().add(A.set(0, -5, 0)) };
+    this.crowd = { id: 'extra:others', at, size: 5.5, side: 'below', label: true, rank: 480, anchor: at.clone().add(A.set(0, -5, 0)) };
   }
   all() { return this.far.values(); }
   get(key) { return this.far.get(key) ?? null; }
@@ -45,7 +45,7 @@ export class Others {
       const p = o.data, c = o.at, birds = Math.min(p.agents, FLOCK); o.heart.frame(dt, t); A.set(c.x - 34, c.y - 13, c.z + 14);
       if (p.open) lights.beam(A, c, 0.3, 0.12, ink.pale, 0.25 + Math.min(0.6, p.agents * 0.15), 'flow', 1.5);
       for (let i = 0; i < birds; i++) { const a = t * 0.35 + i / birds * 6.283; B.set(c.x + Math.cos(a) * 8.5, c.y + Math.sin(a) * 4, c.z + Math.sin(a) * 7);
-        lights.glow(B, 1.5, i < p.stopped ? ink.red : ink.magenta, 0.9); }
+        lights.glow(B, 1.5, i < p.stopped ? ink.red : ink.violet, 0.9); }
       if (p.stopped + p.failed) { B.set(c.x, c.y + 26, c.z); lights.beam(c, B, 0.6, 0.1, ink.red, 0.9, 'pillar'); lights.glow(c, 9, ink.red, 0.9, 'call'); }
       else if (p.needsYou) { B.set(c.x, c.y + 8, c.z + 4); lights.glow(B, 6, ink.amber, 0.9, 'call'); }
     }

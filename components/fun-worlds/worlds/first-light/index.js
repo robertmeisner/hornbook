@@ -145,10 +145,11 @@ class FirstLight {
     if (release) out.push(this.star); if (needsYou) out.push(this.waits.thing); if (this.since.words) out.push(this.since);
     this.crew.things(out); if (this.tall) this.#short(out); out.push(...this.streams.things()); this.others.things(out); return out;
   }
-  /** A phone shows nine names. Beside the alarm of an agent that stopped there is no room for all stations, so the first two share a name. */
+  /** A phone shows nine names. Beside the alarm of an agent that stopped there is no room for all stations, so the first two share a name.
+   * The first is placed before the names of agents, which otherwise push it onto its neighbour. */
   #short(out) {
     const [idea, refine] = ['idea', 'refine'].map((k) => out.find((e) => e.id === `station:${k}`)), joined = this.state.agents.some((a) => a.stopped);
-    refine.label = joined ? false : undefined; idea.words = undefined; idea.rank = joined ? 580 : undefined; if (!joined) return;
+    refine.label = joined ? false : undefined; idea.words = undefined; idea.rank = 580; if (!joined) return;
     const [a, b] = ['idea', 'refine'].map((k) => this.state.stations.find((s) => s.key === k)), number = (s) => (s.known ? s.count ?? 0 : '');
     idea.words = { head: a.name, text: `${number(a)} · ${b.name} ${number(b)}`.trim() };
   }
@@ -172,6 +173,7 @@ class FirstLight {
   /** The first sight holds the ring, the whole way of the light, and what waits for the person. */
   #first() {
     const ring = Array.from({ length: 8 }, (_, i) => [Math.cos(i * 0.785) * 17.6, Math.sin(i * 0.785) * 17.6, 0]), waits = this.waits.holds().slice(0, 3);
+    if (this.tall) ring.push([0, 25, 0]);                          // the name of a landing stands over the ring there
     return { az: this.tall ? TALL_AZ : -0.08, el: 0.09, holds: [...ring, [...this.crew.centres.idea, 3.6], [22, 3, 0, 1], ...waits], room: 1.07 };
   }
   /** Small secrets: a greeted bird rolls, the versions write their number, the kept place counts the stars, and on feast days the ring has candles. */

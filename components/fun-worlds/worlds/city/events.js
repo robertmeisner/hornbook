@@ -38,7 +38,7 @@ function fireworks(city) {
   const { kit, plan, fast } = city, { ink, sparks, lights, random } = kit, [x, y, z] = plan.airship;
   if (kit.now - (city.rockets ?? -99) < FIREWORK || troubled(city.state)) return;
   city.rockets = kit.now;
-  [ink.gold, ink.magenta, ink.cyan].slice(0, fast ? 2 : 3).forEach((c, i) => {
+  [ink.gold, ink.violet, ink.cyan].slice(0, fast ? 2 : 3).forEach((c, i) => {
     const at = { x: x + 5 + i * 8 + random() * 3, y: y - 2 + random() * 4, z: z - 4 - random() * 6 };
     sparks.burst(at, c, fast ? 40 : 70, 6.5, { seconds: 1.9, size: 0.34, up: -1 }); lights.stamp(at, 7, c, 'burst', 1.1);
   });
@@ -57,7 +57,7 @@ export function feast({ kit, plan, state, aside }, t) {
   const { ink, lights } = kit, [x, z] = treeAt(plan), up = 1 - aside.treeDown;
   for (let i = 0; i < 12; i++) {
     const k = i / 12, a = i * 2.4, at = { x: x + Math.cos(a) * 1.15 * (1 - k), y: LAND + (1 + k * 3) * up, z: z + Math.sin(a) * 1.15 * (1 - k) + 0.1 };
-    lights.glow(at, 0.42, i % 3 ? ink.gold : ink.magenta, (0.7 + 0.25 * Math.sin(t * 2 + i)) * up);
+    lights.glow(at, 0.42, i % 3 ? ink.gold : ink.violet, (0.7 + 0.25 * Math.sin(t * 2 + i)) * up);
   }
   lights.glow({ x, y: LAND + 4.3 * up, z }, 0.9, ink.gold, up);
 }

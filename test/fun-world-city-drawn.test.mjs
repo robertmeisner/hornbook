@@ -74,7 +74,9 @@ describe('the city, drawn', { skip }, () => {
   test('ten changes between the city and the example world leave nothing behind', async () => {
     const { rows, errors } = await inCity('moment=failed&size=320x200', 1440, async (arg, { stage, drawn }) => {
       const rows = {}, count = async () => {
-        await drawn(3); const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
+        // the stage builds its program for rings and thin lines when it first draws one in a world: on every visit here, not whenever a label is ready
+        stage.choose('landing'); await drawn(3);
+        const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
       };
       await count(); for (let i = 0; i < 10; i++) { await stage.world(i % 2 ? 'city' : '_template'); await count(); }
       return { rows, errors: fun.errors };

@@ -6,6 +6,121 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+What you will notice compared with 0.12.773:
+
+- Fun mode is now called **Live** and stands in the menu of `hb ui`, right under Overview. With several projects it also shows them side by side.
+- If you switch it on, Live can show the same facts as a moving 3D world. Six come with hb, and you can add your own.
+- In Workflows, a click on a run opens its steps right under it. A new list says why the runs of the last 24 hours failed and which are still open.
+- `hb pump --economy` builds small tasks with less thinking and says at its start which savings are in force.
+- When your Claude plan reaches its limit, hb reads from its message until when, and starts nothing on that account before then.
+- `hb brief` and `hb start` tell you when approved work has waited two hours or longer and nothing builds it.
+- No clean-up deletes the only copy of a video, sound or picture of a kind your project keeps in Git LFS. The folders of finished runs now go by themselves.
+- Your project can say in a few lines what it protects and what it never does, and reviewers weigh their findings by that.
+- The board that `hb ui` opens uses Backlog.md 2 and shows every task. If you open that board by hand, read the note below first.
+
+### Before you update
+
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout <version>`. A computer that still has 0.12.773 cannot work in a project that is already updated: hb stops there, writes nothing and names the update.
+- Let a landing (putting finished work on the main branch) finish first. Other builds may go on: they finish on the version they started with, and a build that waits for your answer can be answered afterwards. Only a build that waits at a usage limit, has failed or was cut off by a restart of the computer cannot go on after the update. Before `hb upgrade`, continue it with `hb run --resume <run-id> --as <claimant>` (whoever claimed the task). Or give it up and build the task again afterwards: end a paused one with `hb run --cancel <run-id> --as <you>`, a cut-off one with `hb run --wait <run-id> --as <you>` and the command it prints; both save its work. A failed one needs no command.
+- **Before `hb upgrade`, look into the folders of finished runs: what goes from there cannot be brought back.** After the update, whenever hb records the result of a run, it also removes the folders that other finished runs left behind. Files that Git ignores there, such as build output or a local database, go with them. `hb clean` lists these folders without removing any; copy out what you still need. A folder with uncommitted changes, commits of its own or the only copy of a media file stays. [What goes and what stays](docs/guide/runs.md#finished-folders).
+- Then update each project once, on one computer: run `hb upgrade --bump patch` in its main folder, look at the files hb puts into the next commit, then commit and push (to your private remote, if you have one) before new work. Archon, which runs the workflows, stays at 0.20.2. On your other computers, pull and run `hb sync`.
+- If `hb ui` is open, start it again; after the update its pages offer **Restart dashboard** or name the command.
+- Check your scripts. `hb start --as <host>:<name>` now ends with exit code 1 when an agent runs it cut off from its chat, for example in a detached background script, because hb then cannot record that the agent has read the rules. The last line of `hb watch --all` can now also begin with `RESULT: waiting`, when approved tasks wait and nothing builds them; the next command follows.
+- **If you open the Backlog.md board by hand, open only a copy of your tasks.** Version 2 changes the backlog it opens without asking, even when you only list tasks. [How to make the copy and start the board](docs/guide/tasks.md#viewing-the-backlog-on-a-scratch-board). Never edit tasks on the board; use `hb task save`.
+- To go back, run `hb rollback` on the computer where you updated, then the Git commands it prints under "Setup files to save", then commit and push; on your other computers, pull and run `hb sync` again. hb itself can stay at the new version. If you want the older hb back too, first take out what it refuses: the setting `lessThinking` in `hornbook.json`, and the 3D worlds with `hb component remove fun-worlds` and `hb component remove <id>` for each world you added.
+
+### Added
+
+**Setting up**
+
+- Write two short lists, "What we protect" and "What we never do", into your `AGENTS.md` or `CLAUDE.md`. Your product owner agent asks you for them once. What you name there as no worry blocks no work, but lost data, a leaked secret and a broken build always do. [Two examples to copy](docs/guide/getting-started.md#what-your-project-protects-and-never-does).
+
+**Building and reviewing**
+
+- Economy mode starts the build of a small task (size S) one thinking level lower, with Claude, Codex and Pi; reviews keep their level. A task keeps its level if its card names one, or if it touches a sensitive area. Set `"lessThinking"` under `agentPool` in `hornbook.json` to `"M"` to include middle-sized tasks, or to `"off"`; first update hb on every computer, because an older one refuses the setting. [What it saves](docs/guide/pump-economy.md#what-it-saves).
+- When `hb pump --economy` starts, it also names up to three groups of small open tasks that change the same file and could be one task. You decide; it joins nothing by itself.
+
+**The panel `hb ui`**
+
+- **3D worlds.** Live can show your work as a moving picture: a winter planet, a city at night, a marble run, a glowing reef, a galaxy of light or a pop-up book. [How to watch one](docs/guide/ui-fun-mode.md#watch-it-as-a-3d-world).
+  - They are off until you run `hb component enable fun-worlds` and then `hb upgrade`. One project that does so is enough for all projects in the panel. Then choose a world under **3D worlds**, beside the headline of Live. `hb component disable fun-worlds` and `hb upgrade` take them away again.
+  - A world shows the facts of Live and nothing else, for one project or for all of them in one picture. It cannot change work or reach your files or the internet. You need a browser that can draw 3D; if it cannot, Live comes back as the plain page.
+  - Sound is off until you press the sound button. You then hear a quiet background, and a short sound when a person is needed, a test failed, a new version is out, a landing begins or has landed, or a task is finished. [What you hear](docs/guide/ui-fun-mode.md#hear-a-world).
+  - A project can add a world of its own or one that somebody shared. Under **Add a world**, **Copy** gives you a text for your agent. By hand, `hb world new <folder>` makes a small world to change, `hb world look <folder>` shows it and `hb world check <folder>` says what to correct; do not run the check on a world you do not trust. [Write your own world](docs/guide/ui-fun-worlds.md).
+- **Projects**, on Live with all projects, shows for each one what waits for you, what runs, what was finished in the last 24 hours, and where work piles up. [Compare your projects](docs/guide/ui-fun-mode.md#compare-your-projects).
+- **Failed or cancelled**, under Last 24 hours in Workflows, gives the reason for each run in one sentence and says what became of its task. **Still open** leaves only those that nothing has settled. [What failed in the last 24 hours](docs/guide/ui-workflows.md#what-failed-in-the-last-24-hours).
+- **All projects side by side**, at the end of Metrics, compares how many builds pass at first, what a task costs, and the trend of six weeks. [How to read it](docs/guide/ui-metrics.md#all-projects-side-by-side).
+- [Setup](docs/guide/ui-setup.md) shows how much space the folders of runs take, from the last estimate you saved with `hb clean --completed-worktrees-only --save-preview`. **Copy for an agent**, beside a repair an agent can do, gives you the text to paste.
+
+**Measuring**
+
+- `hb metrics --view provider` and the other views also show the tokens and the working minutes a build costs for each finished task, failed and repeated builds included. `--size S`, `M`, `L` or `XL` looks at tasks of one size only. [Comparing models and levels](docs/guide/measuring.md#model-cohorts-and-cross-cohort-views).
+- If you compare setups with `hb bench-replay run`, an attempt stopped by a usage limit, missing credits, a sign-in or workflow plugins that are not ready no longer counts as unsolved. hb names the cause and the command that goes on, with `--resume`. [Cards and resume](docs/guide/bench-replay.md).
+
+### Changed
+
+**Setting up**
+
+- After `hb component add`, `remove`, `enable`, `disable` or `set`, hb prints what comes next: how to put the change into use, how to check it and where you see it.
+- A new time limit for checks (`checkLimitSeconds`) takes effect only after `hb build --bump patch` and `hb apply`; the guide and hb's own advice now say so.
+
+**Writing and refining tasks**
+
+- Agents that coordinate or build get short advice on working fast and with little use of your plan. The guide says [what hb does by itself and what the coordinating agent decides](docs/guide/roles.md#the-coordinators-duties).
+- When a change makes an old statement wrong, agents are told to correct it everywhere, and to call a value they could not read unknown instead of zero. They look at anything that moves in several pictures, not in one.
+
+**Building and reviewing**
+
+- `hb brief` and `hb start` name the approved task that has waited longest, once it is two hours or more, with the command that starts the building, or say which limit holds it and until when. [Work that waits too long](docs/guide/flow.md#best-next-moves).
+- hb recognises the messages of a reached session, weekly, model or plan limit of Claude, and shows the time it waits for in UTC and in your own time. After a reached spend limit it waits until you raise the limit and clear the hold with the command it names. [When a plan reaches its limit](docs/guide/models.md#spend-limits).
+- The log of `hb pump` says for each build at which thinking level it started, and why.
+- `hb watch` counts ended runs of finished or closed tasks in one line, as `hb brief` does, instead of listing each.
+
+**The panel `hb ui`**
+
+- Live keeps the menu beside it; only a 3D world fills the window. Old addresses of Fun mode still lead there. It now also says how many tasks are ready when nothing runs, by how much an agent is over its usual time, and what to do with work that waits for you. A finished task shows when its first build began, how long it took, and a sign if it left pictures, sound or video. [What Live shows](docs/guide/ui-fun-mode.md#what-it-shows).
+- In Workflows, a second click closes the steps again. Runs in progress show a strip of their steps in the list, the details stay in sight on a wide window, and the title of a task has the most room.
+- If a check stood still, the page of its run or landing opens the picture of what it was waiting for. **More below** shows that a long message goes on.
+- The guide has a table of [where else you find each part of the Overview](docs/guide/ui-overview.md#where-else-you-find-each-part).
+- The Backlog.md link in the menu opens version 2.0.6 of the board (before: 1.55.3) on a fresh copy, so your tasks stay as they are.
+
+**Measuring**
+
+- `hb brief` says in one line when the regular report on your deliveries is overdue, and [how to write it](docs/guide/retro.md#running-it).
+
+**Computers and systems**
+
+- `hb doctor` shows the space of all run records also from a linked working folder, and names [folders that lie beside them](docs/guide/run-records.md#folders-beside-the-runs).
+
+### Fixed
+
+**Setting up**
+
+- When hb cannot read `hornbook.json`, it names the file and, where it can, the line. If Windows PowerShell put an invisible mark at its start, hb says so and how to save the file without it; [one command](docs/guide/customising.md#making-it-yours) removes the mark.
+
+**Writing and refining tasks**
+
+- `hb task save` stores the head of a task so that other programs can read it too, also when a title holds a colon or a quotation mark.
+
+**Building and reviewing**
+
+- When hb ends a check that runs too long or falls silent, [the programs it started](docs/guide/checks.md#check-tiers) end too, such as a test server or a browser.
+- A finished second review that read the whole change still counts when another task lands meanwhile.
+
+**Landing**
+
+- hb keeps a finished run's folder if it holds the only copy of a media file, and names the file. Keep the file with `hb store put <file>` and note the printed code in the task, or let `hb clean --archive --yes` save it and remove the folder. [Files Git ignores](docs/guide/runs.md#ignored-media).
+
+**The panel `hb ui`**
+
+- A run that somebody gave up while it was paused or waited at a usage limit reads as cancelled, not as failed.
+- **Play the last day** goes on when the clock of your computer is corrected, and shows a build that another one took over only until it was cut off.
+
+**Measuring**
+
+- The report on your deliveries counts a cancelled run by who asked for it, and calls numbers it could not read unknown instead of zero.
+- `hb ablate report`, which compares your setup with and without single rules, gives no advice when no attempt passed.
+
 ## [0.12.773] - 2026-12-25
 
 What you will notice compared with 0.12.722:

@@ -77,7 +77,8 @@
   "implementMaxTries": 15,
   "pump": {
     "release": false,
-    "lane": 8
+    "lane": 8,
+    "landAfterYes": true
   },
   "deliveryRetro": {
     "everyHours": 24,

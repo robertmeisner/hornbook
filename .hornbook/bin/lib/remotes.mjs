@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { manifestName } from './names.mjs';
+import { settingsFault } from './settings-fault.mjs';
 
 const refuse = (why) => new Error(`workflowRemote routing refused: ${why}`);
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -157,12 +158,12 @@ function primaryCheckout(dir, ancestors, shared, git, options) {
 function manifestRoute(dir) {
   const name = manifestName(dir);
   const invalid = (issue) => ({ alias: 'origin', manifestError: refuse(`${name}: ${issue}; fix the project manifest before writing Hornbook refs`) });
-  let manifest;
-  try { manifest = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); }
+  let text, manifest;
+  try { manifest = JSON.parse(text = fs.readFileSync(path.join(dir, name), 'utf8')); }
   catch (e) {
     if (e.code === 'ENOENT') return { alias: 'origin' };
     // JSON.parse can quote the manifest in its error message.
-    const issue = e instanceof SyntaxError ? 'invalid JSON' : `could not be read (${e.code ?? e.name})`;
+    const issue = e instanceof SyntaxError ? `invalid JSON${settingsFault(text, e)}` : `could not be read (${e.code ?? e.name})`;
     return invalid(issue);
   }
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return invalid('expected a JSON object');

@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.777 d8b1c471d6acfb44d9025d883c54c0799c4645fa17b42a4b21f831b65ff20de4
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.778 e747da62b4deade2cc38060b22b3a5a66bce3a40d3f6c12c1858665c9b25b25d
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
@@ -117,7 +117,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to plan the tests and checks this task asks for, and run no test suite because of the hb-testing rules.
 
@@ -270,7 +270,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -382,7 +382,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -542,7 +542,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to plan the tests and checks this task asks for, and run no test suite because of the hb-testing rules.
 
@@ -706,7 +706,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -818,7 +818,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -930,7 +930,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -1042,7 +1042,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -1239,7 +1239,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to plan the tests and checks this task asks for, and run no test suite because of the hb-testing rules.
 
@@ -1403,7 +1403,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -1515,7 +1515,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -1627,7 +1627,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -1739,7 +1739,7 @@ nodes:
       - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
       - If another process triggers a clock advance, read the event again after the last time check or advance only after the code reads the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Where the test tool can select one case, run only the case you work on, and run the whole file once before you hand over. Run the related test files of a change together in one command when the project's command takes several. Wait for background tests by exit status or PID disappearance. If watching for a final output line, also check that PID so early exits end the wait. Avoid process searches like `pgrep -f` or `ps | grep` that match the waiter itself.
 
       Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
@@ -1886,7 +1886,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.777 d8b1c471d6acfb44d9025d883c54c0799c4645fa17b42a4b21f831b65ff20de4
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.778 e747da62b4deade2cc38060b22b3a5a66bce3a40d3f6c12c1858665c9b25b25d
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

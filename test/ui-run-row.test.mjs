@@ -66,8 +66,8 @@ test('the shared row draws a run as six cells, its run id in the workflow link\'
   assert.ok(cells[1].includes(`href="/p/shop/workflows/run/${ACTIVE}" title="hornbook-task · Run ${ACTIVE} attempt 2 · Archon status: running">task</a>`), 'Workflow links the run page, the run id and attempt on hover');
   assert.match(cells[2], /<span class="sign sign-running">.*Running<\/span>/, 'State is the shared sign');
   assert.match(cells[3], /<span class="live-dot" aria-hidden="true"><\/span>implement<\/td>$/, 'Step names the current step');
-  assert.match(cells[4], /^<td class="when"><time [^>]*>9 min ago<\/time><\/td>$/, 'When is relative');
-  assert.ok(cells[5].includes(`<time class="ticking" datetime="${new Date(AT).toISOString()}">9 min 35 s</time>`), 'Elapsed counts from the start');
+  assert.match(cells[4], /^<td class="when"><time [^>]*>9\u00a0min ago<\/time><\/td>$/, 'When is relative');
+  assert.ok(cells[5].includes(`<time class="ticking" datetime="${new Date(AT).toISOString()}">9\u00a0min 35\u00a0s</time>`), 'Elapsed counts from the start');
 });
 
 // DH-2897: a run names its task from the task list the panel keeps, where it is there.
@@ -126,11 +126,11 @@ test('on an injected clock When reads 9 min ago with the exact UTC time on hover
   const got = await pages(fixture(t));
   for (const [page, id, word] of [['overview', ACTIVE, 'Started'], ['workflows', ACTIVE, 'Started'], ['workflows', SETTLED, 'Ended'], ['task', SETTLED, 'Ended']]) {
     const cells = cellsOf(got[page], id);
-    assert.equal(cells[4], `<td class="when"><time datetime="${new Date(AT).toISOString()}" title="${word} ${EXACT}">9 min ago</time></td>`, `${page}: When of ${id}`);
+    assert.equal(cells[4], `<td class="when"><time datetime="${new Date(AT).toISOString()}" title="${word} ${EXACT}">9\u00a0min ago</time></td>`, `${page}: When of ${id}`);
     const shown = text(cells.join(''));
     assert.ok(!/\d{4}-\d\d-\d\dT\d\d:\d\d/.test(shown), `${page}: no raw ISO date shows: ${shown}`);
     assert.ok(!shown.includes(id.slice(0, 8)), `${page}: no 8-character run id shows: ${shown}`);
-    assert.ok(cells[5].includes('9 min 35 s'), `${page}: Elapsed reads 9 min 35 s`);
+    assert.ok(cells[5].includes('9\u00a0min 35\u00a0s'), `${page}: Elapsed reads 9 min 35 s`);
   }
 });
 
@@ -198,8 +198,8 @@ test('both lists follow the verified launch across parallel steps with detail on
   f.ctx.ownRuns = async () => ({ runs: [run] });
   const reads = [];
   f.ctx.runState = (project, id) => { reads.push(['workflows', project.key, id]); };
-  // DH-2876: the Overview asks a reader of its own, so the run's page never shows an older state because of it.
-  f.ctx.stepStates = (project, id) => { reads.push(['overview', project.key, id]); return null; };
+  // DH-2876, DH-2942: both lists ask one reader of their own, so the run's page never shows an older state because of it.
+  f.ctx.stepStates = (project, id) => { reads.push(['strip', project.key, id]); return null; };
   for (const ids of [null, ['review', 'audit']]) {
     run.active_nodes = ids;
     const { overview, workflows } = await pages(f);
@@ -211,7 +211,7 @@ test('both lists follow the verified launch across parallel steps with detail on
   }
   const of = (page) => reads.filter(([from]) => from === page).map(([, ...read]) => read);
   assert.deepEqual(of('workflows'), [['shop', ACTIVE], ['shop', ACTIVE]], 'one selected run per Workflows render');
-  assert.deepEqual(of('overview'), [['shop', ACTIVE], ['shop', ACTIVE]], 'and the run once per Overview');
+  assert.deepEqual(of('strip'), Array(4).fill(['shop', ACTIVE]), 'and its steps once per Overview and once per list, from the shared reader');
 });
 
 // DH-2878: a build whose second review failed, as hb records one: of the third round only the closing check ran.

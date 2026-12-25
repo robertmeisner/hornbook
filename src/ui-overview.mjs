@@ -81,7 +81,7 @@ const workflowLink = (p, run, workflow) => runLink(runHref(p, run), workflow, id
 // run with no task is titled by its workflow's about, and its step track follows its row. DH-2643: here and in the two lists
 // below, `tag` is the project's label on All projects, beside the task or under it in a narrow column ('' on a project's page).
 function runRows(p, { listed, active, drawnById }, titles, now, media, tag, ctx) {
-  // DH-2876: the newest runs' step states come from the Overview's own background reading where no console draws them.
+  // DH-2876: the newest runs' step states come from the background reading shared with the Workflows list where no console draws them.
   const states = (r, i) => (i < (ctx.limits ?? LIMITS).drawn && !drawnSteps(drawnById.get(r.run)) ? ctx.stepStates?.(p, r.run, active[i]) : null);
   const definition = definitionsOf(p.dir);
   return listed.map((r, i) => {

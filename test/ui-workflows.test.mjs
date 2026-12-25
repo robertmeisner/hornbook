@@ -77,8 +77,8 @@ test('active: a running run shows its status, round, step and elapsed time on re
   writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1' }]);
   const body = await page(s.url, '/p/shop/workflows');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
-  assert.match(row(ID(1)), /hornbook-task[\s\S]*<td class="when"><time datetime="2026-12-01T10:00:00\.000Z" title="Started 1 Dec 2026, 10:00 UTC">12 min ago<\/time><\/td>/);
-  assert.ok(row(ID(1)).includes(`<td class="run-elapsed"><time class="ticking" datetime="${iso(0)}">12 min 00 s</time></td>`), 'elapsed time is read from the start and the page clock, and counts on');
+  assert.match(row(ID(1)), /hornbook-task[\s\S]*<td class="when"><time datetime="2026-12-01T10:00:00\.000Z" title="Started 1 Dec 2026, 10:00 UTC">12\u00a0min ago<\/time><\/td>/);
+  assert.ok(row(ID(1)).includes(`<td class="run-elapsed"><time class="ticking" datetime="${iso(0)}">12\u00a0min 00\u00a0s</time></td>`), 'elapsed time is read from the start and the page clock, and counts on');
   assert.match(row(ID(1)), /<td class="run-step"><span class="live-dot" aria-hidden="true"><\/span>Round 2 · review-r2 · opus-resolved, requested opus, assigned high<\/td>/, 'the row names its round and current step');
   assert.ok(row(ID(1)).includes(RUNNING));
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1">DH-1<\/a>/, 'the run links to its task');
@@ -88,7 +88,7 @@ test('active: a running run shows its status, round, step and elapsed time on re
   assert.ok(s.stub.requests.every((r) => r.method === 'GET'), 'only GETs reach the console');
   assert.match(s.stub.requests.find((r) => r.path === '/api/dashboard/runs').query, /codebaseId=cb1&limit=100/, 'the list is project-scoped and bounded');
   const reload = await page(s.url, '/p/shop/workflows');
-  assert.ok(reload.includes('>12 min 00 s</time></td>'));
+  assert.ok(reload.includes('>12\u00a0min 00\u00a0s</time></td>'));
 });
 
 test('settled: recorded rows match the journal and records, name unknown cost, and link to the task and back', async (t) => {
@@ -106,12 +106,12 @@ test('settled: recorded rows match the journal and records, name unknown cost, a
   assert.ok(order.every((n) => n > 0) && order.every((n, i) => i === 0 || n > order[i - 1]), 'rows run newest first');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
   assert.match(row(ID(1)), /Passed/);
-  assert.match(row(ID(1)), /25 min 00 s/);
+  assert.match(row(ID(1)), /25\u00a0min 00\u00a0s/);
   assert.match(row(ID(1)), /\$2\.50/);
   assert.match(row(ID(1)), /<td class="when"><time datetime="2026-12-01T10:30:00\.000Z" title="Ended 1 Dec 2026, 10:30 UTC">just now<\/time><\/td>/, 'the When cell keeps the settled time, relative, with the full time on hover');
   assert.match(row(ID(1)), /class="run-link" href="[^"]*" title="hornbook-task · Run 00000001-0000-4000-8000-000000000001 · Archon status: completed">/, "Archon's status sits with the run id in the workflow link's tooltip");
   assert.match(row(ID(2)), /Blocked/);
-  assert.match(row(ID(2)), /1 min 00 s/);
+  assert.match(row(ID(2)), /1\u00a0min 00\u00a0s/);
   assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>\s*<td><button [^>]+>Steps<\/button><\/td>$/, 'a recorded zero is not a measured cost');
   assert.match(row(ID(3)), /Paused/);
   assert.match(row(ID(3)), /<td class="run-elapsed"><span class="dash" title="no run record \(missing\)">—<\/span><\/td>/, 'a missing record is named in the Elapsed cell, not filled in');
@@ -156,7 +156,7 @@ test('live signs: a running run shows a pulsing dot beside Running and a countin
   const body = await page(s.url, '/p/shop/workflows');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
   assert.ok(row(ID(51)).includes(RUNNING), 'the running status carries the pulsing running sign');
-  assert.ok(row(ID(51)).includes(`<time class="ticking" datetime="${iso(2 * MIN)}">10 min 00 s</time>`), 'its elapsed time is a clock counting from its start');
+  assert.ok(row(ID(51)).includes(`<time class="ticking" datetime="${iso(2 * MIN)}">10\u00a0min 00\u00a0s</time>`), 'its elapsed time is a clock counting from its start');
   assert.ok(body.includes("querySelectorAll('time.ticking')"), 'the page carries the script that ticks the clock');
   assert.ok(row(ID(54)).includes(SIGN('done', 'Passed')), 'the passed run keeps its plain status');
   assert.ok(!row(ID(54)).includes('sign-running') && !row(ID(54)).includes('ticking'), 'a passed run has no pulsing sign and no counting clock');
@@ -1074,8 +1074,8 @@ test('glance: the run list shows started and settled times as "5 min ago", and n
   writeJournal(s.dir, s.b, [{ run: ID(1), task: 'DH-1' }, { run: ID(2), task: 'DH-1', verdict: 'passed', at: iso(9 * MIN), startedAt: iso(0), completedAt: iso(8 * MIN), cost: 1, usd: 1 }]);
   const body = await page(s.url, '/p/shop/workflows');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
-  assert.ok(row(ID(1)).includes(`<td class="when"><time datetime="${iso(7 * MIN)}" title="Started 1 Dec 2026, 10:07 UTC">5 min ago</time></td>`), 'started 5 min ago, the full time on hover');
-  assert.ok(row(ID(2)).includes(`<td class="when"><time datetime="${iso(9 * MIN)}" title="Ended 1 Dec 2026, 10:09 UTC">3 min ago</time></td>`), 'ended 3 min ago');
+  assert.ok(row(ID(1)).includes(`<td class="when"><time datetime="${iso(7 * MIN)}" title="Started 1 Dec 2026, 10:07 UTC">5\u00a0min ago</time></td>`), 'started 5 min ago, the full time on hover');
+  assert.ok(row(ID(2)).includes(`<td class="when"><time datetime="${iso(9 * MIN)}" title="Ended 1 Dec 2026, 10:09 UTC">3\u00a0min ago</time></td>`), 'ended 3 min ago');
   assert.ok(!ISO_TIME.test(visible(body)), 'no ISO time is shown outside a title attribute');
 });
 

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { ALL_RUNS, NAV_ORDER, dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
+import { unitsJoined } from './ui-numbers.mjs';
 import { FUN_VIEW } from './ui-fun.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { HOST_LOAD_STYLE, hostLoadHtml } from './host-load.mjs';
@@ -530,10 +531,11 @@ setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}
 
 // DH-1682: every `time.ticking` counts up each second from its datetime in the server's elapsed format (`duration`,
 // serialised from src/ui-flow.mjs, so both agree); aria-live off keeps a clock in a status region from being read out
-// every second. DH-1686: every `time.countdown` (datetime `PT<n>S`) counts down from n seconds after the page loaded,
-// as its refresh tag does, and stops at 0s.
-const CLOCK_SCRIPT = `(function(){var duration=${duration},loaded=Date.now();
-function tick(){var t=document.querySelectorAll('time.ticking'),now=Date.now();for(var i=0;i<t.length;i++){var d=duration(now-Date.parse(t[i].getAttribute('datetime')));t[i].setAttribute('aria-live','off');if(d!==null)t[i].textContent=d}
+// every second. DH-2942: a clock drawn with its units joined to their numbers keeps them joined. DH-1686: every
+// `time.countdown` (datetime `PT<n>S`) counts down from n seconds after the page loaded, as its refresh tag does, and
+// stops at 0s.
+const CLOCK_SCRIPT = `(function(){var duration=${duration},joined=${unitsJoined},loaded=Date.now();
+function tick(){var t=document.querySelectorAll('time.ticking'),now=Date.now();for(var i=0;i<t.length;i++){var d=duration(now-Date.parse(t[i].getAttribute('datetime')));t[i].setAttribute('aria-live','off');if(d!==null)t[i].textContent=/\\u00a0/.test(t[i].textContent)?joined(d):d}
 for(const flag of document.querySelectorAll('[data-old-at]')){if(now>Number(flag.getAttribute('data-old-at'))&&!flag.textContent)flag.textContent='Old · '}
 var c=document.querySelectorAll('time.countdown');for(var j=0;j<c.length;j++){var m=/^PT(\\d+)S$/.exec(c[j].getAttribute('datetime')||'');c[j].setAttribute('aria-live','off');if(m)c[j].textContent=duration(Math.max(0,m[1]*1000-(now-loaded)))}}
 tick();setInterval(tick,1000);})();`;

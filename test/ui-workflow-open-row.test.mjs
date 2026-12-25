@@ -90,11 +90,11 @@ test('a run whose steps cannot be read says why in its opened row and links its 
   assert.ok(row.includes(`href="${LIST}/run/${id(21)}"`), 'the link to its page');
 });
 
-test('every run in progress has the strip of the Overview under its row, and the list starts no reading for it', async (t) => {
+test('every run in progress has the strip of the Overview under its row once its steps are read, and the list shares that reading', async (t) => {
   const f = await shop(t, 'open-strip');
   let html = await page(f.url, LIST);
-  for (const n of [1, 2, 3]) assert.ok(strip(html, id(n)), `run ${n} has a strip`);
-  assert.deepEqual(f.reads, [id(1)], 'only the run in the details panel is read');
+  assert.deepEqual([1, 2, 3].map((n) => Boolean(strip(html, id(n)))), [true, false, false], 'only the run in the details panel is known at once');
+  assert.deepEqual([...f.reads].sort(), [1, 2, 3].map(id), 'the list starts the reading of the others');
   await eventually(async () => { html = await page(f.url, '/p/shop/overview'); return [1, 2, 3].every((n) => strip(html, id(n))?.includes('2 of 24 steps done')); }, 'the strips of the Overview');
   f.reads.length = 0;
   const list = await page(f.url, LIST);
@@ -102,7 +102,7 @@ test('every run in progress has the strip of the Overview under its row, and the
     assert.equal(strip(list, id(n)), strip(html, id(n)), `run ${n}: the strip of the Overview`);
     assert.ok(under(list, `run:${id(n)}:0`).startsWith('<tr class="ov-track"'), `run ${n}: right under its row`);
   }
-  assert.deepEqual(f.reads, [id(1)], 'the list asked for no other run');
+  assert.deepEqual(f.reads, [id(1)], 'the list shares the reading of the Overview');
   const opened = await f.open(`run:${id(2)}:0`);
   assert.deepEqual([1, 2, 3].map((n) => Boolean(strip(opened, id(n)))), [true, false, true], 'the open row shows its graph in place of the strip');
 });

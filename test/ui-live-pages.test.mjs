@@ -238,7 +238,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
           return [row.querySelector('.ov-over').textContent, row.querySelector('.run-step').textContent,
             box.scrollWidth - box.clientWidth, row.querySelector('.run-step').getBoundingClientRect().width];
         })()`);
-        assert.equal(layout[0], 'over usual by 2 h 15 min');
+        assert.equal(layout[0], 'over usual by 2\u00a0h 15\u00a0min');
         assert.match(layout[1], /review.*assigned high.*audit.*assigned high/);
         assert.equal(layout[2], 0, JSON.stringify(layout));
         if (width >= 1280) {

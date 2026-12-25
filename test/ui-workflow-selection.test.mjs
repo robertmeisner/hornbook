@@ -97,7 +97,7 @@ test('runs open and close in the Workflows document', { skip: binary ? false : r
     assert.deepEqual(await evaluate('snapshot()'), nothingOpen);
     assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().left >=
       document.querySelector('.runs-main').getBoundingClientRect().right`), true);
-    assert.deepEqual(reads, [id(1)], 'only the default needs detail');
+    assert.deepEqual(reads, [1, 2, 3].map(id), 'the default needs detail, and the strips of the others their steps (DH-2942)');
     const depth = await evaluate('history.length');
     await evaluate('window.original = document; scrollTo(0, 100); rows()[1].querySelector(".run-step").click(); answer(0)');
     assert.deepEqual(await evaluate('snapshot()'), expected(2, 'live-'));
@@ -180,7 +180,7 @@ test('runs open and close in the Workflows document', { skip: binary ? false : r
     assert.deepEqual(await evaluate(`[!!rows()[1].querySelector('.sign-failed'), !!document.querySelector('.panel-facts .sign-failed'),
       !!document.querySelector('tr.selected .live-dot, tr.selected .ticking, .panel-facts .ticking'),
       rows()[1].querySelector('.run-elapsed').textContent, document.querySelector('.panel-facts div:nth-child(3) dd').textContent]`),
-    [true, true, false, '1 min 00 s', '1 min 00 s']);
+    [true, true, false, '1\u00a0min 00\u00a0s', '1 min 00 s']);
     active[1].status = 'running';
     active[1].completed_at = null;
   });

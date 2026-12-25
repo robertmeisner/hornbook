@@ -1,7 +1,7 @@
 // DH-1779: the Overview's Running now shows all work in motion. Under each run's row one track of its steps in order,
 // each the shared step-state sign: from the step graph the page drew (the newest active runs a console draws), else
 // from the workflow's installed definition with the step Archon's run list names and, for the newest runs, the states the
-// Overview's own background reading brought (DH-2876, src/ui-run-state.mjs). A run with no task
+// background reading shared with the Workflows list brought (DH-2876, src/ui-run-state.mjs). A run with no task
 // is titled by the first sentence of its workflow's about, and the open lane gets its own Landing row from laneState.
 import { runStep } from './run-step.mjs';
 import { SIGNS, chip, dash, escapeHtml as esc, signOf, taskLink } from './ui-components.mjs';

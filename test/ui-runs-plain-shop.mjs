@@ -15,6 +15,8 @@ export const LONG_TITLE = 'Workflows gives the title of every task its room and 
 // 48 letters and spaces: one line of the title's column at 1440 px (DH-2937).
 export const LINE_TITLE = 'Orders keep their number after you reload a page';
 const TITLES = [LONG_TITLE, 'A landing says what to do about a check that stands still', LINE_TITLE];
+// How long run 5 has been running.
+export const NOW_MS = 49 * MIN + 40_000;
 export const PICTURE = 'unit stood still for 900 s; it waited for: node child.mjs';
 const DONE = { implement: 'completed', verify: 'completed', 'final-gate': 'completed' };
 const FAILED = { implement: 'completed', verify: 'failed', 'final-gate': 'failed' };
@@ -23,7 +25,8 @@ const FAILED = { implement: 'completed', verify: 'failed', 'final-gate': 'failed
 export const artifactsOf = (name, n) => path.join(process.env.ARCHON_HOME, 'hornbook-engines', '0.17.1', 'workspaces', 'o', name, 'artifacts', 'runs', ID(n));
 
 // Run 1 has Results, 2 was given up while paused, 3 and 4 were blocked by a silent check whose picture lies in the run's
-// own folder (3) or elsewhere (4), 5 runs now. Landing `silent` waits on a silent check, `elsewhere` names a picture
+// own folder (3) or elsewhere (4), 5 runs now, for 49 min 40 s
+// where the passed runs 1, 6 and 7 make 47 min usual. Landing `silent` waits on a silent check, `elsewhere` names a picture
 // outside the project's run folders.
 export async function shop(t) {
   const b = box('plain-drawn');
@@ -41,6 +44,7 @@ export async function shop(t) {
     { n: 2, task: 'DH-2', verdict: 'paused', recordExtra: { status: 'paused', nodes: { implement: 'completed', verify: 'running' } } },
     { n: 3, task: 'DH-1', ...silent(own) },
     { n: 4, task: 'DH-3', ...silent(outside) },
+    ...[6, 7].map((n) => ({ n, task: 'DH-2', verdict: 'passed', recordExtra: { status: 'completed', nodes: DONE } })),
   ];
   writeJournal(dir, b, [{ run: ID(5), task: 'DH-1' }, ...runs.map(({ n, recordExtra, ...r }) => {
     put(path.join(artifactsOf('drawn', n), 'run-record.json'), { run: ID(n), workflow: 'hornbook-task', verdict: r.verdict, startedAt: iso(-(n * 60 + 47) * MIN), completedAt: iso(-n * 60 * MIN), costUsd: 41.27, ...recordExtra });
@@ -54,7 +58,7 @@ export async function shop(t) {
   const shot = put(statePath(dir, 'integration', 'host-checks', 'check-1', 'unit.quiet.txt'), PICTURE);
   put(statePath(dir, 'integration', 'lane', 'current.json'), lane('silent', path.relative(dir, shot)));
   put(statePath(dir, 'integration', 'lane', 'elsewhere', 'lane.json'), { ...lane('elsewhere', path.relative(dir, outside)), outcome: 'dropped', closed: iso(-200 * MIN) });
-  const live = { ...runObject({ id: ID(5), status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: -33 * MIN }), current_step_name: 'final-acceptance-gate' };
+  const live = { ...runObject({ id: ID(5), status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: -NOW_MS }), current_step_name: 'final-acceptance-gate' };
   const out = output();
   startUi(t, [dir], optionsFor(b, out, { signals: new EventEmitter(), version: null, extra: { now: () => new Date(T0), runRead: async () => ({ ...live, nodes: [] }), runList: async () => ({ runs: [structuredClone(live)] }) } }));
   return { url: await pageUrl(out), outside };

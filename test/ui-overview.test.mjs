@@ -209,11 +209,11 @@ test('Running now lists the active runs of this checkout with task, title, workf
   // DH-1679: a Title column after Task holds each running task's title.
   assert.deepEqual(head(running), RUNNING, 'the header row');
   assert.deepEqual(rows(running).map((r) => r.map(text)), [
-    ['DH-3', 'Task 3', 'groom', '◌Running', 'grill-risk', '10 min ago', '10 min 00 s'],
-    ['DH-4', 'Task 4', 'task', '◌Running', 'implement', '12 min ago', '12 min 00 s'],
+    ['DH-3', 'Task 3', 'groom', '◌Running', 'grill-risk', '10\u00a0min ago', '10\u00a0min 00\u00a0s'],
+    ['DH-4', 'Task 4', 'task', '◌Running', 'implement', '12\u00a0min ago', '12\u00a0min 00\u00a0s'],
   ], 'the two runs of this checkout, newest start first, with the fixed clock');
   // DH-1766: When is relative; hovering it says Started and gives the exact UTC time; datetime is the ISO start.
-  assert.deepEqual(timeOf(rows(running)[1][5]), { datetime: '2026-12-01T10:00:00.000Z', title: 'Started 1 Dec 2026, 10:00 UTC', text: '12 min ago' });
+  assert.deepEqual(timeOf(rows(running)[1][5]), { datetime: '2026-12-01T10:00:00.000Z', title: 'Started 1 Dec 2026, 10:00 UTC', text: '12\u00a0min ago' });
   assert.ok(running.includes('href="/p/shop/task/DH-4"'), 'the task links its page');
   assert.ok(!body.includes('elsewhere-flow') && !body.includes('DH-9'), 'the run of another checkout is not listed');
   // DH-1469: with no console started and an empty run list, the counter reads 0 and Running now is one line, not a warning.
@@ -245,8 +245,8 @@ test('with no console, the counter and Running now list the runs in progress fro
   assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span>'), 'the counter counts the two runs in progress of this checkout');
   const running = section(body, 'ov-running');
   assert.deepEqual(rows(running).map((r) => r.map(text)), [
-    ['DH-3', 'Task 3', 'groom', '◌Running', 'grill-risk', '10 min ago', '10 min 00 s'],
-    ['DH-4', 'Task 4', 'task', '◌Running', 'implement', '12 min ago', '12 min 00 s'],
+    ['DH-3', 'Task 3', 'groom', '◌Running', 'grill-risk', '10\u00a0min ago', '10\u00a0min 00\u00a0s'],
+    ['DH-4', 'Task 4', 'task', '◌Running', 'implement', '12\u00a0min ago', '12\u00a0min 00\u00a0s'],
   ], 'the two runs, newest start first, with the fixed clock');
   for (const n of [1, 2]) assert.ok(running.includes(`href="/p/shop/workflows/run/${ID(n)}"`), `the workflow links run ${n}'s page`);
   assert.ok(!running.includes('No console is running') && !body.includes('elsewhere-flow') && !body.includes('DH-9'), 'no console notice; another checkout is left out');
@@ -257,7 +257,7 @@ test('with no console, the counter and Running now list the runs in progress fro
   const withPaused = await read(p2.url, '/p/shop/overview');
   assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span></a><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
   const first = rows(section(withPaused, 'ov-running'))[0];
-  assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'task', '⏸Paused', 'approve', '8 min ago', '8 min 00 s']);
+  assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'task', '⏸Paused', 'approve', '8\u00a0min ago', '8\u00a0min 00\u00a0s']);
   assert.ok(first[3].includes('<span class="sign sign-paused"><span class="sign-icon" aria-hidden="true">⏸</span>Paused</span>'), 'the paused run carries the paused sign (DH-1765)');
 });
 
@@ -285,19 +285,19 @@ test('Running now: a pulsing dot, a counting clock and a bar against the usual t
   const clock = (start, shown) => `<time class="ticking" datetime="${iso(start)}">${shown}</time>`;
   // Started 30 minutes ago, usually 60: the dot, the clock and a half-full bar naming the usual time.
   assert.equal(byTask['DH-1'][4], `${dot}implement`, 'a pulsing dot before the step');
-  assert.equal(byTask['DH-1'][6], `${clock(0, '30 min 00 s')}<span class="ov-usual" title="usual 1 h 00 min"><span class="ov-bar" role="img" aria-label="usual 1 h 00 min"><span style="width:50.0%"></span></span></span>`, 'a counting clock and a half-full bar');
+  assert.equal(byTask['DH-1'][6], `${clock(0, '30\u00a0min 00\u00a0s')}<span class="ov-usual" title="usual 1 h 00 min"><span class="ov-bar" role="img" aria-label="usual 1 h 00 min"><span style="width:50.0%"></span></span></span>`, 'a counting clock and a half-full bar');
   // Started 90 minutes ago: a full amber bar that says by how much.
-  assert.equal(byTask['DH-2'][6], `${clock(-60 * MIN, '1 h 30 min')}<span class="ov-usual over" title="usual 1 h 00 min, over usual by 30 min 00 s"><span class="ov-bar" role="img" aria-label="usual 1 h 00 min"><span style="width:100.0%"></span></span><span class="ov-over">over usual by 30 min 00 s</span></span>`, 'a full bar, over usual by 30 min');
-  assert.match(text(byTask['DH-2'][6]), /over usual by 30 min 00 s/);
+  assert.equal(byTask['DH-2'][6], `${clock(-60 * MIN, '1\u00a0h 30\u00a0min')}<span class="ov-usual over" title="usual 1 h 00 min, over usual by 30 min 00 s"><span class="ov-bar" role="img" aria-label="usual 1 h 00 min"><span style="width:100.0%"></span></span><span class="ov-over">over usual by 30\u00a0min 00\u00a0s</span></span>`, 'a full bar, over usual by 30 min');
+  assert.match(text(byTask['DH-2'][6]), /over usual by 30\u00a0min 00\u00a0s/);
   assert.match(OVERVIEW_VIEW.style, /^\.ov-usual\.over \.ov-bar>span\{(?:[^}]*;)?background:var\(--warn\)[;}]/m, 'past the usual time the bar is amber');
   // DH-1945: the note's rule is scoped by the bar it follows, so it still reaches the note in every run list.
   assert.match(OVERVIEW_VIEW.style, /^\.ov-bar\+\.ov-over\{(?:[^}]*;)?color:var\(--warn\)[;}]/m, 'the note after the bar is amber');
   // A workflow with no usual time: the dot and the clock, no bar.
   assert.equal(byTask['DH-3'][4], `${dot}grill-risk`);
-  assert.equal(byTask['DH-3'][6], clock(0, '30 min 00 s'), 'no bar without a usual time');
+  assert.equal(byTask['DH-3'][6], clock(0, '30\u00a0min 00\u00a0s'), 'no bar without a usual time');
   // A paused build is not moving: no dot, its clock and bar stay.
   assert.equal(byTask['DH-4'][4], 'approve', 'no dot on a paused build');
-  assert.match(byTask['DH-4'][6], /^<time class="ticking"[^>]*>20 min 00 s<\/time><span class="ov-usual" [^>]*>.*width:33\.3%/);
+  assert.match(byTask['DH-4'][6], /^<time class="ticking"[^>]*>20\u00a0min 00\u00a0s<\/time><span class="ov-usual" [^>]*>.*width:33\.3%/);
 });
 
 test('Done, last 24 hours lists the tasks accepted in the report window in the Running now columns, with a count badge', async (t) => {

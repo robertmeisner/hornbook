@@ -12,7 +12,7 @@ import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { drawn, findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
 import { noMetrics, noRuns } from './ui-page-helpers.mjs';
-import { LINE_TITLE, LONG_TITLE, PICTURE, shop } from './ui-runs-plain-shop.mjs';
+import { LINE_TITLE, LONG_TITLE, NOW_MS, PICTURE, shop } from './ui-runs-plain-shop.mjs';
 import { MIN, T0, box, get, iso, page as read, writeJournal } from './ui-workflow-helpers.mjs';
 
 const RUN = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -125,7 +125,7 @@ describe('the pages as the panel serves them', () => {
   describe('drawn', { skip: binary ? false : reason }, () => {
     let browser;
     before(async () => { browser = await openBrowser(binary); ends.push(() => browser.close()); });
-    const at = (rel, width, fn) => inPage(browser, new URL(rel, f.url).toString(), { width, scheme: 'light' }, fn);
+    const at = (rel, width, fn, arg) => inPage(browser, new URL(rel, f.url).toString(), { width, scheme: 'light' }, fn, arg);
 
     test('the list gives a title its room beside a run with Results, and cuts nothing off at 1440, 1024 and 390 px', async () => {
       const look = () => {
@@ -153,6 +153,32 @@ describe('the pages as the panel serves them', () => {
       }
       const found = await drawn(browser, 'Workflows list', new URL(LIST, f.url).toString(), { widths: [1440, 1024, 390], schemes: ['light'] });
       assert.deepEqual(found.map((d) => d.line), []);
+    });
+
+    test('a time in When and Elapsed never breaks between a number and its unit', async () => {
+      const look = async (ms) => {
+        // The page's own clock counts by the real time, so the run is given a start `ms` before it.
+        const clock = document.querySelector('.run-elapsed time.ticking');
+        clock.setAttribute('datetime', new Date(Date.now() - ms).toISOString());
+        for (let i = 0; i < 300 && !/^49\smin/.test(clock.textContent); i++) await new Promise(requestAnimationFrame);
+        const parts = [];
+        for (const cell of document.querySelectorAll('table.run-list :is(td.when, td.run-elapsed)')) {
+          const texts = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+          while (texts.nextNode()) for (const m of texts.currentNode.data.matchAll(/\d+\s(?:s|min|h|d)\b/g)) {
+            const range = document.createRange();
+            range.setStart(texts.currentNode, m.index); range.setEnd(texts.currentNode, m.index + m[0].length);
+            if (range.getClientRects().length) parts.push({ words: m[0].replace(/\s/, ' '), lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size });
+          }
+        }
+        return { clock: clock.textContent.replace(/\s/g, ' '), over: document.querySelector('.run-elapsed .ov-over')?.textContent.replace(/\s/g, ' '), parts };
+      };
+      for (const width of [1440, 1024, 390]) {
+        const seen = await at(LIST, width, look, NOW_MS);
+        assert.match(seen.clock, /^49 min 4\d s$/, `${width} px: the clock`);
+        assert.equal(seen.over, 'over usual by 2 min 40 s', `${width} px`);
+        assert.ok(seen.parts.some((p) => p.words === '49 min') && seen.parts.length > 8, `${width} px: ${JSON.stringify(seen.parts)}`);
+        assert.deepEqual(seen.parts.filter((p) => p.lines > 1), [], `${width} px: a unit stands alone on a line`);
+      }
     });
 
     test('a long message shows that more follows until its end, on a phone and on a wide window', async () => {

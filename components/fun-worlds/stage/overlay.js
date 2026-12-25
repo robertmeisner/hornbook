@@ -44,8 +44,8 @@ export class Overlay {
   line(x0, y0, x1, y1, tone, alpha, width = 1.1) { this.#put([x0, y0, x1, y1], tone, alpha, [0, 0, width]); }
   ring(x, y, r, tone, alpha, width = 1.6) { this.#put([x, y, 0, 0], tone, alpha, [1, r, width]); }
   dot(x, y, r, tone, alpha) { this.#put([x, y, 0, 0], tone, alpha, [2, r, 0]); }
+  /** Also with nothing to draw: so its shape and program are ready from a world's first picture on, not whenever the first line comes. */
   draw(renderer, w, h) {
-    if (!this.n) return;
     this.geometry.instanceCount = this.n; this.n = 0; for (const a of Object.values(this.data)) a.needsUpdate = true;
     this.material.uniforms.uSize.value.set(w, h);
     const clear = renderer.autoClear; renderer.autoClear = false; renderer.render(this.scene, this.camera); renderer.autoClear = clear;

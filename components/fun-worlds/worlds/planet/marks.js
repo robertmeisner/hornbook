@@ -21,6 +21,7 @@ export class Marks {
   }
   /** near: seen from close by a ring is smaller, it need not call any more. */
   begin(near) {
+    this.near = near;
     this.small = 1 - 0.3 * near;
     this.rings.begin();
   }

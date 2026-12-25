@@ -145,7 +145,10 @@ export class Robots {
     standAt(actor.at, 0, size, M);
     t.at.set(0, 0.62, 0).applyMatrix4(M);
     t.size = 0.52 * size;
-    t.side = a.stopped ? 'above' : undefined;
+    // from near the name of the chosen one hangs before its feet: beside a large robot it would lie on the face
+    const near = this.marks.near > 0.6 && kit.marked(a.id);
+    t.anchor = near ? (actor.feet ??= new THREE.Vector3()).set(0, 0, 0.55).applyMatrix4(M) : undefined;
+    t.side = near ? 'below' : a.stopped ? 'above' : undefined;
     this.things.push(t);
     V.set(0, 0.98, 0.1).applyMatrix4(M);
     this.heads.body.push([V.x, V.y, V.z, 0.3 * size]);

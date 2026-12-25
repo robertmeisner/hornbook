@@ -15,6 +15,7 @@ import {
 } from '../components/fun-worlds/worlds/planet/places.js';
 import { Seats } from '../components/fun-worlds/worlds/planet/seats.js';
 import { engineAt, houseAt } from '../components/fun-worlds/worlds/planet/stands.js';
+import { trainHidden } from '../components/fun-worlds/worlds/planet/views.js';
 import { leaves, weatherOf } from '../components/fun-worlds/worlds/planet/weather.js';
 
 const FOLDER = new URL('../components/fun-worlds/worlds/planet/', import.meta.url);
@@ -115,18 +116,28 @@ describe('the landing', () => {
     return { ...moments.usual, state: { ...state, landing: { ...state.landing, share: done / total, tests: { ...state.landing.tests, total, done } } } };
   };
   for (const [name, tall] of SHAPES) {
-    test(`can be found wherever the train is on ${name}: at the train, or at the station house while the planet hides it`, () => {
+    test(`can be found wherever the train is on ${name}: at the train, or at the station house while the planet or the village hides it`, () => {
       const act = onStage(moments.usual.finished, { tall }), { live } = act, spoke = { train: 0, house: 0 };
       for (let i = 0; i <= 24; i++) {
         const sample = landingAt(i / 24), engine = engineAt(trainAngle(i / 24)); tell(act, sample); run(act, sample, 2);
-        const thing = live.things().find((t) => t.id === 'landing'), away = live.hides(engine);
+        const thing = live.things().find((t) => t.id === 'landing'), away = trainHidden(act.camera.position, engine);
         assert.ok(!thing.hidden && !live.hides(thing.at) && !live.hides(thing.anchor), `${i} of 24: the landing is out of sight`);
         assert.ok(far(thing.at, away ? houseAt() : engine) < 0.01, `${i} of 24: it answers at the wrong place`);
         assert.ok(far(thing.at, thing.anchor) < 5.5, `${i} of 24: its name hangs ${far(thing.at, thing.anchor).toFixed(1)} away from it`); spoke[away ? 'house' : 'train']++;
       }
-      assert.ok(spoke.train > 5 && spoke.house > 0, `the way leads through sight and behind the planet: ${JSON.stringify(spoke)}`);
+      assert.ok(spoke.train > 5 && spoke.house > 5, `the way leads through sight and behind the planet: ${JSON.stringify(spoke)}`);
     });
   }
+});
+
+describe('the name of the robot somebody chose', () => {
+  test('hangs before its feet from near, where it cannot lie on the face, and stays with the robot from afar', () => {
+    const act = onStage(moments.failed.finished), { live, camera } = act, { id } = moments.failed.state.agents.find((a) => a.stopped); tell(act, moments.failed);
+    const nameOf = () => { run(act, moments.failed, 2); return live.things().find((t) => t.id === id); };
+    act.kit.chosen = id; assert.equal(nameOf().anchor, undefined, 'from afar');
+    camera.position.setLength(15); const { anchor, at: robot } = nameOf(); assert.ok(placeOf(anchor).p > placeOf(robot).p + 2, 'in front of it');
+    assert.ok(placeOf(anchor).h < 0.2, 'on the ground'); act.kit.chosen = null; assert.equal(nameOf().anchor, undefined, 'and not when nobody chose it');
+  });
 });
 
 describe('with reduced motion', () => {

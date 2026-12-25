@@ -218,7 +218,7 @@ exactly these fields:
 - `setup`: `{ "profile": "<id>" }` for an arm on a profile, `{ "models": { "<key>": "<provider>/<model> [effort]" } }`
   for an arm on a models file, or `null` for an arm on the run's model. A card written without it reads as `null`;
 - `solved` and `regressed`, from the grader; an arm that stopped before it produced a result is `solved: false` with
-  `regressed: null`, and one the grader could not grade has both `null`, with the reason printed;
+  `regressed: null` (unless an outside cause kept it from running, see below), and one the grader could not grade has both `null`, with the reason printed;
 - `wallSeconds`, the time the attempt took, without grading; a change of the computer's clock during the attempt does not
   alter it;
 - `costUsd`: for a direct-kind arm the session's `total_cost_usd`, for a harness-kind arm the sum of `costUsd` in the run
@@ -226,6 +226,22 @@ exactly these fields:
 - `reviewRounds`: for a harness-kind arm the number of review steps in those run records, for a direct-kind arm 0;
 - `grader`: `"tests"` when the held-back tests graded the attempt, else the declared `bench.grader` object;
 - `score`: the declared grader's score, or `null` (always `null` with the tests grader, and when the attempt was not graded).
+
+**Attempts that could not run.** Four outside causes say nothing about an arm, so an attempt they stop gets no card:
+
+- the provider account reached its usage limit;
+- the provider account has no credits left;
+- the provider sign-in is missing or expired;
+- the workflow plugins are not ready.
+
+The call ends there with an error and starts nothing more, because the next attempt would most likely stop the same way.
+The error names the task, the arm, the cause, the cost so far where it is known, and the command that goes on. Put the
+cause right, then run that command, `hb bench-replay run --work <dir> --resume`: finished cards stay, and the stopped
+attempt starts again from its baseline commit, so what it had already spent is spent again.
+
+Every other stop keeps its card with `solved: false`: a failed check, the spend cap, a missing program and any cause hb
+does not recognise. hb reads the cause from its own run records and from the last error Claude Code reports, never from
+what a session writes, so a session that only talks about a usage limit counts as an attempt.
 
 Options:
 
@@ -242,8 +258,8 @@ Options:
 - `--batch <k>` runs at most `k` instances that still lack a card in this call.
 - `--resume` continues the run saved in `--work` with its saved settings; a different `--set`, `--model`, `--effort` or
   `--cross-class`, or an `--arms` file whose arms differ from the saved ones, is refused. Arms that have a card are skipped, so a finished
-  instance starts nothing; an arm a stopped call left without a card starts again, its old folder kept aside as
-  `<folder>.interrupted-<id>`.
+  instance starts nothing; an arm a stopped call left without a card, also one an outside cause kept from running, starts
+  again from the beginning, its old folder and session stream kept aside as `<name>.interrupted-<id>`.
 - `--json` prints the work folder, the number of instances and the cards; without it the command prints one line per
   card and how many instances are finished.
 

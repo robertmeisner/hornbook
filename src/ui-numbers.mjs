@@ -12,6 +12,7 @@ export function duration(ms) {
 }
 
 // DH-1905: each number of a headline figure's text or markup joined to the unit after it, so it wraps only between parts.
+// The page's clock (src/ui-shell.mjs) runs this function's own source too, so it stays self-contained.
 export const unitsJoined = (text) => text.replace(/(\d) (?=[^\d\s<])/g, '$1\u00a0');
 
 // Dollars and cents; a cost above zero that rounds to $0.00 is never shown as free.

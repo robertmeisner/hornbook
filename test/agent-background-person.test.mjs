@@ -5,7 +5,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { agentSession, personNameRefusal } from '../src/agent-session.mjs';
+import tty from 'node:tty';
+import { guardActor } from '../bin/hb-gates.mjs';
+import { agentSession, forgetLeftChat, personNameRefusal } from '../src/agent-session.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, `hb-background-${name}-`));
@@ -63,4 +65,28 @@ test('a script with an agent above it, an agent\'s own name and a workflow step 
   assert.equal(refusal(SCRIPT_IN_CHAT, { chat: CHAT }), null);
   assert.equal(refusal(ORPHAN, { chat: CHAT, as: 'claude:x' }), null);
   assert.equal(refusal(ORPHAN, { chat: CHAT, extra: { HB_READONLY: '1' } }), null);
+});
+
+test('the commands that a person\'s command at such a terminal starts without one pass too', () => {
+  const left = (root, tty) => {
+    const env = seam(root, Object.assign({}, ...CHATS));
+    forgetLeftChat(agentSession({ env, isTty: () => tty }), env, () => tty);
+    return { env, ids: Object.values(env).filter((v) => v === 'chat-id-7f3a').length };
+  };
+  const person = left(ORPHAN, true);
+  assert.equal(person.ids, 0);
+  assert.equal(refusal(ORPHAN, { extra: person.env }), null);
+  // An agent's own commands keep the ids: in the background, and under a script in the chat.
+  assert.deepEqual([left(ORPHAN, false).ids, left(SCRIPT_IN_CHAT, true).ids], [3, 3]);
+});
+
+test('hb forgets the left ids before a command does its work; hb start still sees them', (t) => {
+  const given = seam(ORPHAN, CHAT), saved = Object.keys(given).map((name) => [name, process.env[name]]);
+  t.after(() => { for (const [name, value] of saved) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+  t.mock.method(tty, 'isatty', () => true);
+  for (const [name, id] of [['start', 'chat-id-7f3a'], ['pump', undefined]]) {
+    Object.assign(process.env, given);
+    guardActor(project, name, [name, '--as', 'human:pat']);
+    assert.equal(process.env.CLAUDE_CODE_SESSION_ID, id, name);
+  }
 });

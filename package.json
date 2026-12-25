@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.806",
+  "version": "0.12.807",
   "description": "Builds versioned, locally installable AI coding harnesses from remote and local components.",
   "type": "module",
   "repository": "https://github.com/robertmeisner/hornbook",

@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.806 229bd661cf7b146dbffced3af29ff1bcb6db6a101fccc8da54c2b1eee9ad4df1
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.807 c02cbd736195c795a6173918b87d32bf50a7729e243e582b111fd78246903f90
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-adjudicate "$ARGUMENTS"
 
   - id: load
@@ -104,7 +104,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.806 229bd661cf7b146dbffced3af29ff1bcb6db6a101fccc8da54c2b1eee9ad4df1
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.807 c02cbd736195c795a6173918b87d32bf50a7729e243e582b111fd78246903f90
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

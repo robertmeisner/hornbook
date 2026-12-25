@@ -186,7 +186,7 @@ test('what the facts do not know is drawn without a fault, and neither a word no
     const play = new Play(def, finished, page).tell({ state: nothing, flows }).run(1), { live } = play, things = play.things();
     for (const id of [...nothing.tasks, ...nothing.agents].map((x) => x.id)) assert.ok(things.has(id), id);
     assert.ok(!things.has('needs'), 'nobody says that something waits'); assert.equal(live.solids.pools.bottle.n, 0);
-    assert.deepEqual([...things.values()].flatMap((t) => [t.words?.head, t.words?.text]).filter((w) => /null|undefined|NaN/.test(w)), []);
+    assert.deepEqual([...things.values()].flatMap((t) => (t.words ? [t.words.head, t.words.text] : [])).filter((w) => /null|undefined|NaN/.test(w)), []);
     assert.deepEqual([live.whale.uniforms.uKnown.value, live.whale.uniforms.uPassed.value, live.whale.uniforms.uGreen.value], [0, 0, 0], 'no test file counts as passed');
     const info = live.solids.pools.boat.data.aInfo.array, boats = Array.from({ length: nothing.agents.length }, (_, i) => [...info.slice(i * 4, i * 4 + 4)]);
     for (const [, steps] of boats) assert.equal(steps, 0, 'no porthole says how far an agent is');
@@ -200,7 +200,7 @@ test('what the facts do not know is drawn without a fault, and neither a word no
 test('a last hour that nobody knows does not look like one in which nothing moved', async () => {
   const def = await world(), { state, finished } = moments.quiet, hour = 3600000, draw = (since, flows = []) => {
     const play = new Play(def, finished).tell({ state, flows }, { since }).run(2), { strips } = play.live.currents, say = play.things().get('extra:hour');
-    const out = { words: say && `${say.words.head}. ${say.words.text}`, label: say?.label, strips: [...strips.data.aWay.array.slice(0, strips.n * 4)].map((x) => +x.toFixed(3)).join() }; play.end(); return out;
+    const out = { words: say && `${say.words.head}. ${say.words.text}`, label: say?.label, strips: ['aWay', 'aTone'].map((k) => [...strips.data[k].array.slice(0, strips.n * 4)].map((x) => x.toFixed(3)).join()).join('; ') }; play.end(); return out;
   };
   // told since when: the whole hour is known, and nothing moved
   const calm = draw(state.time - hour), unknown = draw(null), partly = draw(state.time - hour / 3), flows = moments.usual.flows, known = draw(null, flows);

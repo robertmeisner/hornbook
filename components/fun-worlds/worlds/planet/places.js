@@ -239,6 +239,8 @@ export function heap(i, n, r, out = {}) {
 // ----- the railway -----
 /** Where on the ring the train is at a share of the landing, in degrees. */
 export const trainAngle = (share) => LAP.from + LAP.sweep * share;
+/** The share at which it has gone all the way round and stands where it left: past the garden and home. */
+export const HOME = 360 / LAP.sweep;
 /** How many lamps stand for how many test files: one each, and at most this many. */
 export const MOST_LAMPS = 1600;
 export const lampsFor = (files) => Math.min(files, MOST_LAMPS);

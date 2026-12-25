@@ -1,6 +1,6 @@
 // train.js: the landing. The finished trees go once around the planet; along the railway stands one lamp for each test file, lit when it has passed.
 import * as THREE from 'three';
-import { DECK, RAD, TRACK, lampsFor, pointAt, trainAngle } from './places.js';
+import { DECK, HOME, RAD, TRACK, lampsFor, pointAt, trainAngle } from './places.js';
 import { PINK } from './material.js';
 import { skyward, stand } from './shape.js';
 import { trainParts } from './rail-shapes.js';
@@ -45,11 +45,11 @@ export class Train {
     const p = trainParts(),
       dyed = { colour: true, cast: true };
     this.landing = null;
-    this.share = 0;
+    this.share = 0; // where the train is, whatever is told: it only ever drives on from here
     this.goal = 0;
+    this.known = false;
     this.count = 0;
     this.after = null;
-    this.run = 0;
     this.house = houseAt(new THREE.Vector3());
     this.engine = kit.crowd(p.engine.build(), look.solid, 1, dyed);
     this.wagon = kit.crowd(p.wagon.build(), look.solid, WAGONS, { cast: true });
@@ -90,17 +90,16 @@ export class Train {
   set(landing, instant) {
     const old = this.landing;
     this.landing = landing;
-    this.known = Boolean(landing?.tests) || (landing?.share ?? null) !== null;
     if (landing) {
-      const t = landing.tests;
+      const t = landing.tests,
+        other = old?.key !== landing.key;
+      this.known = Boolean(t) || (landing.share ?? null) !== null;
       this.goal = t?.total ? t.done / t.total : (landing.share ?? 0);
       this.count = Math.min(WAGONS, landing.tasks.length);
       this.#lamps(t?.total || this.number || 600);
-      if (!old || old.key !== landing.key) {
-        this.share = instant && this.known ? this.goal : 0;
-        this.after = null;
-        this.run = instant ? 0.55 : 0;
-      } else if (instant) this.share = this.goal;
+      if (other) this.after = null;
+      if (instant) this.share = this.known ? this.goal : other ? 0.55 : this.share;
+      else if (other && this.share > HOME / 2) this.share -= HOME; // the shorter way back to the start
     } else {
       if (!this.number) this.#lamps(600);
       if (instant) {
@@ -110,12 +109,9 @@ export class Train {
       } else if (old && !this.after) this.after = 'home';
     }
   }
-  /** landed: it drives the rest of the way; dropped: it rolls back. */
+  /** landed: it drives the rest of the way and home; dropped: it rolls back. */
   end(how) {
     this.after = how;
-  }
-  #place() {
-    return this.known || !this.landing ? this.share : this.run % 1;
   }
   /** The place of a task on its wagon; more tasks than wagons sit side by side. */
   seat(i, out) {
@@ -126,7 +122,7 @@ export class Train {
     return pointAt(TRACK, this.#angle(w + 1) + k / 8 / RAD, DECK + 0.29 * SIZE, out);
   }
   #angle(i) {
-    return trainAngle(this.#place()) - (i ? i * GAP + 1.4 : 0);
+    return trainAngle(this.share) - (i ? i * GAP + 1.4 : 0);
   }
 
   frame(dt) {
@@ -135,12 +131,11 @@ export class Train {
       bad = Boolean(landing?.failed.length),
       drives = landing && !bad && !kit.still;
     if (landing) {
-      this.share = kit.still ? this.goal : kit.near(this.share, this.goal, 1.3 * kit.pace, dt);
-      if (drives) this.run += dt * IDLE * kit.pace * 2;
+      if (this.known) this.share = kit.still ? this.goal : kit.near(this.share, this.goal, 1.3 * kit.pace, dt);
+      else if (drives) this.share = (this.share + dt * IDLE * kit.pace * 2) % HOME;
     } else if (this.after) {
-      if (!this.known) this.share = this.run % 1;
-      this.known = true;
-      const to = this.after === 'landed' ? 1 : 0;
+      if (this.after === 'landed') this.goal = 1;
+      const to = this.after === 'landed' ? HOME : 0;
       this.share = kit.near(this.share, to, 1.6 * kit.pace, dt);
       if (Math.abs(this.share - to) < 0.004 || kit.still) {
         this.after = null;
@@ -149,7 +144,7 @@ export class Train {
       }
     }
     const shown = landing || this.after,
-      lit = shown && this.known ? this.share * this.number : 0;
+      lit = shown && this.known ? Math.max(0, Math.min(this.share, this.goal)) * this.number : 0; // never more than passed, wherever the train still is
     u.uLit.value = lit;
     u.uBad.value = bad ? Math.max(1, landing.failed.length) : 0;
     this.engine.begin();

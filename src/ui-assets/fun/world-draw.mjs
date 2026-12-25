@@ -14,7 +14,8 @@ export const PLAIN = 'plain';
 // comes from. Such a world is there only for the project that added it, so its link leads to that one. The list ends with how to add a world; the commands
 // are those of the guide page (docs/guide/ui-fun-worlds.md). `off`: no project of the panel has the worlds of hb switched on.
 const CUBE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5l8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5zM3.5 7.25L12 12l8.5-4.75M12 12v9.5"/></svg>';
-const command = (text) => `<span class="fun-command"><code>${escape(text)}</code><button type="button" data-copy aria-label="Copy ${escape(text)}">Copy</button></span>`;
+// Each word stands whole, so that no line ends inside `--git`.
+const command = (text) => `<span class="fun-command"><code>${text.split(' ').map((word) => `<span>${escape(word)}</span>`).join(' ')}</code><button type="button" data-copy aria-label="Copy ${escape(text)}">Copy</button></span>`;
 const adding = (off) => `<li class="fun-add"><b>Add a world</b><span class="fun-quiet">Type these in the folder of a project.</span>`
   + `${off ? `<p>Switch on the worlds that come with hb:</p>${command('hb component enable fun-worlds')}${command('hb upgrade')}` : ''}`
   + `<p>Add one from git, then run <b>hb upgrade</b>:</p>${command('hb component add pond worlds --git your-name/pond')}<p>Make your own and share it; the guide shows how:</p>${command('hb guide ui-fun-worlds')}</li>`;

@@ -147,7 +147,7 @@ The second column says what a fact can be:
 | `model` | text, or null | Which AI model it uses |
 | `effort` | text, or null | How hard that model thinks |
 | `stopped` | text, or null | Why it stopped with an error. `null`: it works |
-| `doing` | text | What it does, in two or three words |
+| `doing` | text | What it does, in two or three words. In a workflow of the project's own: the name of its step, or `at work` when no step is known |
 | `words` | text | One sentence about it |
 
 ### The landing

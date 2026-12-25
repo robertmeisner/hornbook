@@ -11,7 +11,7 @@ Three parts work together:
 
 The stage and the world run in a closed frame. A world from a stranger can draw there and do nothing else: see "The rules of the frame".
 
-The Live view of `hb ui` offers the worlds that come with hb to a project that has switched them on, and a world of your own to every project that adds it. While you write one, the
+The Live view of `hb ui` offers the worlds that come with hb for every project once one project of the panel has switched them on, and a world of your own to every project that adds it. While you write one, the
 look page of the next chapter is quicker. How a finished world is shared, and how one from somebody else is added, is told in the guide: `hb guide ui-fun-worlds`.
 
 All worlds are told the same facts in the same form. [STATE.md](STATE.md) lists them: read its first page before you go on.
@@ -27,7 +27,7 @@ You need `hb`, Node.js 24 or newer, and a browser that can draw 3D. You need no 
 3. Change one shape in your `index.js` and load the page again. Then change another.
 4. Let the check read and play your world: `hb world check harbour`. It says in plain words what to change.
 5. Add `?picture=1&size=640x400&moment=busy` to the address: now your world stands in the upper left corner, 640 × 400, without labels and without the panel. Take a picture of that part
-   of the window, make it 320 × 200 pixels and save it over the `thumb.jpg` you copied.
+   of the window, make it 320 × 200 pixels and save it over the `thumb.jpg` you copied. A browser is enough for that: `hb guide ui-fun-worlds` has the few lines that shrink a picture.
 6. Write into the `world.json` you copied what your world is called, `name` with at most 24 letters, and one sentence about it, `about` with at most 90. Live shows both beside
    the picture where a person chooses a world.
 
@@ -65,7 +65,7 @@ The frame has no network, no storage and no way to the page around it. That prot
 
 **What the check does.** `hb world check` reads your files for these rules. Then it plays every sample moment, changes from one to the next and the whole day to your world, with a
 stand-in for the drawing: on a wide page and on a phone, dark and light, and with reduced motion. It lists what must be changed and what would be better, and ends with 1 while something
-must be changed. `hb validate` does the same with the worlds a project added. It does not see the picture, so a shader that fails, a picture file that is not there or an ugly colour is for you to find.
+must be changed. `hb validate` does the same with the worlds a project added; it takes the folder of a built release of that project, never the folder of a world. It does not see the picture, so a shader that fails, a picture file that is not there or an ugly colour is for you to find.
 
 **What the check is not.** It is a fence and not the wall that the frame is. It finds what somebody does without thinking, and a stranger can hide things from it. So look at a world you
 do not trust in the frame, with `hb world look`, and do not check it on your computer. `hb validate` only reads a world that a project added from git and does not play it.
@@ -129,6 +129,10 @@ without them, but nobody would find a finished task, so the check asks for them.
 | `dispose()` | no | Clean up what is neither in the scene nor given to `kit.own` |
 
 `show` always comes before the first `frame`, `things`, `view`, `finished`, `finishedAt` or `touched`. `limits`, `breathe` and `quiet` are values and not calls.
+
+**These names belong to the stage.** All names of the table are taken in the object `create` answers with. A value of your own under one of them breaks the world, because the stage calls
+it. It happens most easily with `finished`: `create` is given the finished work under that name, and `this.finished = finished` puts it where the stage looks for your call. Keep it as
+`this.book`, as the example does. The same goes for `this.size`, `this.view` and `this.frame`. The check names such a clash.
 
 **When a world breaks.** An error in any of these calls takes your world off the stage. The page is told once, with the name of the world, and the world that was shown before
 comes back. If there was none, or it breaks as well, the picture stays empty. The full error stands in the console of the browser. A mistake in a shader is no error in this sense:
@@ -245,6 +249,10 @@ this.tasks = kit.cast({
 | `path.ahead(k, out)` | Writes the direction of travel there |
 | `path.length` | How long the way is |
 
+**When `exit` is called.** Once for each thing, inside `cast.sync`, when the thing is not in the list any more. It is not called when everything stands there at once (`instant`) or with
+reduced motion. When a task leaves because it was accepted, `finished.list` holds it already: `finished.get(key)` answers it with its number, so its last journey can lead to its own place. A
+task can also leave for another reason, for example because it was closed. Then `finished.get(key)` finds nothing: answer `null`, and it fades away.
+
 `place` is asked for a new thing at once, in `cast.sync`. So keep in `show` what it needs before you call that.
 
 You can go through a cast with `for … of`. Each one of it is an **actor**: `id`, `data` (the task or agent), `at` (where it is now), `show` (0 to 1: how much of it is there),
@@ -286,6 +294,10 @@ There is room for 600 letters. The stage already writes labels, so do not write 
 Every such program knows `uTime` (`kit.t`), `uNow`, `uWork`, `uDay` (0 in the dark look, 1 in the light one), `uPx` and the colours `uMag`, `uVio`, `uCya`, `uPale`, `uMint`, `uAmber`,
 `uRed`, `uGold` and `uBg`. It can call `lay(colour, strength)`, `h11`, `h21`, `n2` and `fbm` for chance and clouds, and `spectrum(v)` from cyan through violet to magenta.
 Write the colour that is to be seen on the screen. For the materials of three.js, use `kit.ink`.
+
+**How a program ends.** One for `kit.light` ends with `lay(colour, strength)`, which mixes light in the way the look needs. One for `kit.solid` ends with `gl_FragColor = vec4(colour, 1.);`.
+That colour stands on the screen as you write it: nothing converts it any more, and neither the look nor a lamp changes it. The colours above are right for that in both looks; a colour of
+three.js is first turned with `kit.seen(colour)`. For a colour of your own, mix the dark and the light one with `uDay`.
 
 ### Cleaning up
 
@@ -329,6 +341,9 @@ fewer. The project may have more than are listed (`state.done.count`): draw thos
 ```
 
 `places` is a `Float32Array` with x, y and z of each task in the order of the list, `count` how many of them are there, `size` how big one is.
+
+The places may change later. The stage keeps none of them: it calls `finishedAt()` again whenever it needs a place, so answer with those of now, in the same array or in a new one. Keep the
+order, and move a place only when your picture moves too, or people point beside the thing.
 
 | Name | What it does |
 | --- | --- |

@@ -18,7 +18,7 @@ const worldsIn = (html) => JSON.parse(/<script type="application\/json" id="fun-
 const ON = ['hb component enable fun-worlds', 'hb upgrade'], ADD = ['hb component add pond worlds --git your-name/pond', 'hb guide ui-fun-worlds'];
 const choice = (html) => {
   const list = /<details class="fun-worlds"[\s\S]*?<\/details>/.exec(html)?.[0] ?? '';
-  return { worlds: [...list.matchAll(/data-world="([^"]*)"/g)].map((m) => m[1]), commands: [...list.matchAll(/<code>([^<]*)<\/code><button type="button" data-copy/g)].map((m) => m[1]) };
+  return { worlds: [...list.matchAll(/data-world="([^"]*)"/g)].map((m) => m[1]), commands: [...list.matchAll(/<code>(.*?)<\/code><button type="button" data-copy/g)].map((m) => m[1].replace(/<[^>]*>/g, '')) };
 };
 // A path as it is written: fetch would tidy up `..` before it asks.
 const raw = (url, target) => new Promise((ok, no) => { const { hostname, port } = new URL(url); http.get({ hostname, port, path: target }, (res) => { res.resume(); ok(res.statusCode); }).on('error', no); });

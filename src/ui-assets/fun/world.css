@@ -22,7 +22,8 @@
 .fun-add{display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-1);padding:var(--space-3) var(--space-2) var(--space-2);border-top:1px solid var(--line);font-size:var(--text-sm)}
 .fun-add p{margin:var(--space-1) 0 0}
 .fun-command{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-1) var(--space-1) var(--space-1) var(--space-3);border:1px solid var(--line);border-radius:var(--radius-sm)}
-.fun-command code{min-width:0;padding:0;border:0;background:none;overflow-wrap:anywhere}
+.fun-command code{min-width:0;padding:0;border:0;background:none}
+.fun-command code span{white-space:nowrap}
 .fun-command button{flex:none;min-height:32px;padding:0 var(--space-3);border:0;border-radius:var(--radius-sm);background:var(--glass-2);color:var(--text);font:inherit;cursor:pointer}
 .fun-command button:hover{background:var(--chroma-soft)}
 .fun-plain{display:flex;flex-direction:column;justify-content:center;gap:8px;padding:0 var(--space-3);border:1px solid var(--line)}
@@ -89,6 +90,8 @@ button.fun-token{font:inherit;font-size:var(--text-xs);cursor:pointer}
 .fun-card dd{margin:0}
 
 @media (max-width:999px){
+/* The way back and the project share one row, the choice of worlds has the next. */
+.over-world .fun-worlds{order:1}
 /* On a phone everything but the head of the page stays in the lower half, and the open list or the card takes the place of what must be seen first. */
 .over-world .fun-stage{flex:none;margin-top:auto;max-height:50vh;max-height:50dvh;display:flex;gap:var(--space-2);padding:0}
 .over-world .fun-stage>*{flex:none}

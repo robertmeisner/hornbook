@@ -29,7 +29,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb, explains views panel by panel and has a glossary ([Manual guide page](ui-manual.md))
   - see what is moving now: run step tracks (a tap opens a step's name, purpose and state), the open lane, pulsing dots, counting clocks, highlights on what waits on you, wait bars and live pages, even under reduced motion ([signs guide page](ui-signs.md))
   - watch all work as it happens on Live, right under Overview in the menu, for one project or all: what each agent does, what needs you, the landing, how work flows and every finished task, with a replay of the last day ([Live guide page](ui-fun-mode.md))
-  - watch the same facts as a 3D world that fills the window, once a project switches on the optional component `fun-worlds` ([3D worlds](ui-fun-mode.md#watch-it-as-a-3d-world))
+  - watch the same facts as a 3D world that fills the window, once one project switches on the optional component `fun-worlds`; **3D worlds** beside the headline says how ([3D worlds](ui-fun-mode.md#watch-it-as-a-3d-world))
   - make a 3D world of your own with `hb world new`, share it as a git repository, and add one from somebody else ([write your own world](ui-fun-worlds.md))
   - recognise each project by its [sidebar name and logo](ui-sidebar.md#project-name-and-logo) while All projects keeps the Hornbook name and logo
   - see in the menu what waits for you and where work moves: an amber count beside Tasks and Decisions of what waits for you, a pulsing dot beside Workflows while runs go or a landing is open ([sidebar cues guide page](ui-sidebar.md))

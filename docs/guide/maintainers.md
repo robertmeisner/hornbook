@@ -253,12 +253,14 @@ The next version continues the history that is already public, so whoever cloned
 | --- | --- | --- |
 | `commits.tsv` | private commit id, tab, public commit id, both in full, for every commit that is public | always; the script writes the next one |
 | `map.tsv` | private text, tab, its replacement, such as the owner's private e-mail address and the GitHub no-reply address | always |
-| `leave-out.txt` | a path that stays private, or a folder ending in `/` with everything in it | when something stays out; `docs/costs.md` always does |
+| `leave-out.txt` | a path that stays private, or a folder ending in `/` with everything in it | when something stays out; `docs/costs.md` always does. See *Which private files earlier versions left out* below |
 | `public-files.tsv` | a path, tab, the file that holds its public version | when a file has another version in public |
 | `messages.tsv` | private commit id, tab, the file that holds the whole new message | when a message has to be replaced |
 | `words.txt` | a word or phrase that must not appear, for the scan only | when the map does not name every private word |
 
-A file named in `public-files.tsv` or `messages.tsv` is read from the folder of the list. If `commits.tsv` is lost, take it from the backup: without it the public history cannot be continued.
+A file named in `public-files.tsv` or `messages.tsv` is read from the folder of the list. If `commits.tsv` is lost, take it from the backup: without it the public history cannot be continued. If it lacks commits, see *A commit map that is too short* below.
+
+**The state file** `.hornbook/active.json` needs no line in a list. Its fields `previous` and `history` tell when this computer activated which release, so each new public commit that changes the file gets the version of its private commit with `previous` set to `null` and an empty `history`. The other fields stay, with the private texts replaced. A version that `public-files.tsv` names for it is used as it is. Only the mode for a continued history does this.
 
 **1. Fetch what is public.** The first command is for the first time, the second for every time. The third prints `<published>`:
 
@@ -282,7 +284,7 @@ It writes a new bare repository whose `main` is the published history and one pu
 
 It ends with `copy: <number> new commits after <published>` and `main: <commit>`. With nothing new it says so and writes nothing. A `note:` names a line of `leave-out.txt` that matches no file: look for a typing error, because that file would be published. The script stops with exit 2, the reason and no copy when it would have to guess:
 
-- *The published commit is not in the commit map,* or a commit that should be public has no place in it: `commits.tsv` is not the newest one. Take the `commits-next.tsv` of the last push.
+- *The published commit is not in the commit map,* or a commit that should be public has no place in it: `commits.tsv` is not the newest one. Take the `commits-next.tsv` of the last push, or complete the map as *A commit map that is too short* below says.
 - *A merge conflicts:* it names the commit and the file. Give that file a public version in `public-files.tsv`.
 - *A list cannot be used:* it names the option and the line number, never the text.
 
@@ -302,6 +304,35 @@ A line ending in `binary file, look at it` is no match and does not change the e
 **4. Have the exact copy reviewed.** The independent reviewer reads what `git -C ../hornbook-public.git log -p -c <published>..main` shows, and the binary files. A copy made again after the review is another copy if `main: <commit>` names another id, and needs its own review.
 
 **5. Try it.** Run `node scripts/try-public-copy.mjs ../hornbook-public.git <published>`. Step 5 of [Publishing a version](#publishing-a-version) says what it does, what it needs and what it does not show. This is the last command before the push.
+
+**Which private files earlier versions left out.** `leave-out.txt` has to name them all: the script does not know what was left out before, stops with a conflict when such a file changes, and publishes a new file beside it. Before step 2, compare the file names of the published commit with those of its private commit, the one that stands before `<published>` in `commits.tsv` (if several do, the one with the same date):
+
+```sh
+git ls-tree -r --name-only <private commit> > ../hornbook-private/names-private.txt
+git -C ../hornbook-published ls-tree -r --name-only <published> > ../hornbook-private/names-public.txt
+git diff --no-index ../hornbook-private/names-private.txt ../hornbook-private/names-public.txt
+```
+
+A line that starts with a single `-` is a file that only the private commit has. Put its path into `leave-out.txt`, or its folder with a `/` at the end when all of it stays private. Two kinds of lines need no entry: `docs/costs.md`, and a file whose name the map changes, which also shows with a `+` under its public name. To check the result, compare the private `main` with the `main` of `../hornbook-public.git` in the same way after step 2: every file with a `-` must be one you meant to leave out.
+
+**A commit map that is too short.** `commits.tsv` needs a line for the private commit of `<published>` and for every commit before it. Print both histories, oldest first, each line with the commit, its date, its parents and its title:
+
+```sh
+git log --topo-order --reverse --date=raw --format="%H | %ad | %P | %s" main > ../hornbook-private/log-private.txt
+git -C ../hornbook-published log --topo-order --reverse --date=raw --format="%H | %ad | %P | %s" <published> > ../hornbook-private/log-public.txt
+```
+
+1. Pair the commits that have no line yet by date, title and parents. The date is the same on both sides; a title can differ where a private text or a whole message was replaced. The parents of a pair must be pairs themselves, which decides between two commits with the same date and title.
+2. A private commit before the published one whose content is not public has no partner. Give it the place of its parent: write its id, a tab and the public id that its first parent has in the map.
+3. Check that no parent of a new commit is such a one, because what it changed would be missing from the public version without a word. Name every private commit whose line leads to `<published>`:
+
+```sh
+git rev-list --boundary main --not <private commit>...
+```
+
+The lines that start with `-` are the parents of new commits that count as public. Each must be a true pair from point 1. If one got its place in point 2, delete its line: a commit after the published one then becomes a new public commit, with the lists applied. If the script then says that it should be public already, make no copy and ask the coordinator.
+
+To check the finished map, run step 2: the script names a commit before the published one that still has no place, and refuses a private commit that stands there twice. Then compare the file names as described above.
 
 **How texts are replaced.** Each private text of the map is replaced in names and addresses, messages, file names and text files. Matching is by substring, longest private text first, in one pass, so an address is replaced whole before its shorter domain and a replacement is never matched again. One map line covers a private text's other spellings: it matches in any letter case (the letters A to Z), even inside longer words, so choose distinctive map texts; and each backslash or slash in it matches a slash, a backslash or a run of backslashes such as the doubled one in code strings. The replacement keeps the letter case the map gives it, and each of its separators is written as the matched text's first one, so a doubled-backslash string stays doubled; a private text without a separator gets its replacement exactly as written. Other path forms, such as `/mnt/c/...` or encoded separators, need their own map line or a map line for the shared part, and the `--public` texts are skipped only as written. Files holding a NUL byte are binary: their contents are copied unchanged.
 

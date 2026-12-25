@@ -64,7 +64,7 @@ function whole({ plan: p, tall, state, others, failed, works }) {
       [left, 0, front],
       [right + 0.2, 0, front],
       [left, 4, 1],
-      [right + 0.3, p.crown.y + (tall ? 1.1 : 1.3), 0],
+      [right + 0.3, p.crown.y + (tall ? 1.1 : 2.1), 0], // wide: the buttons of the page hang in this corner
       [p.top.x0, p.height, p.top.z1 - 0.8],
       [p.top.x1, p.height, p.top.z1 - 0.8],
     ];

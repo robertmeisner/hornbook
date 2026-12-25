@@ -18,7 +18,7 @@ import { errorView, taskTitles } from './ui-backlog.mjs';
 import { bar, chip, dash, details, escapeHtml as esc, howLink, newTab, panel, sign, signOf, stableLink, table, taskLink as taskPart } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
-import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
+import { artifactHref, artifactView, DETAIL_STYLE, pictureLinks, runDetail, runSources, runStop } from './ui-run-detail.mjs';
 import { NO_REASON, UNSUCCESSFUL, cancellation, namesTask, runReason, saysMore, stoppedStep, taskOfRun } from './ui-run-reason.mjs';
 import { settledFacts } from './ui-run-head.mjs';
 import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, chipGroup, counts, pagerLine, runCells, runHref, runList, settledRow, taskTitle, workflowName } from './ui-run-row.mjs';
@@ -29,7 +29,7 @@ import { TRACK_SCRIPT, definitionsOf, drawnSteps, trackRow } from './ui-overview
 import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { closedLanes } from './lane.mjs';
 import { landingPump } from './ui-pump.mjs';
-import { LANDING_STYLE, closedLandings, findLanding, landingCells, landingHref, landingMatches, landingReads, landingView, openLanding } from './ui-landing.mjs';
+import { LANDING_STYLE, closedLandings, findLanding, landingCells, landingHref, landingMatches, landingReads, landingView, openLanding, pictureView } from './ui-landing.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { landedPrefix } from './metrics-landings.mjs';
 import { releasePath } from './project.mjs';
@@ -486,9 +486,9 @@ function runsTable(project, journal, rows, opened, now, under) {
 <td class="num">${dash('a landing records no tokens')}</td><td class="num">${dash('a landing records no cost')}</td>
 <td><a class="run-pick" href="${landingHref(project, r.landing)}" aria-label="Inspect landing ${esc(r.landing)}">Inspect</a></td></tr>`;
   const results = runMedia(project, journal, rows.slice(0, FOLD_AT));
-  const tr = (r, index) => r.landing ? landing(r) : `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === opened ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
+  const tr = (r, index) => r.landing ? landing(r) : `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === opened ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, { ...r, beside: index < FOLD_AT ? runResults(project, r.run, results.get(r.run)) : '' }, now).join('')}
 <td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td>
-<td><button type="button" class="run-pick" aria-expanded="${r === opened}" aria-label="Steps of run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Steps</button>${index < FOLD_AT ? runResults(project, r.run, results.get(r.run)) : ''}</td></tr>${under(r)}`;
+<td><button type="button" class="run-pick" aria-expanded="${r === opened}" aria-label="Steps of run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Steps</button></td></tr>${under(r)}`;
   // DH-1372: the table scrolls sideways in its own box on a wide window; on a phone its rows are two lines (DH-1837).
   return runList('runs', LIST_HEADERS, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.indexOf(opened) >= FOLD_AT });
 }
@@ -996,8 +996,9 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, run, sources
   const what = quota ? QUOTA_REASON : items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;
   const pause = paused ? `<p class="outcome-paused">Paused since ${at(stamp(quota?.waitingSince) ?? waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
   const node = endNode(nodes);
-  const stop = stopped || (paused && !quota) ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null, why?.messages) : null;
-  const facts = [stopped && !(unread && why.sentence === NO_REASON) && ['Why it stopped', `${esc(why.sentence)}${stop.why && saysMore(why.full, why.sentence) ? `<details class="more"><summary>Full message</summary>${stop.why}</details>` : ''}`],
+  const linked = pictureLinks(sources, (rel) => artifactHref(project, id, rel), why?.full);
+  const stop = stopped || (paused && !quota) ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null, why?.messages, linked) : null;
+  const facts = [stopped && !(unread && why.sentence === NO_REASON) && ['Why it stopped', `${linked(why.sentence)}${stop.why && saysMore(why.full, why.sentence) ? `<details class="more"><summary>Full message</summary>${stop.why}</details>` : ''}`],
     newer && ['Newer run', newer], !newer && stop?.next && ['What next', stop.next], ...head].filter(Boolean);
   return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Run"${state === 'cancelled' ? ' data-state="cancelled"' : ''}>
 <p class="run-summary">${runSummary(project, { workflow: heading, task, title, id, going, summary })}</p>${live ? stepsBar(summary) : ''}
@@ -1143,7 +1144,7 @@ const WORKFLOW_STYLE = `
 .unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:var(--radius);font-size:var(--text-md)}
 .muted{color:var(--muted);font-size:var(--text-sm);font-weight:400}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 20px}
-.runs-main{flex:3 1 700px;min-width:0}
+.runs-main{flex:3 1 780px;min-width:0}
 :is(.all-runs,.unavailable)+.all-runs{margin-top:24px}
 @media (max-width:760px){.all-runs table.run-list td{vertical-align:baseline}}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
@@ -1172,7 +1173,9 @@ details.fold{margin:8px 0 0}
 .runs-main table.runs{font-size:var(--text-sm)}
 .runs-main table.runs td:last-child:not([colspan]){width:1%;padding-right:8px}
 .runs-main .ov-over{max-width:10ch;white-space:normal}
-.runs-main table.runs td:nth-child(2){white-space:normal}
+.runs-main table.runs td:is(:nth-child(2),:nth-child(5),:nth-child(6)){white-space:normal}
+.runs-main table.runs td:nth-child(5){min-width:7ch}
+.runs-main table.runs :is(th,td):first-child:not([colspan]){width:36%}
 .runs-main .ov-usual{display:grid;grid-template-columns:minmax(4em,max-content)}
 }
 .runs a.run-results{display:inline-block;white-space:nowrap;padding:3px 7px;border-radius:var(--radius-pill);background:var(--accent-soft);color:var(--text);font-weight:700;text-decoration:underline}
@@ -1257,7 +1260,8 @@ export const WORKFLOWS_VIEW = {
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
   help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. With reports of your other systems connected, Workflows under All projects opens Runs on all systems: what runs now in every project and system, then the earlier runs. Click a row outside its links, or Steps at its end, to open the run\'s step graph right under it, with its facts and timings beside the list; do it again to close it. Back returns to what was open before. A run in progress shows a strip of its steps under its row, on a phone the number of steps done; a faint step\'s state is not known here. Task opens the task and Workflow opens the full run. Filter by task with its id in any case or its bare number; a run someone cancelled stands under Cancelled only. The run list and the strip above it update every 15 seconds while you look at the page, along with the panel. An opened row stays open while it is on this page. With no row open the panel shows the newest matching active run, or nothing if there are no active runs. The title and header card of a run in progress update every 15 seconds too. The full run page reloads when the step changes, a step ends or Hornbook records the verdict. The strip shows delivery runs settled today UTC and their pass rate across all filters. Time and cost are medians of available measurements among the newest 100 delivery runs today. Only runs recorded as hornbook-selftest count separately as diagnostics. Follow their count to see all self-test results. To see the run id, hover a run\'s workflow for its run id. Each run is the same row here, on the Overview\'s Running now and on a task\'s page: Task with its title, Workflow, State, Step, When and Elapsed. A workflow shows without its leading hornbook-, as task; hover it for the full name. On a phone each row reads as two lines: the task first, then the other cells, muted and joined by \' · \', a dash-only cell left out. The first 8 rows show and the rest fold behind Show N more in the same table; it opens itself when it holds the opened run and stays open across the update. The range line counts the runs in progress as the first rows of page 1. When reads as \'9 min ago\', the start of a run in progress or the end of a settled one; hover it for the exact time. Durations read as \'9 min 35 s\'. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon. A stopped run says why in one sentence with the full message folded below it and links the newer run of its task, and a settled build says what was decided about it and which files changed. In the log, click a step\'s name to read only its lines. Featured results show selected images, audio and video kept after raw cleanup. Open an image or use the playback controls.',
   route: async ({ project, parts, query, ctx, read }) => {
-    const landing = parts.length === 5 && parts[3] === 'landing';
+    const picture = parts.length === 6 && parts[3] === 'landing' && parts[5] === 'picture';
+    const landing = picture || (parts.length === 5 && parts[3] === 'landing');
     const artifact = parts.length >= 7 && parts[3] === 'run' && parts[5] === 'artifact';
     const def = parts.length === 5 && parts[3] === 'def';
     if (parts[2] !== 'workflows' || !(parts.length === 3 || (parts.length === 5 && parts[3] === 'run') || artifact || def || landing)) return null;
@@ -1266,7 +1270,9 @@ export const WORKFLOWS_VIEW = {
       // DH-2275: the reads the page needs are warmed first, so the page reads nothing itself.
       const now = ctx?.now ?? Date.now();
       const record = findLanding(project, parts[4], now);
-      if (!record) throw new Error('No such landing.');
+      const shown = record && picture && pictureView(project, record, { q: String(query?.get('q') ?? '').slice(0, 200), now });
+      if (!record || (picture && !shown)) throw new Error('No such landing.');
+      if (picture) return shown;
       const pump = record.state?.stage === 'checks passed' ? await landingPump(project.dir, now) : null;
       return landingView(project, record, { read: await fromMemory(project, read, landingReads(project, record)), now, pump });
     }

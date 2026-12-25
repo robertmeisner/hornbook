@@ -666,6 +666,7 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .why-scroll{margin:4px 0 0;max-height:320px;overflow:auto;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm)}.why-list{margin:0;padding:8px 10px 0 28px}
 /* DH-2932: the mark sticks to the lower edge while the list goes on below; at its end the plain strip after the list covers it. */
 .why-list::after{content:"More below ↓";display:block;position:sticky;bottom:0;height:24px;margin:0 -10px 0 -28px;background:linear-gradient(transparent,var(--panel-2) 40%);color:var(--muted);font-size:var(--text-xs);font-weight:600;line-height:28px;text-align:center}
+.outcome-facts .why-scroll{display:block}
 .why-scroll::after{content:"";display:block;position:relative;z-index:1;height:24px;margin-top:-24px;background:var(--panel-2)}
 .loaded,.attached,.step-facts{font-size:var(--text-sm);margin:6px 0}.step-facts{font-variant-numeric:tabular-nums}
 .sources{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:var(--text-xs)}.sources li{padding:2px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2)}.sources li.unavailable{margin:0;border-color:transparent}

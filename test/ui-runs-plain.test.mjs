@@ -1,15 +1,19 @@
 // DH-2932: the Workflows list, a run's page and the Overview say plainly how a run ended, from run journals and run
-// records as `hb run --cancel` and a usage limit leave them. The pages are drawn in this process from fixture folders
-// with a fixed clock: no server, no network, no model and no Archon.
+// records as `hb run --cancel` and a usage limit leave them; the picture of a silent check opens from the page of its run
+// or landing; and the list gives a title its room. The first cases call the views in this process on fixture folders with
+// a fixed clock, the others ask one page server (ui-runs-plain-shop.mjs), two of them in a headless browser, which are
+// skipped with the lookup's reason where there is none. No network, no model and no Archon.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before, describe } from 'node:test';
 import { statePath } from '../src/names.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
+import { drawn, findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
 import { noMetrics, noRuns } from './ui-page-helpers.mjs';
-import { MIN, T0, box, iso, writeJournal } from './ui-workflow-helpers.mjs';
+import { LONG_TITLE, PICTURE, shop } from './ui-runs-plain-shop.mjs';
+import { MIN, T0, box, get, iso, page as read, writeJournal } from './ui-workflow-helpers.mjs';
 
 const RUN = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const text = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -84,4 +88,88 @@ test('a run stopped at a usage limit without a name says it was stopped, and one
   assert.match(why(page), /^Cancelled after the step implement had failed: /);
   assert.match(badge(await route(project, ['run', RUN(2)])), /Blocked$/);
   assert.match(text(await overview(project)), /1 cancelled/);
+});
+
+// ---- the served pages ----
+
+describe('the pages as the panel serves them', () => {
+  // The page and the browser end in the suite's own hook, before the file's leak check runs.
+  const ends = [];
+  let f;
+  before(async () => { f = await shop({ after: (end) => ends.push(end) }); });
+  after(async () => { for (const end of ends.reverse()) await end(); });
+  const LIST = '/p/shop/workflows';
+  const hrefOf = (html, words) => new RegExp(`<a[^>]* href="([^"]+)"[^>]*>${words}</a>`).exec(html)?.[1];
+
+  test("a run's page opens the picture of its silent check with a click, and one from elsewhere stays plain text", async () => {
+    const own = await read(f.url, `${LIST}/run/${RUN(3)}`), link = hrefOf(own, 'unit\\.log\\.quiet\\.txt');
+    assert.ok(link, 'the sentence links the picture');
+    assert.ok((await read(f.url, link)).includes(PICTURE), 'the panel answers with its text');
+    const other = await read(f.url, `${LIST}/run/${RUN(4)}`);
+    assert.match(text(other), /stood still for 900 s; picture .*unit\.log\.quiet\.txt/, 'the page names the picture');
+    assert.equal(hrefOf(other, '[^<]*quiet\\.txt'), undefined, 'without a link');
+    assert.notEqual((await get(new URL(link.replace(RUN(3), RUN(4)), f.url))).status, 200, 'the same address in the other run answers nothing');
+  });
+
+  test('a landing says what to do about a silent check and opens its picture, and one from elsewhere is not served', async () => {
+    const own = await read(f.url, `${LIST}/landing/silent`);
+    assert.match(text(own), /What to do If it was still working without printing, set a larger checkQuietSeconds .* otherwise find what it waited for\./);
+    assert.ok((await read(f.url, hrefOf(own, 'See what it was waiting for'))).includes(PICTURE), 'the panel answers with its text');
+    const other = await read(f.url, `${LIST}/landing/elsewhere`);
+    assert.match(text(other), /Picture: \S*elsewhere\S*unit\.log\.quiet\.txt/, 'the path as plain text');
+    assert.equal(hrefOf(other, 'See what it was waiting for'), undefined);
+    assert.equal((await get(new URL(`${LIST}/landing/elsewhere/picture`, f.url))).status, 404);
+  });
+
+  const { binary, reason } = findBrowser();
+  describe('drawn', { skip: binary ? false : reason }, () => {
+    let browser;
+    before(async () => { browser = await openBrowser(binary); ends.push(() => browser.close()); });
+    const at = (rel, width, fn) => inPage(browser, new URL(rel, f.url).toString(), { width, scheme: 'light' }, fn);
+
+    test('the list gives a title its room beside a run with Results, and cuts nothing off at 1440, 1024 and 390 px', async () => {
+      const look = () => {
+        const box = document.querySelector('.runs-scroll'), titles = [...document.querySelectorAll('table.run-list .run-title')];
+        return { sideways: [document.documentElement.scrollWidth - innerWidth, box.scrollWidth - box.clientWidth], results: document.querySelectorAll('.run-results').length,
+          columns: [...document.querySelectorAll('table.run-list th')].map((th) => th.getBoundingClientRect().width),
+          titles: titles.map((el) => ({ words: el.textContent, lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)), cut: el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' })) };
+      };
+      assert.equal(LONG_TITLE.length, 80);
+      const wide = await at(LIST, 1440, look);
+      assert.equal(wide.results, 1, 'one row has Results');
+      assert.ok(wide.columns[0] >= 280, `the title's column is ${wide.columns[0]} px wide`);
+      assert.equal(Math.max(...wide.columns), wide.columns[0], 'the widest of the list');
+      const long = wide.titles.filter((x) => x.words === LONG_TITLE);
+      assert.equal(long.length, 3);
+      for (const x of long) assert.ok(x.lines <= 3, `a title of 80 letters takes ${x.lines} lines`);
+      for (const [width, seen] of [[1440, wide], [1024, await at(LIST, 1024, look)], [390, await at(LIST, 390, look)]]) {
+        assert.ok(seen.sideways.every((px) => px <= 0), `${width} px: scrolls sideways by ${seen.sideways}`);
+        assert.ok(seen.titles.every((x) => !x.cut), `${width} px: a title is cut off`);
+      }
+      const found = await drawn(browser, 'Workflows list', new URL(LIST, f.url).toString(), { widths: [1440, 1024, 390], schemes: ['light'] });
+      assert.deepEqual(found.map((d) => d.line), []);
+    });
+
+    test('a long message shows that more follows until its end, on a phone and on a wide window', async () => {
+      const look = async () => {
+        const fold = [...document.querySelectorAll('details')].find((d) => d.querySelector('summary').textContent === 'Full message');
+        fold.open = true;
+        const box = fold.querySelector('.why-scroll'), line = box.querySelector('li');
+        box.scrollIntoView({ block: 'center' });
+        // The mark belongs to the list; the strip that covers it at the end belongs to the box.
+        const seen = () => new Promise((done) => requestAnimationFrame(() => {
+          const b = box.getBoundingClientRect(), under = document.elementFromPoint(b.left + b.width / 2, b.bottom - 8);
+          done(under === box ? 'nothing' : getComputedStyle(under, '::after').content);
+        }));
+        const start = await seen(); box.scrollTop = 60; const middle = await seen(); box.scrollTop = box.scrollHeight; const end = await seen();
+        const last = [...box.querySelectorAll('li')].at(-1).getBoundingClientRect().bottom;
+        return { start, middle, end, whole: last <= box.getBoundingClientRect().bottom, share: line.getBoundingClientRect().width / box.clientWidth };
+      };
+      for (const width of [390, 1440]) {
+        const { share, ...marks } = await at(`${LIST}/run/${RUN(3)}`, width, look);
+        assert.deepEqual(marks, { start: '"More below ↓"', middle: '"More below ↓"', end: 'nothing', whole: true }, `${width} px`);
+        assert.ok(share > 0.8, `${width} px: the message uses ${share} of its box`);
+      }
+    });
+  });
 });

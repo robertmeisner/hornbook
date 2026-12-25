@@ -4,7 +4,7 @@
 // known is null, and a thing of which a required number is not known is null as a whole.
 import { dayOf } from './days.mjs';
 import { minutes } from './draw.mjs';
-import { first, sentence, stations, told, working, worthTelling } from './now.mjs';
+import { first, landingNow, sentence, stations, told, working, worthTelling } from './now.mjs';
 import { HOUR, moves } from './past.mjs';
 
 // The ten stations of a world with their names and `one` task there. `place` is the station of the plain page, whose
@@ -129,8 +129,10 @@ export function worldFacts({ now, history, finished, key, past = false }) {
       holder: task.holder ? String(task.holder) : null, agent: run ? `agent:${run.id}` : null, since: sinceOf(task, place, station, kind), stopped: Boolean(run?.stopped),
     };
   }));
-  const at = new Map(tasks.map((x) => [x.key, x.station])), agents = p.runs.map((run) => agentOf(run, at.get(run.task))), landing = landingOf(p.landing);
-  const done = past ? finished.countAt(t) : finished.list.length, went = moves(record, t - HOUR, t), busy = working(p).length + (p.landing ? 1 : 0);
+  // A task that is off the list and in the finished work is done; one that is only off the list is not known.
+  const over = (id) => { const f = finished.get(id); return f && (!past || (f.time ?? -Infinity) <= t) ? 'done' : undefined; };
+  const at = new Map(tasks.map((x) => [x.key, x.station])), agents = p.runs.map((run) => agentOf(run, at.get(run.task) ?? over(run.task))), landing = landingOf(landingNow(p));
+  const done = past ? finished.countAt(t) : finished.list.length, went = moves(record, t - HOUR, t), busy = working(p).length + (landing ? 1 : 0);
   const today = finished.days.find((d) => d.day === dayOf(t))?.items.filter((x) => x.time <= t || !past).length ?? 0;
   const state = {
     at: iso(t), time: t, past, project: { key, name: p.name, release: p.release, needsYou: past ? null : p.waiting },
@@ -143,7 +145,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
     done: { count: done, listed: done, today }, computer: null, testPlaces: null,
     others: past ? [] : now.projects.filter((x) => x !== p && x.runs && x.tasks).map((x) => ({
       key: x.key, name: x.name, release: x.release, needsYou: x.waiting, agents: working(x).length, stopped: x.runs.length - working(x).length,
-      landing: Boolean(x.landing), failed: x.landing ? failuresOf(x.landing).length : 0, open: x.tasks.length, done: null,
+      landing: Boolean(landingNow(x)), failed: landingNow(x) ? failuresOf(x.landing).length : 0, open: x.tasks.length, done: null,
     })),
   };
   return { state, flows: flowsOf(went), project: p };
@@ -193,9 +195,10 @@ export function worldMoments(was, is) {
     add(broke ? 'agent-stop' : 'agent-end', id, old?.station ?? still.get(e.task)?.station ?? 'version', broke ? 'bad' : 'plain', told(e, is.project).text, { agent: id, task: e.task ?? null }, e.at);
   }
 
+  const closed = new Set(events.filter((e) => e.step === 'close').map((e) => e.task)), joined = (id) => (still.has(id) ? still.get(id).station === 'accept' : !closed.has(id));
   const l = b.landing, old = a.landing?.key === l?.key ? a.landing : null;
   for (const e of fresh.filter((x) => x.kind === 'landing')) {
-    const { text } = told(e, is.project), brought = e.outcome === 'landed in part' ? e.tasks.filter((id) => !['waiting', 'landing'].includes(still.get(id)?.station)) : e.tasks;
+    const { text } = told(e, is.project), brought = e.outcome === 'landed in part' ? e.tasks.filter(joined) : e.tasks;
     if (e.outcome === 'given up') add('dropped', 'landing', 'landing', 'bad', text, { tasks: e.tasks }, e.at);
     else if (e.outcome !== 'failed') add('landed', 'landing', 'landing', 'good', text, { tasks: brought }, e.at);
     else if (![a.landing, l].some((x) => x?.key === e.id && x.failed.length)) add('test-failed', 'landing', 'landing', 'bad', text, { files: ['the full check'] }, e.at);

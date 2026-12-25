@@ -45,7 +45,7 @@ class GlowingReef {
 
   // ----- what is told -----
   show(state, { flows, since, moments, past, fast, instant }) {
-    const { kit, names, story, whale } = this, end = instant || kit.still ? null : outcome(this.state?.landing, state); if (instant) story.calm();
+    const { kit, names, story, whale } = this, end = instant || kit.still ? null : outcome(this.state?.landing, state, this.book); if (instant) story.calm();
     story.fast = Boolean(fast); this.state = state; if (!this.reef) this.#build(state);
     this.reef.tell(state.done.count, state.done.today, instant); story.landed(end); whale.tell(state.landing, instant);
     if (instant) whale.frame(0.001); this.swarm.tell(state, instant, story.fast); if (end?.landed.length) this.swarm.hold(end.landed);

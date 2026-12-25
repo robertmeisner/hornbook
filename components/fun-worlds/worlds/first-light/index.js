@@ -30,7 +30,7 @@ class FirstLight {
       { id: 'station:landing', at: v([0, 0, 0]), size: 4.4, label: false },
       { id: 'station:version', at: v(CROWN), size: 1.5, label: false },
       { id: 'station:accept', at: v(onArm(0.075, 0, 1)), size: 1.8, side: 'below', anchor: tall ? v(EXIT_NAME) : undefined },
-      { id: 'station:done', at: v(onArm(tall ? 0.34 : 0.2, 0.7, 0)), size: 3, side: 'above' }];
+      { id: 'station:done', at: v(tall ? onArm(0.2, -0.7, 0) : onArm(0.16, 0, 0)), size: 3, side: 'above' }];   // clear of the page's buttons
     this.star = { id: '', at: this.fixed[2].at, size: 1.45, label: !tall, side: 'right' };          // the active version by its number
     this.kept = { id: 'extra:milestone', at: v(tall ? onArm(0.062, 1.55, 1) : onArm(0.085, 1.05, 1)), size: 0.95, label: false };
     this.entry = v(onLight(0, this.light));

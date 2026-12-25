@@ -2,7 +2,7 @@
 // that fills with the tasks standing there; a way between two stations is a bed as wide as what went it in the last day,
 // with dots that run closer and faster the more went it in the last hour. The page is given `view`: the history, the
 // time shown (null is now), the way whose tasks are listed and whether the replay plays.
-import { STATIONS, stations, working, worthTelling } from './now.mjs';
+import { STATIONS, landingNow, stations, working, worthTelling } from './now.mjs';
 import { escape, folded, landingPage, minutes, page, part, several, taskPage, thing, unbroken } from './draw.mjs';
 import { DAY, HOUR, PLACES, amount, ways } from './past.mjs';
 
@@ -69,7 +69,7 @@ export function flow(state, view) {
   const board = ({ stages }) => (one ? page(one.key, `tasks?layout=board#stage-${stages[0] ?? 'VERIFY'}`) : '/overview#tasks-per-stage');
   const rows = STATIONS.map((s, i) => {
     const tasks = known.flatMap(({ project, at, busy }) => at[i].tasks.map((task) => ({ ...task, project, busy: busy.has(task.id) }))).sort((a, b) => b.busy - a.busy);
-    const landing = s.name === 'Landing' && state.projects.find((p) => p.landing);
+    const landing = s.name === 'Landing' && state.projects.find(landingNow);
     return station(s.name, i, s, tasks, known.length ? tasks.length : null, landing ? landingPage(landing.key, landing.landing.id) : board(s));
   });
   const done = view.history ? list.filter((w) => w.to === 'Done').reduce((n, w) => n + w.day.length, 0) : null;

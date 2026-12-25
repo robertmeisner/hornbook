@@ -3,7 +3,7 @@
 // in `data-key` and says in `aria-description` what it is and what comes next (page.mjs shows those words in a bubble).
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { agoOf, clockOf, flow, nowOf, strip } from './flow.mjs';
-import { first, sentence, told, working, worthTelling } from './now.mjs';
+import { first, landingNow, newest, sentence, told, working, worthTelling } from './now.mjs';
 import { amount } from './past.mjs';
 
 const SHOWN = { waits: 3, lately: 6 };
@@ -80,13 +80,13 @@ function agents(state, view) {
 }
 
 function landings(state) {
-  const cards = state.projects.filter((p) => p.landing).map((project) => {
+  const cards = state.projects.filter(landingNow).map((project) => {
     const l = project.landing, at = l.steps.indexOf(l.step), next = l.steps[at + 1];
     const files = l.done === null ? '' : `${l.done}${l.all === null ? '' : ` of ${l.all}`} test files done`;
     const bar = l.all ? `<span class="fun-bar" aria-hidden="true"><i style="width:${Math.min(100, (l.done / l.all) * 100).toFixed(1)}%"></i></span>` : '';
     const about = `A landing brings finished tasks into ${project.name} together, after the checks have passed on all of them. ${l.failed ? 'Its check failed, so somebody repairs it before it goes on.' : next ? `Next step: ${next.toLowerCase()}.` : l.steps.length ? 'After this step the tasks are in the project.' : ''}${l.left === null && l.done !== null ? ' How long it still takes is not known.' : ''}`;
     return thing(`fun-lane${l.failed || l.failures.length ? ' trouble' : ''}`, `landing:${project.key}`, landingPage(project.key, l.id), about,
-      `<span class="fun-who"><b>${unbroken(escape(list(l.tasks))) || 'No task yet'}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
+      `<span class="fun-who"><b>${unbroken(escape(list(l.tasks)))}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
       + `${l.steps.length ? `<span class="fun-steps">${l.steps.map((s, i) => `<span class="${i < at ? 'done' : i === at ? 'now' : ''}">${escape(s)}</span>`).join('')}</span>` : ''}`
       + `${l.doing ? `<span class="fun-step">${escape(l.doing)}</span>` : ''}${bar}`
       + `<span class="fun-quiet">${[files, minutes(l.minutes) && `${minutes(l.minutes)} so far`, l.left !== null && (l.left ? `about ${minutes(l.left)} left` : 'longer than the last one took')].filter(Boolean).join(' · ')}</span>`);
@@ -96,19 +96,13 @@ function landings(state) {
 
 const NEXT = { run: 'Its page shows each step and how it ended.', landing: 'Its page shows what landed and how the checks went.', version: 'New runs start on this version.', accepted: 'The task is done.', step: 'The task’s page shows it with everything before it.' };
 function lately(state, view) {
-  const seen = new Set();
-  const items = state.projects.flatMap((project) => project.lately.filter(worthTelling).map((event) => ({ event, project }))).sort((a, b) => (a.event.at < b.event.at ? 1 : -1))
-    // The records of one task are one line, the newest.
-    .filter(({ event, project }) => {
-      if (event.kind !== 'step' && event.kind !== 'accepted') return true;
-      const key = `${project.key}:${event.task}`;
-      return !seen.has(key) && seen.add(key);
-    });
+  const since = (event) => Math.max(0, Math.floor((Date.parse(state.at) - Date.parse(event.at)) / 60000)), down = (a, b) => (a.at < b.at ? 1 : -1);
+  const items = state.projects.flatMap((project) => newest(project.lately.filter(worthTelling).sort(down), since).map((event) => ({ event, project }))).sort((a, b) => down(a.event, b.event));
   if (!items.length) return '';
   const row = ({ event, project }) => {
     const { text, kind, task } = told(event, project), key = `lately:${project.key}:${event.kind}:${event.id ?? event.task ?? event.release}:${event.at}`;
     const href = event.kind === 'run' ? runPage(project.key, event.id) : event.kind === 'landing' ? landingPage(project.key, event.id) : event.kind === 'version' ? page(project.key, 'setup') : taskPage(project.key, task);
-    const ago = Math.max(0, Math.floor((Date.parse(state.at) - Date.parse(event.at)) / 60000));
+    const ago = since(event);
     return `<li data-key="${escape(key)}">${thing(`fun-event ${kind}`, key, href, `${several(state) ? `This happened in ${project.name}. ` : ''}${NEXT[event.kind]}`, `${unbroken(escape(text))} <span class="fun-quiet">${ago ? `${minutes(ago)} ago` : 'just now'}</span>`)}</li>`;
   };
   return part('lately', past(view) ? 'In the ten minutes before' : 'In the last ten minutes', folded('lately', items, SHOWN.lately, (rows) => (rows.length ? `<ul class="fun-events">${rows.map(row).join('')}</ul>` : '')));
@@ -140,7 +134,7 @@ export function headline(state, view) {
 // `view` is what the page adds to the state (flow.mjs names it); without it the state of now is drawn alone.
 export function draw(state, view = {}) {
   const shown = known(state, view);
-  const busy = view.history ? amount(view.history, Date.parse(state.at)) : state.projects.reduce((n, p) => n + working(p).length + (p.landing ? 1 : 0), 0);
+  const busy = view.history ? amount(view.history, Date.parse(state.at)) : state.projects.reduce((n, p) => n + working(p).length + (landingNow(p) ? 1 : 0), 0);
   return `${headline(state, view)}<span class="fun-pulse${busy ? '' : ' still'}" style="--beat:${(6 / Math.sqrt(busy || 1)).toFixed(1)}s" aria-hidden="true"></span>`
     + `<div class="fun-parts" data-key="parts">${PARTS.map((draws) => draws(shown, view)).join('')}</div>${strip(view)}`;
 }

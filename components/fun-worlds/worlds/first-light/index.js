@@ -1,6 +1,7 @@
 // index.js: First Light. Work comes in as white light, passes the lenses of the stations, lands in the prism and leaves it as stars.
 import * as THREE from 'three';
 import { near } from '../../stage/kit/ease.js';
+import { LeftOut } from '../../stage/kit/left-out.js';
 import { Arm } from './arm.js';
 import { Crew } from './crew.js';
 import { Heart } from './heart.js';
@@ -35,6 +36,7 @@ class FirstLight {
     this.kept = { id: 'extra:milestone', at: v(tall ? onArm(0.062, 1.55, 1) : onArm(0.085, 1.05, 1)), size: 0.95, label: false };
     this.entry = v(onLight(0, this.light));
     this.since = { id: 'extra:since', at: v(onLight(this.light.at[0] + 6, this.light)), size: 0.9, label: true, side: 'above' };
+    this.crowd = new LeftOut(kit, v(onLight(this.light.at[0] + 6, this.light)), 'There are more than the lenses and the prism can hold');
   }
   /** The lines of the ways. One that nobody expected is laid when somebody takes it; its line goes with the next that is laid. */
   #lay(names) {
@@ -143,6 +145,7 @@ class FirstLight {
     const out = this.state.landing ? [this.fixed[0]] : [this.fixed[1]];
     const { release, needsYou } = this.state.project; out.push(...this.fixed.slice(2), this.kept);
     if (release) out.push(this.star); if (needsYou) out.push(this.waits.thing, this.waits.bodies); if (this.since.words) out.push(this.since);
+    this.crowd.things(out, this.crew.left);
     this.crew.things(out); if (this.tall) this.#short(out); out.push(...this.streams.things()); this.others.things(out); return out;
   }
   /** A phone shows nine names. Beside the alarm of an agent that stopped there is no room for all stations, so the first two share a name.

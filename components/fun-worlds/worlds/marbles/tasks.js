@@ -1,6 +1,7 @@
 // tasks.js: the open tasks as marbles. Each lies where its task stands (in the bowl, in a tray, on the stage of its agent, in the wagon) and rolls along
 // the rails when the task moves on: slowly where it is flat, fast where it falls.
 import * as THREE from 'three';
+import { LeftOut } from '../../stage/kit/left-out.js';
 import { MARBLE, bowlful, heap, queue } from './heaps.js';
 import { goesBack } from './ways.js';
 
@@ -65,6 +66,8 @@ export class Tasks {
   }
   setPlan(plan, paths) {
     this.plan = plan;
+    const { readyBin: bin, top } = plan;
+    this.crowd = new LeftOut(this.kit, { x: (bin.x0 + bin.x1) / 2, y: top.y, z: top.z1 }, 'The machine has no more marbles');
     this.ways = Object.fromEntries(Object.entries(plan.ways).map(([name, w]) => [name, rolling(paths[name], w.lift)]));
   }
 
@@ -139,6 +142,7 @@ export class Tasks {
     if (step) for (const a of this.cast) if (!a.trip && (a.stage ? a.stage.high : ON_TOP.has(this.spots.get(a.id)?.station))) a.at.y += step;
     this.cast.frame(dt, kit.pace);
     this.lifting = false;
+    this.left = 0;
     for (const a of this.cast) {
       const m = this.#turn(a),
         hot = kit.marked(a.id),
@@ -155,7 +159,7 @@ export class Tasks {
       if (a.leaving && a.trip) this.lifting = true;
       if (r < 0.01) continue;
       V.set(a.at.x, a.at.y + (way ? MARBLE * 0.9 * Math.sin(Math.min(1, a.trip.k) * Math.PI) : 0), a.at.z);
-      marbles.add(V, r, colour, a.data.stopped ? 0.5 : hot ? 0.45 : way * 0.35, m);
+      if (!marbles.add(V, r, colour, a.data.stopped ? 0.5 : hot ? 0.45 : way * 0.35, m) && !a.leaving) this.left++;
       // one that goes back rolls in an amber light, so that a repair is seen on its way
       if (back) lights.glow(V, r * 5.5, ink.amber, 1);
       else if (way || a.data.stopped || hot) lights.glow(V, r * 3.2, colour, a.data.stopped ? 0.7 : 0.45);
@@ -186,6 +190,7 @@ export class Tasks {
     return this.cast.get(id)?.at ?? null;
   }
   things(out) {
+    this.crowd.things(out, this.left);
     for (const a of this.cast) {
       if (a.leaving) continue;
       let e = this.entries.get(a.id);

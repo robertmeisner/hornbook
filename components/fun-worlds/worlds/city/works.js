@@ -7,7 +7,8 @@ import { berth, cells, idleAt, keep, onBridge, roomFor, stack } from './places.j
 
 const PLOTS = { refine: 3.3, build: 4.3, review: 4.6, waiting: 1.75, accept: 1.75 }, HOUSES = new Set(['refine', 'build', 'review']),
   QUEUES = new Set(['waiting', 'accept']), HALF = 0.85, TRUCK = 0.72; // half a room is so long; a truck of the convoy is smaller by this
-/** How many of each shape there may be. shortcut: more than twice the fullest day on record; what is above it is not drawn, but still found. */
+/** How many of each shape there may be. shortcut: more than twice the fullest day on record; what is above it is not drawn, but still found, and a
+ *  sign says how many tasks that are (`left`). */
 const MOST = { room: 900, truck: 400, boat: 200, mast: 200, arm: 200, copter: 200, rotor: 200, lampFoot: 200, lampHead: 200, sheet: 200, plot: 300 };
 const C = {}, turnTo = (a, b) => a + ((((b - a + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
 
@@ -96,14 +97,15 @@ export class Works {
   frame(dt, t) {
     const { kit } = this; for (const c of Object.values(this.crowds)) c.begin();
     this.tasks.frame(dt, kit.pace); this.agents.frame(dt, kit.pace);
-    for (const a of this.tasks) this.#task(a, dt, t);
+    this.left = 0;
+    for (const a of this.tasks) { this.asked = this.drawn = 0; this.#task(a, dt, t); if (this.asked && !this.drawn && !a.leaving) this.left++; }
     this.crew.frame(dt);
   }
   /** After everything that uses these shapes has drawn: the crane of the city, the fisherman's boat. */
   end() { for (const c of Object.values(this.crowds)) c.end(); }
 
   put(name, at, size, turn, colour, light = 1, wire = 0, panes = 0, hot = 0) {
-    const c = this.crowds[name]; c.set('aLook', c.add(at, size, turn, colour), light, wire, panes, hot);
+    const c = this.crowds[name], i = c.add(at, size, turn, colour); c.set('aLook', i, light, wire, panes, hot); this.asked++; if (i >= 0) this.drawn++;
   }
   boat(at, size, turn, colour) { this.put('boat', at, size, [0, turn, 0], colour, 1); }
   person(at, size) {

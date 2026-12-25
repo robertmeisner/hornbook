@@ -107,6 +107,7 @@ export class Fleet {
       t = kit.t,
       bob = kit.still ? 0 : Math.min(1, kit.work * 1.6);
     this.cast.frame(dt, kit.pace);
+    this.left = 0;
     for (const a of this.cast) {
       const task = a.data,
         moving = a.trip ? Math.sin(Math.min(1, a.trip.k) * Math.PI) : 0,
@@ -135,7 +136,7 @@ export class Fleet {
       const flap = kind === 'bird' ? 0.4 + 0.6 * Math.abs(Math.cos(kit.now * 9)) : 1;
       Q.setFromEuler(E);
       if (rides) this.dragon.tilt(this.slots.get(a.id)?.i ?? 0, Q);
-      bits.put(kind, M.compose(O.set(a.at.x, y, a.at.z), Q, S.set(s, s, s * flap)));
+      if (!bits.put(kind, M.compose(O.set(a.at.x, y, a.at.z), Q, S.set(s, s, s * flap))) && !a.leaving) this.left++;
     }
   }
   /** Beside a chosen agent the boats behind it keep their numbers to themselves, until somebody points at them. */

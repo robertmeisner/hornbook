@@ -1,6 +1,7 @@
 // names.js: the things that can be pointed at, and where the name of each stands.
 import * as THREE from 'three';
 import { near } from '../../stage/kit/ease.js';
+import { LeftOut } from '../../stage/kit/left-out.js';
 import { BOAT, TASK, boatScale } from './places.js';
 import { PEARL } from './swarm.js';
 
@@ -23,6 +24,8 @@ export class Names {
     this.clam = { id: 'extra:clam', at: finds.at, size: 1.6, label: false }; this.guest = { id: 'extra:star', at: world.star, size: 0.9, label: false,
       words: { head: 'A sea star', text: 'It climbs to the newest coral for the feast days' } };
     this.hour = { id: 'extra:hour', at: v(spots.hour), size: 1.2, side: tall ? 'below' : 'right', label: true, rank: 560 };   // before the stations
+    this.crowd = new LeftOut(world.kit, v(tall ? [0, 21, 6] : [-17, 21.6, -3]), 'No more jellyfish and pearls fit into this water',
+      { side: tall ? 'below' : 'right' });
   }
   /** What this moment says of the stations. */
   tell(state, instant) {
@@ -49,6 +52,7 @@ export class Names {
     out.push(state.landing ? this.#landing() : this.#sleeper(), this.done, this.door);
     if (state.project.needsYou) out.push(this.waits); if (state.done.count) out.push(this.clam); if (feast) out.push(this.guest);
     if (currents.gap) { this.hour.words = currents.gap; out.push(this.hour); }
+    this.crowd.things(out, swarm.left);
     // the boats first: names keep off the things at the head of this list
     for (const a of fleet.cast) if (!a.leaving) out.push(this.#boat(a)); for (const a of swarm.cast) if (!a.leaving) out.push(this.#task(a));
     out.push(...currents.things()); for (const d of days) if (d.first < state.done.count) out.push(d); far.things(out); return out;

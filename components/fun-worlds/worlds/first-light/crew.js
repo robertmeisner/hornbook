@@ -79,7 +79,7 @@ export class Crew {
   }
 
   frame(dt) {
-    const { kit } = this; this.plain.lerpColors(kit.ink.violet, kit.ink.pale, COOL); this.gems.begin(); this.lenses.begin();
+    const { kit } = this; this.plain.lerpColors(kit.ink.violet, kit.ink.pale, COOL); this.gems.begin(); this.lenses.begin(); this.left = 0;
     this.tasks.frame(dt, kit.pace); this.#lenses(dt);
     // the light of all journeys together has a limit: ten at once are ten gems and not a glare
     let under = 0; for (const a of this.tasks) if (a.trip) under++; this.calm = 1 / Math.max(1, under / 2.5);
@@ -101,8 +101,9 @@ export class Crew {
       want = inside ? 0 : tight ? SIZE.tight : busy || this.tasks.size < 4 ? SIZE.busy : of > CROWDED ? SIZE.pile : idea ? SIZE.idea : SIZE.one,
       colour = this.stops.has(`${d.key}|${d.station}`) ? kit.ink.red : d.priority || kit.dark ? kit.ink.priority(d.priority) : this.plain;
     a.size = near(a.size ?? want, want, 4, dt); const size = a.size * a.show * (1 + hot * 0.25 + way * 0.25);
-    if (inside) this.heart.seed(a.at, colour, a.show * (0.85 + hot * 1.2));
-    if (size < 0.015) return; const i = this.gems.add(a.at, size);
+    const lit = inside && this.heart.seed(a.at, colour, a.show * (0.85 + hot * 1.2)), i = size < 0.015 ? -1 : this.gems.add(a.at, size);
+    if (!lit && i < 0 && !a.leaving && (inside || size >= 0.015)) this.left++;
+    if (size < 0.015) return;
     this.gems.set('aGem', i, CUT[d.station] ?? 0.5, (busy ? 0.55 : 0.1) + hot * 0.6 + way * 0.6, a.seed, idea * 0.8);
     this.gems.set('aTint', i, colour.r, colour.g, colour.b);
     if (idea || busy || hot || way) kit.lights.glow(a.at, size * (idea ? 3.2 : 2.9) * (1 + way * 0.8 * this.calm), colour,

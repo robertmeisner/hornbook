@@ -123,7 +123,7 @@ export class Swarm {
   }
 
   frame(dt) {
-    const { kit, pearls } = this, { ink, lights } = kit; for (const p of this.pools) p.begin(); pearls.begin(); let settled = false;
+    const { kit, pearls } = this, { ink, lights } = kit; for (const p of this.pools) p.begin(); pearls.begin(); let settled = false; this.left = 0;
     this.cast.frame(dt, kit.pace > 1 ? kit.pace * 1.7 : 1);          // in the replay an hour is short: a task must be where the numbers say it is
     const glow = kit.dark ? 0.55 : 0.26;
     for (const a of this.cast) {
@@ -140,14 +140,15 @@ export class Swarm {
       a.lean.lerp(V.multiplyScalar(kit.pace > 1 ? 0.07 : 0.18).clampLength(0, 1.1), 1 - Math.exp(-dt * 3));
       const shown = a.show * (d.station === 'idea' && !this.few ? 0.8 : 1);
       // the bell closes around its light while the pearl forms in it
-      if (gem < 0.98) this.jelly(a.at, a.size * (1 + a.pick * 0.25) * (1 - 0.55 * smooth(gem)), a.tint,
+      let drawn = false; if (gem < 0.98) drawn = this.jelly(a.at, a.size * (1 + a.pick * 0.25) * (1 - 0.55 * smooth(gem)), a.tint,
         shown * (busy ? 1.12 : 0.82) * (1 - smooth(gem, 0.35, 1)), a.seed, a.grown * (1 - 0.8 * smooth(gem)), bad, a.pick, a.lean);
       if (gem > 0.02) {
         const radius = a.size * PEARL * gem * (1 + a.pick * 0.22) * (a.small ?? 1);
-        pearls.put(a.at, radius, a.tint, shown, a.seed, bad, a.pick, a.fresh);
+        drawn = pearls.put(a.at, radius, a.tint, shown, a.seed, bad, a.pick, a.fresh) || drawn;
         if (!a.tale && !a.leaving) pearls.thread(a.at, radius, a.tint, shown * gem);
         if (a.fresh > 0.02) lights.glow(a.at, radius * 4.6, a.tint, a.fresh * (kit.dark ? 0.9 : 0.4));
       }
+      if (!drawn && !a.leaving) this.left++;
       if (a.size > 0.5) lights.glow(a.at, a.size * (busy ? 2.7 : 2.2), bad ? ink.red : a.tint,
         shown * glow * (busy ? 1.1 / Math.sqrt(1 + this.boats.size * 0.2) : 0.5) * (this.few ? 0.4 : 1) * (1 + a.pick * 0.3)
           * (0.7 + 0.3 * Math.min(1, kit.work)));
@@ -163,10 +164,11 @@ export class Swarm {
     }
     if (settled) this.#first();
   }
-  /** One jellyfish in this picture; other projects draw theirs with it too. */
+  /** One jellyfish in this picture; other projects draw theirs with it too. Answers false when there is no room for it. */
   jelly(at, size, colour, shown, seed, grown, bad, pick, lean) {
-    const { pool } = this, i = shown > 0.004 ? pool.next() : -1; if (i < 0) return; const c = this.kit.seen(colour); pool.set('aAt', i, at.x, at.y, at.z, size);
-    pool.set('aTint', i, c.r, c.g, c.b, shown); pool.set('aMind', i, seed, grown, bad, pick); pool.set('aLean', i, lean?.x ?? 0, 0, lean?.z ?? 0);
+    const { pool } = this, there = shown > 0.004, i = there ? pool.next() : -1; if (i < 0) return !there;
+    const c = this.kit.seen(colour); pool.set('aAt', i, at.x, at.y, at.z, size);
+    pool.set('aTint', i, c.r, c.g, c.b, shown); pool.set('aMind', i, seed, grown, bad, pick); pool.set('aLean', i, lean?.x ?? 0, 0, lean?.z ?? 0); return true;
   }
   end() { for (const p of this.pools) p.end(); this.pearls.end(); }
 }

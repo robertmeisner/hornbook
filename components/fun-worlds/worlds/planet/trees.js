@@ -94,6 +94,7 @@ export class Trees {
     this.cast.frame(dt, this.kit.pace);
     for (const c of this.all) c.begin();
     this.things.length = 0;
+    this.left = 0; // so many open tasks have no pot any more, and without one nothing of the tree is drawn
     // a whole landing sets out at once: they share their light, or it is one white spot
     let away = 0;
     for (const a of this.cast) if (a.trip) away++;
@@ -118,8 +119,10 @@ export class Trees {
       lead = work?.lead;
     if (a.trip) kit.lights.glow(a.at, 0.75, a.leaving ? ink.mint : look.station(t.station), this.shine);
     if (marked) kit.lights.glow(a.at, 0.9 * size + 0.3, ink.pale, 0.35);
-    if (!(t.station === 'refine' && work)) part.pot.put(base, t.stopped ? DEAD : look.pure(ink.priority(t.priority)));
-    if (t.station === 'idea') part.seed.put(M.copy(base).multiply(into(N, 0, 0.05 + 0.04 * Math.sin(kit.t * 1.4 + a.seed * 9), 0, 0, 0, 0, 1)));
+    const bare = t.station === 'refine' && work;
+    if (!bare && part.pot.put(base, t.stopped ? DEAD : look.pure(ink.priority(t.priority))) < 0) {
+      if (!a.leaving) this.left++;
+    } else if (t.station === 'idea') part.seed.put(M.copy(base).multiply(into(N, 0, 0.05 + 0.04 * Math.sin(kit.t * 1.4 + a.seed * 9), 0, 0, 0, 0, 1)));
     else if (t.station === 'refine') {
       if (!work) part.sprout.put(M.copy(base).multiply(into(N, 0, 0.28, 0, 0, a.seed * 6, 0, 1.5)), READY);
     } else if (t.station === 'ready') this.#tiers(base, 0.3, t.stopped ? DEAD : READY, 0, t.stopped ? 0.3 : 0);

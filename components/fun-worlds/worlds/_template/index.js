@@ -77,8 +77,9 @@ class MyWorld {
     for (const c of [plates, boxes, cones, stones]) c.begin();
     this.tasks.frame(dt, kit.pace); this.agents.frame(dt, kit.pace); this.streams.frame(dt); this.lamps.frame(dt);
     for (const key of KEYS) plates.add(this.spots[key], kit.marked(`station:${key}`) ? 2 : 1.8, null, ink.station(key));
-    const big = (a) => a.show * (kit.marked(a.id) ? 1.3 : 1);
-    for (const a of this.tasks) boxes.add(a.at, (this.seats.get(a.id)?.size ?? 0.5) * big(a), [0, a.seed, 0], ink.priority(a.data.priority));
+    const big = (a) => a.show * (kit.marked(a.id) ? 1.3 : 1); this.left = 0;   // left: so many tasks found no box; things() says it
+    for (const a of this.tasks) { const size = (this.seats.get(a.id)?.size ?? 0.5) * big(a);
+      if (boxes.add(a.at, size, [0, a.seed, 0], ink.priority(a.data.priority)) < 0 && !a.leaving) this.left++; }
     for (const a of this.agents) {                                  // life: 1 a moment ago, 0.1 silent for long, null not known
       const colour = ink.agent(a.data); cones.add(a.at, big(a), [Math.PI, 0, 0], colour); lights.glow(a.at, 1.6, colour, 0.6 * (a.data.life ?? 0.5));
       if (a.data.stopped) this.#call(a.at, ink.red);
@@ -106,7 +107,9 @@ class MyWorld {
     const own = (cast, size) => [...cast].filter((a) => !a.leaving).map((a) => (a.thing ??= { id: a.id, at: a.at, size }));
     const agents = own(this.agents, 0.6); for (const a of this.agents) if (a.thing) a.thing.anchor = this.#under(a.data);   // a name that circles would blink
     const stations = this.stations.filter((s) => !this.state.landing || s.id !== 'station:landing');      // a landing speaks for its station
-    return [...stations, ...this.more, ...agents, ...own(this.tasks, 0.5), ...this.streams.things()];
+    const head = `${this.left} open ${this.left === 1 ? 'task' : 'tasks'} not drawn`, text = this.kit.tall ? '' : 'There are more tasks than boxes';
+    const left = this.left ? [{ id: 'extra:left-out', at: this.spots.ready, size: 1, label: true, rank: 540, words: { head, text } }] : [];
+    return [...stations, ...this.more, ...left, ...agents, ...own(this.tasks, 0.5), ...this.streams.things()];
   }
   view(id) { return id === null ? { az: this.kit.tall ? 0.25 : -0.3, el: 0.5, holds: Object.values(this.spots).map((p) => [p.x, p.y, p.z, 2.4]) } : null; }
   finishedAt() { return { places: this.places, count: this.state.done.listed, size: 0.12 }; }

@@ -21,6 +21,7 @@ export function saysWhatItLeavesOut(def, { station = 'ready', most }) {
       assert.deepEqual(tell(most), [], `${when}: ${most} tasks are all drawn, so there is no sign`);
       const signs = tell(most + 37); assert.equal(signs.length, 1, `${when}: one sign for the tasks that are not drawn`);
       assert.match(signs[0].words.head, /^37 /, when); assert.equal(signs[0].label, true, `${when}: it is read without pointing at it`);
+      if (tall) assert.ok(`${signs[0].words.head} ${signs[0].words.text}`.length < 36, `${when}: a label is one line, and a longer one finds no place on a phone`);
       assert.equal([...scene.things().keys()].filter((id) => id.startsWith('task:')).length, most + 37, `${when}: the others can still be found in the list`);
       assert.match(tell(most + 1)[0].words.head, /^1 open task /, when);
       assert.deepEqual(tell(20 < most ? 20 : 3), [], `${when}: the sign goes with the crowd`);

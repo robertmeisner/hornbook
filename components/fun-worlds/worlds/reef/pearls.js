@@ -82,10 +82,12 @@ export class Pearls {
     this.up ??= new THREE.Vector3(); this.up.set(A.x + (random() - 0.5) * 0.3, A.y + 1.6 + random(), A.z); this.spray.fly(A, this.up, ink.pale, AIR);
   }
 
-  /** One pearl in this picture. radius, colour, shown 0..1, bad: its agent stopped, pick: pointed at, fresh: how much its light still shines. */
+  /** One pearl in this picture. radius, colour, shown 0..1, bad: its agent stopped, pick: pointed at, fresh: how much its light still shines.
+   *  Answers false when there is no room for it. */
   put(at, radius, colour, shown, seed, bad, pick, fresh) {
-    const { pool } = this, i = shown > 0.01 && radius > 0.01 ? pool.next() : -1; if (i < 0) return; const c = this.kit.seen(colour);
+    const { pool } = this, there = shown > 0.01 && radius > 0.01, i = there ? pool.next() : -1; if (i < 0) return !there; const c = this.kit.seen(colour);
     pool.set('aAt', i, at.x, at.y, at.z, radius); pool.set('aTint', i, c.r, c.g, c.b, shown); pool.set('aMind', i, seed, bad, pick, fresh);
+    return true;
   }
   /** What waits hangs on a hair of light from above, until somebody says yes. */
   thread(at, radius, colour, shown) {

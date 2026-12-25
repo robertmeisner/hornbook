@@ -44,7 +44,7 @@ commit('and goes', { 'passing.md': null });
 const message = commit(`Subject\n\nAsk ${ADDRESS}.`, {});
 const author = commit('Another author', {}, { who: { name: 'Q', address: ADDRESS } });
 const named = commit('A file name', { [`about-${NAME}.md`]: `fine\n${PROJECT}\n` });
-const drawn = commit('A picture', { 'photo.png': picture(NAME) });
+const drawn = commit('A picture', { 'photo.png': picture(NAME), 'wide.txt': Buffer.from(`by ${NAME}`, 'utf16le') });
 const second = commit('A word of the second list', { 'project.md': `for ${PROJECT}\n` });
 const computer = commit('The computer', { 'log.md': `built on ${COMPUTER}\n` });
 git(copy, 'checkout', '-q', '-b', 'side');
@@ -84,6 +84,7 @@ test('each planted text is reported by commit, place and category, also in a fil
     `${author} author: email`, `${author} author: term`,
     `${named} file name: term`, `${named} (file with a private name):2: term`,
     `${drawn} photo.png: term`, `${drawn} photo.png: binary file, look at it`,
+    `${drawn} wide.txt: term`, `${drawn} wide.txt: binary file, look at it`,
     `${second} project.md:1: term`,
     ...(COMPUTER && COMPUTER !== 'localhost' ? [`${computer} log.md:1: host-name`] : []),
     `${side} side.md:1: term`,
@@ -95,9 +96,9 @@ test('each planted text is reported by commit, place and category, also in a fil
 test('a text reviewed as not private is skipped', () => {
   const kit = path.join(root, 'kit');
   git(root, 'clone', '-q', cleanCopy, kit);
-  fs.writeFileSync(path.join(kit, 'kit.md'), 'see kit-public\n');
+  fs.writeFileSync(path.join(kit, 'guide.md'), 'see kit-public\n');
   git(kit, 'add', '-A');
-  git(kit, 'commit', '-q', '--author', `${PUBLIC.name} <${PUBLIC.address}>`, '-m', 'Kit');
+  git(kit, 'commit', '-q', '--author', `${PUBLIC.name} <${PUBLIC.address}>`, '-m', 'A guide');
   assert.equal(run(...LISTS, '--public', 'kit-public', kit, clean).status, 0);
   assert.equal(run(...LISTS, kit, clean).status, 1);
 });

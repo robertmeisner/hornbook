@@ -153,6 +153,7 @@ test('DH-2898: each kind of record hb writes has words of its own, and a build l
     draft: 'Draft written', grill: 'Draft reviewed', adjudication: 'Findings weighed', recheck: 'Rechecked', claim: 'Claimed for building',
     heartbeat: 'Still at work', resume: 'Resumed', release: 'Claim ended', delegation: 'Role lent to an agent', appointment: 'Coordinator appointed',
     handover: 'Handed over to another agent', 'handover-summary': 'Handed over to another agent',
+    'resume-summary': 'Resumed', 'delegation-summary': 'Role lent to an agent', 'po-decision-summary': 'PO decision', 'owner-decision-summary': 'Owner decision',
     'dependency-override': 'Allowed to start before a task it depends on', migrated: 'Taken over from an older backlog',
     'fast-lane': 'Fast lane chosen or declined', 'fast-lane-diff': 'Change confirmed small enough for the fast lane',
     'path-change': 'Planned files changed', 'role-change': 'Roles changed', interpretation: 'Meaning of the task settled',

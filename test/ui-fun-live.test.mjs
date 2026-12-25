@@ -140,7 +140,20 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     t.after(() => release());
     const page = await serve(t, time, [shop], { taskRead, refreshMs: 100 });
     // The frame asks every 15 seconds; here sooner.
-    const preload = 'if (window === top) { const every = setInterval; window.setInterval = (fn, ms, ...more) => every(fn, ms === 15000 ? 200 : ms, ...more); }';
+    const sooner = 'if (window === top) { const every = setInterval; window.setInterval = (fn, ms, ...more) => every(fn, ms === 15000 ? 200 : ms, ...more); }';
+    // Notes the time the replay shows when the first answer comes that moves the page's clock forward.
+    const noted = `globalThis.replayAt = () => document.querySelector('.fun-then')?.textContent.split(',')[0] ?? 'now';
+      const ask = fetch;
+      window.fetch = async (url, ...more) => {
+        const answer = await ask(url, ...more);
+        if (String(url).includes('/now.json')) answer.json = async () => {
+          const got = JSON.parse(await answer.text());
+          if (Date.parse(got.at) - Date.now() > 100000) globalThis.correctedAt ??= globalThis.replayAt();
+          return got;
+        };
+        return answer;
+      };`;
+    const preload = `${sooner}\n${noted}`;
     await open(`${page.url}p/shop/live`, { width: 1440, preload }, async (see) => {
       await see(() => {
         const play = document.querySelector('[data-do=play]'), day = document.querySelector('[data-day]');
@@ -155,6 +168,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
       for (const end = Date.now() + 20000; !held && Date.now() < end;) await new Promise((ok) => { setImmediate(ok); });
       assert.ok(held, 'the newer backlog is being read');
       time.forward(200);
+      await see(() => globalThis.correctedAt && globalThis.replayAt() !== globalThis.correctedAt);
       await see(() => /Backlog 3 min old/.test(document.querySelector('.counters')?.textContent));
       const kept = () => ({ load: globalThis.sameLoad === true, playing: Boolean(document.querySelector('#fun-stage.playing')), day: document.querySelector('.fun-opened')?.textContent.includes('DH-3') ?? false });
       assert.deepEqual(await see(kept), { load: true, playing: true, day: true }, 'while the mark stands');

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { replayRuns } from '../src/replay.mjs';
+import { player } from '../src/ui-assets/fun/replay.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const ACTIVE = 'rel-a';
@@ -149,4 +150,26 @@ test('command: hb replay exits 1 with the report on a change, 0 without, and ref
   assert.equal(zero.status, 1);
   assert.equal(zero.stdout, '');
   assert.match(zero.stderr, /--limit needs a positive whole number/);
+});
+
+// The replay of the last day in Live, which is another replay than the one of hb replay above.
+test('DH-2958: the replay of the last day goes on when the clock is corrected, and reaches now at its usual end', () => {
+  const DAY = 24 * 60 * 60000, start = Date.parse('2026-12-25T10:00:00.000Z');
+  // Runs a whole replay with both clocks handed in; the time of day is corrected by `by` ms after 30 seconds.
+  const run = (by) => {
+    let even = 0, waiting = null;
+    const now = () => start + even + (even >= 30000 ? by : 0), shown = [];
+    player({ now, even: () => even, wait: (fn, ms) => { waiting = { fn, ms }; }, show: (at) => shown.push(at), calm: () => false }).start();
+    while (waiting) { const { fn, ms } = waiting; waiting = null; even += ms; fn(); }
+    return { took: even, shown, left: now() - shown.at(-2) };
+  };
+  const usual = run(0), step = usual.shown[1] - usual.shown[0];
+  assert.equal(usual.shown[0], start - DAY);
+  for (const by of [200000, -200000]) {
+    const { took, shown, left } = run(by), times = shown.slice(0, -1);
+    assert.ok(Math.abs(took - usual.took) <= 200, `corrected by ${by / 1000} s it took ${took / 1000} s instead of ${usual.took / 1000} s`);
+    assert.ok(times.every((at, i) => !i || at - times[i - 1] === step), `corrected by ${by / 1000} s it goes on in its usual steps`);
+    assert.equal(shown.at(-1), null, 'it ends at now');
+    assert.ok(left > 0 && left <= step + 200, `the last picture before now is one step away, not ${left / 1000} s`);
+  }
 });

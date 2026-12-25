@@ -19,16 +19,16 @@ export function hidden(eye, point) {
   if (along <= 0 || near >= SIGHT) return false;
   return far > along - Math.sqrt(SIGHT - near) + 0.1;
 }
-/** The first sight: on a wide page the whole planet; on a phone the whole width of the railway and all of the front down to the gate, more from above, so
- * that the yards are deep. */
-export const homeView = (tall) =>
+/** The first sight: on a wide page the whole planet; on a phone the whole width of the railway with a train on it and all of the front down to the gate,
+ * more from above, so that the yards are deep. */
+const homeView = (tall) =>
   tall
     ? {
         az: 0,
         el: 0.72,
         holds: [
-          [-RIM, 3.4, 0, 0.5],
-          [RIM, 3.4, 0, 0.5],
+          [-RIM, 3.4, 0, 0.95],
+          [RIM, 3.4, 0, 0.95],
           [0, 10.8, 0, 0.3],
           [0, -3, 5, 0.3],
         ],
@@ -46,7 +46,7 @@ export const homeView = (tall) =>
 /**
  * The eye stands downhill from a place and looks up at it, so whoever is there stands upright, with the sky behind. below: degrees off the plumb line.
  */
-export function before({ p, a }, h, dist, tall, below = 62) {
+function before({ p, a }, h, dist, tall, below = 62) {
   const { x, y, z } = pointAt(p, a, h),
     turn = p < 50 && a > 40 ? 0.4 : 0.9; // the station house stands before the right side of the village: there one looks past it from the middle
   return { at: [x, y, z], az: a * turn * RAD, el: clamp(90 - p - below, -75, 60) * RAD, dist: tall ? dist * 1.25 : dist };

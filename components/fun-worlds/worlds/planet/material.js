@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 
 const HOUSES = 10;
+/** The pink of building, urgent and landing, the same in both looks: that of the light look is, in the shade, too near to the red of a failure. */
+export const PINK = new THREE.Color('#ff5cac');
 export class Look {
   constructor(kit) {
     this.kit = kit;
@@ -18,7 +20,11 @@ export class Look {
   /** The colour of a station. That of the versions would be golden, close to the amber that means something: here it is the blue of the launch pad. */
   station(key) {
     const { ink } = this.kit;
-    return key === 'version' ? ink.cyan : ink.station(key);
+    return key === 'version' ? ink.cyan : this.pure(ink.station(key));
+  }
+  /** A colour of the kit as it is on solid things here. */
+  pure(colour) {
+    return colour === this.kit.ink.magenta ? PINK : colour;
   }
   /** At night only the ground gets dark. What has a meaning keeps its colour: it gets a little cool light of its own. night: 0 to 1. */
   night(night, dark) {

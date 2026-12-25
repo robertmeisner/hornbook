@@ -39,16 +39,16 @@ export const STATIONS = {
   idea: { at: yard('idea'), size: PLAZAS.idea.r, name: [44, -104, 1.4], side: 'left' },
   refine: { at: yard('refine'), size: PLAZAS.refine.r, name: [25, -80, 2.4], side: 'above' },
   ready: { at: yard('ready'), size: PLAZAS.ready.r, name: [50, -30, 1.5], side: 'left' },
-  build: { at: yard('build'), size: PLAZAS.build.r, name: [44.5, -8, 0.1], side: 'below' },
+  build: { at: yard('build'), size: PLAZAS.build.r, name: [44.5, -13, 0.1], side: 'below' },
   review: { at: yard('review'), size: PLAZAS.review.r, name: [27, 88, 2], side: 'right' },
   waiting: { at: yard('waiting'), size: PLAZAS.waiting.r, name: [62.5, 21, 0.1], side: 'below' },
-  landing: { at: [HOUSE.p, HOUSE.a, 1.2], size: 1.2, side: 'right' },
+  landing: { at: [HOUSE.p, HOUSE.a, 1.2], size: 1.2, name: [HOUSE.p, HOUSE.a + 9, 1.5], side: 'right' },
   accept: { at: yard('accept'), size: PLAZAS.accept.r, name: [74, 34, 1.4], side: 'right' },
   done: { at: [GATE.p, GATE.a, 1.2], size: 1.3, label: false },
   version: { at: [PLAZAS.version.p, PLAZAS.version.a, 1.7], size: 1.15, name: [PLAZAS.version.p, PLAZAS.version.a, 3], side: 'right' },
 };
 
-const CLEAR = 34, // degrees around the railway that the sign at the gate keeps for itself
+const CLEAR = 38, // degrees around the railway that the sign at the gate keeps for itself
   BEHIND = 11.5, // the name hangs this many degrees behind the engine, below the first wagons
   Q = {};
 /** The middle of the engine when it stands at an angle of the railway. */
@@ -72,9 +72,9 @@ export function landingName(at, hidden, over, anchor) {
   }
   if (!over) {
     // under the railway, and never on the sign with the number of finished tasks
-    const a = placeOf(at, Q).a - BEHIND,
-      off = a - GATE.a;
-    pointAt(TRACK + 7, Math.abs(off) < CLEAR ? GATE.a + (off < CLEAR * 0.4 ? -CLEAR : CLEAR) : a, 0.3, anchor);
+    const { a } = placeOf(at, Q),
+      behind = a - BEHIND;
+    pointAt(TRACK + 7, Math.abs(behind - GATE.a) < CLEAR ? GATE.a + (a < GATE.a ? -CLEAR : CLEAR) : behind, 0.3, anchor);
     if (!hidden(anchor)) return { house: false, side: 'below' };
   }
   // over the smoke: whatever stands higher over a place in sight is in sight too, also where the ground beside the railway already bends away

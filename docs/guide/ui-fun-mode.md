@@ -17,6 +17,8 @@ It shows every project together. Choose a project at the top to see it alone; it
 
 The [manual page](manual/fun-mode.md) explains each part.
 
+hb also brings a first drawn world, **Little winter planet**, which shows the same work as a small planet in winter with robots, a train and a tree for every finished task; you can pick it once the page offers a choice of worlds, which it does not do yet.
+
 Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.
 
 ## The flow and the last day

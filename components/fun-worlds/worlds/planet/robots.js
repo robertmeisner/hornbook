@@ -1,6 +1,7 @@
 // robots.js: the agents. A robot stands beside the tree of its task on the place of its station; the cap has the colour of the kind of work,
 // the studs round its feet are the steps of its run.
 import * as THREE from 'three';
+import { PINK } from './material.js';
 import { NEEDS, placeOf, pointAt } from './places.js';
 import { POSES } from './poses.js';
 import { benchParts, robotParts, toolParts } from './robot-shapes.js';
@@ -27,6 +28,7 @@ const GREY = new THREE.Color('#9a90ba'),
 export class Robots {
   constructor(kit, look, marks) {
     this.kit = kit;
+    this.look = look;
     this.marks = marks;
     this.seats = new Seats(kit.tall);
     this.cheer = 0;
@@ -105,7 +107,7 @@ export class Robots {
       { ink } = kit,
       a = actor.data,
       home = this.seats.homes.get(actor.id),
-      me = (actor.me ??= { tint: new THREE.Color().copy(ink.kind(a.kind)), clock: actor.seed * 20, yaw: home.yaw });
+      me = (actor.me ??= { tint: new THREE.Color().copy(this.look.pure(ink.kind(a.kind))), clock: actor.seed * 20, yaw: home.yaw });
     const energy = a.stopped ? 0 : (a.life ?? 0.85),
       travels = Boolean(actor.trip),
       marked = kit.marked(a.id),
@@ -113,7 +115,7 @@ export class Robots {
     if (!kit.still) me.clock += dt * (travels ? 1.4 : 0.25 + 0.75 * energy);
     me.yaw = kit.still ? home.yaw : kit.near(me.yaw, home.yaw, 4, dt);
     // whoever stopped is grey at once, so that nobody takes it for one at work
-    me.tint.lerp(a.stopped ? GREY : ink.kind(a.kind), 1 - Math.exp(-dt * (a.stopped ? 14 : 3) * kit.pace));
+    me.tint.lerp(a.stopped ? GREY : this.look.pure(ink.kind(a.kind)), 1 - Math.exp(-dt * (a.stopped ? 14 : 3) * kit.pace));
     const waves = kit.now - (this.waving.get(a.id) ?? -99) < WAVE || (this.cheer > 0 && !a.stopped && !kit.still);
     const base = standAt(
       actor.at,
@@ -137,7 +139,7 @@ export class Robots {
     }
     if (a.stopped) this.#alarm(actor.at, size, ink.red, !travels && !(this.seats.row && home.zone === 'stopped'));
     else if (a.kind === 'repair' && energy > 0.3 && !travels && !kit.still && kit.random() < dt * 3) this.#spark(base, 0.42, 0.62, ink.amber);
-    else if (a.kind === 'build' && energy > 0.3 && !travels && !kit.still && kit.random() < dt * 4) this.#spark(base, 0.14, 0.45, ink.magenta);
+    else if (a.kind === 'build' && energy > 0.3 && !travels && !kit.still && kit.random() < dt * 4) this.#spark(base, 0.14, 0.45, PINK);
     if (actor.leaving) return; // who left is still seen for a moment, but it is no fact any more
     const t = (actor.thing ??= { id: a.id, at: new THREE.Vector3(), size: 0.5 });
     standAt(actor.at, 0, size, M);
@@ -179,6 +181,8 @@ export class Robots {
     this.#draw(base, POSES.sign, { clock: kit.t, tint: ink.amber, eyes: LIVE, energy: 1, seed: 0.4 });
     this.#alarm(waiter.at, 1.25, ink.amber);
     waiter.at.set(0, 0.75, 0).applyMatrix4(base);
+    V.set(0, 1.05, 0.1).applyMatrix4(base);
+    this.heads.body.push([V.x, V.y, V.z, 0.35 * size]);
   }
   /** What belongs to the work: a board at the school, a saw horse, a plaster on a tree that is repaired. */
   #bench(a, base, home) {
@@ -195,7 +199,7 @@ export class Robots {
     for (let i = 0; i < n; i++) {
       const w = (i / n - 0.5) * Math.PI * 1.7,
         now = i === a.step,
-        colour = now ? (a.stopped ? ink.red : ink.kind(a.kind)) : i < a.step ? ink.mint : DIM;
+        colour = now ? (a.stopped ? ink.red : this.look.pure(ink.kind(a.kind))) : i < a.step ? ink.mint : DIM;
       this.stud.put(M.copy(base).multiply(into(N, Math.sin(w) * 0.44, 0.02, Math.cos(w) * 0.44, 0, 0, 0, now ? pulse : 0.85)), colour);
     }
   }

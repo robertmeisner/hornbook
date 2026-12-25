@@ -1,6 +1,7 @@
 // train.js: the landing. The finished trees go once around the planet; along the railway stands one lamp for each test file, lit when it has passed.
 import * as THREE from 'three';
 import { DECK, RAD, TRACK, lampsFor, pointAt, trainAngle } from './places.js';
+import { PINK } from './material.js';
 import { skyward, stand } from './shape.js';
 import { trainParts } from './rail-shapes.js';
 import { engineAt, houseAt, landingName } from './stands.js';
@@ -20,7 +21,6 @@ const M = new THREE.Matrix4(),
   V = new THREE.Vector3(),
   W = new THREE.Vector3(),
   PAINT = new THREE.Color(),
-  PINK = new THREE.Color('#ff6ab5'), // the same in both looks: the pink of the light look, in the shade, is too near to the red of a failed test
   DARK = new THREE.Color('#6d648f');
 const LAMP = {
   v: /* glsl */ `attribute float aNumber; uniform float uLit, uAll, uBad, uSeen; varying vec3 vC; varying float vOn;

@@ -81,10 +81,10 @@ export function runList(cls, headers, rows, { box, key, open = false, limit = FO
 }
 
 // One group of filter chips over a run list (DH-1472): `All` and a link per value; `href(value)` is its address (null for
-// All), `name(value)` its words, `current` the chosen value. DH-2881: shared by Workflows and Runs on all systems.
-export function chipGroup(title, values, current, href, name = (v) => v) {
+// All), `name(value)` its words, `current` the chosen value, `all` the words of the first link. DH-2881: shared by Workflows and Runs on all systems.
+export function chipGroup(title, values, current, href, name = (v) => v, all = 'All') {
   const link = (v, text) => `<a class="fchip" href="${href(v)}"${text !== v && v ? ` title="${esc(v)}"` : ''}${(current ?? null) === v ? ' aria-current="true"' : ''}>${esc(text)}</a>`;
-  return `<div class="fchips" role="group" aria-label="${title}">${label(title)}${link(null, 'All')}${values.map((v) => link(v, name(v))).join('')}</div>`;
+  return `<div class="fchips" role="group" aria-label="${title}">${label(title)}${link(null, all)}${values.map((v) => link(v, name(v))).join('')}</div>`;
 }
 
 // The line that says which runs a page of a list shows, with its Previous and Next links (null for none).

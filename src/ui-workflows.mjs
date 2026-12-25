@@ -25,6 +25,7 @@ import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, chipGroup, counts, pagerLine, run
 import { roundResults } from './ui-round-results.mjs';
 import { archonLogFile } from './metrics-tools.mjs';
 import { nowNext } from './ui-run-now.mjs';
+import { ENDED, endedList } from './ui-workflows-failed.mjs';
 import { TRACK_SCRIPT, definitionsOf, drawnSteps, trackRow } from './ui-overview-tracks.mjs';
 import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { closedLanes } from './lane.mjs';
@@ -718,14 +719,15 @@ function listPage(journal, readRecord, query, size, landings = [], open = null) 
   return { f, workflows, filtered, from, shown: filtered.slice(from, from + size), filtering: FILTERS.some((k) => f[k]) };
 }
 // DH-1472: one chip per workflow and per verdict, each a link that keeps the other filters (page 1), plus `All` per group;
-// and a task box whose hidden inputs carry the chosen workflow and verdict.
-function filterForm(project, { f, workflows, filtering }) {
+// and a task box whose hidden inputs carry the chosen workflow and verdict. DH-2959: `ended` chooses the list of what did not
+// pass in the last 24 hours, a list of its own, so it goes with no other filter.
+function filterForm(project, { f, workflows, filtering }, ended = null) {
   const base = listHref(project, {}, null);
-  const group = (key, title, values, name) => chipGroup(title, values, f[key], (v) => listHref(project, { ...f, [key]: v }, null), name);
+  const group = (key, title, values, name) => chipGroup(title, values, ended ? '' : f[key], (v) => listHref(project, { ...f, [key]: v }, null), name);
   const hidden = ['workflow', 'verdict'].filter((k) => f[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(f[k])}" class="control">`).join('');
   return `<div class="run-filters"><form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10" class="control"></label>${hidden}
 <button type="submit" class="control">Filter</button>${filtering ? ` <a href="${base}">Clear filters</a>` : ''}</form>
-${group('workflow', 'Workflow', workflows, workflowName)}${group('verdict', 'Status', VERDICTS, word)}</div>`;
+${group('workflow', 'Workflow', workflows, workflowName)}${group('verdict', 'Status', VERDICTS, word)}${chipGroup('Last 24 hours', Object.keys(ENDED), ended, (v) => `${base}${v ? `?ended=${v}` : ''}`, (v) => ENDED[v].name, 'All runs')}</div>`;
 }
 
 // DH-1472: today (the UTC day of the page clock) over recorded delivery runs, whatever the filters: the runs settled and the
@@ -842,7 +844,13 @@ function reconcileRun(row, { run, events, summary }) {
   row.elapsedWhy = 'no valid start and end time recorded';
 }
 
-async function workflowsView(project, ctx, query, titles) {
+async function workflowsView(project, ctx, query, titles, read) {
+  const ended = query?.get('ended');
+  if (Object.hasOwn(ENDED, ended ?? '')) {
+    const journal = readJournal(project.dir);
+    return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'what-failed-or-was-cancelled')}
+<div data-live="today">${todayStrip(project, journal, runRecordReader(project.dir), ctx)}</div>${filterForm(project, listPage(journal, null, null, 0), ended)}<div data-live="runs">${await endedList(project, ctx, ended, read)}</div>`;
+  }
   let list;
   // DH-2275: the open landing heads the active runs; closed landings are recorded runs.
   const { record: open, problem } = openLanding(project, ctx?.now), landings = closedLandings(project);
@@ -1291,7 +1299,7 @@ export const WORKFLOWS_VIEW = {
     }
     const q = String(query?.get('q') ?? '').slice(0, 200);
     const titles = artifact ? null : await taskTitles(project, read);
-    const body = parts.length === 3 ? await workflowsView(project, ctx, query, titles)
+    const body = parts.length === 3 ? await workflowsView(project, ctx, query, titles, read)
       : artifact ? await runArtifact(project, ctx, parts[4], parts.slice(6), q) : await runView(project, ctx, parts[4], q, query, titles);
     if (body === null) throw new Error('No such run.');
     return body;

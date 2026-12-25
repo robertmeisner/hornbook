@@ -1,7 +1,9 @@
 // The runs that ended without success in the last 24 hours, as rows (DH-1695): the Overview's Failed attempts and the
 // Workflows choices Failed or cancelled and Still open (DH-2959) draw the same ones.
-import { MONTHS, dash, escapeHtml as esc, sign, taskLink } from './ui-components.mjs';
+import { MONTHS, dash, escapeHtml as esc, problems, sign, taskLink } from './ui-components.mjs';
+import { overviewMedia } from './ui-media.mjs';
 import { mediaIcons } from './ui-media-icons.mjs';
+import { failedAttempts, running, settle, tasksOf } from './ui-overview-facts.mjs';
 import { FOLD_AT, idTitle, runHref, runList, workflowLink as runLink } from './ui-run-row.mjs';
 import { saysMore } from './ui-run-reason.mjs';
 
@@ -40,4 +42,20 @@ export const failedTable = (rows) => runList('ov-table ov-failed-table', FAILED_
 export function endedBadges(failed, open, stopped) {
   const title = failed === 1 ? 'The failed attempt is still open' : `${open} of the ${failed} failed attempts are still open`;
   return [failed && (open ? `<span class="badge ov-failed-badge" title="${title}">${open} open · ${failed} failed</span>` : `<span class="badge ov-settled-badge">${failed} failed, all settled</span>`), stopped && `<span class="badge ov-stopped-badge">${stopped} cancelled</span>`].filter(Boolean).join('<span class="sr-only"> ·</span> ');
+}
+
+// The Workflows choices beside its filters: what each shows, and its one line when there is nothing.
+export const ENDED = {
+  failed: { name: 'Failed or cancelled', none: 'No run failed or was cancelled in the last 24 hours.' },
+  open: { name: 'Still open', none: 'No failed run of the last 24 hours is still open.' },
+};
+// The rows of one choice under their counts; `open` leaves out what passed later, runs again, is done, closed or cancelled.
+export async function endedList(p, ctx, choice, read) {
+  const now = await running(p, ctx), all = failedAttempts(p, now, ctx.now), list = await tasksOf(p, read, all);
+  settle(all, list.tasks);
+  const open = all.filter((a) => !a.later), stopped = all.filter((a) => a.later?.cancelled).length;
+  const shown = choice === 'open' ? open : all, titles = new Map(list.tasks.map((t) => [t.id, t.title]));
+  const unread = [...now.notes, list.error && `${p.name}: its tasks cannot be read, so a run can stand here as open although its task is done (${list.error})`].filter(Boolean);
+  return `${problems(unread)}<h2>${ENDED[choice].name}, last 24 hours ${endedBadges(all.length - stopped, open.length, stopped)}</h2>
+${shown.length ? failedTable(failedRows(p, shown, titles, overviewMedia(p, now.journal), '')) : `<p class="empty">${ENDED[choice].none}</p>`}`;
 }

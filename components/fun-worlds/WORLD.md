@@ -11,37 +11,39 @@ Three parts work together:
 
 The stage and the world run in a closed frame. A world from a stranger can draw there and do nothing else: see "The rules of the frame".
 
-The Fun mode page of `hb ui` offers the worlds to a project that has switched them on. While you write one, the look page of the next chapter is quicker.
+The Fun mode page of `hb ui` offers the worlds that come with hb to a project that has switched them on, and a world of your own to every project that adds it. While you write one, the
+look page of the next chapter is quicker. How a finished world is shared, and how one from somebody else is added, is told in the guide: `hb guide ui-fun-worlds`.
 
 All worlds are told the same facts in the same form. [STATE.md](STATE.md) lists them: read its first page before you go on.
 
 ## Your first world
 
-You need a copy of Hornbook's source, Node.js 24 or newer, and a browser that can draw 3D. You need no project, no account and no connection to the internet. Run the commands in the
-folder of the source, and find `worlds/` in `components/fun-worlds/`, beside this page.
+You need `hb`, Node.js 24 or newer, and a browser that can draw 3D. You need no project, no copy of hb's source, no account and no connection to the internet. Any folder will do.
 
-1. Copy the folder [worlds/_template/](worlds/_template/index.js) and give the copy a short name in small letters, for example `worlds/harbour/`. It is a complete world in one
-   file of about 120 lines: plates are stations, boxes are tasks, cones are agents, a tower is the landing and small stones are finished work.
-2. Run `node test/fun-stage-page.mjs`. It prints an address. Open it and choose your world: every folder in `worlds/` that has an `index.js` is there.
+1. Run `hb world new harbour`. It makes the folder `harbour/` with a copy of the [example](worlds/_template/index.js): a complete world in one file of about 120 lines, where plates
+   are stations, boxes are tasks, cones are agents, a tower is the landing and small stones are finished work. The name of the folder becomes the name in the address: letters a to z,
+   digits, `-` and `_`.
+2. Run `hb world look harbour`. It prints an address on this computer. Open it: there is your world, in the same closed frame as in Fun mode.
 3. Change one shape in your `index.js` and load the page again. Then change another.
-4. Let the check read and play your world: `node components/fun-worlds/tools/check-world.mjs components/fun-worlds/worlds/harbour`. It says in plain words what to change.
-5. Add `&bare=1&calm=1` to the address: now your world stands there without labels and without the panel. Take a picture of the window, make it 320 × 200 pixels and save it over the
-   `thumb.jpg` you copied.
+4. Let the check read and play your world: `hb world check harbour`. It says in plain words what to change.
+5. Add `?picture=1&size=640x400&moment=busy` to the address: now your world stands in the upper left corner, 640 × 400, without labels and without the panel. Take a picture of that part
+   of the window, make it 320 × 200 pixels and save it over the `thumb.jpg` you copied.
 6. Write into the `world.json` you copied what your world is called, `name` with at most 24 letters, and one sentence about it, `about` with at most 90. Fun mode shows both beside
    the picture where a person chooses a world.
 
-To see it in Fun mode, start `hb ui` again from your copy of the source: it reads `worlds/` once, when it starts. The example world is offered there only while it is the only one.
+To see it in Fun mode, add it to a project: `hb component add harbour worlds --local <folder>`, then `hb upgrade`. An open page shows it when it is loaded again.
 
-The look page shows the invented bakery of [sample.js](sample.js). You choose the moment on the page or in its address, for example `?world=harbour&moment=busy`:
+The look page shows the invented bakery of [sample.js](sample.js). You choose the moment on the page or in its address, for example `?moment=busy`. The page answers only this computer.
+For a folder with several worlds in it, each in a folder of its own, `hb world look` and `hb world check` take them all:
 
 | Word in the address | What it does |
 | --- | --- |
-| `world` | The name of the folder |
+| `world` | The name of the folder, where there are several worlds |
 | `moment` | `quiet`, `usual` or `busy`; `failed`: things went wrong; `begun`: one task and nothing finished; `past`: an hour that has passed; `pile`: far more open tasks than in the busy hour; `day`: one day that plays by itself |
 | `look` | `dark` or `light` |
 | `calm` | `calm=1`: the eye does not go for a flight by itself, good for pictures |
 | `still` | `still=1`: as for a person who wants less motion |
-| `bare` | `bare=1`: only the world, for your `thumb.jpg`. It is drawn outside the frame, so use it only for a world of your own |
+| `picture` | `picture=1`: only the world, for your `thumb.jpg`, with the eye at rest. A red or amber label that must be seen stays, so choose a moment without one, such as `quiet` or `busy` |
 | `size` | `size=640x400`: a small picture for a slow computer |
 
 ## The rules of the frame
@@ -58,15 +60,15 @@ The frame has no network, no storage and no way to the page around it. That prot
 - What a world says to the page is cut to plain text: the words of a surprise after 80 letters in `head` and 200 in `text`, a line of the legend after 300, the legend after 24 signs.
 - The folder holds `index.js`, other `.js` files, `.jpg` and `.png` pictures, `thumb.jpg`: 320 × 200 pixels and at most 25 KB,
   and `world.json`: `{ "name": "Harbour", "about": "One sentence." }`. All together that is at most 1 MB. Without a right `world.json` and `thumb.jpg`, Fun mode does not offer the world.
-- Some things may lie beside them that are no part of the world: notes (`.md`, `.txt`), a `LICENSE`, tests (`.test.mjs`), pictures from trying it out in folders named `pics` or `critic`,
+- Some things may lie beside them that are no part of the world: notes (`.md`, `.txt`), a licence (every name that begins with `LICENSE` or `LICENCE`), tests (`.test.mjs`), pictures from trying it out in folders named `pics` or `critic`,
   and whatever has a name that begins with a dot. The check does not count them, and your world may not load them.
 
-**What the check does.** `tools/check-world.mjs` reads your files for these rules. Then it plays every sample moment, changes from one to the next and the whole day to your world, with a
+**What the check does.** `hb world check` reads your files for these rules. Then it plays every sample moment, changes from one to the next and the whole day to your world, with a
 stand-in for the drawing: on a wide page and on a phone, dark and light, and with reduced motion. It lists what must be changed and what would be better, and ends with 1 while something
-must be changed. It does not see the picture, so a shader that fails, a picture file that is not there or an ugly colour is for you to find.
+must be changed. `hb validate` does the same with the worlds a project added. It does not see the picture, so a shader that fails, a picture file that is not there or an ugly colour is for you to find.
 
 **What the check is not.** It is a fence and not the wall that the frame is. It finds what somebody does without thinking, and a stranger can hide things from it. So look at a world you
-do not trust in the frame and do not check it on your computer.
+do not trust in the frame, with `hb world look`, and do not check it on your computer. `hb validate` only reads a world that a project added from git and does not play it.
 
 ## What a world is
 
@@ -428,7 +430,7 @@ every picture of a flight, so keep it quick. While nobody touches the picture, t
 
 ## Is it finished?
 
-1. `node components/fun-worlds/tools/check-world.mjs` with your folder finds nothing that must be changed.
+1. `hb world check` with your folder finds nothing that must be changed.
 2. The quiet, usual and busy moments look different at first sight.
 3. One sees the way from idea to version, where much goes, where it piles up and what goes back.
 4. In the failed moment the failure, the stopped agent and what waits for the person are seen within a second.
@@ -519,7 +521,7 @@ A double click or a double tap on the same thing flies there, or stays with it w
 
 - **The frame.** The door opens it with `sandbox="allow-scripts"`. So it has no origin, and nothing of your page, its storage or its cookies.
 - **The headers.** Your server sends them with `frame.html`, with the page around it and with the files of the worlds. `headersOf(path, { origin, base, page, worlds }, html)` in
-  `tools/policy.mjs` answers with those that belong to a file, and `test/fun-stage-page.mjs` shows how a server uses it. Without them a world could reach the network. Give it `path` as
+  `tools/policy.mjs` answers with those that belong to a file, and `src/world-look.mjs` shows how a server uses it. Without them a world could reach the network. Give it `path` as
   your server has understood it, without `..` or `%2e`: any other spelling gets no policy.
 - **The messages.** What may pass is listed in `stage/messages.js`. The door makes every message anew and drops what is not on the list. Do not listen to the messages of the window
   yourself.

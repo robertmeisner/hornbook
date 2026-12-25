@@ -16,7 +16,8 @@ class Pond {
     };
     this.spots = Object.fromEntries(KEYS.map((key, i) => [key, new THREE.Vector3(...spot(i))]));
     this.leaves = KEYS.map((key) => ({ id: `station:${key}`, at: this.spots[key], size: 1.9, side: 'below' }));
-    const moon = new THREE.DirectionalLight('#ffffff', 1.8); moon.position.set(-5, 10, 4); scene.add(moon, new THREE.HemisphereLight('#ffffff', '#3a4a9a', 2.2));
+    const moon = new THREE.DirectionalLight('#ffffff', 1.8); moon.position.set(-5, 10, 4);
+    scene.add(moon, new THREE.HemisphereLight('#ffffff', '#3a4a9a', 2.2));
     kit.screen('void main() { gl_FragColor = vec4(mix(uBg, uCya, .09 - .09 * vAt.y), 1.); }');
     const crowd = (shape, most) => kit.crowd(shape, new THREE.MeshStandardMaterial({ roughness: 0.6 }), most, { colour: true });
     const most = finished.list.length + 300;

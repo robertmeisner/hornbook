@@ -118,7 +118,7 @@ export function sizeOfJpeg(bytes) {
 /** files: [{ name, bytes }], names from the folder on. Answers { must, better }, sentences that say what to do, and runs: may its code be played? */
 export function readFiles(files) {
   const must = [], better = [], aside = files.filter((f) => isAside(f.name)), own = files.filter((f) => !isAside(f.name));
-  let runs = own.some((f) => f.name === 'index.js'); if (!runs) must.push('There is no index.js. Copy worlds/_template/index.js and change it.');
+  let runs = own.some((f) => f.name === 'index.js'); if (!runs) must.push('There is no index.js. hb world new makes a folder with a small one to change.');
   must.push(...readAbout(own.find((f) => f.name === 'world.json')?.bytes).wrong);
   for (const f of own) {
     if (f.name === 'world.json') continue;

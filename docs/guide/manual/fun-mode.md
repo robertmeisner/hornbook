@@ -94,7 +94,7 @@ Click it to open the landing's page with every step and check.
 
 ### What it shows
 
-**Worlds** at the top lists the plain page and the 3D worlds, each with a small picture, its name and one sentence. A world draws one project behind the words of the page: its agents, tasks, stations and landing. The button is there only for a project that has switched on the component `fun-worlds` (`hb component enable fun-worlds`, then `hb upgrade`).
+**Worlds** at the top lists the plain page and the 3D worlds, each with a small picture, its name and one sentence. A world draws one project behind the words of the page: its agents, tasks, stations and landing. The button is there only for a project that has switched on the worlds that come with hb (`hb component enable fun-worlds`, then `hb upgrade`) or added one (`hb guide ui-fun-worlds` tells how). An added world says where it comes from.
 
 ### The rule
 

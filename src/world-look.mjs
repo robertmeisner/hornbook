@@ -70,7 +70,7 @@ function aboutOf({ id, folder }) {
 function make(folder, given) {
   if (fs.existsSync(folder)) throw new Error(`${given} is already there; give a new folder a name of its own`);
   fs.cpSync(path.join(SHARED, 'worlds', '_template'), folder, { recursive: true });
-  console.log(`${given} holds a complete small world now.\nLook at it:  hb world look ${given}\nCheck it:    hb world check ${given}\nHow to go on: hb guide ui-fun-worlds`);
+  console.log(`${given} holds a complete small world now.\nLook at it:  hb world look ${given}\nCheck it:    hb world check ${given}\nHow to go on: hb guide ui-fun-worlds\nEvery call and every fact: ${path.join(SHARED, 'WORLD.md')} and STATE.md beside it`);
   return 0;
 }
 async function look(folder, given, port) {

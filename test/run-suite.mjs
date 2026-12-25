@@ -211,6 +211,9 @@ const TEXT_READERS = [
   [/^components\/fun-worlds\/(?:sample\.js|stage\/|three\/)/, 'fun-world-planet fun-world-city fun-world-marbles fun-world-reef fun-world-first-light fun-world-popup'],
   ['components/fun-worlds/frame.html', 'fun-stage-library fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
   [/^components\/fun-worlds\/tools\//, 'fun-stage-handbook fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
+  // DH-2936: the look page of hb world look, which hb's own drawn tests open too, and what a maker is given.
+  [/^components\/fun-worlds\/look\//, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-worlds-door fun-worlds-frame'],
+  [/^(?:components\/fun-worlds\/(?:look|tools|worlds\/_template)|test\/fixtures\/fun-world)\//, 'fun-worlds-own'],
   [/^test\/fixtures\/fun-stage\//, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-worlds-door fun-worlds-frame'],
   ['AGENTS.md', 'dh-996-backlog-thinning groom-facts'],
   ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator'],

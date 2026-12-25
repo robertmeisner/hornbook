@@ -32,7 +32,7 @@ function isOwn(project, source, root) {
 export function takeWorlds(cid, { source }, { root, files }, { project, out, taken }) {
   const refuse = (why) => { throw new Error(`components.${cid}: ${why}`); };
   const found = worldsIn(cid, files), own = isOwn(project, source, root);
-  if (!found.length) refuse('there is no world in it: neither its folder nor a folder in it holds an index.js; docs/guide/ui-fun-worlds.md says how a world is made');
+  if (!found.length) refuse('there is no world in it: neither its folder nor a folder in it holds an index.js; hb guide ui-fun-worlds says how a world is made');
   return found.map(({ id, folder, files: names }) => {
     const wrong = nameFault(id); if (wrong) refuse(wrong);
     const other = taken.find((w) => w.id.toLowerCase() === id.toLowerCase());

@@ -36,10 +36,10 @@ function parse(argv, lists, older = false) {
 // What each command reads: the most words after its name (after its subcommand for optimise, decision and goals), the
 // options, and a usage line where the command has one for a wrong word. A command that gets a new option names it here.
 const ANY = Infinity;
-const DECIDED = 'person words source';
+const DECIDED = 'person words summary source';
 const READS = {
   // setup
-  docs: [1, 'commit'], init: [0, 'prefix initialPrefix adopt'], 'role-default': [ANY, `clear channel ${DECIDED} summary`],
+  docs: [1, 'commit'], init: [0, 'prefix initialPrefix adopt'], 'role-default': [ANY, `clear channel ${DECIDED}`],
   set: [2, 'channel minRelease'], redact: [0, 'strings yes'], verify: [0, ''], rejoin: [0, 'trustedSource trustedDestination integration confirm'],
   // no word limit: the import line hb brief prints holds a literal ... for further --stage pairs
   migrate: [ANY, 'manifest stage claim po owner coordinator integration date'],

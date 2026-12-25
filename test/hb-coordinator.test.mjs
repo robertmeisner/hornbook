@@ -133,15 +133,15 @@ test('the skill has the coordinator compare independent solutions before an unce
 });
 
 // DH-2871: what the shipped skill already says stands here once: the rule history names who set it and when, and the rules hold only what this project adds.
-test("the rule history names the skill's duties in one section, and the project's rules hold its limits on new records and ask for nobody's words", () => {
+test("the rule history names the skill's duties in one section, and the project's rules hold its limits on private conversations and ask for nobody's words", () => {
   const rules = read('docs/coordinator-rules.md');
-  const sections = rules.split(/\n(?=##+ )/).filter((s) => s.includes('New records hold no chat words'));
-  assert.equal(sections.length, 1, 'one section holds the rule on new records');
+  const sections = rules.split(/\n(?=##+ )/).filter((s) => s.includes('Private conversations never reach the public repository or anything published from it'));
+  assert.equal(sections.length, 1, 'one section holds the rule on private conversations');
   const [section] = sections;
   const history = read('docs/rule-history.md');
   const duties = history.split(/\n(?=##+ )/).filter((s) => s.includes('| Duty in the skill |'));
   assert.equal(duties.length, 1, 'one section holds the duties and their origins');
-  assert.ok(history.includes('Tracked by DH-2585'), 'the origin of the rule on new records');
+  assert.ok(history.includes('Tracked by DH-2585'), 'the origin of the rule on private conversations');
   for (const [duty, ...ids] of [
     ['Offer useful disabled components', 'DH-2126', 'DH-2456'], ['When only a person can decide or act', 'DH-1114', 'DH-1115', 'DH-1116'], ['Listen for project events', 'DH-2453'],
     ['Hornbook UI', 'DH-1545'], ['visually', 'DH-2306'], ['Keep every change in line with the goals', 'DH-2425'],
@@ -150,7 +150,10 @@ test("the rule history names the skill's duties in one section, and the project'
     const row = duties[0].split('\n').find((l) => l.startsWith('|') && l.includes(duty));
     for (const id of ids) assert.ok(row?.includes(id), `${duty}: ${id}`);
   }
-  for (const phrase of ['Never infer authorization', '`--words`', '`--channel`', 'exact evidence', 'leave the gate and the dependent action pending', 'without quoting the conversation', '`keepQuotes`', 'guide/handover-summary.md', 'independent review requirements still apply'])
+  for (const phrase of ['Never infer authorization', '`--words`', '`--channel`', 'exact evidence', 'The task ledger is private: there a summary is the normal form', 'short exact words are allowed where a gate needs them', '`keepQuotes`', 'guide/handover-summary.md', 'independent review requirements still apply'])
     assert.ok(section.includes(phrase), phrase);
+  // DH-2979: AGENTS.md says the same of a receipt, and keeps every other text free of quotations.
+  const [details] = read('AGENTS.md').split('\n').filter((l) => l.startsWith('- **Private details.**'));
+  for (const phrase of ['Never include private chat quotations', "only a receipt on the private ledger may hold short exact words where a gate needs them"]) assert.ok(details.includes(phrase), phrase);
   for (const text of [rules, history]) assert.doesNotMatch(text, /record (?:their|a person's|the person's|its|the owner's) (?:exact )?words|with (?:their|its) (?:exact )?words/i);
 });

@@ -10,7 +10,7 @@ import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { CLOSED, SEVERITIES, STAGE, adviceText, approvingVerdict, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
+import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, adviceText, approvingVerdict, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
@@ -277,7 +277,7 @@ function wordsToPutIn(t, derived) {
 }
 
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', 'handover', 'handover-summary', 'landing', 'groom-hold', 'start-hold', 'land-yes', 'evidence'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', 'handover', 'handover-summary', 'landing', 'groom-hold', 'start-hold', 'land-yes', 'evidence', ...SUMMARY_TYPES.keys()];
 
 export default {
 
@@ -863,7 +863,7 @@ export default {
     const actor = makeActor(opts, call.env);
     const said = chatWords(opts);
     const channel = opts.channel ?? said?.source;
-    if (!channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
+    if (!channel) throw new Error('ready needs --channel with the PO\'s decision and where it was given');
     let sizeWarning, goalFitMissing, approved;
     let observations = [];
     const res = write(opts, actor, (model) => {

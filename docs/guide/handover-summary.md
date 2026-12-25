@@ -1,6 +1,6 @@
-# Hornbook guide: Hand a project to another agent without storing the chat
+# Hornbook guide: Record decisions and hand a project over without storing the chat
 
-A project can hand its tasks to another agent, and move its default roles, without keeping what the owner wrote in a chat. The new agent records its own summary of the decision, with who decided and when. By default the backlog keeps the owner's exact words, as before.
+A project can record what a person decides in a chat, and hand its tasks to another agent, without keeping what that person wrote. The agent records its own summary of the decision, with who decided and when. By default the backlog keeps the person's exact words, as before.
 
 Choose this when your chats are private or your backlog may be read by others. The backlog history is permanent, so a quotation in it is hard to take back.
 
@@ -24,14 +24,16 @@ hb task set keepQuotes true --channel "<why, in your own words>" --as <owner>
 
 A person, the owner (also an agent that is the owner default) or an owner delegate for the whole backlog may change it, as for `parallel.max`. The coordinator and product owner defaults may not. An agent gives its reason with `--channel`.
 
-| `keepQuotes` | `hb task handover` takes | `hb task role-default --person` takes |
+| `keepQuotes` | `hb task handover` and an entry of `hb task accept --batch` take | Every command with `--person` takes |
 |---|---|---|
-| `true`, or unset | the owner's exact `words` | `--words` |
+| `true`, or unset | the person's exact `words` | `--words` |
 | `false` | your `summary` | `--summary` |
+
+The commands with `--person` are `hb task resume`, `ready` (also with `--decline`), `accept`, `reject`, `delegate`, `answer` and `role-default`. The lines hb prints for such a decision already have the form that fits the setting.
 
 The other form is refused, and so is a request with both or neither. A refusal writes nothing. When the setting is the reason, the refusal names it and who may change it.
 
-The setting applies to new records only. Handovers already recorded, in either form, keep counting, and the same request may be run again without changing anything. Words already on the backlog are not rewritten.
+The setting applies to new records only. Decisions already recorded, in either form, keep counting, and a handover already recorded may be run again without changing anything. Words already on the backlog are not rewritten.
 
 ## Handing over tasks
 
@@ -57,6 +59,19 @@ hb task handover '*' --authorization handover.json --as codex:coordinator
 
 Everything else stays the same. The new agent records the handover itself, the owner must be the tasks' human owner, the list of tasks is fixed once, and no task changes its stage or version. hb checks the form of a summary, not whether it is true. Recording a decision the owner did not make is unauthorized.
 
+## Recording a decision
+
+When a person decides in the chat, the task's coordinator records it under its own name:
+
+```sh
+hb task ready APP-7 --person human:pat --summary "<your account of the decision>" --source "<who decided, when and where>" --as <the coordinator>
+```
+
+Who may decide, and who may record it, is the same as with exact words ([deciding in the chat](tasks.md#everyday-use)). A decision on a summary counts like one in words. Two commands need more care:
+
+- **Delegating every task (`'*'`):** name the new holder in the summary or the source.
+- **Declining a version:** the next groom follows your summary, so say what must change ([a declined task's next groom](groom-declines.md)).
+
 ## Moving the default roles
 
 New tasks take their roles from the defaults, which a handover does not change. The coordinator records the owner's decision to move them:
@@ -71,8 +86,6 @@ The limits are unchanged: the recorder is the coordinator default or the coordin
 
 With `keepQuotes` off, the refusals of `hb task role-default`, `hb task new` and `hb task save` about the owner ask for a summary and print the command above. They never ask for the person's words.
 
-Other commands that record a person's exact words, such as `hb task ready` or `hb task accept` with `--words`, do not take a summary, and `keepQuotes` does not change them.
-
 With `keepQuotes` off, `hb start` and `hb task start` also tell every agent in one line, before the first command, to write a person's decision down as a summary with who decided, when and where.
 
 ## Reading it back
@@ -85,6 +98,8 @@ With `keepQuotes` off, `hb start` and `hb task start` also tell every agent in o
 
 With `--json` the row has the type `handover-summary` and a `summary` object with `owner`, `text` and `source`. A handover on the owner's words prints as before, without the words.
 
+Any other decision on a summary keeps its usual type, such as `po-decision`, and its row has a `summary` object with `person`, `text` and `source`. A decision in words has `said` instead. The summary is also marked as one in the Final Summary of an accepted task, in the line that `hb task answer` writes, in the `declines` of `hb task show <id> --json`, and in what the next groom reads.
+
 ## Upgrading and going back
 
-Upgrade every computer that works on the project before you record the first summary. An older hb does not know this kind of record: `hb task verify` warns that it was written by a newer hb and is not counted. Until that computer is upgraded, its hb names the earlier holders of the roles and does not count what the new holders decided. Nothing is lost, and everything counts again after the upgrade.
+Upgrade every computer that works on the project before you record the first summary. An older hb does not know these records: `hb task verify` warns that each was written by a newer hb and is not counted. Until that computer is upgraded, its hb names the earlier holders of the roles, does not count what the new holders decided, and shows an approval, resume or acceptance on a summary as not given. Nothing is lost, and everything counts again after the upgrade.

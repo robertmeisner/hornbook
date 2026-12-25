@@ -12,8 +12,8 @@ import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, stamp, s
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, expectedChildren, leaseOf, parallelSettings, pausedRuns, proposeSet, refuse } from './lib/groom.mjs';
-import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, ownerOf, snapshotFile, stageGuard, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
-import { nextStep } from './lib/next-step.mjs';
+import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, ownerOf, quotesForm, quotesProblem, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
+import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
 import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
@@ -279,6 +279,7 @@ function callerIdentity() {
 
 export function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOString()) {
   if (MASKED_TYPES.has(type)) fields = maskValue(fields);
+  type = storedType(type, fields.said);
   // `caller` comes after the supplied fields, so a caller a payload names is replaced by the script's own.
   const data = { at, harness: harness(), ...fields, ...(type === 'adjudication' && fields.subject === 'code' ? { repairEvidenceRule: 1 } : {}), caller: callerIdentity(), task: taskId, type, actor, role };
   const problems = validateReceipt(data);
@@ -402,7 +403,7 @@ export function write(opts, actor, prepare, saved, fetched) {
     }
     for (const [f, c] of changes) if (f.startsWith('tasks/') && c) touched.add(parseTask(c).meta.id);
     // A delegation under scope "*" can make an owner decision count for someone new, so every task holding one is viewed.
-    if ([...changes].some(([f, c]) => f.startsWith('receipts/_global/') && c && JSON.parse(c).type === 'delegation')) {
+    if ([...changes].some(([f, c]) => f.startsWith('receipts/_global/') && c && /^delegation(-summary)?$/.test(JSON.parse(c).type))) {
       for (const t of after.tasks.values()) if ((after.receipts.get(t.id) ?? []).some((r) => r.type === 'owner-decision')) touched.add(t.id);
     }
     // A parent's stage follows its children, so the ancestors' copies, before and after the write, are kept current too.
@@ -773,7 +774,7 @@ export function stepView(model, id, actor) {
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, batchBaseline: d.batchBaseline, taskHead: d.inputs.taskBranch ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, checksNone: d.stage === 'VERIFY' && !!checksNoneDeclaration(), nextReady, pausedRuns: pausedRunIds, groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, checksNone: d.stage === 'VERIFY' && !!checksNoneDeclaration(), form: quotesForm(model), nextReady, pausedRuns: pausedRunIds, groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation'),
         stage: d.stage, taskHead: d.inputs.taskBranch }) : null,
@@ -812,8 +813,7 @@ export function ownerWrite(model, actor, id, before, after, channel = '') {
 export const ownerInForce = (model, t) => (!t || t.meta.owner || !ownerOf(model, t) ? {} : { owner: ownerOf(model, t) });
 // Whether a refusal may ask for a person's words: only where the project is known to keep them (DH-2632).
 export const quotesKept = (model) => keepQuotesSetting(model).value === true;
-// What --channel holds, and the form that records a person's decision, where the project keeps no quotations.
-export const CHANNEL_SUMMARY = '<a summary of the decision, never a quotation: who decided, when and where>';
+// The form that records a person's decision, where the project keeps no quotations.
 export const SUMMARY_FORM = '--person human:<name> --summary "<your account of the decision>" --source "<who decided, when and where>"';
 // An agent (one actor, not a pool) as owner, and how it becomes one: a person's own command, a person's words or, with
 // no quotations kept, the coordinator's summary.
@@ -947,29 +947,37 @@ export function decides(model, id, actor, roles, verb) {
   throw refuse(`${actor.id} may not ${verb} ${id}; only ${who.join(' or ')} or a delegate ${who.length > 1 ? 'either' : 'it'} recorded may`);
 }
 
-// With `summary`, for a command that also takes the recorder's own account in place of the words (DH-2618), the result
-// carries whichever of the two was given; the command checks it against the project's keepQuotes. `kept` reads that
-// setting for the refusal of a half-given form.
-export function chatWords(opts, { summary = false, kept = () => true } = {}) {
-  const form = summary && opts.summary !== undefined ? 'summary' : 'words';
+// A person's decision from the chat, as the command line gives it: their words or the recorder's own account of the decision
+// (DH-2618, DH-2979), whichever was given; the command checks it against the project's keepQuotes (chatForm). Null when none is given.
+export function chatWords(opts) {
+  const form = opts.summary !== undefined ? 'summary' : 'words';
   if (form === 'summary' && opts.words !== undefined) throw refuse('give --words or --summary, never both; nothing recorded');
   const given = ['person', form, 'source'].filter((k) => opts[k] !== undefined);
   if (!given.length) return null;
   const bad = given.length < 3 || given.some((k) => typeof opts[k] !== 'string' || !opts[k].trim());
+  // The refusal asks for the form the project takes; one with no ledger yet has the default.
+  const kept = () => { try { return quotesKept(load(opts)); } catch { return true; } };
   if (bad && !kept()) throw refuse(`a person's decision from the chat needs ${SUMMARY_FORM} together, none blank; nothing recorded`);
   if (bad) throw refuse('a person\'s decision from the chat needs --person human:<name>, --words "<their exact words>" and --source "<where and when they said them>" together, none blank'
-    + `${summary ? ' (with keepQuotes false, --summary "<your account of the decision>" in place of --words)' : ''}; nothing recorded`);
+    + ' (with keepQuotes false, --summary "<your account of the decision>" in place of --words); nothing recorded');
   if (!/^human:\S+$/.test(opts.person)) throw refuse(`--person ${opts.person} is not a person: name them as human:<name>; nothing recorded`);
   return { person: opts.person, [form]: opts[form], source: opts.source };
 }
 
-// The two limits on a recorded person's decision, checked before anything is written: (a) the recording agent holds the
+// Refuses a person's decision in the form this project does not record: their words or a summary (keepQuotes).
+export function chatForm(model, said) {
+  const problem = said && quotesProblem(model, said.summary === undefined ? 'words' : 'summary', (f) => `--${f}`);
+  if (problem) throw refuse(problem);
+}
+
+// The form and the two limits on a recorded person's decision, checked before anything is written: (a) the recording agent holds the
 // coordinator role on the task; (b) the person holds `role`, the one the decision needs (a resume checks (b) itself).
 export function chatLimits(model, id, actor, said, role, verb) {
   if (!said) return;
   if (id === '*') throw refuse('a person\'s decision from the chat is recorded for one task, never for the whole ledger (*); nothing recorded');
+  chatForm(model, said);
   const t = task(model, id);
-  if (actor.kind !== 'agent' || !coordinatorFor(model, t, actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for ${id}; only an agent holding the coordinator role on ${id} (its coordinator field, a handover, a delegation or an appointment) may; nothing recorded`);
+  if (actor.kind !== 'agent' || !coordinatorFor(model, t, actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s ${said.summary === undefined ? 'words' : 'decision'} for ${id}; only an agent holding the coordinator role on ${id} (its coordinator field, a handover, a delegation or an appointment) may; nothing recorded`);
   if (role && !roleFor(model, t, role, said.person)) {
     const holder = holderOf(model, t, role);
     throw refuse(`limit (b): ${said.person} may not ${verb} ${id}; the decision needs the ${role === 'po' ? 'PO' : role} (${holder || 'unset'}) or a delegate it recorded; nothing recorded`);
@@ -1017,7 +1025,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        the PO's (or a delegate's) answer to an open task finding or a remark listed as advice:
                                        a "PO answer to <ref>:" line and an answer receipt that settles it (an advice remark then
                                        shows as answered); the builder reads it as binding guidance
-  answer <id> --question <n> --decision <text> [--person human:<name> --words W --source S] --as <po, owner or coordinator>
+  answer <id> --question <n> --decision <text> [--person human:<name> --words W|--summary S --source WHERE] --as <po, owner or coordinator>
                                        tick the n-th Open Questions line with its decision (version, grill and READY stay)
   goal-fit <id> yes|partly|no "<reason>"  the coordinator's dated goal-fit line in the task's Implementation Notes
                                        (version and stage stay); ready warns about a task without one
@@ -1082,12 +1090,14 @@ const HELP = `usage: task.mjs <command> [args]
   ready <id> ... --expect-version V    refuses, writing nothing, if the task is no longer at version V
   ready <id> ... --unless-held         refuses an approval, writing nothing, if the task is under a start hold
   ready|accept|reject|resume <id> ... --person human:<name> --words "<their words>" --source "<where and when>"
-                                       the task's coordinator records a person's decision from the chat; it counts as that
+                                       the task's coordinator records a person's decision from the chat (with keepQuotes false,
+                                       --summary "<your account of the decision>" replaces --words here, on answer and on
+                                       delegate, and is shown as a summary, never as their words); it counts as that
                                        person's when the recorder holds the coordinator role on the task (limit a) and the
                                        person holds the role the decision needs (limit b); --channel may then be omitted
   delegate <task|*> --role R --delegate <actor> --person human:<name> --words "<their words>" --source "<where and when>"
                                        the coordinator records a person's delegation from the chat: limits (a) and (b) as
-                                       above, the person holding the role; for * the words or source name the delegate
+                                       above, the person holding the role; for * the words, summary or source name the delegate
   close <id>... --kind declined|duplicate|obsolete|not-a-fit --reason "<one sentence>" [--of <id>]
                                        the PO closes tasks for good, in one write: stage CLOSED, out of list, next and
                                        the brief's open counts; --of names the task a duplicate repeats
@@ -1158,8 +1168,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        rejects every finding and records READY; opt out with hb task set pumpConfirm false;
                                        who may: as the set line above, or a ledger-wide PO delegate; hb brief shows whether
                                        the value is defaulted or stored
-  set keepQuotes true|false            on when unset: handover and role-default --person record the owner's exact words; false: they
-                                       record the recorder's summary of the decision instead; who may: as parallel.max
+  set keepQuotes true|false            on when unset: handover and every command with --person record the person's exact words; false:
+                                       they record the recorder's summary of the decision instead; who may: as parallel.max
   set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, and a landing
                                        at any number of builds; declared: every new launch needs a typed --admission; opt out
                                        with hb task set admission declared; who may: as parallel.max
@@ -1173,13 +1183,13 @@ const HELP = `usage: task.mjs <command> [args]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved
   accept --batch FILE --as <actor>     accept several tasks in one write, all or none, from a JSON array of {task, version, verify,
-                                       integrated, channel | person, words and source, scope?, residuals?}: each entry holds the
-                                       values and the words of its own decision; the same file again adds only what is missing
+                                       integrated, channel | person, words (keepQuotes false: summary) and source, scope?, residuals?}: each entry holds the
+                                       values and the text of its own decision; the same file again adds only what is missing
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   interpret <id> --run R --question Q (--criterion N --answer A [--criterion M --answer B ...] --widen-scope no | --done D) --as <po>
   pause <id> --reason R
-    a pause is lifted only by a person; on a task whose po and owner are agents, its coordinator records the human owner's chat words with hb task resume <id> --person human:<name> --words "..." --source "..."
+    a pause is lifted only by a person; on a task whose po and owner are agents, its coordinator records the human owner's decision from the chat with hb task resume <id> --person human:<name> --words "..." (keepQuotes false: --summary "...") --source "..."
   resume <id> --channel C | scope-change <id> --reason R [--regrill]
   handover <task...|*> --authorization FILE --as <appointed-agent>  record explicit human words/source for existing tasks atomically
                                        FILE is JSON: owner, delegate, roles, tasks, source and words (the owner's exact words) or,

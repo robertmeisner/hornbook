@@ -25,7 +25,13 @@ const TYPE_STAGE = {
   direct: 'VERIFY',
 };
 const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', SUMMARY_HANDOVER, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'land-yes', 'evidence', 'redaction']);
-export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
+// The receipts that hold a person's decision from the chat (`said`, DH-1114). One that holds the recorder's summary in place
+// of the person's words is stored under a type of its own, so an hb from before DH-2979 leaves it out as a newer hb's; in the
+// model it reads as the ordinary type (receiptEntry), so it counts wherever that one does.
+const SAID_TYPES = new Set(['resume', 'po-decision', 'owner-decision', 'delegation']);
+export const SUMMARY_TYPES = new Map([...SAID_TYPES].map((type) => [`${type}-summary`, type]));
+export const storedType = (type, said) => (SAID_TYPES.has(type) && said?.summary !== undefined ? `${type}-summary` : type);
+export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL, ...SUMMARY_TYPES.keys()]);
 const MATERIAL = new Set(['blocker', 'should']);
 // The severities a reviewer may record. An old receipt can hold another word: no gate counts it, so it is listed as
 // advice with that word named (DH-2701).
@@ -55,16 +61,18 @@ const REQUIRED = {
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
 
-const SAID_TYPES = new Set(['resume', 'po-decision', 'owner-decision', 'delegation']);
-// Who made a decision: the person whose words a coordinator recorded (`said`), else the receipt's actor (DH-1114).
+// Who made a decision: the person whose words or decision a coordinator recorded (`said`), else the receipt's actor (DH-1114).
 export const decider = (r) => (r.said ? { id: r.said.person, kind: 'human' } : r.actor);
 // A delegation for every task recorded from a person's words names its delegate in them (DH-1115): the delegate's id, or
-// its name after the colon, as a whole word, ignoring case, in the words or the source.
+// its name after the colon, as a whole word, ignoring case, in the words (or the summary) or the source.
 export const namesDelegate = (said, delegate) => typeof delegate === 'string' && [delegate, delegate.slice(delegate.indexOf(':') + 1)]
-  .some((n) => n && new RegExp(`(?<![\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'i').test(`${said.words}\n${said.source}`));
+  .some((n) => n && new RegExp(`(?<![\\w])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'i').test(`${said.words ?? said.summary}\n${said.source}`));
 
 export function validateReceipt(r) {
   const problems = [];
+  // A decision on a summary is judged as its ordinary type, read raw or from the model; only what `said` holds differs.
+  const summary = SUMMARY_TYPES.has(r.storedType ?? r.type);
+  if (SUMMARY_TYPES.has(r.type)) r = { ...r, type: SUMMARY_TYPES.get(r.type) };
   if (!TYPES.has(r.type)) return [`unknown receipt type ${r.type}`];
   for (const k of ['task', 'type', 'at', 'actor', 'role', 'harness']) if (r[k] === undefined) problems.push(`missing ${k}`);
   for (const k of ['id', 'kind', 'host', 'session', 'model']) if (!r.actor?.[k]) problems.push(`missing actor.${k}`);
@@ -95,9 +103,11 @@ export function validateReceipt(r) {
     if (typeof r.ownerInForce !== 'string') problems.push('ownerInForce must name the owner in force at the from version as text');
     if (typeof r.ownerAfter !== 'string') problems.push('ownerAfter must name the owner in force after the edit as text');
   }
-  // A person's decision recorded from the chat (DH-1114): the person, a human, and their words and source, kept as given.
-  if (r.said !== undefined && (!SAID_TYPES.has(r.type) || !r.said || typeof r.said !== 'object' || !/^human:\S+$/.test(r.said.person ?? '')
-    || !['words', 'source'].every((k) => typeof r.said[k] === 'string' && r.said[k].trim()))) problems.push('said must name a person human:<name> with nonblank words and source, on a resume, PO or owner decision, or a delegation');
+  // A person's decision recorded from the chat (DH-1114): the person, a human, and their words (or, in a type of its own, the
+  // recorder's summary) and source, kept as given.
+  const form = summary ? 'summary' : 'words';
+  if ((summary || r.said !== undefined) && (!SAID_TYPES.has(r.type) || !r.said || typeof r.said !== 'object' || !/^human:\S+$/.test(r.said.person ?? '')
+    || ![form, 'source'].every((k) => typeof r.said[k] === 'string' && r.said[k].trim()) || (summary && r.said.words !== undefined))) problems.push(`said must name a person human:<name> with nonblank ${form} and source, on a resume, PO or owner decision, or a delegation`);
   // The project's human owner pinned into a resume when it was written (DH-1071).
   if (r.projectOwner !== undefined && (r.type !== 'resume' || !/^human:\S+$/.test(r.projectOwner ?? ''))) problems.push('projectOwner must name a person human:<name>, on a resume');
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
@@ -211,9 +221,9 @@ class Receipts extends Map {
 }
 // hash is the sha256 of the receipt blob, so an adjudication can bind the exact findings it weighed.
 // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
-// (empty when it names none, so the ledger commit is never taken for it). A handover-summary entry reads as a handover, so
-// it counts wherever one does, and keeps its own type as `storedType` (DH-2618).
-export const receiptEntry = (data, file, pos, hash) => ({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), ...(data.type === SUMMARY_HANDOVER && { type: 'handover', storedType: data.type }), file, order: pos.index, commit: pos.commit, hash });
+// (empty when it names none, so the ledger commit is never taken for it). A handover or a decision
+// on a summary reads as the ordinary type, so it counts wherever one does, and keeps its own as `storedType` (DH-2618).
+export const receiptEntry = (data, file, pos, hash) => ({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), ...(data.type === SUMMARY_HANDOVER && { type: 'handover', storedType: data.type }), ...(SUMMARY_TYPES.has(data.type) && { type: SUMMARY_TYPES.get(data.type), storedType: data.type }), file, order: pos.index, commit: pos.commit, hash });
 
 // With a parsed store (lib/cache.mjs parsedStore) and the blob id of each file name, a task file or receipt whose blob the
 // store holds is not versioned, validated or hashed again, and one it lacks is computed and put. A receipt it holds is
@@ -316,13 +326,16 @@ export function pumpConfirmSetting(model) {
   return { value, source: 'stored' };
 }
 
-// Whether a new handover or role default stores the owner's exact words (on, also when unset) or the recorder's summary of
-// the decision (DH-2618). A setting that cannot be read is a problem and admits neither form.
+// Whether a new record of a person's decision stores their exact words (on, also when unset) or the recorder's summary of
+// the decision (DH-2618, DH-2979). A setting that cannot be read is a problem and admits neither form.
 export function keepQuotesSetting(model) {
   if (model.hbError || !model.hb) return { value: null, problem: model.hbError ?? 'settings were not read' };
   const { keepQuotes: value = true } = model.hb;
   return typeof value === 'boolean' ? { value } : { value: null, problem: 'hb.json keepQuotes must be true or false' };
 }
+
+// The form a printed command for a person's decision takes here: 'words', or 'summary' where no quotations are kept.
+export const quotesForm = (model) => (keepQuotesSetting(model).value === false ? 'summary' : 'words');
 
 // Why a new record in this form ('words' or 'summary') is refused here, or null. `field` names each form as the command takes it.
 export function quotesProblem(model, form, field = (f) => f) {
@@ -331,8 +344,8 @@ export function quotesProblem(model, form, field = (f) => f) {
   const change = (to) => `keepQuotes is changed by a person, the owner or a ledger-wide owner delegate: hb task set keepQuotes ${to} --channel "<why>" --as <one of them>`;
   if (problem) return `${problem}; ${change('true|false')}; nothing recorded`;
   return form === 'words'
-    ? `this project keeps no quotations (keepQuotes is false): give ${field('summary')}, your own account of what the owner decided, in place of ${field('words')}; ${change('true')}; nothing recorded`
-    : `this project keeps the owner's exact words (keepQuotes is true, the default): give ${field('words')} in place of ${field('summary')}; ${change('false')}; nothing recorded`;
+    ? `this project keeps no quotations (keepQuotes is false): give ${field('summary')}, your own account of what the person decided, in place of ${field('words')}; ${change('true')}; nothing recorded`
+    : `this project keeps a person's exact words (keepQuotes is true, the default): give ${field('words')} in place of ${field('summary')}; ${change('false')}; nothing recorded`;
 }
 
 // Why a task at ACCEPTANCE cannot be accepted yet: no person is named to accept it.
@@ -673,7 +686,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     }
     if (closed && r.type !== 'delegation') { skip(r, 'written while the task was closed'); continue; }
     // Limit (a): only an agent holding the coordinator role on the task records a person's words (DH-1114).
-    if (r.said && !(r.actor.kind === 'agent' && holds('coordinator', r))) { skip(r, `limit (a): ${r.actor.id} recorded ${r.said.person}'s words but holds no coordinator role on the task`); continue; }
+    if (r.said && !(r.actor.kind === 'agent' && holds('coordinator', r))) { skip(r, `limit (a): ${r.actor.id} recorded ${r.said.person}'s ${r.said.summary === undefined ? 'words' : 'decision'} but holds no coordinator role on the task`); continue; }
     if (r.type === 'resume') {
       // Only a person may lift a pause: the PO, the owner (the one in force when it was written, as for a decision), a
       // human delegate of the PO, the human owner an accepted handover names while agents hold po and owner, or the
@@ -2193,7 +2206,9 @@ export function guardInput(before, after, changes, derive = (m, id) => (m.derive
   let everyTask = false;
   for (const [f, c] of changes) {
     if (f.startsWith('receipts/') && c !== null) {
-      const r = JSON.parse(c);
+      const raw = JSON.parse(c);
+      // A decision on a summary moves a task as its ordinary type does.
+      const r = { ...raw, type: SUMMARY_TYPES.get(raw.type) ?? raw.type };
       if (r.task === '*') {
         added.push({ task: '*', type: r.type, outcome: r.outcome ?? null, file: f, counted: false, finished: false });
         // A delegation counts only for tasks whose role holder, a human, made it, and changes only those with receipts by the delegate.

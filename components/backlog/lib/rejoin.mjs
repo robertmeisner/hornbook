@@ -96,7 +96,7 @@ export function compare(base, source, shared, files, report, authorized) {
           requireThat(authorized(t, 'owner', decider(r).id), 'decision requires shared owner authority');
         }
         requireThat(delivery.has(r.type) && valid.has(r.file), `unsupported or invalid ${r.type} evidence`);
-        requireThat(r.file === `receipts/${id}/${stamp(r.at)}-${r.type}-${r.hash.slice(0, 8)}.json`, 'invalid receipt name or content');
+        requireThat(r.file === `receipts/${id}/${stamp(r.at)}-${r.storedType ?? r.type}-${r.hash.slice(0, 8)}.json`, 'invalid receipt name or content');
         if (!files.has(r.file)) pending.set(r.file, source.files.get(r.file));
       }
       if (!files.has(version)) pending.set(version, snapshot);

@@ -166,7 +166,7 @@ Weigh how often it recurs, its number of steps, whether a person needs to follow
 
 If a separate action needs a command, give one safe command ready to copy for their environment, without secrets, placeholders, invented shortcuts or automatic consent; name the terminal and working directory or application, any unavoidable interactive step and how success looks. Continue independent authorized work meanwhile, verify the result before dependent work and do the rest yourself.
 
-Record a decision given in the chat with `--person`, `--source` and `--words` (the exact words), or `--summary` where the project keeps no quotations and the command takes one. Where hb still needs the person's own command, do not hand it to them: record the gap with `hb task lesson` (or a new task) so that a form is added, tell them what waits on it, and wait.
+Record a decision given in the chat with `--person`, `--source` and `--words` (the exact words), or `--summary` where the project keeps no quotations. Where hb still needs the person's own command, do not hand it to them: record the gap with `hb task lesson` (or a new task) so that a form is added, tell them what waits on it, and wait.
 
 Once an owner is recorded, only a person names another; where a person is the owner, only that owner makes an agent the owner. Your own recorded appointment keeps existing task contracts; target integration permission and the deliver claimant check still apply.
 

@@ -12,8 +12,8 @@ import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, projectOwner, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
-import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
+import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, projectOwner, pumpConfirmSetting, quotesForm, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
+import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
 import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceWait } from '../task.mjs';
@@ -165,7 +165,7 @@ function nextAction(model, t, d, wait) {
 }
 
 // The coordinator's route for a pause a person lifts in the chat (DH-1116): its agent coordinator by field or handover
-// records the person's words; empty when no person or no agent coordinator qualifies.
+// records the person's decision; empty when no person or no agent coordinator qualifies.
 function chatResume(model, id) {
   const t = task(model, id);
   const roles = effectiveRoles(model, t);
@@ -173,7 +173,7 @@ function chatResume(model, id) {
   const resumers = resumeOwners(model, t);
   const person = resumePerson(roles.po.holder, roles.owner.holder, resumers.handover ?? resumers.project);
   return person && coordinator && !coordinator.startsWith('human:')
-    ? ` When ${person} says in the chat to resume it, its coordinator records it: \`hb task resume ${id} ${wordsForm(person, coordinator)}\`.` : '';
+    ? ` When ${person} says in the chat to resume it, its coordinator records it: \`hb task resume ${id} ${wordsForm(person, coordinator, quotesForm(model))}\`.` : '';
 }
 
 // The repair build is named first only at REVIEW, where branch findings are owed; findings owed later are integration
@@ -377,7 +377,7 @@ export function briefOf(base, { ended } = {}) {
     shortLine('delegations', delegationsShown.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
   ended?.save();
-  return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, waiting, delegations, runs, text, short,
+  return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm, keepQuotes: keepQuotesSetting(model) }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, waiting, delegations, runs, text, short,
     ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }), ...(buildSplit.length && { buildSplit }),
     ...(landingGap.length && { landingGap }), ...(landingUnknown.length && { landingUnknown }) };
 }
@@ -539,7 +539,7 @@ function unsettledText(s) {
     '  reviewer: load hb-review and review only a change you did not build'];
 }
 
-// Before any command, since the forms below ask for words (DH-2871); a command that takes only exact words is as before.
+// Before any command, since some forms below ask for words (DH-2871).
 const SUMMARISE = "this project keeps no quotations: write a person's decision down as a summary in your own words, with who decided, when and where, in free text such as --channel or a note and wherever hb takes a summary";
 
 function startText(s) {
@@ -568,9 +568,9 @@ function startText(s) {
     // No role here while others hold roles: what to ask, and the commands that give this actor a role.
     if (roleless && !s.noneNamed && !s.unsettled) {
       lines.push(...ROLE_TABLE, '  ask the person you work for whether you are to coordinate, build or both', `  ${RECORDING}`, ...(s.takeover ? [] : ['  the person, for the roles new tasks get:',
-        `    hb task role-default <role>=${s.actor} --channel "<their words and where>" --as human:<name>`,
+        `    hb task role-default <role>=${s.actor} --channel "${s.keepsQuotes ? '<their words and where>' : CHANNEL_SUMMARY}" --as human:<name>`,
         '  or the person who holds a role, for one task or all (*):',
-        `    hb task delegate <id|*> --role po|owner|coordinator --delegate ${s.actor} --channel "<their words and where>" --as <holder>`]));
+        `    hb task delegate <id|*> --role po|owner|coordinator --delegate ${s.actor} --channel "${s.keepsQuotes ? '<their words and where>' : CHANNEL_SUMMARY}" --as <holder>`]));
     }
     if (s.appointmentScope) lines.push(`if the owner has explicitly appointed you to coordinate existing tasks, record it: hb task appoint-coordinator ${s.appointmentScope === '*' ? "'*'" : s.appointmentScope} --delegate ${s.actor} --channel "<appointment and where>" --as ${s.actor} (limited to your human-issued owner delegation)`);
     // The coordinator of a project with no task yet: how the first one is made.
@@ -592,6 +592,13 @@ function startText(s) {
     ...(s.missingSkills.length ? [`this project's release ${s.project.release} does not have ${s.missingSkills.join(', ')} yet: the coordinator${s.named.coordinator.length ? ` (${s.named.coordinator.join(', ')})` : ''} gets ${s.missingSkills.length > 1 ? 'them' : 'it'} with hb upgrade --bump patch; then run hb start --as ${s.actor} again`] : []),
     'more: hb brief (runs, releases, every task); hb task status <id> (what a task still needs); hb help <command>');
   return lines.join('\n');
+}
+
+// What a history row says of a person's decision: their words under `said`, or the recorder's account under `summary`.
+function summaryOf(r) {
+  if (r.type === 'handover') return r.storedType && { summary: { owner: r.authorization?.owner, text: r.authorization?.summary, source: r.authorization?.source } };
+  if (r.said?.summary === undefined) return r.said && { said: r.said };
+  return { summary: { person: r.said.person, text: r.said.summary, source: r.said.source } };
 }
 
 export default {
@@ -839,9 +846,9 @@ export default {
     const own = only && only !== '*' ? countedReceipts(model, only) : null;
     const counted = own && new Set(own.valid.map((r) => r.file));
     const adjudication = (r) => r.type === 'adjudication' && { run: r.run ?? null, ...(counted && { counted: counted.has(r.file) }) };
-    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.storedType ?? r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.type === 'delegation' && { delegate: r.delegate ?? null, scope: r.scope ?? null }), ...(r.said && { said: r.said }), ...(r.storedType && { summary: { owner: r.authorization?.owner, text: r.authorization?.summary, source: r.authorization?.source } }), ...(r.reason != null && { reason: r.reason }), ...(r.type === 'owner-decision' && r.outcome === 'reject' && { returnTo: r.returnTo ?? null }), ...adjudication(r), ...(own && r.type === 'release' && { finished: own.finished.has(r.file) }), ...(r.type === 'recheck' && { subject: r.subject, head: r.head }), ...(r.type === 'fast-lane' && { attestation: r.attestation }), ...(r.type === 'fast-lane' && r.limits && { taskSize: r.taskSize, limits: r.limits }) })))
+    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type === 'handover' ? r.storedType ?? r.type : r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? ''), ...(r.type === 'delegation' && { delegate: r.delegate ?? null, scope: r.scope ?? null }), ...summaryOf(r), ...(r.reason != null && { reason: r.reason }), ...(r.type === 'owner-decision' && r.outcome === 'reject' && { returnTo: r.returnTo ?? null }), ...adjudication(r), ...(own && r.type === 'release' && { finished: own.finished.has(r.file) }), ...(r.type === 'recheck' && { subject: r.subject, head: r.head }), ...(r.type === 'fast-lane' && { attestation: r.attestation }), ...(r.type === 'fast-lane' && r.limits && { taskSize: r.taskSize, limits: r.limits }) })))
       .filter((r) => (!only || r.task === only) && (!opts.actor || r.actor?.id === opts.actor))
       .sort((a, b) => a.order - b.order || (a.receipt < b.receipt ? -1 : 1)).map(({ order, ...r }) => r);
-    print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''}${r.said ? ` for ${r.said.person} said ${JSON.stringify(r.said.words)} (${r.said.source})` : ''}${r.summary ? ` summary of ${r.summary.owner}'s decision: ${JSON.stringify(r.summary.text)} (${r.summary.source})` : ''}${r.type === 'delegation' ? ` gives ${r.role} to ${r.delegate} scope ${r.scope}` : ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');
+    print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''}${r.said ? ` for ${r.said.person} said ${JSON.stringify(r.said.words)} (${r.said.source})` : ''}${r.summary ? ` summary of ${r.summary.person ?? r.summary.owner}'s decision: ${JSON.stringify(r.summary.text)} (${r.summary.source})` : ''}${r.type === 'delegation' ? ` gives ${r.role} to ${r.delegate} scope ${r.scope}` : ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');
   },
 };

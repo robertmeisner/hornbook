@@ -9,13 +9,13 @@ import { BRANCH, assertCheckoutFree, assertNotElsewhere, checkLastSeen, clearRef
 import { commonDir } from '../lib/cache.mjs';
 import { byOrdinal, PARALLEL_DEFAULTS, parallelSettings, refuse, runRows } from '../lib/groom.mjs';
 import { defaultsSplit, defaultsWarning } from '../lib/build-split.mjs';
-import { CLOSED, ROLE_DEFAULTS, STAGE, projectOwner, quotesProblem, starHandoverCoordinator, ended, makeActor, roleDefaults } from '../lib/state.mjs';
-import { DEFAULT } from '../lib/next-step.mjs';
+import { CLOSED, ROLE_DEFAULTS, STAGE, projectOwner, starHandoverCoordinator, ended, makeActor, roleDefaults } from '../lib/state.mjs';
+import { CHANNEL_SUMMARY, DEFAULT } from '../lib/next-step.mjs';
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { RedactRefusal, readStrings, rewriteHistory, valueMapper } from '../lib/redact.mjs';
 import { sequencesText } from '../lib/sequences.mjs';
 import { guardWorkflowWrite, projectBranch, pushWorkflowRefs } from '../lib/remotes.mjs';
-import { CHANNEL_SUMMARY, SUMMARY_FORM, activeRelease, agentOwner, agentOwnerHow, assertRemoteBranch, call, callerGroups, chatWords, defaultBranch, guardWrite, harness, LEDGER_COMMIT, listedHeads, load, loadLocal, newReceipt, out, ownerWrite, print, quotesKept, remoteGit, routeName, routeRef, write } from '../task.mjs';
+import { SUMMARY_FORM, activeRelease, agentOwner, agentOwnerHow, assertRemoteBranch, call, callerGroups, chatForm, chatWords, defaultBranch, guardWrite, harness, LEDGER_COMMIT, listedHeads, load, loadLocal, newReceipt, out, ownerWrite, print, quotesKept, remoteGit, routeName, routeRef, write } from '../task.mjs';
 
 // --out writes the bytes itself, because shells re-encode redirects (PowerShell 5.1 writes UTF-16).
 // What the rewritten head reads differently from the old one, once the listed strings and changed fingerprints are mapped:
@@ -321,7 +321,7 @@ export default {
     if (!pairs?.length || pairs.some(([role, value]) => !ROLE_DEFAULTS.includes(role) || (value !== null && (!value.trim() || /[\r\n\s]/.test(value)))) || new Set(pairs.map(([r]) => r)).size !== pairs.length) throw new Error(usage());
     const channel = String(opts.channel ?? '').trim();
     const human = actor.kind === 'human' && /^human:\S+$/.test(actor.id);
-    const said = chatWords(opts, { summary: true, kept });
+    const said = chatWords(opts);
     if (said && (opts.clear || pairs.some(([role, value]) => (role === 'owner' && !agentOwner(value)) || !/^[a-z][a-z0-9-]*:\S+$/.test(value) || /^human:/.test(value)))) {
       throw refuse('a person\'s chat words move only the po, owner, coordinator or implementer default to an agent (<host>:<name>; the owner not a pool); --clear and a person\'s name take that person\'s own command; nothing was written');
     }
@@ -352,8 +352,7 @@ export default {
         if (actor.kind !== 'agent' || (defaults.coordinator !== actor.id && handedOver !== actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for a role default; only the coordinator default (${defaults.coordinator || 'none'}) or the coordinator the latest \`*\` handover names (${handedOver || 'none'}) may; nothing was written`);
         const owner = projectOwner(model);
         if (said.person !== owner) throw refuse(`limit (b): ${said.person} may not move a role default; only the project's human owner (${owner || 'none named'}) may; nothing was written`);
-        const form = quotesProblem(model, said.summary === undefined ? 'words' : 'summary', (f) => `--${f}`);
-        if (form) throw refuse(form);
+        chatForm(model, said);
       }
       const admitted = said || human || pairs.some(([role]) => role === 'owner') ? null : settingVia(model, defaults, actor, 'role-default');
       const decision = said && (said.summary === undefined ? `${said.person} said ${JSON.stringify(said.words)}` : `${actor.id}'s summary of ${said.person}'s decision: ${JSON.stringify(said.summary)}`);

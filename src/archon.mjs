@@ -2376,7 +2376,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
       'The merge route by hand, if you need it:', ...merge].join('\n'));
   }
   throw stale([head,
-    `${branch} has no commits of its own, so release it and claim again: the new claim moves it to ${remote}/${integration} and starts its baseline there. A released task needs the PO's approval again, with hb task ready ${id} --channel "<the PO's words>", before the claim.`,
+    `${branch} has no commits of its own, so release it and claim again: the new claim moves it to ${remote}/${integration} and starts its baseline there. A released task needs the PO's approval again, with hb task ready ${id} --channel "<the PO's decision and where>", before the claim.`,
     `hb task release ${id} --reason "stale harness branch" --as ${actor}`,
     `hb task claim ${id} --as ${actor}`,
     `Or merge ${remote}/${integration} into the task branch and push it; one command does the merge alternative:`,

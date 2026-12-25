@@ -268,13 +268,13 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
           checkSourcePayload(statePath(project, 'build', active.release), active.release, version);
           if (!sourceAgrees(project, version)) why = 'checkout version records differ; preparing a new release. ';
         }
-        if (probe.id === active.release && content === active.content) {
-          let was = null;
-          try { was = readJson(path.join(releasePath(project, active.release), 'release.json'), null); } catch { /* a damaged record cannot be compared, and must not block recovery by upgrade */ }
-          // Another payload under this id is not what is active: the activation below refuses it.
-          const changes = was?.components && was.content === active.content ? componentChanges(was, record) : [];
-          if (changes.length) why = `${changes.join(' ')} ${why ?? ''}`;
-        }
+        let was = null;
+        try { was = readJson(path.join(releasePath(project, active.release), 'release.json'), null); } catch { /* a damaged record cannot be compared, and must not block recovery by upgrade */ }
+        // Another payload under this id is not what is active: the activation below refuses it. With other files in the release,
+        // most components differ in their records, so only the switched, added and removed ones are named.
+        const settings = probe.id === active.release && content === active.content;
+        const changes = was?.components && was.content === active.content ? componentChanges(was, record, { settings }) : [];
+        if (changes.length) why = `${changes.join(' ')} ${why ?? ''}`;
         if (probe.id === active.release && content === active.content && !why) {
           restore();
           if (activateNow && needsStateReconciliation(project)) {

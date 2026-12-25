@@ -64,6 +64,21 @@ for (const locked of [false, true]) {
   });
 }
 
+test('a switched component is named also when files of the release differ, and an edited one is not', async () => {
+  const p = await project('files');
+  const upgraded = async () => (await upgrade(p, { bump: 'patch', validate: ok })).message;
+  const { content } = record(p);
+  set(p, 'mine', { enabled: false });
+  assert.match(await upgraded(), /^The component mine was switched off since the active release\. worlds-1\.0\.2 is active\./);
+  assert.notEqual(record(p).content, content, 'files of the release differ');
+  set(p, 'mine', { enabled: true });
+  set(p, 'fun-worlds', { enabled: true });
+  assert.match(await upgraded(), /^The component fun-worlds was switched on since the active release\. The component mine was switched on since the active release\. worlds-1\.0\.3 is active\./);
+  fs.appendFileSync(path.join(p, 'mine/note/SKILL.md'), 'more\n');
+  assert.match(await upgraded(), /^worlds-1\.0\.4 is active\./);
+  await nothingNewer(p);
+});
+
 test('a text of a component, and whether its skill may be the person\'s own copy, count as a change too', async () => {
   const p = await project('settings');
   for (const [patch, read] of [[{ description: 'Notes of this project.' }, (r) => r.components.mine.description], [{ reuse: 'user-if-identical' }, (r) => r.skills.note.reuse]]) {

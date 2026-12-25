@@ -14,7 +14,7 @@ import { RISES, foldOf, noted, turnTo } from './turn.js';
 
 const FINE = { wide: 74, tall: 92 }; // pixels of print for one unit
 const REST = 2, // seconds that the book lies still before a new version turns the next page, so that the open one can be read
-  CALM = 1.3; // so fast is such a turn in the replay: the eye can follow it
+  CALM = 1.4; // so fast is such a turn in the replay: the eye can follow it
 const thickness = (done) => (done ? 0.2 + 1.15 * (1 - Math.exp(-done / 1500)) : 0.12);
 
 export class Book {

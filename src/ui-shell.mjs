@@ -6,7 +6,6 @@ import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { ALL_RUNS, NAV_ORDER, dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { unitsJoined } from './ui-numbers.mjs';
-import { FUN_VIEW } from './ui-fun.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { HOST_LOAD_STYLE, hostLoadHtml } from './host-load.mjs';
 import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
@@ -479,26 +478,26 @@ ${REST_STYLE}
 
 // DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only.
 // DH-1440: a view that does not keep its place on a switch opens Tasks. DH-1284, DH-1737: All projects, first for any
-// number of projects, opens the Overview of all of them.
+// number of projects, opens the Overview of all of them, and from Live the Live of all of them (DH-2947).
 function switcher(projects, current, view, views, all) {
   const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'tasks'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${!all && p === current ? ' selected' : ''}>${escape(p.name)}</option>`).join('');
-  const every = `<option value="/overview"${all ? ' selected' : ''}>All projects</option>`;
+  const every = `<option value="${view === 'live' ? '/live' : '/overview'}"${all ? ' selected' : ''}>All projects</option>`;
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${every}${options}</select></label>`;
 }
 
-// DH-1259: the nav reads in the mockup order (NAV_ORDER, src/ui-components.mjs); any other labelled view follows. Help, the Manual (DH-1462) and Fun mode (DH-2888) sit in the footer.
+// DH-1259: the nav reads in the mockup order (NAV_ORDER, src/ui-components.mjs); any other labelled view follows. Help and the Manual (DH-1462) sit in the footer.
 // DH-1262 registers Tasks; DH-1440 folds Board and Backlog into Tasks, DH-1442 Connections.
-// On All projects the Overview links `/overview` and every other entry the first named project, which a line above them
+// On All projects the Overview links `/overview`, Live `/live` and every other entry the first named project, which a line above them
 // and each entry's title name (DH-2877).
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
 // DH-2881: with reports connected (`reported`) Workflows leads to the runs on all systems, a page of All projects.
 function nav(views, view, key, all, name, cues = {}, reported = false) {
-  const listed = views.filter((v) => v.label && !['help', 'manual', 'fun'].includes(v.id));
+  const listed = views.filter((v) => v.label && !['help', 'manual'].includes(v.id));
   const byId = new Map(listed.map((v) => [v.id, v]));
   const entries = [...NAV_ORDER.map((id) => byId.get(id)).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
-  const ownPage = (v) => (all && v.id === 'overview' ? '/overview' : all && reported && v.id === 'workflows' ? ALL_RUNS.href : null);
+  const ownPage = (v) => (all && ['overview', 'live'].includes(v.id) ? `/${v.id}` : all && reported && v.id === 'workflows' ? ALL_RUNS.href : null);
   const first = all && entries.find((v) => !ownPage(v));
   return entries.map((v) => `${v === first ? `<p class="nav-scope">The views below open ${escape(name)}</p>\n` : ''}<a class="section-link${isOn(v, view) ? ' on' : ''}"${ownPage(v) ? '' : opens(all, name)} href="${ownPage(v) ?? `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
 }
@@ -599,7 +598,7 @@ const reloadAfter = (seconds) => `<script id="waiting-reload">(() => {
 })();</script>\n`;
 
 // A page up to its body's own parts: the head with the theme, and the backdrop. `title` is HTML; `attributes` go on the body and `first` stands before the backdrop.
-const opening = ({ title, scene, style, head = '', attributes = '', first = '' }) => `<!doctype html>
+const opening = ({ title, scene, style, attributes = '', first = '' }) => `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
@@ -608,13 +607,11 @@ const opening = ({ title, scene, style, head = '', attributes = '', first = '' }
 ${NOTICE}
 ${THEME_SCRIPT}
 ${REST_SCRIPT}
-<style>${style}</style>${head}</head>
+<style>${style}</style></head>
 <body${attributes}>
 ${first}<div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
 `;
 const bootScripts = (boot) => (boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : '');
-// DH-2888: a page of its own in the panel's look, without the menu and the top bar (Fun mode).
-export const barePage = ({ title, scene, head, body, boot }) => `${opening({ title: escape(title), scene, style: BASE_STYLE, head })}${body}${bootScripts(boot)}</body></html>`;
 
 // DH-2877: a thin line from the moment the browser leaves the page, so a click answered in place or in a new tab shows none.
 // An address that answers no page (a download) keeps this one, so the line ends by itself, as when Back returns.
@@ -686,7 +683,6 @@ ${load}<footer class="side-foot">
 ${outwardLink('console', 'Archon console')}
 ${outwardLink('board', 'Backlog.md')}
 ${starLink(REPOSITORY)}
-<a class="foot-link" href="/fun">${FUN_VIEW.icon} Fun mode</a>
 ${THEME_SWITCH}
 <div class="foot-row"><span class="address">127.0.0.1:${pagePort}</span>${stop ? `<button type="button" class="stop-button" id="stop-button" data-stop-token="${escape(stop.token)}">Turn off</button>` : ''}</div>
 ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><script id="stop-page">${stopScript(stop.token, stop.command)}</script>` : ''}

@@ -1,7 +1,7 @@
-// Fun mode's descriptor (DH-2888): its name, its icon and its Help card. The page is one of its own, without the menu
-// and the top bar, so it is answered at /fun (src/ui-fun-page.mjs) and the menu links it at its foot (src/ui-shell.mjs).
+// Live's descriptor (DH-2888, DH-2947): its name, its icon and its Help card. Its page is drawn by src/ui-fun-page.mjs,
+// so no view answers its address.
 export const FUN_VIEW = {
-  id: 'fun', label: 'Fun mode', manual: 'fun-mode',
+  id: 'live', label: 'Live', keepOnSwitch: true, manual: 'fun-mode',
   icon: '<svg class="icon fun" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.2V2"/><rect x="2.25" y="4.2" width="11.5" height="9" rx="3.2"/><path d="M5.7 7.6v1.2M10.3 7.6v1.2M6.4 11h3.2"/></svg>',
   help: 'See live what agents do, what needs you and how work flows to the landing, replay the last day, and find finished tasks by day.',
   route: () => null,

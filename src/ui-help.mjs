@@ -22,6 +22,7 @@ const HELP_COMMANDS = [
 // one here (a project's or a test's own) opens with the help text's first sentence.
 const PURPOSE = {
   overview: 'See at a glance what needs you, what is running and what was finished lately.',
+  live: 'Watch all work as it happens: what each agent does, what needs you and how tasks move on.',
   workflows: 'Follow a run: what it is doing now, what it did and how long it took.',
   tasks: 'Find a task, see how far it is and read what was agreed for it.',
   docs: "Read and search the project's documents without leaving this page.",

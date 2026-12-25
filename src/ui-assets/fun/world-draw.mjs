@@ -6,7 +6,8 @@ import { strip } from './flow.mjs';
 import { drawCard } from './world-card.mjs';
 
 const SHOWN = 12;
-export const addressOf = (project, world) => `/fun?${project ? `project=${encodeURIComponent(project)}&` : ''}world=${encodeURIComponent(world)}`;
+// The address of Live for a project, or for all without one; `world` null names none, so the last choice counts.
+export const addressOf = (project, world = null) => `${project ? `/p/${encodeURIComponent(project)}` : ''}/live${world === null ? '' : `?world=${encodeURIComponent(world)}`}`;
 export const PLAIN = 'plain';
 
 // The choice in the head of the page: the plain page first, then each world with its picture, name and sentence, and where one that a project added

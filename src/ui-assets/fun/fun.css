@@ -1,15 +1,13 @@
-/* Fun mode (DH-2888) in the panel's own colours, type scale and spacing (src/ui-shell.mjs holds the tokens). */
-.fun-page{position:relative;z-index:1;display:flex;flex-direction:column;min-height:100vh}
-.fun-page>.main{flex:1;display:flex;flex-direction:column;gap:var(--space-4);padding-top:var(--space-3)}
-.fun-top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-5);padding:var(--space-4) clamp(18px,3vw,40px) 0}
-.fun-back{color:var(--muted);text-decoration:none;font-weight:var(--weight-strong)}
-.fun-back::before{content:"←";margin-right:var(--space-2)}
-.fun-back:hover{color:var(--text)}
-.fun-filter{display:flex;flex-wrap:wrap;gap:var(--space-1);margin-left:auto}
-.fun-filter a{padding:var(--space-1) var(--space-3);border-radius:var(--radius-pill);color:var(--muted);font-size:var(--text-sm);text-decoration:none}
-.fun-filter a:hover{color:var(--text);background:var(--glass-2)}
-.fun-filter a[aria-current]{background:var(--chroma-soft);color:var(--text);font-weight:var(--weight-strong)}
-.fun-lost{margin:var(--space-3) clamp(18px,3vw,40px) 0;padding:var(--space-2) var(--space-4);border-radius:var(--radius);background:var(--warn-bg);color:var(--warn)}
+/* Live (DH-2888) in the panel's own colours, type scale and spacing (src/ui-shell.mjs holds the tokens). */
+:root{--beside:240px}
+:root[data-menu=folded]{--beside:64px}
+@media (max-width:760px){:root,:root[data-menu=folded]{--beside:0px}}
+/* What stands fixed on the page stays under the top bar and the open menu, in every theme. */
+.main:has(>.fun-page){position:relative;isolation:isolate}
+.fun-page{display:flex;flex-direction:column;gap:var(--space-3)}
+.fun-stage{display:flex;flex-direction:column;gap:var(--space-4)}
+.fun-top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-5)}
+.fun-lost{margin:0;padding:var(--space-2) var(--space-4);border-radius:var(--radius);background:var(--warn-bg);color:var(--warn)}
 .fun-lost[hidden],.fun-about[hidden]{display:none}
 
 .fun-now{max-width:46ch;margin:0;font-size:clamp(var(--text-xl),2.6vw,calc(var(--text-xl) * 1.6));text-wrap:balance}
@@ -21,6 +19,7 @@
 
 .fun-parts{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-5)}
 .fun-part{min-width:0}
+.part-way{container:way/inline-size}
 .fun-page ul,.fun-page ol{list-style:none;margin:0;padding:0}
 .fun-quiet{color:var(--muted);font-size:var(--text-sm)}
 .fun-more{margin-top:var(--space-2)}
@@ -117,7 +116,7 @@
 .fun-version{color:var(--muted);text-decoration:none}
 .fun-version:hover{color:var(--text)}
 
-.fun-sky{position:fixed;inset:0;z-index:3;overflow:hidden;pointer-events:none}
+.fun-sky{position:fixed;inset:0 0 0 var(--beside);z-index:3;overflow:hidden;pointer-events:none}
 .fun-moment{position:absolute;max-width:min(340px,calc(100vw - 16px));padding:var(--space-2) var(--space-3);border:1px solid var(--glass-line);border-left:3px solid var(--accent);border-radius:var(--radius-sm);background:var(--panel);box-shadow:var(--elev-3);font-weight:var(--weight-strong);overflow-wrap:anywhere;animation:fun-rise 5s var(--ease) both}
 @keyframes fun-rise{0%{opacity:0;transform:translateY(14px)}8%,85%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-10px)}}
 .fun-about{position:fixed;z-index:4;display:flex;flex-direction:column;gap:var(--space-2);max-width:min(340px,calc(100vw - 16px));padding:var(--space-3) var(--space-4);border:1px solid var(--accent);border-radius:var(--radius);background:var(--panel);color:var(--text);box-shadow:var(--elev-3);font-size:var(--text-sm);overflow-wrap:anywhere;pointer-events:none}
@@ -125,8 +124,8 @@
 .fun-about a{padding:var(--space-1) 0;font-weight:var(--weight-strong)}
 
 /* The time machine: the last day under a handle, always at hand at the lower edge. */
-.fun-time{position:fixed;inset:auto 0 0;z-index:2;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;gap:var(--space-2) var(--space-4);padding:var(--space-3) clamp(18px,3vw,40px);border-top:1px solid var(--glass-line);background:var(--panel);box-shadow:var(--elev-3)}
-.fun-page>.main:has(.fun-time){padding-bottom:180px}
+.fun-time{position:fixed;inset:auto 0 0 var(--beside);z-index:2;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;gap:var(--space-2) var(--space-4);padding:var(--space-3) clamp(18px,3vw,40px);border-top:1px solid var(--glass-line);background:var(--panel);box-shadow:var(--elev-3)}
+.fun-stage:has(.fun-time){padding-bottom:150px}
 html:has(.fun-time){scroll-padding-bottom:180px}
 .fun-do{display:flex;flex-wrap:wrap;gap:var(--space-2);order:1}
 .fun-strip{position:relative;height:60px}
@@ -154,17 +153,25 @@ html:has(.fun-time){scroll-padding-bottom:180px}
 .fun-parts{grid-template-columns:repeat(2,minmax(0,1fr))}
 .fun-parts>*{grid-column:1/-1}
 .fun-parts:has(.part-lately)>:is(.part-landing,.part-lately){grid-column:auto}
+.fun-time{grid-template-columns:12em minmax(0,1fr)}
+.fun-stage:has(.fun-time){padding-bottom:110px}
+.fun-do{grid-row:1/span 2;flex-direction:column;order:0}
+.fun-end{display:inline}
+.fun-signs{justify-content:space-between}
+}
+/* The stations stand side by side where their part has the room, with the menu open or folded. */
+@container way (min-width:1000px){
 /* Each station has two of sixteen columns, so a way runs from the middle of one to the middle of another. */
 .fun-stations{grid-template:var(--rows)/repeat(16,minmax(0,1fr));gap:0}
 .fun-station{display:contents}
-.fun-stop{grid-area:calc(var(--above) + 1)/calc(var(--i) * 2 + 1)/auto/span 2;flex-direction:column;flex-wrap:nowrap;align-items:center;justify-content:center;gap:0;margin:0 21%;padding:var(--space-1);text-align:center;line-height:1.2}
+.fun-stop{grid-area:calc(var(--above) + 1)/calc(var(--i) * 2 + 1)/auto/span 2;flex-direction:column;flex-wrap:nowrap;align-items:center;justify-content:center;gap:0;margin:0 16%;padding:var(--space-1);text-align:center;line-height:1.2}
 .fun-more-here{position:absolute;inset:5px 8px auto auto;line-height:1}
 .fun-more-here span{display:none}
 .fun-here{grid-area:calc(var(--above) + var(--below) + 2)/calc(var(--i) * 2 + 1)/auto/span 2;padding:var(--space-3) var(--space-2) 0}
 .fun-here:empty{display:none}
 .fun-tokens{justify-content:center}
 .fun-to{display:none}
-.fun-way{grid-area:calc(var(--above) + 1)/calc(var(--a) * 2 + 2)/auto/calc(var(--b) * 2 + 2);position:relative;flex-direction:column;align-self:start;justify-content:flex-end;gap:2px;height:46px;min-height:0;padding:0 30%}
+.fun-way{grid-area:calc(var(--above) + 1)/calc(var(--a) * 2 + 2)/auto/calc(var(--b) * 2 + 2);position:relative;flex-direction:column;align-self:start;justify-content:flex-end;gap:2px;height:46px;min-height:0;padding:0 34%}
 .fun-way.back{align-self:end;flex-direction:column-reverse}
 /* A way reaches under its stations, so the ring of the focus goes round its count. */
 .fun-stations .fun-way:focus-visible{outline:none;box-shadow:none}
@@ -178,11 +185,6 @@ html:has(.fun-time){scroll-padding-bottom:180px}
 .back.bridge .fun-bed{inset:auto 8px calc(var(--wide) * -1)}
 .bridge .fun-count{position:absolute;top:calc(var(--wide) / -2);left:var(--at);transform:translate(-50%,-50%);background:var(--panel);pointer-events:auto}
 .back.bridge .fun-count{top:auto;bottom:calc(var(--wide) / -2);transform:translate(-50%,50%)}
-.fun-time{grid-template-columns:12em minmax(0,1fr)}
-.fun-page>.main:has(.fun-time){padding-bottom:140px}
-.fun-do{grid-row:1/span 2;flex-direction:column;order:0}
-.fun-end{display:inline}
-.fun-signs{justify-content:space-between}
 }
 /* While the replay plays, the page does not rest. */
 :root[data-rest] .playing :is(*,*::before){animation-play-state:running!important}

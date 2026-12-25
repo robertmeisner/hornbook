@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test, { after, before, describe } from 'node:test';
 import { ledgerTip } from '../src/ui-project.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
+import { git } from './backlog-helpers.mjs';
 import { drawn, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { clock, project, row, serve } from './ui-fun-fixture.mjs';
 
@@ -24,6 +25,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
   function busy(time) {
     const shop = project('shop', time, { tasks: TASKS });
     shop.receipt('DH-3', 'owner-decision');
+    git(shop.dir, 'push', '-q', '-f', 'origin', 'refs/remotes/origin/hb/backlog:refs/heads/hb/backlog');
     shop.landed('lane-0', ['DH-9'], { tests: 4 });
     shop.work(1, 'DH-1');
     shop.landing('lane-1', ['DH-2']);
@@ -38,15 +40,16 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
         const seen = await see(() => {
           const strip = document.querySelector('.fun-time'), side = document.querySelector('.sidebar');
           if (!strip) return null;
+          const ended = () => { for (const a of document.getAnimations()) if (a.effect.getComputedTiming().endTime !== Infinity) a.finish(); };
           const places = [...document.querySelectorAll('#project-switcher option')].map((o) => o.value), button = document.querySelector('.menu-button');
           const under = (el) => { const b = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)); };
           if (button.checkVisibility()) button.click();
           const reached = [...document.querySelectorAll('nav.sections a')].map((a) => { a.scrollIntoView({ block: 'nearest' }); return under(a); });
           const apart = () => strip.getBoundingClientRect().left - side.getBoundingClientRect().right;
           const wide = innerWidth > 760, unfolded = wide ? apart() : 0;
-          document.getAnimations().forEach((a) => a.finish());
+          ended();
           document.documentElement.dataset.menu = 'folded';
-          document.getAnimations().forEach((a) => a.finish());
+          ended();
           const folded = wide ? apart() : 0, left = strip.getBoundingClientRect().left;
           delete document.documentElement.dataset.menu;
           const lines = (el) => { const range = document.createRange(); range.selectNodeContents(el); return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size; };

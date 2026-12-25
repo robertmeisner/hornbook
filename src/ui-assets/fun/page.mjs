@@ -2,7 +2,7 @@
 // stands there without losing the focus, an open fold or the place, shows each moment where it happens and explains what
 // a person points at. The history of the last days comes in a question of its own, now and then (DH-2889): with it the
 // flow is drawn, and the handle or the replay shows an earlier time. It only reads: every link opens a page of the panel.
-import { asker } from './ask.mjs';
+import { askFor, asker, projectOf } from './ask.mjs';
 import { finishedWork } from './done-page.mjs';
 import { draw, escape } from './draw.mjs';
 import { moments } from './now.mjs';
@@ -17,6 +17,7 @@ const at = (key) => stage.querySelector(`a[data-key="${CSS.escape(key)}"]`);
 let state = JSON.parse(byId('fun-first').textContent), drawn = draw(state), ahead = Date.parse(state.at) - Date.now();
 // The 3D world behind this page (world-mode.mjs), or null; it is told of every project, so `all` is the last whole answer.
 let over = null, all = state, done = null;
+const project = projectOf(location.pathname);
 const view = { history: null, at: null, way: null, playing: false }, now = () => Date.now() + ahead;
 
 // Makes `old` read as `next` and keeps every element that stays, so the focus and an open fold stay with it.
@@ -41,7 +42,7 @@ function redraw(html) {
   if (html === drawn) return;
   drawn = html;
   const held = stage.contains(document.activeElement) ? document.activeElement : null, key = held?.dataset.key, near = held?.closest('.fun-part')?.querySelector('h2') ?? held?.closest('.fun-time')?.querySelector('input');
-  const next = document.createElement('main');
+  const next = document.createElement('div');
   for (const { name, value } of stage.attributes) next.setAttribute(name, value);
   next.innerHTML = html;
   morph(stage, next);
@@ -75,12 +76,13 @@ const replay = player({ now, show: goTo, calm: () => calm.matches });
 
 // A moment is a short word at the place where it happens. A thing that is gone tells it where it last stood.
 const LASTS_MS = 5000, boxes = [];
-// The sky ends at the strip of the last day, so no notice reaches over it, not even while it rises.
+// The sky is what is free between the menu, the top bar and the strip of the last day, so no notice reaches over them,
+// not even while it rises. A notice stands in the sky, the bubble in the window.
 const foot = () => sky.getBoundingClientRect().bottom;
 function put(spot, { left, top }) { spot.style.left = `${left}px`; spot.style.top = `${top}px`; }
 function settle(box) {
-  const { offsetWidth: w, offsetHeight: h } = box.pill;
-  Object.assign(box, { w, h }, noticeAt({ rect: box.rect, w, h, width: innerWidth, foot: foot(), taken: boxes.filter((b) => b !== box) }));
+  const { offsetWidth: w, offsetHeight: h } = box.pill, { x, y, width, height } = sky.getBoundingClientRect(), { rect } = box;
+  Object.assign(box, { w, h }, noticeAt({ rect: new DOMRect(rect.x - x, rect.y - y, rect.width, rect.height), w, h, width, foot: height, taken: boxes.filter((b) => b !== box) }));
   put(box.pill, box);
 }
 function show(moment, was) {
@@ -90,6 +92,7 @@ function show(moment, was) {
   pill.className = `fun-moment ${moment.kind}`;
   pill.textContent = moment.text;
   sky.append(pill);
+  fit();
   settle(box);
   boxes.push(box);
   setTimeout(() => { pill.remove(); boxes.splice(boxes.indexOf(box), 1); }, LASTS_MS);
@@ -123,8 +126,9 @@ function hide() { pointed = null; bubble.hidden = true; }
 const again = () => { if (pointed?.isConnected) explain(pointed, bubble.classList.contains('touched')); };
 // The strip has come or changed its height, or the window has: what stands too low now moves up.
 function fit() {
+  sky.style.top = `${document.querySelector('.topbar').getBoundingClientRect().height}px`;
   sky.style.bottom = `${stage.querySelector('.fun-time')?.getBoundingClientRect().height ?? 0}px`;
-  for (const box of boxes) if (box.pill.offsetTop + box.pill.offsetHeight > foot()) settle(box);
+  for (const box of boxes) if (box.pill.offsetTop + box.pill.offsetHeight > sky.clientHeight) settle(box);
   again();
 }
 const heights = new ResizeObserver(fit);
@@ -159,7 +163,7 @@ addEventListener('scroll', again, { passive: true });
 
 async function ask() {
   try {
-    const answer = await fetch(`/hb-ui/fun/now.json${over ? '' : location.search}`, { signal: AbortSignal.timeout(20000) });
+    const answer = await fetch(askFor('now.json', over ? null : project), { signal: AbortSignal.timeout(20000) });
     if (!answer.ok) throw new Error('no answer');
     all = await answer.json();
     const next = over ? { ...all, projects: all.projects.filter((p) => p.key === state.projects[0].key) } : all;
@@ -177,9 +181,8 @@ async function ask() {
 const OVER_MS = 900000, HISTORY_MS = 10000;
 let whole = true;
 async function askHistory() {
-  const had = whole ? null : view.history, query = new URLSearchParams(location.search);
-  if (had) query.set('since', new Date(Date.parse(had.at) - OVER_MS).toISOString());
-  const answer = await fetch(`/hb-ui/fun/history.json?${query}`, { signal: AbortSignal.timeout(20000) });
+  const had = whole ? null : view.history;
+  const answer = await fetch(askFor('history.json', project, had && { since: new Date(Date.parse(had.at) - OVER_MS).toISOString() }), { signal: AbortSignal.timeout(20000) });
   if (!answer.ok) return;
   const next = merged(had, await answer.json());
   whole = next.projects.some((p) => had?.projects.find((o) => o.key === p.key)?.unknown.length > p.unknown.length);

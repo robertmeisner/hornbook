@@ -13,15 +13,24 @@
 .fun-plain i:first-child{width:70%;background:var(--accent)}
 
 #fun-world{position:fixed;inset:0;z-index:0;width:100%;height:100%;border:0;background:var(--bg)}
-/* The page lies over the picture: what is between its parts belongs to the world. */
-.over-world{overflow:hidden}
-.over-world .backdrop{display:none}
-.over-world .fun-page{position:fixed;inset:0;min-height:0;pointer-events:none}
+/* The page lies over the picture, without the menu and the top bar: what is between its parts belongs to the world. */
+:root.over-world{--beside:0px;overflow:hidden}
+.over-world :is(.backdrop,.sidebar,.topbar,.phone-place,.view-photo){display:none}
+.over-world .app{position:fixed;inset:0;z-index:1;display:block;min-height:0;pointer-events:none}
+.over-world .content{display:flex;height:100%}
+.over-world .main{flex:1;display:flex;flex-direction:column;min-height:0;padding:0}
+.over-world .fun-page{flex:1;gap:0;min-height:0}
 .over-world .fun-page>*{flex:none}
 .over-world :is(.fun-top>*,.fun-lost,.fun-head,.fun-card,.fun-tabs,.fun-part,.fun-time,.release-banner){pointer-events:auto}
-.over-world :is(.fun-back,.fun-filter,.fun-worlds>summary){background:var(--panel);border-radius:var(--radius-pill)}
-.over-world .fun-back{padding:var(--space-1) var(--space-3);font-size:var(--text-sm)}
-.over-world .fun-page>.main{flex:1;min-height:0;display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,400px) minmax(0,1fr) minmax(0,440px);gap:var(--space-3);max-width:none;padding:var(--space-3) clamp(18px,3vw,40px) 0}
+.over-world .fun-top{padding:var(--space-4) clamp(18px,3vw,40px) 0}
+.over-world .fun-lost{margin:var(--space-3) clamp(18px,3vw,40px) 0}
+/* The one way back to the menu is there only while a world is. */
+:root:not(.over-world) .fun-back{display:none}
+.fun-back{padding:var(--space-1) var(--space-3);color:var(--muted);font-size:var(--text-sm);font-weight:var(--weight-strong);text-decoration:none}
+.fun-back::before{content:"←";margin-right:var(--space-2)}
+.fun-back:hover{color:var(--text)}
+.over-world :is(.fun-back,.fun-worlds>summary){background:var(--panel);border-radius:var(--radius-pill)}
+.over-world .fun-stage{flex:1;min-height:0;display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,400px) minmax(0,1fr) minmax(0,440px);gap:var(--space-3);max-width:none;padding:var(--space-3) clamp(18px,3vw,40px) 0}
 .over-world :is(.fun-head,.fun-card,.fun-parts>.fun-part){min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--space-3) var(--space-4);border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--panel);box-shadow:var(--elev-3)}
 .over-world .fun-head{grid-area:1/1;max-height:44vh}
 .over-world .fun-now{font-size:var(--text-lg)}
@@ -63,16 +72,16 @@ button.fun-token{font:inherit;font-size:var(--text-xs);cursor:pointer}
 
 @media (max-width:999px){
 /* On a phone everything but the head of the page stays in the lower half, and the open list or the card takes the place of what must be seen first. */
-.over-world .fun-page>.main{flex:none;margin-top:auto;max-height:50vh;max-height:50dvh;display:flex;gap:var(--space-2);padding:0}
-.over-world .fun-page>.main>*{flex:none}
-.over-world .fun-page>.main>:is(.fun-head,.fun-card,.fun-parts:has(>.fun-part:not([hidden]))){flex:0 1 auto;max-height:none}
-.over-world .fun-page>.main:has(.fun-card)>.fun-parts{flex:none}
+.over-world .fun-stage{flex:none;margin-top:auto;max-height:50vh;max-height:50dvh;display:flex;gap:var(--space-2);padding:0}
+.over-world .fun-stage>*{flex:none}
+.over-world .fun-stage>:is(.fun-head,.fun-card,.fun-parts:has(>.fun-part:not([hidden]))){flex:0 1 auto;max-height:none}
+.over-world .fun-stage:has(.fun-card)>.fun-parts{flex:none}
 .over-world .fun-head{margin:0 var(--space-2);padding:var(--space-2) var(--space-3)}
 .over-world .fun-now{font-size:var(--text-md)}
 .over-world .fun-head .fun-part{margin-top:var(--space-2)}
 .over-world .fun-head h2{position:absolute;overflow:hidden;width:1px;height:1px;margin:0;clip-path:inset(50%)}
 .over-world .fun-parts{padding:0 var(--space-2)}
-.over-world .main:has(.fun-card) .fun-parts>.fun-part,.over-world .main:has(.fun-card,.fun-parts>.fun-part:not([hidden])) .fun-head{display:none}
+.over-world .fun-stage:has(.fun-card) .fun-parts>.fun-part,.over-world .fun-stage:has(.fun-card,.fun-parts>.fun-part:not([hidden])) .fun-head{display:none}
 .over-world .fun-card{align-self:auto;gap:var(--space-1);margin:0 var(--space-2);padding:var(--space-2) var(--space-3)}
 .fun-card dl{line-height:1.35}
 .fun-tabs{flex-wrap:nowrap;justify-content:flex-start}

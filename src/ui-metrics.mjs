@@ -913,7 +913,7 @@ ${metricTabs(project.key, when.params, '')}${problems(when.notes)}${ageLine(show
 }
 
 // DH-1857: Chromatic Motion. Every surface is glass with a light streak along its top edge in its own hue (--ink): the
-// six tiles split the chroma spectrum from magenta through violet to cyan, as a prism splits light, and each chart panel
+// the tiles split the chroma spectrum from magenta through violet to cyan, as a prism splits light, and each chart panel
 // takes one hue for its series. The better and worse marks keep their done and trouble colours; series and bars, whose
 // colour says nothing good or bad, are chroma. The bars sweep in once on load; where scroll timelines exist, the periods
 // below the first screen come into focus as they enter, done 200 px in or once fully in, whichever comes first, so a
@@ -987,6 +987,7 @@ p.source{margin:10px 0 0;font-size:var(--text-xs);color:var(--muted)}
 .picker .custom{padding:6px 14px;border:1px solid color-mix(in srgb,var(--chroma-2) 50%,transparent);border-radius:var(--radius-pill);background:var(--chroma-soft),var(--glass);color:var(--text);font-weight:600;font-size:var(--text-md)}
 .picker .meta{margin-left:6px;font-size:var(--text-sm);color:var(--muted)}
 .dash-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 14px;margin:0}
+@media (min-width:1200px){.dash-tiles:has(> :nth-child(8)){grid-template-columns:repeat(4,minmax(0,1fr))}} /* two even rows, not six and two */
 .tile,.panel{--ink:var(--chroma-2);--ink-line:color-mix(in srgb,var(--ink) 76%,var(--text));display:flex;flex-direction:column;gap:4px;min-width:0}
 .tile{position:relative;padding:14px 18px;background:linear-gradient(180deg,color-mix(in srgb,var(--ink) 9%,transparent),transparent 96px),var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--shadow),var(--glass-hi)}
 .tile::before{content:"";position:absolute;top:-1px;left:18px;right:18px;height:2px;border-radius:var(--radius-sm);background:linear-gradient(90deg,transparent,var(--ink) 24%,var(--ink) 76%,transparent);pointer-events:none}

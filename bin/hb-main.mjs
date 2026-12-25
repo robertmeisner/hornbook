@@ -114,6 +114,8 @@ export async function beforeProject(cmd, args, opts) {
     await new Promise((resolve) => process.stdout.write('', resolve));
     process.exit(code);
   }
+  // Nor does hb world: who makes a 3D world needs no project (DH-2936).
+  if (cmd === 'world') process.exit(await (await import('../src/world-look.mjs')).worldCommand(args, opts));
   // A command whose one folder argument is missing says how to call it, before any project or release is read.
   if (cmd === 'validate' && opts.domain && args.length !== 1) { console.error('hb: usage: hb validate --domain <folder>'); process.exit(2); }
   if ((cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }

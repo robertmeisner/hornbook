@@ -76,7 +76,7 @@ const FAULTS = [
 
 test('the example to copy keeps the rules: the check ends with 0 and says where to look at it', async () => {
   const { code, out } = await check(); assert.equal(code, 0, out);
-  assert.match(out, /keeps the rules\. Now look at it in the closed frame: node test\/fun-stage-page/);
+  assert.match(out, /keeps the rules\. Now look at it in the closed frame: hb world look /);
   assert.match(out, /It was shown 21 moments/); assert.doesNotMatch(out, /must be changed|would be better/);
 });
 test('a world may take three.js and the scene from the kit and ask Cast.moving without a cast', async () => {
@@ -105,7 +105,7 @@ test('what could be better is said too, and does not hold anybody up', async () 
 });
 test('without a folder the check says how it is used', async () => {
   const { code, out } = await run(path.join(TEST_TMP, 'nowhere')); assert.equal(code, 2);
-  assert.match(out, /Say which folder: node components\/fun-worlds\/tools\/check-world\.mjs/);
+  assert.match(out, /Say which folder: hb world check /);
 });
 
 // ----- the process in which a world is played -----

@@ -1,28 +1,18 @@
-// The page for looking at the worlds, and the one the tests that draw open: a real caller of the frame, written from the handbook.
-// Its address may say: world, moment (quiet, usual, busy, failed, begun, past, pile or day), look, still=1, calm=1, size=320x200 for a small, quick picture,
-// bare=1 for the world without a label or a panel, direct=1 to draw the stage in the page itself, patience=2000 (milliseconds until a frame that hangs is taken away) and to=… for the hostile world.
+// The page of `hb world look`: the worlds of one folder in the closed frame, with the invented bakery of sample.js. A real caller of the frame, written from
+// the handbook. Its address may say: world, moment (quiet, usual, busy, failed, begun, past, pile or day), look, still=1, calm=1, size=320x200 for a small,
+// quick picture, picture=1 for a world without a label or a panel, and patience=2000, the milliseconds until a frame that hangs is taken away.
 import { moments, day } from '/components/fun-worlds/sample.js';
 import { finishedWork } from '/components/fun-worlds/stage/finished.js';
 import { hasWebGL, makeDoor } from '/components/fun-worlds/stage/door.js';
 
 const $ = (id) => document.getElementById(id), { fun } = window, asked = new URLSearchParams(location.search), narrow = innerWidth < 640;
-const SHARED = '/components/fun-worlds/', from = (file) => { const at = { file, load: () => import(at.file) }; return at; };
+const SHARED = '/components/fun-worlds/';
 const REASONS = { threw: 'it threw an error', silent: 'it gave no sign for ten seconds', empty: 'it drew nothing for ten seconds',
   left: 'it tried to lead somewhere else' };
 const NAMES = { quiet: 'A quiet one', usual: 'A usual one', busy: 'A busy one', failed: 'Something failed', begun: 'A project just begun',
   past: 'An hour that has passed', pile: 'A big pile of work' };
-const worlds = [
-  ...(await (await fetch('/worlds.json')).json()).map((id) => ({ id, name: id.replace(/^_/, 'the ').replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase()),
-    about: '', ...from(`${SHARED}worlds/${id}/index.js`) })),
-  { id: 'second', name: 'Test: a second world', about: '', ...from('/worlds/second.js') },
-  { id: 'notes', name: 'Test: a world that takes notes', about: '', ...from('/worlds/notes.js') },
-  { id: 'guards', name: 'Test: a world that guards the eye', about: '', ...from('/worlds/guards.js') },
-  ...['made', 'told', 'drawn', 'again'].map((when) => ({ id: `breaks-${when}`, name: `Test: breaks when ${when}`, about: '',
-    ...from(`/worlds/breaks.js?when=${when}`) })),
-  { id: 'hangs', name: 'Test: a world that hangs', about: '', ...from('/worlds/hangs.js') },
-  ...['tries', 'links', 'goes', 'refreshes', 'sends', 'clicks'].map((what) => ({ id: `hostile-${what}`, name: `Test: a hostile world that ${what}`, about: '',
-    ...from(`/worlds/hostile.js?what=${what}&to=${asked.get('to') ?? ''}`) })),
-];
+// maker: a file that draws the stage in the page itself. Only the server of hb's own tests names one.
+const { worlds, maker = null } = await (await fetch(`/worlds.json${location.search}`)).json();
 const books = new Map();
 /** The same finished work is handed over as the same thing, so that a world is not made anew for it. */
 function book(source) {
@@ -31,7 +21,7 @@ function book(source) {
 let look = asked.get('look') ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'), scene = null, timer = null, hit = null;
 fun.patience = Number(asked.get('patience') ?? 10000);
 const still = asked.has('still') || matchMedia('(prefers-reduced-motion: reduce)').matches;
-const [w, h] = (asked.get('size') ?? '').split('x');
+const plain = asked.has('picture'), [w, h] = (asked.get('size') ?? '').split('x');
 if (h) Object.assign($('picture').style, { width: `${w}px`, height: `${h}px`, right: 'auto', bottom: 'auto' });
 
 function tell(text, thing = null) {
@@ -49,21 +39,20 @@ function wordsOf({ id, kind, words }) {
 function choose(thing) { fun.stage.choose(thing?.id ?? null); tell(thing && wordsOf(thing), thing); }
 
 if (!hasWebGL()) { tell('This browser cannot draw 3D.'); fun.errors.push('no WebGL'); throw new Error('no WebGL'); }
-const common = { worlds, still, calm: asked.has('calm'), on: {
+/** For a picture without words: parts all over it, each too small to make room for, so the labels stay away and the eye stays where it is. */
+const tiles = () => { const { left, top, width, height } = $('picture').getBoundingClientRect(), [x, y] = [width / 3, height / 2];
+  return [0, 1, 2, 3, 4, 5].map((i) => new DOMRect(left + (i % 3) * x, top + Math.floor(i / 3) * y, x, y)); };
+const common = { worlds, still, calm: plain || asked.has('calm'), ...(plain && { walls: tiles }), on: {
   choose(thing) { fun.chosen.push(thing?.id ?? null); choose(thing); },
   world(id) { fun.worlds.push(id); $('world').value = id ?? ''; $('name').textContent = fun.stage.current?.name ?? 'No world'; },
   failed(fault) { fun.failed.push(fault); tell(`The world “${fault.name}” is gone: ${REASONS[fault.reason] ?? fault.reason}`); },
   lost() { fun.failed.push('lost'); tell('The graphics card gave up. Choose a world to try again.'); },
 } };
-/** The picture: in the closed frame, or the stage itself in this page. */
+/** The picture, in the closed frame. */
 async function open() {
-  const add = (name) => $('picture').appendChild(document.createElement(name));
-  if (!asked.has('direct') && !asked.has('bare')) {
-    const frame = add('iframe'); frame.title = 'The work as a small 3D world';
-    return makeDoor({ ...common, look, frame, address: `${SHARED}frame.html`, patience: fun.patience });
-  }
-  const { makeStage } = await import(`${SHARED}stage/stage.js`), canvas = add('canvas'), labels = add('div'); labels.id = 'labels'; labels.hidden = asked.has('bare');
-  return makeStage({ ...common, look, canvas, labels });
+  const made = maker && await (await import(maker)).make({ ...common, look, asked, shared: SHARED, picture: $('picture') }); if (made) return made;
+  const frame = $('picture').appendChild(document.createElement('iframe')); frame.title = 'The work as a small 3D world';
+  return makeDoor({ ...common, look, frame, address: `${SHARED}frame.html`, patience: fun.patience });
 }
 /** Shows a moment of the bakery. told: what happened since the last one; without it the picture jumps there. */
 fun.show = (next, told = [], fast = false) => {
@@ -93,7 +82,7 @@ $('still').onchange = (e) => { if (e.target.checked) asked.set('still', 1); else
 $('play').onclick = play; $('fly').onclick = () => fun.stage.go(hit.id);
 $('next').onclick = async () => { const next = await fun.stage.next(); if (next) choose(next); };
 $('close').onclick = () => { choose(null); fun.stage.go(null); };
-$('controls').open = !narrow && !h; $('controls').hidden = asked.has('bare'); $('look').value = look; document.documentElement.dataset.look = look; $('still').checked = still;
+$('controls').open = !narrow && !h; $('controls').hidden = plain; $('look').value = look; document.documentElement.dataset.look = look; $('still').checked = still;
 
 const first = asked.get('moment') ?? 'usual'; $('moment').value = moments[first] ? first : 'usual';
 fun.stage = await open(); fun.show(moments[first] ?? moments.usual);

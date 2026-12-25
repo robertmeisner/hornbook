@@ -15,6 +15,7 @@ import { buildRelease } from '../src/build.mjs';
 import { addComponent, setComponent } from '../src/edit.mjs';
 import { install, readActive, releasePath } from '../src/project.mjs';
 import { validateRelease } from '../src/validate.mjs';
+import { choiceOf } from '../src/ui-assets/fun/world-choice.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), WORLD = path.join(import.meta.dirname, 'fixtures/fun-world'), BASE = '/hb-ui/fun/';
@@ -68,9 +69,8 @@ function hb(args, cwd) {
 
 let lookup;
 try { lookup = findFullBrowser(); if (!lookup.binary) lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
-let browser;
-before(async () => { if (lookup.error) throw lookup.error; if (lookup.binary) browser = await openBrowser(lookup.binary, { software3d: true, commandMs: 60000 }); });
-after(async () => { await browser?.close(); });
+/** A browser for one case, closed with it: the watch over left processes (process-leaks.mjs) looks before a hook of the whole file would close it. */
+const browserFor = async (t) => { if (lookup.error) throw lookup.error; const browser = await openBrowser(lookup.binary, { software3d: true, commandMs: 60000 }); t.after(() => browser.close()); return browser; };
 const drawn = { skip: lookup.binary || lookup.error ? false : lookup.reason ?? 'no browser' };
 
 describe('a world from a git repository, in a project where the worlds that come with hb are off', () => {
@@ -107,9 +107,11 @@ describe('a world from a git repository, in a project where the worlds that come
     assert.equal(frame.status, 200);
     assert.match(frame.headers['content-security-policy'], /default-src 'none'.*connect-src 'none'.*sandbox allow-scripts/);
     assert.ok(frame.headers['content-security-policy'].includes(new URL('.', new URL(file, page.url)).href.replace(/[^/]+\/$/, '')), 'the frame may load it');
-    for (const name of ['README.md', 'LICENSE', 'test/pond.test.mjs', 'world.json', '../pond/index.js', '%2e%2e/%2e%2e/release.json']) {
+    for (const name of ['README.md', 'LICENSE', 'test/pond.test.mjs', 'world.json', '../index.js', '%2e%2e/%2e%2e/release.json']) {
       const { status } = await raw(page.url, new URL('.', new URL(file, page.url)).pathname + name); assert.equal(status, 404, name);
     }
+    const all = worldsIn((await page.get('/fun')).body);
+    assert.deepEqual(choiceOf({ asked: 'pond', kept: null, told: all, project: null }), { to: '/fun?project=mill&world=pond' }, 'the page of all projects leads to the one that has it');
     assert.equal((await page.get(`${BASE}worlds/city/index.js`)).status, 404, 'no world of hb while they are off');
 
     setComponent(mill.dir, 'pond', null); await mill.upgrade();
@@ -120,15 +122,14 @@ describe('a world from a git repository, in a project where the worlds that come
 
   test('it draws in the closed frame', drawn, async (t) => {
     const served = await serve(t, time, [mill]);
-    const seen = await inPage(browser, `${served.url}fun?world=pond`, { width: 1440, scheme: 'dark', motion: 'reduce' }, `async () => {
+    const seen = await inPage(await browserFor(t), `${served.url}fun?project=mill&world=pond`, { width: 1440, scheme: 'dark', motion: 'reduce' }, `async () => {
       const end = Date.now() + 90000, said = () => document.getElementById('fun-world-said')?.textContent, signs = () => document.querySelector('.fun-signs-of')?.textContent;
       while (Date.now() < end && !signs() && !said()) await new Promise((ok) => setTimeout(ok, 100));
-      return { said: said(), signs: signs(), sandbox: document.getElementById('fun-world')?.getAttribute('sandbox'), search: location.search };
+      return { said: said(), signs: signs(), sandbox: document.getElementById('fun-world')?.getAttribute('sandbox') };
     }`);
     assert.equal(seen.said, '');
     assert.match(seen.signs ?? '', /A leaf is a station/);
     assert.equal(seen.sandbox, 'allow-scripts');
-    assert.equal(seen.search, '?project=mill&world=pond', 'the page of all projects leads to the one that has it');
   });
 });
 
@@ -193,7 +194,7 @@ test('hb world new and hb world look need no project and no source: the look pag
   const again = await hb(['world', 'new', 'harbour'], home).ended;
   assert.notEqual(again.code, 0); assert.match(again.err, /harbour.*already/);
 
-  const { child, said } = hb(['world', 'look', 'harbour'], home); t.after(() => child.kill());
+  const { child, said, ended } = hb(['world', 'look', 'harbour'], home); t.after(async () => { child.kill(); await ended; });
   const url = await new Promise((ok, no) => { const at = () => { const m = /http:\/\/127\.0\.0\.1:\d+\//.exec(said.out); if (m) ok(m[0]); }; child.stdout.on('data', at); child.on('close', () => no(new Error(said.err))); });
   const told = JSON.parse((await raw(url, '/worlds.json')).body);
   assert.deepEqual(told.worlds.map((w) => [w.id, w.name]), [['harbour', 'Example world']]);
@@ -205,9 +206,9 @@ test('hb world new and hb world look need no project and no source: the look pag
   for (const name of ['../secret.js', '..%2fsecret.js', '%2e%2e/secret.js', '..%5csecret.js', 'world.json']) assert.equal((await raw(url, beside + name)).status, 404, name);
   if (process.platform !== 'win32') { fs.symlinkSync(path.join(home, 'secret.js'), path.join(folder, 'way.js')); assert.equal((await raw(url, `${beside}way.js`)).status, 404); }
   assert.equal((await raw(url, '/', 'example.org')).status, 403, 'only its own address');
-  if (!browser) return;
+  if (!lookup.binary && !lookup.error) return;
   // direct and bare are switches of the page of hb's own tests, which draws in the page itself: here they do nothing.
-  const seen = await inPage(browser, `${url}?direct=1&bare=1&calm=1&size=320x200`, { width: 1440, scheme: 'dark', motion: 'reduce' }, `async () => {
+  const seen = await inPage(await browserFor(t), `${url}?direct=1&bare=1&calm=1&size=320x200`, { width: 1440, scheme: 'dark', motion: 'reduce' }, `async () => {
     const end = Date.now() + 90000; while (Date.now() < end && !window.fun?.ready) await new Promise((ok) => setTimeout(ok, 100));
     return { moments: [...document.querySelectorAll('#moment option')].map((o) => o.value), play: document.getElementById('play')?.textContent, now: window.fun.stage?.current?.name,
       frames: document.querySelectorAll('#picture iframe[sandbox="allow-scripts"]').length, canvases: document.querySelectorAll('canvas').length, faults: window.fun.errors.concat(window.fun.failed) };
@@ -224,7 +225,7 @@ test('hb validate plays a world that lies in the project, only reads one from gi
   for (const [id, how] of Object.entries(worlds)) worldAt(path.join(own, id), how);
   const address = repository('lonely-repository', (dir) => worldAt(path.join(dir, 'lonely-from-git'), worlds.lonely));
   addComponent(mint.dir, 'theirs', 'worlds', { git: address });
-  const { dir } = await mint.build(), found = new Map((await validateRelease(dir)).map((r) => [r.name, r]));
+  const { dir } = await mint.build(), found = new Map((await validateRelease(dir)).results.map((r) => [r.name, r]));
   const of = (id) => found.get(`world ${id}`) ?? { ok: null, detail: 'not checked' };
   assert.deepEqual([of('good').ok, of('good').detail], [true, '']);
   for (const [id, sentence] of [['faceless', /There is no thumb\.jpg\. Add a picture/], ['closed', /index\.js must `export default/],

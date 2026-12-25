@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { addedWorlds } from './added-worlds.mjs';
 import { ARCHON_DISABLED, archonEnv } from './archon.mjs';
 import { MAINTAINED_PROVIDERS, PROVIDER_RECEIPTS, engineHome, matchesProviderReceipt, providerReceipts } from './archon-home.mjs';
 import { checkGateRules, checkSessionRules } from './build.mjs';
 import { CLAUDE_STRIPPED } from './claude-config.mjs';
 import { providerProfileFacts } from './host.mjs';
+import { builderRoot } from './identity.mjs';
 import { parseNodes } from './models.mjs';
 import { workflowLayout } from './names.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
@@ -20,6 +23,18 @@ const inside = (file, dir) => {
   const rel = path.relative(dir, file);
   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
 };
+
+// One world the project added, checked as `hb world check` does. The code of a world from git is a stranger's: it is only read, for it runs nowhere but
+// in the closed frame of the panel. The first points that fit are named; the command names them all.
+async function checkAdded(world) {
+  const { checkWorld } = await import(pathToFileURL(path.join(builderRoot, 'components/fun-worlds/tools/check-world.mjs')).href);
+  const files = world.names.map((name) => ({ name, bytes: world.read(name) })), changed = files.find((f) => !f.bytes);
+  if (changed) return { ok: false, detail: `${changed.name} is not the file the build took; run hb build again` };
+  const { must } = await checkWorld(world.folder, { files, play: world.own });
+  const shown = must.filter((_, i) => i === 0 || must.slice(0, i + 1).join(' ').length < 500), left = must.length - shown.length;
+  return { ok: !must.length, detail: [...shown, left && `And ${left} more: hb world check says them all.`,
+    !world.own && 'It was only read and not played, because it does not come from this project: look at it with hb world look before you use it.'].filter(Boolean).join(' ') };
+}
 
 // The receipt, and the files it records, verified against the receipt's hashes and copied into a throwaway home. Archon
 // keeps a provider's files beside the receipt tree, under the home's plugins folder, and resolves them from there, so
@@ -166,6 +181,9 @@ export async function validateRelease(releaseDir, runCommand = runAsync, { allow
           const load = await loadInClaude(dir, release, runCommand);
           return result('claude session loads plugins and hooks', load.problems.length === 0, load.problems.join('; '), load.cause);
         });
+      }
+      for (const world of addedWorlds(releaseDir, release)) {
+        checks.push(async () => { const { ok, detail } = await checkAdded(world); return result(`world ${world.id}`, ok, detail); });
       }
       // The provider set comes from the checked bundle: the hashed authority is verified against release.json and each
       // variant's bytes and facts before any provider is seeded.

@@ -57,7 +57,7 @@ export function soundSwitch({ background, changed }) {
       woke = -Infinity;
       keep(on ? 'on' : 'off');
       if (on) begin(); else rest();
-      changed();
+      if (state() !== 'waits') changed();                              // else the engine is about to run and says so itself
     },
     /** What happens now, as kinds of events; `soft` while the last day is played. Nothing is kept for later. */
     heard(kinds, soft) { if (player && state() === 'on' && !document.hidden) player.play(choose(kinds), soft); },

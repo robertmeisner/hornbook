@@ -2,7 +2,7 @@
 // says when the engine runs. The files lie in components/fun-worlds/sounds/ and are played as they are, only softer.
 
 const FOLDER = '/hb-ui/fun/sounds/';
-/** How loud each short sound is played: none reaches higher than a third of the full level, so three at once and a background stay below it. */
+/** How loud each short sound is played. Measured: the loudest three at once over the loudest background reach 0.72 of the full level. */
 export const LOUD = { needs: 0.55, failed: 0.5, version: 1, landed: 0.7, landing: 0.95, done: 0.45, page: 0.5 };
 const BACKGROUND = 0.7, REPLAY = 0.5, RISES = 1.5;
 /** So many seconds of a background's end lie over its beginning. Measured: a longer one doubles a loud moment of the paper or the water. */

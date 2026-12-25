@@ -80,8 +80,10 @@ describe('a 3D world that can be heard, in a browser', { skip: lookup.reason ?? 
       await open(address, async ({ send, evaluate, world, says, see, engines, loaded, place, press, enter }) => {
         await says('Sound is off');
         assert.deepEqual([await engines(), await loaded()], [[], []], 'nothing is loaded and no engine made before sound is switched on');
+        await evaluate("window.said = []; new MutationObserver(() => { const word = document.querySelector('[data-sound]').textContent; if (word !== said.at(-1)) said.push(word); }).observe(document.getElementById('fun-stage'), { subtree: true, childList: true, characterData: true, attributes: true }); true");
         await press();
         await says('Sound is on');
+        assert.deepEqual((await evaluate('said')).filter((word) => word !== 'Sound is off'), ['Sound is on'], 'it never says that it waits for the click it just had');
         await see(running);
         assert.deepEqual(await loaded(), FILES, 'the short sounds and the one background, and nothing from outside');
         // No button is cut off, lies over another or breaks a word, on a phone all are in one row, and on a wide window no row changes with the words.

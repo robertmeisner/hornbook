@@ -206,7 +206,7 @@ Archon registers a project for each folder a run works in, and the Archon Web UI
 
 A foreground signal such as Ctrl+C requests cancellation and reports Archon's actual status. It says `cancelled` only when Archon reports that status; an already failed run remains failed. Detached cancellation similarly reports the backend result. Process cleanup is reported as unconfirmed: backend status alone does not prove every process stopped. Check the run with the printed Archon command and investigate any remaining owned processes before restarting work.
 
-On Linux, each asynchronous check has a separate supervisor that keeps its process group alive and ends that group if the gate disappears. The group covers children that remain in it even if the check leader exits; a child that creates another session or group, an inaccessible process, or a remote host is outside that proof. On Windows the existing hidden-process convention and `taskkill /T` tree walk apply; descendants reparented before the walk can be unreachable. No backend cancellation status proves those descendants stopped.
+On Linux, each asynchronous check has a separate supervisor that keeps its process group alive and ends that group if the gate disappears. The group covers children that remain in it even if the check leader exits. When hb ends the check, a child that created another session or group ends too while its parent still runs; one whose parent has ended, an inaccessible process, or a remote host is outside that proof. On Windows the existing hidden-process convention and `taskkill /T` tree walk apply; descendants reparented before the walk can be unreachable. No backend cancellation status proves those descendants stopped.
 
 ### What each step used
 

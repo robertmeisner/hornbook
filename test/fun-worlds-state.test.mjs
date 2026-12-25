@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { finishedWork } from '../components/fun-worlds/stage/finished.js';
-import { first, sentence, stations } from '../src/ui-assets/fun/now.mjs';
+import { attention, escape } from '../src/ui-assets/fun/draw.mjs';
+import { sentence, stations } from '../src/ui-assets/fun/now.mjs';
 import { stateAt } from '../src/ui-assets/fun/past.mjs';
 import { wrongScene } from './fun-worlds-form.mjs';
 
@@ -19,6 +20,7 @@ const now = (own, others = [], at = ago(0)) => ({ at, computer: { cpu: 40, place
 const EVENTS = [
   { kind: 'step', task: 'DH-1', step: 'draft', at: ago(300) }, { kind: 'step', task: 'DH-2', step: 'po-decision', at: ago(200) },
   { kind: 'run-started', id: 'a', task: 'DH-3', workflow: 'hornbook-task', name: 'Build', at: ago(50) }, { kind: 'run-started', id: 'b', task: 'DH-4', workflow: 'hornbook-task', name: 'Build', at: ago(45) },
+  { kind: 'run-stopped', id: 'b', task: 'DH-4', workflow: 'hornbook-task', name: 'Build', at: ago(43) },
   { kind: 'run-ended', id: 'z', task: 'DH-5', workflow: 'hornbook-task', name: 'Build', verdict: 'passed', says: 'passed', at: ago(40) },
   { kind: 'landing-ended', id: 'l0', tasks: ['DH-7'], outcome: 'landed', brought: ['DH-7'], begun: ago(60), at: ago(30) },
 ];
@@ -44,8 +46,9 @@ test('a quiet hour, a busy one and an hour of the past have the form of the hand
     const page = Object.fromEntries(stations(answer.projects[0]).map((s) => [s.name, s.tasks.length]));
     assert.deepEqual(['idea', 'refine', 'ready', 'waiting', 'landing', 'accept'].map((k) => count(state, k)), ['Idea', 'Refinement', 'Ready', 'Waiting to land', 'Landing', 'To accept'].map((k) => page[k]), name);
     assert.equal(count(state, 'build') + count(state, 'review'), page.Build, `${name}: Building and Review are the page's Build`);
-    const firsts = first(one).map((x) => x.text);
-    assert.deepEqual(state.alarms.filter((a) => !firsts.includes(a.words)), [], `${name}: every alarm stands on the page`);
+    const list = attention(one, { at: more ? state.time : null });
+    assert.deepEqual(state.alarms.filter((a) => !list.includes(`<b>${escape(a.words)}</b>`)), [], `${name}: every alarm stands on the page`);
+    assert.equal(state.agents.some((a) => a.stopped), name !== 'quiet', `${name}: an agent that stands still is told as one`);
     assert.deepEqual([state.computer, state.testPlaces, state.past], [null, null, name === 'past']);
   }
   const { state } = facts(now(busy));

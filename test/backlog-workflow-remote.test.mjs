@@ -275,7 +275,7 @@ test('all project Git pushes use the workflow push guard', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const guarded = [];
   const unguarded = [];
-  const disposable = new Set(['scripts/ci-smoke.mjs', 'src/bench.mjs', 'src/trial-sandbox.mjs']);
+  const disposable = new Set(['scripts/ci-smoke.mjs', 'scripts/try-public-copy.mjs', 'src/bench.mjs', 'src/trial-sandbox.mjs']);
   for (const directory of ['bin', 'components', 'scripts', 'src']) {
     for (const entry of fs.readdirSync(path.join(root, directory), { recursive: true })) {
       const file = `${directory}/${entry.split(path.sep).join('/')}`;

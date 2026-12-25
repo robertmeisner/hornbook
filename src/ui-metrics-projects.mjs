@@ -1,0 +1,37 @@
+// The first-pass build rate, the cost per task and the six-week trend of several projects side by side (DH-1603): the
+// Overview's Quality and cost and the Metrics part All projects side by side (DH-2959) draw it. Nobody reads for it before
+// a person opens it.
+import { escapeHtml as esc, label, table } from './ui-components.mjs';
+import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
+
+// DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
+const WAIT = '<span class="ov-value ov-wait" aria-busy="true">Loading…</span>';
+const TREND_WAIT = '<div class="ov-trend-wait ov-wait" aria-busy="true">Loading…</div>';
+
+// DH-1523: a figure whose value cannot be read, as the 7-day report's missing rate and cost draw it.
+const MISSING = '<span class="gap">missing</span>';
+
+// One project's trend block; a pending or failed read leaves a note and a gap, and never holds the page.
+function trendBlock(p, metrics, now, signal) {
+  const t = overviewTrend(p, metrics, now, signal);
+  const head = `<h4>${esc(p.name)}</h4>`;
+  if (t.line) return `<div class="ov-trend">${head}${t.line}${t.pending ? TREND_WAIT : ''}</div>`;
+  const figures = t.figures.map((f) => `<div class="ov-trend-figure">${label(f.label)}${f.html}</div>`).join('');
+  return `<div class="ov-trend">${head}<p class="ov-trend-cohort">${esc(t.title)}</p>${t.pending ? TREND_WAIT : figures ? `<div class="ov-trend-figures">${figures}</div>` : ''}${t.note}</div>`;
+}
+
+// Each project's rate and cost of the last 7 days (read before the trend, which drops a failed read once it has named it),
+// then its six-week trend.
+export function sideBySide(readable, metrics, now, signal) {
+  const rows = readable.map((p) => {
+    const h = overviewHeadline(p, metrics, now, signal);
+    const value = (v, name) => {
+      const content = h.pending ? WAIT : v === MISSING ? `<span class="gap">${h.noBuilds ? 'No builds' : 'Cannot read'}</span>`
+        : `<a href="/p/${encodeURIComponent(p.key)}/metrics" aria-label="${esc(p.name)}, ${name}, last 7 days, ${esc(v)}">${v}</a>`;
+      return `<td class="ov-num">${content}</td>`;
+    };
+    return `<tr><td>${esc(p.name)}</td>${value(h.rate, 'First-pass build rate')}${value(h.cost, 'Cost per task')}</tr>`;
+  }).join('');
+  const rates = `<div class="ov-scroll">${table('ov-table ov-quality-table', ['Project', 'First-pass, 7 days', 'Per task, 7 days'], rows)}</div>`;
+  return `${rates}<h3>Trend, last six weeks</h3>${readable.map((p) => trendBlock(p, metrics, now, signal)).join('')}`;
+}

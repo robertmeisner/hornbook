@@ -10,6 +10,7 @@ import { ages, rings } from '../components/fun-worlds/worlds/marbles/rings.js';
 import { MOST, slotAt, slotsOf } from '../components/fun-worlds/worlds/marbles/slots.js';
 import { goesBack } from '../components/fun-worlds/worlds/marbles/ways.js';
 import { actOf, finishedWork } from './fun-world-scene.mjs';
+import { saysWhatItLeavesOut } from './fun-world-crowd.mjs';
 
 const { Echo } = await import('../components/fun-worlds/stage/echo.js');
 const { clockTime } = await import('../components/fun-worlds/worlds/marbles/clock.js');
@@ -333,3 +334,4 @@ test('the words of the landing are gone while the drum is out of sight', () => b
   };
   assert.equal(look(at, 30), false, shape); assert.equal(look(live.at('agent:a13'), 5), true, shape); stage.end();
 }));
+test('with more open tasks than it draws a sign says how many are not drawn, and with fewer there is none', () => saysWhatItLeavesOut(world, { most: 1200 }));

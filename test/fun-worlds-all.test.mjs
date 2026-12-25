@@ -8,6 +8,10 @@ import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { withPage } from '../src/ui-inspect.mjs';
 import { moments } from '../components/fun-worlds/sample.js';
+import { worldFacts, worldMoments } from '../src/ui-assets/fun/world-facts.mjs';
+import template from '../components/fun-worlds/worlds/_template/index.js';
+import { saysWhatItLeavesOut } from './fun-world-crowd.mjs';
+import { finishedWork } from './fun-world-scene.mjs';
 import { findBrowser, findFullBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { ID, clock, project, row, serve, worldsFolder } from './ui-fun-fixture.mjs';
 
@@ -20,6 +24,22 @@ test('the sample of several projects is a busy picture of two projects with the 
   assert.ok([...mill].filter((id) => bakery.has(id)).length > 100, 'equal numbers in both projects');
   assert.deepEqual([state.project.key, state.project.name, state.others], ['', 'All projects', []]);
 });
+
+test('of all projects a person is called only when more waits in a project whose number was known before', () => {
+  const at = (minute) => `2026-12-20T10:0${minute}:00.000Z`, finished = finishedWork([]);
+  /** What a world is told at this minute; waiting: how many things wait for a person in each project, or null when nobody knows. */
+  const facts = (minute, waiting) => worldFacts({ key: null, finished, history: { at: at(minute), projects: [] }, now: { at: at(minute), computer: null, projects: Object.entries(waiting).map(([key, n]) => (
+    { key, name: key, release: null, waiting: n, waits: [], stages: {}, tasks: [], runs: [], landing: null, lately: [], unknown: n === null ? ['waits'] : [] })) } });
+  const calls = (...steps) => steps.map((w, i) => facts(i, w)).flatMap((is, i, all) => (i ? worldMoments(all[i - 1], is) : [])).filter((m) => m.kind === 'needs').map((m) => m.count);
+  assert.deepEqual(calls({ shop: 1, mill: null }, { shop: 1, mill: 3 }), [], 'the number of the mill is known again, and nothing new waits');
+  assert.deepEqual(calls({ shop: 1, mill: null }, { shop: 1, mill: 3 }, { shop: 2, mill: 3 }), [5], 'then one thing more waits in the shop');
+  assert.deepEqual(calls({ shop: 1 }, { shop: 1, mill: 3 }), [], 'a project that was not there before');
+  assert.deepEqual(calls({ shop: 1, mill: 3 }, { shop: 2, mill: 1 }), [3], 'something new in one project counts, also while another has less');
+  assert.deepEqual(calls({ shop: 1, mill: 3 }, { shop: 2, mill: 4 }), [6], 'two projects at once are one call');
+  assert.deepEqual(calls({ shop: 1, mill: 3 }, { shop: 1, mill: null }, { shop: 1, mill: 3 }), [], 'a number that was lost for a while');
+});
+
+test('the world to copy says how many open tasks it does not draw', () => saysWhatItLeavesOut(template, { most: 1200 }));
 
 for (const world of WORLDS) test(`the world ${world} plays several projects without a fault and within the limits of a picture`, async () => {
   const child = spawn(process.execPath, [path.join(FUN, 'tools/check-world.mjs'), path.join(FUN, 'worlds', world)], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });

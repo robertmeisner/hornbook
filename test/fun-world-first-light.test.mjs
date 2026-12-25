@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
+import { saysWhatItLeavesOut } from './fun-world-crowd.mjs';
 import { actOf, finishedWork, pageOf, Scene } from './fun-world-scene.mjs';
 
 const SHARED = '../components/fun-worlds/', HOME = `${SHARED}worlds/first-light/`;
@@ -279,4 +280,8 @@ test('every finished task has a star of its own, the newest nearest to the prism
   const list = Array.from({ length: 300 }, (_, i) => ({ day: `2026-11-${String(1 + Math.floor(i / 30)).padStart(2, '0')}`, priority: 'medium' })), a = arm(list, 340);
   assert.equal(a.stars.length, 340); assert.equal(a.days.length, 11); assert.ok(a.stars.every((s) => s.at.every(Number.isFinite)));
   assert.ok(a.stars[339].s < a.stars[0].s); assert.equal(arm([], 0).stars.length, 0);
+});
+test('with more open tasks than it draws a sign says how many are not drawn, and with fewer there is none', async () => {
+  const { default: light } = await part('index'); saysWhatItLeavesOut(light, { most: 420 });
+  saysWhatItLeavesOut(light, { station: 'landing', most: 12 });      // in the glass of the prism
 });

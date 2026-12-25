@@ -32,6 +32,19 @@ const RESET = /\b(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)(Z|[+-
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const NAMED_RESET = /\b([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\s+(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\b/i;
 
+// The words Claude Code prints for a reached session, weekly, model or plan limit. Its own message ends there or goes on
+// with a mark, so a test title or a quoted text that only speaks of a limit is not one; nor is its fast mode's own limit.
+const YOU_HIT = /(?<!["'`“‘/\\])\byou(?:['’]ve| have) (?:hit|reached) your /.source;
+const CLAUDE_LIMIT = new RegExp(`${YOU_HIT}(?:(?:session|weekly|usage|plan|5-hour|opus|sonnet|haiku|fable) )*limit(?=\\s*(?:$|[·∙•.,;:|]|resets?\\b|for this week\\b))|\\bclaude(?: ai)? usage limit reached\\b`, 'i');
+// A reached spend limit is about money: no renewal of the plan is named for it, so it is held like empty credits.
+const SPEND_LIMIT = new RegExp(`${YOU_HIT}(?:[a-z]+['’]s )?(?:monthly )?spend limit\\b`, 'i');
+const SPEND_WORDING = "You've hit your monthly spend limit";
+// The renewal time Claude Code prints: `resets 3pm`, `resets Dec 28, 10pm` or `resets Jan 2, 2027, 9:30am`, mostly with
+// its time zone in brackets.
+const CLOCK = /\bresets?\s+(?:(?:at|on)\s+)?(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:,|\s+at)?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b\.?(?:\s*(\([^)]*\)?))?/i;
+// No plan limit renews later than a week, so a time further ahead was misread.
+const MAX_AHEAD_MS = 8 * 24 * 60 * 60 * 1000;
+
 export const routeKey = (provider, model) => (provider && model ? `${provider}/${model}` : null);
 
 const knownDomain = (value) => value === 'charged' || value === 'subscription' ? value : null;
@@ -79,13 +92,47 @@ export function launchHoldDomain(steps, env) {
 const boundProviders = (nodes) => nodes.map((n) => n?.execution?.binding?.provider).filter((p) => p != null);
 const unboundAI = (node) => ['agent', 'loop'].includes(node?.execution?.node?.kind) && node.execution.binding?.provider == null;
 
+// What the clocks of a zone show at a moment, as if it were UTC. No zone is the machine's own.
+function wallTime(ms, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(ms);
+  const at = Object.fromEntries(parts.map((p) => [p.type, Number(p.value)]));
+  return Date.UTC(at.year, at.month - 1, at.day, at.hour, at.minute, at.second);
+}
+
+// The moment the clocks of a zone show `wall`. The second pass takes the offset of that moment, across a clock change.
+function momentOf(wall, timeZone) {
+  const near = wall - (wallTime(wall, timeZone) - wall);
+  return wall - (wallTime(near, timeZone) - near);
+}
+
+// The next moment after the failure that a Claude Code time names, or null for one that cannot be read.
+function clockReset([, name, day, year, hour12, minute = '0', half, bracket], failedAt) {
+  const zone = bracket?.match(/^\((.+)\)$/)?.[1];
+  const month = name && MONTHS[name.toLowerCase()];
+  if (!Number.isFinite(failedAt) || (bracket && !zone) || (name && month === undefined) || hour12 < 1 || hour12 > 12 || minute > 59) return null;
+  const hour = (hour12 % 12) + (half.toLowerCase() === 'p' ? 12 : 0);
+  try {
+    const now = new Date(wallTime(failedAt, zone));
+    for (const later of [0, 1]) {
+      const wall = day ? Date.UTC(year ?? now.getUTCFullYear() + later, month, day, hour, minute)
+        : Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + later, hour, minute);
+      if (day && new Date(wall).getUTCDate() !== Number(day)) return null;
+      const at = momentOf(wall, zone);
+      if (at > failedAt) return at - failedAt <= MAX_AHEAD_MS ? new Date(at).toISOString() : null;
+    }
+  } catch (e) { if (!(e instanceof RangeError)) throw e; } // a zone this machine does not know
+  return null;
+}
+
 // The reset time a text names, or null.
-function resetTime(text) {
+function resetTime(text, failedAt) {
   const m = text.match(RESET);
   if (m) {
     const at = Date.parse(`${m[1]}T${m[2]}${m[3] ?? 'Z'}`);
     if (Number.isFinite(at)) return new Date(at).toISOString();
   }
+  const clock = CLAUDE_LIMIT.test(text) && text.match(CLOCK);
+  if (clock) return clockReset(clock, failedAt);
   const n = text.match(NAMED_RESET);
   if (!n) return null;
   const month = MONTHS[n[1].toLowerCase()];
@@ -95,17 +142,25 @@ function resetTime(text) {
   return Number.isFinite(at) ? new Date(at).toISOString() : null;
 }
 
-// What one recorded failure says: a credits hold, or a limit with an optional reset time. null for any other error.
-export function classifyFailure(text) {
+// What one recorded failure says: a credits hold, which a reached spend limit is too, or a limit with an optional reset
+// time. null for any other error. `failedAt` is the moment of the failure in milliseconds: a short time such as
+// `resets 3pm` is read against it, and stays unknown without it.
+export function classifyFailure(text, failedAt) {
   const t = String(text ?? '');
-  if (creditsWording(t)) return { kind: 'credits', reset: null };
-  if (!TOO_MANY.test(t) && !USAGE_LIMIT.test(t)) return null;
-  return { kind: 'limited', reset: resetTime(t) };
+  if (creditsWording(t) || SPEND_LIMIT.test(t)) return { kind: 'credits', reset: null };
+  if (!TOO_MANY.test(t) && !USAGE_LIMIT.test(t) && !CLAUDE_LIMIT.test(t)) return null;
+  return { kind: 'limited', reset: resetTime(t, failedAt) };
 }
+
+// When a step ended: a run can go on for long after the step that met the limit, so its own end is only the fallback.
+const endOf = (step, runEnd) => {
+  const end = Date.parse(step?.startedAt) + step?.durationMs;
+  return Number.isFinite(end) ? end : runEnd;
+};
 
 // Provider errors may echo credentials or paths; keep only the recognised failure wording.
 function failureLabel(error, kind) {
-  if (kind === 'credits') return creditsWording(error) ?? '';
+  if (kind === 'credits') return creditsWording(error) ?? (SPEND_LIMIT.test(error) ? SPEND_WORDING : '');
   return TOO_MANY.test(error) ? 'HTTP 429' : '';
 }
 
@@ -191,7 +246,7 @@ export function recordHolds(project, { run, at, nodes = [], billing, quotaDomain
     if (!error) continue;
     const route = routeKey(node?.execution?.binding?.provider, node?.execution?.binding?.model?.requested);
     if (!route) continue;
-    const failure = classifyFailure(error);
+    const failure = classifyFailure(error, endOf(node, atMs));
     if (!failure) continue;
     const reset = failure.reset ? Date.parse(failure.reset) : NaN;
     const until = failure.kind === 'credits' ? null : Number.isFinite(reset) && reset > (atMs || 0) + HOLD_MS ? failure.reset : null;
@@ -250,7 +305,8 @@ function journalHolds(project, now, rows, evidence) {
       const route = routeKey(binding?.provider, binding?.requestedModel ?? binding?.model);
       if (!route) continue;
       const account = proven ? accountOn(route, source) : null;
-      const failure = classifyFailure(error);
+      const timing = Array.isArray(record.stepTimings) ? record.stepTimings.findLast((t) => t?.node === node && t.state === 'failed') : null;
+      const failure = classifyFailure(error, endOf(timing, recorded));
       if (!failure || failure.kind === 'credits') continue;
       const reset = failure.reset ? Date.parse(failure.reset) : NaN;
       const untilMs = Math.max(recorded + HOLD_MS, Number.isFinite(reset) ? reset : 0);
@@ -410,7 +466,13 @@ export function holdsForWorkflow(project, workflow, { steps = [], domain, env = 
   return routeHolds(project, { ...options, domain: launch }).filter((hold) => routes.has(hold.route));
 }
 
-const failureText = (hold) => (hold.credits ? 'the provider credits are exhausted' : 'a provider usage limit');
+const onSpend = (hold) => hold.credits && hold.error === SPEND_WORDING;
+const failureText = (hold) => (onSpend(hold) ? 'a spend limit, which waiting does not lift' : hold.credits ? 'the provider credits are exhausted' : 'a provider usage limit');
+// The clear time, and the same moment on the reader's own clock.
+const untilText = (hold) => {
+  const own = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `until ${hold.until}; that is ${own.format(new Date(hold.until))} in ${own.resolvedOptions().timeZone}`;
+};
 const withError = (hold) => (hold.error ? ` (${hold.error})` : '');
 // An account-scoped hold names the first 12 characters of the login's digest, never its folder or account uuid.
 const scopeText = (hold) => knownAccount(hold.account)
@@ -419,6 +481,7 @@ const scopeText = (hold) => knownAccount(hold.account)
 const withRun = (hold) => plainId(hold.run) ? `; run ${hold.run}` : '';
 
 const clearCommand = (hold, actor) => `hb run --clear-route-hold ${hold.route} --as ${actor || '<you>'}`;
+const clearStep = (hold, actor) => `${onSpend(hold) ? 'raise it under Usage in the Claude settings, then ' : ''}clear it with ${clearCommand(hold, actor)}`;
 // Only a stored hold ends with the clear command; a paused run or a fresh failure would hold the route again.
 const earlyReset = (hold, actor) => hold.source === 'stored'
   ? `; if the provider lifted the limit early, first go on with the runs it paused or give them up, then clear the hold with ${clearCommand(hold, actor)}` : '';
@@ -427,13 +490,13 @@ const earlyReset = (hold, actor) => hold.source === 'stored'
 // and a stored one also the clear command for a limit the provider lifted early.
 export function holdLine(hold, actor) {
   return hold.credits && !hold.until
-    ? `holding ${hold.route}: ${failureText(hold)}${withError(hold)}; ${scopeText(hold)}; clear it with ${clearCommand(hold, actor)}`
-    : `holding ${hold.route}: ${failureText(hold)}${withError(hold)} until ${hold.until}; ${scopeText(hold)}${withRun(hold)}${earlyReset(hold, actor)}`;
+    ? `holding ${hold.route}: ${failureText(hold)}${withError(hold)}; ${scopeText(hold)}; ${clearStep(hold, actor)}`
+    : `holding ${hold.route}: ${failureText(hold)}${withError(hold)} ${untilText(hold)}; ${scopeText(hold)}${withRun(hold)}${earlyReset(hold, actor)}`;
 }
 
 // The one refusal a launch gets for a held route: the route, the recorded failure and when it clears.
 export function holdRefusal(hold, actor) {
   return hold.credits && !hold.until
-    ? `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)}; clear it with ${clearCommand(hold, actor)}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}`
-    : `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)} until ${hold.until}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}${earlyReset(hold, actor)}`;
+    ? `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)}; ${clearStep(hold, actor)}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}`
+    : `nothing launched: ${hold.route} is held after ${failureText(hold)}${withError(hold)} ${untilText(hold)}; this launch uses that route; ${scopeText(hold)}${withRun(hold)}${earlyReset(hold, actor)}`;
 }

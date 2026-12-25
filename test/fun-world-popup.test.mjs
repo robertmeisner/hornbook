@@ -127,6 +127,37 @@ test('a landing with many failed test files shows each of them', () => {
   const scene = { ...SCENES.failed, state: { ...state, landing } }, act = open(scene); sameAsFacts(act, scene, '60 failed'); act.dispose();
 });
 
+test('a desk that is folded down for the one behind it is not named and cannot be pointed at', () => {
+  const act = open(SCENES.failed, { tall: true }); run(act, 2);
+  const { kit, live } = act, crew = live.things().filter((t) => t.id.startsWith('agent:')), stop = crew.find((t) => t.id === SCENES.failed.state.agents.find((a) => a.stopped).id);
+  const behind = crew.find((t) => t !== stop && Math.abs(t.at.x - stop.at.x) < 1 && t.at.z < stop.at.z);
+  assert.ok(behind, 'somebody sits behind who has stopped'); assert.equal(stop.hidden, false);
+  kit.chosen = behind.id; run(act, 2); live.things(); assert.deepEqual([stop.hidden, behind.hidden], [true, false]);
+  kit.chosen = null; run(act, 2); live.things(); assert.equal(stop.hidden, false); act.dispose();
+});
+
+test('the name of an agent hangs where nobody else sits, or it is not there', () => {
+  for (const [size, tall] of SIZES) {
+    const act = open(SCENES.busy, { tall }), crew = act.live.things().filter((t) => t.id.startsWith('agent:')); let named = 0;
+    for (const a of crew) {
+      const row = crew.filter((b) => b !== a && Math.abs(b.at.z - a.at.z) < 0.1);
+      if (a.label === false) continue;
+      named++;
+      if (a.side === 'below') assert.ok(!crew.some((b) => b.at.z > a.at.z + 0.1 && Math.abs(b.at.x - a.at.x) < a.size), `${size}: before ${a.id}`);
+      else assert.ok(row.every((b) => (a.side === 'left' ? b.at.x > a.at.x : b.at.x < a.at.x)), `${size}: ${a.side} of ${a.id}`);
+    }
+    assert.ok(named > 5 && named < crew.length, `${size}: ${named} of ${crew.length}`); act.dispose();
+  }
+});
+
+test('the red flag of a failed test belongs to the landing: whoever points at it means the landing', () => {
+  for (const [size, tall] of SIZES) {
+    const act = open(SCENES.failed, { tall }); run(act, 2); const { live } = act, landing = live.things().find((t) => t.id === 'landing'), { wound } = live.dragon;
+    assert.ok(landing.along.some((p) => Math.hypot(p.x - wound.x, p.z - wound.z) < 0.1 && p.y > wound.y + 1), size); act.dispose();
+    const well = open(SCENES.busy, { tall }); assert.ok(!well.live.things().find((t) => t.id === 'landing').along.includes(well.live.flag), size); well.dispose();
+  }
+});
+
 // ----- the places on the spread -----
 const SHAPES = [false, true];
 const agents = (n) => Array.from({ length: n }, (_, i) => ({ id: `agent:${i}`, x: i % 3 }));

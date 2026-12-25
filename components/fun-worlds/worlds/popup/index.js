@@ -108,7 +108,7 @@ class PopUp {
         [W + 8, 9, D + 8],
       ],
     };
-    this.breathe = 0.05;globalThis.POP=this;
+    this.breathe = 0.05;
   }
 
   // ----- what is told -----

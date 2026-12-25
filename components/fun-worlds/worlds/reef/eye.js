@@ -57,8 +57,9 @@ export class Eye {
     if (whale.wide) waits.push([c.version[0] - 4, spots.surface - 0.6 + (tall ? 9 : 4.4) * whale.wide, -9]);
     // the messages of a bad hour stand at the upper left of a wide page: then the whole way moves to the right of them
     const aside = tall ? 0 : this.world.messages * 4.2; if (aside) waits.push([c.idea[0] - 2 - aside, c.ready[1], c.ready[2]]);
-    return { az: 0.03, el: tall ? 0.06 : 0.03, holds: [[...c.idea, 2.6], [...c.refine, tall ? 2.6 : 4.4], [...c.ready, 3.6], [...c.accept, tall ? 2.6 : 4.4],
-      [x + s * 5, y, z, 1], [0, tall ? 1 : 0.6, 14], [c.version[0], spots.surface + (tall ? 2.2 : -0.6), -5], ...waits] };
+    return { az: 0.03, el: tall ? 0.06 : 0.03, holds: [[...c.idea, 3.6], [...c.refine, tall ? 2.6 : 4.4], [...c.ready, 3.6],
+      [...c.accept, tall ? 2.6 : 4.4], [x + s * 5 + (tall || !state?.landing?.failed.length ? 0 : 3.6), y, z, 1],
+      [0, tall ? 1 : 0.6, 14], [c.version[0], spots.surface + (tall ? 2.2 : -0.6), -5], ...waits] };
   }
 
   /** What the hill with its coral or the whale covers cannot be seen, so it gets no name. A thing that went wrong keeps its name wherever it is. */

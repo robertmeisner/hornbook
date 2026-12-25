@@ -102,7 +102,7 @@ export class Fleet {
       const c = this.middle(t.data), goes = Boolean(t.trip) && (this.tall || t.trip === a.ahead); if (goes) this.tasks.goal(t, GOAL);
       if (goes && t.trip === a.ahead) a.lead = 1; a.lead = near(a.lead ?? 0, goes ? 1 : 0, 3 * this.kit.pace, this.kit.dt);
       const spot = goes ? GOAL.lerpVectors(t.at, GOAL, a.lead) : t.at, to = goes ? this.tasks.goal(t, A) : t.at,
-        [dx, dy, dz] = berth(n, to.x - c.x >= -0.01 ? 1 : -1, t.size ?? 0.9, this.tall, this.kit.still ? 0 : Math.sin(sway * 0.12 + a.seed * 9) * 0.16);
+        [dx, dy, dz] = berth(n, this.tasks.side(t), t.size ?? 0.9, this.tall, this.kit.still ? 0 : Math.sin(sway * 0.12 + a.seed * 9) * 0.16);
       x = spot.x + dx; y = spot.y + dy + (d.stopped ? -0.75 : this.kit.still ? 0 : Math.sin(sway * 0.6 + a.seed * 30) * 0.14); z = spot.z + dz;
     } else { x = this.home[0] + 3.4 + n * 2.4; y = this.home[1] - 3.2 - n * 0.7; z = this.home[2] + 5; }
     // a new one comes in from the open water behind

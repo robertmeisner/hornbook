@@ -32,7 +32,7 @@ class GlowingReef {
     this.finds = new Finds(kit, this.solids, spots.clam); this.far = new FarReefs(kit, this.paint, this);
     this.bottles = Array.from({ length: BOTTLES }, (_, i) => new THREE.Vector3(...spots.needs(i))); this.star = new THREE.Vector3();
     this.names = new Names(this); this.story = new Story(this); this.eye = new Eye(this);
-    this.limits = { el: [-0.3, 1.25], dist: [4, 95], box: [[-46, 1, tall ? -92 : -68], [46, spots.surface, 16]] };
+    this.limits = { el: [-0.3, 1.25], dist: [4, 95], box: [[-60, 1, tall ? -92 : -76], [60, spots.surface, 16]] };
   }
   /** Where a finished task belongs in the reef, or null. */
   coralOf(key) { const f = this.book.get(key); return f && this.reef ? this.reef.place(f.n - 1) : null; }
@@ -97,7 +97,7 @@ class GlowingReef {
   }
   #needs(dt) {
     const { kit, names } = this, n = Math.min(BOTTLES, this.state.project.needsYou ?? 0); this.shown = near(this.shown, n ? 1 : 0, kit.still ? 1e3 : 3, dt);
-    if (n) { const [x, y, z] = this.bottle((n - 1) / 2); names.waits.anchor.set(x, y + 1.7, z); }
+    if (n) { const [x, y, z] = this.bottle((n - 1) / 2); names.waits.anchor.set(x, y - (this.tall ? 2 : 1.5), z); }
     for (let i = 0; i < n; i++) { const b = this.bottles[i], [x, y, z] = this.bottle(i); b.set(x, y + Math.sin(kit.t * 0.7 + i * 2) * 0.3, z);
       this.finds.bottle(b, i, this.shown, kit.marked('needs')); }
   }

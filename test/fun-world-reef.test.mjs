@@ -241,6 +241,18 @@ test('the name "Done" stays clear of the whale in the first view, also while the
     play.end();
   }
 });
+test('on a phone the name of the landing stands clear above the whale, and no task or boat lies beyond the edge of the page', async () => {
+  const def = await world();
+  for (const name of ['usual', 'busy', 'failed']) {
+    const play = new Play(def, moments[name].finished, { tall: true, still: false }).tell(moments[name]).run(3), seen = play.eye(), things = play.things(), { anchor, side } = things.get('landing');
+    // its box as the page measures it, over the anchor and inside the page of 390 pixels
+    const [ax, ay] = seen(anchor.x, anchor.y, anchor.z), [w, h] = [205, 40], x = Math.min(390 - 8 - w / 2, Math.max(8 + w / 2, ax)), y = ay - 11 - h / 2; assert.equal(side, 'above');
+    for (const [bx, by, bz, r] of play.live.whale.body) { const [cx, cy, one] = seen(bx, by, bz), dx = Math.max(0, Math.abs(cx - x) - w / 2), dy = Math.max(0, Math.abs(cy - y) - h / 2);
+      assert.ok(Math.hypot(dx, dy) > r * one, `${name}: ${Math.round(Math.hypot(dx, dy) - r * one)} pixels between them`); }
+    for (const [id, t] of things) if (/^(?:task|agent):/.test(id) && !t.hidden) { const [px] = seen(t.at.x, t.at.y, t.at.z); assert.ok(px > 0 && px < 390, `${name}: ${id} at ${Math.round(px)}`); }
+    play.end();
+  }
+});
 test('with one idea its station has its name beside the jellyfish and not on its arms', async () => {
   const def = await world(), { begun } = moments, [idea] = begun.state.tasks.filter((t) => t.station === 'idea').concat(begun.state.tasks), one = { ...idea, station: 'idea', agent: null, stopped: false };
   const state = { ...begun.state, tasks: [one], agents: [], stations: begun.state.stations.map((s) => ({ ...s, count: s.key === 'idea' ? 1 : s.count && 0, tasks: s.key === 'idea' ? [one.key] : [], agents: [] })) };

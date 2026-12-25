@@ -52,6 +52,8 @@ export class Swarm {
   get(id) { return this.cast.get(id); }
   /** Where a task will be when its journey is over. */
   goal(a, out) { const h = this.homes.get(a.id); return h ? out.copy(this.middle(a.data)).add(h) : out.copy(a.at); }
+  /** On which side of it its first boat lies: away from the middle of its station. */
+  side(a) { return this.homes.get(a.id)?.side ?? 1; }
   middle(task) { return this.middles[task.station] ?? this.middles.idea; }
 
   /** Is it a pearl, or about to become one? */
@@ -96,8 +98,8 @@ export class Swarm {
     const list = own.map((t) => { const { x, y, z, size } = this.homes.get(t.id), c = this.middle(t), side = x >= -0.01 ? 1 : -1;
       return { at: [c.x + x, c.y + y, c.z + z], bodies: [[0, 0, 0, LEAST.task * TASK * size],
         ...Array.from({ length: this.boats.get(t.key) ?? 0 }, (_, n) => [...berth(n, side, size, tall), boat])] }; });
-    roomy(list); own.forEach((t, i) => { const h = this.homes.get(t.id), c = this.middle(t), [x, y, z] = list[i].at;
-      Object.assign(h, { x: x - c.x, y: y - c.y, z: z - c.z }); });
+    roomy(list, this.spots.edge); own.forEach((t, i) => { const h = this.homes.get(t.id), c = this.middle(t), [x, y, z] = list[i].at;
+      Object.assign(h, { x: x - c.x, y: y - c.y, z: z - c.z, side: h.x >= -0.01 ? 1 : -1 }); });
   }
   /** The first finished task whose pearl has not touched down yet: up to there the coral is open. */
   #first() {

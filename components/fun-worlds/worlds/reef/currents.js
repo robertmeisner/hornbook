@@ -68,9 +68,8 @@ const P = {}, D = {}, C = new THREE.Color(), clock = (time) => new Date(time).to
 
 /** What the facts do not tell of the last hour, in words, or null when they tell all of it. `since` null with ways is a whole hour on record. */
 export function gap(since, flows, time) {
-  if (since === null) return flows.length ? null : { head: 'The last hour is not known',
-    text: 'No way is given for it, so this picture cannot say whether something moved.' };
-  return since > time - HOUR ? { head: `Known only since ${clock(since)}`, text: 'What moved before that is not told.' } : null;
+  if (since === null) return flows.length ? null : { head: 'The last hour is not known', text: 'no way is given' };
+  return since > time - HOUR ? { head: `Known only since ${clock(since)}`, text: 'of the last hour' } : null;
 }
 
 export class Currents {

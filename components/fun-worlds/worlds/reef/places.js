@@ -14,7 +14,7 @@ export const WIDE = {
   sides: { idea: 'below', refine: 'below', ready: 'above', build: 'below', review: 'above', waiting: 'above', accept: 'above' },
   whale: { size: 2.5, awake: [8.2, 15, -5.5], asleep: [12.5, 13, -14] },
   first: [-19.5, 5, 7],
-  needs: (i) => [10 + i * 2.5, 2.8 + (i % 2) * 0.8, 10.8 - i * 0.6],
+  needs: (i) => [10 + i * 2.5, 2.6 + (i % 2) * 0.8, 12.4 - i * 0.6],
   clam: [-14.6, 0.75, 8.6],
   foot: [0.5, 1.4, 12.5], hour: [-17, 12.6, 6],                   // the name of the reef, and what is not known of the last hour
 };
@@ -28,7 +28,7 @@ export const TALL = {
   whale: { size: 1.72, awake: [0.8, 35.8, -4], asleep: [-9.4, 33, -13] },
   first: [-2.4, 6.4, 9],
   needs: (i) => [-5.6 + i * 3.3, 3.4 + (i % 2) * 0.8, 15],
-  clam: [6.8, 0.75, 13.6], foot: [0.5, 1.4, 12.5], hour: [0, 22.6, 6],
+  clam: [6.8, 0.75, 13.6], foot: [0.5, 1.4, 12.5], hour: [0, 22.6, 6], edge: 8.8,   // edge: so far to the right the page reaches
   // the whale is as wide as the page here, so what comes to it rises straight to its belly; the long way down keeps to the edge
   own: { 'waiting>landing': [[6.8, 25.5, 2], [1.4, 29, 3.4], [-1.6, 33.6, 0.5]], 'landing>waiting': [[-1, 33.2, 1], [2.6, 29.6, 5], [7.4, 26, 4]],
     'build>waiting': [[5.6, 20, 3], [9.8, 23.4, 3], [6.8, 25.5, 2]],
@@ -104,12 +104,13 @@ export function berth(n, side, size, tall, sway = 0) {
 }
 /**
  * list: [{ at: [x, y, z], bodies: [[x, y, z, radius], …] }], a task with its boats, each body as seen from `at`. Moves `at` until no body of one lies in a
- * body of another, or `rounds` are over.
+ * body of another, or `rounds` are over. edge: no body may reach farther to the right than this.
  */
-export function roomy(list, rounds = 40) {
+export function roomy(list, edge = Infinity, rounds = 40) {
   const wide = list.map(({ bodies }) => Math.max(...bodies.map(([x, y, z, r]) => Math.hypot(x, y, z) + r)));
   for (let moved = true; moved && rounds--;) {
-    moved = false; for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    moved = false; for (const { at, bodies } of list) for (const [x, , , r] of bodies) at[0] = Math.min(at[0], edge - x - r);
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const p = list[i].at, q = list[j].at, far = wide[i] + wide[j];
       if (Math.abs(p[0] - q[0]) > far || Math.abs(p[1] - q[1]) > far || Math.abs(p[2] - q[2]) > far) continue;
       for (const a of list[i].bodies) for (const b of list[j].bodies) {
@@ -206,12 +207,15 @@ export const unfolded = (share) => 0.02 + 0.98 * clamp(share) ** 0.4;
 
 // ----- the other projects: small reefs far out on the same floor -----
 export const FAR_SIZE = 0.6, FAR_SEATS = 12;                          // so many stand alone; what is more than that stands together as one group
-/** Seat number n of another project, as [x, z]: on both sides of the reef in turn, row behind row. Number FAR_SEATS is the place of the group. */
+/**
+ * Seat number n of another project, as [x, z]: row behind row, each spread over what the first view sees at that depth. In the front row there are two,
+ * clear of the stations in front of them. Number FAR_SEATS is the place of the group.
+ */
 export function farSeat(n, tall) {
-  if (n >= FAR_SEATS) return tall ? [3, -90] : [-13, -66];
-  if (tall) { const row = Math.floor(n / 3), col = n % 3; return [[-13, 13, 0][col] + (row % 2 ? 4 : 0), -32 - row * 13 - (col === 2 ? 6 : 0)]; }
-  const pair = Math.floor(n / 2), col = pair % 2, row = Math.floor(pair / 2), right = n % 2;
-  return [(right ? 1 : -1) * (26 + 13.5 * col + 5 * row), -20 - 14 * row - 3 * col - (right ? 6 : 0)];
+  if (n >= FAR_SEATS) return tall ? [0, -92] : [-7, -58];
+  const front = n < 2, many = tall ? 3 : 4, row = front ? 0 : 1 + Math.floor((n - 2) / many), i = (n - 2) % many;
+  const share = front ? (tall ? [-0.5, 0.2] : [-0.86, 0.6])[n] : tall ? [0.75, 0, -0.75][i] + (row % 2) * 0.2 : [0.12, 0.8, -0.85, -0.35][i];
+  const z = tall ? -36 - 12 * row : -24 - 17 * row; return [share * (tall ? 0.215 * (46 - z) : 0.6 * (49 - z)), z];
 }
 /** Who has a seat keeps it while others come and go. `before`: the last answer. Answers { seats: Map key → number, rest: the keys without a seat }. */
 export function farSeats(keys, before = null) {

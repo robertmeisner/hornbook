@@ -16,12 +16,13 @@ export class Names {
     this.gather = v(spots.whale.awake).add(v([0.3, -2.2, 1.5]).multiplyScalar(spots.whale.size));
     this.sleeper = { id: 'station:landing', at: whale.at, size: spots.whale.size * 3, anchor: new THREE.Vector3(), side: 'right' };
     // its name stands at the foot of the hill, in front: over the top it would touch the whale
-    this.done = { id: 'station:done', at: v(c.done), size: 4, anchor: v(spots.foot), side: 'below' };
+    this.done = { id: 'station:done', at: v(c.done), size: 4, anchor: v(spots.foot), side: 'below',
+      ...(tall ? { rank: 430 } : {}) };                                 // a phone has room for few names: those of the open work come first
     this.door = { id: 'station:version', at: v(c.version), size: 1, label: false };
-    this.waits = { id: 'needs', at: world.bottles[0], anchor: new THREE.Vector3(), size: 1.6, side: 'above' };
+    this.waits = { id: 'needs', at: world.bottles[0], anchor: new THREE.Vector3(), size: 1.6, side: 'below' };
     this.clam = { id: 'extra:clam', at: finds.at, size: 1.6, label: false }; this.guest = { id: 'extra:star', at: world.star, size: 0.9, label: false,
       words: { head: 'A sea star', text: 'It climbs to the newest coral for the feast days' } };
-    this.hour = { id: 'extra:hour', at: v(spots.hour), size: 1.2, side: tall ? 'below' : 'right', label: true };
+    this.hour = { id: 'extra:hour', at: v(spots.hour), size: 1.2, side: tall ? 'below' : 'right', label: true, rank: 560 };   // before the stations
   }
   /** What this moment says of the stations. */
   tell(state, instant) {
@@ -55,10 +56,11 @@ export class Names {
   #landing() {
     const { state, tall, whale } = this.world, it = this.landing, { anchor } = it; it.side = 'above';
     // over its back, and with a failed test on the other side of the red light that stands there
-    if (state.landing.failed.length) whale.spot3(1 - 2 * whale.uniforms.uLitTo.value > 0.2 ? -0.4 : 0.5, -1.3, 0, anchor);
+    if (state.landing.failed.length) { const w = 1 - 2 * whale.uniforms.uLitTo.value;
+      whale.spot3(tall ? (w > -0.15 ? -0.5 : 0.25) : w > 0.2 ? -0.5 : 0.75, -1.3, 0, anchor); }
     // while the whale still leaps for the last one, the next landing is where its tasks gather, and its name does not lie on the leap
     else if (whale.busy) { anchor.copy(this.gather); it.side = 'below'; }
-    else whale.spot3(tall ? -0.5 : 0.12, tall ? -1.3 : -1.1, 0, anchor);
+    else whale.spot3(tall ? -0.3 : 0.12, tall ? -1.3 : -1.1, 0, anchor);
     it.at = whale.busy ? this.gather : whale.at; it.body = whale.berth; return it;
   }
   #sleeper() {

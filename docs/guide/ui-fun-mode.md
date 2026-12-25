@@ -49,6 +49,10 @@ A project can switch on the optional component `fun-worlds`: run `hb component e
 - **What a world cannot do:** it runs in a closed frame. It gets the facts of the page and nothing else, cannot reach the panel, your files or the internet, and cannot start, stop or change work.
 - **When it cannot go on:** if the browser cannot draw 3D, the graphics stop, or a world has a mistake or gives no sign for ten seconds, the plain page is back at once, and one sentence says which world and why. A world made to keep the browser busy without end can still make the page stand still; close the tab then.
 
+The worlds that come with hb:
+
+- **The glowing reef:** open tasks are jellyfish at their stations, agents are small submarines, a whale carries the landing with one light for each test file, and finished tasks grow as coral on a hill, one head for each day.
+
 With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. hb offers its example world as long as it has no other. How to write a world is told in [the handbook](../../components/fun-worlds/WORLD.md).
 
 ## What it does not do

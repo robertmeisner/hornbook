@@ -16,6 +16,8 @@ export class Waits {
   }
   /** The places of the gems, for a view that has to hold them. */
   holds() { return Array.from({ length: this.n }, (_, i) => [...needsAt(i, this.tall), 1.6]); }
+  /** The same with the room their label takes below them. */
+  sight(r) { const { x, y, z } = this.thing.anchor; return this.n ? [...this.holds().map((g) => [g[0], g[1], g[2], r]), [x, y - 1.6, z, 3]] : []; }
   /** Before the crowd of gems ends its picture. */
   frame(dt, t) {
     const { ink, lights } = this.kit, on = this.show = near(this.show, this.n ? 1 : 0, 2, dt);

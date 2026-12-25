@@ -157,10 +157,10 @@ class FirstLight {
     const { tall } = this;
     if (id === null) return this.#first();
     if (id === 'landing' || id === 'station:landing' || id === 'station:version' || id.startsWith('version:'))
-      return { az: -0.24, el: 0.16, holds: [[0, 0, 0, 17.5], ...this.waits.holds()] };
+      return { az: -0.24, el: 0.16, holds: [[0, 0, 0, 17.5], ...this.waits.sight(1.6)] };
     if (id === 'done' || id === 'station:done') return { ...STARS_VIEW, dist: tall ? 190 : 150 };
     if (id === 'station:accept') return { at: onArm(0.08, 0, 1), az: 0.25, el: 0.2, dist: 36 };
-    if (id === 'needs') return { at: this.waits.thing.at.toArray(), az: 0.2, el: 0.12, dist: 34 };
+    if (id === 'needs') return { az: 0.2, el: 0.12, holds: this.waits.sight(4.5) };
     if (id.startsWith('station:')) return { at: this.crew.centres[id.slice(8)], az: tall ? -0.4 : -0.7, el: 0.24,
       dist: 14 + 4.2 * this.crew.shapes[id.slice(8)].reach };
     // an agent is shown with the gem it works on, a task with the room its agents fly in

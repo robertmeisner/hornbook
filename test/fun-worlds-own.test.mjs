@@ -7,12 +7,16 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test, { after, before, describe } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { git } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { findBrowser, findFullBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
 import { clock, project, serve } from './ui-fun-fixture.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { addComponent, setComponent } from '../src/edit.mjs';
+import { importHost } from '../src/host.mjs';
+import { builderIdentity } from '../src/identity.mjs';
+import { SHIPPED as TAKEN } from '../src/own-worlds.mjs';
 import { install, readActive, releasePath } from '../src/project.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { choiceOf } from '../src/ui-assets/fun/world-choice.mjs';
@@ -142,6 +146,28 @@ test('an id that a world of hb or another added world has is refused, and both a
   await assert.rejects(inn.build(), /second.*pond.*first/s);
   setComponent(inn.dir, 'second', null); writeFile(path.join(inn.add('notes', 'notes'), 'sub/README.md'), 'no world\n');
   await assert.rejects(inn.build(), /notes.*index\.js/s);
+});
+
+test('the names that are taken are those of the worlds that come with hb', () => {
+  assert.deepEqual([...TAKEN].sort(), fs.readdirSync(path.join(SHIPPED, 'worlds')).sort());
+});
+
+test('the copy of hb kept for a release builds a release with an added world with the same content', async () => {
+  const loft = shop('loft', clock()); worldAt(loft.add('kite', 'kite'));
+  fs.cpSync(path.join(ROOT, 'components/policy'), path.join(loft.dir, 'own/policy'), { recursive: true });      // the copy takes no source outside the project
+  setComponent(loft.dir, 'policy', { source: { type: 'local', path: './own/policy' } });
+  const { dir } = await loft.build(), home = path.join(TEST_TMP, 'kept'); fs.mkdirSync(home);
+  const copy = importHost(ROOT, builderIdentity(), { HB_HOME: home }); assert.equal(fs.existsSync(path.join(copy, 'components/fun-worlds')), false);
+  // Every build reads these texts, and the kept copy has none of them: without them it builds no release at all, with or without a world.
+  for (const name of ['LICENSE', 'docs/agent-guide.md', 'docs/guide.md', 'docs/model-guidance.json']) fs.cpSync(path.join(ROOT, name), path.join(copy, name));
+  const kept = await import(pathToFileURL(path.join(copy, 'src/build.mjs')).href), again = await kept.buildRelease(loft.dir, { outDir: path.join(TEST_TMP, 'again') });
+  const of = (at) => { const { content, worlds } = readJson(path.join(at, 'release.json')); return { content, worlds }; };
+  assert.ok(of(dir).worlds.length === 1 && of(dir).content); assert.deepEqual(of(again.dir), of(dir));
+});
+
+test('the world of these cases, made with the guide, keeps the rules', async () => {
+  const { code, out, err } = await hb(['world', 'check', WORLD], TEST_TMP).ended;
+  assert.equal(code, 0, out + err); assert.match(out, /keeps the rules/);
 });
 
 test('two projects of one panel have a world under the same name: each shows its own', async (t) => {

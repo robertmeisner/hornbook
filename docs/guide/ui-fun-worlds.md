@@ -13,7 +13,7 @@ You need `hb`, Node.js 24 or newer, git, and a browser that can draw 3D. You nee
 3. **Change it.** Open `pond/index.js`. Find the shapes near the top and change one, then load the page again: it always shows what you saved last. Go on with one thing at a time: the ground, the stations, the tasks, the agents, the landing, the finished work. Change `legend` with them, because it explains your signs to people.
 4. **Look at the hard moments.** Choose **Something failed**, **A big pile of work** and **A project just begun**. A person should see within a second what is wrong and what waits for them. Make the window as narrow as a phone too.
 5. **Check it.** In a second terminal, `hb world check pond` reads your files, plays every moment to your world and says in plain words what to change. Repeat it until it finds nothing that must be changed. It does not see the picture, so step 4 stays yours.
-6. **Take its picture.** Add `?picture=1&size=640x400&moment=busy` to the address of step 2. Your world now stands alone in the upper left corner, 640 pixels wide and 400 high. Take a screenshot of that part, make it 320 × 200 pixels, and save it as JPEG with at most 25 KB over `pond/thumb.jpg`. Until you do, your world wears the picture of the example.
+6. **Take its picture.** Add `?picture=1&size=640x400&moment=busy` to the address of step 2. Your world now stands alone in the upper left corner, 640 pixels wide and 400 high. Wait until it is drawn, take a screenshot of that part, make it 320 × 200 pixels, and save it as JPEG with at most 25 KB over `pond/thumb.jpg`. Until you do, your world wears the picture of the example.
 7. **Give it a name.** Write into `pond/world.json` what it is called, with at most 24 letters, and one sentence about it, with at most 90: `{ "name": "Lantern pond", "about": "Tasks float as lanterns from leaf to leaf." }`. Run the check once more.
 8. **Add a licence and make a repository.** Put a file named `LICENSE` into the folder; [Licences](#licences) says which. Then run `git init`, `git add .` and `git commit -m "Lantern pond"` in the folder. To share it, push it to any git host. Your folder may also hold a `README.md`: notes are not part of the world.
 9. **Add it to a project.** In a folder where a project uses hb, run one of these, then `hb upgrade`:
@@ -24,7 +24,7 @@ You need `hb`, Node.js 24 or newer, git, and a browser that can draw 3D. You nee
    hb component add pond worlds --git https://git.example.org/you/pond.git
    ```
 
-10. **See it.** Open **Fun mode** in `hb ui`, or load it again if it is open. **Worlds** at the top lists your world and says where it comes from.
+10. **See it.** Open **Fun mode** in `hb ui`, or load it again if it is open. **Worlds** at the top lists your world before those of hb and says where it comes from.
 
 For somebody else, sharing is the address of the repository and steps 9 and 10.
 
@@ -47,7 +47,7 @@ You add a world to your project as you add code. Look at it first, in the closed
 2. `hb world look stranger`, open the address, choose a few moments and play the day.
 3. Read what `README.md` and `LICENSE` say.
 
-Do not run `hb world check` on a world you do not trust. The check runs the code of the world outside the frame, and it is a help for authors, not a wall. For the same reason `hb validate` plays only a world whose folder lies in your project; one from git is only read, and the result says so.
+The clone and the world in it take the name `stranger` only for this look. Do not run `hb world check` on a world you do not trust. The check runs the code of the world outside the frame, and it is a help for authors, not a wall. For the same reason `hb validate` plays only a world whose folder lies in your project; one from git is only read, and the result says so.
 
 An unpinned world is taken in its newest state at each `hb upgrade`. To stay with the one you looked at, name its commit in full; `git -C stranger rev-parse HEAD` prints it:
 

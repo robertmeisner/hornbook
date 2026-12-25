@@ -79,7 +79,7 @@ export function funWorlds(state, { base, page }) {
       const projects = on(), added = (chosen ? [chosen] : state.projects).flatMap((p) => addedBy(p, !chosen && state.projects.length > 1));
       const shipped = (chosen ? projects.includes(chosen) : projects.length) ? worlds : [];
       if (!shipped.length && !added.length) return null;
-      return { frame: `${base}frame.html${chosen && added.length ? `?project=${encodeURIComponent(chosen.key)}` : ''}`, projects: projects.map((p) => p.key), worlds: [...shipped, ...added] };
+      return { frame: `${base}frame.html${chosen && added.length ? `?project=${encodeURIComponent(chosen.key)}` : ''}`, projects: projects.map((p) => p.key), worlds: [...added, ...shipped] };
     },
     pageHeaders: (origin) => ({ 'content-security-policy': `${headers(page, origin)['content-security-policy']}; frame-ancestors 'none'` }),
   };

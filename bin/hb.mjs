@@ -78,6 +78,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
   outdated [--json]                     check pinned components and git bases against newest upstream
+    and, in the last row (hornbook), this hb against the newest published version of Hornbook
   deliverables protect <file> --task <id> --as host:name
     the task's coordinator or PO keeps a fixed copy of one file the task depends on in
     hb-deliverables/<task>/references/ of the main checkout; every later hornbook-task run of the task gets it

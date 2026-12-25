@@ -99,7 +99,7 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
   // DH-2693: the failed files of a check ended at its limit are not why it failed, so none runs alone or is named.
   if (record.timedOut) return record;
   if (progress?.interrupted || progress?.cleanupConfirmed === false) return record;
-  if (progress?.confirmed) return { ...record, failedAlone: progress.confirmed };
+  if (progress?.confirmed) return { ...record, failedAlone: progress.confirmed, failedOutput: early.get(progress.confirmed)?.output };
   const list = resultsList(results), partial = partialFailure(record.exitCode, results, list);
   if (partial) notes.push(`  ${partial.reason}; this check stays failed`);
   if (partial?.killed || !list) return record;
@@ -126,7 +126,8 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
     // An inconclusive lane retry cannot identify a breaking merge.
     if (progress && !passed && !repeatFailure(result)) return { ...record, reruns };
     // DH-1420: failedAlone names the file, so the integrate host check can run it once more at the target.
-    if (!passed) return { ...record, reruns, failedAlone: id };
+    // DH-2977: failedOutput is where that run's output lies, which says why it failed.
+    if (!passed) return { ...record, reruns, failedAlone: id, failedOutput: output };
     loadSensitive.push({ id, durationMs, output, outputSha256 });
   }
   return complete ? { ...record, exitCode: 0, suiteExitCode: record.exitCode, loadSensitive, reruns } : { ...record, reruns };

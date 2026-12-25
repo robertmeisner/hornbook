@@ -70,7 +70,7 @@ hb lane prep APP-1 APP-2 APP-3     # one merge commit per task, in this order (n
 hb lane check --detach             # start the checks locally and disconnect after acknowledgement
 hb lane status --json              # wait for passed on the same head before deciding to land
 hb lane land --as claude:coord     # push the head and record one verify receipt per task
-hb lane status                     # what the lane holds, its check state (checking or interrupted while a check runs or after it died), the lines its last check printed and the next step; with no open lane, the last closed lane and its check's lines; read only, --json for data
+hb lane status                     # what the lane holds, its check state (checking or interrupted while a check runs or after it died), the lines its last check printed, the failed case with what it said and the next step; with no open lane, the last closed lane and its check's lines; read only, --json for data
 hb lane drop                       # remove a lane that was not pushed
 hb lane split APP-2                # exclude APP-2 for a later lane; naming every task drops the lane; no names keeps the first half, rounded up
 hb lane refresh                    # rebuild a lane that was not pushed on the branch's new tip, when the commits it gained change no file of the lane's tasks

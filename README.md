@@ -98,10 +98,11 @@ To run hb yourself instead, you need:
 - An existing Git project with at least one commit and a check: a command that fails when the work is wrong, such as your tests. For a project of texts [a link check](docs/guide/checks.md#a-link-check-for-texts) is enough. Set hb up in its top folder, not in a subfolder.
 - Approval for model spend: model usage can cost money, so review the default limits before a paid run.
 
-From the parent directory of your project, clone Hornbook and use its CLI. Replace `codex:builder` with a name for your coordinator, such as `claude:coordinator`. This setup does not run an AI workflow.
+From the parent directory of your project, clone Hornbook and use its CLI. Replace `codex:builder` with a name for your coordinator, such as `claude:coordinator`. The first command takes the newest published version. This setup does not run an AI workflow.
 
 ```sh
-git clone https://github.com/robertmeisner/hornbook hornbook
+git clone https://github.com/robertmeisner/hornbook hornbook \
+  && git -C hornbook checkout "$(git -C hornbook tag --list 'v*' --sort=-v:refname | head -n 1)"
 cd your-project
 node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder
 # Review checks and modelSet in hornbook.json.

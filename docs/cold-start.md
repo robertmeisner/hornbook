@@ -16,7 +16,7 @@ First the agent asks the person, in one place, everything the setup needs, and i
 
 ```sh
 node --version; git --version
-git clone <the repository URL> hornbook          # only when it is not on disk
+git clone <the repository URL> hornbook && git -C hornbook checkout "$(git -C hornbook tag --list 'v*' --sort=-v:refname | head -n 1)"   # only when it is not on disk; takes the newest published version
 npm install -g <the hornbook folder>              # per project instead: npm install --save-dev <folder>, then npx hb ...
 hb --version
 hb brief                                          # prints: no harness yet

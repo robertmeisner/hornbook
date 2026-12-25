@@ -169,6 +169,8 @@ const TEXT_READERS = [
   // DH-1536: the README's former feature list, whose hb ui item two tests read, and whose links readme-shape checks.
   [/^docs\/guide(?:\.md|\/features\.md)$/, 'readme-shape'],
   ['docs/guide/features.md', 'dh-1293-doc-lines ui-connections'],
+  // DH-1954: published-install-docs runs the install and update commands these pages show.
+  [/^(?:README\.md|site\/index\.html|docs\/(?:cold-start|readme-reference|guide\/updating)\.md)$/, 'published-install-docs'],
   ['docs/readme-reference.md', 'deepseek dh-1293-doc-lines dh-29-guide dh-776-node-policy dh-965-personal-instructions ' +
     'dh-996-backlog-thinning model-sets models step-cap uninstall-records ' +
     'archon-gitconfig archon-gitconfig-stale dh-74-backlog-skill groom-split-state hb-archon run-reused-skills'],

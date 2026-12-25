@@ -129,8 +129,9 @@
   </div>
   <details>
     <summary>Run the commands yourself</summary>
-    <p>Start in the parent folder of your project. <code>codex:builder</code> is the name under which hb records your coordinator. Write <code>claude:</code> or <code>codex:</code> and a word of your choice, for example <code>claude:coordinator</code>. <code><span>--local-remote</span></code> makes a Git remote on your own computer and renames the project’s only branch to <code>main</code>. Leave it out if the project already has a remote. None of these commands starts an AI workflow.</p>
-    <pre tabindex="0" role="region" aria-label="Commands, first part">git clone https://github.com/robertmeisner/hornbook hornbook
+    <p>Start in the parent folder of your project. The first command takes the newest published version of hb. <code>codex:builder</code> is the name under which hb records your coordinator. Write <code>claude:</code> or <code>codex:</code> and a word of your choice, for example <code>claude:coordinator</code>. <code><span>--local-remote</span></code> makes a Git remote on your own computer and renames the project’s only branch to <code>main</code>. Leave it out if the project already has a remote. None of these commands starts an AI workflow.</p>
+    <pre tabindex="0" role="region" aria-label="Commands, first part">git clone https://github.com/robertmeisner/hornbook hornbook \
+  &amp;&amp; git -C hornbook checkout "$(git -C hornbook tag --list 'v*' --sort=-v:refname | head -n 1)"
 cd your-project
 node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder</pre>
     <p>Now open <code>hornbook.json</code>. Look at the commands under <code>checks</code> and at the choice of models under <code>modelSet</code>. If that line is missing, the AI steps run on Codex. To run them on Claude Code only, write <code>"modelSet": "sonnet-only"</code>. If hb should merge into a branch that is not called <code>main</code>, put its name in place of <code>main</code> in the line with <code>"target"</code>. Also find out who can read your Git remote, because <code>apply</code> puts the list of tasks there. For a second, private remote, follow <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/guide/getting-started.md#a-private-workflow-remote">the steps in the guide</a> first.</p>

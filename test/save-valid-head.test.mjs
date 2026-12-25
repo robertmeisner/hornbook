@@ -36,6 +36,34 @@ test('a valid list on one line stays as typed, and one that a strict reader refu
   }
 });
 
+// Each is valid for every YAML reader, but hb's own reader loses or joins a part of it, so writing hb's reading would too.
+const KEPT = {
+  'a remark between two items': 'paths:\n  - src/a.mjs\n  # the tests\n  - test/a.test.mjs',
+  'a remark above the items': 'paths:\n  # the code\n  - src/a.mjs',
+  'a blank line between two items': 'paths:\n  - src/a.mjs\n\n  - test/a.test.mjs',
+  'a folded item': 'labels:\n  - one\n  - >-\n    a long label\n  - three',
+  'fields inside a field': 'extra:\n  first: 1\n  second: 2',
+  'text with its own indentation': 'environment: |\n  Node 24\n    and git',
+  'a remark after a list on one line': 'labels: [one, two] # both',
+  'a remark after the ordinal': 'ordinal: 5 # first',
+};
+
+test('a field that the reader of hb does not carry over completely stays as typed, and the fields beside it are repaired', () => {
+  for (const [name, field] of Object.entries(KEPT)) {
+    const card = (title) => `---\nid: DH-1\n${field}\ntitle: ${title}\n---\n\nText\n`;
+    assert.equal(validHead(card(TITLE)), card(`'${TITLE.replaceAll("'", "''")}'`), name);
+  }
+});
+
+test('a save keeps every item of a list with a remark in it, in the ledger and in the checkout', () => {
+  const { project } = fixtures.tasks(1);
+  const typed = KEPT['a remark between two items'];
+  type(project, (t) => t.replace(/^paths:.*(?:\n .*)*$/m, typed));
+  assert.ok(fs.readFileSync(taskPath(project, 'DH-1'), 'utf8').includes(`\n${typed}\n`));
+  assert.match(task(project, ['save', 'DH-1'], { as: ME }), /^saved DH-1/);
+  for (const text of [stored(project), fs.readFileSync(taskPath(project, 'DH-1'), 'utf8')]) assert.ok(text.includes(`\n${typed}\n`), text);
+});
+
 test('an edit from a file repairs the whole head, and an old card nobody edited stays as it is', () => {
   const { project } = fixtures.tasks(1);
   const backlog = path.join(project, 'backlog');

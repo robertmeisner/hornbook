@@ -2,8 +2,9 @@
 // pinned ledger revision into a fresh `hb-backlog-board-` scratch folder and starts the pinned Backlog.md board there, so
 // the board never sees the `backlog/` checkout and nothing done on it reaches the ledger: version 2 changes the files it
 // opens, and refuses them all when one head is not valid YAML, so the copy's heads are written validly first (DH-2962).
-// `backlog browser` serves on 127.0.0.1 unless `--host` names another address, which hb never does. The scratch folder goes when the board ends: at page
-// stop, when it exits, or when it does not answer within the wait. One board per project key.
+// `backlog browser` serves on 127.0.0.1 unless `--host` names another address, which hb never does. The scratch folder
+// goes when the board ends: at page stop, when it exits, or when it does not answer within the wait. One board per
+// project key.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';

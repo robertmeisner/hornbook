@@ -166,12 +166,22 @@ export function stringifyYaml(data) {
   return out.join('\n');
 }
 
-// A list on one line whose items every YAML reader accepts: plain words, or text in single quotes.
-const FLOW_LIST = /^[\w-]+: \[(?:(?:'(?:[^'\n]|'')*'|[A-Za-z0-9_./][\w ./@()+-]*)(?:, *|(?=\])))*\]$/;
+// A list on one line whose items every YAML reader accepts: plain words, or text in single quotes; a remark may follow.
+const FLOW_LIST = /^[\w-]+: \[(?:(?:'(?:[^'\n]|'')*'|[A-Za-z0-9_./][\w ./@()+-]*)(?:, *|(?=\])))*\](?: +#.*)?$/;
 
-// The same task file with every field of its head written as hb writes it, so each YAML reader accepts it (DH-2962). hb's
-// own reader is more lenient: it takes an unescaped quotation mark or colon and the last of a repeated field. Remarks,
-// valid lists on one line, the order of the fields and the text under the head stay.
+// Whether hb's reader carries over all of a field's text, so that writing its value loses nothing: not for a number it
+// cannot read, `|` and `>` text, or lines under an empty field that are not all items on one line, such as a remark.
+function carried(block, value) {
+  if (Number.isNaN(value)) return false;
+  const [first, ...rest] = block.trimEnd().split('\n');
+  if (/^[\w-]+:\s+[|>]-?\s*$/.test(first)) return false;
+  return !/^[\w-]+:\s*$/.test(first) || rest.every((line) => /^\s+-(?:\s|$)/.test(line));
+}
+
+// The same task file with the fields of its head written as hb writes them, so each YAML reader accepts it (DH-2962).
+// hb's own reader is more lenient: it takes an unescaped quotation mark or colon and the last of a repeated field.
+// Remarks, valid lists on one line, fields that hb does not carry over completely, the order of the fields and the text
+// under the head stay.
 export function validHead(raw) {
   const text = raw.replace(/\r\n?/g, '\n');
   const m = text.match(/^(\uFEFF?---\n)([\s\S]*?)(?=\n---)/);
@@ -179,7 +189,7 @@ export function validHead(raw) {
   const meta = parseYaml(m[2]);
   const blocks = m[2].split(/\n(?=\S)/).map((block) => [block.match(/^([A-Za-z_][\w-]*):/)?.[1], block]);
   const last = new Map(blocks.map(([key], i) => [key, i]));
-  const head = blocks.filter(([key], i) => !key || last.get(key) === i).map(([key, block]) => (key && !FLOW_LIST.test(block) ? stringifyYaml({ [key]: meta[key] }) : block));
+  const head = blocks.filter(([key], i) => !key || last.get(key) === i).map(([key, block]) => (key && !FLOW_LIST.test(block) && carried(block, meta[key]) ? stringifyYaml({ [key]: meta[key] }) : block));
   return `${m[1]}${head.join('\n')}${text.slice(m[0].length)}`;
 }
 

@@ -126,7 +126,7 @@ async function main(argv) {
         for (const f of found) if (!old.has(lines[f.line - 1])) report(`${place}:${f.line}`, f.category);
       }
     }
-  } finally { blobs.close(); }
+  } finally { await blobs.close(); }
   console.log(`range scan: ${counts.commits} commits, ${counts.names} file names, ${counts.versions} file versions, ${counts.binary} binary files to look at, ${counts.matches} matches`);
   return counts.matches ? 1 : 0;
 }

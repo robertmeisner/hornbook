@@ -3,7 +3,7 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, checksNotApplicable, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, goneNext, placeText, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
+import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, checksNotApplicable, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, goneNext, placeText, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, workflowSteps } from './archon.mjs';
 import { waitOf } from '../components/backlog/lib/heavy-checks.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
@@ -20,14 +20,16 @@ import { uiStateText } from './dashboard-status.mjs';
 import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING, unsettledLines } from '../components/backlog/lib/next-step.mjs';
-import { quotaLine, quotaRecovery, quotaWarnings, readQuota } from './quota.mjs';
+import { launchFacts } from './launch-admission.mjs';
+import { launchStop } from './quota-admission.mjs';
+import { pacingOf, quotaLine, quotaRecovery, quotaWarnings, readQuota } from './quota.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
-import { movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine } from './brief-moves.mjs';
+import { movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine, pumpUp } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 import { loweredClause } from './pump-priority.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
@@ -668,6 +670,24 @@ function profilesOf(project, env) {
   catch (e) { return { profiles: { status: 'unavailable', reason: firstLine(e.message) } }; }
 }
 
+// The usage limit that stops a build started now (DH-2944), or null, with the profile it was judged for: the one a pump that
+// is up was started with, else the default. Its accounts may be in other folders than the caller's, so they are read in its
+// own environment; `rows`, the brief's own read, serve only when no profile resolves. While the steps of a build cannot be
+// read, a limit on any account counts: the advice never says to start what may be held.
+function buildQuotaStop(project, rows, env, now, monitor) {
+  try {
+    const release = activeRelease(project);
+    let facts = null;
+    try { facts = launchFacts(project, 'hornbook-task', pumpUp(monitor) ? monitor.profile : undefined, env); } catch { /* no profile resolves for it: the installed steps count */ }
+    if (!facts) return launchStop(release, null, workflowSteps(project, 'hornbook-task', release), env, now, rows);
+    const stop = launchStop(release, facts.selection, facts.steps, facts.env, now);
+    return stop && { ...stop, profile: facts.selection.id };
+  } catch {
+    const stop = pacingOf(rows, rows.map((r) => r.account), now);
+    return stop?.level === 'stop' ? stop : null;
+  }
+}
+
 export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, monitor, issues, env = process.env } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
@@ -738,10 +758,15 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
   const flow = flowPart(read, now);
+  const nowMs = Date.parse(now) || Date.now();
+  const quota = part(() => {
+    const { rows } = readQuota({ env, now: nowMs });
+    return { rows, warnings: quotaWarnings(rows) };
+  });
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
-    laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
+    laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, quotaStop: buildQuotaStop(project, quota.rows ?? [], env, nowMs, monitor), privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
     launchBlock: pluginRefusal(journalLines(project)), checksNone: part(() => Boolean(checksNotApplicable(project, readActive(project).release))) === true,
   }, { age: (since) => elapsed(since, now) }));
   // DH-2158: `issues` is readIssues' answer, or the pending read itself so gh runs beside this whole synchronous read; the
@@ -760,10 +785,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     release, runs, lane, staleBranches, backlog, flow, changed,
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendParts(project, { listing: Array.isArray(raw) ? { runs: raw } : raw, listErr, client })),
-    quota: part(() => {
-      const { rows } = readQuota({ env, now: Date.parse(now) || Date.now() });
-      return { rows, warnings: quotaWarnings(rows) };
-    }),
+    quota,
     ...profilesOf(project, env),
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks, now, read)),

@@ -1,6 +1,7 @@
 // Fixtures of the Fun mode tests (DH-2888); not a test file. A page server over fixture projects whose clock, run list,
 // task list and report are given by the test, and a writer of the files Fun mode watches: run logs, the run journal, the
-// open landing with its test lists, and the backlog's own branch. No Archon, no model, no network.
+// open landing with its test lists, the reports of another system, and the backlog's own branch. No Archon, no model, no network.
+import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import { importCommits, setup } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { runObject } from './ui-workflow-helpers.mjs';
 import { takeWorlds } from '../src/added-worlds.mjs';
+import { savePreview } from '../src/clean-preview.mjs';
 import { statePath } from '../src/names.mjs';
 import { writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -17,13 +19,22 @@ const MIN = 60000;
 export const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 export const row = (id, title, stage, more = {}) => ({ id, title, stage, priority: 'medium', claimant: null, ...more });
 
+// The words of drawn HTML, and of the link with the key `key` in it: where it leads and what it says; {} when it is not there.
+export const said = (html) => html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/[\s\u00a0]+/g, ' ').replace(/ ([,.;:])/g, '$1').trim();
+export function thingIn(html, key) {
+  const [, before, inner] = [...html.matchAll(/<a ([^>]*)>([\s\S]*?)<\/a>/g)].find(([, attributes]) => attributes.includes(`data-key="${key}"`)) ?? [];
+  return before === undefined ? {} : { href: /href="([^"]*)"/.exec(before)[1].replaceAll('&amp;', '&'), says: said(inner) };
+}
+// One part of Live, or '' where it is not drawn.
+export const partOf = (html, name) => new RegExp(`<section class="fun-part part-${name}"[\\s\\S]*?</section>`).exec(html)?.[0] ?? '';
+
 export function clock(start = T) {
   let at = start;
   return { now: () => new Date(at), ms: () => at, iso: (minutesAgo = 0) => new Date(at - minutesAgo * MIN).toISOString(), forward: (seconds) => { at += seconds * 1000; } };
 }
 
 // What one project has on record. `runs` is what Archon's run list answers, `error` makes that list unreadable.
-export function project(name, time, { tasks = [], needsYou = [], done = [] } = {}) {
+export function project(name, time, { tasks = [], needsYou = [], done = [], history = [] } = {}) {
   const dir = install(setup(0), { name });
   const root = path.join(path.dirname(dir), `${name}-workspace`);
   const write = (file, text, append) => {
@@ -32,7 +43,7 @@ export function project(name, time, { tasks = [], needsYou = [], done = [] } = {
     fs.utimesSync(file, time.now(), time.now());
   };
   const p = {
-    name, dir, tasks, needsYou, done, runs: [], error: null,
+    name, dir, tasks, needsYou, done, history, runs: [], error: null,
     log: (n, ...lines) => write(path.join(root, 'logs', `${ID(n)}.jsonl`), lines.map((l) => `${JSON.stringify({ workflow_id: ID(n), ts: time.iso(), ...l })}\n`).join(''), true),
     journal: (...rows) => write(statePath(dir, 'runs.jsonl'), rows.map((r) => `${typeof r === 'string' ? r : JSON.stringify(r)}\n`).join(''), true),
     // A run at work: its launch in the journal, its row in the run list and the steps of its log.
@@ -43,6 +54,28 @@ export function project(name, time, { tasks = [], needsYou = [], done = [] } = {
       steps.forEach((step, i) => p.log(n, ...(i ? [{ type: 'node_complete', step: steps[i - 1] }] : []), { type: 'node_start', step, ts: time.iso(Math.max(0, minutes - 1)) }));
     },
     end: (n, verdict = 'passed') => p.journal({ run: ID(n), workflow: 'hornbook-task', verdict, artifacts: path.join(root, 'artifacts', 'runs', ID(n)), at: time.iso() }),
+    // DH-2959: a run that has ended, with the record a page reads its start, its steps and its reason from; `by` cancelled it.
+    ran: (n, task, { verdict = 'passed', workflow = 'hornbook-task', from = 60, ago = 30, why = null, by = null } = {}) => {
+      const artifacts = path.join(root, 'artifacts', 'runs', ID(n));
+      write(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: ID(n), workflow, verdict, startedAt: time.iso(from), completedAt: time.iso(ago), gates: {}, nodes: { implement: 'completed', checks: why ? 'failed' : 'completed' }, ...(why && { nodeErrors: { checks: why } }) }));
+      p.journal({ launch: `l-${n}`, run: ID(n), workflow, task, at: time.iso(from) }, { run: ID(n), workflow, verdict, artifacts, at: time.iso(ago), ...(by && { cancelledBy: by }) });
+    },
+    // The picture that run `n` of `task` left as a result, as its manifest names it.
+    picture: (n, task) => {
+      const base = `hb-deliverables/${task}/${ID(n)}`, name = 'look.png';
+      write(path.join(dir, base, 'manifest.json'), JSON.stringify({ task, run: ID(n), status: 'complete', items: [{ path: name, location: `${base}/files/${name}`, preview: true, source: 'artifact', status: 'preserved', sha256: 'a'.repeat(64) }] }));
+    },
+    // A saved estimate of the space of its worktrees, `hours` old.
+    estimate: (hours, estimates) => {
+      savePreview(dir, estimates);
+      const file = statePath(dir, 'retrospective/clean-preview.json');
+      write(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), capturedAt: time.ms() - hours * 60 * MIN }));
+    },
+    // The project is a second checkout of the backlog of `first`.
+    sameBacklog: (first) => {
+      const git = (at, ...args) => execFileSync('git', args, { cwd: at, encoding: 'utf8', windowsHide: true }).trim();
+      git(dir, 'remote', 'set-url', 'origin', git(first.dir, 'remote', 'get-url', 'origin'));
+    },
     // The open landing `id` at its check, which another live process (the test's parent) runs.
     landing: (id, tasks, { minutes = 5, commands = [{ name: 'test', tier: 'full', at: time.iso(4) }], ...more } = {}) => write(statePath(dir, 'integration/lane/current.json'), JSON.stringify({
       id, integration: 'main', at: time.iso(minutes), steps: tasks.map((task) => ({ task, merge: 'a'.repeat(40), samePatch: true })),
@@ -95,6 +128,22 @@ export function worldsFolder(name, own = {}, { shipped = ['_template'] } = {}) {
   return folder;
 }
 
+// Connects reports of the other system (HB_UI_SOURCES) for the page server started next: { project: how many runs it reports },
+// `list` stands in for the whole list, as one that cannot be used does. Each report is `seconds` old.
+export function connect(t, time, projects, { seconds = 12, list } = {}) {
+  const { root } = boxFor('fun-sources'), system = process.platform === 'win32' ? 'wsl' : 'windows', file = path.join(root, 'sources.json');
+  const sources = Object.keys(projects).map((project) => ({ machine: 'Studio', system, project, file: `${project}.json` }));
+  writeJson(file, list ?? sources);
+  for (const [project, count] of Object.entries(projects)) {
+    const runs = Array.from({ length: count }, (_, i) => ({ run: String(i + 1).repeat(64), attempt: String(i + 1).repeat(64), at: time.iso(2), status: 'running', task: 'DH-1', workflow: 'hornbook-task' }));
+    writeJson(path.join(root, `${project}.json`), { version: 1, system, project, observedAt: time.iso(seconds / 60), warnings: [], runs });
+  }
+  const before = process.env.HB_UI_SOURCES;
+  process.env.HB_UI_SOURCES = file;
+  t.after(() => { if (before === undefined) delete process.env.HB_UI_SOURCES; else process.env.HB_UI_SOURCES = before; });
+  return system === 'wsl' ? 'WSL' : 'Windows';
+}
+
 // The page server over these projects. `counts` holds what was read: the run list, run states and the task script.
 export async function serve(t, time, projects, extra = {}) {
   const counts = { runList: 0, runRead: 0, taskRead: 0 };
@@ -106,8 +155,8 @@ export async function serve(t, time, projects, extra = {}) {
       now: time.now, countMs: 60000,
       runList: async (dir) => { counts.runList += 1; const p = own(dir); if (p.error) throw new Error(p.error); return { runs: structuredClone(p.runs) }; },
       runRead: async () => { counts.runRead += 1; throw new Error('no run state in this test'); },
-      taskRead: async ({ dir }, args) => { counts.taskRead += 1; if (args[0] !== 'list') throw new Error('not read in this test'); return { tasks: own(dir).tasks }; },
-      reportRead: async (p) => ({ ledger: p.ledger, needsYou: own(p.dir).needsYou, done: own(p.dir).done }),
+      taskRead: async ({ dir }, args) => { counts.taskRead += 1; const p = own(dir); if (args[0] === 'history' && p.history.length) return { history: p.history }; if (args[0] !== 'list' || !p.tasks) throw new Error('not read in this test'); return { tasks: p.tasks }; },
+      reportRead: async (p) => ({ ledger: p.ledger, needsYou: own(p.dir).needsYou, done: own(p.dir).done, history: own(p.dir).history }),
       ...extra,
     },
   });

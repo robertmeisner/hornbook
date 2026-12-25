@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import test, { after } from 'node:test';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { syncBuiltins } from './runtime-fakes.cjs';
-import { ID, clock, project, row, serve } from './ui-fun-fixture.mjs';
+import { ID, clock, connect, project, row, serve } from './ui-fun-fixture.mjs';
 
 after(() => setGitSpawn());
 const TASKS = [row('DH-1', 'Shorter checkout', 'IMPLEMENTING'), row('DH-2', 'Clear prices', 'VERIFY'), row('DH-3', 'Faster search', 'ACCEPTANCE')];
@@ -85,8 +85,18 @@ test('a test file run again alone counts once, with its own result', async (t) =
   assert.deepEqual([next.done, next.failures], [2, []]);
 });
 
-test('twenty looks within fifteen seconds read no more than one look at the Overview, and a quiet look reads nothing', async (t) => {
-  const time = clock(), shop = project('shop', time, { tasks: TASKS });
+// DH-2959: the same holds with a failed run, a pile-up, a late agent and a report of another system in the folder.
+const FULL = [...TASKS, row('DH-4', 'Night colours', 'READY'), ...[11, 12, 13, 14].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY')), row('DH-5', 'Kept carts', 'DONE')];
+function more(t, time, shop) {
+  shop.history = [{ task: 'DH-1', type: 'claim', at: time.iso(60) }];
+  for (const n of [21, 22, 23]) shop.ran(n, 'DH-5', { from: 80 + n, ago: 60 + n });
+  shop.ran(30, 'DH-4', { verdict: 'failed', why: 'The price check broke.', from: 90, ago: 70 });
+  shop.work(2, 'DH-3', { minutes: 50 });
+  connect(t, time, { shop: 1 });
+}
+for (const full of [false, true]) test(`twenty looks within fifteen seconds read no more than one look at the Overview, and a quiet look reads nothing${full ? ', also with the parts of the Overview' : ''}`, async (t) => {
+  const time = clock(), shop = project('shop', time, { tasks: full ? FULL : TASKS });
+  if (full) more(t, time, shop);
   shop.landed('lane-0', ['DH-9'], { tests: 4 });
   shop.work(1, 'DH-1');
   shop.landing('lane-1', ['DH-2']);
@@ -94,7 +104,8 @@ test('twenty looks within fifteen seconds read no more than one look at the Over
   const git = [];
   setGitSpawn({ spawn: (cmd, args, opts) => { git.push(args.join(' ')); return childProcess.spawnSync(cmd, args, { ...opts, windowsHide: true }); } });
   t.after(() => setGitSpawn());
-  const other = clock(), shelf = project('shelf', other, { tasks: TASKS });
+  const other = clock(), shelf = project('shelf', other, { tasks: full ? FULL : TASKS });
+  if (full) more(t, other, shelf);
   shelf.work(1, 'DH-1');
   const overview = await serve(t, other, [shelf]);
   const start = { ...overview.counts };
@@ -103,7 +114,13 @@ test('twenty looks within fifteen seconds read no more than one look at the Over
 
   const page = await serve(t, time, [shop]);
   const mine = { ...page.counts };
-  assert.equal((await page.project('shop')).runs?.length, 1, 'the first look finds the run');
+  if (full) {
+    let facts;
+    for (let i = 0; i < 400 && !facts?.pile; i += 1) { ({ facts } = await page.project('shop')); await new Promise((r) => { setImmediate(r); }); }
+    assert.deepEqual([facts?.pile?.stage, facts?.open, facts?.others.length], ['READY', 1, 1], 'the parts have something to tell');
+    assert.deepEqual((await page.project('shop')).runs.map((r) => r.over > 0).sort(), [false, true], 'one agent is late');
+  }
+  assert.equal((await page.project('shop')).runs?.length, full ? 2 : 1, 'the first look finds the run');
   shop.receipt('DH-3', 'verify');
   assert.equal((await page.project('shop')).lately.length, 1, 'the second look finds the receipt by its name');
   const seen = { spawned: 0, read: [] };

@@ -3,7 +3,9 @@
 // loaded from outside, no name outside its fixed list is served, and what cannot be read is named and never guessed.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ID, clock, project, row, serve } from './ui-fun-fixture.mjs';
+import { draw } from '../src/ui-assets/fun/draw.mjs';
+import { stateAt } from '../src/ui-assets/fun/past.mjs';
+import { ID, clock, partOf, project, row, said, serve, thingIn } from './ui-fun-fixture.mjs';
 
 const text = (html) => html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 const TASKS = [row('DH-1', 'Shorter checkout <b>now</b>', 'IMPLEMENTING', { priority: 'high', claimant: 'claude:worker' }), row('DH-2', 'Clear prices', 'VERIFY'), row('DH-3', 'Faster search', 'IMPLEMENTING'), row('DH-4', 'Night colours', 'IDEA')];
@@ -142,4 +144,32 @@ test('DH-2898: a record without words of its own is left out of the last ten min
   shop.receipt('DH-3', 'claim');
   assert.deepEqual((await page.project('shop')).lately.map((e) => [e.task, e.says]), [['DH-3', 'an agent took it']]);
   assert.doesNotMatch(text((await page.get('/live')).body), /a step was recorded|path change/);
+});
+
+test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, the pump and the late agent in the words of the Overview, and a replay none of them', async (t) => {
+  const time = clock(), waiting = [11, 12, 13, 14].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY'));
+  const shop = project('shop', time, {
+    tasks: [...TASKS, ...waiting, row('DH-8', 'Two scales', 'VERIFY'), row('DH-5', 'Kept carts', 'DONE')], needsYou: [{ id: 'DH-4', outcome: 'PO approval', waitsOn: 'human:po' }], done: [{ id: 'DH-5', at: time.iso(30), outcome: 'accepted' }],
+    history: [{ task: 'DH-1', type: 'claim', at: time.iso(60) }, { task: 'DH-5', type: 'claim', at: time.iso(30 * 60) }, ...['DH-5', 'DH-6', 'DH-7'].map((task) => ({ task, type: 'verify', at: time.iso(50 * 60) }))],
+  });
+  for (const n of [21, 22, 23]) shop.ran(n, 'DH-5', { from: 80 + n, ago: 60 + n });
+  shop.work(1, 'DH-1', { minutes: 50 });
+  shop.work(2, 'DH-3', { minutes: 5 });
+  const page = await serve(t, time, [shop], { pump: async () => 'Pump: running, up to 2 builds and 1 groom' });
+  const wait = async (rel, holds) => { let body = ''; for (let i = 0; i < 400; i += 1) { ({ body } = await page.get(rel)); if (holds(body)) break; await new Promise((r) => { setImmediate(r); }); } return body; };
+  const overview = await wait('/p/shop/overview', (h) => h.includes('ov-pump') && h.includes('strip-note') && h.includes('ov-flow'));
+  const live = inside(await wait('/p/shop/live', (h) => h.includes('Pump:') && h.includes('piles up here')));
+  const lines = [...(/<section class="panel ov-flow"[\s\S]*?<\/section>/.exec(overview)?.[0] ?? '').matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map((m) => said(m[1]));
+  assert.ok(lines.length >= 2 && lines.some((l) => /^Bottleneck: /.test(l)) && /take about 8 days/.test(lines[0]), `the Overview tells the pace: ${lines}`);
+  const why = /<span class="strip-why">([\s\S]*?)<\/span>/.exec(overview)[1], way = said(partOf(live, 'way'));
+  for (const line of [...lines, 'piles up here', said(why)]) assert.ok(way.includes(line), `The way of a task tells: ${line}\n${way}`);
+  assert.match(thingIn(live, 'station:Ready').says, /piles up here/, 'the mark stands at its station');
+  assert.match(said(live), /Pump: running, up to 2 builds and 1 groom/);
+  assert.match(thingIn(live, `run:${ID(1)}`).says, /over usual by 30 min/);
+  assert.doesNotMatch(thingIn(live, `run:${ID(2)}`).says, /usual/, 'an agent within the usual time says nothing of it');
+  assert.match(said(partOf(live, 'first')), /DH-4 waits for a person.*Approve/, 'what waits says what to do');
+  const now = await page.now('?project=shop'), history = JSON.parse((await page.get('/hb-ui/fun/history.json?project=shop')).body), at = time.ms() - 20 * 60000;
+  const then = said(draw(stateAt(now, history, at), { at, history }));
+  assert.match(then, /DH-1/, 'the replay shows that time');
+  for (const only of [...lines, 'piles up here', 'Pump:', 'over usual', 'Approve']) assert.ok(!then.includes(only), `known for now only: ${only}`);
 });

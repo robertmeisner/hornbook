@@ -116,13 +116,13 @@ test('an open page asks about once a second and a hidden page does not ask until
 
 // DH-2898: the address of the station named `name` on the page that shows `state`.
 const stop = (state, name) => new RegExp(`data-key="station:${name}" href="([^"]*)"`).exec(draw(state))?.[1];
-test('a number over a station opens the board of its project at that stage, or Tasks per stage when all projects show', () => {
+test('a number over a station opens the board of its project at that stage, or the part Projects when all projects show', () => {
   const task = { id: 'DH-6', title: 'Six', stage: 'READY', priority: null, holder: null };
   const one = now(project({ tasks: [task] })), all = now(project({ tasks: [task], landing: landing() }), project({ key: 'shelf', name: 'shelf' }));
   assert.equal(stop(one, 'Ready'), '/p/shop/tasks?layout=board#stage-READY');
   assert.equal(stop(one, 'Build'), '/p/shop/tasks?layout=board#stage-IMPLEMENTING');
-  assert.deepEqual([stop(one, 'Done'), stop(all, 'Done')], ['/p/shop/tasks?layout=board#stage-DONE', '/overview#tasks-per-stage']);
-  for (const { name } of stations(project())) assert.equal(stop(all, name), name === 'Landing' ? '/p/shop/workflows/landing/lane-1' : '/overview#tasks-per-stage', name);
+  assert.deepEqual([stop(one, 'Done'), stop(all, 'Done')], ['/p/shop/tasks?layout=board#stage-DONE', '#part-projects']);
+  for (const { name } of stations(project())) assert.equal(stop(all, name), name === 'Landing' ? '/p/shop/workflows/landing/lane-1' : '#part-projects', name);
 });
 
 test('the records of one task are one line, the newest, and another task and a run keep their own', () => {

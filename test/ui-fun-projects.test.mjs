@@ -1,0 +1,101 @@
+// DH-2959: Live of all projects compares them in the part Projects: each row says what the Overview's summary and stages say
+// of that project, each value leads where the Overview leads and never back to the Overview, and what cannot be read is named.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { clock, connect, partOf, project, row, said, serve, thingIn } from './ui-fun-fixture.mjs';
+
+const TASKS = [row('DH-1', 'Shorter checkout', 'IMPLEMENTING'), row('DH-2', 'Clear prices', 'ACCEPTANCE'), row('DH-3', 'Faster search', 'IMPLEMENTING'), row('DH-4', 'Night colours', 'IDEA'), row('DH-5', 'Kept carts', 'DONE'), row('DH-6', 'One basket', 'DONE'),
+  ...[11, 12, 13, 14].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY'))];
+const inside = (html) => html.slice(html.indexOf('<div class="fun-page">'), html.indexOf('</main>'));
+// The row of one project, and its figure `name`.
+const rowOf = (html, key) => new RegExp(`<li [^>]*data-key="project:${key}"[\\s\\S]*?(?=<li [^>]*data-key="project:|</section>|$)`).exec(partOf(html, 'projects'))?.[0] ?? '';
+const of = (html, key, name) => thingIn(html, `project:${key}${name ? `:${name}` : ''}`);
+const number = ({ says = '' }) => says.match(/\d+/)?.[0] ?? null;
+
+function shopOf(time) {
+  const shop = project('shop', time, { tasks: TASKS, needsYou: [{ id: 'DH-2', outcome: 'Acceptance' }, { id: 'DH-2', outcome: 'Decision' }], done: ['DH-5', 'DH-6'].map((id) => ({ id, at: time.iso(30), outcome: 'accepted' })), history: [{ task: 'DH-1', type: 'claim', at: time.iso(60) }] });
+  shop.work(1, 'DH-1');
+  shop.work(2, 'DH-3', { minutes: 5 });
+  Object.assign(shop.runs[1], { status: 'paused' });
+  shop.landing('lane-1', ['DH-2']);
+  shop.ran(30, 'DH-4', { verdict: 'failed', why: 'The price check broke.', from: 90, ago: 70 });
+  return shop;
+}
+// The history of a project is read in the background, so the page is asked until its mark is there.
+async function whole(page, rel = '/live') {
+  let body = '';
+  for (let i = 0; i < 400 && !body.includes('piles up here'); i += 1) { ({ body } = await page.get(rel)); await new Promise((r) => { setImmediate(r); }); }
+  return body;
+}
+
+test('each project has a row with the values of the Overview and their links, also one that is connected and not listed, and none leads to the Overview', async (t) => {
+  const time = clock(), shop = shopOf(time), shelf = project('shelf', time, { tasks: [row('DH-1', 'Two shelves', 'VERIFY')] }), system = connect(t, time, { shop: 1, mill: 2 });
+  const page = await serve(t, time, [shop, shelf]);
+  const html = await whole(page), own = inside(html), { body: overview } = await page.get('/overview');
+  assert.equal(said(/<h2[\s\S]*?<\/h2>/.exec(partOf(html, 'projects'))?.[0] ?? ''), 'Projects');
+  // The summary and the stages of the Overview, as they are drawn there.
+  const summary = Object.fromEntries([...overview.matchAll(/<tr data-key="project:(\w+)">([\s\S]*?)<\/tr>/g)].map(([, key, r]) => [key, [...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].slice(1).map((m) => said(m[1]).match(/\d+/)[0])]));
+  assert.deepEqual(summary, { shop: ['1', '1', '1', '2'], shelf: ['0', '0', '0', '0'] });
+  for (const [key, values] of Object.entries(summary)) {
+    assert.deepEqual(['waiting', 'running', 'paused', 'done'].map((name) => number(of(html, key, name))), values, key);
+    assert.deepEqual(['', 'waiting', 'running', 'paused', 'done', 'stage:READY'].map((name) => of(html, key, name).href), ['live', 'tasks', 'workflows', 'workflows', 'live#part-done', 'tasks?layout=board#stage-READY'].map((rel) => `/p/${key}/${rel}`), key);
+    for (const [, stage, count] of overview.matchAll(new RegExp(`data-key="stage:${key}:(\\w+)"[\\s\\S]*?<span class="strip-count">(\\d+)<`, 'g'))) assert.equal(number(of(html, key, `stage:${stage}`)), count, `${key} at ${stage}`);
+  }
+  assert.match(of(html, 'shop', 'running').says, /1 run · 1 landing$/);
+  const why = /title="([^"]*)">piles up here/.exec(overview)[1];
+  assert.match(of(html, 'shop', 'stage:READY').says, /piles up here/);
+  assert.ok(said(rowOf(html, 'shop')).includes(why), `the reason is told: ${why}`);
+  assert.doesNotMatch(rowOf(html, 'shelf'), /piles up here/);
+  assert.deepEqual([of(html, 'shop', 'open').href, of(html, 'shop', 'open').says], ['/p/shop/workflows?ended=open', '1 open failed attempt in the last 24 hours']);
+  assert.deepEqual(of(html, 'shelf', 'open'), {}, 'none is no line');
+  const combined = (key) => `/combined-runs?${new URLSearchParams({ machine: 'Studio', system: system.toLowerCase(), project: key })}`;
+  const reports = [...partOf(html, 'projects').matchAll(/<a [^>]*href="(\/combined-runs[^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => [m[1].replaceAll('&amp;', '&'), said(m[2])]);
+  assert.deepEqual(reports, [[combined('shop'), `1 on ${system}`], [combined('mill'), '2 runs'], ['/combined-runs', 'Runs on all systems']]);
+  assert.match(said(partOf(html, 'projects')), new RegExp(`mill ${system} · Studio .*2 runs 12 s ago`), 'the connected project that is not listed has its own row');
+  assert.doesNotMatch(own, /href="[^"]*\/overview/, 'nothing leads to the Overview');
+  assert.equal(partOf((await page.get('/p/shop/live')).body, 'projects'), '', 'one project alone is compared with none');
+});
+
+test('two checkouts of one backlog keep a row each with their own runs, and what waits, stands and is done is told once', async (t) => {
+  const time = clock(), shop = shopOf(time), twin = project('twin', time, { tasks: TASKS, needsYou: shop.needsYou, done: shop.done });
+  twin.sameBacklog(shop);
+  twin.work(3, 'DH-3', { minutes: 5 });
+  const page = await serve(t, time, [shop, twin]), html = await whole(page);
+  assert.deepEqual(['waiting', 'running', 'done'].map((name) => number(of(html, 'shop', name))), ['1', '1', '2']);
+  assert.equal(number(of(html, 'twin', 'running')), '1', 'the second checkout has its own runs');
+  assert.deepEqual(['waiting', 'done', 'stage:READY'].map((name) => of(html, 'twin', name)), [{}, {}, {}]);
+  assert.match(said(rowOf(html, 'twin')), /same backlog as shop/i);
+  assert.equal([...partOf(html, 'first').matchAll(/data-key="waits:/g)].length / 2, 2, 'each thing that waits is told once');
+  assert.equal(number(thingIn(html, 'station:Ready')), '4', 'and each task stands once at its station');
+  assert.match(said((await page.get('/p/twin/live')).body), /DH-2 waits for a person/, 'alone the second checkout tells its own');
+});
+
+test('a list, a backlog and a report that cannot be read are named, and never a zero', async (t) => {
+  const time = clock(), dark = project('dark', time, { tasks: TASKS }), torn = project('torn', time, { tasks: null });
+  dark.error = 'the list is broken';
+  const system = connect(t, time, { dark: 1, mill: 2 }, { seconds: 400 });
+  const page = await serve(t, time, [dark, torn]), html = (await page.get('/live')).body;
+  for (const name of ['running', 'paused']) assert.match(of(html, 'dark', name).says ?? '', /not known$/, name);
+  assert.equal(number(of(html, 'dark', 'stage:READY')), '4', 'what can be read stands there');
+  assert.match(said(rowOf(html, 'torn')), /its tasks cannot be read/);
+  assert.deepEqual(of(html, 'torn', 'stage:READY'), {});
+  assert.match(said(rowOf(html, 'dark')), new RegExp(`${system} report outdated`));
+  assert.match(said(partOf(html, 'projects')), /mill .* Report outdated/);
+});
+
+test('a list of reports that cannot be used is named, and without one nothing speaks of other systems', async (t) => {
+  const time = clock();
+  const bare = await serve(t, time, [project('shop', time), project('shelf', time)]);
+  assert.doesNotMatch(partOf((await bare.get('/live')).body, 'projects'), /combined-runs|HB_UI_SOURCES/);
+  connect(t, time, {}, { list: { not: 'a list' } });
+  const page = await serve(t, time, [project('shop', time), project('shelf', time)]);
+  for (const at of ['/live', '/p/shop/live']) assert.match(said(inside((await page.get(at)).body)), /Connected reports unavailable\. Check HB_UI_SOURCES\./, at);
+});
+
+test('the number of open failures goes down as a day passes, with no new line in the journal, and the list it leads to is empty then', async (t) => {
+  const time = clock(), shop = shopOf(time), page = await serve(t, time, [shop, project('shelf', time)]);
+  const seen = async () => [of((await page.get('/live')).body, 'shop', 'open').says ?? null, /data-key="failed:shop:/.test((await page.get('/p/shop/workflows?ended=open')).body)];
+  assert.deepEqual(await seen(), ['1 open failed attempt in the last 24 hours', true]);
+  time.forward(23 * 3600);
+  assert.deepEqual(await seen(), [null, false]);
+});

@@ -10,6 +10,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { importCommits, setup, snapshot, task } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi, until } from './ui-page-helpers.mjs';
+import { said } from './ui-fun-fixture.mjs';
+import { savePreview } from '../src/clean-preview.mjs';
 import { lockPath, statePath } from '../src/names.mjs';
 import * as guideFile from '../src/guide-index.mjs';
 import { dateText } from '../src/ui-components.mjs';
@@ -339,8 +341,8 @@ test('table wrap case: Setup table cells and headers wrap at word boundaries, ne
 
 // DH-1475: Setup opens with a contents bar over its sections. DH-1752: the page opens with how your work runs, then
 // accounts and keys, models and run profiles, each opening with its one-line definition.
-const SECTIONS = ['work', 'accounts', 'models', 'profiles', 'release', 'components', 'settings', 'roles'];
-const TITLES = ['How your work runs', 'Accounts and keys', 'Models', 'Run profiles', 'Release and builder', 'Components', 'Settings', 'Roles and delegations'];
+const SECTIONS = ['work', 'accounts', 'models', 'profiles', 'release', 'components', 'settings', 'space', 'roles'];
+const TITLES = ['How your work runs', 'Accounts and keys', 'Models', 'Run profiles', 'Release and builder', 'Components', 'Settings', 'Worktree space', 'Roles and delegations'];
 
 test('contents case: a contents bar links each section, and each anchor is a section of the page', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
@@ -1126,4 +1128,15 @@ test('layers case: a film project shows its harness layers and what each part br
     assert.match(text(rowOf(plainComps, '<strong>authoring</strong>')), /Skills it brings shop-write skills /, 'its skills keep their names alone');
     assert.doesNotMatch(plainBody, /Layer<|shipped with hb|film-cut|studio|Writes/);
   }, { doctor: async () => doctorOf('shop') });
+});
+
+test('DH-2959: Setup says how much space worktrees keep, how old that estimate is and which command renews it', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop }), lab = project('lab', { release: RELEASES.lab }), at = Date.now();
+  savePreview(shop, { successful: { count: 3, bytes: 4096 }, failed: { count: 1, bytes: 2048 } });
+  await withPage(t, [shop, lab], async ({ at: rel }) => {
+    const [own, none] = await Promise.all(['shop', 'lab'].map(async (p) => said(partOf((await settled(rel(`/p/${p}/setup`))).body, 'space'))));
+    assert.match(own, /Successful runs keep 3 worktrees, 4 KB; failed runs keep 1 worktree, 2 KB\. Estimated 2 h ago\./);
+    assert.match(none, /Estimate unavailable\./);
+    for (const part of [own, none]) assert.match(part, /hb clean --completed-worktrees-only --save-preview/);
+  }, {}, { now: () => new Date(at + 2 * 3600000 + 60000) });
 });

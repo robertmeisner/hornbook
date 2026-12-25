@@ -7,6 +7,7 @@
 // phone each run reads as two lines (RUN_LIST_STYLE), and rows past the first 8 sit hidden in the same table.
 import { ago, dash, escapeHtml as esc, label, sign, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
+import { unitsJoined } from './ui-numbers.mjs';
 
 export const RUN_HEADERS = ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed'];
 const TASK = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -28,6 +29,9 @@ export const counts = (r) => Boolean(r?.active) && Number.isFinite(r.started) &&
 // DH-1682: a running run's step follows the shared pulsing dot.
 const LIVE = '<span class="live-dot" aria-hidden="true"></span>';
 
+// DH-2942: a time of a run row, which may break between its parts and never between a number and its unit.
+const joined = (text) => unitsJoined(esc(text));
+
 // DH-1683: a thin bar of the time so far against the workflow's usual time, amber past it with by how much; none without
 // a usual time. Its accessible text and tooltip name the usual time. The landing page shows it for a running check too.
 export function usualBar(spent, usualMs) {
@@ -35,7 +39,7 @@ export function usualBar(spent, usualMs) {
   const label = `usual ${duration(usualMs)}`;
   const over = spent > usualMs ? `over usual by ${duration(spent - usualMs)}` : '';
   const fill = Math.min(100, Math.max(0, (spent / usualMs) * 100)).toFixed(1);
-  return `<span class="ov-usual${over ? ' over' : ''}" title="${esc(over ? `${label}, ${over}` : label)}"><span class="ov-bar" role="img" aria-label="${esc(label)}"><span style="width:${fill}%"></span></span>${over ? `<span class="ov-over">${esc(over)}</span>` : ''}</span>`;
+  return `<span class="ov-usual${over ? ' over' : ''}" title="${esc(over ? `${label}, ${over}` : label)}"><span class="ov-bar" role="img" aria-label="${esc(label)}"><span style="width:${fill}%"></span></span>${over ? `<span class="ov-over">${joined(over)}</span>` : ''}</span>`;
 }
 
 // A recorded (settled) run as a row: a recordedRow of src/ui-workflows.mjs or a run the History names (src/ui-history.mjs);
@@ -53,14 +57,14 @@ export function runCells(project, r, now) {
   // DH-1683: a paused run has no dot, but its clock and bar stay.
   const live = counts(r), timed = Boolean(r.active) && Number.isFinite(r.started);
   const step = r.step === null || r.step === undefined ? dash('no step recorded') : r.step === 'not read' ? dash(r.unread ?? 'not read') : `${live ? LIVE : ''}${esc(r.step)}`;
-  const elapsed = timed ? `<time class="ticking" datetime="${new Date(r.started).toISOString()}">${esc(duration(Math.max(0, now - r.started)))}</time>${usualBar(now - r.started, r.usualMs)}`
-    : r.elapsed ? esc(r.elapsed) : dash(r.elapsedWhy ?? 'no start or end time recorded');
+  const elapsed = timed ? `<time class="ticking" datetime="${new Date(r.started).toISOString()}">${joined(duration(Math.max(0, now - r.started)))}</time>${usualBar(now - r.started, r.usualMs)}`
+    : r.elapsed ? joined(r.elapsed) : dash(r.elapsedWhy ?? 'no start or end time recorded');
   return [
     taskCell(project.key, r.task, r.title, r.beside),
     `<td>${workflowLink(runHref(project, r.run), r.workflow, idTitle(r.run, r.attempt, r.status))}</td>`,
     `<td>${r.verdict ? sign(r.verdict) : dash('no verdict recorded yet')}</td>`,
     `<td class="run-step">${step}</td>`,
-    `<td class="when">${ago(r.at, now, r.active ? 'Started' : 'Ended')}</td>`,
+    `<td class="when">${ago(r.at, now, r.active ? 'Started' : 'Ended').replace(/>[^<]+</, unitsJoined)}</td>`,
     `<td class="run-elapsed">${elapsed}</td>`,
   ];
 }

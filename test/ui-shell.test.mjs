@@ -42,9 +42,9 @@ test('the top bar running counter shows the dot while something runs and not whe
 });
 
 // The page's clock script in a stub document holding one `<time class="ticking">`, with `now` as the clock.
-function clocks(datetime, now) {
+function clocks(datetime, now, textContent = 'as rendered') {
   const attrs = new Map([['datetime', datetime]]);
-  const time = { textContent: 'as rendered', getAttribute: (k) => attrs.get(k) ?? null, setAttribute: (k, v) => attrs.set(k, String(v)) };
+  const time = { textContent, getAttribute: (k) => attrs.get(k) ?? null, setAttribute: (k, v) => attrs.set(k, String(v)) };
   const timers = [];
   const clock = { now };
   const context = {
@@ -65,6 +65,15 @@ test('a ticking clock started 65 seconds ago shows 1 min 05 s, and one second la
   c.timers[0].fn();
   assert.equal(c.time.textContent, '1 min 06 s', 'one second later it counts on');
   assert.equal(c.attrs.get('aria-live'), 'off', 'the ticking text is not announced to screen readers');
+});
+
+test('a clock drawn with its units joined to their numbers keeps them joined', () => {
+  const start = Date.parse('2026-12-09T10:00:00.000Z');
+  const c = clocks(new Date(start).toISOString(), start + 65_000, '1\u00a0min 04\u00a0s');
+  assert.equal(c.time.textContent, '1\u00a0min 05\u00a0s');
+  c.clock.now += 1000;
+  c.timers[0].fn();
+  assert.equal(c.time.textContent, '1\u00a0min 06\u00a0s');
 });
 
 test('a clock with no readable start keeps its rendered text', () => {

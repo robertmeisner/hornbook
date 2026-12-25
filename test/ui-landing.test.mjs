@@ -73,7 +73,7 @@ test('an open lane is one Landing row in Workflows', async (t) => {
   assert.match(text(row), /landing \S Running Full check · Check phase unknown/, 'the Landing, its state and its current step');
   assert.match(row, /<a class="run-link" href="\/p\/shop\/workflows\/landing\/lane-1"[^>]*>landing<\/a>/, 'linked to its landing page');
   assert.match(row, /<a class="run-pick" href="\/p\/shop\/workflows\/landing\/lane-1"[^>]*>Inspect<\/a>/, 'Inspect opens the landing page');
-  assert.ok(row.includes(`<time class="ticking" datetime="${ago(3)}">3 h 00 min</time>`), 'a clock counting from the lane\'s start');
+  assert.ok(row.includes(`<time class="ticking" datetime="${ago(3)}">3\u00a0h 00\u00a0min</time>`), 'a clock counting from the lane\'s start');
   assert.ok(!/<tr data-landing[^>]*class="selected"/.test(body), 'the side panel never selects a landing');
   assert.match(body, /<section class="panel run-panel"[^>]*data-panel="00000001-/, 'the side panel holds the active run');
   assert.match(body, /Runs 1–2 of 2\./, 'the range line counts the landing');
@@ -121,7 +121,7 @@ test('closed lanes are recorded Landings', async (t) => {
   assert.match(landed, /^DH-11 DH-12 landing \S Passed Landed /);
   assert.match(part, /^DH-13 landing \S Blocked Landed in part/);
   assert.match(dropped, /^DH-14 landing \S Failed Dropped/);
-  assert.match(landingRows(body)[0], /1 h 00 min/, 'its time from start to close');
+  assert.match(landingRows(body)[0], /1\u00a0h 00\u00a0min/, 'its time from start to close');
   const shown = async (q) => landingRows(await list(project, q)).map((r) => /data-landing="([^"]+)"/.exec(r)[1]);
   assert.deepEqual(await shown('verdict=passed'), ['lane-a']);
   assert.deepEqual(await shown('verdict=blocked'), ['lane-b']);

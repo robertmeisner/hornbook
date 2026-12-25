@@ -66,8 +66,8 @@ test('the shared row draws a run as six cells, its run id in the workflow link\'
   assert.ok(cells[1].includes(`href="/p/shop/workflows/run/${ACTIVE}" title="hornbook-task · Run ${ACTIVE} attempt 2 · Archon status: running">task</a>`), 'Workflow links the run page, the run id and attempt on hover');
   assert.match(cells[2], /<span class="sign sign-running">.*Running<\/span>/, 'State is the shared sign');
   assert.match(cells[3], /<span class="live-dot" aria-hidden="true"><\/span>implement<\/td>$/, 'Step names the current step');
-  assert.match(cells[4], /^<td class="when"><time [^>]*>9 min ago<\/time><\/td>$/, 'When is relative');
-  assert.ok(cells[5].includes(`<time class="ticking" datetime="${new Date(AT).toISOString()}">9 min 35 s</time>`), 'Elapsed counts from the start');
+  assert.match(cells[4], /^<td class="when"><time [^>]*>9\u00a0min ago<\/time><\/td>$/, 'When is relative');
+  assert.ok(cells[5].includes(`<time class="ticking" datetime="${new Date(AT).toISOString()}">9\u00a0min 35\u00a0s</time>`), 'Elapsed counts from the start');
 });
 
 // DH-2897: a run names its task from the task list the panel keeps, where it is there.
@@ -126,11 +126,11 @@ test('on an injected clock When reads 9 min ago with the exact UTC time on hover
   const got = await pages(fixture(t));
   for (const [page, id, word] of [['overview', ACTIVE, 'Started'], ['workflows', ACTIVE, 'Started'], ['workflows', SETTLED, 'Ended'], ['task', SETTLED, 'Ended']]) {
     const cells = cellsOf(got[page], id);
-    assert.equal(cells[4], `<td class="when"><time datetime="${new Date(AT).toISOString()}" title="${word} ${EXACT}">9 min ago</time></td>`, `${page}: When of ${id}`);
+    assert.equal(cells[4], `<td class="when"><time datetime="${new Date(AT).toISOString()}" title="${word} ${EXACT}">9\u00a0min ago</time></td>`, `${page}: When of ${id}`);
     const shown = text(cells.join(''));
     assert.ok(!/\d{4}-\d\d-\d\dT\d\d:\d\d/.test(shown), `${page}: no raw ISO date shows: ${shown}`);
     assert.ok(!shown.includes(id.slice(0, 8)), `${page}: no 8-character run id shows: ${shown}`);
-    assert.ok(cells[5].includes('9 min 35 s'), `${page}: Elapsed reads 9 min 35 s`);
+    assert.ok(cells[5].includes('9\u00a0min 35\u00a0s'), `${page}: Elapsed reads 9 min 35 s`);
   }
 });
 

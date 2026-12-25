@@ -10,8 +10,8 @@ const UNIT = '(minute|hour|day|week)s?\\b';
 // The wordings that set a time after the landing, each giving a number and a unit.
 const WAITS = [
   `\\bafter (?:at least )?${NUM}[ -]${UNIT}`,
-  // "the first week" and "the next day" give no number and mean one.
-  `\\b(?:first|next) (?:${NUM}[ -])?${UNIT}`,
+  // "the first week" and "the next day" give no number and mean one. "A task of the first week" names data (DH-2937).
+  `(?<!\\btask of the )\\b(?:first|next) (?:${NUM}[ -])?${UNIT}`,
   // Not the "5 hours" of "1.5 hours later", and not a limit such as "within 4 minutes after the landing".
   `(?<!\\d[.,/]|\\bwithin )\\b${NUM}[ -]${UNIT} (?:later|after (?:the |its )?landing)\\b`,
 ].map((source) => new RegExp(source, 'gi'));

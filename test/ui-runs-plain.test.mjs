@@ -12,7 +12,7 @@ import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { drawn, findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
 import { noMetrics, noRuns } from './ui-page-helpers.mjs';
-import { LONG_TITLE, PICTURE, shop } from './ui-runs-plain-shop.mjs';
+import { LINE_TITLE, LONG_TITLE, PICTURE, shop } from './ui-runs-plain-shop.mjs';
 import { MIN, T0, box, get, iso, page as read, writeJournal } from './ui-workflow-helpers.mjs';
 
 const RUN = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -113,7 +113,7 @@ describe('the pages as the panel serves them', () => {
 
   test('a landing says what to do about a silent check and opens its picture, and one from elsewhere is not served', async () => {
     const own = await read(f.url, `${LIST}/landing/silent`);
-    assert.match(text(own), /What to do If it was still working without printing, set a larger checkQuietSeconds .* otherwise find what it waited for\./);
+    assert.match(text(own), /What to do If it was still working without printing, set a larger checkQuietSeconds in hornbook\.json, then run hb build --bump patch and hb apply ?; otherwise find what it waited for\./);
     assert.ok((await read(f.url, hrefOf(own, 'See what it was waiting for'))).includes(PICTURE), 'the panel answers with its text');
     const other = await read(f.url, `${LIST}/landing/elsewhere`);
     assert.match(text(other), /Picture: \S*elsewhere\S*unit\.log\.quiet\.txt/, 'the path as plain text');
@@ -134,14 +134,19 @@ describe('the pages as the panel serves them', () => {
           columns: [...document.querySelectorAll('table.run-list th')].map((th) => th.getBoundingClientRect().width),
           titles: titles.map((el) => ({ words: el.textContent, lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)), cut: el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' })) };
       };
-      assert.equal(LONG_TITLE.length, 80);
+      assert.deepEqual([LINE_TITLE.length, LONG_TITLE.length], [48, 80]);
       const wide = await at(LIST, 1440, look);
       assert.equal(wide.results, 1, 'one row has Results');
       assert.ok(wide.columns[0] >= 280, `the title's column is ${wide.columns[0]} px wide`);
       assert.equal(Math.max(...wide.columns), wide.columns[0], 'the widest of the list');
       const long = wide.titles.filter((x) => x.words === LONG_TITLE);
       assert.equal(long.length, 3);
-      for (const x of long) assert.ok(x.lines <= 3, `a title of 80 letters takes ${x.lines} lines`);
+      for (const x of long) assert.ok(x.lines <= 2, `a title of 80 letters takes ${x.lines} lines`);
+      // DH-2937: with no run in progress there is no panel beside the list, and the title's column has about 400 px.
+      const alone = await at(`${LIST}?verdict=blocked`, 1440, look);
+      assert.ok(alone.columns[0] >= 380, `without the panel the title's column is ${alone.columns[0]} px wide`);
+      assert.deepEqual(alone.titles.map((x) => [x.words, x.lines]), [[LONG_TITLE, 2], [LINE_TITLE, 1]], 'a title of 48 letters stands in one line');
+      assert.ok(alone.sideways.every((px) => px <= 0), `without the panel: scrolls sideways by ${alone.sideways}`);
       for (const [width, seen] of [[1440, wide], [1024, await at(LIST, 1024, look)], [390, await at(LIST, 390, look)]]) {
         assert.ok(seen.sideways.every((px) => px <= 0), `${width} px: scrolls sideways by ${seen.sideways}`);
         assert.ok(seen.titles.every((x) => !x.cut), `${width} px: a title is cut off`);

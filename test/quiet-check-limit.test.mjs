@@ -182,7 +182,7 @@ test('a lane check that stands still is ended, and the landing says so everywher
   await assertStopped(dir, fs.readFileSync(path.join(p.project, picture), 'utf8'));
   assert.ok(checked.lines.some((l) => l.startsWith(`test: ${STOOD}; picture ${picture}; output ${record.output}`)), text);
   for (const said of [checked.lines.at(-1), laneState(p.project).next]) {
-    for (const part of [STOOD, 'checkQuietSeconds', picture, 'hb apply', 'hb lane check']) assert.ok(said.includes(part), `${part}: ${said}`);
+    for (const part of [STOOD, 'checkQuietSeconds', picture, 'hb build --bump patch and hb apply', 'hb lane check']) assert.ok(said.includes(part), `${part}: ${said}`);
     assert.doesNotMatch(said, /checkLimitSeconds|first half/);
   }
   assert.deepEqual(checked.suspects, [], text);

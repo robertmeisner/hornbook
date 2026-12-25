@@ -121,7 +121,7 @@ An object gives single checks a time of their own; a check it does not name has 
 "checkQuietSeconds": { "test": 600, "lint": 120 }
 ```
 
-The names are those in `checks` and in every tier of `checkTiers`, including `checkTiers.reportOnly.checks`. A name the project does not have, or a value that is not a number above 0, is refused when hb reads the file. The setting takes effect with the next `hb apply`.
+The names are those in `checks` and in every tier of `checkTiers`, including `checkTiers.reportOnly.checks`. A name the project does not have, or a value that is not a number above 0, is refused when hb reads the file. The setting takes effect in a new release: run `hb build --bump patch` and then `hb apply`.
 
 **Choose a time well above the longest silent part of a healthy run.** Some test tools print only when they end, so a healthy run of them is silent from start to finish. Only printing counts: a check that works hard without printing is ended too.
 

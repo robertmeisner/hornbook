@@ -10,6 +10,9 @@ const MIN_MS = 2000;
 // The part of the summed times that the tests which are not closest to the change may take. A share, not a number of
 // seconds: every time grows on a busy computer, and the choice stays the same.
 const SHARE = 0.035;
+// DH-2940: never left out when a change selects them, because each stopped a landing after a build had left it out. Their time
+// does not count against the share.
+const ALWAYS_RUN = ['test/dh-2294-brief-ended-tasks.test.mjs', 'test/ui-page.test.mjs'];
 
 // The seconds of each test file in the project at cwd, or null when the table is missing or not readable as one.
 export function readSeconds(cwd) {
@@ -19,12 +22,12 @@ export function readSeconds(cwd) {
   } catch { return null; }
 }
 
-// Which of the files do not fit, cheapest first; a file without a time always fits. existing holds the project's test files:
+// Which of the files do not fit, cheapest first; a file without a time or in ALWAYS_RUN always fits. existing holds the project's test files:
 // a line for any other file is ignored.
 export function overBudget(files, seconds, existing) {
   const budget = SHARE * existing.reduce((sum, file) => sum + (seconds[file] ?? 0), 0);
   let spent = 0;
-  return files.filter((file) => file in seconds).sort((a, b) => seconds[a] - seconds[b] || (a < b ? -1 : 1))
+  return files.filter((file) => file in seconds && !ALWAYS_RUN.includes(file)).sort((a, b) => seconds[a] - seconds[b] || (a < b ? -1 : 1))
     .filter((file) => (spent += seconds[file]) > budget).sort();
 }
 

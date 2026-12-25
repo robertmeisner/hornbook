@@ -16,8 +16,9 @@ import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegat
 import { nextStep } from './lib/next-step.mjs';
 import { afterLandingWait } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
+import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
-import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile } from './lib/names.mjs';
+import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile, within } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 import { checkTaskArgs, parseTaskArgs } from './lib/task-args.mjs';
 import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
@@ -1251,9 +1252,10 @@ function helpOf(sub) {
 // --- calls ---
 
 // Starts a call: options give the project, the environment, the working directory and optional writers.
+// outside: nothing names the project; it is only the folder the script was started in.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
-function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, notice, live, keepModel, batch } = {}) {
-  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr, notice }, status: 0, store: null, cmd: null, live, keepModel, batch };
+function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, notice, live, keepModel, batch, outside } = {}) {
+  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr, notice }, status: 0, store: null, cmd: null, live, keepModel, batch, outside };
   setGitEnv(env);
   setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
@@ -1277,6 +1279,8 @@ function prepare(args, sync) {
     return null;
   }
   if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }
+  // Started directly in a folder that is no project, the script never works on the one it lies in (DH-2937).
+  if (call.outside && noHarnessProject(call.project)) throw Object.assign(new Error(NO_HARNESS_LINE), { plain: true });
   // A word or an option the command does not read is refused before any path, remote or ledger is looked at (DH-2700).
   checkTaskArgs({ ...opts, _: [cmd, ...opts._] });
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
@@ -1342,10 +1346,10 @@ function reads(args, options = {}) {
         const [cmd, sub] = parseTaskArgs(r)._;
         if (!BATCH_READS.has(cmd) && !BATCH_READS.has(`${cmd} ${sub}`)) throw new Error(`reads runs only ${[...BATCH_READS].join(', ')}; refused: ${r.join(' ') || '(empty)'}`);
       }
-      const { project, env, cwd, live } = options;
+      const { project, env, cwd, live, outside } = options;
       kept = null; // a batch starts from the ledger and repository as they are now
       batchCommit = null;
-      const results = batch.map((r) => ({ args: r, ...runSync(opts.noFetch && !r.includes('--no-fetch') ? [...r, '--no-fetch'] : r, { project, env, cwd, live, keepModel: 'reads', batch: true }) }));
+      const results = batch.map((r) => ({ args: r, ...runSync(opts.noFetch && !r.includes('--no-fetch') ? [...r, '--no-fetch'] : r, { project, env, cwd, live, outside, keepModel: 'reads', batch: true }) }));
       res = { stdout: `${JSON.stringify({ results }, null, 2)}\n`, stderr: '', status: 0 };
     }
   } catch (e) { res = { stdout: '', stderr: `task: ${e.message}\n`, status: 1 }; }
@@ -1381,8 +1385,11 @@ if (main()) {
   process.stdout.on('error', (e) => { if (e.code === 'EPIPE') process.exit(0); throw e; });
   // No top-level await, which would keep hb from loading this file at once. A command that never settles exits 1.
   process.exitCode = 1;
+  // The project HB_PROJECT names, else the one this script lies in when started there, else the folder it is started in.
+  const own = path.resolve(HERE, '../..'), cwd = process.cwd();
+  const named = process.env.HB_PROJECT ?? (within(fs.realpathSync(cwd), own) ? own : undefined);
   run(process.argv.slice(2), {
-    project: process.env.HB_PROJECT ?? path.resolve(HERE, '../..'), env: process.env, cwd: process.cwd(),
+    project: named ?? cwd, outside: named === undefined, env: process.env, cwd,
     stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s),
     // On Windows process.stderr can hold a text back until the work ends; this line is of use only before that.
     notice: (s) => { try { fs.writeSync(2, s); } catch { process.stderr.write(s); } },

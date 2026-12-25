@@ -60,10 +60,10 @@ export const unsteadyLine = ({ file, base, unsteady: { commit, passed, runs } })
 // DH-2852: a check, or the check setup, that was ended at its time limit, and what helps; shared by the lane's lines and the pump's request.
 // DH-2909: one ended because it printed nothing names its silent time and its picture instead.
 // DH-2932: the landing's page gives the same advice.
-export const QUIET_ADVICE = 'If it was still working without printing, set a larger checkQuietSeconds in hornbook.json and run hb apply; otherwise find what it waited for';
+export const QUIET_ADVICE = 'If it was still working without printing, set a larger checkQuietSeconds in hornbook.json, then run hb build --bump patch and hb apply; otherwise find what it waited for';
 export const timeLimitLine = ({ name, seconds, output, quiet }) => quiet
   ? `the check ${name} ${stoodStill(quiet)} and was ended (output ${output}). ${quiet.picture ? `The picture ${quiet.picture} shows what it was waiting for. ` : ''}${QUIET_ADVICE}`
-  : `the check ${name} was ended at its time limit of ${seconds} s (output ${output}). If that output shows it was still going on, set a larger checkLimitSeconds in hornbook.json and run hb apply; otherwise the same check may pass when the computer is less busy`;
+  : `the check ${name} was ended at its time limit of ${seconds} s (output ${output}). If that output shows it was still going on, set a larger checkLimitSeconds in hornbook.json, then run hb build --bump patch and hb apply; otherwise the same check may pass when the computer is less busy`;
 // Its closing line and next step. Only an unpushed lane of several tasks can be split.
 const timeLimitNext = (lane, r) => `${timeLimitLine(r.timedOut)}; next: hb lane check${!r.onOrigin && lane.steps.length > 1 ? '. Only to find a task that makes the check hang: hb lane split <task>... leaves the named tasks out' : ''}`;
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };

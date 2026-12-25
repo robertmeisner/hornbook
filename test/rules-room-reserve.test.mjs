@@ -176,6 +176,12 @@ test('criterion 5: each left-out rule is named by its file and line, two rules w
     assert.ok(!text.includes(TEST_TMP) && !text.includes('Twin') && !text.includes('short"'), text);
   }
 
+  // DH-2937: the line about Git LFS pointers is named by the setting the project has.
+  for (const [lfs, setting] of [[{ needs: ['clips/*.mp4'] }, 'lfs.needs'], [{ runs: 'pointers' }, 'lfs.runs']]) {
+    const { startupRules: full } = await buildRelease(project({ append: [rule(ROOM - BASE - 300)] }, null, { lfs }));
+    assert.deepEqual(full.leftOut, [`the setting ${setting}`]);
+  }
+
   const nameless = folder({ agents: ['claude'], components, policy: { append: [rule(ROOM)] } });
   const { startupRules } = await buildRelease(project({}, nameless));
   assert.match(startupRules.leftOut.join(), /^hornbook\.json of the shared harness line \d+$/);

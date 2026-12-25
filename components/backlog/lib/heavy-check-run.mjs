@@ -5,7 +5,7 @@
 // the load sample and any note from the handoff file. With a limit in seconds it ends a check that runs longer, with
 // everything the check started, and marks the handoff timedOut (DH-2693); with a silent time in seconds as its last
 // argument it does so to a check that prints nothing for that long, after it saved a picture of it (DH-2909).
-import { endTree, psGroupMembers, whenReady } from './process-tree.mjs';
+import { endTree, outsideGroup, psGroupMembers, whenReady } from './process-tree.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -99,7 +99,7 @@ if (watchJson && !note && process.platform === 'linux') {
   const options = JSON.parse(watchJson);
   const { watchFailures } = await import(options.module);
   env.HB_LANE_WATCH = '1';
-  watch = watchFailures(options, env, () => finish(1));
+  watch = watchFailures(options, env, () => finish(1, true));
 }
 const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true, env });
 let finishing = false;
@@ -117,7 +117,7 @@ if (limit > 0 || quietSeconds > 0) clearReady = whenReady(process.env.HB_TEST_RE
     try { fs.writeFileSync(handoff, JSON.stringify({ ...JSON.parse(fs.readFileSync(handoff, 'utf8')), timedOut: true })); } catch {}
     // finish() ends a process group, which Windows does not have.
     if (process.platform === 'win32') await endTree(child);
-    finish(143);
+    finish(143, true);
   }, Math.max(1, Math.min(0x7fffffff, Math.ceil(limit * 1000))));
 });
 const clearLimit = () => { clearReady(); clearTimeout(limitTimer); clearInterval(quietTimer); };
@@ -141,7 +141,7 @@ function watchSilence(silent) {
     process.stderr.write(`heavy checks: the check stood still: it printed nothing for ${silent} s (checkQuietSeconds), and was stopped\n`);
     try { fs.writeFileSync(handoff, JSON.stringify({ ...JSON.parse(fs.readFileSync(handoff, 'utf8')), timedOut: true, quiet: silent })); } catch {}
     if (process.platform === 'win32') await endTree(child);
-    finish(143);
+    finish(143, true);
   }, Math.min(500, silent * 250));
 }
 
@@ -169,14 +169,24 @@ function groupMembers() {
 // Ends what is left of the check's group and exits once it is gone. The check's own status is kept where possible: the
 // survivors are ended one by one, so this process stays alive to report it. A group that cannot be confirmed stopped is
 // left behind as the slot's evidence: another contender sees it while any member lives and never reclaims the slot
-// beside a running check.
-function finish(code) {
+// beside a running check. A check that hb ends (`ended`) takes what it started in other groups with it (DH-2931); what a
+// check that ended by itself leaves there stays the slot's custody.
+function finish(code, ended = false) {
   if (finishing) return;
   finishing = true;
+  const outside = ended && process.platform !== 'win32' ? outsideGroup(process.pid) : null;
   if (watch) {
     watch.close(true);
     const start = performance.now();
     const draining = env.HB_TEST_RESULTS + '.running';
+    // While that file is there the test runner ends its own detached children and names the leaked ones, so they are only
+    // noted; what is left of them once the file is gone gets both signals.
+    let gentleAt;
+    const gentle = () => {
+      if (gentleAt !== undefined || fs.existsSync(draining)) return;
+      gentleAt = performance.now();
+      outside?.send('SIGTERM');
+    };
     const done = (cleanupConfirmed) => {
       const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
       fs.writeFileSync(handoff, JSON.stringify({ ...sample, ...watch.state, cleanupConfirmed }));
@@ -185,13 +195,17 @@ function finish(code) {
     const wait = () => {
       const left = groupMembers();
       const elapsed = performance.now() - start;
-      if (!left?.length && !watch.busy) return done(!!left && !watch.state.retryUnconfirmed && !fs.existsSync(draining));
+      gentle();
+      if (!left?.length && !watch.busy && !outside?.left()) return done(!!left && !watch.state.retryUnconfirmed && !fs.existsSync(draining));
       if (elapsed >= 10000) return done(false);
       if (left && elapsed >= 1000 && !fs.existsSync(draining)) {
+        if (performance.now() - gentleAt >= 1000) outside?.send('SIGKILL');
         for (const pid of left) { try { process.kill(pid, 'SIGKILL'); } catch {} }
       }
       setTimeout(wait, 25);
     };
+    outside?.left();
+    gentle();
     if (groupMembers()?.length) {
       try { process.kill(-process.pid, 'SIGTERM'); } catch {}
     }
@@ -200,9 +214,11 @@ function finish(code) {
   }
   if (process.platform === 'win32') process.exit(code ?? 1);
   const members = groupMembers();
-  if (members && members.length === 0) process.exit(code ?? 1);
+  outside?.send('SIGTERM');
+  if (members && members.length === 0 && !outside?.left()) process.exit(code ?? 1);
   try { process.kill(-process.pid, 'SIGTERM'); } catch {}
   setTimeout(() => {
+    outside?.send('SIGKILL');
     const left = groupMembers();
     if (left === null) {
       try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(code ?? 1); }
@@ -216,7 +232,7 @@ function finish(code) {
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
   if (!finishing && watch) watch.state.interrupted = true;
   if (!finishing) process.stderr.write(`heavy checks: received ${signal}; stopping the check: ${command}\n`);
-  finish(128 + (os.constants.signals[signal] ?? 0));
+  finish(128 + (os.constants.signals[signal] ?? 0), true);
 });
 child.on('error', () => { clearLimit(); finish(1); });
 child.on('exit', async (code, signal) => {

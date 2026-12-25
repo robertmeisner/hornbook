@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, machineSnapshot, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
-import { DETACHED, STOP_SIGNALS, endTree, psGroupMembers, whenReady } from './process-tree.mjs';
+import { DETACHED, STOP_SIGNALS, endTree, outsideGroup, psGroupMembers, whenReady } from './process-tree.mjs';
 import { quietPicture, stoodStill, stoodStillSeen } from './quiet-picture.mjs';
 import { reproductionFault } from './reproduction.mjs';
 import { isTestPath } from './test-changes.mjs';
@@ -276,7 +276,8 @@ function groupHasOthers() {
 }
 
 // A check has a small owner outside the gate's process group. If the gate is killed, its IPC channel closes and this
-// owner still ends the check's group. Detached descendants are tracked by the slot's inherited custody marker.
+// owner still ends the check's group, and what the check started outside it. A detached program that had already lost its
+// parent, or that a finished check leaves behind, is tracked by the slot's inherited custody marker.
 // The owner waits for the gate's start message, so the gate can record the owner in the heavy-check slot before any
 // check runs; a gate that dies first leaves no check tree behind (DH-636).
 async function superviseCheck(command) {
@@ -292,9 +293,12 @@ async function superviseCheck(command) {
     finishing = true;
     // The whole check's disk writes, once: the kernel counts the writes of the children this process waited for in its own figure (DH-1244).
     const after = before === null ? null : writes.writeBytes();
+    // A check that hb ends takes what it started in other groups with it (DH-2931).
+    const outside = !finishedCheck && outsideGroup(process.pid);
     const stop = () => {
+      if (outside) outside.send('SIGTERM');
       try { process.kill(-process.pid, 'SIGTERM'); } catch {}
-      const end = () => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } };
+      const end = () => { if (outside) outside.send('SIGKILL'); try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } };
       const grace = checkGraceMs();
       setTimeout(end, grace);
       if (grace && finishedCheck) {

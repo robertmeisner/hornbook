@@ -24,7 +24,7 @@ const [dir, own, ...rest] = process.argv.slice(2);
 const [name, ...traits] = own.split(':');
 if (traits.includes('stubborn')) process.on('SIGTERM', () => {});
 fs.writeFileSync(path.join(dir, name), JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) }));
-if (rest.length) spawn(process.execPath, [process.argv[1], dir, ...rest], { stdio: 'ignore', detached: rest[0].includes(':detached') });
+if (rest.length) spawn(process.execPath, [process.argv[1], dir, ...rest], { stdio: 'ignore', detached: rest[0].includes(':detached'), windowsHide: true });
 setTimeout(() => {}, 120000);
 `);
 
@@ -54,7 +54,7 @@ function chain(t, ...members) {
 }
 async function start(t, ...members) {
   const { argv, records } = chain(t, ...members);
-  const child = spawn(argv[0], argv.slice(1), { stdio: 'ignore', detached: true });
+  const child = spawn(argv[0], argv.slice(1), { stdio: 'ignore', detached: true, windowsHide: true });
   return { child, ...await records() };
 }
 const allEnded = async (records) => { for (const [name, record] of Object.entries(records)) await until(() => !running(record), `the ${name} to end`, 5000); };
@@ -127,7 +127,7 @@ test('a timed call ends the detached server of a program that is left in its gro
 
 test('a build check that hb ends takes its detached server and browser with it', POSIX, async (t) => {
   const { argv, records } = chain(t, 'check', 'server:detached', 'browser:detached:stubborn');
-  const child = spawn(process.execPath, [GATE, 'check-supervisor', JSON.stringify(argv)], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], detached: true });
+  const child = spawn(process.execPath, [GATE, 'check-supervisor', JSON.stringify(argv)], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], detached: true, windowsHide: true });
   t.after(() => endTree(child, { graceMs: 0 }));
   child.on('message', (message) => { if (message.ready) child.send({ start: true }); });
   const started = await records();
@@ -142,7 +142,7 @@ for (const watched of [false, true]) {
     const watch = watched ? JSON.stringify({ module: pathToFileURL(path.resolve(import.meta.dirname, '../src/lane-failure-watch.mjs')).href, project: dir, run: 'watched' }) : '';
     const command = argv.map((a) => `"${a}"`).join(' ');
     const child = spawn(process.execPath, [path.join(LIB, 'heavy-check-run.mjs'), '', '', path.join(dir, 'handoff.json'), command, watch, '0.1'],
-      { stdio: 'ignore', detached: true, env: { ...process.env, HB_TEST_READY_FILE: last, HB_TEST_RESULTS: path.join(dir, 'results.json') } });
+      { stdio: 'ignore', detached: true, windowsHide: true, env: { ...process.env, HB_TEST_READY_FILE: last, HB_TEST_RESULTS: path.join(dir, 'results.json') } });
     t.after(() => endTree(child, { graceMs: 0 }));
     const started = await records();
     await exited(child);

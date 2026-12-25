@@ -77,7 +77,9 @@ export class Pen {
     g.textBaseline = 'middle';
     this.font(0.42, 'italic');
     g.textAlign = 'left';
-    g.fillText(this.fit(name, 4), this.x(-W + 0.55), y);
+    const called = this.fit(name, 4),
+      from = Math.max(3.4, 0.9 + g.measureText(called).width / this.k); // here the alphabet begins, behind a long name
+    g.fillText(called, this.x(-W + 0.55), y);
     g.textAlign = 'right';
     g.fillText(right, this.x(W - 0.55), y);
     if (tall) return;
@@ -89,7 +91,7 @@ export class Pen {
     abc.forEach((s, i) => {
       const left = i < half,
         n = left ? half : abc.length - half;
-      g.fillText(s, this.x((left ? -W + 3.4 : 1.1) + ((W - 4.7) * ((left ? i : i - half) + 0.5)) / n), y);
+      g.fillText(s, this.x((left ? -W + from : 1.1) + ((W - (left ? from + 1.3 : 4.7)) * ((left ? i : i - half) + 0.5)) / n), y);
     });
   }
   fit(text, wide) {

@@ -246,7 +246,7 @@ class PopUp {
     this.quiet = this.rush > RUSH;
     this.lamp.frame(this.eye, book.turn);
   }
-  /** At each harbour a mast with a flag in the colour of the station; the flag flies when something went in or out lately. */
+  /** The rings and bursts of what has just happened to the landing: each spreads and fades. */
   #marks() {
     const { kit, marks, dragon } = this;
     for (let i = marks.length - 1; i >= 0; i--) {

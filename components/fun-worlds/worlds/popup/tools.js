@@ -124,6 +124,4 @@ export const TOOLS = {
       box(2.86, 0.045, 0.03, '#ffffff', 0, 0.72, 1.11),
     ),
   tab: () => box(1, 1, 0.05, '#ffffff', 0, 0.5, 0, 0.16),
-
-  // a task on its way: a sheet, a folded sheet, a boat, a boat that may land, a boat that has landed, a bird
 };

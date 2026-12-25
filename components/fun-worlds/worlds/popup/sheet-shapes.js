@@ -57,6 +57,3 @@ export function leafShape() {
   g.attributes.position.setUsage(THREE.DynamicDrawUsage);
   return g;
 }
-
-// ----- what is printed -----
-/** Prints the spread of now; again only when the project was blank and is no longer. */

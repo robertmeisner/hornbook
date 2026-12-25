@@ -24,7 +24,8 @@ function folders(time) {
   });
   for (const n of [21, 22, 23]) shop.ran(n, 'DH-5', { from: 80 + n, ago: 60 + n });
   shop.picture(23, 'DH-5');
-  shop.picture(21, 'DH-2');
+  shop.ran(24, 'DH-2', { from: 300, ago: 280 });
+  shop.picture(24, 'DH-2');
   shop.work(1, 'DH-1', { minutes: 50 });
   shop.work(2, 'DH-7', { minutes: 5 });
   Object.assign(shop.runs[1], { status: 'paused' });

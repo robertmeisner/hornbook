@@ -86,11 +86,30 @@
 @keyframes fun-flow{to{transform:translateX(var(--gap))}}
 .fun-went{margin-top:var(--space-4)}
 .fun-went h3{margin:0 0 var(--space-2);font-size:var(--text-md)}
+.fun-piles{color:var(--warn);font-size:var(--text-xs);font-weight:var(--weight-strong)}
+.fun-pace{display:flex;flex-direction:column;gap:var(--space-1);margin-top:var(--space-4);color:var(--muted);font-size:var(--text-sm)}
+.fun-pace p{max-width:90ch;margin:0}
+.fun-pace b{color:var(--warn)}
+.fun-kinds .media-kind{display:inline-flex;margin-left:var(--space-1);vertical-align:middle}
 .fun-tokens{display:flex;flex-wrap:wrap;gap:var(--space-1)}
 .fun-token{display:inline-flex;align-items:center;min-height:26px;padding:0 var(--space-2);border:1px solid color-mix(in srgb,var(--dot) 45%,transparent);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--text);font-size:var(--text-xs);font-variant-numeric:tabular-nums;text-decoration:none;white-space:nowrap}
 .fun-token:hover{border-color:var(--dot)}
 .fun-token.busy{font-weight:var(--weight-strong)}
 .fun-token.busy::before{content:"";width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--dot);animation:hb-pulse 1.6s steps(6) infinite}
+
+/* One project in a row; its figures stand under those of the row above, so a person can compare them. */
+.fun-projects{display:flex;flex-direction:column;gap:var(--space-3)}
+.fun-project{display:flex;flex-direction:column;gap:var(--space-3);padding:var(--space-3) var(--space-4);border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass);box-shadow:var(--shadow),var(--glass-hi)}
+.fun-project p{margin:0}
+.fun-figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:baseline;gap:var(--space-2) var(--space-4)}
+:is(.fun-name-of,.fun-figure){color:var(--text);text-decoration:none;overflow-wrap:anywhere}
+:is(.fun-name-of,.fun-figure):hover{color:var(--accent)}
+.fun-name-of{grid-column:1/-1;font-weight:var(--weight-strong)}
+.fun-figure{color:var(--muted);font-size:var(--text-sm)}
+.fun-figure b{color:var(--text);font-size:var(--text-md);font-variant-numeric:tabular-nums}
+.fun-beside{margin:var(--space-3) 0 0;font-size:var(--text-sm);overflow-wrap:anywhere}
+.fun-open{color:var(--trouble-text)}
+.fun-projects+p{margin:var(--space-3) 0 0}
 
 .fun-lane{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-4)}
 .fun-lane+.fun-lane{margin-top:var(--space-3)}
@@ -148,6 +167,8 @@ html:has(.fun-time){scroll-padding-bottom:180px}
 @media (min-width:1000px){
 .fun-parts{grid-template-columns:repeat(2,minmax(0,1fr))}
 .fun-parts>*{grid-column:1/-1}
+.fun-figures{grid-template-columns:minmax(0,1.4fr) repeat(4,minmax(0,1fr))}
+.fun-name-of{grid-column:auto}
 .fun-parts:has(.part-lately)>:is(.part-landing,.part-lately){grid-column:auto}
 .fun-time{grid-template-columns:12em minmax(0,1fr)}
 .fun-stage:has(.fun-time){padding-bottom:110px}

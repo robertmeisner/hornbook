@@ -37,3 +37,7 @@
 .fun-did[data-open]{border-left-color:var(--accent)}
 .fun-did:hover{background:var(--glass-2)}
 .fun-did b{white-space:nowrap}
+/* How a task was built stands under its link in the same row, and in line with its words. */
+.fun-opened li:has(.fun-built){display:flex;flex-direction:column;border-left:3px solid var(--done);border-radius:0 var(--radius-sm) var(--radius-sm) 0;background:var(--glass)}
+.fun-opened li:has(.fun-built) .fun-did{height:auto;border-left:0;background:none}
+#fun-done .fun-built{margin:0;padding:0 var(--space-3) var(--space-2);overflow-wrap:anywhere}

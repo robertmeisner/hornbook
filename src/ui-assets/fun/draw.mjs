@@ -3,7 +3,9 @@
 // in `data-key` and says in `aria-description` what it is and what comes next (page.mjs shows those words in a bubble).
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { agoOf, clockOf, flow, nowOf, strip } from './flow.mjs';
-import { first, landingNow, newest, sentence, told, working, worthTelling } from './now.mjs';
+import { mediaIcons } from './media-icons.mjs';
+import { first, landingNow, newest, once, sentence, told, working, worthTelling } from './now.mjs';
+import { beside, projects } from './projects.mjs';
 
 const SHOWN = { waits: 3, lately: 6 };
 export const escape = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -16,8 +18,11 @@ const list = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -
 export function minutes(n) {
   if (n === null || n === undefined) return null;
   if (n < 1) return 'under 1 min';
-  return n < 60 ? `${n} min` : `${Math.floor(n / 60)} h ${n % 60} min`;
+  if (n < 60) return `${n} min`;
+  return n < 1440 ? `${Math.floor(n / 60)} h ${n % 60} min` : `${Math.floor(n / 1440)} d ${Math.floor((n % 1440) / 60)} h`;
 }
+// The signs of the results a task or a run left (`['image']`), in words for a screen reader.
+export const pictures = (kinds) => (kinds?.length ? `<span class="fun-kinds">${mediaIcons(new Set(kinds))}</span>` : '');
 export const page = (key, rest) => `/p/${encodeURIComponent(key)}/${rest}`;
 const runPage = (key, id) => page(key, `workflows/run/${encodeURIComponent(id)}`);
 export const taskPage = (key, id) => page(key, `task/${encodeURIComponent(id)}`);
@@ -50,22 +55,27 @@ const ABOUT_FIRST = {
   stopped: 'This agent stands still and goes on by itself, or once somebody has answered. Its page shows what it waits for.',
   waits: 'Nothing goes on with this task until a person has answered. Its page shows what is asked.',
 };
+// The failed attempts of a day that nothing has settled, as the Overview counts them; the list it leads to shows exactly these.
+export const openFailures = (n) => `${n} open failed attempt${n === 1 ? '' : 's'} in the last 24 hours`;
+export const ABOUT_OPEN = 'These runs ended without success in the last 24 hours, and no later run or decision has settled them. The list says why each one stopped.';
 // Of an earlier time only what cannot be read is said here: what waited for a person then is not on record.
 export function attention(state, view) {
   const items = first(state).filter((i) => i.kind === 'unknown' || !past(view));
-  if (!items.length) return '';
+  const open = past(view) ? [] : state.projects.filter((p) => p.facts?.open);
+  if (!items.length && !open.length) return '';
   const of = (item) => state.projects.find((p) => p.key === item.project);
   const row = (item) => {
     const project = of(item), run = project.runs?.find((r) => r.id === item.run), task = item.task ?? run?.task ?? project.lately.find((e) => e.id === item.run)?.task;
     const title = run?.title ?? project.tasks?.find((t) => t.id === task)?.title;
-    const inner = `<b>${escape(item.text)}</b>${title ? `<span class="fun-title">${escape(title)}</span>` : ''}${several(state) ? `<span class="fun-quiet">${escape(project.name)}</span>` : ''}`;
+    const inner = `<b>${escape(item.text)}${pictures(item.media)}</b>${title ? `<span class="fun-title">${escape(title)}</span>` : ''}${several(state) ? `<span class="fun-quiet">${escape(project.name)}</span>` : ''}`;
     const href = item.run ? runPage(item.project, item.run) : item.landing ? landingPage(item.project, item.landing) : taskPage(item.project, item.task);
     return `<li data-key="${escape(item.key)}">${thing(`fun-item ${item.kind}`, item.key, href, ABOUT_FIRST[item.kind], `${item.kind === 'stopped' && run ? bot(run) : ''}<span class="fun-words">${inner}</span>`)}</li>`;
   };
   const dark = items.filter((i) => i.kind === 'unknown'), waits = items.filter((i) => i.kind === 'waits');
   const alarms = items.filter((i) => i.kind !== 'unknown' && i.kind !== 'waits');
-  const ul = (rows) => (rows.length ? `<ul class="fun-items">${rows.map(row).join('')}</ul>` : '');
-  return part('first', alarms.length + waits.length ? 'Look here first' : 'Not known', ul(alarms) + folded('waits', waits, SHOWN.waits, ul)
+  const ul = (rows) => (rows.length ? `<ul class="fun-items">${rows.map((r) => (typeof r === 'string' ? r : row(r))).join('')}</ul>` : '');
+  const failures = open.map((p) => `<li data-key="open:${escape(p.key)}">${thing('fun-item failed', `open:${p.key}`, page(p.key, 'workflows?ended=open'), ABOUT_OPEN, `<span class="fun-words"><b>${openFailures(p.facts.open)}</b>${several(state) ? `<span class="fun-quiet">${escape(p.name)}</span>` : ''}</span>`)}</li>`);
+  return part('first', alarms.length + failures.length + waits.length ? 'Look here first' : 'Not known', ul([...alarms, ...failures]) + folded('waits', waits, SHOWN.waits, ul)
     + (dark.length ? `<ul class="fun-dark">${dark.map((i) => `<li data-key="${escape(i.key)}">${escape(i.text)}</li>`).join('')}</ul>` : ''));
 }
 
@@ -74,8 +84,8 @@ function agents(state, view) {
     `${bot(run)}<span class="fun-words"><span class="fun-who"><b>${escape(run.kind)}${run.task ? ` of ${unbroken(escape(run.task))}` : ''}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
     + `${run.title ? `<span class="fun-title">${escape(run.title)}</span>` : ''}<span class="fun-step">${run.step ? escape(words(run.step)) : past(view) ? '' : 'step not known'}</span>`
     + `<span class="fun-quiet">${[minutes(run.minutes) && `${minutes(run.minutes)} in all`, run.model && escape([run.model, run.effort].filter(Boolean).join(' '))].filter(Boolean).join(' · ')}</span>`
-    + `${run.quietMinutes >= 10 ? `<span class="fun-still">no sign of life for ${minutes(run.quietMinutes)}</span>` : ''}</span>`)));
-  return part('agents', 'Agents at work', cards.length ? `<div class="fun-agents">${cards.join('')}</div>` : `<p class="fun-rest">${ASLEEP} No agent is at work. A new one shows here as soon as it starts.</p>`);
+    + `${run.over ? `<span class="fun-still">over usual by ${minutes(run.over)}</span>` : ''}${run.quietMinutes >= 10 ? `<span class="fun-still">no sign of life for ${minutes(run.quietMinutes)}</span>` : ''}</span>`)));
+  return part('agents', 'Agents at work', `${cards.length ? `<div class="fun-agents">${cards.join('')}</div>` : `<p class="fun-rest">${ASLEEP} No agent is at work. A new one shows here as soon as it starts.</p>`}${several(state) || past(view) ? '' : beside(state)}`);
 }
 
 function landings(state) {
@@ -110,7 +120,7 @@ function lately(state, view) {
 function machine(state) {
   const { cpu, places } = state.computer;
   const versions = state.projects.filter((p) => p.release).map((p) => thing('fun-version', `version:${p.key}`, page(p.key, 'setup'), `The version of hb that ${p.name} runs. The next one shows here as soon as it is active.`, `${several(state) ? `${escape(p.name)} ` : 'hb '}${escape(p.release)}`));
-  const facts = [cpu === null ? '' : `Computer ${Math.round(cpu)}% busy`, places ? `${places.taken} of ${places.limit} test places taken` : ''].filter(Boolean);
+  const facts = [cpu === null ? '' : `Computer ${Math.round(cpu)}% busy`, places ? `${places.taken} of ${places.limit} test places taken` : '', several(state) ? '' : escape(state.projects[0].facts?.pump)].filter(Boolean);
   return `<footer class="fun-foot" data-key="part:foot">${versions.join('')}${facts.length ? `<span>${facts.join(' · ')}</span>` : ''}</footer>`;
 }
 
@@ -119,8 +129,8 @@ function machine(state) {
 export const FINISHED = '<div id="fun-done" data-key="finished" data-own><p class="fun-rest">Reading what was finished…</p></div>';
 const finished = () => part('done', 'Finished, day by day', FINISHED);
 
-const PARTS = [attention, flow, agents, finished, landings, lately, machine];
-const past = (view) => (view.at ?? null) !== null;
+const PARTS = [attention, flow, agents, projects, finished, landings, lately, machine];
+export const past = (view) => (view.at ?? null) !== null;
 // The state with what the history does not know either, so the page names it.
 export function known(state, view) {
   const dark = new Map(view.history?.projects.map((p) => [p.key, p.unknown]));
@@ -132,6 +142,7 @@ export function headline(state, view) {
 }
 // `view` is what the page adds to the state (flow.mjs names it); without it the state of now is drawn alone.
 export function draw(state, view = {}) {
-  const shown = known(state, view);
-  return `${headline(state, view)}<div class="fun-parts" data-key="parts">${PARTS.map((draws) => draws(shown, view)).join('')}</div>${strip(view)}`;
+  // The part Projects tells each checkout for itself; every other part tells a backlog once.
+  const whole = known(state, view), shown = once(whole);
+  return `${headline(shown, view)}<div class="fun-parts" data-key="parts">${PARTS.map((draws) => draws(draws === projects ? whole : shown, view)).join('')}</div>${strip(view)}`;
 }

@@ -168,9 +168,9 @@ test('DH-2959: the tasks of an opened day say when they began, how long they too
   const of = (id) => html.match(/<li[\s\S]*?<\/li>/g).find((li) => li.includes(`/task/${id}"`));
   assert.match(said(of('DH-1')), /DH-1 Task DH-1 10:00 .*started 06:40, took 3 h 20 min/, 'from its first build to its end');
   assert.match(of('DH-1'), new RegExp(`href="/p/shop/workflows/run/${ID(2)}"`), 'the run that built it');
-  assert.match(said(of('DH-1')), /Recorded image/);
+  assert.match(of('DH-1'), /aria-label="Recorded image"/);
   assert.match(said(of('DH-4')), /started 19 Dec,? 08:00, took 1 d 2 h/, 'a build of the day before says its day');
-  assert.doesNotMatch(said(of('DH-4')), /Recorded image/);
+  assert.doesNotMatch(of('DH-4'), /Recorded image/);
   assert.doesNotMatch(said(of('DH-3')), /started|took/, 'what no run built says nothing of one');
   const records = [...new Set(opened.filter((f) => f.endsWith('run-record.json')).map((f) => /runs.([\w-]+).run-record/.exec(f)[1]))].sort();
   assert.deepEqual(records, [ID(1), ID(2), ID(4)], 'the record of the run of another day stays closed');

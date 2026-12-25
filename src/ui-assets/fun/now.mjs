@@ -7,6 +7,10 @@ const list = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -
 const sum = (projects, of) => projects.reduce((n, p) => n + of(p), 0);
 const about = (event) => `${event.name ?? 'Work'}${event.task ? ` of ${event.task}` : ''}`;
 
+// All projects with each backlog told once: a second checkout of the same one (`sameAs`) keeps its runs and its landing, and
+// what waits and what stands in the backlog is told by the first.
+export const once = (state) => (state.projects.length < 2 ? state : { ...state, projects: state.projects.map((p) => (p.sameAs ? { ...p, waiting: 0, waits: [], tasks: [] } : p)) });
+
 export const working = (project) => (project.runs ?? []).filter((r) => !r.stopped);
 const stopped = (project) => (project.runs ?? []).filter((r) => r.stopped);
 
@@ -42,7 +46,7 @@ export function first({ projects }) {
     ...each((p) => (landingNow(p)?.failed && !p.landing.failures.length ? [{ kind: 'failed', key: `failed:${p.landing.id}`, landing: p.landing.id, text: `The check of the landing of ${list(p.landing.tasks)} failed` }] : [])),
     ...each((p) => failedRuns(p).map((e) => ({ kind: 'failed', key: `failed:${e.id}`, run: e.id, text: `${about(e)} ${e.says}` }))),
     ...each((p) => stopped(p).map((r) => ({ kind: 'stopped', key: `run:${r.id}`, run: r.id, text: `${r.kind}${r.task ? ` of ${r.task}` : ''} has stopped. ${r.stopped}` }))),
-    ...each((p) => p.waits.map((w) => ({ kind: 'waits', key: `waits:${p.key}:${w.task}:${w.what}`, task: w.task, text: `${w.task} waits for a person: ${w.what}` }))),
+    ...each((p) => p.waits.map((w) => ({ kind: 'waits', key: `waits:${p.key}:${w.task}:${w.what}`, task: w.task, text: `${w.task} waits for a person: ${w.what}`, media: w.media }))),
     ...each((p) => p.unknown.map((text, i) => ({ kind: 'unknown', key: `unknown:${p.key}:${i}`, text: `${p.name}: ${text}` }))),
   ];
 }

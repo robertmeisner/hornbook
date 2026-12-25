@@ -40,7 +40,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
       history: [{ task: 'DH-1', type: 'claim', at: time.iso(60) }, { task: 'DH-3', type: 'claim', at: time.iso(30 * 60) }, { task: 'DH-3', type: 'verify', at: time.iso(50 * 60) }] });
     for (const n of [21, 22, 23]) shop.ran(n, 'DH-3', { from: 80 + n, ago: 60 + n });
     shop.picture(23, 'DH-3');
-    shop.ran(30, 'DH-4', { verdict: 'failed', why: 'The price check broke.', from: 90, ago: 70 });
+    shop.ran(30, 'DH-2', { verdict: 'failed', why: 'The price check broke.', from: 90, ago: 70 });
     shop.work(2, 'DH-4', { minutes: 50 });
     return shop;
   }

@@ -220,11 +220,22 @@ test('files, their size and the picture', () => {
 });
 test('the name and the sentence of a world are short, and what is missing or too long is named', () => {
   const wrong = (text) => readAbout(Buffer.from(text)).wrong.join(' '), json = (name, about) => JSON.stringify({ name, about });
-  assert.deepEqual(readAbout(Buffer.from(json(' Reef ', 'Fish swim.'))), { name: 'Reef', about: 'Fish swim.', wrong: [] });
+  assert.deepEqual(readAbout(Buffer.from(json(' Reef ', 'Fish swim.'))), { name: 'Reef', about: 'Fish swim.', sound: null, better: [], wrong: [] });
   assert.equal(wrong(json('n'.repeat(24), 'a'.repeat(90))), '');
   assert.match(wrong(json('n'.repeat(25), 'a'.repeat(91))), /`name` has 25 letters\. Bring it to 24 or fewer\. .*`about` has 91 letters\. Bring it to 90/);
   assert.match(wrong(json(7, '')), /`name` is missing.*`about` is missing/);
   for (const text of ['{"name":', 'null', '"Reef"']) assert.match(wrong(text), /world\.json cannot be read/, text);
+});
+test('a world may name its background: a known name is taken, and an unknown one is reported and holds nobody up', async () => {
+  const world = (more) => file('world.json', JSON.stringify({ name: 'Reef', about: 'Fish swim.', ...more })), read = (more) => readAbout(world(more).bytes);
+  for (const sound of ['water', 'paper', 'city', 'space', 'wood', 'morning']) assert.deepEqual([read({ sound }).sound, read({ sound }).better, read({ sound }).wrong], [sound, [], []], sound);
+  assert.deepEqual([read({}).sound, read({}).better], [null, []], 'no name is fine');
+  for (const sound of ['watr', 'toString', '', 7, ['water']]) {
+    const { sound: taken, better, wrong } = read({ sound }); assert.deepEqual([taken, wrong], [null, []], String(sound));
+    assert.match(better.join(' '), /world\.json: `sound`.*water, paper, city, space, wood, morning/, String(sound));
+  }
+  const { code, out } = await check({ files: { 'world.json': JSON.stringify({ name: 'Reef', about: 'Fish swim.', sound: 'watr' }) } });
+  assert.equal(code, 0, out); assert.match(out, /This would be better:[\s\S]*“watr”[\s\S]*water, paper, city, space, wood, morning/);
 });
 test('the sample day holds every kind of event, so a world has met each one before a person sees it', () => {
   const kinds = new Set(day.flatMap((step) => step.moments).map((m) => m.kind));

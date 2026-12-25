@@ -82,6 +82,27 @@ test('a world is offered with its name, sentence and picture; one without them i
   assert.equal((await page.get(told.worlds[0].picture)).status, 200);
 });
 
+test('DH-2952: the page is told the background a world names, an unknown name hides no world, and the sounds are served where a world is', async (t) => {
+  const time = clock(), shop = project('shop', time), mill = project('mill', time);
+  const json = (sound) => ({ json: { name: `The ${sound}`, about: 'A world.', ...(sound !== 'silent' && { sound }) } });
+  const page = await serve(t, time, [shop, mill], { worlds: worldsFolder('heard', { water: json('water'), silent: json('silent'), lava: json('lava') }) });
+  const mp3 = ['background-water', 'landed'].map((name) => `${BASE}sounds/${name}.mp3`);
+  for (const at of mp3) assert.equal((await page.get(at)).status, 404, `${at}: nowhere while no project has worlds`);
+  shop.worlds(true);
+  const told = worldsIn((await page.get('/live')).body).worlds;
+  assert.deepEqual(told.filter((w) => w.offered).map((w) => [w.id, w.sound]), [['lava', null], ['silent', null], ['water', 'water']]);
+  for (const at of mp3) { const got = await page.get(at); assert.deepEqual([got.status, got.type], [200, 'audio/mpeg'], at); }
+  for (const name of ['sounds/LICENCE.txt', 'sounds/', 'sounds/none.mp3', 'worlds/water/landed.mp3']) assert.equal((await page.get(BASE + name)).status, 404, name);
+  shop.worlds(false); addWorld(mill, 'pond');
+  for (const at of mp3) assert.equal((await page.get(at)).status, 200, `${at}: an added world is heard while those of hb are off`);
+});
+
+test('DH-2952: each world that comes with hb has a background of its own', async (t) => {
+  const time = clock(), shop = project('shop', time); shop.worlds(true);
+  const told = worldsIn((await (await serve(t, time, [shop])).get('/live')).body).worlds;
+  assert.deepEqual(Object.fromEntries(told.filter((w) => w.offered).map((w) => [w.id, w.sound])), { reef: 'water', popup: 'paper', city: 'city', planet: 'space', marbles: 'wood', 'first-light': 'morning' });
+});
+
 test('DH-2948: the worlds that come with hb show every project once one has them on; an added one stays with its project, and the others name it', async (t) => {
   const time = clock(), [shop, mill, yard] = ['shop', 'mill', 'yard'].map((name) => project(name, time));
   addWorld(shop, 'pond');

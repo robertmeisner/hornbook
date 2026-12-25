@@ -32,7 +32,8 @@ You need `hb`, Node.js 24 or newer, and a browser that can draw 3D. You need no 
 5. Add `?picture=1&size=640x400&moment=busy` to the address: now your world stands in the upper left corner, 640 × 400, without labels and without the panel. Take a picture of that part
    of the window, make it 320 × 200 pixels and save it over the `thumb.jpg` you copied. A browser is enough for that: `hb guide ui-fun-worlds` has the few lines that shrink a picture.
 6. Write into the `world.json` you copied what your world is called, `name` with at most 24 letters, and one sentence about it, `about` with at most 90. Live shows both beside
-   the picture where a person chooses a world.
+   the picture where a person chooses a world. If you like, add a quiet background that is heard under your world: `"sound": "water"`. There are six:
+   `water`, `paper`, `city`, `space`, `wood` and `morning`. Without one your world has no background, and its events are heard all the same.
 
 To see it on Live, add it to a project: `hb component add harbour worlds --local <folder>`, then `hb upgrade`. An open page shows it when it is loaded again.
 
@@ -59,10 +60,13 @@ The frame has no network, no storage and no way to the page around it. That prot
 - A picture comes from your own folder: `new THREE.TextureLoader().load(new URL('./sail.png', import.meta.url).href)`.
 - It starts no clock and listens to nothing: no `setTimeout`, no `requestAnimationFrame`, no `addEventListener`. Compare with `kit.now` instead. The stage tells you what is pointed at.
 - Titles of tasks are written by people. Draw them as text and never use them as code or as a page.
+- It makes no sound itself. The page around it plays a short sound for each event it tells and the background that `world.json` names, once a person has switched sound on.
+  Your world can only ask for the sound of a page that turns, with `kit.sound('page')`.
 - A world that throws an error, hangs, or draws nothing for ten seconds is closed, and the page says so.
 - What a world says to the page is cut to plain text: the words of a surprise after 80 letters in `head` and 200 in `text`, a line of the legend after 300, the legend after 24 signs.
 - The folder holds `index.js`, other `.js` files, `.jpg` and `.png` pictures, `thumb.jpg`: 320 × 200 pixels and at most 25 KB,
-  and `world.json`: `{ "name": "Harbour", "about": "One sentence." }`. All together that is at most 1 MB. Without a right `world.json` and `thumb.jpg`, Live does not offer the world.
+  and `world.json`: `{ "name": "Harbour", "about": "One sentence.", "sound": "water" }`, where `sound` may be left out. A background that hb does not know is not heard; the check
+  then says which there are, and Live offers the world all the same. All together that is at most 1 MB. Without a right `world.json` and `thumb.jpg`, Live does not offer the world.
 - Some things may lie beside them that are no part of the world: notes (`.md`, `.txt`), a licence (every name that begins with `LICENSE` or `LICENCE`), tests (`.test.mjs`), pictures from trying it out in folders named `pics` or `critic`,
   and whatever has a name that begins with a dot. The check does not count them, and your world may not load them.
 
@@ -165,6 +169,7 @@ the call of the same name answers.
 | `kit.still`, `kit.tall`, `kit.finished` | As handed to `create` |
 | `kit.THREE`, `kit.scene` | As handed to `create` too, for a part of your world that is given only `kit` |
 | `kit.marked(id)` | `true` when this thing is pointed at or chosen: make it a little bigger or brighter |
+| `kit.sound(name)` | Asks the page for a sound at the moment something moves. `'page'`, a page that turns, is the only name; any other is dropped. The page plays it when sound is on and fewer than two other sounds began within the last second |
 
 ### Numbers
 
@@ -505,6 +510,7 @@ then needs the import map that stands in `frame.html`. Both take these options:
 | `on.world(id)` | Another world is on show, or none (`null`). It also comes after `on.failed` and names the world that is on show then |
 | `on.failed({ id, name, reason })` | A world is gone: once for each. `reason` is a word of the next table. From `makeStage` it is the message of the error. `id` and `name` are `null` when no world was there yet |
 | `on.lost()` | The graphics card gave up, or cannot draw 3D |
+| `on.sound(name)` | The world on show asks for a sound: `page`, a page that turns. From `makeStage` it is the name as the world gave it |
 
 A `hit` is `{ id, kind, x, y }`: the name of the thing, the part of the name before the colon, and where it is in the picture in pixels. A surprise also brings its `words`. The red label
 that several stopped agents share is `stops:` with the station, such as `stops:ready`: open the list of the agents that stopped there.

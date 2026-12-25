@@ -196,7 +196,7 @@ const TEXT_READERS = [
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   // DH-2892, DH-2899: these read the handbook, the stage, the frame and the library as text, import them by an address, start them as a program or open
   // them in a browser.
-  ['THIRD-PARTY-NOTICES.md', 'fun-stage-library'],
+  ['THIRD-PARTY-NOTICES.md', 'fun-stage-library fun-worlds-component'],
   [/^components\/fun-worlds\/three\//, 'fun-stage-drawn fun-stage-library fun-worlds-check fun-worlds-frame ui-fun-frame ui-fun-worlds'],
   [/^components\/fun-worlds\/(?:WORLD|STATE)\.md$/, 'fun-stage-handbook fun-worlds-door fun-worlds-state'],
   [/^components\/fun-worlds\/(?:sample\.js|stage\/|worlds\/)/, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-stage-labels fun-stage-library ' +
@@ -211,6 +211,8 @@ const TEXT_READERS = [
   [/^components\/fun-worlds\/(?:sample\.js|stage\/|three\/)/, 'fun-world-planet fun-world-city fun-world-marbles fun-world-reef fun-world-first-light fun-world-popup'],
   ['components/fun-worlds/frame.html', 'fun-stage-library fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
   [/^components\/fun-worlds\/tools\//, 'fun-stage-handbook fun-worlds-all fun-worlds-check fun-worlds-door fun-worlds-frame ui-fun-frame ui-fun-worlds'],
+  // DH-2952: the sounds are served, counted beside the code that names them, and played in a browser.
+  [/^components\/fun-worlds\/(?:sounds|stage)\//, 'fun-worlds-component ui-fun-sound ui-fun-worlds'],
   // DH-2936: the look page of hb world look, which hb's own drawn tests open too, and what a maker is given.
   [/^components\/fun-worlds\/look\//, 'fun-stage-drawn fun-stage-handbook fun-stage-kit fun-worlds-door fun-worlds-frame'],
   [/^(?:components\/fun-worlds\/(?:look|tools|worlds\/_template)|test\/fixtures\/fun-world)\//, 'fun-worlds-own'],

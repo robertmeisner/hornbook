@@ -30,7 +30,7 @@ function begin(port) {
   const say = (type, more) => port.postMessage({ type, ...more }); let stage = null, book = finishedWork([]), walls = [];
   const alive = () => say('alive', { legend: stage.current?.legend, info: stage.info() });
   const wear = (look) => { document.documentElement.style.colorScheme = look; };                 // the same as the page's, or the frame is not see-through
-  const on = { point: (hit) => say('point', { hit }), choose: (hit) => say('choose', { hit }), taken: () => say('taken'), lost: () => say('lost'),
+  const on = { point: (hit) => say('point', { hit }), choose: (hit) => say('choose', { hit }), taken: () => say('taken'), lost: () => say('lost'), sound: (name) => say('sound', { name }),
     failed: ({ id, reason }) => say('failed', { id, words: reason }), world: (id) => { alive(); say('world', { id }); } };
   const hear = {
     open({ worlds, look, still, calm, beat }) {

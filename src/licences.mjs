@@ -98,7 +98,15 @@ export function libraryNotices(root = builderRoot) {
     `- **${l.name}** ${l.version}, licence ${l.licence}, source ${l.source}`, ''];
 }
 
-export const renderCommittedNotices = (root = builderRoot) => renderNotices(loadManifest(root, { offline: true }), readJson(lockPath(root)), [...photoNotices(root), ...libraryNotices(root)]);
+// DH-2952: the sounds of the 3D worlds, whose terms stand in components/fun-worlds/sounds/LICENCE.txt; none when the folder is absent.
+export function soundNotices(root = builderRoot) {
+  const folder = path.join(root, 'components', 'fun-worlds', 'sounds');
+  if (!fs.existsSync(folder)) return [];
+  return ['## Sounds of the 3D worlds', '', "Copied unchanged into the package with `components/fun-worlds/sounds/`, their terms beside them in `LICENCE.txt`: made for hb with a commercial sound generator and not covered by hb's MIT licence. They may be used and passed on as a part of hb. They must not be sold, licensed or passed on by themselves, as single sound files or as part of a collection of sounds.", '',
+    ...fs.readdirSync(folder).filter((name) => name.endsWith('.mp3')).sort().map((name) => `- **${name}**`), ''];
+}
+
+export const renderCommittedNotices = (root = builderRoot) => renderNotices(loadManifest(root, { offline: true }), readJson(lockPath(root)), [...photoNotices(root), ...libraryNotices(root), ...soundNotices(root)]);
 
 if (!compiled && isMain(import.meta.url)) {
   fs.writeFileSync(path.join(builderRoot, NOTICES), renderCommittedNotices());

@@ -84,7 +84,8 @@ export class Stage {
   /** An act that nobody sees yet: it knows what is going on, and its programs are on their way to the graphics card. */
   #prepare(def) {
     try {
-      const act = new Act(def, this.#renderer, { look: this.#look, still: this.#still, tall: this.#tall, finished: this.#book });
+      let act = null; const heard = (name) => { if (act && act === this.#act) this.#on.sound?.(name); };        // only the world on show is heard
+      act = new Act(def, this.#renderer, { look: this.#look, still: this.#still, tall: this.#tall, finished: this.#book }, heard);
       try {
         act.size({ w: this.#w, h: this.#h, ratio: this.#ratio, quality: this.#pace.quality });
         if (this.#told) act.tell({ ...this.#told, moments: [], instant: true }); act.warm(); return act;

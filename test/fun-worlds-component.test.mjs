@@ -1,6 +1,7 @@
 // DH-2895: the 3D worlds of Fun mode are a component that is off until a project switches it on. Nothing of it is copied
 // into a project: the release only records that it is on, and the panel serves the files of its own hb.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
@@ -43,6 +44,18 @@ test('switched on, the release records it and holds no file of it; switched off 
 
   project('switch', { enabled: false });
   assert.equal(readJson(path.join(await built(dir, 'off'), 'release.json')).components['fun-worlds'].enabled, false);
+});
+
+test('DH-2952: every sound named in the code lies in the folder of the sounds beside its licence, and the notices and the package name it', async () => {
+  const folder = path.join(root, 'components/fun-worlds/sounds'), there = fs.existsSync(folder) ? fs.readdirSync(folder).sort() : [];
+  assert.ok(there.includes('LICENCE.txt'), 'the sounds lie beside their licence');
+  const { BACKGROUNDS } = await import('../src/own-worlds.mjs'), { HEARD } = await import('../src/ui-assets/fun/sound-choice.mjs'), { LOUD } = await import('../src/ui-assets/fun/sound.mjs');
+  assert.deepEqual(Object.values(HEARD).sort(), Object.keys(LOUD).sort(), 'what is chosen can be played');
+  assert.deepEqual([...BACKGROUNDS.map((name) => `background-${name}.mp3`), ...Object.keys(LOUD).map((name) => `${name}.mp3`), 'LICENCE.txt'].sort(), there);
+  const notices = fs.readFileSync(path.join(root, 'THIRD-PARTY-NOTICES.md'), 'utf8');
+  for (const name of there.filter((file) => file !== 'LICENCE.txt')) assert.ok(notices.includes(name), name);
+  assert.match(notices, /not covered by hb's MIT licence/); assert.match(notices, /must not be sold, licensed or passed on by themselves/);
+  assert.ok(readJson(path.join(root, 'package.json')).files.includes('components'), 'the package holds the folder');
 });
 
 test('a kind nobody knows is refused as before', () => {

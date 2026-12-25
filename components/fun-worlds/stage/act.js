@@ -9,12 +9,12 @@ const PICTURE = { managed: true, shadows: false, exposure: 1, tone: THREE.NoTone
 const MUST = ['show', 'frame', 'things', 'view'];
 
 export class Act {
-  /** def: what a world exports, with its id and name; page: { look, still, tall, finished }. Throws what the world throws, and leaves nothing behind then. */
-  constructor(def, renderer, page) {
+  /** def: what a world exports, with its id and name; page: { look, still, tall, finished }; heard(name): it asks for a sound. Throws what the world throws, and leaves nothing behind then. */
+  constructor(def, renderer, page, heard) {
     Object.assign(this, { def, renderer, look: page.look, tall: page.tall, book: page.finished });
     this.lens = { ...LENS, ...def.lens }; this.picture = { ...PICTURE, ...def.picture }; this.autoShadow = true;
     this.scene = new THREE.Scene(); this.camera = new THREE.PerspectiveCamera(this.fov, 1, this.lens.near, this.lens.far); this.wear();
-    this.kit = new Kit({ scene: this.scene, ...page });
+    this.kit = new Kit({ scene: this.scene, ...page, heard });
     try {
       const live = this.live = def.create({ THREE, renderer, scene: this.scene, camera: this.camera, kit: this.kit, ...page });
       for (const call of MUST) if (typeof live?.[call] !== 'function') throw new Error(`create() answers without ${call}()`);

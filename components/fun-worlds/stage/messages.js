@@ -37,6 +37,8 @@ function infoOf(info, known) {
 }
 const legendOf = (legend) => some(legend, 24).map((s) => ({ sign: text(s?.sign, 3), means: text(s?.means, 300) }));
 
+/** The sounds a world may ask the page for. The page plays the others itself, for what it has told. */
+const SOUNDS = ['page'];
 /** Out of the frame: each message with what makes it anew. known: { world(id), thing(id) } say whether there is such a one. */
 const OUT = {
   alive: (m, known) => ({ info: infoOf(m.info, known), legend: legendOf(m.legend) }),
@@ -44,7 +46,7 @@ const OUT = {
   failed: (m, known) => (known.world(m.id) ? { id: m.id, words: text(m.words, 300) } : null),
   point: (m, known) => aim(m, known), choose: (m, known) => aim(m, known),
   answer: (m, known) => ({ ask: count(m.ask), hit: hitOf(m.hit, known) }),
-  taken: () => ({}), lost: () => ({}),
+  taken: () => ({}), lost: () => ({}), sound: (m) => (SOUNDS.includes(m.name) ? { name: m.name } : null),
 };
 /** Pointing at nothing is a message too; pointing at what does not exist is none. */
 function aim(m, known) { const hit = hitOf(m.hit, known); return hit || m.hit === null ? { hit } : null; }

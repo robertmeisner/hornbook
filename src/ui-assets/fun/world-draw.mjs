@@ -39,12 +39,16 @@ function everything({ state, project }, legend) {
     + `${legend.length ? `<details class="fun-more" data-key="more:legend"><summary>What the signs mean</summary><dl class="fun-signs-of">${legend.map((l) => `<div><dt>${escape(l.sign)}</dt><dd>${escape(l.means)}</dd></div>`).join('')}</dl></details>` : ''}`;
 }
 
-/** `over` is what world-page.mjs shows: { told, about, open (`all`, `done` or null), folded, legend }. */
+// The sound button says what is true now; a browser that cannot make sound has none.
+const SOUND = { off: 'Sound<span> is</span> off', waits: 'Sound waits<span> for a click</span>', on: 'Sound<span> is</span> on' };
+const soundButton = (is) => (is ? `<button type="button" class="fun-play" data-key="sound" data-sound aria-pressed="${is === 'on'}">${SOUND[is]}</button>` : '');
+
+/** `over` is what world-page.mjs shows: { told, about, open (`all`, `done` or null), folded, sound (the state of sound-switch.mjs), legend }. */
 export function drawOver(state, view, over) {
   const shown = known(state, view), { told, about, open, legend } = over;
   const panel = (name, title, inner) => `<section class="fun-part part-${name}" data-key="part:${name}" aria-label="${title}"${open === name && !over.folded ? '' : ' hidden'}>${inner}</section>`;
   const tab = (name, title) => `<button type="button" class="fun-play" data-key="open:${name}" data-open="${name}" aria-expanded="${open === name}">${title}</button>`;
   return `<div class="fun-head" data-key="head">${headline(state, view)}${attention(shown, view)}</div>${drawCard(about)}`
-    + `<div class="fun-parts" data-key="parts"><div class="fun-tabs" data-key="tabs">${over.folded ? '' : tab('all', 'Everything here') + tab('done', 'Finished work')}<button type="button" class="fun-play" data-key="open:fold" data-open="fold">${over.folded ? 'Show the words' : 'Hide<span> the words</span>'}</button></div>`
+    + `<div class="fun-parts" data-key="parts"><div class="fun-tabs" data-key="tabs">${over.folded ? '' : tab('all', 'Everything<span> here</span>') + tab('done', 'Finished<span> work</span>')}${soundButton(over.sound)}<button type="button" class="fun-play" data-key="open:fold" data-open="fold">${over.folded ? 'Show the words' : 'Hide<span> the words</span>'}</button></div>`
     + `${panel('all', 'Everything here', everything(told, legend))}${panel('done', 'Finished work', FINISHED)}</div>${strip(view)}`;
 }

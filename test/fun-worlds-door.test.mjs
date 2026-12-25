@@ -23,7 +23,7 @@ function setup(options = {}) {
       contentWindow: { postMessage: (m, to, [p]) => {
       port = p; port.onmessage = ({ data }) => heard.push(data); } } });
   const say = (what) => (...a) => told.push([what, ...a]),
-    on = Object.fromEntries(['point', 'choose', 'taken', 'world', 'failed', 'lost'].map((k) => [k, say(k)]));
+    on = Object.fromEntries(['point', 'choose', 'taken', 'world', 'failed', 'lost', 'sound'].map((k) => [k, say(k)]));
   const clock = { now: () => now,
     every: (ms, work) => { const job = { ms, work, next: now + ms }; jobs.push(job); return () => jobs.splice(jobs.indexOf(job), 1); } };
   const door = makeDoor({ frame, address: '/frame.html', worlds: WORLDS, on, clock, ...options }); doors.push(door);
@@ -127,6 +127,12 @@ test('names of things and worlds that do not exist are dropped, and only a surpr
   for (const type of ['world', 'failed']) assert.equal(cleaned({ type, id: 'cave' }, real), null);
   assert.equal(cleaned({ type: 'alive', info: { world: 'cave', labels: [{ id: 'task:BK-999' }, null] } }, real).info.labels.length, 0);
   assert.equal(cleaned({ type: 'choose', hit: { id: 'task:BK-1', words: { head: 'Send money' } } }, real).hit.words, undefined);
+});
+test('a world can ask for the sound of a page that turns, and for no other one', async () => {
+  assert.deepEqual(cleaned({ type: 'sound', name: 'page', file: 'https://example.invalid/a.mp3', loud: 9 }, real), { type: 'sound', name: 'page' });
+  for (const name of ['version', 'needs', 'background-water', '../page', 'toString', '', null, 7, ['page']]) assert.equal(cleaned({ type: 'sound', name }, real), null, String(name));
+  const s = setup(); await s.plays(); const n = s.told.length;
+  await s.out({ type: 'sound', name: 'needs' }); await s.out({ type: 'sound', name: 'page' }); assert.deepEqual(s.told.slice(n), [['sound', 'page']]);
 });
 test('what exists is what the page has told: things of the facts pass the door, others do not', async () => {
   const s = setup(); await s.plays(); const { key } = finishedWork(finished).list[0], day = finishedWork(finished).days[0].id, hit = async (id) => {

@@ -189,6 +189,14 @@ test('two projects of one panel have a world under the same name: each shows its
   assert.deepEqual((await own('forge')).map((w) => w.name), ['Iron']);
 });
 
+test('DH-2952: an added world names its background, and one with an unknown name is offered without', async (t) => {
+  const time = clock(), dell = shop('dell', time), say = (name, sound) => ({ files: { 'world.json': JSON.stringify({ name, about: 'A world of the test.', ...(sound && { sound }) }) } });
+  for (const [id, sound] of [['brook', 'water'], ['mist', null], ['volcano', 'lava']]) worldAt(dell.add(id, id), say(id, sound));
+  await dell.upgrade();
+  const { worlds } = worldsIn((await (await serve(t, time, [dell])).get('/p/dell/live')).body);
+  assert.deepEqual(worlds.map((w) => [w.id, w.sound, w.offered]).sort(), [['brook', 'water', true], ['mist', null, true], ['volcano', null, true]]);
+});
+
 test('the release takes only what a world may hold, and only what it took is served', async (t) => {
   const time = clock(), yard = shop('yard', time), folder = yard.add('kites', 'kites');
   worldAt(path.join(folder, 'kite'), { files: { 'notes.md': 'mine', 'pics/try.png': 'x', 'parts/tail.js': 'export const a = 1;\n' } });

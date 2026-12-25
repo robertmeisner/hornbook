@@ -185,17 +185,19 @@ export class Bits {
   begin() {
     for (const p of this.pools.values()) p.used = 0;
   }
+  /** One more piece. Answers false when the paper is used up. */
   put(kind, matrix, colour = PLAIN) {
     const p = this.pools.get(kind);
     let id = p.ids[p.used];
     if (id === undefined) {
-      if (this.count >= this.most) return;
+      if (this.count >= this.most) return false;
       this.count++;
       p.ids.push((id = this.mesh.addInstance(p.shape)));
     }
     p.used++;
     this.mesh.setMatrixAt(id, matrix);
     this.mesh.setColorAt(id, colour);
+    return true;
   }
   end() {
     for (const p of this.pools.values()) {

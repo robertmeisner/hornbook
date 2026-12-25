@@ -86,14 +86,16 @@ export class Marbles {
   begin() {
     this.pool.begin();
   }
+  /** Answers false when there is no room for one more. */
   add(at, r, colour, glow = 0, turn = null) {
     const i = this.pool.next();
-    if (i < 0) return;
+    if (i < 0) return false;
     const c = this.kit.seen(colour);
     this.pool.set('aPos', i, at.x, at.y, at.z, r);
     this.pool.set('aCol', i, c.r, c.g, c.b, glow);
     if (turn) this.pool.set('aTurn', i, turn.x, turn.y, turn.z, turn.w);
     else this.pool.set('aTurn', i, 0, 0, 0, 1);
+    return true;
   }
   end() {
     this.pool.end();

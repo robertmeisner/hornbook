@@ -98,7 +98,7 @@ Click it to open the landing's page with every step and check.
 
 ### The rule
 
-A world is told the same facts as the plain page and can change nothing. When it cannot be drawn, breaks or gives no sign for ten seconds, Live comes back with its menu and one sentence says why. With all projects shown, each number begins with its project, and of several landings the world shows the one that needs a look first: a failed one, then the oldest. The choice is remembered in this browser. A world that could not go on is no longer the remembered choice.
+A world is told the same facts as the plain page and can change nothing. When it cannot be drawn, breaks or gives no sign for ten seconds, Live comes back with its menu and one sentence says why. With all projects shown, each number begins with its project, and of several landings the world shows the one that needs a look first: a failed one, then the oldest. When there are more open tasks than a world can draw, a sign in it says how many are not drawn; the number of each station still counts them all. The choice is remembered in this browser. A world that could not go on is no longer the remembered choice.
 
 ### How to use it
 

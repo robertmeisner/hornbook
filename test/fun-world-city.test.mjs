@@ -2,6 +2,7 @@
 // sample facts: it names what they hold and nothing else, everything has a place of its own, and what was not recorded is not shown as known.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { saysWhatItLeavesOut } from './fun-world-crowd.mjs';
 import { copy, Scene } from './fun-world-scene.mjs';
 
 const from = (file) => import(`../components/fun-worlds/${file}`), [{ Aside }, { calendar, moonAge, moonName }, { LAND, deckAt, waysOf }, { planOf },
@@ -307,3 +308,4 @@ test('looking at a day or at one task lights exactly that work', () => {
   const one = live.finishedWork.list[7]; live.finished([one.id]); assert.deepEqual(lit(), [one.n]);
   live.finished(null); assert.deepEqual(lit(), []); scene.end();
 });
+test('with more open tasks than it draws a sign says how many are not drawn, and with fewer there is none', () => saysWhatItLeavesOut(city, { most: 900 }));

@@ -1,4 +1,5 @@
 // names.js: what can be pointed at, and where its name hangs.
+import { LeftOut } from '../../stage/kit/left-out.js';
 import { mast } from './ways.js';
 
 export const keyOf = (id) => id.slice(id.indexOf(':') + 1);
@@ -34,6 +35,8 @@ export function things(w) {
   w.crew.things(out);
   fleet.things(out);
   out.push(...w.strings.things());
+  w.crowd ??= new LeftOut(w.kit, { x: at.ready.x, y: 0.4, z: at.ready.z }, 'There is no paper left to fold more boats');
+  w.crowd.things(out, fleet.left);
   return out;
 }
 /** The dragon as a thing: the landing, or who sleeps. In the air it is not named. */

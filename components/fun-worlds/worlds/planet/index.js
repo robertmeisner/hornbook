@@ -1,6 +1,7 @@
 // index.js: Planet. A tiny winter planet: tasks are trees that robots grow, a train carries them once around it, and what is done is the forest.
 // This file puts the parts together and answers what the stage asks; what stands where is worked out in places.js, stands.js, seats.js and views.js.
 import * as THREE from 'three';
+import { LeftOut } from '../../stage/kit/left-out.js';
 import { Clouds } from './clouds.js';
 import { Events } from './events.js';
 import { Forest } from './forest.js';
@@ -8,7 +9,7 @@ import { Globe } from './globe.js';
 import { Marks } from './marks.js';
 import { Look } from './material.js';
 import { Others } from './others.js';
-import { DECK, GATE, R, TRACK, pointAt, trainAngle } from './places.js';
+import { DECK, GATE, PLAZAS, R, TRACK, pointAt, trainAngle } from './places.js';
 import { Roads, hop } from './roads.js';
 import { Robots } from './robots.js';
 import { Rocket } from './rocket.js';
@@ -48,6 +49,7 @@ class Planet {
       label: false,
       words: { head: 'Kept for the first tree', text: 'the first finished task will grow here' },
     };
+    this.crowd = new LeftOut(kit, pointAt(PLAZAS.ready.p + 10, PLAZAS.ready.a, 0.3), 'The planet has no pots left for more trees');
     this.day = { id: '', at: new THREE.Vector3(), size: 0.25, side: 'right', label: true };
     this.guard = overGround;
     this.limits = {
@@ -128,6 +130,7 @@ class Planet {
     const out = [...named, ...this.trees.things, ...this.roads.things(), ...this.rocket.things(), this.village.snowman, this.clouds.weather, robots.heads];
     if (!state.done.count) out.push(this.first);
     if (this.day.id) out.push(this.day);
+    this.crowd.things(out, this.trees.left);
     return out;
   }
   finishedAt() {

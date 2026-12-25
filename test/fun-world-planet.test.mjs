@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { after, describe, test } from 'node:test';
 import './fixtures/fun-stage/three.mjs';
+import { saysWhatItLeavesOut } from './fun-world-crowd.mjs';
 import { day, moments } from '../components/fun-worlds/sample.js';
 import { eye, fit } from '../components/fun-worlds/stage/camera-pose.js';
 import { finishedWork } from '../components/fun-worlds/stage/finished.js';
@@ -269,3 +270,4 @@ describe('the weather', () => {
     assert.equal(leaves(from, { x: -9, y: 1, z: 8 }, [name]), 1);
   });
 });
+test('with more open tasks than it draws a sign says how many are not drawn, and with fewer there is none', () => saysWhatItLeavesOut(planet, { most: 420 }));

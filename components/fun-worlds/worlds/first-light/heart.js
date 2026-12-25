@@ -48,9 +48,9 @@ export class Heart {
     else if (kind === 'dropped') this.drop = k; else this.swing = 1; }
   /** A feast day: one wave of candle light over the blades whose files have passed. Never over a failure. */
   candles() { if (this.landing?.failed.length || this.feast || this.kit.still) return; this.feast = 0.001; }
-  /** The tasks inside: lights in the glass. */
-  seed(at, colour, strength) { if (this.seeds >= SEEDS) return; const s = this.uniforms.uSeeds.value[this.seeds]; V.copy(at); this.prism.worldToLocal(V);
-    s.set(V.x, V.y, V.z, strength + this.flash * 2); this.uniforms.uSeedC.value[this.seeds++].copy(colour); }
+  /** The tasks inside: lights in the glass. Answers false when there is no room for one more. */
+  seed(at, colour, strength) { if (this.seeds >= SEEDS) return false; const s = this.uniforms.uSeeds.value[this.seeds]; V.copy(at); this.prism.worldToLocal(V);
+    s.set(V.x, V.y, V.z, strength + this.flash * 2); this.uniforms.uSeedC.value[this.seeds++].copy(colour); return true; }
 
   frame(dt, t) {
     const { kit, uniforms: u, landing: l } = this, p = this.prism;

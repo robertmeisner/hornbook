@@ -197,8 +197,9 @@ function allFacts({ now, history, finished, past }) {
 }
 
 const momentOf = (now, kind, target, station, tone, words, more, at = now) => ({ kind, target, place: station && `station:${station}`, tone, words, at: iso(at), time: Date.parse(at), ...more });
-function needsOf({ project: old }, { at, project: { needsYou } }) {
-  return needsYou !== null && needsYou > (old.needsYou ?? needsYou) ? [momentOf(at, 'needs', 'needs', null, 'warn', `${count(needsYou, 'thing')} ${needsYou === 1 ? 'waits' : 'wait'} for a person`, { count: needsYou })] : [];
+const moreWaits = ({ project: old }, { project: { needsYou } }) => needsYou !== null && needsYou > (old.needsYou ?? needsYou);
+function needsOf({ at, project: { needsYou } }, more) {
+  return more ? [momentOf(at, 'needs', 'needs', null, 'warn', `${count(needsYou, 'thing')} ${needsYou === 1 ? 'waits' : 'wait'} for a person`, { count: needsYou })] : [];
 }
 
 /**
@@ -211,8 +212,11 @@ export function worldMoments(was, is) {
   if (!is.parts) return momentsOf(was, is);
   // A world shows one landing, so what happens to another one is told by its tasks alone.
   const shown = (key) => !b.landing || [a.landing?.key, b.landing.key].includes(key);
-  const out = is.parts.flatMap((part) => { const old = was.parts.find((x) => x.state.project.key === part.state.project.key); return old?.readable && part.readable ? momentsOf(old, part, shown, b.landing?.key) : []; });
-  return [...out.filter((m) => m.kind !== 'needs'), ...needsOf(a, b)].sort((x, y) => x.time - y.time);
+  const before = (part) => was.parts.find((x) => x.state.project.key === part.state.project.key);
+  const out = is.parts.flatMap((part) => { const old = before(part); return old?.readable && part.readable ? momentsOf(old, part, shown, b.landing?.key) : []; });
+  // The sum also grows when a number that nobody knew is known again, so each project is compared with itself; the call tells the sum.
+  const more = is.parts.some((part) => { const old = before(part); return old && moreWaits(old.state, part.state); });
+  return [...out.filter((m) => m.kind !== 'needs'), ...needsOf(b, more)].sort((x, y) => x.time - y.time);
 }
 function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.key) {
   const a = was.state, b = is.state, out = [], add = (...told) => out.push(momentOf(b.at, ...told));
@@ -268,7 +272,7 @@ function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.k
     if (l.step !== null && l.step !== old.step) add('landing-step', 'landing', 'landing', 'plain', `The landing is at “${l.stepName}”`, { step: l.step });
   }
   for (const e of fresh.filter((x) => x.kind === 'version')) add('release', `version:${e.release}`, 'version', 'good', told(e, is.project).text, { version: e.release, tasks: [] }, e.at);
-  return [...out, ...needsOf(a, b)].sort((x, y) => x.time - y.time);
+  return [...out, ...needsOf(b, moreWaits(a, b))].sort((x, y) => x.time - y.time);
 }
 
 /** The tasks the moments tell as done, for the list of finished work: it must hold a task before a moment speaks of it. */

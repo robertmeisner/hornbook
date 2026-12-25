@@ -413,7 +413,8 @@ The stage does the rest. It writes the words, chooses who gets a label when ther
 - **Many equal moments make one big show.** `nth` counts the moments of one kind at one place within a breath. Show number 1 large and the others small, or eight agents that stop in
   one second become one white spot. An agent that ended is no longer in `state.agents`, but your cast still knows where it was. Leave out a kind of moment you do not know.
 - **It grows with the work.** Try no agent and twenty, one task and four hundred: a pile looks like a pile and still fits. Where hundreds of things stand, give each a simpler shape, so that the picture
-  stays under the [limits](#limits).
+  stays under the [limits](#limits). When there are more open tasks than you can draw, a sign says how many are not drawn, and `things()` still names them all:
+  `new LeftOut(kit, at, text)` from `../../stage/kit/left-out.js` is that sign, and the copied example makes its own. On a phone it says only the number.
 - **Both looks are made**, not only the dark one. The light one is a page of pale lilac, not white fog.
 - **In reduced motion nothing travels, sways or pulses**, and every fact is still there. The kit does this for you. Your own motion does it too if it follows `kit.t`.
 

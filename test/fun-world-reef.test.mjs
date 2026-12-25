@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
+import { saysWhatItLeavesOut } from './fun-world-crowd.mjs';
 import { actOf, finishedWork, pageOf, THREE } from './fun-world-scene.mjs';
 import { facts } from './fun-worlds-form.mjs';
 
@@ -403,4 +404,7 @@ test('a landing that brought in one of its two tasks makes one ball', async () =
       assert.ok(live.whale.leaping, `${name}: it leaps`); assert.deepEqual(['A', 'B'].filter((key) => live.swarm.get(`task:${key}`)?.tale), ['A'], `${name}: one ball`);
     });
   }
+});
+test('with more open tasks than it draws a sign says how many are not drawn, and with fewer there is none', async () => {
+  const reef = await world(); saysWhatItLeavesOut(reef, { most: 520 }); saysWhatItLeavesOut(reef, { station: 'accept', most: 200 });
 });

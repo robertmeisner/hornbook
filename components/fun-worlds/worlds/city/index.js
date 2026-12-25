@@ -1,6 +1,7 @@
 // index.js: City at night. Work comes over the water as rooms, is drawn, built, inspected, driven over a bridge of lamps and lifted into the city, where
 // every finished task is a lit window. Where everything lies: plan.js, map.js and places.js. The towers: calendar.js and skyline.js. Tasks: works.js.
 // Agents: crew.js. The places with a name: stations.js. What happens: events.js. How a picked window is made visible: aside.js.
+import { LeftOut } from '../../stage/kit/left-out.js';
 import { Aside, SINK } from './aside.js';
 import { Bridge } from './bridge.js';
 import { feast, play, trouble, troubled } from './events.js';
@@ -43,6 +44,7 @@ class City {
     this.sights = new Sights(kit, { parts, plan, solid, crew: this.works, ways: paths });
     this.isles = new Isles(kit, { parts, plan, solid });
     this.stations = new Stations(kit, { plan, bridge, city: skyline.city, uniforms });
+    const [x, y, z] = plan.names.ready; this.crowd = new LeftOut(kit, { x, y, z: z - 6 }, 'The yards and streets hold no more houses');
     const { isle } = skyline.city; this.sky.middle = { x: (isle[0] + isle[2]) / 2, z: (isle[1] + isle[3]) / 2 };
     this.aside = new Aside(kit, skyline, uniforms.uSink.value, obstacles(plan, bridge));
     kit.lights.root.children.forEach((c) => c.layers.enable(1));
@@ -97,7 +99,7 @@ class City {
 
   // ----- for the stage -----
   things() {
-    const out = []; this.stations.things(out); this.works.things(out); this.sights.things(out); this.isles.things(out);
+    const out = []; this.stations.things(out); this.crowd.things(out, this.works.left); this.works.things(out); this.sights.things(out); this.isles.things(out);
     out.push(this.sky.thing, ...this.traffic.things(), ...this.skyline.dayThings); return out;
   }
   finishedAt() { return this.skyline ? { places: this.skyline.city.places, count: this.state.done.listed, size: 0.2 } : null; }

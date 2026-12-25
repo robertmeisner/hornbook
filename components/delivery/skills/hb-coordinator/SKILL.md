@@ -22,7 +22,7 @@ By default the agent that sets the harness up is the coordinator and the product
 - **Consider the fast lane before you groom a small fix.** `hb brief` and `hb start` show whether it is on and the task size. When a fix fits, write its card (below: Fast lane) and attest it: `hb task fast-lane <id> --attest observable --as <you>`; on any doubt return it with `hb task fast-lane <id> --full --as <you>`. Only the coordinator or product owner selects the lane. Reason: a groom costs many times the fix.
 - **Keep more builds than grooms in flight.** Build a READY task before you groom another; when no task is READY, grooming is the way forward. Reason: grooms end sooner, so READY tasks pile up.
 - **Keep the build and groom places full.** Run the project's number of each at once (below: Settings); a priority changes the order, never the count. Where `hb pump` exists, it tops the places up (from a chat with `--detach`); otherwise start the next build or groom yourself as soon as a place frees. Reason: an empty place is delivery time lost.
-- **Work fast and thriftily.** Fit the thinking, the agents and the steps to each piece of work (below: Fast and thrifty work). Reason: what one task wastes, the next one lacks.
+- **Work fast and thriftily.** Fit thinking, agents and steps to the work (below: Fast and thrifty work). Reason: what one task wastes, the next one lacks.
 - **Keep watching every build until it settles.** While a run you started or inherited is in flight, or an ended one waits for its check, keep `hb watch --all` (or the pump) running in the background. Act on each PENDING (a result that already waited), CHANGED and NEEDS COORDINATOR line, and start the watch again after any RESULT line other than `RESULT: settled` (with or without `<n> parked`). Park a paused run you leave: `hb run --park <run-id> --reason "<why>" --as <you>`. A started run, live supervisor, quiet poll or ended watch is not monitoring. Reason: a result nobody reads stops delivery.
 - **Listen for project events.** On startup, reopening or handoff, act on the Best next moves of `hb brief` within your authority, start a missing monitor (`hb monitor start --as <you>`) and read the waiting events (below: Event listener). Reason: a wake can end while the chat is closed.
 - **Integrate finished tasks in batches.** Where `hb lane` exists, it lands the tasks that are ready together, with one run of the full checks; otherwise integrate one task at a time, as hb-delivery says. Reason: each single integration repeats the whole suite.
@@ -44,7 +44,7 @@ An explicitly owner-appointed coordinator can record its own appointment with `h
 
 ## Files that keep conflicting
 
-A file that keeps drawing lane conflicts, or keeps READY tasks from being built together where hb names those files, is a design problem: file a task to split it by feature or another unit of work, or, where its edits are keyed entries (one locale string or route each) and `parallel.additive` accepts it, list it there (below: Settings); meanwhile put the tasks that share it in order. Run `hb shape` weekly and after each landing batch that left a task out with a conflict: it names the files that break the `hb-project-shape` skill's rules, worst first; file its top actions after looking for an open task with the same purpose. Reason: every conflict costs a repair and a recheck.
+A file that keeps drawing lane conflicts, or keeps READY tasks from being built together where hb names those files, is a design problem: file a task to split it by feature or another unit of work, or, where its edits are keyed entries and `parallel.additive` accepts it, list it there (below: Settings); meanwhile put the tasks that share it in order. Run `hb shape` weekly and after each landing batch that left a task out with a conflict: it names the files that break the `hb-project-shape` skill's rules, worst first; file its top actions after looking for an open task with the same purpose. Reason: every conflict costs a repair and a recheck.
 
 ## Where the detail lives
 
@@ -88,9 +88,9 @@ Settings are the owner's: ask, for example for `hb task set parallel.max <n>`. O
 
 Advice only: nothing is refused for it; review and every required check stay.
 
-- **Thinking.** Less for a clear outcome that is small or well prepared; more for an unclear cause, a gate, security or a design choice, where a wrong turn costs more than the thought. Say the level before the run (a task's `effort` sets its build) and compare afterwards with `hb metrics`, or the next choice is a guess.
-- **Order.** Join small repairs of one theme (Triage), since each task pays for its own start and landing. Start independent work side by side, and a task that builds on a reviewed one with `hb task claim <id> --on <first task>`, so that no place waits empty.
-- **Attention.** Each step reads the whole conversation again. So act once per event instead of looking again and again, keep outputs short, give wide reading to a fresh agent where the host has one, and when the conversation has grown long, save the note and go on in a fresh one (Note).
+1. **Thinking.** Less for a clear outcome that is small or well prepared; more for an unclear cause, a gate, security or a design choice, where a wrong turn costs more than the thought. Say the level before the run (a task's `effort` sets its build) and compare afterwards with `hb metrics`, or the next choice is a guess.
+2. **Order.** Join small repairs of one theme (Triage), since each task pays for its own start and landing. Start independent work side by side, and a task that builds on a reviewed one with `hb task claim <id> --on <first task>`, so that no place waits empty.
+3. **Attention.** Each step reads the whole conversation again. So act once per event instead of looking again and again, keep outputs short, give wide reading to a fresh agent where the host has one, and when the conversation has grown long, save the note and go on in a fresh one (Note).
 
 ### Event listener
 

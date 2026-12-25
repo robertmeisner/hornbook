@@ -157,15 +157,33 @@ For example, in Codex, retain the whole `exec_command` result, including its out
 
 These steps publish a version of Hornbook itself as a release on GitHub, with notes that tell readers what changed. Only the coordinator takes them. The three steps marked **owner's word** need the owner's explicit current authorization for this version; a yes to one of them is no yes to the next. Development activations and routine checks stay on isolated filesystem staging.
 
-Run the commands from the Hornbook checkout unless a step says otherwise, with `gh` signed in to github.com. `<version>` is a number such as `0.12.722`, and `<commit>` is the full id that step 4 prints.
+Run the commands from the Hornbook checkout unless a step says otherwise, with `gh` signed in to github.com. `<version>` is a number such as `0.12.722`, `<published>` is the full id of the commit that `main` on GitHub holds now, and `<commit>` is the full id that step 4 prints for the new one.
 
 1. **Let the version soak.** Run `node bin/hb.mjs soak`. It says whether the active version has done enough real work here ([soak](soak.md)). To publish without waiting, write the reason on the task.
 2. **Write the entry.** Add `## [<version>] - <date>` with its text to [CHANGELOG.md](../../CHANGELOG.md), under `## Unreleased`. Say in plain words what a reader will notice, without task numbers. Commit it on `main` on top of the activation of that version. No later activation may come between, because the version is read from `package.json` at the commit you publish.
 3. **Have the entry checked.** Somebody who did not write it compares each statement with the code. Correct the entry until they agree.
-4. **Make the public copy and sweep it.** Follow [Making a public copy of main's history](#making-a-public-copy-of-mains-history): make the copy, for example in `../hornbook-public.git`, clear every match its scan reports and have the exact copy reviewed. `git -C ../hornbook-public.git rev-parse main` prints `<commit>`, the commit to publish. The copy has commit ids of its own, so an id from this checkout does not work.
-5. **Try it as a user would.** Clone the copy into a new folder with `git clone ../hornbook-public.git <new-folder>`. With that hb, set up a new test project as the README describes, with this folder in place of the GitHub address. Then update a second test project from the last published version as the entry describes. Set `ARCHON_HOME` to a new folder for both. `hb cut` names these two trials as well.
-6. **Push `main` (owner's word).** Run `git -C ../hornbook-public.git push https://github.com/robertmeisner/hornbook.git main`. It sends that one branch and no tag. If Git refuses the push, stop and find out why; never force it.
-7. **Start the full hosted run (owner's word).** Read the entry once more first: a later correction makes a new commit, and that needs a new run. Then run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref main -f full=true` once. It tests exactly the commit that `main` holds, so push nothing more to `main` until the version is out. The run ID is the number in the run's address in Actions. After a failure, repair it locally. Once the repair has landed and is activated, it is a new version: begin again at step 1, and in step 2 give the entry the heading of that version. If nothing in the project needs a repair, start a new run or repeat all jobs, never the failed ones alone, again with the owner's word ([the hosted run](../testing.md#the-hosted-run)).
+4. **Make the public copy, scan it and have it reviewed.** Follow [Making a public copy of main's history](#making-a-public-copy-of-mains-history) from its first command to its last. The new version then stands in `../hornbook-public.git`, as a continuation of what is already public. Its last line, `main: <commit>`, names the commit to publish. The copy has commit ids of its own, so an id from this checkout does not work.
+5. **Try it as a user would.** Run `node scripts/try-public-copy.mjs ../hornbook-public.git <published>`. It needs the network, because hb downloads its tools as for any new user, and Claude Code installed, because `hb upgrade` needs it. It took two minutes when it was measured on 2026-12-25.
+   - It sets up an invented project with the new version by the commands of the README's Quickstart, switches the 3D worlds on, updates and checks that they are on. Then it sets up a second project with the published version, updates it to the new one and goes back with `hb rollback`. `hb cut` names these two trials as well.
+   - Everything lies in one new temporary folder, so your own settings and projects stay untouched. It starts no AI run and pushes only to the local remotes of the two projects.
+   - Each step prints its name and `ok`. A step that failed only because the network was gone or a download broke off is tried again up to three times, and the script says so. The first real failure ends it with exit 1, the name of the step and the folder to look into. Delete that folder when you are done. After a success the script deletes it.
+   - The script does not show what needs an agent session, such as an agent reading its rules after `hb start` or a first AI run. It also does not take special steps that the version's entry in CHANGELOG.md asks for. Try those by hand: clone the copy with `git clone ../hornbook-public.git <new-folder>`, use that hb in a new test project, and set `HOME` (on Windows `USERPROFILE` too), `HB_HOME` and `ARCHON_HOME` to new folders first. An agent session needs your sign-in, so set only the last two for it.
+6. **Push `main` (owner's word).** Name the one commit that was scanned, reviewed and tried:
+
+   ```sh
+   git -C ../hornbook-public.git push https://github.com/robertmeisner/hornbook.git <commit>:refs/heads/main
+   ```
+
+   It sends that commit with its history, no other branch and no tag. If Git refuses the push, stop and find out why; never force it. Only after the push has succeeded, let the longer commit map take the place of the old one with `mv ../hornbook-private/commits-next.tsv ../hornbook-private/commits.tsv`, and bring the private backup up to date. From now on `<commit>` is what is published, also when the version itself never comes out.
+7. **Start the full hosted run (owner's word).** Read the entry once more first: a later correction makes a new commit, and that needs a new run. Then run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref main -f full=true` once. It tests exactly the commit that `main` holds, so push nothing more to `main` until the version is out. The run ID is the number in the run's address in Actions; `gh run list --repo robertmeisner/hornbook --workflow ci.yml --limit 1` prints it too.
+   - **See that all jobs are there.** A start without `full=true` is skipped, and GitHub still counts it as completed. So look for one job for each part on each system, 15 today, such as `test (windows-latest, 2/5)`:
+
+     ```sh
+     gh run view <run-id> --repo robertmeisner/hornbook --json jobs --jq '.jobs[] | [.databaseId, .name, .status, .conclusion] | @tsv'
+     ```
+
+   - **Read the log of a finished job while the run goes on.** The number at the start of its line is the job ID. `gh run view --log` refuses until the whole run has ended, but this works: `gh api repos/robertmeisner/hornbook/actions/jobs/<job-id>/logs`.
+   - **After a failure,** repair it locally. Once the repair has landed and is activated, it is a new version: begin again at step 1, and in step 2 give the entry the heading of that version. If nothing in the project needs a repair, start a new run or repeat all jobs, never the failed ones alone, again with the owner's word ([the hosted run](../testing.md#the-hosted-run)).
 8. **Run the release check.** Run `node scripts/verify-release.mjs --run <run-id> --commit <commit>`. It reads GitHub and changes nothing there. If the version may not go out, it says why and exits 1. Otherwise it writes the release notes to a file in the system's temporary folder and prints the two commands of step 9. Read the notes.
 9. **Push the two tags and create the release (owner's word).** In the public copy, which holds the commit, run the two printed commands as they stand, right after the check:
 
@@ -227,21 +245,77 @@ Before changing visibility, verify a private backup and have an independent revi
 
 Every release still requires an owner-authorized full hosted run on the exact sanitized candidate with successful suite and smoke steps on Linux, Windows and macOS in one current attempt. Stop without this evidence. A changed candidate needs a fresh authorized full run. Advisory results never qualify.
 
-Prepare the copy locally:
+The next version continues the history that is already public, so whoever cloned the published version can simply pull the new one. Three commands make the copy, scan it and try it. They work on this computer only and push nothing; publishing the copy stays the owner's decision. The mode for a continued history needs Git 2.45 or newer.
+
+**The private files.** Keep them in a folder outside the repository, here `../hornbook-private`, and in the private backup. They hold what must never be published, so never commit them; the script refuses a file that lies inside the private repository. Each is a plain text file with one entry per line, the parts of an entry separated by one tab. Paths are written as Git writes them, from the top folder and with forward slashes.
+
+| File in `../hornbook-private` | One line holds | Needed |
+| --- | --- | --- |
+| `commits.tsv` | private commit id, tab, public commit id, both in full, for every commit that is public | always; the script writes the next one |
+| `map.tsv` | private text, tab, its replacement, such as the owner's private e-mail address and the GitHub no-reply address | always |
+| `leave-out.txt` | a path that stays private, or a folder ending in `/` with everything in it | when something stays out; `docs/costs.md` always does |
+| `public-files.tsv` | a path, tab, the file that holds its public version | when a file has another version in public |
+| `messages.tsv` | private commit id, tab, the file that holds the whole new message | when a message has to be replaced |
+| `words.txt` | a word or phrase that must not appear, for the scan only | when the map does not name every private word |
+
+A file named in `public-files.tsv` or `messages.tsv` is read from the folder of the list. If `commits.tsv` is lost, take it from the backup: without it the public history cannot be continued.
+
+**1. Fetch what is public.** The first command is for the first time, the second for every time. The third prints `<published>`:
 
 ```sh
-node scripts/export-public-history.mjs --map ../private-map.tsv [--public <text>]... . ../hornbook-public.git
+git clone https://github.com/robertmeisner/hornbook.git ../hornbook-published
+git -C ../hornbook-published fetch origin
+git -C ../hornbook-published rev-parse origin/main
 ```
 
-The public copy keeps main's whole history, because that history shows how hb delivers work (DH-2384). The script writes a new bare repository holding main's commits in order, with their messages and author and committer dates, and the release tags (`1.2.3` or `v1.2.3` names that point into main). Every other branch, every other tag and the `hb/backlog` ledger stay out, and commit and tag signatures and Git replacement objects are not carried. `docs/costs.md` is left out of every commit and its file versions are never read. The script changes nothing in the source and pushes nothing; publishing the copy stays the owner's decision.
+**2. Make the copy.** `../hornbook-public.git` and `commits-next.tsv` must not exist yet, so delete what the version before left in `../hornbook-public.git`. If a `commits-next.tsv` is still there although its `main` was pushed, it first has to take the place of `commits.tsv`. Leave out the options whose file you do not need:
 
-The map file holds one pair per line: the private text, a tab, and its replacement, such as the owner's private e-mail address and the GitHub no-reply address. Keep it outside the repository, like the scan's list: the script refuses a map file inside the source. Each private text is replaced in author, committer and tagger identities, messages, file names and text file versions. Matching is by substring, longest private text first, in one pass, so an address is replaced whole before its shorter domain and a replacement is never matched again. One map line covers a private text's other spellings: it matches in any letter case (the letters A to Z), even inside longer words, so choose distinctive map texts; and each backslash or slash in it matches a slash, a backslash or a run of backslashes such as the doubled one in code strings. The replacement keeps the letter case the map gives it, and each of its separators is written as the matched text's first one, so a doubled-backslash string stays doubled; a private text without a separator gets its replacement exactly as written. Other path forms, such as `/mnt/c/...` or encoded separators, need their own map line or a map line for the shared part, and the `--public` texts are still removed only as written. File versions holding a NUL byte are binary: they are copied unchanged and counted as skipped.
+```sh
+node scripts/export-public-history.mjs --continue <published> \
+  --commits ../hornbook-private/commits.tsv --commits-out ../hornbook-private/commits-next.tsv \
+  --map ../hornbook-private/map.tsv --leave-out ../hornbook-private/leave-out.txt \
+  --public-files ../hornbook-private/public-files.tsv --messages ../hornbook-private/messages.tsv \
+  . ../hornbook-published ../hornbook-public.git
+```
 
-The script then scans what it wrote with the scan's rules above, with the map's private texts as the `term` list. A `--public <text>`, given once per text, is a text the maintainer reviewed as not private, such as an AI co-author service address in commit trailers or a placeholder home path in tests; the scan removes it from each line before it looks. Each match prints as its place and category, never its value: `<commit> author: email`, `<commit> message:<line>: home-path`, `<commit> <path>:<line>: term`, or `tag <name> ...` for a tag, where `<commit>` is the commit's id in the source and a file name that itself matched is printed as `(file with a private name)`. A line with the copy's commit and release tag counts and a count line follow.
+It writes a new bare repository whose `main` is the published history and one public commit for each commit of the private `main` that is not public yet, merges included. Each new commit carries the change its private commit made, so an edit that exists only in public stays. Author, committer and dates are kept, with the private texts replaced; signatures are not carried. The lists count from the first new commit on, also for a text or path you have just added. What is already published is never rewritten. The copy holds only `main`, with no tag and no private commit, and the same input gives the same commit ids.
 
-The script exits 0 when the scan finds nothing, 1 when it finds matches and 2 on a refusal or error. It refuses, writing nothing, an existing destination, a destination inside the source checkout, a map file inside the source checkout and a malformed map line, which it names by its line number only. A failure partway leaves the destination, says it is incomplete and exits 2; the script deletes no folder, so remove that destination before the next run. On main it takes about five minutes on the build machine (measured once, 2026-12-18).
+It ends with `copy: <number> new commits after <published>` and `main: <commit>`. With nothing new it says so and writes nothing. A `note:` names a line of `leave-out.txt` that matches no file: look for a typing error, because that file would be published. The script stops with exit 2, the reason and no copy when it would have to guess:
 
-Commit ids that messages and files cite keep naming the old commits: the copy's commits get new ids, and the cited ids are not rewritten. A replaced text inside a hash-pinned fixture, such as `test/fixtures/probe/jev-acceptance.json`, breaks that fixture's check in the copy, so such a fixture is cleaned on main first, through its own task, before the copy is made for publication.
+- *The published commit is not in the commit map,* or a commit that should be public has no place in it: `commits.tsv` is not the newest one. Take the `commits-next.tsv` of the last push.
+- *A merge conflicts:* it names the commit and the file. Give that file a public version in `public-files.tsv`.
+- *A list cannot be used:* it names the option and the line number, never the text.
+
+**3. Scan what is new.** It goes through every commit after `<published>`, so it also finds a file that came and went:
+
+```sh
+node scripts/scan-public-range.mjs --map ../hornbook-private/map.tsv --list ../hornbook-private/words.txt \
+  --public <reviewed text> ../hornbook-public.git <published>
+```
+
+It looks at added lines, file names, messages, names and addresses, and the bytes of added or changed binary files. It looks for home folder paths and e-mail addresses by [the scan's rules](#scanning-for-private-material), the private texts of the map, the words of each `--list` file and the name of this computer. `--public`, given once per text, skips a text that was reviewed as not private, such as the AI co-author's service address in commit messages, a placeholder home path in tests, or a replacement that contains its own private text.
+
+Each match prints as commit, place and category, never the text. Exit 0 means no match, 1 means matches, and 2 that something could not be read or that the published commit is not an ancestor of the new one. For each match, add a line to the right list, or a `--public` text if it is not private. After a change to a list, delete `../hornbook-public.git` and `commits-next.tsv` and go back to 2.
+
+A line ending in `binary file, look at it` is no match and does not change the exit code. Words in the compressed parts of a picture or an archive are not found, so open each such file yourself: `git -C ../hornbook-public.git show <commit from the line>:<path> > <new file>`.
+
+**4. Have the exact copy reviewed.** The independent reviewer reads what `git -C ../hornbook-public.git log -p -c <published>..main` shows, and the binary files. A copy made again after the review is another copy if `main: <commit>` names another id, and needs its own review.
+
+**5. Try it.** Run `node scripts/try-public-copy.mjs ../hornbook-public.git <published>`. Step 5 of [Publishing a version](#publishing-a-version) says what it does, what it needs and what it does not show. This is the last command before the push.
+
+**How texts are replaced.** Each private text of the map is replaced in names and addresses, messages, file names and text files. Matching is by substring, longest private text first, in one pass, so an address is replaced whole before its shorter domain and a replacement is never matched again. One map line covers a private text's other spellings: it matches in any letter case (the letters A to Z), even inside longer words, so choose distinctive map texts; and each backslash or slash in it matches a slash, a backslash or a run of backslashes such as the doubled one in code strings. The replacement keeps the letter case the map gives it, and each of its separators is written as the matched text's first one, so a doubled-backslash string stays doubled; a private text without a separator gets its replacement exactly as written. Other path forms, such as `/mnt/c/...` or encoded separators, need their own map line or a map line for the shared part, and the `--public` texts are skipped only as written. Files holding a NUL byte are binary: their contents are copied unchanged.
+
+**Writing the whole history anew.** Without `--continue` the same script writes all of main's history from its first commit, with new ids for every commit (DH-2384). That is for a repository that has no public history yet. The existing public repository is always continued: in a history written anew every commit gets another id as soon as a list has changed since the last version, so it no longer contains the published commit and Git refuses to push it.
+
+```sh
+node scripts/export-public-history.mjs --map ../hornbook-private/map.tsv [--public <text>]... . ../hornbook-public.git
+```
+
+This mode also carries the release tags (`1.2.3` or `v1.2.3` names that point into main), replaces private texts in their taggers and messages, and leaves out `docs/costs.md`, every other branch and tag and the `hb/backlog` ledger. It scans what it wrote with the scan's rules above and prints each match as its place and category, never its value: `<commit> author: email`, `<commit> message:<line>: home-path`, `<commit> <path>:<line>: term`, or `tag <name> ...` for a tag, where `<commit>` is the commit's id in the source and a file name that itself matched is printed as `(file with a private name)`. A line with the copy's commit and release tag counts and a count line follow; binary files are counted as skipped.
+
+It exits 0 when the scan finds nothing, 1 when it finds matches and 2 on a refusal or error. It refuses, writing nothing, an existing destination, a destination or a map file inside the source checkout and a malformed map line, which it names by its line number only. A failure partway leaves the destination, says it is incomplete and exits 2; remove that destination before the next run. On main it takes about five minutes on the build machine (measured once, 2026-12-18). Neither mode changes anything in the source.
+
+**In both modes,** commit ids that messages and files cite keep naming the private commits: the copy's commits get new ids, and the cited ids are not rewritten. A replaced text inside a hash-pinned fixture, such as `test/fixtures/probe/jev-acceptance.json`, breaks that fixture's check in the copy, so such a fixture is cleaned on main first, through its own task, before the copy is made for publication.
 
 ## Building a Bun-compiled hb
 

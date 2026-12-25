@@ -375,7 +375,8 @@ function directTests(cwd, roots, graph, base) {
 // HB_QUICK_PASS_TREE is the tree whose quick tier passed in the stop check, so a repeat of those files costs nothing here.
 // DH-2846: with noFailedCheck (the gate's HB_NO_FAILED_CHECK) what does not fit the time budget of test-seconds.mjs is in leftOut
 // and runs at the landing. Never left out are the closest files (changed test files, the test of a changed module's own name and
-// the tests whose text names a changed script or module), the quick tier and files without a measured time.
+// the tests whose text names a changed script or module), the quick tier, files without a measured time
+// and the ALWAYS_RUN files of test-seconds.mjs.
 export function changedSelection(base, cwd = process.cwd(), quickPassTree = null, noFailedCheck = false) {
   const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   if (!base) return null;

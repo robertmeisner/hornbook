@@ -70,7 +70,7 @@ hb upgrade
 7. When it is to activate the release (not under `--no-activate`), it replays the project's 20 most recent recorded runs under the candidate's gates, as `hb replay` does. A replay with a difference refuses the activation, as described below.
 8. Only if the checks pass, it prints the release plan and makes the new release active.
 
-A download or a registration that fails stops the upgrade like a failed check: it exits 1, names the tool with its version, or the providers, and the cause, activates nothing and restores the manifest, lock and package metadata. Run `hb upgrade` again; it fetches only what is missing, because what was already downloaded or registered stays on this computer. `--locked` and `--no-activate` download and register too.
+When a registration meets a short outage, such as an answer 503, hb says so and tries it up to three times. A download or a registration that still fails stops the upgrade like a failed check: it exits 1, names the tool with its version, or the providers, and the cause, activates nothing and restores the manifest, lock and package metadata. Run `hb upgrade` again; it fetches only what is missing, because what was already downloaded or registered stays on this computer. `--locked` and `--no-activate` download and register too.
 
 `hb release` and the pump download and register nothing: there, a tool this computer lacks fails the checks, and `hb tools --ref <ref>` installs it first.
 

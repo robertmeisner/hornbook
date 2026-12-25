@@ -14,7 +14,7 @@ You need `hb`, Node.js 24 or newer, git, and a browser that can draw 3D. You nee
 4. **Look at the hard moments.** Choose **Something failed**, **A big pile of work**, **Several projects** and **A project just begun**. A person should see within a second what is wrong and what waits for them. Make the window as narrow as a phone too.
 5. **Check it.** In a second terminal, `hb world check pond` reads your files, plays every moment to your world and says in plain words what to change. Repeat it until it finds nothing that must be changed. It does not see the picture, so step 4 stays yours.
 6. **Take its picture.** Add `?picture=1&size=640x400&moment=busy` to the address of step 2. Your world now stands alone in the upper left corner, 640 pixels wide and 400 high. Wait until it is drawn, take a screenshot of that part, make it 320 × 200 pixels, and save it as JPEG with at most 25 KB over `pond/thumb.jpg`; [the browser can do that](#take-and-shrink-the-picture). Until you do, your world wears the picture of the example.
-7. **Give it a name.** Write into `pond/world.json` what it is called, with at most 24 letters, and one sentence about it, with at most 90: `{ "name": "Lantern pond", "about": "Tasks float as lanterns from leaf to leaf." }`. Run the check once more.
+7. **Give it a name.** Write into `pond/world.json` what it is called, with at most 24 letters, and one sentence about it, with at most 90: `{ "name": "Lantern pond", "about": "Tasks float as lanterns from leaf to leaf.", "sound": "water" }`. `sound` is the quiet background people hear under your world once they [switch sound on](ui-fun-mode.md#hear-a-world): `water`, `paper`, `city`, `space`, `wood` or `morning`. Leave it out, and your world has no background; the short sounds for events are heard in every world. Run the check once more: it also says when a background is not one of the six.
 8. **Add a licence and make a repository.** Put a file named `LICENSE` into the folder; [Licences](#licences) says which. Then run `git init`, `git add .` and `git commit -m "Lantern pond"` in the folder. To share it, push it to any git host. Your folder may also hold a `README.md`: notes are not part of the world.
 9. **Add it to a project.** In a folder where a project uses hb, run one of these, then `hb upgrade`:
 
@@ -53,6 +53,7 @@ A world gets the facts of the page and draws them. It runs in a closed frame of 
 
 - It cannot reach the internet, the panel, your files or anything the browser has stored.
 - It cannot start, stop or change work.
+- It brings no sounds of its own. The page plays them for it.
 - It loads the library `three`, the files of its own folder and the small helpers of the stage, and nothing else.
 - When it breaks or gives no sign for ten seconds, the plain page is back. A world made to keep the browser busy without end can still make the page stand still; close the tab then.
 

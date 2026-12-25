@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.796 218b5bf451ecefbe3ca8e9774d2dafc6218edc9986750c920be16986cf649fd5
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.797 2e74f79b9136dd85c26b91ffb0ffb83c2f20c62744535e5574ce98e627c00cbc
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -90,7 +90,7 @@ nodes:
 
       - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
-      - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use.
+      - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
       - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
       - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override. Cases that only read share one fixture.
@@ -152,7 +152,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.796 218b5bf451ecefbe3ca8e9774d2dafc6218edc9986750c920be16986cf649fd5
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.797 2e74f79b9136dd85c26b91ffb0ffb83c2f20c62744535e5574ce98e627c00cbc
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

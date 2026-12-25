@@ -48,6 +48,10 @@ export function addedLines(file, { begin, line }) {
   };
 }
 
+// Whether a line of the run journal puts its run at work: its launch, or a resume that Archon took. An adoption only names
+// the run whose work a new one took over, the new one has its own launch, and a recovery that is tried or failed starts nothing.
+export const startsRun = (row) => Boolean(row.launch) || (row.recovery === 'resume' && row.state === 'started');
+
 const LIMIT = 'It waits for the provider limit to reset.', ANSWER = 'It waits for an answer.';
 
 // The last word of the run journal on each run: { state: 'work' | 'stopped' | 'ended', at, reason, verdict, launch,
@@ -64,8 +68,8 @@ export function journalReader(dir) {
         const set = (state, more) => Object.assign(run, { state, at: row.at ?? run.at, reason: null, verdict: null }, more);
         if (row.profile?.id) run.profile ??= row.profile;
         if (typeof row.artifacts === 'string') run.artifacts = row.artifacts;
-        if (row.launch) { run.launch ??= row; set('work'); }
-        if (row.recovery) set('work');
+        if (row.launch) run.launch ??= row;
+        if (startsRun(row)) set('work');
         if (row.quotaStop) set('stopped', { reason: LIMIT });
         if (row.decisionWait) set('stopped', { reason: ANSWER });
         if (row.verdict === 'paused') set('stopped', { reason: run.reason ?? ANSWER });

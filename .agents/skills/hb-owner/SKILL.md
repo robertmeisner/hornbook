@@ -34,7 +34,7 @@ A human or agent owner or ledger-wide owner delegate can change settings and rol
 - `hb task set parallel.max|parallel.additive|parallel.exclusive|parallel.sequences|integration|fastLane|taskSize|taskLimits|goalFit|maxRunChars|pumpConfirm|keepQuotes|admission <val> --channel "<why>" --as <you>`
 - `hb task role-default <role>=<value> --channel "<why>" --as <you>` for `po`, `coordinator` or `implementer`.
 
-`admission` defaults to `auto`: `hb deliver` admits launches below `parallel.max` and rechecks capacity for integration. `declared` needs a typed declaration per launch. Coordinator and PO defaults may also set `parallel.additive`, `parallel.sequences` (numbered files) and `parallel.exclusive` (replaces defaults). `keepQuotes: false` (default `true`) makes handovers and role defaults store a summary, not the words. Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings.
+`admission` defaults to `auto`: `hb deliver` admits launches below `parallel.max` and rechecks capacity for integration. `declared` needs a typed declaration per launch. Coordinator and PO defaults may also set `parallel.additive`, `parallel.sequences` (numbered files) and `parallel.exclusive` (replaces defaults). `keepQuotes: false` (default `true`) stores decisions from the chat as a summary, not the words. Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings.
 
 ## What you never do
 

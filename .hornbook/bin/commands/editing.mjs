@@ -609,7 +609,7 @@ export default {
     const n = /^[1-9]\d*$/.test(String(opts.question ?? '')) ? Number(opts.question) : null;
     const flat = (v) => scrub(String(v ?? '')).replace(/\s+/g, ' ').trim();
     const decision = flat(opts.decision);
-    if (!id || !n || !decision) throw new Error('usage: answer <id> --question <n> --decision <text> [--person human:<name> --words "<their words>" --source "<where and when>"] --as <po, owner or coordinator>');
+    if (!id || !n || !decision) throw new Error('usage: answer <id> --question <n> --decision <text> [--person human:<name> --words "<their words>" --source "<where and when>"] --as <po, owner or coordinator> (with keepQuotes false, --summary "<your account of the decision>" in place of --words)');
     const actor = makeActor(opts, call.env);
     const said = chatWords(opts);
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
@@ -630,7 +630,8 @@ export default {
       const at = items[n - 1];
       if (at === undefined) throw refuse(`${id} has no question ${n}; Open Questions holds ${items.length}; nothing written`);
       if (!/^- \[ \]/.test(lines[at])) throw refuse(`question ${n} of ${id} is already answered; nothing written`);
-      const words = said ? `; ${said.person} said "${flat(said.words)}" (${flat(said.source)})` : '';
+      const words = !said ? '' : said.summary === undefined ? `; ${said.person} said "${flat(said.words)}" (${flat(said.source)})`
+        : `; summary of ${said.person}'s decision: "${flat(said.summary)}" (${flat(said.source)})`;
       lines[at] = `${lines[at].replace(/^- \[ \]/, '- [x]')} - decision (${actor.id}, ${date}): ${decision}${words}`;
       return { message: `Answer to question ${n} of ${id}`, result: t.version, changes: [[t.file, `${text.slice(0, begin)}${lines.join('\n')}${text.slice(end)}`]] };
     });

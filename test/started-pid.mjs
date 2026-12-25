@@ -33,7 +33,7 @@ export function startTimeOf(pid) {
 
 // Ends the process the recorded time still names, and nothing when it does not. A stand-in process object follows the
 // live process, so endTree's bounded waits end with it; a successful return means the stop was attempted, not that every
-// process has exited. On Linux this reaches the recorded process and its group only if it leads that group.
+// process has exited. On Linux this reaches the recorded process, its linked descendants, and its group only if it leads that group.
 export async function endRecordedPid(pid, recorded, { graceMs } = {}) {
   if (typeof recorded !== 'string' || startTimeOf(pid) !== recorded) return false;
   await endTree({ pid, signalCode: null, get exitCode() { return alive(pid) ? null : 0; } }, { graceMs });

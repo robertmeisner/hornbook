@@ -57,6 +57,9 @@ write('components/workflows/demo/notes.md', '# notes\n');
 write('test/workflow-about-shipped.test.mjs', '\n');
 write('test/workflow-about.test.mjs', '\n');
 write('test/dh-29-guide.test.mjs', '\n');
+// A 3D world with its two tests, what every world stands on, and one of the tests that read all of it.
+for (const file of ['worlds/popup/index.js', 'stage/kit/ease.js', 'sample.js']) write(`components/fun-worlds/${file}`, '\n');
+for (const name of ['fun-world-popup', 'fun-world-popup-drawn', 'fun-stage-kit']) write(`test/${name}.test.mjs`, '\n');
 write('components/backlog/task.mjs', '\n');
 write('components/backlog/lib/cache.mjs', '\n');
 write('test/backlog-overlap.test.mjs', '\n');
@@ -126,6 +129,16 @@ test('a changed update report selects the test that starts hb diff', () => {
 test('a changed page of the panel manual selects the tests that read the manual pages', () => {
   change('docs/guide/manual/tasks.md', '# changed\n', 'change a manual page');
   assert.deepEqual(changedSelection(base, dir).files, MANUAL_READERS);
+});
+
+test('a changed 3D world selects both of its tests, and the stage or the sample facts only the one without a browser', () => {
+  const [kit, plain, drawn] = ['fun-stage-kit', 'fun-world-popup', 'fun-world-popup-drawn'].map((name) => `test/${name}.test.mjs`);
+  change('components/fun-worlds/worlds/popup/index.js', '// changed\n', 'change a world');
+  assert.deepEqual(changedSelection(base, dir).files, [kit, drawn, plain].sort());
+  for (const file of ['stage/kit/ease.js', 'sample.js']) {
+    change(`components/fun-worlds/${file}`, '// changed\n', `change ${file}`);
+    assert.deepEqual(changedSelection(base, dir).files, [kit, plain], file);
+  }
 });
 
 test('a changed release build or project setup reader selects the trial driver test', () => {

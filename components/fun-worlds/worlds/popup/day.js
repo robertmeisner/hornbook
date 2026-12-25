@@ -61,10 +61,6 @@ export class OpenDay {
     this.day = null;
     this.book.toNow(instant);
   }
-  /** Is a place away because another spread is open? */
-  away(place) {
-    return place.y < GONE / 2;
-  }
   view() {
     const { W, D, tall } = this.layout;
     return {

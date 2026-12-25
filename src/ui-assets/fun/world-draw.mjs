@@ -19,7 +19,7 @@ const command = (text) => `<span class="fun-command"><code>${text.split(' ').map
 // The first line stands open with what the person fills in marked, and the rest is folded; the button copies both.
 const prompt = ({ name, text, blanks }) => {
   const [first, ...rest] = text.split('\n'), marked = (s) => blanks.reduce((html, blank) => html.replaceAll(escape(blank), `<mark>${escape(blank)}</mark>`), escape(s));
-  return `<div class="fun-prompt"><b>${escape(name)}</b><details><summary>${marked(first)}</summary>${marked(`\n${rest.join('\n')}`)}</details><button type="button" data-copy aria-label="Copy the text: ${escape(name)}">Copy</button></div>`;
+  return `<div class="fun-prompt"><b>${escape(name)}</b><details><summary>${marked(first)}\n</summary>${marked(rest.join('\n'))}</details><button type="button" data-copy aria-label="Copy the text: ${escape(name)}">Copy</button></div>`;
 };
 const adding = (off, prompts) => `<li class="fun-add"><b>Add a world</b><span class="fun-quiet">Copy a text for your agent and fill in what is marked.</span>${prompts.map(prompt).join('')}`
   + `<details class="fun-typed"><summary>Type the commands yourself</summary><p>In the folder of a project:</p>${off ? `<p>Switch on the worlds that come with hb:</p>${command('hb component enable fun-worlds')}${command('hb upgrade')}` : ''}`

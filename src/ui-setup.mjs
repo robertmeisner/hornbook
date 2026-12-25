@@ -791,7 +791,7 @@ div.setup{display:grid;gap:18px}
 .setup-problems{margin:8px 0 0;padding:10px 14px 10px 30px;border:1px solid color-mix(in srgb,var(--warn) 22%,transparent);border-radius:var(--radius);background:var(--warn-bg);color:var(--warn);font-size:var(--text-sm);overflow-wrap:anywhere}
 .setup-problems li+li{margin-top:4px}
 .setup-problems .who{font-weight:600}
-.hand-over button{min-height:28px;margin-left:4px;padding:0 var(--space-3);border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--panel);color:var(--text);font:inherit;font-size:var(--text-xs);cursor:pointer}
+.hand-over button{min-height:28px;padding:0 var(--space-3);border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--panel);color:var(--text);font:inherit;font-size:var(--text-xs);cursor:pointer}
 .hand-over button:hover{border-color:var(--accent)}
 .hand-text:not([hidden]){display:block;margin:var(--space-2) 0;white-space:pre-wrap;color:var(--text)}
 .setup .to-repair{display:block;margin-top:3px;font-size:var(--text-xs);font-weight:600;color:var(--warn)}

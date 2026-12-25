@@ -94,7 +94,7 @@ Click it to open the landing's page with every step and check.
 
 ### What it shows
 
-**3D worlds** beside the headline lists the plain page and the 3D worlds, each with a small picture, its name and one sentence. A world draws the agents, tasks, stations and landing behind the words of the page, of one project or of all projects together. The button is always there, and over a world it names the one that is shown. The list ends with the commands that add a world from git or switch on the worlds that come with hb; `hb guide ui-fun-worlds` tells more. Once one project has switched those on, every project here can be seen in them, alone or together. A world that a project added is only for that project. An added world says where it comes from.
+**3D worlds** beside the headline lists the plain page and the 3D worlds, each with a small picture, its name and one sentence. A world draws the agents, tasks, stations and landing behind the words of the page, of one project or of all projects together. The button is always there, and over a world it names the one that is shown. The list ends with two texts for your agent, one that adds a world from an address and one that makes a new one from a wish. The commands that add a world from git or switch on the worlds that come with hb are folded under them; `hb guide ui-fun-worlds` tells more. Once one project has switched those on, every project here can be seen in them, alone or together. A world that a project added is only for that project. An added world says where it comes from.
 
 ### The rule
 
@@ -102,7 +102,7 @@ A world is told the same facts as the plain page and can change nothing. When it
 
 ### How to use it
 
-Choose a world, then choose a thing in it to read about it and to open its page. **Everything here** lists the same things for the keyboard, **What the signs mean** explains the world's signs, and **Hide the words** folds the page away. The sound button beside it switches on a quiet background and a short sound for each new version, landing, failed test, finished task and need for a person; **Sound waits for a click** means that the browser plays nothing before you press it. It is silent while the tab is hidden, and softer while the last day is played. With reduced motion only the background is heard then. A world fills the window; **Back to Live** at the top leads back to the page with the menu. The choice of project beside it opens another project, or all projects, in the same world.
+To get another world, press **Copy** beside one of the two texts, paste it to your agent and fill in the marked part. Choose a world, then choose a thing in it to read about it and to open its page. **Everything here** lists the same things for the keyboard, **What the signs mean** explains the world's signs, and **Hide the words** folds the page away. The sound button beside it switches on a quiet background and a short sound for each new version, landing, failed test, finished task and need for a person; **Sound waits for a click** means that the browser plays nothing before you press it. It is silent while the tab is hidden. While you play the last day, the short sounds are softer. With reduced motion only the background is heard then. A world fills the window; **Back to Live** at the top leads back to the page with the menu. The choice of project beside it opens another project, or all projects, in the same world.
 
 ## In the last ten minutes
 

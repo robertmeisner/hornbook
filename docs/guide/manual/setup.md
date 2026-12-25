@@ -20,7 +20,7 @@ The list joins what `hb doctor` reports with each account or key that this proje
 
 ### How to use it
 
-Read this line first. Do the steps marked "A person" yourself, and give the others to your agent. The page repairs nothing. When a step is done, run `hb doctor` to see that it helped; the page shows it after a restart, once the result it kept is more than 15 minutes old.
+Read this line first. Do the steps marked "A person" yourself, and give the others to your agent: **Copy for an agent** copies a text with the project, the fault, the step and the check, ready to paste. The page repairs nothing. When a step is done, run `hb doctor` to see that it helped; the page shows it after a restart, once the result it kept is more than 15 minutes old.
 
 ## How your work runs
 

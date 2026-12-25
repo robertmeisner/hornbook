@@ -186,6 +186,10 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
       assert.deepEqual(await see(inWorld), { pick: true, at: '/p/shop/live', shown: '3D worlds Example world', kept: '_template' });
       await see(to('fun-project', '/p/mill/live'));
       assert.deepEqual(await across(see, at('/p/mill/live?world=_template', inWorld)), { pick: true, at: '/p/mill/live', shown: '3D worlds Example world', kept: '_template' }, 'the other project, which has not switched the worlds on');
+      await see(() => { setTimeout(() => history.back()); return true; });
+      assert.equal((await across(see, at('/p/shop/live', inWorld))).at, '/p/shop/live', 'after Back the choice names the project that is shown');
+      await see(to('fun-project', '/p/mill/live'));
+      assert.equal((await across(see, at('/p/mill/live?world=_template', inWorld))).at, '/p/mill/live', 'and the other project can be chosen again');
       await see(to('fun-project', '/live'));
       assert.deepEqual(await across(see, at('/live', around)), { ...beside, kept: '_template' }, 'all projects are the plain page, and the choice is kept');
       assert.equal(await see(() => (document.getElementById('fun-project').checkVisibility() ? 'two' : 'one')), 'one', 'beside the menu one choice of project is enough');

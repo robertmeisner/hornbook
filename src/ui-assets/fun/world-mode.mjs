@@ -39,7 +39,8 @@ export async function worldMode({ stage, changed }) {
   mark(world.id);
   byId('fun-shown').textContent = world.name;
   // Another project opens in this world, also when it was opened by its address; all projects are a page without one.
-  projects.addEventListener('change', () => { keep(world.id); location.assign(projects.value === addressOf() ? projects.value : `${projects.value}?world=${encodeURIComponent(world.id)}`); });
+  // The choice goes back to its own project first, or the browser's Back would show this page under the name of the other.
+  projects.addEventListener('change', () => { const next = projects.value; projects.value = addressOf(project); keep(world.id); location.assign(next === addressOf() ? next : `${next}?world=${encodeURIComponent(world.id)}`); });
   const system = matchMedia('(prefers-color-scheme: light)'), theme = () => document.documentElement.dataset.theme;
   const look = () => (['light', 'dark'].includes(theme()) ? theme() : system.matches ? 'light' : 'dark');
   const over = worldPage({

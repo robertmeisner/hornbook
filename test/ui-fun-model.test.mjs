@@ -19,14 +19,35 @@ const now = (...projects) => ({ at: '2026-12-20T10:00:00.000Z', computer: { cpu:
 const at = '2026-12-20T09:59:59.000Z';
 const kinds = (before, after) => moments(now(project(before)), now(project(after))).map((m) => m.kind);
 
-test('the sentence says how many agents work, what lands and what is wrong, and rests when nothing runs', () => {
+test('the sentence says how many agents work, what lands and what is wrong', () => {
   made(sentence, 'in one sentence what is going on');
-  assert.equal(sentence(now(project())), 'Nothing is running: the agents rest.');
+  assert.equal(sentence(now(project())), 'No workflow is running.');
   assert.equal(sentence(now(project({ runs: [run('a')] }))), '1 agent is at work.');
   assert.equal(sentence(now(project({ runs: [run('a'), run('b')], landing: landing() }), project({ key: 'b', runs: [run('c')] }))), '3 agents are at work and 1 landing is under way.');
   assert.equal(sentence(now(project({ runs: [run('a'), run('b', { stopped: 'It waits for an answer.' })], landing: landing({ failures: ['test/a.test.mjs'] }), waiting: 2 }))),
     '1 agent is at work and 1 landing is under way, 1 test file has failed, 1 agent has stopped and 2 things wait for a person.');
-  assert.equal(sentence(now(project({ name: 'Shop', runs: null }))), 'Nothing is running that hb ui knows of; the runs of Shop are not known.');
+  assert.equal(sentence(now(project({ name: 'Shop', runs: null }))), 'No workflow is running that hb ui knows of; the runs of Shop are not known.');
+});
+
+// DH-2946: without a run the sentence says what waits to be built, and no more than hb knows of the agents.
+const ready = (n, name = 'DH') => Array.from({ length: n }, (_, i) => ({ id: `${name}-${i + 10}`, title: 'Six', stage: 'READY', priority: null, holder: null }));
+test('without a run the sentence says how many tasks are ready to be built, the number at the station', () => {
+  const idle = (a, b) => now(project({ tasks: [...ready(a), { ...ready(1, 'ID')[0], stage: 'IDEA' }] }), project({ key: 'shelf', name: 'shelf', tasks: ready(b, 'SH') }));
+  const atStation = (state) => /data-key="station:Ready".*?<b[^>]*>(\d+)</s.exec(draw(state))?.[1];
+  for (const [a, b, says] of [[0, 0, 'No workflow is running.'], [1, 0, 'No workflow is running, and 1 task is ready to be built.'], [9, 5, 'No workflow is running, and 14 tasks are ready to be built.']]) {
+    assert.equal(sentence(idle(a, b)), says);
+    assert.equal(atStation(idle(a, b)), String(a + b), 'the station has the same number');
+  }
+  const landed = now(project({ tasks: ready(2), landing: landing({ tasks: [] }) }));
+  assert.equal(sentence(landed), 'No workflow is running, and 2 tasks are ready to be built.');
+  assert.equal(sentence(now(project({ tasks: ready(2), runs: [run('a')] }))), '1 agent is at work.', 'while something runs the sentence stays as it was');
+});
+
+test('without a run the sentence still names what failed, what waits for a person and what is not known', () => {
+  const lately = [{ kind: 'run', id: 'z', task: 'DH-9', workflow: 'hornbook-task', name: 'Build', verdict: 'blocked', says: 'ended blocked', at }];
+  assert.equal(sentence(now(project({ lately }))), 'No workflow is running, and 1 run has failed.');
+  assert.equal(sentence(now(project({ lately, tasks: ready(3), waiting: 1 }))), 'No workflow is running, 3 tasks are ready to be built, 1 run has failed and 1 thing waits for a person.');
+  assert.equal(sentence(now(project({ tasks: ready(1) }), project({ key: 'b', name: 'Shop', runs: null, tasks: null }))), 'No workflow is running that hb ui knows of, and 1 task is ready to be built; the runs of Shop are not known.');
 });
 
 test('what failed comes first, then what stopped, then what waits for a person, then what is not known', () => {
@@ -119,7 +140,7 @@ const later = (answer) => ({ ...answer, at: '2026-12-20T10:00:01.000Z' });
 
 test('a landing without tasks is told nowhere: not when it is open, not when it begins and not when it was given up', () => {
   const empty = landing({ tasks: [] }), quiet = now(project()), open = now(project({ landing: empty }));
-  assert.equal(sentence(open), 'Nothing is running: the agents rest.');
+  assert.equal(sentence(open), 'No workflow is running.');
   assert.deepEqual(kinds({}, { landing: empty }), []);
   const was = facts(quiet), is = facts(later(open)); assert.equal(is.state.landing, null); assert.equal(is.state.work, was.state.work);
   assert.deepEqual(worldMoments(was, is).map((m) => m.words), []);

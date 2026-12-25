@@ -151,6 +151,8 @@ onEach('two tasks with a yes wait for one in review; its yes comes in time and a
 });
 
 onEach('a task without a yes stays out and the others land once the wait is over', async (p) => {
+  // Reviewed now: the shared board may be older than the last check took, and a yes that late is waited for no longer.
+  review(p, 'DH-1');
   const b = pumpOf(p);
   accepted(yes(p, [`DH-2@${headOf(p, 'DH-2')}`]));
   await b.cycle(0);

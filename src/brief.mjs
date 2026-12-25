@@ -101,12 +101,22 @@ export function backlogOf(project, { fetch, now, read = (args) => taskJson(proje
 // moved) and the goal-fit count.
 const tasksOf = (read) => read(LIST).tasks ?? [];
 
-// The ids of DONE and CLOSED tasks, from list --all (a plain list leaves CLOSED out), or null when the read fails.
+// The ids of DONE and CLOSED tasks, from list --all (a plain list leaves CLOSED out).
+const finishedIds = (taskRead) => new Set((taskRead(LIST_ALL).tasks ?? [])
+  .filter((t) => t.stage === 'DONE' || t.stage === 'CLOSED').map((t) => t.id));
+
+// The same, or null when the read fails.
 const finishedTasks = (taskRead) => {
-  const read = part(() => new Set((taskRead(LIST_ALL).tasks ?? [])
-    .filter((t) => t.stage === 'DONE' || t.stage === 'CLOSED').map((t) => t.id)));
+  const read = part(() => finishedIds(taskRead));
   return read.unavailable ? null : read;
 };
+
+// What hb watch reads of the backlog, in one read. It throws when either part fails: without the finished tasks every old
+// run would look new and wake the coordinator.
+export function watchBacklog(project, { fetch, now }) {
+  const read = batchReader(project, [briefRead(fetch, now), LIST_ALL]);
+  return { backlog: backlogOf(project, { fetch, now, read }), finished: finishedIds(read) };
+}
 
 // --- release ---
 
@@ -283,6 +293,10 @@ export const REGISTER_FIX = 'Archon does not list this project yet; any first ru
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 
+// The one line hb brief and hb watch give the runs they leave out. Both read at most 1000 runs, as hb runs recent does.
+const SHOWS_RUNS = 'hb runs recent --limit 1000 shows them';
+export const finishedRunsLine = (count) => `${count} ${count === 1 ? 'run' : 'runs'} of DONE or CLOSED tasks ${count === 1 ? 'is' : 'are'} not listed (${SHOWS_RUNS})`;
+
 // Finished runs not yet written down, and passing task runs whose head is not on the task branch (#8).
 // A run of a DONE or CLOSED task (`finished`, null when unread) owes no receipt, so it is counted, not listed as work.
 export function toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route = originRoute, finished = null }) {
@@ -306,7 +320,7 @@ export function toRecordOf({ project, listing, listErr, backlog, client, fetchEr
         } catch (e) { unavailable.push(`adjudication ${r.id}: ${firstLine(e.message)}`); }
       }
     }
-    if (done.length) out.push({ kind: 'finished-task-runs', count: done.length, runs: done, note: 'runs of DONE or CLOSED tasks owe no record; hb runs recent shows them' });
+    if (done.length) out.push({ kind: 'finished-task-runs', count: done.length, runs: done, note: `runs of DONE or CLOSED tasks owe no record; ${SHOWS_RUNS}` });
   }
   if (!backlog.unavailable) {
     const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
@@ -896,7 +910,7 @@ function toRecordRows(toRecord, now) {
   return [...(toRecord.unavailable || []).map((reason) => `unavailable: ${reason}`), ...entries.map((e) => (e.kind === 'task-run'
     ? `  ${e.task} ${e.note} ${e.run} ${e.head}`
     : e.kind === 'finished-task-runs'
-    ? `  ${e.count} runs of DONE or CLOSED tasks are not listed (hb runs recent shows them)`
+    ? `  ${finishedRunsLine(e.count)}`
     : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}${waiting(e.since, now)}`))];
 }
 

@@ -1,6 +1,6 @@
 // hb watch: sleeps until something new waits for the coordinator, prints it and exits, so a host that wakes on a finished
 // background command wakes the coordinator. Read only: it uses the brief's readers, never brief() or its snapshot.
-import { activeRow, backlogOf, defaultArchon, elapsed, runList, toRecordOf } from './brief.mjs';
+import { activeRow, defaultArchon, elapsed, finishedRunsLine, runList, toRecordOf, watchBacklog } from './brief.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { currentWorkflow } from './names.mjs';
@@ -31,10 +31,11 @@ export function waitingItemsOf({ decisions = [], entries = [] }) {
 }
 
 // What waits for the coordinator now, by part: { items: [{ part, kind, id, run, stage, since, action }], unavailable: { part: reason } }.
+// `leftOut` counts the ended runs of DONE or CLOSED tasks, which wait for nobody and give no item (DH-2964).
 // A part that cannot be read gives no items, so its items are never compared with a baseline that lacked them.
 export function readWaiting(project, { fetch = false, tracked, now = new Date().toISOString(), client } = {}) {
   const decisions = [], unavailable = {};
-  let listing = null, entries = [], ready = [];
+  let listing = null, entries = [], ready = [], leftOut = 0;
   try { client ??= defaultArchon(project, 1000); listing = runList(client); } catch (e) { unavailable.decisions = `Archon runs: ${firstLine(e.message)}`; }
   for (const r of listing ?? []) {
     if (r.status !== 'paused') continue;
@@ -44,17 +45,18 @@ export function readWaiting(project, { fetch = false, tracked, now = new Date().
   try {
     if (!listing) throw new Error(unavailable.decisions);
     const route = runRoute(project);
-    const backlog = backlogOf(project, { fetch, now });
+    const { backlog, finished } = watchBacklog(project, { fetch, now });
     ready = backlog.plan?.parallel ?? [];
-    const read = toRecordOf({ project, listing, backlog, client, route });
+    const read = toRecordOf({ project, listing, backlog, client, route, finished });
     entries = Array.isArray(read) ? read : read.entries;
+    leftOut = entries.find((e) => e.kind === 'finished-task-runs')?.count ?? 0;
     if (!Array.isArray(read)) unavailable.runsPartly = read.unavailable.join('; ');
   } catch (e) { unavailable.runs = firstLine(e.message); }
   const items = waitingItemsOf({ decisions, entries });
   const index = tracked && new Map();
   items.push(...readLane(project, unavailable, index));
   const integrations = tracked && listing ? integrationRows(project, listing, index, tracked, now) : [];
-  return { items, unavailable, ready, ...(tracked && { integrations }) };
+  return { items, unavailable, ready, leftOut, ...(tracked && { integrations }) };
 }
 
 // The lane's stage and its refused landings as waiting items; an unreadable lane sets unavailable.lane and gives none.
@@ -163,6 +165,12 @@ export function readInFlight(project, { now = new Date().toISOString(), client, 
   return { runs: [...runs.values()], lane, unavailable };
 }
 
+// Says once per watch how many ended runs of finished tasks it leaves out, at the first read that has any.
+const leftOutSayer = (say) => {
+  let told = false;
+  return (count) => { if (count && !told) { told = true; say(finishedRunsLine(count)); } };
+};
+
 // A lane's key holds its stage, so a stage change is a new item.
 const keyOf = (i) => `${i.kind} ${i.id}${i.kind === 'lane' ? ` ${i.stage}` : ''}`;
 
@@ -173,14 +181,15 @@ export async function watch(project, {
   actor = '<you>', maxMinutes = 30, everySeconds = 60, read = readWaiting, say = console.log,
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = () => new Date().toISOString(),
 } = {}) {
-  const known = new Set(), said = new Set();
+  const known = new Set(), said = new Set(), sayLeftOut = leftOutSayer(say);
   // The parts the last read could not read: their items in this read were waiting before, so they join the baseline.
   let down = new Set();
   const take = (fetch) => {
-    const { items, unavailable = {} } = read(project, { fetch, now: now() });
+    const { items, unavailable = {}, leftOut } = read(project, { fetch, now: now() });
     for (const reason of Object.values(unavailable)) {
       if (!said.has(reason)) { said.add(reason); say(`unavailable: ${reason}`); }
     }
+    sayLeftOut(leftOut);
     const out = items.filter((i) => !down.has(i.part ?? i.kind) && !known.has(keyOf(i)));
     for (const i of items) known.add(keyOf(i));
     down = new Set(Object.keys(unavailable));
@@ -226,6 +235,7 @@ export async function watchAll(project, {
   say = console.log, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = () => new Date().toISOString(),
 } = {}) {
   const states = new Map(), knownLane = new Set(), said = new Set(), info = new Map(), knownParks = new Set();
+  const sayLeftOut = leftOutSayer(say);
   let parks = new Map();
   let first = true, runsDown = false, laneDown = new Set();
   const unread = (unavailable) => {
@@ -277,10 +287,10 @@ export async function watchAll(project, {
   };
   // A waiting read's runs and decisions items, its unavailable reasons said once.
   const pending = () => {
-    const { items = [], unavailable = {}, integrations = [], ready = [] } = waiting(project, { now: now(), tracked: info });
+    const { items = [], unavailable = {}, integrations = [], ready = [], leftOut } = waiting(project, { now: now(), tracked: info });
     observe(integrations);
     unread(unavailable);
-    return { items: items.filter((i) => i.part === 'runs' || i.part === 'decisions'), unavailable, ready };
+    return { items: items.filter((i) => i.part === 'runs' || i.part === 'decisions'), unavailable, ready, leftOut };
   };
   // The last line: unreadable, then needs-coordinator, then active (only at --max), then waiting (approved
   // tasks that could start while no pump runs), then settled; both name parked runs.
@@ -304,6 +314,7 @@ export async function watchAll(project, {
     const park = parkOf(i.run);
     say(`PENDING: ${i.kind} ${i.run} ${i.stage}, waiting ${elapsed(i.since, now()) ?? 'unknown'}: ${forYou(i.action)}${park ? ` (${parkSuffix(park)})` : ''}`);
   }
+  sayLeftOut(attach.leftOut);
   if (!going()) { say('hb watch --all: nothing in flight'); return result(attach); }
   const limit = maxMinutes * 60000, step = everySeconds * 1000, started = Date.now();
   for (let waited = 0; waited < limit && Date.now() - started < limit;) {

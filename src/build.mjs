@@ -8,6 +8,7 @@ import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
 import { MODELS_FILE, PROFILES_FILE, PROVIDER_SELECTION, RESUME, applyModels, checkGateRules, checkSessionRules, compileProfiles, keyValue, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
+import { componentChanges } from './component-changes.mjs';
 import { JEV_MARKER, neverActivated, setupPreview, SETTINGS_FILE } from './project.mjs';
 import { modelClassOf } from './model-classes.mjs';
 import { LFS_NEEDS, needsSetup } from './lfs-setup.mjs';
@@ -931,7 +932,7 @@ export async function buildRelease(dir, options = {}) {
 // Recovery-only layouts (recoverRelease's tries, never a new release): `noPlan` is the layout without claude/hb-core/policy-core-parts.json,
 // as releases built from DH-777 (0.12.193) until DH-1011 hold it; `noCore` is the layout without claude/hb-core/policy-core.md, as releases
 // built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
-// replaceUnactivated (hb upgrade): a build or installed folder at this id with other content, of a release no recorded state
+// replaceUnactivated (hb upgrade): a build or installed folder at this id with other content or components, of a release no recorded state
 // ever named (neverActivated), is removed and built again, and the result names it as `replaced`; without it the id is refused.
 async function buildReleasePrepared(dir, { outDir, recovery = false, originalPluginSkills = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, layers, policySources, replaceUnactivated = false, dryRun = false } = {}, own = false) {
   const resolved = own ? loadManifest(dir) : undefined;
@@ -1251,7 +1252,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   let replaced = null;
   if (replaceUnactivated) {
     const left = [out, statePath(dir, 'releases', id)].filter((d) => exists(d));
-    if (left.some((d) => readJson(path.join(d, 'release.json'), null)?.content !== content) && neverActivated(dir, id)) {
+    const differs = (was) => was?.content !== content || componentChanges(was, { components, tools, skills }).length > 0;
+    if (left.some((d) => differs(readJson(path.join(d, 'release.json'), null))) && neverActivated(dir, id)) {
       for (const d of left) fs.rmSync(d, { recursive: true, force: true });
       replaced = id;
     }

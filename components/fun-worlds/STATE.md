@@ -299,7 +299,7 @@ The page can show an earlier moment, and play a whole day quickly (`fast`). For 
 - Reviews happen inside a build and are not recorded: the station `review` has `known: false`, and tasks go from `build` straight to `waiting`.
 - An agent that stopped may stand at another place than its task, because the task has moved on. So show a stopped agent at the agent, never at its task.
 
-## What hb cannot fill yet
+## What hb cannot fill
 
 A world must do without these facts in the Fun mode of `hb ui`, because no record holds them. The sample has them, so you can see what they look like.
 

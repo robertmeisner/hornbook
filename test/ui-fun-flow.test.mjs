@@ -115,7 +115,7 @@ test('the replay of a day takes between 60 and 90 seconds and ends at now, in st
   made(player, 'where the replay stands');
   for (const calm of [false, true]) {
     let ms = T, waiting = null;
-    const shown = [], play = player({ now: () => ms, wait: (fn, delay) => { waiting = { fn, delay }; }, show: (at) => shown.push(at), calm: () => calm });
+    const shown = [], play = player({ now: () => ms, even: () => ms, wait: (fn, delay) => { waiting = { fn, delay }; }, show: (at) => shown.push(at), calm: () => calm });
     play.start();
     while (waiting) { const { fn, delay } = waiting; waiting = null; ms += delay; fn(); }
     assert.ok(ms - T >= 60000 && ms - T <= 90000, `it took ${(ms - T) / 1000} s`);
@@ -131,7 +131,7 @@ test('the replay of a day takes between 60 and 90 seconds and ends at now, in st
 test('the replay goes on from an earlier time, stops when asked, and the handle moves with the arrow keys', () => {
   made(keyed, 'where a key moves the handle');
   let ms = T, waiting = null;
-  const shown = [], play = player({ now: () => ms, wait: (fn, delay) => { waiting = { fn, delay }; }, show: (at) => shown.push(at), calm: () => false });
+  const shown = [], play = player({ now: () => ms, even: () => ms, wait: (fn, delay) => { waiting = { fn, delay }; }, show: (at) => shown.push(at), calm: () => false });
   play.start(T - 60 * MIN);
   assert.equal(shown[0], T - 60 * MIN);
   play.stop();

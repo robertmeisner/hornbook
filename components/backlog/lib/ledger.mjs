@@ -7,7 +7,7 @@ import { parseTask, parseYaml } from './format.mjs';
 import { identityGone, processStart } from './heavy-checks.mjs';
 import { joinEdit } from './merge-card.mjs';
 import { manifestPath } from './names.mjs';
-import { forgetRemoteMemo, originRoute, pushWorkflowRefs, remoteGitEnv } from './remotes.mjs';
+import { forgetRemoteMemo, originRoute, pushWorkflowRefs, remoteGit } from './remotes.mjs';
 import { connectionLost, fetchFailure, heldLock, heldLockRefusal, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
 import { sweepRunRefs } from './run-refs.mjs';
 
@@ -36,16 +36,17 @@ const spawnHidden = (command, args, options) => spawnSync(command, args, { ...op
 let starter = { spawn: spawnHidden, sleep: pause };
 // Test seam: replace the spawn and the sleep; no argument restores them.
 export const setGitSpawn = (over = {}) => { starter = { spawn: spawnHidden, sleep: pause, ...over }; };
-const notStarted = (res) => res.error?.syscall === 'spawnSync git' && res.status === null && res.signal === null;
+const notStarted = (res) => res.error?.syscall?.startsWith('spawnSync') && res.status === null && res.signal === null;
 const refused = (res) => notStarted(res) && ['EAGAIN', 'ENOMEM'].includes(res.error.code);
 export function spawnGit(args, options, { allowFail = false } = {}) {
   // Retry diagnostics are parsed in English, including direct batch/status calls.
-  const childOptions = { ...options, env: { ...remoteGitEnv(args, options?.env ?? process.env, options?.cwd), LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' } };
-  let res = starter.spawn('git', args, childOptions);
+  const start = remoteGit(args, options?.env ?? process.env, options?.cwd);
+  const childOptions = { ...options, env: { ...start.env, LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' } };
+  let res = starter.spawn(start.command, start.args, childOptions);
   for (const ms of RETRY_MS) {
     if (!refused(res)) break;
     starter.sleep(ms);
-    res = starter.spawn('git', args, childOptions);
+    res = starter.spawn(start.command, start.args, childOptions);
   }
   if (res.error && (refused(res) || !allowFail)) {
     const ended = silentEnd(res);
@@ -140,7 +141,8 @@ export function fetchRouteBranches(repo, route, dest, names, { leaveOut } = {}) 
   ])), starter.sleep);
   let kept = [...new Set(names)];
   let res = fetch(kept);
-  if (!res.ok && kept.length) {
+  // A remote that did not answer four times is not asked once more.
+  if (!res.ok && kept.length && !connectionLost(res.err)) {
     // Raw: a branch name may end in a character trim() drops, such as a non-breaking space.
     const heads = runFetch(repo, route, ['ls-remote', '--heads'], [], { raw: true });
     if (heads.ok) {

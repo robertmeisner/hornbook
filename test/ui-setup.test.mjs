@@ -391,6 +391,7 @@ const SOURCES = {
   'Release and builder': ['the release record of rel-shop-7', "the release's bases.json", 'hb doctor --json, read at'],
   Components: ['the release record of rel-shop-7', "the release's plugin skill folders", 'hb doctor --json, read at'],
   Settings: ['harness.json', "the ledger's hb.json at", 'the task script brief --json'],
+  'Worktree space': ['the saved estimate of hb clean'],
   'Roles and delegations': ['the task script start --json', 'the task script brief --json'],
 };
 

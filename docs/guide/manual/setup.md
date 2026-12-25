@@ -126,6 +126,20 @@ The values come from the project manifest (`hornbook.json`), the project's hb se
 
 Check a setting here when a run behaves differently than you expect, such as more lanes at once or a stricter check. Change it in its file through a task; the Source column says which file.
 
+## Worktree space
+
+### What it shows
+
+How many worktrees successful and failed runs keep and how much disk space they take, how long ago that was estimated, and the command that renews the estimate. Without a saved estimate it says `Estimate unavailable.`
+
+### The rule
+
+Setup reads the estimate that was saved last and never scans the project itself, so the figures are as old as the page says. A worktree counts as successful only when every run that used it completed in Archon and passed in hb.
+
+### How to use it
+
+Run `hb clean --completed-worktrees-only --save-preview` in the project terminal and load Setup again. To remove successful worktrees, see [Clean up successful runs](../clean-success.md).
+
 ## Roles and delegations
 
 ### What it shows

@@ -8,6 +8,8 @@
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
 import { pumpStarts } from './pump-starts.mjs';
+import { closeTasks, gatherWait, landingTasks, waitLine } from './pump-gather.mjs';
+import { runStep } from './run-step.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -39,7 +41,7 @@ import { readActive, releasePath } from './project.mjs';
 import { readProjectManifest } from './manifest.mjs';
 import { integrationBranch } from './session.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
-import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
+import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { pluginListTimedOut, refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
@@ -129,7 +131,8 @@ export function projectRuns(runs, project, { isGone, host } = {}) {
     // An adjudication or recheck message is `<task> <subject> ...`; any other message names no subject.
     const words = String(r.user_message ?? '').trim().split(/\s+/);
     const subject = task && words[0] === task && ['task', 'code'].includes(words[1]) ? words[1] : null;
-    out.push({ id: r.id, workflow: currentWorkflow(r.workflow_name), task, subject, status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
+    const step = runStep(r);
+    out.push({ id: r.id, workflow: currentWorkflow(r.workflow_name), task, subject, status: r.status, stale, live: ACTIVE.includes(r.status) && !stale, ...(step && { step }),
       started: Date.parse(r.started_at) || 0, ended: Date.parse(r.completed_at ?? r.started_at) || 0 });
   }
   return out;
@@ -212,6 +215,9 @@ export function launchOutcomes(project) {
 //   recorded (openLaneConflicts), optional and none without it; integrationHead?() -> the commit origin's integration branch is at, read
 //   from origin itself, or null when unread (DH-2350), optional, and without it a lane held for a broken base waits for a new reviewed head; verifying() is also read, outside land, when either finds one; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
+//   landingTasks?() -> { verifying, unfinished } from one ledger read, and landings?() -> the closed landing records: optional, and
+//   without them no landing waits for a task that is about to be ready (DH-2970); gathering?(wait) is told that wait, or null when
+//   there is none; landAfterYes?() -> pump.landAfterYes unchecked, optional and off without it
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
@@ -230,7 +236,7 @@ export function launchOutcomes(project) {
 // holds each request said from the ledger's brief, so the cycle whose brief no longer lists it says it handled once.
 // pump() sets memo.handover while it waits to hand over (DH-1965): no landing or review starts then, and memo.olderHb
 // is set when a launch met a release built by a newer hb.
-export async function pumpCycle({ actor, builds, grooms, total, economy, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
+export async function pumpCycle({ actor, builds, grooms, total, economy, land = false, lane: laneSize, last: lastCycle = false, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
   // A landing can finish during a start. Leave the next lane to the next cycle.
   const landingAtEntry = memo.landing;
   const refused = (memo.refused ??= new Map());
@@ -1628,6 +1634,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       else if (laneSizeOk(setting)) size = setting;
       else { need(`land:size:${JSON.stringify(setting)}`, `pump.lane in hornbook.json is ${JSON.stringify(setting)}, not a whole number from 1 to ${LANE_MAX}; this pump prepares no lane until it is fixed, and builds and grooms go on`); return; }
     }
+    // DH-2970: the coordinator's yes, read afresh like the batch size.
+    let needsYes;
+    try { needsYes = io.landAfterYes?.(); } catch (e) { tell(`land:yes-read:${e.message}`, `pump.landAfterYes could not be read (${quote(e)}); this pump lands nothing now`); return; }
+    if (needsYes !== undefined && typeof needsYes !== 'boolean') { need(`land:yes:${JSON.stringify(needsYes)}`, `pump.landAfterYes in hornbook.json is ${JSON.stringify(needsYes)}, not true or false; this pump lands nothing until it is fixed, and builds and grooms go on`); return; }
     // The tasks a lane left out with a conflict get their repair once origin holds what they conflict with: after the
     // lane landed, or at once when no task joined it (the conflict is with origin itself).
     const conflicted = (landing, ...results) => {
@@ -1645,8 +1655,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (error) throw error;
       return { check, rechecked };
     };
-    let lane, verifying;
-    try { lane = await io.lane('status'); verifying = io.verifying(); } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
+    // The open tasks come from the read that gives the tasks at VERIFY; an io without them gathers nothing.
+    let lane, verifying, unfinished = [];
+    try {
+      lane = await io.lane('status');
+      if (io.landingTasks) ({ verifying, unfinished } = io.landingTasks());
+      else verifying = io.verifying();
+    } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
     const drop = async (what) => {
       try { await io.lane('drop'); } catch (e) { need(`land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; this pump leaves the lane to you`); return false; }
       return true;
@@ -1660,6 +1675,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       lane = null;
     }
     if (lane?.lane) {
+      io.gathering?.(null);
       need(`land:lane:${lane.lane}`, `lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) already exists and this pump never touches it; hb lane status prints its next step`);
       return;
     }
@@ -1678,9 +1694,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // A task left out for another task's reviewed code also goes once that task's stage has changed (DH-2836); a failed
     // read keeps the hold.
     const stageChanged = (c) => { const stage = readStatus(c.task)?.stage; return !!stage && stage !== c.stage; };
-    const set = [];
+    const set = [], ready = [], awaitingYes = [], agreed = new Map();
     // Highest priority first; sort is stable, so the ledger's order holds within one priority.
-    for (const { id, condition } of [...verifying].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))) {
+    for (const row of [...verifying].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))) {
+      const { id, condition } = row;
       // A paused task cannot be rechecked and waits by definition, so it joins no lane until it is resumed (DH-1338).
       if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
@@ -1694,9 +1711,23 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         }
         holds.delete(id);
       }
-      if (mine(id, 'its landing')) set.push(id);
+      if (!mine(id, 'its landing')) continue;
+      if (needsYes) {
+        if (!('landYes' in row)) { need('land:yes:script', `pump.landAfterYes is on, but this project's installed release cannot record a yes; this pump lands nothing until hb upgrade installs one that can`); return; }
+        if (!row.reviewedHead || row.landYes?.commit !== row.reviewedHead) {
+          need(`land:yes:${id}:${row.reviewedHead}`, `${id} is reviewed and lands only after your yes: hb task land-yes ${id}@${row.reviewedHead} --as ${row.coordinator ?? actor}`);
+          awaitingYes.push({ id, reviewed: row.stageSince });
+          continue;
+        }
+        agreed.set(id, row.reviewedHead);
+      }
+      set.push(id);
+      ready.push({ id, at: needsYes ? row.landYes.at : row.stageSince });
     }
-    if (!set.length) return;
+    const wait = set.length ? waitFor() : null;
+    io.gathering?.(wait);
+    if (wait) tell(`land:wait:${wait.since}`, `${waitLine(wait)}; they land together, or without it once that time has passed`);
+    if (!set.length || wait) return;
     let prep;
     try { prep = await io.lane('prep', set); } catch (e) {
       // An activation that hb upgrade wrote is committed by the coordinator within minutes: wait for it, hold nothing.
@@ -1727,6 +1758,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (await drop('no task joined the lane')) { conflicted(null, prep); await repairConflicts(); }
       return;
     }
+    if (!(await stillAgreed(prep))) return;
     prepared = true;
     const reportRecheck = (r, why) => {
       need(`land:recheck:${r.task}:${r.run ?? r.reason}`, `the recheck${r.run ? ` ${r.run}` : ''} of ${r.task} is not confirmed by this pump: ${why}; the lane of ${ids.join(' ')} needs its confirmation before landing`);
@@ -1808,7 +1840,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       // The integration branch moved after the lane started: once per landing the lane is rebuilt on it, checked and landed.
       try { rebuilt = await io.lane('refresh'); } catch (r) { need(`land:refresh:${r.message}`, `hb lane land of ${ids.join(' ')} was refused because the integration branch moved (${quote(e)}), and hb lane refresh was refused: ${quote(r)}; the lane stays for you`); return; }
       say(`the integration branch moved after the lane of ${ids.join(' ')} started; hb lane refresh rebuilt the lane on it and the checks run again`);
-      if (!(await checked(rebuilt))) return;
+      if (!(await stillAgreed(rebuilt)) || !(await checked(rebuilt))) return;
       try { landed = await io.lane('land'); } catch (again) { refused(again); return; }
     }
     if (landed.ok === false) { need(`land:partial:${landed.lane ?? ids.join(' ')}`, `the lane of ${ids.join(' ')} landed in part: ${(landed.lines ?? []).join('; ').slice(0, 600)}`); return; }
@@ -1822,6 +1854,22 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     await release();
     conflicted(landing, prep, rebuilt);
     await repairConflicts();
+
+    // DH-2970: the wait that lets a task about to be ready share this landing, or null to land now. Landing records that
+    // cannot be read measure nothing, so the ready tasks land at once.
+    function waitFor() {
+      let landings = [];
+      try { landings = (io.landings?.() ?? []).filter(Boolean); } catch (e) { tell(`land:records:${e.message}`, `the landing records could not be read (${quote(e)}); this pump waits for no other task`); }
+      return gatherWait({ ready, size, close: [...closeTasks(runs, unfinished, holdsRole), ...awaitingYes], unfinished, landings, last: lastCycle, now });
+    }
+
+    // A yes counts for the commit it names: a lane that holds another reviewed commit is dropped and prepared again later.
+    async function stillAgreed(result) {
+      const changed = needsYes ? [...(result.steps ?? []), ...(result.contained ?? [])].filter((s) => s.reviewedHead !== agreed.get(s.task)).map((s) => s.task) : [];
+      if (!changed.length) return true;
+      if (await drop(`the reviewed commit of ${changed.join(' ')} changed after its yes`)) say(`the reviewed commit of ${changed.join(' ')} changed after its yes; this pump dropped the lane and lands the task only after a yes for the new commit`);
+      return false;
+    }
 
     // DH-1529: in hb's own source checkout, under pump.release, the landing ends with the release of what it landed, so
     // no next lane starts on the old release and the drift check hands over to the new hb once it is active. It runs
@@ -1859,6 +1907,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
 
 // The project's pump.lane as its manifest holds it, unchecked; undefined when it is not set (DH-1725).
 export const pumpLaneSetting = (project) => readProjectManifest(project)?.pump?.lane;
+
+// The project's pump.landAfterYes as its manifest holds it, unchecked; undefined when it is not set (DH-2970).
+export const pumpYesSetting = (project) => readProjectManifest(project)?.pump?.landAfterYes;
 
 // True when the pump releases after each landing: hb's own source checkout whose manifest sets pump.release to true.
 // In hb's own source checkout or a downstream project (DH-1710); another source checkout needs its own hb, as hb release says.
@@ -2234,6 +2285,10 @@ export function projectIo(project, actor, economy) {
         && (read(d.receipt).findings ?? []).some((f) => f.id === d.finding && f.severity === 'blocker')).map((d) => ({ receipt: d.receipt, finding: d.finding }));
     },
     verifying: () => taskScript(project, ['list', '--status', 'VERIFY', '--no-fetch', '--json']).tasks,
+    // The tasks at VERIFY and every open task with its dependencies, from one ledger read (DH-2970).
+    landingTasks: () => landingTasks(taskScript(project, ['list', '--no-fetch', '--json']).tasks),
+    landings: () => closedLanes(project),
+    landAfterYes: () => pumpYesSetting(project),
     conflicts: () => closedLaneConflicts(project),
     openConflicts: () => openLaneConflicts(project),
     // hb lane itself, so each command takes the host, gates and lock a coordinator's would; run as a process of its own so
@@ -2447,7 +2502,7 @@ export async function pump(project, actor, {
       }
       memo.handover = !!why;
       memo.olderHb = false;
-      try { places = await pumpCycle({ actor, builds, grooms, total, economy, land, lane, io, say, memo, profile, now: now() }); if (places.builds !== null && !route?.stopped()) route?.settle(memo.deferred.keys()); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      try { places = await pumpCycle({ actor, builds, grooms, total, economy, land, lane, last: c === scheduled, io, say, memo, profile, now: now() }); if (places.builds !== null && !route?.stopped()) route?.settle(memo.deferred.keys()); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (route?.stopped()) break;
       // A hand-over that is due waits for no interval.
       if (c < scheduled && !(why && (memo.olderHb || !memo.landing))) {

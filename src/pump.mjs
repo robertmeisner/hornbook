@@ -1,7 +1,8 @@
 // hb pump: keeps a project's build and groom places full between a coordinator's decisions. Each cycle it records the
 // runs that ended, starts the adjudication of a groom that passed, starts builds of READY tasks and grooms of tasks in
 // refining, and prints one line per action. What only a coordinator may decide (confirming an adjudication, approving
-// READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR. The
+// READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR, and
+// one about a task stays in the list of open requests (pump-requests.mjs) until it is dealt with. The
 // exceptions are on unless the ledger opts out: under the setting pumpConfirm, the task's PO confirms an adjudication that
 // rejects every finding and records READY, and under --land the task's coordinator confirms a lane recheck that has no
 // selected and no new finding. For a repaired task at REVIEW the task's coordinator also confirms the repair recheck with
@@ -230,6 +231,9 @@ export function launchOutcomes(project) {
 //   continuation?(id) -> stoppedContinuation for the task's claim and recorded interpretations ({ action, run, reason }),
 //   or null when none or unreadable; resume?(runId) -> the reply of hb run --resume, or throws its refusal (DH-2284);
 //   optional, and without both no failed build is continued
+//   openRequests?() -> the { at, open } list the last pump left, requests?(list) writes it as it stands now, and
+//   requestFacts?(ids) -> { id: taskFacts } for the tasks of the said-once requests (DH-2980); optional: without the first two
+//   the list lives only in memory, and without the last a said-once request stays open
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, memo.landing is the landing in flight, if any, and
 // memo.unnamed holds the unnamed launches whose hold was said, so the end of that hold is said once, and memo.open
@@ -1677,14 +1681,15 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       return { check, rechecked };
     };
     // The open tasks come from the read that gives the tasks at VERIFY; an io without them gathers nothing.
-    let lane, verifying, unfinished = [];
+    let lane, prep, verifying, unfinished = [];
+    const laneTasks = (l) => [...(l?.steps ?? []), ...(l?.contained ?? [])].map((s) => s.task);
     try {
       lane = await io.lane('status');
       if (io.landingTasks) ({ verifying, unfinished } = io.landingTasks());
       else verifying = io.verifying();
     } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
     const drop = async (what) => {
-      try { await io.lane('drop'); } catch (e) { needOnce((lane?.steps ?? prep?.steps ?? []).map((s) => s.task), `land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; this pump leaves the lane to you`); return false; }
+      try { await io.lane('drop'); } catch (e) { needOnce(laneTasks(prep ?? lane), `land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; this pump leaves the lane to you`); return false; }
       return true;
     };
     // DH-1973: a lane this pump prepared whose check died with its process (a restart) before anything was pushed is
@@ -1697,7 +1702,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
     if (lane?.lane) {
       io.gathering?.(null);
-      needOnce((lane.steps ?? []).map((s) => s.task), `land:lane:${lane.lane}`, `lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) already exists and this pump never touches it; hb lane status prints its next step`);
+      needOnce(laneTasks(lane), `land:lane:${lane.lane}`, `lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) already exists and this pump never touches it; hb lane status prints its next step`);
       return;
     }
     // Every request about a lane that was left open is dealt with: none is open now.
@@ -1752,7 +1757,6 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     io.gathering?.(wait);
     if (wait) tell(`land:wait:${wait.since}`, `${waitLine(wait)}; they land together, or without it once that time has passed`);
     if (!set.length || wait) return;
-    let prep;
     try { prep = await io.lane('prep', set); } catch (e) {
       // An activation that hb upgrade wrote is committed by the coordinator within minutes: wait for it, hold nothing.
       if (String(e.message).includes(ACTIVATION_NOT_COMMITTED)) { tell(`land:activation:${e.message}`, `hb lane prep ${set.join(' ')} waits: ${quote(e)}; this pump tries again each cycle`); return; }

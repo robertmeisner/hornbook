@@ -148,6 +148,9 @@ test('each claimed task with no live run is refreshed once with the hb task refr
   delete process.env.HB_TEST_LOG;
   assert.deepEqual(states(steps), [...PUSHED, ['refresh', 'pushed'], ['refresh', 'conflict'], ['refresh', 'skipped'], ['refresh', 'refused'], ['refresh', 'no-op'], ['refresh', 'ineligible']]);
   assert.ok(!steps.some((s) => s.status === 'failed'), 'no refresh outcome fails the release, so the exit status stays 0');
+  // DH-2980: the pump keeps the line under the task the step names.
+  const conflicts = steps.filter((s) => s.needs);
+  assert.deepEqual(conflicts.map((s) => [s.task, s.detail]), [['DH-2', `NEEDS COORDINATOR: ${conflicts[0]?.needs}`]]);
   // DH-3 has a live run: it is not refreshed. Every other claimed task is, once, in the claims' order, after the commands.
   assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), ['DH-1', 'DH-2', 'DH-4', 'DH-5', 'DH-6'].map((id) => `refresh ${id} --as ${ACTOR} --json`));
   const [, , , , , one, conflict, running, refused, noop, ineligible] = text.split('\n');

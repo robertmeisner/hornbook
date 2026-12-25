@@ -10,7 +10,7 @@ import { guideText } from './guide-text.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(file, 'utf8');
-const bullet = "- Documentation: a change people can see (a command, a behaviour, a default) updates the project's own user and operating documentation, as its own instructions name it, in the same change.";
+const bullet = "- Documentation: a change people can see (a command, a behaviour, a default) updates the project's own user and operating documentation, as its own instructions name it, in the same change, and corrects every other place that still states the old behaviour (pages, help, messages, comments): search the project for its words.";
 const old = 'updates `docs/guide.md` and the README in the same change.';
 const REGENERATE = `node --input-type=module -e "import fs from 'node:fs'; import { guideIndex } from './src/guide-index.mjs'; import { readTopics } from './src/guide.mjs'; fs.writeFileSync('docs/guide.md', guideIndex(fs.readFileSync('docs/guide.md', 'utf8'), readTopics('.')))"`;
 

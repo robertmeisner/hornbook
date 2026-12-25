@@ -2,6 +2,8 @@
 // Colours are plain screen colours here (picture.managed: false), so what a shader says is what one sees.
 
 const DIM = 'uniform float uDim;';
+/** shortcut: so many tasks of a landing shine in the glass; the prism would have to trace more rays for more of them. */
+export const SEEDS = 12;
 
 // ----- the sky: baked once for each look into a cube, ink night or lilac daylight, without stars -----
 export const SKY = {
@@ -32,8 +34,8 @@ export const PRISM = {
   v: /* glsl */`uniform mat4 uInv; varying vec3 vP, vN, vEye;
     void main() { vP = position; vN = normal; vEye = (uInv * vec4(cameraPosition, 1.)).xyz;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-  f: /* glsl */`uniform samplerCube uSky; uniform mat3 uTurn; uniform float uDim, uShare, uOpen, uFail, uFlash, uSwing, uFlow; uniform vec4 uSeeds[12];
-  uniform vec3 uSeedC[12]; varying vec3 vP, vN, vEye;
+  f: /* glsl */`uniform samplerCube uSky; uniform mat3 uTurn; uniform float uDim, uShare, uOpen, uFail, uFlash, uSwing, uFlow; uniform vec4 uSeeds[${SEEDS}];
+  uniform vec3 uSeedC[${SEEDS}]; varying vec3 vP, vN, vEye;
     const float R = 4.5, D = 3.4;
     vec3 nrm(int i) { return i == 0 ? vec3(0, -1, 0) : i == 1 ? vec3(.8660254, .5, 0) : i == 2 ? vec3(-.8660254, .5, 0) : i == 3 ? vec3(0, 0, 1)
       : vec3(0, 0, -1); }
@@ -51,7 +53,7 @@ export const PRISM = {
       return c * body * power * 1.35 / (.55 + u * .16) + uPale * tip * .45 * (1. - uFail); }
     vec3 inside(vec3 p, vec3 d, float t, float first) {
       vec3 g = vec3(0); float tz = -p.z / d.z; if (tz > 0. && tz < t) g += fan((p + d * tz).xy) * min(1.15, .45 / abs(d.z)) * first;
-      for (int i = 0; i < 12; i++) {
+      for (int i = 0; i < ${SEEDS}; i++) {
         vec4 s = uSeeds[i]; if (s.w <= 0.) continue; float k = clamp(dot(s.xyz - p, d), 0., t); vec3 x = p + d * k - s.xyz; float r = dot(x, x);
         g += (uSeedC[i] * .055 / (r + .035) + uPale * .012 / (r + .008)) * s.w * first; }
       return g; }
@@ -85,13 +87,12 @@ export const PRISM = {
 
 // ----- the ring: one blade of glass for each test file, lit when its file has passed -----
 export const BLADES = {
-  v: /* glsl */`attribute float aI; uniform float uDim, uDone, uOpen, uCols, uRows, uFlash, uDrop, uFeast, uHush, uKnown, uFailed[8];
+  v: /* glsl */`attribute float aI, aBad; uniform float uDim, uDone, uOpen, uCols, uRows, uFlash, uDrop, uFeast, uHush, uKnown;
     varying vec3 vC; varying float vA, vT;
     void main() {
       vT = position.y / .36; float col = floor(aI / uRows), row = aI - col * uRows, ang = 1.5708 - (col + .5) / uCols * 6.28318,
         open = smoothstep(0., 1., clamp(uOpen * 1.8 - (col / uCols) * .8, 0., 1.));
-      float on = smoothstep(aI - .5, aI + 1.5, uDone) * uOpen, tip = exp(-abs(uDone - aI) * .035) * step(aI, uDone) * uOpen, bad = 0.;
-      for (int i = 0; i < 8; i++) if (abs(uFailed[i] - aI) < .5) bad = 1.;
+      float on = smoothstep(aI - .5, aI + 1.5, uDone) * uOpen, tip = exp(-abs(uDone - aI) * .035) * step(aI, uDone) * uOpen, bad = aBad * uOpen;
       float r = 12.6 + mix(row * .16 + 1.6, row * .74, open) + bad * 1.1, big = 1. + bad * 2.6 + tip * .5; vec3 p = position; p.y *= mix(.55, 1., open);
       float tw = (1. - open) * 1.2 + sin(uTime * .5 + col * .117 + row * .5) * .16 + uFlash * sin(col * .4 + uNow * 9.) * .6, cw = cos(tw), sw = sin(tw);
       p = vec3(p.x * cw + p.z * sw, p.y, -p.x * sw + p.z * cw) * big; vec3 n = vec3(normal.x * cw + normal.z * sw, normal.y, -normal.x * sw + normal.z * cw);

@@ -1,53 +1,53 @@
 // heart.js: the prism (the main branch) and the ring of test files around it, which is a landing.
 import * as THREE from 'three';
-import { clamp, hash, near } from '../../stage/kit/ease.js';
-import { BLADES, PRISM } from './glass.js';
+import { clamp, near } from '../../stage/kit/ease.js';
+import { BLADES, PRISM, SEEDS } from './glass.js';
 import { RING } from './places.js';
+import { bladesOf } from './ring.js';
 import { bladeShape, prismShape } from './shapes.js';
 
-const MOST = 6000, UNKNOWN = 480;                                    // blades at most; blades where the number of test files is not on record
 const CANDLES = 1.8;                                                 // seconds of the wave on a feast day
+const BURN = 8;                                                      // shortcut: so many failed blades get a pillar; more of them are red blades only
 
 export class Heart {
-  constructor(kit, { sky, dim, at = [0, 0, 0], scale = 1, turn = 0.3 }) {
+  /** ring: false for the prism of another project, which never shows its test files. */
+  constructor(kit, { sky, dim, at = [0, 0, 0], scale = 1, turn = 0.3, ring = true }) {
     this.kit = kit; this.turn = turn; this.landing = null; this.done = this.open = this.fail = this.flash = this.drop = this.swing = this.feast = this.hush = 0;
     this.uniforms = { uSky: { value: sky }, uDim: dim, uInv: { value: new THREE.Matrix4() }, uTurn: { value: new THREE.Matrix3() },
-      uSeeds: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) },
-      uSeedC: { value: Array.from({ length: 12 }, () => new THREE.Color()) }, uFailed: { value: new Array(8).fill(-9) }, uCols: { value: 1 },
-        uRows: { value: RING.rows } };
+      uSeeds: { value: Array.from({ length: SEEDS }, () => new THREE.Vector4()) },
+      uSeedC: { value: Array.from({ length: SEEDS }, () => new THREE.Color()) }, uCols: { value: 1 }, uRows: { value: RING.rows } };
     for (const k of ['uFlow', 'uKnown', 'uShare', 'uOpen', 'uFail', 'uFlash', 'uSwing', 'uDone', 'uDrop', 'uFeast', 'uHush']) this.uniforms[k] = { value: 0 };
     this.root = new THREE.Group(); this.root.position.set(...at); this.root.scale.setScalar(scale); kit.scene.add(this.root);
-    // where the first failed test stands
     this.prism = new THREE.Mesh(prismShape(), kit.solid(PRISM, this.uniforms)); this.prism.renderOrder = 3; this.root.add(this.prism);
-    this.spin = new THREE.Matrix4(); this.seeds = 0; this.wound = new THREE.Vector3();
+    this.spin = new THREE.Matrix4(); this.seeds = 0; this.wound = new THREE.Vector3();                // where the first failed test stands
+    this.shown = bladesOf({ tests: null, share: null, failed: [] }); if (ring) this.#blades();
   }
-  /** The ring for so many test files. */
-  #blades(files) {
-    const n = Math.min(files, MOST), rows = n > 2400 ? 12 : n < 60 ? 1 : RING.rows; if (this.files === files) return; this.files = files;
-    this.each = n / files;
-    if (this.ring) this.kit.drop(this.ring); const u = this.uniforms; u.uRows.value = rows; u.uCols.value = Math.ceil(n / rows);
-    this.ring = new THREE.Mesh(bladeShape(n), this.blades ??= this.kit.light(BLADES, u)); this.ring.frustumCulled = false; this.ring.position.z = -0.6;
-    this.ring.renderOrder = 2; this.root.add(this.ring);
+  /** The ring for the test files that `shown` tells of. */
+  #blades() {
+    const { blades: n, failed } = this.shown, u = this.uniforms;
+    if (this.ring?.geometry.instanceCount !== n) {
+      const rows = n > 2400 ? 12 : n < 60 ? 1 : RING.rows; u.uRows.value = rows; u.uCols.value = Math.ceil(n / rows); this.kit.drop(this.ring);
+      this.ring = new THREE.Mesh(bladeShape(n), this.blades ??= this.kit.light(BLADES, u)); this.ring.frustumCulled = false; this.ring.position.z = -0.6;
+      this.ring.renderOrder = 2; this.ring.visible = false; this.root.add(this.ring);
+    }
+    const bad = this.ring.geometry.attributes.aBad; bad.array.fill(0); for (const i of failed) bad.array[i] = 1; bad.needsUpdate = true;
   }
   #bladeAt(i, out) { const u = this.uniforms, rows = u.uRows.value, col = Math.floor(i / rows), a = Math.PI / 2 - (col + 0.5) / u.uCols.value * Math.PI * 2,
     r = RING.inner + (i - col * rows) * RING.step; return out.set(Math.cos(a) * r, Math.sin(a) * r, -0.6).applyMatrix4(this.root.matrixWorld); }
 
   set(landing, instant) {
-    this.landing = landing; if (landing) this.#blades(landing.tests?.total || (this.files ?? UNKNOWN));
-    const u = this.uniforms, n = Math.round((this.files ?? 0) * (this.each ?? 1)); if (landing)
-      u.uKnown.value = landing.tests || landing.share !== null ? 1 : 0;
-    const passed = !landing ? 0 : landing.tests ? landing.tests.done * this.each : (landing.share ?? 0) * n; this.goal = passed; u.uFailed.value.fill(-9);
-    // which blade a failed file is, is not on record: it stands at a steady place among those that ran
-    (landing?.failed ?? []).slice(0, 8).forEach((f, i) => { u.uFailed.value[i] = Math.floor((0.12 + hash(f) * 0.5) * Math.max(8, passed)); });
-    if (instant) { this.done = passed; this.open = landing ? 1 : 0; this.fail = landing?.failed.length ? 1 : 0; }
+    this.landing = landing;
+    if (landing) { this.shown = bladesOf(landing, this.shown.files); this.#blades(); this.uniforms.uKnown.value = this.shown.known ? 1 : 0; }
+    this.goal = landing ? this.shown.ran : 0;
+    if (instant) { this.done = this.goal; this.open = landing ? 1 : 0; this.fail = landing?.failed.length ? 1 : 0; }
   }
   /** Something is over: 'landed' flashes, 'dropped' scatters the ring. */
   play(kind) { const k = this.kit.still ? 0.35 : this.kit.pace > 1 ? 0.75 : 1; if (kind === 'landed') this.flash = k;
     else if (kind === 'dropped') this.drop = k; else this.swing = 1; }
   /** A feast day: one wave of candle light over the blades whose files have passed. Never over a failure. */
-  candles() { if (this.landing?.failed.length || this.feast || this.kit.still) return; this.feast = 0.001; this.#blades(this.files ?? UNKNOWN); }
+  candles() { if (this.landing?.failed.length || this.feast || this.kit.still) return; this.feast = 0.001; }
   /** The tasks inside: lights in the glass. */
-  seed(at, colour, strength) { if (this.seeds >= 12) return; const s = this.uniforms.uSeeds.value[this.seeds]; V.copy(at); this.prism.worldToLocal(V);
+  seed(at, colour, strength) { if (this.seeds >= SEEDS) return; const s = this.uniforms.uSeeds.value[this.seeds]; V.copy(at); this.prism.worldToLocal(V);
     s.set(V.x, V.y, V.z, strength + this.flash * 2); this.uniforms.uSeedC.value[this.seeds++].copy(colour); }
 
   frame(dt, t) {
@@ -60,13 +60,15 @@ export class Heart {
     p.rotation.set(0.05 * Math.sin(t * 0.17), this.turn + 0.16 * Math.sin(t * 0.13), 0.02 * Math.sin(t * 0.21)); p.position.y = 0.25 * Math.sin(t * 0.3);
     this.root.updateMatrixWorld();
     u.uInv.value.copy(p.matrixWorld).invert(); u.uTurn.value.setFromMatrix4(this.spin.extractRotation(p.matrixWorld));
-    const n = (this.files ?? 1) * (this.each ?? 1); u.uOpen.value = this.open; u.uDone.value = this.done; u.uShare.value = l ? clamp(this.done / n) : 1;
+    u.uOpen.value = this.open; u.uDone.value = this.done; u.uShare.value = l ? clamp(this.done / this.shown.blades) : 1;
     u.uFail.value = this.fail; u.uFlash.value = this.flash; u.uDrop.value = this.drop; u.uSwing.value = this.swing;
     u.uFeast.value = this.feast; u.uHush.value = this.hush; if (this.ring) this.ring.visible = this.open > 0.01 || this.feast > 0 || this.flash > 0;
-    for (let i = this.seeds; i < 12; i++) u.uSeeds.value[i].w = 0; this.seeds = 0;
-    if (this.fail > 0.03) for (const i of u.uFailed.value) if (i >= 0) this.#burns(this.#bladeAt(i, A), kit.lights, kit.ink.red);
-    if (l?.failed.length && u.uFailed.value[0] >= 0) this.#bladeAt(u.uFailed.value[0], this.wound);
+    for (let i = this.seeds; i < SEEDS; i++) u.uSeeds.value[i].w = 0; this.seeds = 0;
+    if (!this.ring || !l?.failed.length) return;
+    this.#bladeAt(this.shown.failed[0], this.wound);
+    for (const i of this.shown.failed.slice(0, BURN)) this.#burns(this.#bladeAt(i, A), kit.lights, kit.ink.red);
   }
+  dispose() { for (const x of [this.ring, this.prism, this.prism.material, this.blades]) this.kit.drop(x); this.root.removeFromParent(); }
   /** A failed test: its blade burns, and a red ray stands between it and the prism. */
   #burns(p, lights, red) {
     B.copy(p).sub(this.root.position).normalize().multiplyScalar(26).add(p); lights.beam(p, B, 0.4, 0.1, red, this.fail, 'pillar');

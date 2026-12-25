@@ -62,9 +62,8 @@ export function onArm(s, v = 0, h = 0) {
   const x = 4.2 + (r + v * w) * Math.cos(t) * 1.12, y = 13.9 + (r + v * w) * Math.sin(t), lean = clamp(s * 7);
   return [x, (y - 0.7) * (1 - lean * (1 - Math.cos(TILT))) + h * Math.sin(TILT) * lean, -(y - 0.7) * Math.sin(TILT) * lean + h - 62 * s ** 1.2];
 }
-/** A task that landed and waits to be accepted: on the first light behind the prism. */
-export const atExit = (slot, priority, seed, breath) => onArm(0.046 + (slot % 9) * 0.0085 + Math.floor(slot / 9) * 0.004,
-  (bandOf(priority) ?? 0) * 1.1 + (seed - 0.5) * 0.7, 2.2 + breath);
+/** A task that landed and waits to be accepted: on the first light behind the prism, in the lane of its urgency; a full lane goes on above itself. */
+export const atExit = (n, priority, breath) => onArm(0.048 + (n % 7) * 0.0135, (bandOf(priority) ?? -1.5) * 1.1, 2.2 + breath + Math.floor(n / 7) * 2.1);
 
 /**
  * The stars. list: finished.list; count: how many tasks are done, which can be more than are listed: those are stars without a name.
@@ -95,18 +94,20 @@ function star(i, s, priority) {
 export const freshStar = (i, priority) => star(i, 0.066 + 0.02 * hash(`${i}s`), priority);
 
 // ----- the ways between the stations -----
-const EXIT = onArm(0.06, 0, 1.6), HEART = [0, 0.6, 0];
+const EXIT = onArm(0.06, 0, 1.6), HEART = [0, 0.6, 0], ORDER = [...LENSES, 'landing', 'accept', 'done', 'version'];
+const STOP = { landing: HEART, accept: EXIT, done: onArm(0.2, 0, 0), version: CROWN };
+/** Does a way lead back to work that was thought to be over? */
+export const goesBack = (from, to) => ORDER.indexOf(to) < ORDER.indexOf(from);
 /** Points of the way from one station to another: the next one lies on the light itself, a leap goes over it, and a way back under it. */
 export function wayPoints(from, to, light) {
-  const a = LENSES.indexOf(from), b = LENSES.indexOf(to);
-  if (from === 'accept') return [EXIT, onArm(0.09, 0.1, 1), onArm(0.13, 0, 0.5), onArm(0.19, -0.05, 0), onArm(0.27, -0.2, 0), onArm(0.36, 0, 0)];
-  if (from === 'done') return [onArm(0.08, -0.9, 0.5), plus(onArm(0.03, -0.9, 3), [0, 5, 2]), plus(CROWN, [6, 1.4, 1.5]), plus(CROWN, [1.5, 0.5, 0.3])];
-  const start = a < 0 ? HEART : onLight(light.at[a], light), end = to === 'landing' ? HEART : b < 0 ? EXIT : onLight(light.at[b], light),
-    far = a < 0 || b < 0 ? 6 : Math.abs(a - b);
-  if (from === 'landing' && to === 'accept') return [HEART, onArm(0.012, 0, 0.8), EXIT];
-  const back = a < 0 ? to !== 'accept' : b >= 0 && b < a, next = !back && (b === a + 1 || (a === 5 && to === 'landing'));
-  if (next) return to === 'landing' ? [start, ENTRY, HEART] : [start, end];
-  const side = back ? -1 : 1, high = 2.6 + 0.75 * Math.min(far, 5);
+  const way = `${from}>${to}`, a = LENSES.indexOf(from), b = LENSES.indexOf(to);
+  if (way === 'accept>done') return [EXIT, onArm(0.09, 0.1, 1), onArm(0.13, 0, 0.5), onArm(0.19, -0.05, 0), onArm(0.27, -0.2, 0), onArm(0.36, 0, 0)];
+  if (way === 'done>version') return [onArm(0.08, -0.9, 0.5), plus(onArm(0.03, -0.9, 3), [0, 5, 2]), plus(CROWN, [6, 1.4, 1.5]), plus(CROWN, [1.5, 0.5, 0.3])];
+  if (way === 'landing>accept') return [HEART, onArm(0.012, 0, 0.8), EXIT];
+  const placeOf = (key, i) => (i < 0 ? STOP[key] ?? HEART : onLight(light.at[i], light)), start = placeOf(from, a), end = placeOf(to, b);
+  if (way === 'waiting>landing') return [start, ENTRY, HEART];
+  if (a >= 0 && b === a + 1) return [start, end];
+  const side = goesBack(from, to) ? -1 : 1, high = 2.6 + 0.75 * (a < 0 || b < 0 ? 5 : Math.min(Math.abs(a - b), 5));
   return [start, ...[0.22, 0.5, 0.78].map((k) => { const m = start.map((x, i) => x + (end[i] - x) * k);
     return plus(plus(m, light.v, side * high * Math.sin(k * Math.PI)), light.u, side * 1.1); }), end];
 }
@@ -116,7 +117,14 @@ export const WAYS = ['idea>refine', 'refine>ready', 'idea>ready', 'ready>build',
 
 /** What waits for the person stands in front, near the lower edge. */
 export const needsAt = (i, tall) => (tall ? [4.5 + i * 3.7, -22.5 - (i % 2) * 1.2, 10] : [9 + i * 4.2, -14.6 - (i % 2) * 1.2, 11 - i * 1.4]);
-/** The other projects are small prisms far away in the same sky. */
-export const FAR = { wide: [[-50, 30, -150], [92, -34, -150], [-112, 66, -190], [150, 60, -210], [10, -84, -200]],
-  tall: [[-26, 62, -170], [40, -34, -150], [-40, -60, -190], [30, 96, -210], [60, 20, -230]] };
+/**
+ * The other projects are small prisms far away in the same sky. A place comes from its number alone, so it stays while other projects come and go: the
+ * golden angle sets each new one into the widest gap that is left, and each stands a little farther away than the one before.
+ */
+export function farAt(slot, tall) {
+  const a = (118 + slot * 222.4922) / 180 * Math.PI, [x, y, rx, ry] = tall ? [-6, -14, 42, 84] : [0, -18, 106, 50];
+  return [x + Math.cos(a) * rx, y + Math.sin(a) * ry, -150 - slot * 8];
+}
 export const FAR_SIZE = 0.55;
+/** So many of them have a place each; what is more stands together at the place after the last. */
+export const FAR_MOST = 12;

@@ -5,23 +5,24 @@ import { Arm } from './arm.js';
 import { Crew } from './crew.js';
 import { Heart } from './heart.js';
 import { DIAL, SHELL } from './light.js';
-import { CROWN, FAR, FAR_SIZE, LENSES, TALL_AZ, WAYS, landingLine, lightOf, needsAt, onArm, onLight, wayPoints } from './places.js';
+import { Others } from './others.js';
+import { CROWN, TALL_AZ, WAYS, goesBack, landingLine, lightOf, onArm, onLight, wayPoints } from './places.js';
 import { River } from './river.js';
 import { Sky } from './sky.js';
+import { Waits } from './waits.js';
 
-const NEEDS = 5, SOME = 6, LINKS = 140, ROUND = [1, 10, 100], MILESTONE = 500, STARS_VIEW = { at: [0, 8, -22], az: 0.35, el: 0.42 };
-const v = (p) => new THREE.Vector3(...p), A = {}, B = {};
+const SOME = 6, LINKS = 140, ROUND = [1, 10, 100], MILESTONE = 500, STARS_VIEW = { at: [0, 8, -22], az: 0.35, el: 0.42 };
+const v = (p) => new THREE.Vector3(...p);
 
 class FirstLight {
   constructor({ renderer, camera, kit, finished, tall }) {
-    Object.assign(this, { kit, camera, book: finished, tall, dim: { value: 1 }, state: null, needs: 0, chain: [], far: new Map(), many: false });
+    Object.assign(this, { kit, camera, book: finished, tall, dim: { value: 1 }, state: null, chain: [], many: false });
     this.light = lightOf(tall); this.sky = new Sky(kit, renderer);
     this.heart = new Heart(kit, { sky: this.sky.texture, dim: this.dim, turn: tall ? 0.16 : 0.3 });
-    const paths = Object.fromEntries(WAYS.map((w) => [w, kit.path(wayPoints(...w.split('>'), this.light))]));
-    this.crew = new Crew(kit, { light: this.light, heart: this.heart, dim: this.dim, sky: this.sky.texture, ways: paths, tall,
+    this.ways = {}; this.crew = new Crew(kit, { light: this.light, heart: this.heart, dim: this.dim, sky: this.sky.texture, ways: this.ways, tall,
       starOf: (key) => this.#starOf(key) });
+    this.waits = new Waits(kit, { gems: this.crew.gems, tall }); this.others = new Others(kit, { dim: this.dim, sky: this.sky.texture, tall }); this.#lay(WAYS);
     this.river = new River(kit, { light: this.light, dim: this.dim });
-    this.streams = kit.streams(paths, { width: 0.115, base: 0.1, colour: (w) => this.#tone(w) });
     this.shell = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), kit.light(SHELL, { uLife: { value: 0 } }, { side: THREE.DoubleSide }));
     this.shell.visible = false; this.shell.renderOrder = 8; this.shell.frustumCulled = false; kit.scene.add(this.shell); this.born = -99;
     this.dial = kit.pool(kit.own(new THREE.PlaneGeometry(1, 1)), { aPos: 4, aCol: 4, aArg: 4 }, 2, kit.light(DIAL), { order: 7 });
@@ -31,28 +32,37 @@ class FirstLight {
       { id: 'station:accept', at: v(onArm(0.075, 0, 1)), size: 1.8, side: 'below' },
         { id: 'station:done', at: v(onArm(tall ? 0.34 : 0.2, 0.7, 0)), size: 3, side: 'above' }];
     this.star = { id: '', at: this.fixed[2].at, size: 1.45, label: !tall, side: 'right' };          // the active version by its number
-    this.waits = { id: 'needs', at: v(needsAt(0, tall)), size: 1.6, anchor: v([0, 0, 0]), side: 'below' };
     this.kept = { id: 'extra:milestone', at: v(onArm(0.085, 1.05, 1)), size: 0.95, label: false };
     this.entry = v(onLight(0, this.light));
+    this.since = { id: 'extra:since', at: v(onLight(this.light.at[0] + 6, this.light)), size: 0.9, label: true, side: 'above' };
+  }
+  /** The lines of the ways. One that nobody expected is laid when somebody takes it; its line goes with the next that is laid. */
+  #lay(names) {
+    for (const w of names) this.ways[w] ??= this.kit.path(wayPoints(...w.split('>'), this.light));
+    if (this.streams) for (const x of [this.streams.root, this.streams.root.material]) this.kit.drop(x);
+    this.streams = this.kit.streams(Object.fromEntries(names.map((w) => [w, this.ways[w]])), { width: 0.115, base: 0.1, colour: (w) => this.#tone(w) });
   }
   /** Lights on the way have the colour of the work that is next; a way back is amber. */
-  #tone(way) {
-    const { ink } = this.kit, [from, to] = way.split('>'), a = LENSES.indexOf(from), b = LENSES.indexOf(to);
-    if (from !== 'accept' && from !== 'done' && to !== 'accept' && b >= 0 && (a < 0 || b < a)) return ink.amber;
-    return way === 'landing>ready' ? ink.amber : way === 'done>version' ? ink.gold : ink.station(to);
-  }
+  #tone(way) { const { ink } = this.kit, [from, to] = way.split('>'); return goesBack(from, to) ? ink.amber : to === 'version' ? ink.gold : ink.station(to); }
   #starOf(key) { const f = this.book.get(key); return f && this.arm && f.n <= this.arm.room ? this.arm.star(f.n - 1, {}) : null; }
 
   // ----- what is told -----
-  show(state, { flows, moments, past, fast, instant }) {
+  show(state, { flows, since, moments, past, fast, instant }) {
     this.state = state; if (!this.arm) this.#build(state); if (this.arm.count(state.done.count) && (instant || !fast)) this.sky.old = true;
-    this.arm.uniforms.uHot.value = past ? 1 : 0.45; if (state.done.count && !this.heart.files) this.heart.set({ tests: null, share: 0, failed: [] }, false);
+    this.arm.uniforms.uHot.value = past ? 1 : 0.45;
     this.heart.set(state.landing, instant); this.crew.show(state, instant);
-    this.star.id = `version:${state.project.release}`; const middle = (Math.min(NEEDS, state.project.needsYou || 1) - 1) / 2;
-    this.waits.anchor.set(...needsAt(middle, this.tall)); this.waits.anchor.y -= 2.6; const gone = new Set(flows.map((f) => f.id));
-    for (const w of this.streams.things()) w.hidden = !gone.has(w.id) && !USUAL.has(w.id);         // nobody means a way back that nobody took
-    this.streams.set(flows, instant); this.river.set(flows, instant); for (const m of moments) this.#play(m); this.#others(state.others, instant);
+    this.star.id = `version:${state.project.release}`;
+    this.waits.set(state.project.needsYou); this.others.show(state.others, instant); this.#flows(flows, since, instant); for (const m of moments) this.#play(m);
   }
+  /** What went along the ways in the last hour. since: nobody wrote down what went before it; that is told, for a dark way looks untaken. */
+  #flows(flows, since, instant) {
+    const names = flows.map((f) => f.id.slice(4)), taken = new Set(names);
+    if (names.some((w) => !this.streams.names.includes(w))) this.#lay([...new Set([...names, ...WAYS])]);
+    for (const w of this.streams.things()) w.hidden = !taken.has(w.id.slice(4)) && !USUAL.has(w.id);    // nobody means a way back that nobody took
+    this.streams.set(flows, instant); this.river.set(flows, instant); const n = since === null ? 0 : Math.max(0, Math.round((this.state.time - since) / 60000));
+    this.since.words = since === null ? null : { head: `Ways of ${n} ${n === 1 ? 'minute' : 'minutes'}`, text: 'before that is not known' };
+  }
+  /** shortcut: the arm has room for 300 tasks that are finished while one watches; the page makes the world anew long before that. */
   #build(state) { this.arm = new Arm(this.kit, { list: this.book.list, count: state.done.count, dim: this.dim, dust: this.kit.tall ? 9 : 13 }); }
 
   /** Each event at its place. */
@@ -71,49 +81,22 @@ class FirstLight {
       lights.stamp({ x: 0, y: 0.5, z: 5 }, 11, ink.pale, 'burst'); }
     else if (m.kind === 'dropped') { heart.play('dropped'); lights.stamp(O, 24, ink.red, 'ring', 1.6); }
     else if (m.kind === 'test-failed') lights.stamp(O, 26, ink.red, 'burst', 1.6);
-    else if (m.kind === 'needs') lights.stamp(this.waits.at, 9, ink.amber, 'ring', 2);
+    else if (m.kind === 'needs') lights.stamp(this.waits.thing.at, 9, ink.amber, 'ring', 2);
     else if (m.kind === 'release') this.#version();
   }
   /** A new version goes out from the star over the prism, and runs along the arm. */
   #version() { const { kit } = this; kit.lights.stamp(this.fixed[2].at, 7, kit.ink.gold, 'burst', 1.8); if (kit.now - this.born < 1.2) return;
     this.born = kit.now; if (!kit.still) this.arm.wave(); }
-  #at(id) { return !id ? null : id === 'landing' ? O : id === 'needs' ? this.waits.at : this.crew.where(id) ?? this.fixed.find((f) => f.id === id)?.at
+  #at(id) { return !id ? null : id === 'landing' ? O : id === 'needs' ? this.waits.thing.at : this.crew.where(id) ?? this.fixed.find((f) => f.id === id)?.at
     ?? null; }
-
-  // ----- the other projects: small prisms far away, with as many stars as they have finished tasks -----
-  #others(list, instant) {
-    const spots = this.kit.tall ? FAR.tall : FAR.wide;
-    list.slice(0, spots.length).forEach((p, i) => {
-      let o = this.far.get(p.key);
-      if (!o) {
-        const at = spots[i], common = { dim: this.dim, at, scale: FAR_SIZE };
-        o = { heart: new Heart(this.kit, { ...common, sky: this.sky.texture }),
-          arm: new Arm(this.kit, { ...common, list: [], count: p.done, dust: 5, pieces: 120 }), at: v(at) };
-        o.thing = { id: `project:${p.key}`, at: o.at, size: 5.5, side: 'below', anchor: v([at[0], at[1] - 4, at[2]]) }; this.far.set(p.key, o);
-      }
-      o.data = p; o.arm.count(p.done); o.arm.uniforms.uRoot.value = 0.4; o.heart.uniforms.uOpen.value = p.landing ? 1 : 0;
-      o.heart.landing = p.landing ? { failed: p.failed ? ['?'] : [] } : null; if (instant) o.heart.fail = p.failed ? 1 : 0;
-    });
-  }
-  #farAway(dt, t) {
-    const { ink, lights } = this.kit;
-    for (const o of this.far.values()) {
-      const p = o.data, c = o.at; o.heart.frame(dt, t); A.x = c.x - 34; A.y = c.y - 13; A.z = c.z + 14;
-      if (p.open) lights.beam(A, c, 0.3, 0.12, ink.pale, 0.25 + Math.min(0.6, p.agents * 0.15), 'flow', 1.5);
-      for (let i = 0; i < Math.min(p.agents, 8); i++) { const a = t * 0.35 + i / Math.min(p.agents, 8) * 6.283; B.x = c.x + Math.cos(a) * 8.5;
-        B.y = c.y + Math.sin(a) * 4; B.z = c.z + Math.sin(a) * 7; lights.glow(B, 1.5, i < p.stopped ? ink.red : ink.magenta, 0.9); }
-      if (p.stopped + p.failed) { B.x = c.x; B.y = c.y + 26; B.z = c.z; lights.beam(c, B, 0.6, 0.1, ink.red, 0.9, 'pillar');
-        lights.glow(c, 9, ink.red, 0.9, 'call'); }
-      else if (p.needsYou) { B.x = c.x; B.y = c.y + 8; B.z = c.z + 4; lights.glow(B, 6, ink.amber, 0.9, 'call'); }
-    }
-  }
 
   // ----- each picture -----
   frame(dt, t) {
     const { kit, heart, arm, state } = this, { ink, lights } = kit; this.sky.bake([arm.root]); const word = arm.frame(dt, this.camera);
     this.quiet = word > 0.1 || this.many;                             // who looks at a day or a search looks at stars, not at the work at hand
     this.dim.value = near(this.dim.value, word > 0.05 ? 0.16 : 1, 3, dt);
-    heart.frame(dt, t); this.#light(dt); this.crew.frame(dt); this.streams.frame(dt); this.#needs(dt, t); this.#farAway(dt, t); this.#constellation();
+    heart.frame(dt, t); this.#light(dt); this.crew.frame(dt); this.streams.frame(dt); this.waits.frame(dt, t); this.crew.gems.end();
+    this.others.frame(dt, t); this.#constellation();
     const waits = this.crew.piles.accept?.length ?? 0, root = state.done.count ? Math.min(1.15, 0.24 + waits * 0.03 + this.river.out * 0.75) : 0;
     arm.uniforms.uRoot.value = near(arm.uniforms.uRoot.value, root + heart.flash * 0.8, 3, dt);
     const age = (kit.now - this.born) / 3.4, on = age > 0 && age < 1 && !kit.still; this.shell.visible = on;
@@ -131,16 +114,6 @@ class FirstLight {
       lit: state.tasks.length + state.agents.length > 0 });
     heart.uniforms.uFlow.value = Math.min(1, river.out); kit.lights.glow(this.entry, 1.2 + l * 1.9 + heart.flash * 8, kit.dark ? kit.ink.pale : kit.ink.violet,
       0.2 + l * 0.55 + heart.flash * 0.6);
-  }
-  #needs(dt, t) {
-    const n = Math.min(NEEDS, this.state.project.needsYou ?? 0), { ink, lights } = this.kit; this.needs = near(this.needs, n ? 1 : 0, 2, dt); if (!n) return;
-    for (let i = 0; i < n; i++) {
-      [A.x, A.y, A.z] = needsAt(i, this.tall); A.y += Math.sin(t * 0.7 + i * 2) * 0.3; B.x = A.x; B.y = A.y + 11; B.z = A.z;
-      const g = this.crew.gems.add(A, 0.95 * this.needs); this.crew.gems.set('aGem', g, 0.8, 0.9, 0.2 + i * 0.13, 0);
-      this.crew.gems.set('aTint', g, ink.amber.r, ink.amber.g, ink.amber.b); lights.glow(A, 4.4, ink.amber, 0.85 * this.needs, 'call', i * 0.21);
-      lights.glow(A, 2.6, ink.amber, 0.5 * this.needs); lights.beam(A, B, 0.2, 0.04, ink.amber, 0.6 * this.needs, 'pillar');
-    }
-    this.crew.gems.end();
   }
   /** The finished tasks that are lit hang together as a constellation. */
   #constellation() { const { kit } = this, on = this.arm.lamps.uniforms.uLit.value; if (on < 0.05 || this.chain.length < 2) return;
@@ -168,30 +141,29 @@ class FirstLight {
     ring.side = !this.tall ? 'below' : failed ? 'right' : 'above';                 // a phone has room over the ring, and none between ring and prism
     const out = this.state.landing ? [this.fixed[0]] : [this.fixed[1]];
     const { release, needsYou } = this.state.project; out.push(...this.fixed.slice(2), this.kept);
-    if (release) out.push(this.star); if (needsYou) out.push(this.waits);
-    this.crew.things(out); out.push(...this.streams.things()); for (const o of this.far.values()) out.push(o.thing); return out;
+    if (release) out.push(this.star); if (needsYou) out.push(this.waits.thing); if (this.since.words) out.push(this.since);
+    this.crew.things(out); out.push(...this.streams.things()); this.others.things(out); return out;
   }
   finishedAt() { return this.arm && !this.arm.word ? { places: this.arm.places, count: this.state.done.listed, size: 0.3 } : null; }
   view(id) {
     const { tall } = this;
     if (id === null) return this.#first();
     if (id === 'landing' || id === 'station:landing' || id === 'station:version' || id.startsWith('version:'))
-      return { az: -0.24, el: 0.16, holds: [[0, 0, 0, 17.5]] };
+      return { az: -0.24, el: 0.16, holds: [[0, 0, 0, 17.5], ...this.waits.holds()] };
     if (id === 'done' || id === 'station:done') return { ...STARS_VIEW, dist: tall ? 190 : 150 };
     if (id === 'station:accept') return { at: onArm(0.08, 0, 1), az: 0.25, el: 0.2, dist: 36 };
-    if (id === 'needs') return { at: this.waits.at.toArray(), az: 0.2, el: 0.12, dist: 34 };
+    if (id === 'needs') return { at: this.waits.thing.at.toArray(), az: 0.2, el: 0.12, dist: 34 };
     if (id.startsWith('station:')) return { at: this.crew.centres[id.slice(8)], az: tall ? -0.4 : -0.7, el: 0.24,
       dist: 14 + 4.2 * this.crew.shapes[id.slice(8)].reach };
-    const at = this.crew.where(id); if (at) return { at: [at.x, at.y, at.z], az: -0.45, el: 0.2,
-      dist: id.startsWith('agent:') ? (tall ? 34 : 18) : (tall ? 34 : 24) };
-    const o = this.far.get(id.slice(id.indexOf(':') + 1)); if (o) return { at: o.at.toArray(), az: 0.1, el: 0.14, dist: 62 };
+    // an agent is shown with the gem it works on, a task with the room its agents fly in
+    const at = this.crew.where(id); if (at) return { az: -0.45, el: 0.2, holds: [[at.x, at.y, at.z, 1.6], ...this.crew.holds(id)], room: tall ? 1.7 : 1.9 };
+    const o = id === 'extra:others' ? this.others.crowd : this.others.get(id.slice(id.indexOf(':') + 1));
+    if (o) return { at: o.at.toArray(), az: 0.1, el: 0.14, dist: 62 };
     return null;
   }
   /** The first sight holds the ring, the whole way of the light, and what waits for the person. */
   #first() {
-    const ring = Array.from({ length: 8 }, (_, i) => [Math.cos(i * 0.785) * 17.6, Math.sin(i * 0.785) * 17.6, 0]),
-      n = Math.min(3, this.state?.project.needsYou ?? 0);
-    const waits = Array.from({ length: n }, (_, i) => [...needsAt(i, this.tall), 1.6]);
+    const ring = Array.from({ length: 8 }, (_, i) => [Math.cos(i * 0.785) * 17.6, Math.sin(i * 0.785) * 17.6, 0]), waits = this.waits.holds().slice(0, 3);
     return { az: this.tall ? TALL_AZ : -0.08, el: 0.09, holds: [...ring, [...this.crew.centres.idea, 3.6], [22, 3, 0, 1], ...waits], room: 1.07 };
   }
   /** Small secrets: a greeted bird rolls, the versions write their number, the kept place counts the stars, and on feast days the ring has candles. */

@@ -64,6 +64,8 @@ export class Arm {
     }
     this.days.needsUpdate = true; return true;
   }
+  dispose() { for (const m of this.root.children.slice()) { this.kit.drop(m.material); this.kit.drop(m); }
+    this.kit.drop(this.days); this.root.removeFromParent(); }
   star(i, out) { const p = this.places, o = i * 3; out.x = p[o]; out.y = p[o + 1]; out.z = p[o + 2]; return out; }
   /** A new version runs along the arm. */
   wave() { const w = this.uniforms.uWave.value; w.shift(); w.push(this.kit.now); }

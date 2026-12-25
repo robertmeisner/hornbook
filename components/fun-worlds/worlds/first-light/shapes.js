@@ -36,9 +36,10 @@ export function birdShape() {
 }
 
 export const strip = (pieces) => new THREE.PlaneGeometry(1, 1, pieces, 1);
-/** One blade of the ring for each test file. */
+/** One blade of the ring for each test file. aBad: 1 for a test that failed. */
 export function bladeShape(count) {
   const one = new THREE.OctahedronGeometry(1, 0).scale(0.19, 0.38, 0.11), g = new THREE.InstancedBufferGeometry();
   for (const k of ['position', 'normal']) g.setAttribute(k, one.attributes[k]);
-  g.setAttribute('aI', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => i), 1)); g.instanceCount = count; return g;
+  g.setAttribute('aI', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => i), 1));
+  g.setAttribute('aBad', new THREE.InstancedBufferAttribute(new Float32Array(count), 1)); g.instanceCount = count; return g;
 }

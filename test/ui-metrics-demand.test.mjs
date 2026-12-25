@@ -359,3 +359,19 @@ test('DH-2959: the comparison of all projects starts no reading before it is ope
   assert.equal(rows.length, 3);
   for (const [i, key] of ['a', 'b', 'c'].entries()) assert.match(rows[i], new RegExp(`^${key}\\b.*50%.*\\$3`), key);
 });
+
+test('DH-2965: the comparison of all projects is a table that a phone shows whole, each figure with its name beside it', async () => {
+  const signal = new AbortController().signal, projects = [project('a'), { ...project('b'), name: 'a-project-with-a-very-long-name-that-nobody-can-shorten' }];
+  const read = async (p, args) => { if (p.key === 'b') throw new Error('unreadable in this test'); return report(args); };
+  const drawn = () => METRICS_VIEW.route({ project: projects[0], projects, parts: ['p', 'a', 'metrics'], query: new URLSearchParams('projects=1'), ctx: ctxAt(NOW), metrics: read, signal });
+  await drawn();
+  await drain();
+  const [, classes, body] = /<table class="([^"]*\bov-quality-table\b[^"]*)">[\s\S]*?<tbody>([\s\S]*?)<\/tbody>/.exec(await drawn());
+  assert.ok(classes.split(' ').includes('run-list'), `the style of the lists that need no push aside on a phone: ${classes}`);
+  // That style hides the header row on a phone, so each figure says there what it is.
+  const cells = [...body.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(([, tr]) => [...tr.matchAll(/<td class="([^"]*)">([\s\S]*?)<\/td>/g)].map(([, cls, html]) => [cls.split(' ').includes('run-lead'), html.replace(/<[^>]*>/g, ''), /<span class="ov-label">([^<]*)<\/span>$/.exec(html)?.[1]]));
+  assert.deepEqual(cells, [
+    [[true, 'a', undefined], [false, '50% first-pass, 7 days', ' first-pass, 7 days'], [false, '$3.00 per task, 7 days', ' per task, 7 days']],
+    [[true, projects[1].name, undefined], [false, 'Cannot read first-pass, 7 days', ' first-pass, 7 days'], [false, 'Cannot read per task, 7 days', ' per task, 7 days']],
+  ]);
+});

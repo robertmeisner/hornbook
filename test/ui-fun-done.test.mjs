@@ -177,6 +177,48 @@ test('DH-2959: the tasks of an opened day say when they began, how long they too
   for (const query of ['project=nobody&tasks=DH-1', 'project=shop', 'project=shop&tasks=../x']) assert.ok((await page.get(`/hb-ui/fun/day.json?${query}`)).status < 500, query);
 });
 
+// The page's own script over a box that draws nothing. day.json answers only when the test calls `answer`, the oldest question first.
+async function openedDay(t, keys) {
+  const { finishedWork } = await import('../src/ui-assets/fun/done-page.mjs');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const asked = [], open = [], heard = {}, button = { focus() {}, scrollIntoView() {} };
+  const reply = (body) => ({ ok: true, json: async () => body });
+  const fake = (name, value) => { const had = Object.getOwnPropertyDescriptor(globalThis, name); Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); t.after(() => (had ? Object.defineProperty(globalThis, name, had) : delete globalThis[name])); };
+  fake('location', { pathname: '/live' });
+  fake('document', { hidden: false, addEventListener() {} });
+  fake('fetch', (address) => {
+    const url = new URL(address, 'http://page');
+    if (url.pathname.endsWith('/done.json')) return Promise.resolve(reply({ whole: true, at: iso(0), since: 's:1', projects: keys.map((k, i) => ({ key: k, name: k, tasks: [{ id: 'DH-1', title: 'One', at: iso(0, -2 * i) }, { id: 'DH-2', title: 'Two', at: iso(0, -2 * i - 1) }] })) }));
+    asked.push(`${url.searchParams.get('project')} ${url.searchParams.get('tasks')}`);
+    return new Promise((done) => { open.push((ok) => done(ok ? reply({ projects: [{ tasks: [{ id: 'DH-1' }, { id: 'DH-2' }] }] }) : { ok: false })); });
+  });
+  const box = { addEventListener: (kind, fn) => { heard[kind] = fn; }, querySelector: (selector) => (selector.startsWith('[data-day=') ? button : null), cloneNode: () => ({}) };
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+  finishedWork({ box, state: () => ({ projects: [] }), morph() {} });
+  await settle();
+  heard.click({ target: { closest: () => ({ dataset: { day: '2026-12-20' } }) } });
+  await settle();
+  return { asked, answer: async (ok = true) => { open.shift()(ok); await settle(); }, look: async () => { t.mock.timers.tick(15000); await settle(); } };
+}
+
+test('DH-2965: an opened day asks for the tasks of each project once, however slow the answers are', async (t) => {
+  const { asked, answer, look } = await openedDay(t, ['a', 'b', 'c']);
+  for (let i = 0; i < 3; i++) await answer();
+  assert.deepEqual(asked, ['a DH-1,DH-2', 'b DH-1,DH-2', 'c DH-1,DH-2']);
+  await look();
+  assert.equal(asked.length, 3, 'a later look asks for nothing it knows');
+});
+
+test('DH-2965: the tasks of a project that gave no answer are asked for again with the next look, not before', async (t) => {
+  const { asked, answer, look } = await openedDay(t, ['a', 'b', 'c']);
+  await answer(false);
+  await answer();
+  await answer();
+  assert.deepEqual(asked, ['a DH-1,DH-2', 'b DH-1,DH-2', 'c DH-1,DH-2']);
+  await look();
+  assert.deepEqual(asked.slice(3), ['a DH-1,DH-2']);
+});
+
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 describe('the finished work in a browser', { skip: lookup.reason ?? false }, () => {

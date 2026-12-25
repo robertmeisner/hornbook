@@ -17,18 +17,20 @@ export function finishedWork({ box, state, morph, told = () => {} }) {
   const strip = () => box.querySelector('.fun-days');
   const button = () => day && box.querySelector(`[data-day="${day}"]`);
 
-  // Asks for the tasks of an opened day that are not known yet; what failed is asked for again with the next look.
+  // Asks for the tasks of an opened day that are not known yet; what failed is asked for again with the next look. All count
+  // as asked until the last answer, as each answer draws the day and so comes here again (DH-2965).
   async function details(tasks) {
-    const fresh = tasks.filter((t) => asked.get(`${t.project}:${t.id}`) !== t.at);
+    const fresh = tasks.filter((t) => asked.get(`${t.project}:${t.id}`) !== t.at), failed = [];
+    for (const t of fresh) asked.set(`${t.project}:${t.id}`, t.at);
     for (const [project, own] of Map.groupBy(fresh, (t) => t.project)) {
-      for (const t of own) asked.set(`${project}:${t.id}`, t.at);
       try {
         const answer = await fetch(askFor('day.json', project, { tasks: own.map((t) => t.id).join() }), { signal: AbortSignal.timeout(20000) });
         if (!answer.ok) throw new Error('no answer');
         for (const d of (await answer.json()).projects[0]?.tasks ?? []) about.set(`${project}:${d.id}`, d);
         show();
-      } catch { for (const t of own) asked.delete(`${project}:${t.id}`); }
+      } catch { failed.push(...own); }
     }
+    for (const t of failed) asked.delete(`${t.project}:${t.id}`);
   }
 
   function show() {

@@ -91,7 +91,8 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
 const read = async (url, rel) => { const res = await fetch(new URL(rel, url)); assert.equal(res.status, 200, rel); return res.text(); };
 const section = (body, cls) => { const m = new RegExp(`<section class="panel ${cls}"[^>]*>([\\s\\S]*?)</section>`).exec(body); assert.ok(m, `the ${cls} section`); return m[1]; };
 const cards = (body) => [...section(body, 'ov-needs').matchAll(/<li class="ov-card attention"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
-const rows = (html) => [...html.matchAll(/<tr(?: data-key="[^"]*")?>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
+// The rate and cost cells come without the name that only a phone shows beside each figure (DH-2965).
+const rows = (html) => [...html.matchAll(/<tr(?: data-key="[^"]*")?>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1].replace(/<span class="ov-label"> (?:first-pass|per task), 7 days<\/span>/g, '')));
 const text = (html) => html.replace(/<[^>]+>/g, '');
 const unescape = (html) => html.replace(/&(lt|gt|quot|#39|amp);/g, (_, e) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", amp: '&' })[e]);
 const head = (html) => [...html.matchAll(/<th>([\s\S]*?)<\/th>/g)].map((m) => text(m[1]));
@@ -859,7 +860,7 @@ const headlineReader = (pass, usd, hold = () => null) => async (project, args) =
 // The value cells of a table's rows as [href, value]; the first cell (the project) as its text.
 const valueRows = (html) => rows(html).map((r) => [text(r[0]), ...r.slice(1).map((c) => [/href="([^"]*)"/.exec(c)?.[1], /^<a [^>]*>([\s\S]*?)<\/a>$/.exec(c)?.[1]])]);
 const summaryOf = (body) => { const m = /<table class="ov-table ov-summary">([\s\S]*?)<\/table>/.exec(body); assert.ok(m, 'the summary table'); return valueRows(m[1]); };
-const qualityOf = (body) => { const m = /<table class="ov-table ov-quality-table">([\s\S]*?)<\/table>/.exec(body); assert.ok(m, 'the rate and cost table'); return valueRows(m[1]); };
+const qualityOf = (body) => { const m = /<table class="ov-table ov-quality-table run-list">([\s\S]*?)<\/table>/.exec(body); assert.ok(m, 'the rate and cost table'); return valueRows(m[1]); };
 
 test('a summary row per project (waiting, running, paused, done) linking its views, and with ?quality=1 its rate and cost linking Metrics', async () => {
   const run = { ...runObject({ id: 'run-1', workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' }, message: 'Backlog task DH-1 (version x): Task 1' }), current_step_name: 'implement' };
@@ -957,7 +958,7 @@ test('Quality and cost keeps the measured line box while loading and on failure'
   assert.doesNotMatch(OVERVIEW_VIEW.style, /^\.ov-value\.ov-wait\{[^}]*(?:height|vertical-align):/m);
   for (const [body, element] of [[pending, 'span class="ov-value ov-wait"'], [failed, 'span class="gap"'], [measured, 'a href="/p/shop/metrics"']]) {
     const table = section(body, 'ov-quality').split('</table>')[0];
-    assert.ok(table.includes('<table class="ov-table ov-quality-table">'));
+    assert.ok(table.includes('<table class="ov-table ov-quality-table run-list">'));
     assert.equal(table.split(`<td class="ov-num"><${element}`).length - 1, 2, element);
   }
 });

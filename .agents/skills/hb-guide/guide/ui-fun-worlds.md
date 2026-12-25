@@ -1,6 +1,6 @@
 # Hornbook guide: write your own world
 
-A world shows the work of a project as a small 3D scene in [Fun mode](ui-fun-mode.md#watch-it-as-a-3d-world). hb brings six. This page shows how you make one of your own, share it as a git repository, and add a world that somebody else shared.
+A world shows the work of a project as a small 3D scene in the [Live view](ui-fun-mode.md#watch-it-as-a-3d-world). hb brings six. This page shows how you make one of your own, share it as a git repository, and add a world that somebody else shared.
 
 A world is a folder with a JavaScript file that draws with [three.js](https://threejs.org), a picture and a name. An agent can write one for you: give it this page and tell it what you would like to see.
 
@@ -24,7 +24,7 @@ You need `hb`, Node.js 24 or newer, git, and a browser that can draw 3D. You nee
    hb component add pond worlds --git https://git.example.org/you/pond.git
    ```
 
-10. **See it.** Open **Fun mode** in `hb ui`, or load it again if it is open. **Worlds** at the top lists your world before those of hb and says where it comes from.
+10. **See it.** Open **Live** in `hb ui`, or load it again if it is open. **Worlds** at the top lists your world before those of hb and says where it comes from.
 
 For somebody else, sharing is the address of the repository and steps 9 and 10.
 
@@ -75,7 +75,7 @@ A name may hold the letters a to z, digits, `-` and `_`. The names of the worlds
 
 - **Size:** the release holds a copy of each added world, so each adds up to 1 MB to your repository.
 - **Who sees it:** only the project that added it offers it. The six worlds of hb need `fun-worlds` switched on; an added one does not.
-- **Changes:** Fun mode shows the copy in the release. What you change in the folder shows after the next `hb upgrade`.
+- **Changes:** Live shows the copy in the release. What you change in the folder shows after the next `hb upgrade`.
 - **Off and away:** `hb component disable pond`, `hb component enable pond` and `hb component remove pond`, each followed by `hb upgrade`.
 - **Checked:** `hb validate` checks every added world and says each fault with what to do.
 - **Not offered?** A world without a right `world.json` or without `thumb.jpg` is not in the list; `hb validate` says what is missing.

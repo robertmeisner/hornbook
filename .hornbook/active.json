@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.791",
-  "content": "447a84a60d0bbfd35dfe38f24e30545d8d1bb42dfd74a47c7cc311c103e22d11",
+  "release": "hornbook-0.12.792",
+  "content": "b96751cd424c5f544f3231108e613a90383f4c33e2892e2291c5e86dd090666b",
   "lockFingerprint": "7a7284f8a897f6779d2ed869ca245b6ebbcdd962c26dd893e161e267b364a81a",
   "builder": {
-    "version": "0.12.791",
-    "fingerprint": "43dc7ad95144db6c78ce0ffaabfcda0907b1f5c3cad613d0864b9dc7c05b7640",
-    "hostFingerprint": "d80e9aeecd9092801a79df6b5d202fa656a8bf9c9b2b940bc3eed36130626eb0",
+    "version": "0.12.792",
+    "fingerprint": "3b05261ef48846464c586c51c0b48b47c3a5f8a94f3c1647319ff11b532a5dd0",
+    "hostFingerprint": "50162ec43d4fc66da610c0d75f3ead9803612a401a7cf5cef4bab1e1ff10cc5f",
     "revision": null,
-    "sourceContent": "8213c28091a7380e67988f4b780f8a9db7103bc47ca50124c9a2198c16284fad",
-    "source": "files:8213c28091a7380e67988f4b780f8a9db7103bc47ca50124c9a2198c16284fad"
+    "sourceContent": "5c4f7cf702a21f2ace793cae3f1a127dcc6fba10741336f9b32a1a8bd21d412d",
+    "source": "files:5c4f7cf702a21f2ace793cae3f1a127dcc6fba10741336f9b32a1a8bd21d412d"
   },
   "stepCaps": {
     "hornbook-adjudicate": {},
@@ -690,11 +690,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.791",
-    "fingerprint": "43dc7ad95144db6c78ce0ffaabfcda0907b1f5c3cad613d0864b9dc7c05b7640",
+    "version": "0.12.792",
+    "fingerprint": "3b05261ef48846464c586c51c0b48b47c3a5f8a94f3c1647319ff11b532a5dd0",
     "revision": null,
-    "source": "files:8213c28091a7380e67988f4b780f8a9db7103bc47ca50124c9a2198c16284fad",
-    "sourceContent": "8213c28091a7380e67988f4b780f8a9db7103bc47ca50124c9a2198c16284fad"
+    "source": "files:5c4f7cf702a21f2ace793cae3f1a127dcc6fba10741336f9b32a1a8bd21d412d",
+    "sourceContent": "5c4f7cf702a21f2ace793cae3f1a127dcc6fba10741336f9b32a1a8bd21d412d"
   },
   "previous": null,
   "history": []

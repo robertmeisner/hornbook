@@ -140,7 +140,7 @@ The second column says what a fact can be:
 | `step` | number, or null | Which of them it is at, counted from 0 |
 | `stepName` | text, or null | The name of that step |
 | `round` | number | 2 for a second review or repair, 0 when the step has no number |
-| `minutes` | number | How long it has been at work |
+| `minutes` | number, or null | How long it has been at work |
 | `stepMinutes` | number, or null | How long it has been at this step |
 | `quietMinutes` | number, or null | How long ago it gave the last sign of life |
 | `life` | number, or null | The same as a brightness: 1 is just now, 0.1 is half an hour or more |
@@ -298,6 +298,16 @@ The page can show an earlier moment, and play a whole day quickly (`fast`). For 
 - An agent's `steps` are empty; `step`, `stepName`, `stepMinutes`, `quietMinutes` and `life` are `null`.
 - Reviews happen inside a build and are not recorded: the station `review` has `known: false`, and tasks go from `build` straight to `waiting`.
 - An agent that stopped may stand at another place than its task, because the task has moved on. So show a stopped agent at the agent, never at its task.
+
+## What hb cannot fill yet
+
+A world must do without these facts in the Fun mode of `hb ui`, because no record holds them. The sample has them, so you can see what they look like.
+
+- `computer` and `testPlaces` are `null`. The panel knows how busy the computer is only as a share, and not how many checks wait for a place.
+- `done` of another project is `null`, and so is the `priority` of work that was finished before one looked.
+- A task's `since` is `null` in Review and after a repair, and an agent's `round` is 0: hb does not count its reviews.
+- A `release` names no tasks, so nothing goes the way `done>version`. `since` beside `flows` is always `null`: the last hour is on record as a whole.
+- A landing without a recorded beginning is `null` as a whole; its tasks stand at Landing all the same.
 
 ## The finished work
 

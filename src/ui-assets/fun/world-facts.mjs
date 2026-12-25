@@ -1,0 +1,219 @@
+// What a 3D world of Fun mode is told (DH-2895), in the form of components/fun-worlds/STATE.md and made only of what the
+// plain page has: the state of now or stateAt() of the past, the history and the finished work. Pure, like now.mjs. The
+// page's own functions say the sentence, the alarms, the stations and the moves, so both views tell the same. What is not
+// known is null, and a thing of which a required number is not known is null as a whole.
+import { dayOf } from './days.mjs';
+import { minutes } from './draw.mjs';
+import { first, sentence, stations, told, working, worthTelling } from './now.mjs';
+import { HOUR, moves } from './past.mjs';
+
+// The ten stations of a world with their names and `one` task there. `place` is the station of the plain page, whose
+// Build is Building and Review here.
+const STATIONS = [
+  { key: 'idea', place: 'Idea', name: 'Ideas', one: 'an idea', about: 'Written down, not yet refined' },
+  { key: 'refine', place: 'Refinement', name: 'Refining', one: 'being refined', about: 'An agent writes the task out, others question it' },
+  { key: 'ready', place: 'Ready', name: 'Ready', one: 'approved and ready to build', about: 'Approved, waiting for an agent' },
+  { key: 'build', place: 'Build', name: 'Building', one: 'being built', about: 'An agent works on it' },
+  { key: 'review', place: null, name: 'Review', one: 'in review', about: 'Another agent looks at the work' },
+  { key: 'waiting', place: 'Waiting to land', name: 'Waiting to land', one: 'finished, waiting to land', about: 'Finished, waiting for the next landing' },
+  { key: 'landing', place: 'Landing', name: 'Landing', one: 'landing', about: 'Put together with other tasks and checked as a whole' },
+  { key: 'accept', place: 'To accept', name: 'To accept', one: 'landed, waiting to be accepted', about: 'Waiting for a last yes' },
+  { key: 'done', place: 'Done', name: 'Done', one: 'done', about: 'Finished and accepted' },
+  { key: 'version', place: null, name: 'Versions', one: 'out in a version', about: 'What is done goes out in a new version' },
+];
+const ORDER = STATIONS.map((s) => s.key), KEY = new Map(STATIONS.map((s) => [s.place, s.key]));
+const stationOf = (key) => STATIONS[ORDER.indexOf(key)], isBack = (from, to) => ORDER.indexOf(to) < ORDER.indexOf(from);
+const iso = (at) => new Date(at).toISOString(), clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+// Which of the five kinds of work of a world each workflow of hb is, what the agent does all the way through it, and in
+// which words. A project's own workflow counts as a task.
+const WORK = {
+  'hornbook-groom': { workflow: 'groom' },
+  'hornbook-conflict': { workflow: 'conflict', kind: 'merge' },
+  'hornbook-integrate': { workflow: 'conflict', kind: 'merge', doing: 'being brought into the project' },
+  'hornbook-recheck': { workflow: 'recheck', kind: 'review', doing: 'getting a second look' },
+  'hornbook-adjudicate': { workflow: 'recheck', kind: 'review', doing: 'a disputed finding being settled' },
+  'hornbook-judge': { workflow: 'recheck', kind: 'review', doing: 'being judged' },
+  'hornbook-selftest': { workflow: 'selftest', kind: 'check', doing: 'testing hb itself' },
+  'hornbook-maintain': { workflow: 'selftest', kind: 'check', doing: 'looking after the project' },
+  'hornbook-retro': { workflow: 'selftest', kind: 'check', doing: 'looking back at the work' },
+};
+const DOING = { draft: 'being written out', question: 'its text being questioned', settle: 'its text being settled', build: 'being built', review: 'in review', repair: 'being repaired', check: 'being checked', merge: 'being merged with other work' };
+const STEP_KIND = {
+  groom: [[/^grill|^save-grills/, 'question'], [/synth/, 'settle'], [/^check|^integrity|gate/, 'check'], [/./, 'draft']],
+  task: [[/^implement/, 'build'], [/review/, 'review'], [/^fix|^repair/, 'repair'], [/verify|check|gate/, 'check'], [/./, 'build']],
+};
+function workOf(run) {
+  const { workflow, kind, doing } = WORK[run.workflow] ?? { workflow: 'task' }, step = run.step?.split(', ').at(-1) ?? null;
+  if (kind) return { workflow, step, kind, doing: doing ?? DOING[kind] };
+  const by = STEP_KIND[workflow].find(([says]) => says.test(step ?? '-'))[1];
+  return { workflow, step, kind: by, doing: workflow === 'groom' && !step ? 'being refined' : DOING[by] };
+}
+// Where work of a kind stands when its task does not say it.
+const STANDS = { draft: 'refine', question: 'refine', settle: 'refine', build: 'build', repair: 'build', review: 'review', check: 'review', merge: 'landing' };
+const nameOf = (run) => `${run.kind}${run.task ? ` of ${run.task}` : ''}`;
+const plain = (step) => step.replaceAll('-', ' ');
+
+function agentOf(run, at) {
+  const { workflow, step, kind, doing } = workOf(run), i = run.steps.indexOf(step), quiet = run.quietMinutes, long = minutes(run.stepMinutes ?? run.minutes);
+  return {
+    id: `agent:${run.id}`, run: run.id, task: run.task ?? null, title: run.title ?? run.kind, workflow, kind,
+    station: !run.task ? 'version' : at ?? (workflow === 'groom' ? 'refine' : STANDS[kind]),
+    steps: run.steps.map(plain), step: i < 0 ? null : i, stepName: step && plain(step), round: Number(/\d+$/.exec(step ?? '')?.[0] ?? 0),
+    minutes: run.minutes, stepMinutes: run.stepMinutes, quietMinutes: quiet, life: quiet === null ? null : clamp(1 - quiet / 30, 0.1, 1),
+    model: run.model ?? null, effort: run.effort ?? null, stopped: run.stopped ?? null, doing,
+    words: run.stopped ? `${nameOf(run)} has stopped. ${run.stopped}` : `${nameOf(run)}: ${doing}${long ? ` for ${long}` : ''}${quiet === null ? '' : `, last sign of life ${quiet < 1 ? 'just now' : `${minutes(quiet)} ago`}`}`,
+  };
+}
+
+// The check of a landing can fail without naming a file.
+const failuresOf = (l) => (l.failed && !l.failures.length ? ['the full check'] : l.failures);
+function landingOf(l) {
+  if (!l || l.minutes === null) return null;
+  const step = l.steps.indexOf(l.step), failed = failuresOf(l), known = l.done !== null && l.all !== null, done = clamp(l.done ?? 0, 0, l.all ?? 0);
+  const what = `A landing of ${count(l.tasks.length, 'task')}`, left = l.left ? `, about ${minutes(l.left)} left` : '';
+  return {
+    id: 'landing', key: l.id, tasks: l.tasks, steps: l.steps, step: step < 0 ? null : step, stepName: l.step ?? null,
+    tests: known ? { done, total: l.all, failed } : null, share: known && l.all ? done / l.all : null, minutes: l.minutes, minutesLeft: l.left, failed,
+    words: failed.length ? `${what} has failed: ${failed.join(', ')}` : known ? `${what} has passed ${done} of ${count(l.all, 'test file')}${left}` : `${what}, under way for ${minutes(l.minutes)}${left}`,
+  };
+}
+
+// The alarms are lines of what the page says must be seen first; one a world has no place for stands on the page alone.
+const ALARMS = { failed: (x) => x.landing && ['failed', 'landing'], stopped: (x) => ['stopped', `agent:${x.run}`], waits: () => ['needs', 'needs'], unknown: () => null };
+function alarmsOf(project, landing) {
+  return first({ projects: [project] }).flatMap((x) => {
+    const [kind, target] = ALARMS[x.kind](x) || [];
+    return kind && (target !== 'landing' || landing) ? [{ kind, target, words: x.text }] : [];
+  });
+}
+
+// What went along each way in the hour before `t`, the strongest first.
+function flowsOf(went) {
+  const ways = new Map();
+  for (const { task, from, to, at } of went) {
+    const [a, b] = [KEY.get(from), KEY.get(to)], id = `way:${a}>${b}`;
+    if (!ways.has(id)) ways.set(id, { id, from: a, to: b, back: isBack(a, b), count: 0, strength: 0, tasks: [], last: null });
+    const way = ways.get(id);
+    way.tasks.push(task);
+    Object.assign(way, { count: way.count + 1, strength: Math.min(1.5, Math.sqrt((way.count + 1) / 25)), last: iso(at) });
+  }
+  return [...ways.values()].sort((a, b) => b.count - a.count);
+}
+
+const PRIORITIES = ['high', 'medium', 'low'];
+/**
+ * What a world is told of the project `key`: { state, flows, project (as the page has it) }, or null while something a
+ * world must know is not known. `now` is the answer of now.json with all projects, or stateAt() of it with `past`;
+ * `history` the history of the project; `finished` the finishedWork() of the stage, holding the project's.
+ */
+export function worldFacts({ now, history, finished, key, past = false }) {
+  const p = now.projects.find((x) => x.key === key), record = history?.projects.find((x) => x.key === key), t = Date.parse(now.at);
+  if (!p?.runs || !p.tasks || !record || !finished) return null;
+  const last = new Map(moves(record, -Infinity, t).map((m) => [m.task, m])), runs = new Map();
+  for (const run of [...p.runs].sort((a, b) => Boolean(a.stopped) - Boolean(b.stopped))) if (run.task && !runs.has(run.task)) runs.set(run.task, run);
+  // When a task came to its station. Inside the page's Build no record says when it went to its review or back from it.
+  const sinceOf = (task, place, station, kind) => {
+    const move = last.get(task.id), info = record.tasks[task.id];
+    if (station === 'review' || kind === 'repair') return null;
+    if (move) return move.to === place ? iso(move.at) : null;
+    return place !== 'Landing' && info?.since && info.stage === task.stage && Date.parse(info.since) <= t ? iso(info.since) : null;
+  };
+  const tasks = stations(p).flatMap(({ name: place, tasks: here }) => here.map((task) => {
+    const run = runs.get(task.id), kind = run && !WORK[run.workflow] && run.step ? workOf(run).kind : null;
+    const station = place !== 'Build' ? KEY.get(place) : (kind ? STANDS[kind] : task.stage === 'REVIEW' ? 'review' : 'build');
+    return {
+      id: `task:${task.id}`, key: task.id, title: task.title ?? '', station, stage: task.stage ?? null, priority: PRIORITIES.includes(task.priority) ? task.priority : null,
+      holder: task.holder ? String(task.holder) : null, agent: run ? `agent:${run.id}` : null, since: sinceOf(task, place, station, kind), stopped: Boolean(run?.stopped),
+    };
+  }));
+  const at = new Map(tasks.map((x) => [x.key, x.station])), agents = p.runs.map((run) => agentOf(run, at.get(run.task))), landing = landingOf(p.landing);
+  const done = past ? finished.countAt(t) : finished.list.length, went = moves(record, t - HOUR, t), busy = working(p).length + (p.landing ? 1 : 0);
+  const today = finished.days.find((d) => d.day === dayOf(t))?.items.filter((x) => x.time <= t || !past).length ?? 0;
+  const state = {
+    at: iso(t), time: t, past, project: { key, name: p.name, release: p.release, needsYou: past ? null : p.waiting },
+    work: 0.6 * Math.min(1.5, busy / 15) + 0.4 * Math.min(1.5, went.length / 100), sentence: sentence({ projects: [p] }), alarms: alarmsOf(p, landing), tasks, agents, landing,
+    stations: STATIONS.map(({ key: k, name, about }) => {
+      const here = tasks.filter((x) => x.station === k);
+      return { id: `station:${k}`, key: k, name, about, count: k === 'done' ? done : k === 'version' ? null : here.length, tasks: here.map((x) => x.key), agents: agents.filter((a) => a.station === k).map((a) => a.id), known: !(past && k === 'review') };
+    }),
+    // hb has the computer's load only as a share and does not count the checks that wait for a place.
+    done: { count: done, listed: done, today }, computer: null, testPlaces: null,
+    others: past ? [] : now.projects.filter((x) => x !== p && x.runs && x.tasks).map((x) => ({
+      key: x.key, name: x.name, release: x.release, needsYou: x.waiting, agents: working(x).length, stopped: x.runs.length - working(x).length,
+      landing: Boolean(x.landing), failed: x.landing ? failuresOf(x.landing).length : 0, open: x.tasks.length, done: null,
+    })),
+  };
+  return { state, flows: flowsOf(went), project: p };
+}
+
+/**
+ * What happened between two of these facts, in order. Each moment comes from a record: a run, a landing or a task that is
+ * only gone tells nothing, and one that both the state and an event record is told once.
+ */
+export function worldMoments(was, is) {
+  const a = was.state, b = is.state;
+  if (a.project.key !== b.project.key || a.past !== b.past) return [];
+  const out = [], add = (kind, target, station, tone, words, more, at = b.at) => out.push({ kind, target, place: station && `station:${station}`, tone, words, at: iso(at), time: Date.parse(at), ...more });
+  const open = new Map(a.tasks.map((t) => [t.key, t])), still = new Map(b.tasks.map((t) => [t.key, t])), before = new Map(a.agents.map((x) => [x.id, x]));
+  const known = new Set(was.project.lately.map((e) => JSON.stringify(e))), events = is.project.lately.filter(worthTelling), fresh = events.filter((e) => !known.has(JSON.stringify(e)));
+  const move = (task, from, to, at) => {
+    const back = isBack(from, to);
+    add(to === 'done' ? 'done' : 'move', `task:${task}`, to, to === 'done' ? 'good' : back ? 'warn' : 'plain', to === 'done' ? `${task} is accepted and done` : from === 'review' && to === 'build' ? `${task} goes back for a repair`
+      : back ? `${task} goes back from ${stationOf(from).name} to ${stationOf(to).name}` : `${task} is now ${stationOf(to).one}`, { task, from, to, back }, at);
+  };
+
+  for (const t of b.tasks) {
+    const old = open.get(t.key), from = old?.station ?? (fresh.some((e) => e.step === 'reopen' && e.task === t.key) ? 'done' : null);
+    if (!from) add('new', t.id, t.station, 'plain', `${t.key} is new: ${stationOf(t.station).one}`, { task: t.key, to: t.station });
+    // Building or Review is what the run of a task says: where the run is only gone, the task went nowhere.
+    else if (from !== t.station && (t.agent || t.stage !== old?.stage || from === 'landing' || t.station === 'landing')) move(t.key, from, t.station);
+  }
+  // The list of tasks and the records are read at different times: a task has ended once it is on record and off the list.
+  for (const e of events) {
+    if (still.has(e.task) || !(fresh.includes(e) || open.has(e.task))) continue;
+    const from = open.get(e.task)?.station;
+    if (e.kind === 'accepted') move(e.task, from ?? 'accept', 'done', e.at);
+    else if (e.step === 'close') add('closed', `task:${e.task}`, from ?? 'idea', 'plain', `${e.task} was closed`, { task: e.task, from: from ?? 'idea' }, e.at);
+  }
+
+  for (const [i, x] of b.agents.entries()) {
+    const old = before.get(x.id), more = { agent: x.id, task: x.task }, name = nameOf(is.project.runs[i]);
+    if (!old) add('agent-start', x.id, x.station, 'plain', `An agent starts: ${name}`, more);
+    if (x.stopped && !old?.stopped) add('agent-stop', x.id, x.station, 'bad', x.words, more);
+    else if (old && x.stepName && x.stepName !== old.stepName) add('agent-step', x.id, x.station, 'plain', `${name} goes on to ${x.stepName}`, { ...more, step: x.step });
+  }
+  const ended = new Set(was.project.lately.filter((e) => e.kind === 'run').map((e) => `agent:${e.id}`));
+  for (const e of fresh.filter((x) => x.kind === 'run')) {
+    const id = `agent:${e.id}`, old = before.get(id), broke = !['passed', 'cancelled'].includes(e.verdict) && !old?.stopped;
+    if (!old && ended.has(id)) continue; // a late second record of the same end
+    ended.add(id);
+    add(broke ? 'agent-stop' : 'agent-end', id, old?.station ?? still.get(e.task)?.station ?? 'version', broke ? 'bad' : 'plain', told(e, is.project).text, { agent: id, task: e.task ?? null }, e.at);
+  }
+
+  const l = b.landing, old = a.landing?.key === l?.key ? a.landing : null;
+  for (const e of fresh.filter((x) => x.kind === 'landing')) {
+    const { text } = told(e, is.project), brought = e.outcome === 'landed in part' ? e.tasks.filter((id) => !['waiting', 'landing'].includes(still.get(id)?.station)) : e.tasks;
+    if (e.outcome === 'given up') add('dropped', 'landing', 'landing', 'bad', text, { tasks: e.tasks }, e.at);
+    else if (e.outcome !== 'failed') add('landed', 'landing', 'landing', 'good', text, { tasks: brought }, e.at);
+    else if (![a.landing, l].some((x) => x?.key === e.id && x.failed.length)) add('test-failed', 'landing', 'landing', 'bad', text, { files: ['the full check'] }, e.at);
+  }
+  if (l && !old && !was.project.unknown.length) add('landing', 'landing', 'landing', 'plain', `A landing of ${count(l.tasks.length, 'task')} begins`, { tasks: l.tasks });
+  if (l && old) {
+    const files = l.failed.filter((f) => !old.failed.includes(f)), passed = l.tests && old.tests ? l.tests.done - old.tests.done : 0;
+    if (files.length) add('test-failed', 'landing', 'landing', 'bad', l.words, { files });
+    if (passed > 0) add('tests', 'landing', 'landing', 'plain', `${count(passed, 'more test file')} passed`, { count: passed, done: l.tests.done, total: l.tests.total });
+    if (l.step !== null && l.step !== old.step) add('landing-step', 'landing', 'landing', 'plain', `The landing is at “${l.stepName}”`, { step: l.step });
+  }
+  for (const e of fresh.filter((x) => x.kind === 'version')) add('release', `version:${e.release}`, 'version', 'good', told(e, is.project).text, { version: e.release, tasks: [] }, e.at);
+  const { needsYou } = b.project;
+  if (needsYou !== null && needsYou > (a.project.needsYou ?? needsYou)) add('needs', 'needs', null, 'warn', `${count(needsYou, 'thing')} ${needsYou === 1 ? 'waits' : 'wait'} for a person`, { count: needsYou });
+  return out.sort((x, y) => x.time - y.time);
+}
+
+/** The tasks the moments tell as done, for the list of finished work: it must hold a task before a moment speaks of it. */
+export function newlyDone(was, moments) {
+  const open = new Map(was.state.tasks.map((t) => [t.key, t]));
+  return moments.filter((m) => m.kind === 'done').map(({ task, at }) => ({ id: task, title: open.get(task)?.title ?? '', priority: open.get(task)?.priority ?? null, at }));
+}

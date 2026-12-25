@@ -9,13 +9,13 @@ import { WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
 const PLUGINS = 'the workflow plugins are not ready';
 const LIMIT = 'the provider account reached its usage limit';
 const CREDITS = 'the provider account has no credits left';
-const SIGN_IN = 'the provider sign-in is missing or expired';
+const SIGN_IN = 'the provider sign-in is missing, expired or refused';
 
 // A run refused before any model call because Claude did not load the workflow plugins (DH-1178).
 export const pluginsRefused = (text) => String(text ?? '').includes(WORKFLOW_PLUGINS_NOT_READY);
 
 // The words Claude Code 2.1.354 ends a session with; a later version may add some, and an unknown one stays unsolved.
-const NOT_SIGNED_IN = /not logged in|please run \/login/i;
+const NOT_SIGNED_IN = /not logged in|please run \/login|failed to authenticate|invalid api key/i;
 const HIT_LIMIT = /You've hit your (?:[\w']+ ){0,4}limit/;
 const NO_CREDITS = /Credit balance too low|out of usage credits/;
 
@@ -36,6 +36,9 @@ export function sessionCause(stream) {
 // A step's error that the provider gave, not a check whose output quotes one.
 const fromProvider = (error) => typeof error === 'string' && !error.startsWith('Bash node ') && error.includes('provider reported ');
 
+// Archon names a refused login with a class of its own, `provider reported auth:`, whatever the provider said.
+const loginRefused = (error) => fromProvider(error) && (error.includes('provider reported auth:') || NOT_SIGNED_IN.test(error));
+
 // The cause of a run that did not pass, from its hb run --wait answer and its run record, or null. quotaStops is a
 // history, so a limit counts only when the run ended on it.
 export function runCause(answer, record) {
@@ -44,7 +47,7 @@ export function runCause(answer, record) {
   const credits = (answer.problems ?? []).some((p) => String(p).startsWith('provider account has no credits at '));
   if (credits && !String(errors[record?.providerCredits?.step]).startsWith('Bash node ')) return CREDITS;
   if (answer.verdict === 'paused') return record?.quotaPaused ? LIMIT : null;
-  if (Object.values(errors).some((e) => fromProvider(e) && NOT_SIGNED_IN.test(e))) return SIGN_IN;
+  if (Object.values(errors).some(loginRefused)) return SIGN_IN;
   return answer.quotaStops?.at(-1)?.state === 'failed' ? LIMIT : null;
 }
 

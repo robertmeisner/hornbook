@@ -231,7 +231,7 @@ exactly these fields:
 
 - the provider account reached its usage limit;
 - the provider account has no credits left;
-- the provider sign-in is missing or expired;
+- the provider sign-in is missing, expired or refused;
 - the workflow plugins are not ready.
 
 The call ends there with an error and starts nothing more, because the next attempt would most likely stop the same way.

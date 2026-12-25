@@ -80,6 +80,15 @@ const CAUSES = [
     harness: build({ verdict: 'blocked', problems: ['the run failed at implement'] }, { nodeErrors: { implement: "Loop node 'implement' failed: provider reported unknown: Not logged in · Please run /login" } }),
   },
   {
+    // What claude -p answers when the login ends part-way, and Archon's own class for a refused login.
+    name: 'an expired sign-in', cause: /sign-in/, direct: session('Failed to authenticate. API Error: 401 OAuth token has expired. Please obtain a new token or refresh your existing token.'),
+    harness: build({ verdict: 'blocked', problems: ['the run failed at implement'] }, { nodeErrors: { implement: "Loop node 'implement' failed: provider reported auth: Failed to authenticate. API Error: 401 OAuth token has expired." } }),
+  },
+  {
+    name: 'a refused API key', cause: /sign-in/, direct: session('Invalid API key · Fix external API key'),
+    harness: build({ verdict: 'blocked', problems: ['the run failed at implement'] }, { nodeErrors: { implement: "Loop node 'implement' failed: provider reported auth: the key was refused" } }),
+  },
+  {
     name: 'workflow plugins that are not ready', cause: /[Ww]orkflow plugins/,
     harness: { hb: { at: 'hornbook-task', launch: 'hb: starting\nchecking the folder\nWorkflow plugins are not ready: hb-review is not enabled\n' } },
   },
@@ -131,7 +140,7 @@ const RAN = [
   {
     name: 'a failed check, and a session that writes about a usage limit and then breaks',
     harness: build({ verdict: 'blocked', problems: ['provider account has no credits at checks: "insufficient_quota"; add credits', `check failed: test says "${LIMIT_TEXT}"`] }, {
-      providerCredits: { step: 'checks', wording: 'insufficient_quota' }, nodeErrors: { checks: "Bash node 'checks' failed [exit 1]: Not logged in, insufficient_quota" },
+      providerCredits: { step: 'checks', wording: 'insufficient_quota' }, nodeErrors: { checks: "Bash node 'checks' failed [exit 1]: Not logged in, insufficient_quota, provider reported auth: Failed to authenticate" },
     }),
     direct: { claude: { code: 1, stderr: LIMIT_TEXT, events: [says(LIMIT_TEXT), { type: 'result', subtype: 'error_during_execution', is_error: true, errors: [LIMIT_TEXT], session_id: 's', total_cost_usd: 0.1 }] } },
   },

@@ -281,6 +281,9 @@ Light is drawn without heavy effects. In the dark look it shines, and in the lig
 One picture has room for 420 glows and 220 beams. What is too much is left out, so say the important ones first. At most 1,200 sparks fly at once.
 Light adds up: on snow or paper a red glow turns white, so give a failure there a solid red shape as well.
 
+A `HemisphereLight` of three.js, the light from the sky and the ground, also shines on smooth and metal surfaces. Lower it when your scene has an environment map, because both then
+fill the same shadows and the picture gets too bright.
+
 ### Writing on things
 
 | Name | What it does |

@@ -319,3 +319,30 @@ test('the shipped testing guidance says a guard test that reads every file of a 
   assert.ok(lines.some((line) => /guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes/.test(line)),
     'one hb-testing bullet states the guard-test rule');
 });
+
+// DH-2940: the two files that stopped a landing after a build left them out run however full the time budget is, and their
+// time takes no room from the others: with room for 17 s the 13 s file still runs beside them.
+test('a file that once stopped a landing is never left out, and the others are left out as before', () => {
+  const repo = fs.mkdtempSync(path.join(TEST_TMP, 'never-left-out-'));
+  const put = (name, text) => {
+    fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    fs.writeFileSync(path.join(repo, name), text);
+  };
+  const [page, brief, mid, dear, pad] = ['ui-page', 'dh-2294-brief-ended-tasks', 'mid', 'dear', 'pad-a'].map((name) => `test/${name}.test.mjs`);
+  put('src/mod.mjs', 'export const mod = 1;\n');
+  for (const file of [page, brief, mid, dear]) put(file, "import { mod } from '../src/mod.mjs';\n");
+  for (const name of ['a', 'b', 'c']) put(`test/pad-${name}.test.mjs`, '\n');
+  const commit = (message) => git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', message);
+  git(repo, 'init', '-q');
+  git(repo, 'add', '-A');
+  commit('base');
+  const start = git(repo, 'rev-parse', 'HEAD');
+  put('src/mod.mjs', 'export const mod = 2;\n');
+  commit('change the module');
+  for (const [padSeconds, left] of [[0, [dear, mid]], [400, [dear]]]) {
+    put('test/test-seconds.json', JSON.stringify({ [page]: 57, [brief]: 12, [mid]: 13, [dear]: 20, [pad]: padSeconds }));
+    const selection = changedSelection(start, repo, null, true);
+    assert.deepEqual(selection.leftOut.map((x) => x.file), left, `${padSeconds} s of other tests`);
+    assert.deepEqual(selection.files, [brief, dear, mid, page].filter((file) => !left.includes(file)));
+  }
+});

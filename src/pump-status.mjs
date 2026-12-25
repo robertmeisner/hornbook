@@ -182,6 +182,8 @@ export function observePump(project, actor, options = {}) {
   if (io.max) wrapped.max = (...args) => tap(io.max, io, args, (n) => { if (status && status.builds === null) write({ builds: n }); }, fail);
   wrapped.flowWarnedAt = () => status?.flowWarnedAt ?? null;
   wrapped.flowWarned = (at) => write({ flowWarnedAt: at });
+  // DH-2970: the wait before a landing, for hb brief's pump line; written only when it changed.
+  wrapped.gathering = (wait) => { if (status && JSON.stringify(status.landingWait ?? null) !== JSON.stringify(wait)) write({ landingWait: wait }); };
   if (io.start) wrapped.start = (...args) => tap(io.start, io, args, (r) => { if (r?.run) output('run-started', r.run); });
   if (io.handoff) wrapped.handoff = (...args) => tap(io.handoff, io, args, (r) => { if (r?.state === 'started' && r.successor) output('run-started', r.successor); });
   if (io.holds) {

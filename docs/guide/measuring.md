@@ -159,6 +159,17 @@ Model rows follow the rule to compare only models of the same class at the same 
 
 The comparison is observational. A difference says what the records show between two periods, not what caused it: other work, load and provider changes fall into the same windows, and the sample sizes can be small.
 
+### What landing costs each task
+
+`hb metrics` reports two figures from the closed landing records of the checkout it runs in, for the whole project and, with `--by week` or `--by day`, for each week or day. The Metrics view shows both as tiles. A project that never landed with `hb lane` or `hb pump --land` has neither.
+
+| Measure | Value | Sample size / eligible count |
+|---|---|---|
+| `landing.tasks_per_landing` | Tasks that arrived on the integration branch divided by the landings that brought them; higher is better | landings / the same |
+| `landing.check_minutes_per_task` | Minutes the landings' own checks ran divided by the tasks that landed; lower is better. Failed and dropped landings count, a check that was cut off counts until its landing was closed, and a landing that reused its build's checks counts 0 | landings / the same |
+
+A landing belongs to the period in which it was closed. A record that cannot be read makes both figures partial. A linked worktree has no landing records of its own, so run the command in the main checkout. [Landing tasks together](landing-together.md) says how to keep both figures good.
+
 ### Time spent on checks and workflow steps
 
 Each `hb metrics` window also reports where check and step time went (DH-1167). It reads only what the harness retained: a build's `timing.jsonl` beside its checks, the host-check records of lane and integration checks, and the step timings in `run-record.json` (`stepTimings`), joined with the tokens and USD of the same step. It writes only the ledger replay's git answers file (`<git common dir>/hb/cache/history-answers-2.json`, see above), runs no check and asks no provider. Time is retained as a side effect of work that was done anyway, never by running a check again, and never changes a verdict, a reuse decision or a timeout. Anything older than the change has no timing and is counted as a gap, never estimated or backfilled.

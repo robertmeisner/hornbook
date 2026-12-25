@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
+import { Duplex } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { beginTaskAttempt, spawnGated, spawnTaskArchon, startLowered } from '../src/task-launch.mjs';
@@ -66,6 +67,33 @@ child.on('close', (code) => { process.exitCode = code; });
 `);
   const child = spawn(process.execPath, [helper], { cwd: project, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   assert.deepEqual(await report(child), [Math.min(n + 15, 19), Math.min(n + 15, 19)]);
+});
+
+// DH-2973: macOS can lose a priority that is set while the waiting shell is still being started.
+test('a build runs lower also when the first change of its priority is lost', { skip }, async (t) => {
+  const { setPriority } = os;
+  let starting = true;
+  t.mock.method(os, 'setPriority', (pid, nice) => { if (!starting) setPriority(pid, nice); });
+  const child = spawnTaskArchon(null, bin, ['workflow', 'run', 'hornbook-task', 'DH-1'], opts);
+  starting = false;
+  assert.deepEqual(await report(child), [lowered(n), lowered(n)]);
+});
+
+// The mocked clock never moves in the first case, so the start waits for no time limit; the second shows the limit.
+test('a build whose priority can never be set starts at once at hb\'s own priority', { skip }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(os, 'setPriority', () => { throw new Error('EPERM'); });
+  assert.deepEqual(await report(spawnTaskArchon(null, bin, ['workflow', 'run', 'hornbook-task', 'DH-1'], opts)), [n, n]);
+});
+
+test('a shell that never says it is ready is told to start within a second', { skip }, (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(os, 'setPriority', () => { throw new Error('EPERM'); });
+  let written = '';
+  const gate = new Duplex({ read() {}, write(chunk, _, done) { written += chunk; done(); } });
+  startLowered({ pid: process.pid, stdio: [null, null, null, gate] });
+  t.mock.timers.tick(999);
+  assert.equal(written, 'start\n');
 });
 
 test('Windows: a build keeps hb\'s own priority', { skip: process.platform !== 'win32' && 'only Windows keeps the priority unchanged' }, async () => {

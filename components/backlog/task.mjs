@@ -890,7 +890,7 @@ const ORDER = `docs init role-default new split improvement intake lesson answer
 record-batch findings jev-check adjudicate fast-lane fast-lane-diff interpret recheck-target
 confirm-recheck ready claim next brief start next-step set goals optimise decision heartbeat release
 refresh close reopen direct landed pause resume accept backfill-acceptance reject scope-change
-handover appoint-coordinator delegate redact groom-hold start-hold override list sizes report show
+handover appoint-coordinator delegate redact groom-hold start-hold land-yes override list sizes report show
 integration-fence integration-check path-ownership evidence paths status who history groom verify
 migrate`.split(/\s+/);
 export const commands = Object.fromEntries([...ORDER, ...COMMAND_GROUPS.flatMap(Object.keys)]
@@ -1119,6 +1119,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        the coordinator or PO holds a REFINING or READY task from the pump's READY approval
                                        and the automatic claim (hb pump, hb task next, the brief's claim plan) until
                                        --clear or until the --until task is DONE or CLOSED; it blocks no record written by hand
+  land-yes <id>@<commit>...            the coordinator says that they read the reviewed change of each named task, so that
+                                       hb pump --land may land it where pump.landAfterYes in hornbook.json is true; it counts
+                                       for that commit only, accepts nothing and changes no gate
   fast-lane <id> --attest observable | --attest signs | --full
                                        coordinator or PO selects after inspecting criteria (observable), selects an eligible
                                        proposal under auto (signs), or returns to the full route

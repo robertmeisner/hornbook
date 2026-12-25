@@ -30,7 +30,7 @@ export const stepOf = (node) => node.replace(/-r\d+$/, '').replace(/-fresh$/, ''
 const TASK_MEASURES = new Set(['quality.recheck_receipts', 'quality.findings', 'quality.owner_rejections', 'quality.returns', ...LATER_FIX_MEASURES]);
 export function observedKind(id) {
   if (id.startsWith('flow.') || TASK_MEASURES.has(id)) return 'task';
-  if (id === 'quality.lane_failures') return 'none';
+  if (id === 'quality.lane_failures' || id.startsWith('landing.')) return 'none';
   if (id === 'quality.reviewer_findings') return 'reviewer';
   return id.startsWith('step.') || id.startsWith('model.') || id === 'timing.step.ms' ? 'step' : 'run';
 }

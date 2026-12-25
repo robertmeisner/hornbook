@@ -35,6 +35,7 @@ import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plug
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, recordedFolderEnv, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
 import { PROTECTED_PROFILE_REFUSAL, continuationProfile, piChildVars, profileEnv, profileLine, profileRecord, resolveAccounts, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
+import { retryRegistration } from './provider-retry.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
@@ -725,15 +726,27 @@ export function registerProviders(project, release, version, bin, exec = run, on
   keepRunRecords(home, version);
   const added = (providers) => {
     try { exec(bin, ['provider', 'add', ...providers], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project }); }
-    catch (e) { if (e.message.includes('Plugin mutation locked')) return false; throw e; }
+    catch (e) { if (e.message.includes('Plugin mutation locked')) return false; failed = providers; throw e; }
     return true;
   };
   let announced = false;
   let until = null;
-  for (;;) {
+  let failed = [];
+  const note = (providers, total) => {
+    for (const provider of providers) {
+      done.add(provider);
+      onProvider(provider);
+      announce(`hb: registered provider ${provider} (${done.size} of ${total})`);
+    }
+  };
+  // A new try starts here and reads the receipts again: Archon keeps each provider it finished before the fault.
+  const register = () => { for (;;) {
     // Looked at before the receipts are read, so a registration that ends in between is not done a second time.
     const free = !exists(lock);
     const add = missing();
+    const kept = failed.filter((id) => !add.includes(id));
+    failed = [];
+    note(kept, done.size + kept.length + add.length);
     if (!add.length) return;
     if (free && !announced) {
       announced = true;
@@ -741,12 +754,7 @@ export function registerProviders(project, release, version, bin, exec = run, on
     }
     const now = operatorCli(version) ? add : add.slice(0, 1);
     if (free && added(now)) {
-      const total = done.size + add.length;
-      for (const provider of now) {
-        done.add(provider);
-        onProvider(provider);
-        announce(`hb: registered provider ${provider} (${done.size} of ${total})`);
-      }
+      note(now, done.size + add.length);
       until = null;
       continue;
     }
@@ -758,7 +766,8 @@ export function registerProviders(project, release, version, bin, exec = run, on
       if (clock.now() >= until) throw new Error(`waited ${REGISTRATION_WAIT_MS / 60000} minutes for another command that registers providers in ${home}; Archon's lock folder is ${lock}. If no hb or archon command is registering providers any more, remove that folder, then run the same command again`);
       clock.sleep(1000);
     } while (exists(lock));
-  }
+  } };
+  retryRegistration(register, { announce, sleep: clock.sleep });
 }
 
 // Archon calls added for stopping runs: never throw and never hang. null is no answer: a non-zero exit, a timeout,

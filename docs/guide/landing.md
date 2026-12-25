@@ -2,6 +2,8 @@
 
 This page covers the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch`, what a failed check says, landing privacy and landing on a private workflow remote.
 
+To leave landings to hb, run `hb pump --land`. [Landing tasks together](landing-together.md) says how the pump gathers tasks that finish close together, how a coordinator says yes to each change first (`hb task land-yes`), and how hb tells you that landing got dearer.
+
 hb keeps the state of a landing in small record files. When another program, such as a virus scanner on Windows, has one of them open, hb waits up to ten seconds for it; after that it names the file and asks you to close the program that has it open, then run the command again.
 
 ### Acceptance packet

@@ -393,7 +393,7 @@ A `hornbook.json` that extends another file is a layer over it: a project over a
 | `lfs` | Replaced whole; checks read `needs` from the project settings of the commit they check, else from its release | merged layers | not shown |
 | `taskRunLimit` | Replaced whole | merged layers | not shown |
 | `version` | Replaced whole | merged layers for the release id; a bump (`hb build --bump`, `hb upgrade`) reads and writes the project's own file only (`bumpVersion` in src/build.mjs) | not shown |
-| `pump` | Replaced whole | the project's own file only: `hb pump` reads `pump.release` and `pump.lane` there (src/pump.mjs); `pump.lane`, a whole number from 1 to 30 (default 5), is the most tasks one landing batch takes, and `hb pump --land --lane <n>` overrides it for one pump | not shown |
+| `pump` | Replaced whole | the project's own file only: `hb pump` reads `pump.release`, `pump.lane` and `pump.landAfterYes` there (src/pump.mjs); `pump.lane`, a whole number from 1 to 30 (default 5), is the most tasks one landing batch takes, and `hb pump --land --lane <n>` overrides it for one pump; `pump.landAfterYes`, `true` or `false` (default `false`), lets the pump land a task only after its coordinator said yes with `hb task land-yes` ([landing tasks together](landing-together.md#the-coordinators-yes)) | not shown |
 | `deliveryRetro` | Replaced whole | the project's own file only (src/retro-due.mjs, src/ui-retro.mjs); a lower layer's value is only checked | not shown |
 | `integration` | Replaced whole | the project's own file only, as committed (src/integrate.mjs) | not shown |
 | `workflowRemote` | Replaced whole | the project's own file only; a linked worktree reads its primary checkout's file (components/backlog/lib/remotes.mjs) | not shown |

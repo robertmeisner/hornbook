@@ -1,6 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { agentSession, personNameRefusal } from '../src/agent-session.mjs';
+import { agentSession, forgetLeftChat, personNameRefusal } from '../src/agent-session.mjs';
 import { assertStoreSeparate, MANIFEST_NAMES, oldNamesNotice, STATE_DIRS } from '../src/names.mjs';
 import { userHome } from '../src/util.mjs';
 
@@ -27,6 +27,8 @@ export function guardActor(projectDir, name, called) {
   const session = agentSession();
   const refusal = personNameRefusal({ actor: process.env.HB_ACTOR, command: called, name, session, project: projectDir });
   if (refusal) { console.error(refusal); process.exit(1); }
+  // hb start still says that the chat its environment names cannot be recorded from there.
+  if (name !== 'start') forgetLeftChat(session);
   return session;
 }
 

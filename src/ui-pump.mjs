@@ -4,6 +4,7 @@ import { readJson } from './util.mjs';
 import { statePath } from './names.mjs';
 import { classifyPump, monitorStatus, probePump, pumpLimits, readStatusFile } from './pump-monitor.mjs';
 import { economyStartWords } from './pump-economy.mjs';
+import { waitLine } from './pump-gather.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 const NOT_READ = () => ({ runs: [], lane: [], unavailable: { runs: 'not read' } });
@@ -16,7 +17,7 @@ export function pumpLine(m) {
   if (!m.settings) return 'Pump: running';
   const { builds, grooms, land, pool } = m.settings;
   const pace = pool ? economyStartWords(pool) : `builds ${builds ?? 'unknown'}, grooms ${grooms}`;
-  return `Pump: running, ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}`;
+  return `Pump: running, ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}${m.landingWait ? `; ${waitLine(m.landingWait)}` : ''}`;
 }
 
 // The line of the project in `dir`; tests replace the status read and the lock probe through `io`.

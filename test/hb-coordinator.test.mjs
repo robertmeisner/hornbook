@@ -132,21 +132,25 @@ test('the skill has the coordinator compare independent solutions before an unce
   assert.match(text, /For example, /);
 });
 
-// DH-2871: what the shipped skill already says stands here once, as who set it and when, with only what this project adds.
-test("the project's rules name the skill's duties in one section, with this project's limits on new records, and ask for nobody's words", () => {
+// DH-2871: what the shipped skill already says stands here once: the rule history names who set it and when, and the rules hold only what this project adds.
+test("the rule history names the skill's duties in one section, and the project's rules hold its limits on new records and ask for nobody's words", () => {
   const rules = read('docs/coordinator-rules.md');
-  const sections = rules.split(/\n(?=##+ )/).filter((s) => s.includes('DH-2585'));
+  const sections = rules.split(/\n(?=##+ )/).filter((s) => s.includes('New records hold no chat words'));
   assert.equal(sections.length, 1, 'one section holds the rule on new records');
   const [section] = sections;
+  const history = read('docs/rule-history.md');
+  const duties = history.split(/\n(?=##+ )/).filter((s) => s.includes('| Duty in the skill |'));
+  assert.equal(duties.length, 1, 'one section holds the duties and their origins');
+  assert.ok(history.includes('Tracked by DH-2585'), 'the origin of the rule on new records');
   for (const [duty, ...ids] of [
     ['Offer useful disabled components', 'DH-2126', 'DH-2456'], ['When only a person can decide or act', 'DH-1114', 'DH-1115', 'DH-1116'], ['Listen for project events', 'DH-2453'],
     ['Hornbook UI', 'DH-1545'], ['visually', 'DH-2306'], ['Keep every change in line with the goals', 'DH-2425'],
     ['Compare independent solutions', 'DH-2617'], ['Keep watching every build until it settles', 'DH-1585'],
   ]) {
-    const row = section.split('\n').find((l) => l.startsWith('|') && l.includes(duty));
+    const row = duties[0].split('\n').find((l) => l.startsWith('|') && l.includes(duty));
     for (const id of ids) assert.ok(row?.includes(id), `${duty}: ${id}`);
   }
   for (const phrase of ['Never infer authorization', '`--words`', '`--channel`', 'exact evidence', 'leave the gate and the dependent action pending', 'without quoting the conversation', '`keepQuotes`', 'guide/handover-summary.md', 'independent review requirements still apply'])
     assert.ok(section.includes(phrase), phrase);
-  assert.doesNotMatch(rules, /record (?:their|a person's|the person's|its|the owner's) (?:exact )?words|with (?:their|its) (?:exact )?words/i);
+  for (const text of [rules, history]) assert.doesNotMatch(text, /record (?:their|a person's|the person's|its|the owner's) (?:exact )?words|with (?:their|its) (?:exact )?words/i);
 });

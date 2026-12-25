@@ -24,9 +24,10 @@ export function workflowStep(project, env = process.env) {
 }
 
 // A person's name on a command is the proof that a person decided, so a command from an agent session under a person's
-// name is refused. The actor of a backlog command is read by the task script's own parser, in both readings: hb also
-// forwards to task scripts from before DH-2700, so a person named in either one counts.
-export function personNameRefusal({ actor, command, name, session, project, env = process.env }) {
+// name is refused, also one it left in the background without a terminal, whose agent is no longer found (DH-2974). The
+// actor of a backlog command is read by the task script's own parser, in both readings: hb also forwards to task scripts
+// from before DH-2700, so a person named in either one counts.
+export function personNameRefusal({ actor, command, name, session, project, env = process.env, isTty = atTerminal }) {
   const task = name === 'task' ? command.indexOf('task') : -1;
   let named;
   if (task >= 0) {
@@ -42,7 +43,8 @@ export function personNameRefusal({ actor, command, name, session, project, env 
     named = [selected];
   }
   const person = named.findIndex((as) => /^human:/.test(as || actor || ''));
-  if (person < 0 || !(session?.pid || session?.pseudo) || workflowStep(project, env)) return null;
+  if (person < 0 || workflowStep(project, env)) return null;
+  if (!(session?.pid || session?.pseudo) && (!agentGone(session, env) || isTty())) return null;
   const words = [...command];
   // The actor from HB_ACTOR is added as an option, so before a separate --.
   if (!named[person]) words.splice(words.includes('--') ? words.indexOf('--') : words.length, 0, '--as', actor);
@@ -66,6 +68,7 @@ const isAgent = (program) => /^(?:claude|codex)(?:\.exe)?$/.test(base(program)) 
 // session without a terminal (sshd: <user>@notty). Matched by process name, never by a command's words.
 const isRelay = (p, parentName) => (/^Relay\(\d+\)$/.test(p.name) && parentName() === 'SessionLeader') || /^sshd(?:-session)?: \S+@notty\b/.test(p.argv[0] ?? '');
 
+const CHAT_IDS = ['CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID'];
 // The ids by which an agent program names its chat to the commands it runs, or null in a person's own terminal.
 const chatIds = ({ CLAUDE_CODE_SESSION_ID: claude, CODEX_SESSION_ID: codex, CODEX_THREAD_ID: thread }) => (claude || codex ? { claude, codex } : thread ? { thread } : null);
 
@@ -81,19 +84,35 @@ function readProcess(proc, pid) {
   };
 }
 
-// Whether the processes above this command end at the system's own first process. In a sandbox (Codex's own, bwrap) or a
-// container another program is process 1, and the chat may stand outside what the process table shows.
-function endsAtSystem(env) {
+// The programs above this command up to the system's own first process, or null where they do not end there. In a sandbox
+// (Codex's own, bwrap) or a container another program is process 1, and the chat may stand outside what the process table shows.
+function upToSystem(env) {
   try {
+    const programs = [];
     let pid = walkStart(env);
-    while (pid > 1) pid = Number(readProcess(procRoot(env), pid).fields[1]);
-    return pid === 1 && /^(?:systemd|init)\b/.test(base(readProcess(procRoot(env), 1).argv[0]));
-  } catch { return false; }
+    while (pid > 1) {
+      const p = readProcess(procRoot(env), pid);
+      programs.push(programOf(p.argv));
+      pid = Number(p.fields[1]);
+    }
+    return pid === 1 && /^(?:systemd|init)\b/.test(base(readProcess(procRoot(env), 1).argv[0])) ? programs : null;
+  } catch { return null; }
 }
 
 // A command whose environment names an agent's chat while no agent is found above it: the chat's own hb start cannot be
 // recorded from there (DH-2960). A process table that cannot be read, or not up to the system's top, says nothing about it.
-export const cutOffFromChat = (session, env = process.env) => session === null && !!chatIds(env) && endsAtSystem(env);
+export const cutOffFromChat = (session, env = process.env) => session === null && !!chatIds(env) && !!upToSystem(env);
+
+const atTerminal = () => tty.isatty(0) || tty.isatty(1);
+// The same with no agent anywhere above, not even past a script that ends agentSession's walk: without a terminal it is an
+// agent's background command, at a terminal a person's shell that an agent's program opened and left its chat's id in.
+const agentGone = (session, env) => cutOffFromChat(session, env) && !upToSystem(env).some(isAgent);
+
+// Takes the chat's ids out of the environment of a command at such a terminal: the commands it starts itself (a pump's, or
+// the detached pump) have no terminal, and personNameRefusal would take them for an agent's.
+export function forgetLeftChat(session, env = process.env, isTty = atTerminal) {
+  if (isTty() && agentGone(session, env)) for (const name of CHAT_IDS) delete env[name];
+}
 
 // A computer without a process table: the chat is known only by the id its agent program gives its commands, as a hash,
 // so the id is never stored or printed. A Codex child agent shares CODEX_SESSION_ID; CODEX_THREAD_ID is its own, so it
@@ -110,10 +129,11 @@ function unreadable(env) {
 //   background under the WSL relay is adopted by that relay and gets the same one;
 // - null: no session found, and gate 2 does not ask: a script or test runner (its walk stops at node), a person at a
 //   terminal, and a walk that reaches the top of the tree (pid 1, or 0 under docker exec) or any other program. A
-//   background command whose shell has exited (nohup hb ... &) is adopted at the top, and so are system services;
+//   background command whose shell has exited (nohup hb ... &) is adopted at the top, and so are system services; under a
+//   person's name personNameRefusal still knows it by its chat's id;
 // - { unknown: true }: the process tree cannot be read here. Without a process table at all (no /proc) `chat` may hold the
 //   hash of the chat's id: it only carries the hb start mark, and every rule that needs a recognised process passes it by.
-export function agentSession({ env = process.env, start, isTty = () => tty.isatty(0) || tty.isatty(1) } = {}) {
+export function agentSession({ env = process.env, start, isTty = atTerminal } = {}) {
   const proc = procRoot(env);
   let pid = start ?? walkStart(env);
   if (!fs.existsSync(proc === '/proc' ? '/proc/self' : proc)) return unreadable(env);

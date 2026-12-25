@@ -98,6 +98,7 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600, pa
   const running = (inFlight?.runs ?? []).filter((r) => IN_FLIGHT.has(r.state));
   if (running.length) return out('working', `${running.length} run${running.length === 1 ? '' : 's'} in flight: ${running.map((r) => r.id).join(' ')}`);
   if (known.landingSince) return out('working', `landing since ${known.landingSince}`);
+  if (known.landingWait) return out('working', 'waiting to land');
   if (holds.length) return out('quota-held', holds.map((h) => `${h.route} held until ${h.until ?? 'no reset'}`).join('; '));
   return out('idle', inFlight ? 'no run in flight' : 'no run in flight known (runs unreadable)');
 }
@@ -652,8 +653,8 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   const pool = known?.economy === true && Number.isInteger(known.pool?.total) && known.pool.roles ? known.pool : null;
   const settings = known && 'builds' in known ? { builds: pool ? pool.roles.build ?? pool.total : known.builds, grooms: known.grooms, land: known.land === true, ...(pool && { pool }) } : null;
   // DH-2355: the niceness the pump recorded, beside settings; no key when its status records none. DH-2944: the same for
-  // the profile it was started with.
-  return { monitor, pump, lastCycleAt: known?.lastCycleAt ?? null, lastOutput: known?.lastOutput ?? null, settings, ...(known && 'niceness' in known && { niceness: known.niceness }), ...(known && 'profile' in known && { profile: known.profile }) };
+  // the profile it was started with, and DH-2970 for the wait before its next landing.
+  return { monitor, pump, lastCycleAt: known?.lastCycleAt ?? null, lastOutput: known?.lastOutput ?? null, settings, ...(known && 'niceness' in known && { niceness: known.niceness }), ...(known && 'profile' in known && { profile: known.profile }), ...(known?.landingWait && { landingWait: known.landingWait }) };
 }
 
 export function monitorStatusText(r) {

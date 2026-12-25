@@ -39,11 +39,12 @@ test('permission accepts a coordinator for main and hb/task/DH-2 and refuses an 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('the coordinator rules end with the retirement section stating the frozen branch and the helper', () => {
+test('the rule procedures end with the retirement section stating the frozen branch and the helper', () => {
   const rules = fs.readFileSync(path.join(root, 'docs/coordinator-rules.md'), 'utf8');
-  const sections = rules.split(/^## /m);
+  const procedures = fs.readFileSync(path.join(root, 'docs/rule-procedures.md'), 'utf8');
+  const sections = procedures.split(/^## /m);
   const last = sections.at(-1);
-  assert.ok(last.startsWith('Legacy integration retirement (DH-185)\n'), 'the retirement section is the last one');
+  assert.ok(last.startsWith('Legacy integration retirement\n'), 'the retirement section is the last one');
   const text = last.replace(/\s+/g, ' ').toLowerCase();
   for (const part of [
     'the legacy branch `hb/task/dh-2` is frozen once `legacyretiredhead` is recorded',
@@ -53,5 +54,6 @@ test('the coordinator rules end with the retirement section stating the frozen b
     'a plain `--apply` run still refuses while `legacyretiredhead` is set (dh-890)',
     'a settings read from an older release that lacks the key stops it as unreadable too',
   ]) assert.ok(text.includes(part.toLowerCase()), `missing: ${part}`);
-  assert.doesNotMatch(rules, /mirror/i, 'the temporary mirror rule is gone');
+  assert.ok(rules.includes('The legacy branch `hb/task/DH-2` is frozen once `legacyRetiredHead` is recorded. Before you touch it, Procedure: Legacy integration retirement.'), 'the coordinator rules state the frozen branch and name the section');
+  for (const text of [rules, procedures]) assert.doesNotMatch(text, /mirror/i, 'the temporary mirror rule is gone');
 });

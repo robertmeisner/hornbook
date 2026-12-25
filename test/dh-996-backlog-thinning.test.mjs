@@ -119,17 +119,18 @@ test('criterion 4: the draft prompt asks for one Backlog overlap line with its s
   assert.ok(!/\$(?!ARTIFACTS_DIR)|\{\{/.test(paragraph), 'no dollar sign or double brace the template could expand');
 });
 
-test('criterion 5: AGENTS.md states the rule, its attribution and four parts', () => {
+test('criterion 5: AGENTS.md states the rule in four parts, and the rule history its attribution', () => {
   const rule = section(read('AGENTS.md'), "## Backlog thinning is every agent's work");
   present(rule, [
     'Every agent helps thin and groom the backlog',
     'first looks for an open task with the same purpose or the same files',
     'The coordinator merges tasks with the same outcome or the same change to the same code',
     ...GROUPING, 'when an agent writes new tasks',
-    'human:robert', '2026-11-19', '2026-12-24',
     '1. **Filing.**', "2. **The groom's overlap line.**", "3. **The coordinator's thinning after every batch.**", '4. **The shipped text.**',
-    '`Backlog overlap:`', 'Tracked by DH-996',
+    '`Backlog overlap:`',
   ], 'the AGENTS.md section');
+  const history = read('docs/rule-history.md').split('\n### Backlog thinning\n')[1]?.split('\n### ')[0] ?? '';
+  present(history, ['human:robert', '2026-11-19', '2026-12-24', 'Tracked by DH-996'], 'the origin of the rule');
   noOldRule(rule, 'the AGENTS.md section');
 });
 

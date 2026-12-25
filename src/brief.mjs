@@ -31,6 +31,9 @@ import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
 import { movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine, pumpUp } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
+import { waitLine } from './pump-gather.mjs';
+import { overheadLine } from './landing-overhead.mjs';
+import { primaryOf } from './changes.mjs';
 import { loweredClause } from './pump-priority.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
 import { coverageLines, coveragePart } from './test-coverage.mjs';
@@ -100,6 +103,18 @@ export function backlogOf(project, { fetch, now, read = (args) => taskJson(proje
 // Every task's row, read once: the stages for the snapshot (the counts of the backlog part cannot tell which task
 // moved) and the goal-fit count.
 const tasksOf = (read) => read(LIST).tasks ?? [];
+
+// The tasks that wait for their coordinator's yes before the pump may land them (pump.landAfterYes, DH-2970).
+const landYesOf = (setting, tasks) => (setting === true && Array.isArray(tasks) ? tasks : [])
+  .filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && t.reviewedHead && t.landYes === null)
+  .map((t) => ({ id: t.id, title: t.title, commit: t.reviewedHead, coordinator: t.coordinator ?? null }));
+
+// One command for each coordinator, as a yes is refused whole when one named task has another.
+function landYesRows(waiting) {
+  const by = Map.groupBy(waiting, (t) => t.coordinator ?? '<coordinator>');
+  return [...by].flatMap(([coordinator, tasks]) => [...tasks.map((t) => `  ${t.id} ${t.title}`),
+    `    once you have read ${tasks.length > 1 ? 'them' : 'it'}: hb task land-yes ${tasks.map((t) => `${t.id}@${t.commit}`).join(' ')} --as ${coordinator}`]);
+}
 
 // The ids of DONE and CLOSED tasks, from list --all (a plain list leaves CLOSED out).
 const finishedIds = (taskRead) => new Set((taskRead(LIST_ALL).tasks ?? [])
@@ -677,11 +692,12 @@ function pumpLine(m) {
   const line = `pump: ${m.pump.state} (${m.pump.reason})`;
   if (['stopped', 'unavailable'].includes(m.pump.state)) return line;
   // DH-2355: a pump running lowered says so, and how to start it at normal priority.
-  if (!m.settings) return `${line}${loweredClause(m.niceness)}`;
+  const wait = m.landingWait ? `; ${waitLine(m.landingWait)}` : '';
+  if (!m.settings) return `${line}${wait}${loweredClause(m.niceness)}`;
   const { builds, grooms, land, pool } = m.settings;
   // DH-2148: an Economy pump runs by the agent pool's places, named as its start line names them.
   const pace = pool ? economyStartWords(pool) : `builds ${builds ?? 'unknown'}, grooms ${grooms}`;
-  return `${line}; ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}${loweredClause(m.niceness)}`;
+  return `${line}; ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}${wait}${loweredClause(m.niceness)}`;
 }
 
 // --- the brief ---
@@ -789,6 +805,10 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     const { rows } = readQuota({ env, now: nowMs });
     return { rows, warnings: quotaWarnings(rows) };
   });
+  // A manifest that cannot be read leaves these two without its settings; the rules and next moves parts name it.
+  const pumpSettings = part(() => readJson(manifestPath(project), null)?.pump);
+  const landingOverhead = overheadLine(primaryOf(project) ?? project, { now: nowMs, lane: pumpSettings?.lane, byHand: Boolean(route.key) });
+  const landYes = landYesOf(pumpSettings?.landAfterYes, tasks);
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
@@ -807,6 +827,8 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   return {
     appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
     nextMoves: moves,
+    ...(landYes.length && { landYes }),
+    ...(landingOverhead && { landingOverhead }),
     ...(route.key && { privatePump: privatePump(route.alias, as ?? undefined) }),
     release, runs, lane, staleBranches, backlog, flow, changed,
     implementGuidance: part(() => implementGuidance(project)),
@@ -1016,6 +1038,7 @@ export function briefText(result, now = new Date().toISOString()) {
   if (result.nextMoves) lines.push(...movesLines(result.nextMoves));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   if (result.monitor) lines.push(monitorLine(result.monitor), pumpLine(result.monitor));
+  if (result.landingOverhead) lines.push(result.landingOverhead);
   if (result.privatePump) lines.push(privatePumpLine(result.privatePump));
   if (result.retro) lines.push(retroLine(result.retro));
   section(lines, 'release', releaseRows(result.release));
@@ -1023,6 +1046,7 @@ export function briefText(result, now = new Date().toISOString()) {
   section(lines, 'runs in progress', activeRows(result.runs.active, now));
   section(lines, 'runs to record', toRecordRows(result.runs.toRecord, now));
   if (result.lane) section(lines, 'lane:', laneRows(result.lane, now));
+  if (result.landYes) section(lines, 'reviewed tasks the pump lands after a yes', landYesRows(result.landYes));
   section(lines, 'task branches on another release', staleRows(result.staleBranches));
   if (result.backlog?.unavailable) lines.push(`unavailable: ${result.backlog.unavailable}`);
   else lines.push(result.backlog?.text ?? 'unavailable: the backlog part is missing');

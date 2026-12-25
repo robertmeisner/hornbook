@@ -73,12 +73,16 @@ describe('the world First Light, drawn', { skip: lookup.reason ?? false }, () =>
     });
   }
 
-  test('over ten changes to the example world and back each visit from the second on holds the same shapes, pictures and programs', async () => {
+  test('over ten changes to the example world and back each visit from the second on holds the same shapes, pictures and programs, however quickly it is drawn', async () => {
     const { rows, errors } = await inWorld('moment=failed&size=320x200&still=1', async (arg, { stage, drawn }) => {
-      const rows = {}, count = async () => {
-        await drawn(3); const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
+      // the test moves the world's time: pictures 15 ms apart as on a quick computer, 50 ms apart on the last visits as on a slow one, and none in between
+      const ask = window.requestAnimationFrame.bind(window); let step = 0, clock = performance.now(), frame = 0;
+      window.requestAnimationFrame = (fn) => ask((ms) => { if (ms !== frame) { frame = ms; clock += step; } fn(clock); });
+      const rows = {}, count = async (ms) => {
+        step = ms; await drawn(3); step = 0;
+        const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
       };
-      await count(); for (let i = 0; i < 11; i++) { await stage.world(i % 2 ? 'first-light' : '_template'); await count(); }
+      await count(15); for (let i = 0; i < 11; i++) { await stage.world(i % 2 ? 'first-light' : '_template'); await count(i < 8 ? 15 : 50); }
       return { rows, errors: fun.errors };
     });
     assert.deepEqual(errors, []); assert.deepEqual(Object.keys(rows).sort(), ['_template', 'first-light']);

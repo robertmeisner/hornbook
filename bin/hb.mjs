@@ -191,6 +191,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     check and land, waiting for the suite; it never accepts a task; it approves and claims no task under
     hb task start-hold, and approves a groom that left advice findings 3 minutes after its newest grill at the earliest;
     hb guide start-hold
+    --land gathers: ready tasks wait for one that is about to be ready, at most as long as the last landing check took,
+    and land at once when the batch is full, nothing is close or an open task depends on one of them; with
+    "pump": { "landAfterYes": true } in hornbook.json a task lands only after its coordinator read the change and said
+    so with hb task land-yes <task>@<commit>... --as <coordinator>; hb guide landing-together
     --lane N (1 to 30, only with --land) lands at most N tasks in one batch, over hornbook.json's pump.lane (default 5);
     --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
     release or hb change; hb guide pump-continuous

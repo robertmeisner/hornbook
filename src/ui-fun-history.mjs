@@ -4,7 +4,8 @@
 // titles and stages of the tasks from the list the panel keeps. What cannot be read is named in `unknown`, without a
 // path or an error text.
 import path from 'node:path';
-import { closedLanes, landedTasks } from './lane.mjs';
+import { closedLanes } from './lane.mjs';
+import { landedTasks } from './metrics-landings.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { runJournalRows } from './runs.mjs';
 import { FIRST_MS, PATIENCE_MS, within } from './ui-fun-data.mjs';

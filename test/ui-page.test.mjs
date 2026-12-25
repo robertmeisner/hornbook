@@ -915,7 +915,7 @@ test('the sidebar nav puts Workflows after Overview and before Tasks, with Tasks
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
   // DH-1440: Board and Backlog folded into Tasks; DH-1442 folds Connections into it too.
-  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Workflows', 'Tasks', 'Documents', 'Decisions', 'Metrics', 'Setup', 'Improvements'], 'the nav shows the live views first after Overview');
+  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Live', 'Workflows', 'Tasks', 'Documents', 'Decisions', 'Metrics', 'Setup', 'Improvements'], 'the nav shows the live views first after Overview');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Tasks'], 'Tasks is the current entry');
   assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), [], 'every entry is a link');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/overview">/, 'Overview links its own view (DH-1284)');

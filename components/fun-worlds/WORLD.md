@@ -1,6 +1,6 @@
 # How to write a world
 
-Fun mode shows the work of a project as a small 3D world. A **world** is one folder with one file that draws. This page tells everything you need to write one, and it
+The Live view of `hb ui` can show the work of a project as a small 3D world. A **world** is one folder with one file that draws. This page tells everything you need to write one, and it
 expects no knowledge of Hornbook. You need some JavaScript and a little [three.js](https://threejs.org), the 3D library that lies beside the stage in `three/`.
 
 Three parts work together:
@@ -11,7 +11,7 @@ Three parts work together:
 
 The stage and the world run in a closed frame. A world from a stranger can draw there and do nothing else: see "The rules of the frame".
 
-The Fun mode page of `hb ui` offers the worlds that come with hb to a project that has switched them on, and a world of your own to every project that adds it. While you write one, the
+The Live view of `hb ui` offers the worlds that come with hb to a project that has switched them on, and a world of your own to every project that adds it. While you write one, the
 look page of the next chapter is quicker. How a finished world is shared, and how one from somebody else is added, is told in the guide: `hb guide ui-fun-worlds`.
 
 All worlds are told the same facts in the same form. [STATE.md](STATE.md) lists them: read its first page before you go on.
@@ -23,15 +23,15 @@ You need `hb`, Node.js 24 or newer, and a browser that can draw 3D. You need no 
 1. Run `hb world new harbour`. It makes the folder `harbour/` with a copy of the [example](worlds/_template/index.js): a complete world in one file of about 120 lines, where plates
    are stations, boxes are tasks, cones are agents, a tower is the landing and small stones are finished work. The name of the folder becomes the name in the address: letters a to z,
    digits, `-` and `_`.
-2. Run `hb world look harbour`. It prints an address on this computer. Open it: there is your world, in the same closed frame as in Fun mode.
+2. Run `hb world look harbour`. It prints an address on this computer. Open it: there is your world, in the same closed frame as on Live.
 3. Change one shape in your `index.js` and load the page again. Then change another.
 4. Let the check read and play your world: `hb world check harbour`. It says in plain words what to change.
 5. Add `?picture=1&size=640x400&moment=busy` to the address: now your world stands in the upper left corner, 640 × 400, without labels and without the panel. Take a picture of that part
    of the window, make it 320 × 200 pixels and save it over the `thumb.jpg` you copied.
-6. Write into the `world.json` you copied what your world is called, `name` with at most 24 letters, and one sentence about it, `about` with at most 90. Fun mode shows both beside
+6. Write into the `world.json` you copied what your world is called, `name` with at most 24 letters, and one sentence about it, `about` with at most 90. Live shows both beside
    the picture where a person chooses a world.
 
-To see it in Fun mode, add it to a project: `hb component add harbour worlds --local <folder>`, then `hb upgrade`. An open page shows it when it is loaded again.
+To see it on Live, add it to a project: `hb component add harbour worlds --local <folder>`, then `hb upgrade`. An open page shows it when it is loaded again.
 
 The look page shows the invented bakery of [sample.js](sample.js). You choose the moment on the page or in its address, for example `?moment=busy`. The page answers only this computer.
 For a folder with several worlds in it, each in a folder of its own, `hb world look` and `hb world check` take them all:
@@ -59,7 +59,7 @@ The frame has no network, no storage and no way to the page around it. That prot
 - A world that throws an error, hangs, or draws nothing for ten seconds is closed, and the page says so.
 - What a world says to the page is cut to plain text: the words of a surprise after 80 letters in `head` and 200 in `text`, a line of the legend after 300, the legend after 24 signs.
 - The folder holds `index.js`, other `.js` files, `.jpg` and `.png` pictures, `thumb.jpg`: 320 × 200 pixels and at most 25 KB,
-  and `world.json`: `{ "name": "Harbour", "about": "One sentence." }`. All together that is at most 1 MB. Without a right `world.json` and `thumb.jpg`, Fun mode does not offer the world.
+  and `world.json`: `{ "name": "Harbour", "about": "One sentence." }`. All together that is at most 1 MB. Without a right `world.json` and `thumb.jpg`, Live does not offer the world.
 - Some things may lie beside them that are no part of the world: notes (`.md`, `.txt`), a licence (every name that begins with `LICENSE` or `LICENCE`), tests (`.test.mjs`), pictures from trying it out in folders named `pics` or `critic`,
   and whatever has a name that begins with a dot. The check does not count them, and your world may not load them.
 

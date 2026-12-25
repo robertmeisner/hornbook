@@ -149,7 +149,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --git address | --local path) [--path sub]
     an address is https://, ssh://, user@host:path, file:// or an absolute path on this computer. The kind worlds adds
-    3D worlds to Fun mode: hb upgrade puts them into the panel (hb guide ui-fun-worlds)
+    3D worlds to Live in hb ui: hb upgrade puts them into the panel (hb guide ui-fun-worlds)
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
@@ -326,7 +326,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     draw one page of a running hb ui at 1440 and 390 px in Light, Dark and Green, save a screenshot of each and list
     what is cut off, scrolls sideways, overlaps or lies under another element; exit 1 with any finding; read only
   world new <folder> | world look <folder> [--port <n>] | world check <folder>
-    make a 3D world for Fun mode: new copies a small example, look shows it as the panel would and prints the address,
+    make a 3D world for Live in hb ui: new copies a small example, look shows it as the panel would and prints the address,
     check says what to change. In any folder, without a project; look answers only this computer
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]

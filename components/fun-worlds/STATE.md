@@ -1,6 +1,6 @@
 # What a world is told
 
-Fun mode shows the work of a project as a small 3D world. This page lists every fact a world gets. It gets them all from its stage, through one call:
+A 3D world shows the work of a project as a small scene in the Live view of `hb ui`. This page lists every fact a world gets. It gets them all from its stage, through one call:
 
 ```js
 show(state, { work, flows, since, moments, past, fast, instant })
@@ -302,7 +302,7 @@ The page can show an earlier moment, and play a whole day quickly (`fast`). For 
 
 ## What hb cannot fill
 
-A world must do without these facts in the Fun mode of `hb ui`, because no record holds them. The sample has them, so you can see what they look like.
+A world must do without these facts in the Live view of `hb ui`, because no record holds them. The sample has them, so you can see what they look like.
 
 - `computer` and `testPlaces` are `null`. The panel knows how busy the computer is only as a share, and not how many checks wait for a place.
 - `done` of another project is `null`, and so is the `priority` of work that was finished before one looked.

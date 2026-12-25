@@ -21,6 +21,7 @@ A word in a section that has a meaning of its own in hb links to its [glossary](
 ## Pages
 
 - [Overview](overview.md): Needs you, the project summary, Running now, Done, last 24 hours and Quality and cost.
+- [Live](fun-mode.md): all work as it happens, what needs a look first, the last day and the finished tasks.
 - [Workflows](workflows.md): the run list, the run panel, the step graph, a run's page and its steps, the installed workflows, and how to read any workflow's graph and describe your own steps.
 - [Tasks](tasks.md): the stage columns and a task's page, section by section.
 - [Links](connections.md): the links diagram of the Tasks Links layout.
@@ -31,4 +32,3 @@ A word in a section that has a meaning of its own in hb links to its [glossary](
 - [Improvements](improvements.md): the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective.
 - [Help](help.md): the page's short guide.
 - [Glossary](glossary.md): the words the page uses, one short definition each.
-- [Fun mode](fun-mode.md): what every agent is doing now, on a page of its own.

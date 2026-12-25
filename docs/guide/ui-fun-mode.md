@@ -1,8 +1,8 @@
-# Hornbook guide: hb ui Fun mode
+# Hornbook guide: hb ui Live
 
-Fun mode is a page for watching your agents work, or for showing somebody what they do. Choose **Fun mode** at the foot of the menu on any page. It fills the window, says in one sentence what is going on, and follows the work while it is open.
+Live is the view for watching your agents work, or for showing somebody what they do. Choose **Live** in the menu, right under Overview. It says in one sentence what is going on, and follows the work while it is open.
 
-It shows every project together. Choose a project at the top to see it alone; its address is `/fun?project=<project>`, and `/p/<project>/fun` leads there. **Back to the panel** takes you back.
+It shows one project at `/p/<project>/live` and every project together at `/live`. Choose another project, or All projects, in the menu and you stay on Live. The page was called Fun mode before; its old addresses `/fun` and `/p/<project>/fun` still work and lead here.
 
 ## What it shows
 
@@ -41,13 +41,13 @@ An open page asks about once a second, and not at all while its tab is hidden. A
 
 ## Watch it as a 3D world
 
-A project can switch on the six worlds that come with hb, with `hb component enable fun-worlds` and then `hb upgrade`, or [add a world of its own or of somebody else](ui-fun-worlds.md). After that **Worlds** stands at the top of Fun mode. It lists the plain page and each world with a small picture, its name and one sentence; an added world also says where it comes from. This browser remembers your choice, and `/fun?world=<name>` opens one world directly. `hb component disable fun-worlds` and `hb upgrade` take the worlds of hb away again; added ones stay.
+A project can switch on the six worlds that come with hb, with `hb component enable fun-worlds` and then `hb upgrade`, or [add a world of its own or of somebody else](ui-fun-worlds.md). After that **Worlds** stands at the top of Live. It lists the plain page and each world with a small picture, its name and one sentence; an added world also says where it comes from. This browser remembers your choice, and `/p/<project>/live?world=<name>` opens one world directly. `hb component disable fun-worlds` and `hb upgrade` take the worlds of hb away again; added ones stay.
 
 - **What you need:** a browser that can draw 3D, on a computer with a graphics card for smooth movement. Nothing of the worlds that come with hb is copied into your project. An added world is, with up to 1 MB.
-- **What you see:** the same facts as on the plain page. The world fills the window; over it stand the sentence, what needs a look, the last day with its replay, and **Finished work** with the search. Choose a thing in the world to read about it and open its page. **Everything here** lists agents, stations and the landing for the keyboard and for screen readers. **Hide the words** leaves only the world.
-- **One project at a time:** a world shows one project. Chosen while all projects are shown, it opens the first project that has worlds; the names at the top change to another. A project without a world shows its plain page, and an added world is offered only for the project that added it.
+- **What you see:** the same facts as on the plain page. The world fills the window, menu and all; **Back to Live** at the top leads back to the page with the menu. Over the world stand the sentence, what needs a look, the last day with its replay, and **Finished work** with the search. Choose a thing in the world to read about it and open its page. **Everything here** lists agents, stations and the landing for the keyboard and for screen readers. **Hide the words** leaves only the world.
+- **One project at a time:** a world shows one project. Chosen while all projects are shown, it opens the first project that has worlds. To see another project, go back to Live and choose it in the menu, or choose that project in the world and press **Go there**. A project without a world shows its plain page, and an added world is offered only for the project that added it.
 - **What a world cannot do:** it runs in a closed frame. It gets the facts of the page and nothing else, cannot reach the panel, your files or the internet, and cannot start, stop or change work.
-- **When it cannot go on:** if the browser cannot draw 3D, the graphics stop, or a world has a mistake or gives no sign for ten seconds, the plain page is back at once, and one sentence says which world and why. A world made to keep the browser busy without end can still make the page stand still; close the tab then.
+- **When it cannot go on:** if the browser cannot draw 3D, the graphics stop, or a world has a mistake or gives no sign for ten seconds, Live is back at once with its menu, and one sentence says which world and why. A world made to keep the browser busy without end can still make the page stand still; close the tab then.
 
 The worlds that come with hb:
 
@@ -58,7 +58,7 @@ The worlds that come with hb:
 - **First Light:** the work is white light that runs through rings of cut gems, your open tasks, into a glass prism, the landing, and leaves it as a galaxy with one star for each finished task; birds of light are the agents.
 - **The living pop-up book:** the work as paper that stands up from an open book. Tasks are boats on a river, agents are animals at their desks, a dragon carries what is landing, and each finished day is a page you can turn to.
 
-With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/fun?world=_template` opens it. [Write your own world](ui-fun-worlds.md) leads from an empty folder to a world others can add.
+With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/live?world=_template` opens it. [Write your own world](ui-fun-worlds.md) leads from an empty folder to a world others can add.
 
 ## What it does not do
 

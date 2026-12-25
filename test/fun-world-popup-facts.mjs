@@ -51,8 +51,9 @@ export function sameAsFacts(act, scene, when) {
 function sameWays(live, { flows, since }, when) {
   const birds = Object.fromEntries(live.strings.told.map((w) => [w.id, w.count]));
   assert.deepEqual(birds, Object.fromEntries(flows.map((f) => [f.id, f.count])), `${when}: the ways of the last hour`);
-  const gap = live.things().find((t) => t.id === 'extra:hour');
-  assert.equal(Boolean(gap), !flows.length || since !== null, `${when}: where the records of the last hour have a gap the picture says so, and only there`);
+  const head = live.things().find((t) => t.id === 'extra:hour')?.words.head ?? '';
+  assert.equal(/not known/.test(head), since !== null, `${when}: where the records of the last hour have a gap the picture says so, and only there`);
+  assert.equal(/No task moved/.test(head), since === null && !flows.length, `${when}: an hour without a move is told as a calm one`);
 }
 /** The scales of the dragon: one for each test file, turned over when it has passed, red when it failed. */
 function sameTests(live, { state: { landing } }, when) {

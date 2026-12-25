@@ -134,13 +134,29 @@ test('facts that are not on record are not drawn as if they were known', () => {
   }
 });
 
-test('an hour without a record looks like one, and not like an hour in which nothing moved', () => {
+/** What the picture says of the last hour, and whether strings are only pencilled. */
+function hourOf(scene, tall) {
+  const act = open(scene, { tall }), told = act.live.things().find((t) => t.id === 'extra:hour')?.words ?? null; run(act, 1); // by then birds are on their way
+  const dashed = act.live.strings.tones.some((t) => t.w < 0), strings = act.live.strings.tones.some((t) => t.w !== 0), birds = act.paper().filter(([kind]) => kind === 'bird').length;
+  act.dispose(); return { told, dashed, strings, birds };
+}
+
+test('an hour in which no task moved is told as a calm one, and its strings hang there as ever', () => {
   for (const [, tall] of SIZES) {
-    const hour = (scene) => { const act = open(scene, { tall }), told = act.live.things().find((t) => t.id === 'extra:hour')?.words ?? null, { open: gap } = act.live.strings;
-      act.dispose(); return { told, gap }; };
-    const none = hour({ ...SCENES.usual, flows: [] }); assert.match(none.told.head, /not known/); assert.equal(none.gap, true, 'the strings are only pencilled');
-    assert.deepEqual(hour(SCENES.usual), { told: null, gap: false });
-    const late = hour({ ...SCENES.usual, since: SCENES.usual.state.time - 20 * 6e4 }); assert.match(late.told.text, /\b\d\d:\d\d\b/);
+    const { told, ...picture } = hourOf({ ...SCENES.usual, flows: [] }, tall);
+    assert.deepEqual(picture, { dashed: false, strings: true, birds: 0 });
+    assert.match(told.head, /^No task moved in the last hour$/); assert.doesNotMatch(told.text, /not known|only from/);
+  }
+});
+
+test('an hour that is on record only in part looks like one, with and without a move in it', () => {
+  const since = SCENES.usual.state.time - 20 * 6e4;
+  for (const [, tall] of SIZES) {
+    const whole = hourOf(SCENES.usual, tall); assert.equal(whole.told, null); assert.equal(whole.dashed, false); assert.ok(whole.birds > 0);
+    for (const flows of [SCENES.usual.flows, []]) {
+      const { told, dashed, birds } = hourOf({ ...SCENES.usual, flows, since }, tall);
+      assert.match(told.head, /not known/); assert.match(told.text, /\b\d\d:\d\d\b/); assert.equal(dashed, true); assert.equal(birds > 0, flows.length > 0);
+    }
   }
 });
 

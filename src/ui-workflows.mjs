@@ -63,7 +63,7 @@ export function readJournal(dir) {
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
-  const latest = new Map();
+  const latest = new Map(), ended = new Map();
   for (const { row, invalid, zeroed, line } of runJournalRows(content)) {
     // DH-2372: a line of zeros left by an interrupted write, and whether the row after the zeros was read.
     if (invalid) { out.unreadable++; if (zeroed) out.zeroed.push({ line, bytes: zeroed, read: false }); continue; }
@@ -83,9 +83,19 @@ export function readJournal(dir) {
     // DH-2358: and per run the last home its rows record, where the page reads that run's sources.
     if (typeof row.archonHome === 'string' && row.archonHome) { out.homes.add(row.archonHome); out.runHomes.set(row.run, row.archonHome); }
     // DH-2878: who asked for a run to be cancelled, for a page that opens before the verdict row is written.
-    if (row.cancelLaunch) out.cancels.set(row.run, row.cancelledBy);
-    if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
-    else if (row.launch && !out.launches.has(row.run)) out.launches.set(row.run, row);
+    if (row.cancelLaunch) {
+      out.cancels.set(row.run, row.cancelledBy);
+      // DH-2932: a paused run whose supervisor has ended gets this line and no verdict when it is given up, so the pause
+      // is over: nothing started the run again after it.
+      const key = ended.get(row.run), pause = latest.get(key);
+      if (pause?.verdict === 'paused') latest.set(key, { ...pause, verdict: 'cancelled', cancelledBy: row.cancelledBy, at: row.at ?? pause.at });
+    }
+    if (row.launch) ended.delete(row.run);
+    if (row.verdict) {
+      const key = `${row.run}#${row.attempt ?? 0}`;
+      latest.set(key, row);
+      ended.set(row.run, key);
+    } else if (row.launch && !out.launches.has(row.run)) out.launches.set(row.run, row);
   }
   out.verdicts = [...latest.values()].sort((a, b) => (stamp(b.at) ?? -Infinity) - (stamp(a.at) ?? -Infinity))
     .map((row) => withMergeRefusal(dir, row, out.launches.get(row.run)));

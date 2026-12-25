@@ -3,6 +3,7 @@
 // with a fixed clock: no server, no network, no model and no Archon.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { statePath } from '../src/names.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
@@ -21,10 +22,17 @@ const LIMITED = { implement: 'failed', verify: 'failed', 'final-gate': 'failed' 
 const PAUSED = { verdict: 'paused', at: null, recordExtra: { status: 'paused', nodes: { implement: 'completed', decide: 'running' } } };
 const cancelLine = (n, by, min) => ({ run: RUN(n), cancelLaunch: `l-${RUN(n).slice(0, 6)}`, cancelledBy: by, at: iso(-min * MIN) });
 
-// The project of `runs`, each { n, ... } a journal row of test/ui-workflow-helpers.mjs, with `lines` after them.
+// The project of `runs`, each { n, ... } a journal row of test/ui-workflow-helpers.mjs, with `lines` after them. Each run
+// has its folder in an Archon workspace of the project, so its page may read it; `files` maps names in it to text.
+const artifactsOf = (name, n) => path.join(process.env.ARCHON_HOME, 'hornbook-engines', '0.17.1', 'workspaces', 'o', name, 'artifacts', 'runs', RUN(n));
 function projectOf(name, runs, lines = []) {
   const dir = box(name).root;
-  writeJournal(dir, box(`${name}-journal`), runs.map(({ n, ...r }) => ({ run: RUN(n), task: `DH-${n}`, ...r })));
+  writeJournal(dir, { root: dir }, runs.map(({ n, recordExtra, files = {}, ...r }) => {
+    const artifacts = artifactsOf(name, n), run = RUN(n);
+    fs.mkdirSync(artifacts, { recursive: true });
+    for (const [file, body] of Object.entries({ 'run-record.json': JSON.stringify({ run, workflow: 'hornbook-task', verdict: r.verdict, ...recordExtra }), ...files })) fs.writeFileSync(path.join(artifacts, file), body);
+    return { run, task: `DH-${n}`, record: false, rowExtra: { artifacts }, ...r };
+  }));
   fs.appendFileSync(statePath(dir, 'runs.jsonl'), lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
   return { key: 'shop', name: 'shop', ledger: 'abc123def4567890', needsYou: [], agentQueue: [], done: [], dir };
 }

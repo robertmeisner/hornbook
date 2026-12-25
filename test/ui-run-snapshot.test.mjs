@@ -147,6 +147,17 @@ test('a pause without a time is no damage and reads as paused only while its eng
     [[sha256('held'), sqlite ? 'paused' : 'unknown', at], [sha256('ended'), 'unknown', at]]);
 });
 
+// DH-2932: hb run --cancel adds one line and no result to a paused run nobody watches.
+const givenUp = (run) => JSON.stringify({ run, cancelLaunch: 'host', cancelledBy: 'human:private', at });
+place('given-up', [launch('dropped'), result('dropped', null), givenUp('dropped'), launch('kept'), givenUp('kept'), result('kept', at, 'passed')]);
+test('a paused run that was given up is exported as cancelled, and a result after the cancel stays', () => {
+  const { status, stdout, stderr } = invoke('given-up', 'one');
+  assert.equal(status, 0, stderr);
+  assert.doesNotMatch(stdout, /private/);
+  const { runs, warnings } = JSON.parse(stdout);
+  assert.deepEqual([warnings, new Map(runs.map((r) => [r.run, r.status]))], [[], new Map([[sha256('dropped'), 'cancelled'], [sha256('kept'), 'passed']])]);
+});
+
 for (const [name, rows, statuses] of [
   ['undated', [result('lost', null)], []],
   ['unlaunched', [result('lost', at, 'blocked'), result('lost', null)], ['blocked']],

@@ -65,6 +65,11 @@ export function runSnapshot(args, opts) {
   for (const { row, invalid } of runJournalRows(readRunJournal(dir))) {
     if (invalid) { damaged = true; continue; }
     if (typeof row?.run === 'string' && row.archonHome) homes.set(row.run, row.archonHome);
+    // DH-2932: a paused run that was given up gets this line and no verdict; one Archon still lists keeps its state below.
+    if (row?.cancelLaunch && !row.verdict) {
+      const item = latest.get(row.run);
+      if (item && (!item.verdict || item.verdict === 'paused')) item.status = 'cancelled';
+    }
     if (!row?.launch && !row?.verdict) continue;
     const attempt = row.attempt ?? 0;
     if (typeof row.run !== 'string' || !/^[\w-]{1,128}$/.test(row.run)

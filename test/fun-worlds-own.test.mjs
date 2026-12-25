@@ -1,4 +1,4 @@
-// DH-2936: anybody can make a 3D world for Fun mode and share it. A project adds one from a folder or a git repository, its release takes the files, the
+// DH-2936: anybody can make a 3D world for hb and share it. A project adds one from a folder or a git repository, its release takes the files, the
 // panel serves them for that project only, and a maker needs no copy of hb's source. The world of these cases, test/fixtures/fun-world/, was made with
 // docs/guide/ui-fun-worlds.md. The git repository is a folder of this test. No model and no network.
 import assert from 'node:assert/strict';
@@ -91,10 +91,10 @@ describe('a world from a git repository, in a project where the worlds that come
   test('the open page offers it after the upgrade, says where it comes from and serves its files as it serves those of hb', async (t) => {
     setComponent(mill.dir, 'pond', { enabled: false }); await mill.upgrade();
     page = await serve(t, time, [mill]);
-    assert.equal(worldsIn((await page.get('/fun?project=mill')).body), null, 'switched off, it is not there');
+    assert.equal(worldsIn((await page.get('/p/mill/live')).body), null, 'switched off, it is not there');
     setComponent(mill.dir, 'pond', { enabled: true });
     const release = await mill.upgrade();
-    const { body, headers } = await page.get('/fun?project=mill'), told = worldsIn(body);
+    const { body, headers } = await page.get('/p/mill/live'), told = worldsIn(body);
     assert.deepEqual(told.worlds.map((w) => [w.id, w.name, w.offered]), [['pond', 'Lantern pond', true]], 'the added world and none of those that are off');
     assert.deepEqual(listed(body), ['plain', 'pond']);
     assert.match(body, /From a git repository on this computer/);
@@ -114,12 +114,12 @@ describe('a world from a git repository, in a project where the worlds that come
     for (const name of ['README.md', 'LICENSE', 'test/pond.test.mjs', 'world.json', '../index.js', '%2e%2e/%2e%2e/release.json']) {
       const { status } = await raw(page.url, new URL('.', new URL(file, page.url)).pathname + name); assert.equal(status, 404, name);
     }
-    const all = worldsIn((await page.get('/fun')).body);
-    assert.deepEqual(choiceOf({ asked: 'pond', kept: null, told: all, project: null }), { to: '/fun?project=mill&world=pond' }, 'the page of all projects leads to the one that has it');
+    const all = worldsIn((await page.get('/live')).body);
+    assert.deepEqual(choiceOf({ asked: 'pond', kept: null, told: all, project: null }), { to: '/p/mill/live?world=pond' }, 'the page of all projects leads to the one that has it');
     assert.equal((await page.get(`${BASE}worlds/city/index.js`)).status, 404, 'no world of hb while they are off');
 
     setComponent(mill.dir, 'pond', null); await mill.upgrade();
-    assert.equal(worldsIn((await page.get('/fun?project=mill')).body), null);
+    assert.equal(worldsIn((await page.get('/p/mill/live')).body), null);
     for (const gone of [file, picture, told.frame]) assert.equal((await page.get(gone)).status, 404, gone);
     addComponent(mill.dir, 'pond', 'worlds', { git: address }); await mill.upgrade();
   });
@@ -176,13 +176,13 @@ test('two projects of one panel have a world under the same name: each shows its
     worldAt(p.add('hut', 'hut'), { change: ['Lantern pond', name], files: { 'world.json': about(name) } }); await p.upgrade();
   }
   const page = await serve(t, time, [bakery, forge]);
-  const own = async (key) => worldsIn((await page.get(`/fun?project=${key}`)).body)?.worlds ?? [];
+  const own = async (key) => worldsIn((await page.get(`/p/${key}/live`)).body)?.worlds ?? [];
   for (const [key, name] of [['bakery', 'Bread'], ['forge', 'Iron']]) {
     const [world, ...more] = await own(key); assert.deepEqual([world?.name, more], [name, []], key);
     assert.match((await page.get(world.file)).body, new RegExp(`^// ${name}`));
   }
-  const all = (await page.get('/fun')).body;
-  for (const key of ['bakery', 'forge']) assert.ok(all.includes(`href="/fun?project=${key}&amp;world=hut"`), key);
+  const all = (await page.get('/live')).body;
+  for (const key of ['bakery', 'forge']) assert.ok(all.includes(`href="/p/${key}/live?world=hut"`), key);
   const [{ file }] = await own('bakery');
   setComponent(bakery.dir, 'hut', { enabled: false }); await bakery.upgrade();
   assert.deepEqual(await own('bakery'), []); assert.equal((await page.get(file)).status, 404);
@@ -202,7 +202,7 @@ test('the release takes only what a world may hold, and only what it took is ser
     fs.symlinkSync(path.join(ROOT, 'package.json'), link); await assert.rejects(yard.build(), /way\.js is a symbolic link/); fs.rmSync(link);
   }
   await yard.upgrade();
-  const { release } = readActive(yard.dir), page = await serve(t, time, [yard]), [world] = worldsIn((await page.get('/fun?project=yard')).body).worlds;
+  const { release } = readActive(yard.dir), page = await serve(t, time, [yard]), [world] = worldsIn((await page.get('/p/yard/live')).body).worlds;
   const kept = releasePath(yard.dir, release), record = readJson(path.join(kept, 'release.json')).worlds;
   assert.deepEqual(record.map((w) => [w.id, w.component, Object.keys(w.files).sort()]), [['kite', 'kites', ['index.js', 'parts/tail.js', 'thumb.jpg', 'world.json']]]);
   fs.writeFileSync(path.join(folder, 'kite/index.js'), '// changed after the build\n');

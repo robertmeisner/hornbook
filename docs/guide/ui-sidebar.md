@@ -10,11 +10,11 @@ Tasks and Decisions count each task once per view. Both pages also list work wai
 
 The cues come from what the page already reads: the project's waiting items, its running count and the open landing's state, the one the landing page reads; they start no process and add no ledger read. They update with the page's live update, as the top bar counters do, without a reload and without moving the keyboard focus. They show in the phone menu too, and in Light, Dark and Green.
 
+**Live** stands right under Overview and shows [all work as it happens](ui-fun-mode.md). Choose another project there, or All projects, and you stay on Live.
+
 Among the sidebar's bottom links is **Star on GitHub**, a star icon that opens Hornbook's GitHub repository in a new tab, where you can star the project; its address is the `repository` field of Hornbook's `package.json`.
 
-The last link, beside the choice of theme, is **Fun mode**: a page of its own that shows [what every agent is doing now](ui-fun-mode.md).
-
-The All projects Overview (`/overview`) shows no cues: its menu entries open one project, while its top bar counts every project. A line in the menu says which project that is, as `The views below open acme`, and hovering an entry, Help, the Manual or a console link names it too. With [reports of your other systems](ui-run-sources.md) connected, Workflows there opens Runs on all systems instead and is the marked entry on that page. Overview, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
+For All projects, Overview (`/overview`) and Live (`/live`) show every project. The menu shows no cues there: its other entries open one project, while the top bar counts every project. A line in the menu says which project that is, as `The views below open acme`, and hovering an entry, Help, the Manual or a console link names it too. With [reports of your other systems](ui-run-sources.md) connected, Workflows there opens Runs on all systems instead and is the marked entry on that page. Overview, Live, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
 
 ## Fold the menu
 

@@ -1,4 +1,4 @@
-// The page over a 3D world of Fun mode (DH-2895) without a browser: the page's side (world-page.mjs) and the real door of
+// The page over a 3D world (DH-2895) without a browser: the page's side (world-page.mjs) and the real door of
 // the stage, with a stand-in for the frame at the other end of the messages and the clock handed in. What a person
 // chooses, searches or looks back at is the same in both, and a world that fails leaves the plain page with its reason.
 import assert from 'node:assert/strict';
@@ -33,7 +33,7 @@ const open = []; after(() => { for (const page of open) page.end('lost'); });   
 function setup(door = {}) {
   assert.equal(typeof worldPage, 'function', 'the page can lie over a world');
   let now = 0, port = null; const heard = [], said = [], jobs = [], view = Object.assign(new EventTarget(), { focused: 0, focus() { this.focused += 1; } });
-  const doc = { defaultView: view, hidden: false, activeElement: null, baseURI: 'http://panel.test/fun', querySelectorAll: () => [] };
+  const doc = { defaultView: view, hidden: false, activeElement: null, baseURI: 'http://panel.test/live', querySelectorAll: () => [] };
   const frame = Object.assign(new EventTarget(), {
     ownerDocument: doc, style: {}, there: false, setAttribute() {}, blur() { doc.activeElement = null; }, remove() { this.there = false; }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 900, bottom: 600 }),
     contentWindow: { postMessage: (m, to, [p]) => { port = p; port.onmessage = ({ data }) => heard.push(data); } },
@@ -97,7 +97,7 @@ test('a thing chosen in the world opens its card, which leads to its page and to
   assert.match(card(s.html()), /data-choose="task:DH-2"/);
   assert.equal(s.last('choose').id, 'agent:b', 'and stays marked in the world');
   for (const [id, words, href] of [['task:DH-1', /DH-1 .*being built/, '/p/shop/task/DH-1'], ['task:DH-92', /Shorter checkout Done/, '/p/shop/task/DH-92'], ['landing', /3 of 10 passed/, '/p/shop/workflows/landing/lane-1'], ['station:accept', /To accept .*1 task/, '/p/shop/tasks?layout=board#stage-ACCEPTANCE'],
-    ['stops:build', /Building .*Stopped agent on DH-2/, '/p/shop/tasks?layout=board#stage-IMPLEMENTING'], ['project:mill', /Mill .*Another project/, '/fun?project=mill&amp;world=reef'], ['way:ready>build', /Ready to Building/, '/p/shop/tasks?layout=board#stage-IMPLEMENTING'], ['version:rel-1', /rel-1 .*In use/, '/p/shop/setup']]) {
+    ['stops:build', /Building .*Stopped agent on DH-2/, '/p/shop/tasks?layout=board#stage-IMPLEMENTING'], ['project:mill', /Mill .*Another project/, '/p/mill/live?world=reef'], ['way:ready>build', /Ready to Building/, '/p/shop/tasks?layout=board#stage-IMPLEMENTING'], ['version:rel-1', /rel-1 .*In use/, '/p/shop/setup']]) {
     await s.out({ type: 'choose', hit: now({ id }) });
     assert.match(text(card(s.html())), words, id);
     assert.ok(card(s.html()).includes(`href="${href}"`), `${id}: ${card(s.html())}`);
@@ -205,8 +205,8 @@ test('the world a person chose is there on the next visit, and so is the plain p
   assert.deepEqual(pick({ asked: 'reef', kept: 'plain' }), { world: reef });
   assert.deepEqual(pick({ asked: 'moon', kept: 'reef' }), {}, 'an unknown name gives the plain page');
   assert.deepEqual([pick({ asked: '_template' }), pick({ kept: '_template' })], [{ world: example }, {}], 'the example opens by its address alone once there are others');
-  assert.deepEqual(pick({ kept: 'reef', project: null }), { to: '/fun?project=shop&world=reef' }, 'all projects open the first that has the worlds on');
+  assert.deepEqual(pick({ kept: 'reef', project: null }), { to: '/p/shop/live?world=reef' }, 'all projects open the first that has the worlds on');
   const links = (html) => [...html.matchAll(/href="([^"]*)" data-world="([^"]*)"/g)].map((m) => [m[2], m[1]]);
-  assert.deepEqual(links(chooser(told, 'mill')), [['plain', '/fun?project=mill&amp;world=plain'], ['reef', '/fun?project=mill&amp;world=reef']]);
-  assert.deepEqual(links(chooser(told, undefined)), [['plain', '/fun?world=plain'], ['reef', '/fun?project=shop&amp;world=reef']]);
+  assert.deepEqual(links(chooser(told, 'mill')), [['plain', '/p/mill/live?world=plain'], ['reef', '/p/mill/live?world=reef']]);
+  assert.deepEqual(links(chooser(told, undefined)), [['plain', '/live?world=plain'], ['reef', '/p/shop/live?world=reef']]);
 });

@@ -1,8 +1,9 @@
 // A 3D world behind Fun mode in the browser (DH-2895). page.mjs loads this only where a shown project has the worlds on.
 // It keeps a person's choice, opens the chosen world in its frame and hands on what they point at, press and choose; what
 // both sides show is world-page.mjs. The stage of the worlds is loaded only when one is opened.
+import { projectOf } from './ask.mjs';
 import { choiceOf } from './world-choice.mjs';
-import { addressOf } from './world-draw.mjs';
+import { PLAIN } from './world-draw.mjs';
 import { closedWords, worldPage } from './world-page.mjs';
 
 const KEPT = 'hb-fun-world', STAGE = '/hb-ui/fun/stage/';
@@ -13,25 +14,23 @@ const keep = (id) => { try { localStorage.setItem(KEPT, id); } catch { /* see ab
 
 /** Answers with the world of this page (world-page.mjs), or null for the plain page. */
 export async function worldMode({ stage, changed }) {
-  const told = JSON.parse(byId('fun-worlds').textContent), query = new URLSearchParams(location.search), project = query.get('project');
+  const told = JSON.parse(byId('fun-worlds').textContent), asked = new URLSearchParams(location.search).get('world'), project = projectOf(location.pathname);
   const choice = byId('fun-choice'), said = byId('fun-world-said');
   const mark = (id) => { for (const a of choice.querySelectorAll('[data-world]')) if (a.dataset.world === id) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); };
-  choice.addEventListener('click', (e) => { const id = e.target.closest('[data-world]')?.dataset.world; if (id) keep(id); });
-  document.addEventListener('click', (e) => { if (!choice.contains(e.target)) choice.open = false; });
+  document.addEventListener('click', (e) => { const id = e.target.closest?.('.fun-top [data-world]')?.dataset.world; if (id) keep(id); if (!choice.contains(e.target)) choice.open = false; });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && choice.open) { e.preventDefault(); choice.open = false; choice.querySelector('summary').focus(); } });
 
-  const { world, to } = choiceOf({ asked: query.get('world'), kept: kept(), told, project });
+  const { world, to } = choiceOf({ asked, kept: kept(), told, project });
   if (to) { location.replace(to); return null; }
-  mark('plain');
+  mark(PLAIN);
   if (!world) return null;
-  const closed = (words) => { said.textContent = words; said.hidden = false; document.documentElement.classList.remove('over-world'); mark('plain'); };
+  // A world that failed is not the choice any more, so the next visit has the menu.
+  const closed = (words) => { if (kept() === world.id) keep(PLAIN); said.textContent = words; said.hidden = false; document.documentElement.classList.remove('over-world'); mark(PLAIN); };
   let door, finished;
   try { [door, finished] = await Promise.all([import(`${STAGE}door.js`), import(`${STAGE}finished.js`)]); } catch (error) { console.error(error); closed(closedWords(world.name, 'missing')); return null; }
   if (!door.hasWebGL()) { closed(closedWords(world.name, 'without')); return null; }
 
   mark(world.id);
-  // The other projects keep the world; all projects together have none.
-  for (const a of document.querySelectorAll('.fun-filter a')) { const key = new URL(a.href).searchParams.get('project'); a.setAttribute('href', addressOf(key, key ? world.id : 'plain')); }
   const system = matchMedia('(prefers-color-scheme: light)'), theme = () => document.documentElement.dataset.theme;
   const look = () => (['light', 'dark'].includes(theme()) ? theme() : system.matches ? 'light' : 'dark');
   const over = worldPage({

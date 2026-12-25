@@ -1,4 +1,4 @@
-// The finished work in Fun mode (DH-2890): a strip of all days since the first with the number of tasks finished on each,
+// The finished work on Live (DH-2890): a strip of all days since the first with the number of tasks finished on each,
 // the tasks of a chosen day, those without a recorded time under a line of their own, and a search over finished and open
 // tasks. The answer comes from the kept list of all tasks and the names of the records: no receipt is opened, the list is
 // not read again, and a later look answers only what is new. The last case works the page in a real browser.
@@ -17,7 +17,7 @@ process.env.TZ = 'UTC';
 const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; };
 const { find, finishedDays, openTasks, take } = await import('../src/ui-assets/fun/days.mjs').catch(missing);
 const { drawDone } = await import('../src/ui-assets/fun/done.mjs').catch(missing);
-const made = (fn, what) => assert.equal(typeof fn, 'function', `Fun mode ${what}`);
+const made = (fn, what) => assert.equal(typeof fn, 'function', `Live ${what}`);
 after(() => setGitSpawn());
 
 const DAY = 86400000, BRANCH = 'refs/remotes/origin/hb/backlog';
@@ -159,7 +159,7 @@ describe('the finished work in a browser', { skip: lookup.reason ?? false }, () 
     const time = clock(Date.parse('2026-10-01T10:00:00.000Z')), shop = project('shop', time, { tasks: [row('DH-1', 'One', 'DONE'), row('DH-2', 'Two', 'DONE')] });
     record(shop, ['DH-1', 'owner-decision', '2026-09-29T10:00:00.000Z'], ['DH-2', 'owner-decision', '2026-09-30T10:00:00.000Z']);
     const page = await serve(t, time, [shop]);
-    const seen = await withPage(browser, new URL('/fun', page.url).toString(), { width: 390 }, ({ evaluate }) => evaluate(`new Promise((done, fail) => {
+    const seen = await withPage(browser, new URL('/live', page.url).toString(), { width: 390 }, ({ evaluate }) => evaluate(`new Promise((done, fail) => {
       const end = setTimeout(() => fail(new Error('the day is not there')), 20000);
       (function look() {
         const day = document.querySelector('[data-day="2026-09-30"]');
@@ -183,7 +183,7 @@ describe('the finished work in a browser', { skip: lookup.reason ?? false }, () 
     record(shop, ...many.map(({ id, ago }) => [id, 'owner-decision', iso(ago)]));
     const page = await serve(t, time, [shop, project('bare', time)]);
     const at = (rel) => new URL(rel, page.url).toString();
-    const work = (width, use) => withPage(browser, at('/fun?project=shop'), { width }, async ({ sessionId, evaluate }) => {
+    const work = (width, use) => withPage(browser, at('/p/shop/live'), { width }, async ({ sessionId, evaluate }) => {
       const wait = (what) => evaluate(`new Promise((done, fail) => { const end = setTimeout(() => fail(new Error(${JSON.stringify(what)})), 20000); (function look() { if (${what}) { clearTimeout(end); done(); } else requestAnimationFrame(look); })(); })`);
       await wait("document.querySelectorAll('[data-day]').length === 420");
       const place = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
@@ -214,8 +214,8 @@ describe('the finished work in a browser', { skip: lookup.reason ?? false }, () 
       await wait("document.querySelector('.fun-opened')");
       assert.deepEqual(await listed(), ['2026-12-19', ['DH-419']], 'the first touch opens the day');
     });
-    await withPage(browser, at('/fun?project=bare'), { width: 390 }, ({ evaluate }) => evaluate("new Promise((done) => { (function look() { const p = document.querySelector('.fun-done-lead'); if (p) done(p.textContent); else requestAnimationFrame(look); })(); })"))
+    await withPage(browser, at('/p/bare/live'), { width: 390 }, ({ evaluate }) => evaluate("new Promise((done) => { (function look() { const p = document.querySelector('.fun-done-lead'); if (p) done(p.textContent); else requestAnimationFrame(look); })(); })"))
       .then((said) => assert.equal(said, 'No task is finished yet.'));
-    assert.deepEqual((await drawn(browser, 'Fun mode', at('/fun'), { schemes: ['light'] })).map((d) => d.line), []);
+    assert.deepEqual((await drawn(browser, 'Live', at('/live'), { schemes: ['light'] })).map((d) => d.line), []);
   });
 });

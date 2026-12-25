@@ -71,7 +71,7 @@ const ABOUT = {
   project(id, { state, world }) {
     const o = state.others.find((x) => x.key === id);
     return o && {
-      name: o.name, title: 'Another project', href: `/fun?project=${encodeURIComponent(id)}&world=${encodeURIComponent(world)}`, open: 'Go there', status: `${count(o.agents, 'agent')} at work`, tone: o.stopped || o.failed ? 'bad' : '',
+      name: o.name, title: 'Another project', href: `/p/${encodeURIComponent(id)}/live?world=${encodeURIComponent(world)}`, open: 'Go there', status: `${count(o.agents, 'agent')} at work`, tone: o.stopped || o.failed ? 'bad' : '',
       lines: [['Stopped agents', o.stopped], ['Failed tests', o.failed], ['Open tasks', o.open], ['Waits for a person', o.needsYou], ['Version', o.release]],
     };
   },

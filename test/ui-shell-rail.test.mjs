@@ -16,8 +16,8 @@ import { REGISTERED } from '../src/ui-views.mjs';
 const project = { key: 'shop', name: 'shop', menu: [{ title: 'Wiki', url: 'https://example.invalid/wiki' }], needsYou: [] };
 const render = () => shell([project], project, 'tasks', '<h1>Tasks</h1>', { views: REGISTERED, pagePort: 4000, running: 2, stop: { token: 'tok', command: 'hb ui' } });
 const styleOf = (html) => html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
-// The names every link of the menu should keep: the views in the nav and the five footer links.
-const LINKS = ['Overview', 'Tasks', 'Workflows', 'Help', 'Manual', 'Archon console', 'Backlog.md', 'Fun mode'];
+// The names every link of the menu should keep: the views in the nav and the footer links.
+const LINKS = ['Overview', 'Live', 'Tasks', 'Workflows', 'Help', 'Manual', 'Archon console', 'Backlog.md'];
 
 test('the fold button sits by the logo, named Fold the menu, and the head applies a stored fold before the body', () => {
   const html = render();
@@ -229,9 +229,9 @@ test('under All projects the menu names the project its entries open, above the 
   const says = 'The views below open lab &amp; co';
   const order = (html) => [...html.matchAll(/<p[^>]*>([^<]*)<\/p>|<a [^>]*href="([^"]*)"/g)].map((m) => m[1] ?? m[2]);
   const views = ['workflows', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements'].map((v) => `/p/lab/${v}`);
-  assert.deepEqual(order(menu(true)), ['/overview', says, ...views]);
-  assert.deepEqual(order(menu(true, { reported: true })), ['/overview', '/combined-runs', says, ...views.slice(1)], 'Workflows of all systems is no page of that project');
-  assert.deepEqual(order(menu(false)), ['/p/lab/overview', ...views]);
+  assert.deepEqual(order(menu(true)), ['/overview', '/live', says, ...views]);
+  assert.deepEqual(order(menu(true, { reported: true })), ['/overview', '/live', '/combined-runs', says, ...views.slice(1)], 'Workflows of all systems is no page of that project');
+  assert.deepEqual(order(menu(false)), ['/p/lab/overview', '/p/lab/live', ...views]);
   // The folded menu hides the line; each entry's title carries the project instead.
   const all = shell([lab, project], lab, 'overview', '', { views: REGISTERED, pagePort: 4000, running: 0, all: true });
   for (const link of all.matchAll(/<a class="(?:section|foot)-link[^"]*"[^>]*href="\/p\/lab\/[^>]*>/g)) assert.match(link[0], / title="Opens lab &amp; co"/, link[0]);

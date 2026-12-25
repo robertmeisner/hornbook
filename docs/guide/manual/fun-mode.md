@@ -1,6 +1,6 @@
-# Fun mode
+# Live
 
-Fun mode fills the window with what every agent is doing now. It opens at `/fun` from the foot of the menu and shows all projects together; the names at the top show one alone, and Back to the panel leads back. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+Live shows all work as it happens: what every agent is doing now, what needs you and how tasks move on. It stands right under Overview in the menu and opens at `/p/<project>/live` for one project and at `/live` for all of them; choose another project in the menu and you stay on Live. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## The sentence and what to look at first
 
@@ -98,11 +98,11 @@ Click it to open the landing's page with every step and check.
 
 ### The rule
 
-A world is told the same facts as the plain page and can change nothing. When it cannot be drawn, breaks or gives no sign for ten seconds, the plain page comes back and one sentence says why. The choice is remembered in this browser.
+A world is told the same facts as the plain page and can change nothing. When it cannot be drawn, breaks or gives no sign for ten seconds, Live comes back with its menu and one sentence says why. The choice is remembered in this browser.
 
 ### How to use it
 
-Choose a world, then choose a thing in it to read about it and to open its page. **Everything here** lists the same things for the keyboard, **What the signs mean** explains the world's signs, and **Hide the words** folds the page away. **Plain page** in the list of worlds leads back.
+Choose a world, then choose a thing in it to read about it and to open its page. **Everything here** lists the same things for the keyboard, **What the signs mean** explains the world's signs, and **Hide the words** folds the page away. A world fills the window; **Back to Live** at the top leads back to the page with the menu.
 
 ## In the last ten minutes
 

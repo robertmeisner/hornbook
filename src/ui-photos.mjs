@@ -11,7 +11,7 @@ import { readJson } from './util.mjs';
 // The scene behind each view's title, by the view families credits.json names (all: the All projects pages); a page
 // whose view is not listed shows none.
 export const SCENES = {
-  overview: 'figure',
+  overview: 'figure', live: 'figure',
   tasks: 'trails', decisions: 'trails',
   workflows: 'tunnel',
   docs: 'dancer', manual: 'dancer', help: 'dancer',

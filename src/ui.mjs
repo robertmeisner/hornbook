@@ -24,6 +24,7 @@ import { allArgs } from './ui-tasks.mjs';
 import { ALL_RUNS, escapeHtml } from './ui-components.mjs';
 import { hostLoadReader } from './host-load.mjs';
 import { readMetrics } from './ui-metrics.mjs';
+import { addressOf } from './ui-assets/fun/world-draw.mjs';
 import { funAnswers } from './ui-fun-page.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
 import { assignKeys, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
@@ -260,7 +261,7 @@ function handler(state) {
   const combined = process.env.HB_UI_SOURCES === undefined ? null : runSources(process.env.HB_UI_SOURCES);
   // DH-2637: read when the overview draws its table, so a figure's age is its age on the page.
   state.sources = combined ? (() => combined.inProgress(state.now().getTime())) : undefined;
-  const fun = funAnswers(state, () => releaseNotice(state));
+  const live = funAnswers(state);
   return async (req, res) => {
     state.requests += 1;
     // The catch names a missing page by the address and project read here.
@@ -298,11 +299,17 @@ function handler(state) {
         state.look(projects);
         return send(res, 200, shell(projects, projects[0], 'workflows', body, frameOf(state, combined.count(now), true)), method);
       }
-      const all = parts.length === 1 && parts[0] === 'overview';
-      // DH-2888: Fun mode's page, its files and what is going on now; any other name falls through to the missing page.
+      // DH-2888: the files of Live and what is going on now; any other name falls through to the missing page.
       // DH-2895: the headers around a 3D world name full addresses, so they need the one this page was asked under.
-      const shown = await fun(url, `http://${host}`);
-      if (shown) return send(res, 200, shown.body, method, shown.type, shown.headers);
+      const origin = `http://${host}`, file = await live.answer(url, origin);
+      if (file) return send(res, 200, file.body, method, file.type, file.headers);
+      // DH-2947: the first address of Live leads to the one it has now, with the project and the world it names.
+      if (url.pathname === '/fun') {
+        const key = url.searchParams.get('project');
+        if (key !== null && !byKey.has(key)) return notFound(state, res, method, null, parts, `project ${key}`);
+        return redirect(addressOf(key, url.searchParams.get('world')));
+      }
+      const all = parts.length === 1 && ['overview', 'live'].includes(parts[0]);
       if (!all && (parts[0] !== 'p' || parts.length < 2)) return notFound(state, res, method, null, parts, 'this page');
       project = all ? projects[0] : byKey.get(parts[1]);
       if (parts[2] === 'media') return await serveMedia(project, readJournal, parts, req, res, HEADERS);
@@ -328,9 +335,15 @@ function handler(state) {
       }
       // DH-2277: the old `/pipeline` view's address opens Workflows, where an open landing heads the runs.
       if (parts[2] === 'pipeline' && parts.length === 3) return redirect(`/p/${encodeURIComponent(project.key)}/workflows`);
-      if (parts[2] === 'fun' && parts.length === 3) return redirect(`/fun?project=${encodeURIComponent(project.key)}`);
+      if (parts[2] === 'fun' && parts.length === 3) return redirect(addressOf(project.key, url.searchParams.get('world')));
       // DH-2798: a committed image is asked for by a page that already counted as a look.
       if (parts[2] !== 'docs' || !project.docs?.images?.has(parts.slice(3).join('/'))) state.look(all ? projects : [project]);
+      // DH-2947: Live waits for no start report, as it names what is not known yet and asks again by itself.
+      if (parts.at(-1) === 'live' && (all || parts.length === 3)) {
+        const running = runningCount(all ? projects : [project], state.ownRuns);
+        const { body, headers } = await live.page(all ? null : project, origin);
+        return send(res, 200, shell(projects, project, 'live', body, frameOf(state, await running, all, project)), method, HEADERS['content-type'], headers);
+      }
       const loading = await started(state, project, parts);
       const ready = projects.filter((p) => !loading.includes(p));
       let waiting = '';

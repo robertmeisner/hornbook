@@ -10,8 +10,8 @@ export const MANUAL_DIR = path.join(import.meta.dirname, '..', 'docs', 'guide', 
 
 const PAGE = /^[a-z0-9][a-z0-9-]*$/;
 // DH-1846: the side list reads the index, each view's page in the sidebar's order (NAV_ORDER) with the Tasks Links
-// layout's page after Tasks, then Help and the Glossary; any other page follows by name. The Documents view's id is docs.
-const PAGE_ORDER = ['index', ...NAV_ORDER.flatMap((id) => (id === 'tasks' ? ['tasks', 'connections'] : [id === 'docs' ? 'documents' : id])), 'help', 'glossary']
+// layout's page after Tasks, then Help and the Glossary; any other page follows by name. The Documents view's id is docs, and Live's page keeps its first file name.
+const PAGE_ORDER = ['index', ...NAV_ORDER.flatMap((id) => (id === 'tasks' ? ['tasks', 'connections'] : [{ docs: 'documents', live: 'fun-mode' }[id] ?? id])), 'help', 'glossary']
   .map((page) => `${page}.md`);
 const rank = (file) => (PAGE_ORDER.includes(file) ? PAGE_ORDER.indexOf(file) : PAGE_ORDER.length);
 const addressOf = (key, file) => `/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(file.replace(/\.md$/, ''))}`;

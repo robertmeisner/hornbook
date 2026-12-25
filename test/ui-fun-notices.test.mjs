@@ -1,4 +1,4 @@
-// The notices of Fun mode (DH-2901): a notice and the explaining bubble stay above the strip of the last day, and a
+// The notices of Live (DH-2901): a notice and the explaining bubble stay above the strip of the last day, and a
 // landing is told in plain words. The last case works the page in a real browser.
 import assert from 'node:assert/strict';
 import test, { after, before, describe } from 'node:test';
@@ -10,7 +10,7 @@ const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw
 const { bubbleAt, noticeAt } = await import('../src/ui-assets/fun/place.mjs').catch(missing);
 const { moments } = await import('../src/ui-assets/fun/now.mjs');
 const { draw } = await import('../src/ui-assets/fun/draw.mjs');
-const made = (fn, what) => assert.equal(typeof fn, 'function', `Fun mode works out ${what}`);
+const made = (fn, what) => assert.equal(typeof fn, 'function', `Live works out ${what}`);
 
 // `foot` is the upper edge of the strip, `height` the edge of the window.
 const WINDOWS = [{ name: 'a phone', width: 390, height: 844, foot: 694 }, { name: 'a wide window', width: 1440, height: 900, foot: 790 }];
@@ -71,14 +71,14 @@ describe('the notices in a browser', { skip: lookup.reason ?? false }, () => {
     const time = clock(), shop = project('shop', time, { tasks: [row('DH-1', 'Shorter checkout', 'IMPLEMENTING')] });
     shop.work(1, 'DH-1');
     const page = await serve(t, time, [shop]);
-    await withPage(browser, new URL('/fun', page.url).toString(), { width }, async ({ sessionId, evaluate }) => {
+    await withPage(browser, new URL('/live', page.url).toString(), { width }, async ({ sessionId, evaluate }) => {
       const wait = (what) => evaluate(`new Promise((done, fail) => { const end = setTimeout(() => fail(new Error(${JSON.stringify(what)})), 20000); (function look() { if (${what}) { clearTimeout(end); done(); } else requestAnimationFrame(look); })(); })`);
       const frames = () => evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
       // How far what is seen of an element reaches below the upper edge of the strip; the sky cuts off what leaves it.
       const over = (selector) => evaluate(`(() => { const el = document.querySelector('${selector}'); if (!el.checkVisibility()) return 'it is not shown'; const sky = el.closest('.fun-sky'), edge = sky ? sky.getBoundingClientRect().bottom : Infinity; return Math.min(el.getBoundingClientRect().bottom, edge) - document.querySelector('.fun-time').getBoundingClientRect().top; })()`);
       await wait("document.querySelector('.fun-time')");
       // A tall head puts the card of the run below the window at every width.
-      await evaluate("document.querySelector('.fun-top').style.marginBottom = '100vh'");
+      await evaluate("document.querySelector('#fun-stage').style.marginTop = '100vh'");
       assert.ok(await evaluate(`document.querySelector('a[data-key="run:${ID(1)}"]').getBoundingClientRect().top > innerHeight`), 'the card lies below the window');
       time.forward(2);
       shop.log(1, { type: 'node_complete', step: 'implement' }, { type: 'node_start', step: 'verify' });

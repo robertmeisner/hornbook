@@ -1,6 +1,6 @@
 // The finished work of Fun mode in the browser (DH-2890): it asks for everything once and then only for what is new,
 // opens the day a person chooses with the mouse, by touch or with the arrow keys, and searches while they type.
-import { asker } from './ask.mjs';
+import { askFor, asker, projectOf } from './ask.mjs';
 import { dayAfter, find, finishedDays, openTasks, take } from './days.mjs';
 import { drawDone } from './done.mjs';
 
@@ -56,9 +56,7 @@ export function finishedWork({ box, state, morph, told = () => {} }) {
   box.addEventListener('input', (e) => { text = e.target.value; show(); });
 
   async function ask() {
-    const query = new URLSearchParams(location.search);
-    if (kept) query.set('since', kept.since);
-    const answer = await fetch(`/hb-ui/fun/done.json?${query}`, { signal: AbortSignal.timeout(20000) });
+    const answer = await fetch(askFor('done.json', projectOf(location.pathname), kept && { since: kept.since }), { signal: AbortSignal.timeout(20000) });
     if (!answer.ok) throw new Error('no answer');
     kept = take(kept, await answer.json());
     show();

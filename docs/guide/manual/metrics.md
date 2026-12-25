@@ -90,6 +90,20 @@ The days are UTC days: the chart draws every UTC day the period touches, so a se
 
 Compare the solid line with the dashed one to see whether builds got slower or faster than before, and check the release markers around a change. The step chart answers where the time goes: the longest step is the first place to save time.
 
+## All projects side by side
+
+### What it shows
+
+A table with the first-pass build rate and the cost per task of the last 7 days for every project, and below it the six-week trend of each. It is one line until you open it, and it is not there when the page was started with one project.
+
+### The rule
+
+Each project shows the group of runs its own Metrics dashboard opens on, always for the last 7 days, whatever period you chose above. Projects are never added up. The reports are read only when you open this part, two at a time, so a number can say `Loading…` for a while. `No builds` means that the project built nothing in these days, and `Cannot read` that its report failed.
+
+### How to use it
+
+Look for a project whose rate falls or whose cost rises, then click its number to open its own Metrics. Compare with care: projects can use other models and have tasks of another size.
+
 ## The measure tables
 
 ### What it shows

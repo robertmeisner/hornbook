@@ -177,7 +177,7 @@ describe('hb pump on a private workflow route', { concurrency: true }, () => {
     s.hold();
     const r = await pump(s, '--once', '--builds', '1', '--grooms', '0', '--profile', 'work');
     ok(r);
-    assert.match(r.stdout, /build of SHOP-1 started: run /);
+    assert.match(r.stdout, /build of SHOP-1 started: run \S+ with effort: high \(profile work\)$/m);
     assert.match(r.stdout, /pump ended after its limit of 1 cycle,/);
     assert.deepEqual([s.starts().length, s.startsOf('SHOP-1')], [1, 1]);
     assert.match(fs.readFileSync(s.trace, 'utf8'), /receive-pack/, 'the trace sees the pushes');
@@ -358,6 +358,20 @@ test('variants of a changed route', async (t) => {
       s.untouched({ stdout: r.said.join('\n'), stderr: '' });
     });
   }
+
+  await t.test('after a stop a start that still answers is said, with its level too, and nothing else', () => {
+    fs.rmSync(recordOf(s), { force: true });
+    delete process.env.HB_PUMP_ROUTE;
+    const said = [], route = admitPump(s.project, { cycles: 1 }, COORD, () => ROOT);
+    const say = route.lines((l) => said.push(l));
+    try {
+      dropRoute(s);
+      assert.throws(() => route.guard({ claim: () => 'receipt' }).claim('SHOP-1'), /the pump stopped at its private workflow route/);
+    } finally { fs.writeFileSync(file, manifest); }
+    const starts = ['groom of SHOP-3 started: run run-3', 'build of SHOP-1 started: run run-1 with effort: high (manifest); economy: this build keeps its level: the task is of size M'];
+    for (const line of [...starts, 'SHOP-2 stays claimed']) say(line);
+    assert.deepEqual(said, starts);
+  });
 
   await t.test('a run of an older hb version is named once and other work goes on', async () => {
     const ended = { id: 'old-run', workflow: 'hornbook-task', task: 'SHOP-9', status: 'completed', stale: false, live: false, started: Date.now(), ended: Date.now() };

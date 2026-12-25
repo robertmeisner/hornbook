@@ -158,7 +158,7 @@ class PopUp {
       this.#mark('ring', 9, ink.red, 2, dragon.wound);
     } else if (m.kind === 'landing') fast ? this.#ring('landing', this.landing.anchor, 7, ink.mint, 1.6) : this.#mark('ring', 7, ink.mint, 1.6);
     else if (m.kind === 'release') {
-      if (!fast && !this.tall) this.book.leaf();
+      this.book.leaf();
       if (!fast) lights.stamp(this.balloon.at, 4.5, ink.gold, 'burst', 1.6);
       this.confetti.throw(this.balloon.at, fast ? 10 : 60, { gold: true, wide: 0.5 });
     } else if (m.kind === 'needs') lights.stamp(this.waits.at, 5, ink.amber, 'ring', 2);

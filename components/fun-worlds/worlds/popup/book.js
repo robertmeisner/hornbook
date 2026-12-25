@@ -13,6 +13,8 @@ import { Shade } from './shade.js';
 import { RISES, foldOf, noted, turnTo } from './turn.js';
 
 const FINE = { wide: 74, tall: 92 }; // pixels of print for one unit
+const REST = 2, // seconds that the book lies still before a new version turns the next page, so that the open one can be read
+  CALM = 1.3; // so fast is such a turn in the replay: the eye can follow it
 const thickness = (done) => (done ? 0.2 + 1.15 * (1 - Math.exp(-done / 1500)) : 0.12);
 
 export class Book {
@@ -25,6 +27,8 @@ export class Book {
       turn: null, // the leaf in the air: its spreads, its seconds (leaf.js), and how far everything stood when it began (turn.js)
       then: null, // where it goes when this leaf lies
       flyer: null, // who flies over the leaf: is asked how long it must wait, and told where it goes
+      calm: false, // the last leaf rose for a new version, and not to a day or back
+      rest: 0, // seconds since the last turn
       lag: 1,
       line: new Float32Array((PIECES + 1) * 3), // the leaf as it is now
       share: 0,
@@ -132,15 +136,17 @@ export class Book {
   toNow(instant) {
     if (this.open !== 'now') this.#start('now', { instant, back: false });
   }
-  /** The show of a new version: a leaf goes over and everything unfolds again. */
+  /** The show of a new version: a leaf goes over and everything unfolds again. A version that comes soon after a turn has no leaf of its own. */
   leaf() {
-    if (!this.turn && this.open === 'now' && !this.kit.still && this.age > 4) this.#start('now', { back: false });
+    if (this.rest >= REST && this.open === 'now' && !this.kit.still && this.age > 4) this.#start('now', { back: false, calm: true });
   }
-  #start(to, { instant = false, back }) {
+  #start(to, { instant = false, back, calm = false }) {
     const { turn: old, open, flyer } = this,
       { W } = this.layout;
     this.open = to;
     this.then = null;
+    this.calm = calm;
+    this.rest = 0;
     if (instant || this.kit.still) {
       this.#end();
       flyer?.stand(to);
@@ -182,6 +188,7 @@ export class Book {
   frame(dt, { hour, instant }) {
     const { kit, layout, turn } = this;
     this.age += kit.still ? 9 : dt;
+    this.rest = turn ? 0 : this.rest + dt;
     this.thick += ((this.goal ?? this.thick) - this.thick) * (kit.still || instant ? 1 : 1 - Math.exp(-dt * 3));
     for (const e of this.edges) e.scale.y = this.thick;
     for (const p of this.pages) p.scale.y = Math.min(1, this.thick / 0.4); // a thin book has no deep fold
@@ -202,9 +209,10 @@ export class Book {
     this.hour = (this.hour + way * (kit.still || instant ? 1 : 1 - Math.exp(-dt * 6)) + 24) % 24;
     this.sky.rotation = -(this.hour / 24 - 0.5) * TAU;
   }
-  /** In the replay everything that has to do with a leaf is over in about a second. */
+  /** In the replay a turn to a day or back is over in about a second. That for a new version takes its time. */
   get haste() {
-    return this.kit.pace > 1 ? this.kit.pace * 1.5 : 1;
+    if (this.kit.pace <= 1) return 1;
+    return this.calm ? CALM : this.kit.pace * 1.5;
   }
   /** The leaf hangs behind its own edge while it moves. Its front carries what is turned away, its back what comes. */
   #bend(turn, dt) {

@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "102f349490c4bd4b1bff22cb7ddf4d8b74b77e2389377ac69c98ebe437cad80a",
+  "fingerprint": "8d0e9d927b631afa5a94e56e055a94ba753f4785eb5a0ab258035c56bb79a5c8",
   "components": {
     "archon": {
       "kind": "tool",
@@ -170,9 +170,9 @@
         "type": "local",
         "path": "../../components/fun-worlds"
       },
-      "version": "local-d16487bc5f16",
+      "version": "local-377f57538dc5",
       "snapshot": "content",
-      "treeSha256": "d16487bc5f165e1244c39aad3603cec15b25e6d5ac513bad0f97ae8add2f0d07",
+      "treeSha256": "377f57538dc5e363889ba114b4955be95b32731cb6b6709e73aeec3eaac6c764",
       "license": "project"
     },
     "policy": {

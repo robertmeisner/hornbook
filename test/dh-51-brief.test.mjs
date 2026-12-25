@@ -1065,7 +1065,7 @@ test('runs of DONE or CLOSED tasks are one count line in runs to record; open, u
   assert.equal(typeof summary.note, 'string');
   assert.ok(!('run' in summary));
   const text = briefText(result);
-  assert.match(text, /runs to record\n {2}run-open hornbook-task DH-3 record:.*\n {2}run-unna hornbook-task - record:.*\n {2}2 runs of DONE or CLOSED tasks are not listed \(hb runs recent shows them\)\n/);
+  assert.match(text, /runs to record\n {2}run-open hornbook-task DH-3 record:.*\n {2}run-unna hornbook-task - record:.*\n {2}2 runs of DONE or CLOSED tasks are not listed \(hb runs recent --limit 100 shows them\)\n/);
   for (const id of [done, closed]) assert.ok(!text.includes(id.slice(0, 8)), id);
   assert.ok(!text.includes(`hb run --check ${done}`));
   assert.ok(!text.includes(`hb run --check ${closed}`));

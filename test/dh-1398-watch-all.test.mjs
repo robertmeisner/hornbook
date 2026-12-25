@@ -8,7 +8,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readInFlight, readWaiting, watchAll } from '../src/waiting.mjs';
+import { recentRuns } from '../src/brief.mjs';
+import { statePath } from '../src/names.mjs';
+import { readInFlight, readWaiting, watch, watchAll } from '../src/waiting.mjs';
 import { fixtures, makeReady, refine, setup, snapshot, stageOf, task, tmp } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -150,6 +152,84 @@ test('on a real backlog only a task that nothing holds back counts: not one held
   makeReady(two, 'DH-2');
   assert.equal(stageOf(two, 'DH-2'), 'READY');
   assert.equal(await last(two), 'RESULT: settled');
+});
+
+// DH-2964. DH-1 is DONE, DH-2 CLOSED and DH-3 open, on a real backlog.
+const finishedProject = () => snapshot('watch-all finished tasks', () => {
+  const p = fixtures.at('DONE');
+  for (const title of ['Dropped', 'Open']) task(p.project, ['new', title], { as: 'claude:coord' });
+  refine(p.project, 'DH-2', 'claude:coord');
+  task(p.project, ['close', 'DH-2', '--kind', 'obsolete', '--reason', 'Nobody needs it.'], { as: 'human:robert' });
+  refine(p.project, 'DH-3', 'claude:coord');
+  assert.deepEqual(['DH-1', 'DH-2', 'DH-3'].map((id) => stageOf(p.project, id)), ['DONE', 'CLOSED', 'REFINING']);
+  return p;
+});
+const ranFor = (id, message, extra = {}) => ({ id, workflow_name: 'hornbook-task', status: 'failed', user_message: message, completed_at: '2026-12-01T10:20:00.000Z', ...extra });
+const DONE_RUN = ranFor('done-run', 'Backlog task DH-1'), CLOSED_RUN = ranFor('closed-run', 'Backlog task DH-2'), OPEN_RUN = ranFor('open-run', 'Backlog task DH-3');
+const LEFT_OUT = '2 runs of DONE or CLOSED tasks are not listed (hb runs recent --limit 100 shows them)';
+const pendingRun = (id, what) => `PENDING: run ${id} failed hornbook-task ${what}, waiting 10m: record: hb run --check ${id} --as claude:coord`;
+const clientOf = (rows, wait) => ({ runs: () => rows, get: () => ({ metadata: { wait } }) });
+// watchAll with its own two readers on the project, over a fixed run list.
+const watchingProject = (project, client) => watching([], {
+  read: (_, o) => readInFlight(project, { ...o, client }), waiting: (_, o) => readWaiting(project, { ...o, client }), pump: async () => false, maxMinutes: 0.1, everySeconds: 6,
+});
+
+test('unrecorded runs of a DONE and a CLOSED task are one count line and never hold back the last line; the run of the open task is named', async () => {
+  const { project } = finishedProject();
+  assert.deepEqual((await watchingProject(project, clientOf([DONE_RUN, CLOSED_RUN, OPEN_RUN]))).lines,
+    [pendingRun('open-run', 'DH-3'), LEFT_OUT, 'hb watch --all: nothing in flight', 'RESULT: needs-coordinator open-run']);
+  const old = clientOf([DONE_RUN, CLOSED_RUN]);
+  assert.deepEqual((await watchingProject(project, old)).lines, [LEFT_OUT, 'hb watch --all: nothing in flight', 'RESULT: settled']);
+  makeReady(project, 'DH-3');
+  assert.deepEqual((await watchingProject(project, old)).lines, [LEFT_OUT, 'hb watch --all: nothing in flight', WAITS(1)]);
+});
+
+test('the command the count line names lists a run left out that lies beyond the newest 1000', async () => {
+  const { project } = finishedProject();
+  const newer = Array.from({ length: 1200 }, (_, i) => ({ id: `newer-${i}`, workflow_name: 'hornbook-selftest', status: 'completed', completed_at: '2026-12-01T10:25:00.000Z' }));
+  const client = clientOf([DONE_RUN, ...newer]);
+  const [line] = (await watchingProject(project, client)).lines;
+  assert.match(line, /^1 run of DONE or CLOSED tasks is not listed \(hb runs recent --limit \d+ shows them\)$/);
+  const limit = Number(line.match(/--limit (\d+)/)[1]);
+  assert.ok(recentRuns(project, { limit, now: NOW, archon: client }).rows.some((r) => r.run === 'done-run'), line);
+});
+
+test('hb watch counts them once and does not wake for a new one', async () => {
+  const { project } = finishedProject();
+  const watched = async (later) => {
+    const lines = [];
+    let n = 0;
+    await watch(project, { actor: 'claude:coord', maxMinutes: 2, say: (l) => lines.push(l), sleep: async () => {}, now: () => NOW,
+      read: (_, o) => readWaiting(project, { ...o, client: clientOf(n++ ? later : [DONE_RUN, CLOSED_RUN]) }) });
+    return lines;
+  };
+  assert.deepEqual(await watched([DONE_RUN, CLOSED_RUN, ranFor('done-again', 'Backlog task DH-1')]), [LEFT_OUT, 'hb watch: nothing new in 2 minutes']);
+  assert.deepEqual(await watched([DONE_RUN, CLOSED_RUN, OPEN_RUN]),
+    [LEFT_OUT, 'NEEDS COORDINATOR: run open-run failed hornbook-task DH-3, waiting 10m: record: hb run --check open-run --as claude:coord']);
+});
+
+test('a run without a task, a waiting decision and a refused landing of a DONE task are named as before', async () => {
+  const { project } = finishedProject();
+  const wait = { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', waitingSince: '2026-12-01T10:25:00.000Z' };
+  const client = clientOf([ranFor('free-run', 'no task named'), ranFor('wait-run', 'Backlog task DH-1', { status: 'paused' })], wait);
+  const { lines } = await watchingProject(project, client);
+  assert.deepEqual(lines.slice(0, 2), ['PENDING: decision wait-run hornbook-task DH-1, waiting 5m: hb run --check wait-run --as claude:coord', pendingRun('free-run', '-')]);
+  assert.equal(lines.at(-1), 'RESULT: needs-coordinator wait-run free-run');
+  const journal = statePath(project, 'integration/x.json');
+  fs.mkdirSync(path.dirname(journal), { recursive: true });
+  fs.writeFileSync(journal, JSON.stringify({ v: 1, task: 'DH-1', phase: 'refused', refusal: { code: 'moved-origin', kind: 'final', at: NOW } }));
+  assert.deepEqual(readWaiting(project, { client }).items.filter((i) => i.part === 'lane').map((i) => [i.kind, i.id, i.stage]), [['landing', 'DH-1', '[moved-origin] final']]);
+});
+
+test('a ledger that cannot be read is named and the watch is never settled, also when only the task list fails', async () => {
+  const { project } = finishedProject();
+  const script = statePath(project, 'bin/task.mjs');
+  for (const answered of ['none', 'brief']) {
+    fs.writeFileSync(script, `if (process.argv[2] === '${answered}') console.log(JSON.stringify({ runs: [], next: [] }));
+      else { console.error('ledger gone'); process.exit(1); }`);
+    assert.deepEqual((await watchingProject(project, clientOf([DONE_RUN, OPEN_RUN]))).lines,
+      ['unavailable: ledger gone', 'hb watch --all: nothing in flight', 'RESULT: unreadable'], answered);
+  }
 });
 
 test('the shipped coordinator skill says, where it speaks of watching builds, that an alarm also ends on silence', () => {

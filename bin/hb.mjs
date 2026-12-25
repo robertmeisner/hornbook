@@ -351,6 +351,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes, always
     ending with RESULT: settled|needs-coordinator <ids>|active <ids>|unreadable, or waiting <n> while approved
     tasks wait and nothing builds them, with the next command; only settled means done;
+    ended runs of DONE or CLOSED tasks are only counted, in one line;
     a run parked with hb run --park prints PARKED, leaves the wait and ends settled <n> parked
   events listen start|status|stop --as host:name
     register one agent, check host attachment and recovery, or stop listening without changing the pump

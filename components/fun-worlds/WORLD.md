@@ -541,7 +541,7 @@ When the frame is gone, and after `on.lost`, this door is at its end. To show a 
 | `stage.follow(id)` | Stays with a thing that moves. `null`: home |
 | `stage.finished(ids)` | Lights up these finished tasks. `null`: none |
 | `stage.where(id)` | Where a thing is in the picture now: `{ x, y, r, seen }`, or `null`. **Through the frame the answer comes later**: a promise |
-| `stage.info()` | Numbers for looks and tests: `world`, `fps`, `busy` (the share of the browser's time in percent), `quality`, `ratio`, `pictures`, `drawn`, `calls`, `triangles`, `geometries`, `textures`, `programs`, `labels`, `things` and `mode`. Through the frame they are those of its last sign of life, about a second old |
+| `stage.info()` | Numbers for looks and tests: `world`, `fps`, `busy` (the share of the browser's time in percent), `quality`, `ratio`, `pictures`, `drawn`, `calls`, `triangles`, `geometries`, `textures`, `programs`, `labels`, `things`, `mode` and `card` (the graphics card as the browser names it). Through the frame they are those of its last sign of life, about a second old |
 | `stage.dispose()` | The end: everything is freed, and the door also removes its frame |
 
 A double click or a double tap on the same thing flies there, or stays with it when it is an agent. The stage does this by itself.

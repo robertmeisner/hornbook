@@ -132,6 +132,8 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
     assert.equal(chosen, `${page.url}live?world=_template`);
     await open(chosen, async (see) => {
       await see(() => document.querySelector('html.over-world') && document.querySelector('.fun-signs-of'));
+      const card = await see(() => [...document.querySelectorAll('[data-key="more:legend"]>p')].map((p) => p.textContent).join(' ') || (document.querySelector('[data-key="more:legend"]') && 'no line'));
+      assert.match(card, /^Drawn without a graphics card Drawing without a graphics card is slow/, 'the browser of the tests draws on the processor, and the menu says so (DH-2967)');
       const found = await see(() => {
         const box = document.querySelector('#fun-done input');
         if (box && !box.value) { box.value = 'gift'; box.dispatchEvent(new Event('input', { bubbles: true })); }

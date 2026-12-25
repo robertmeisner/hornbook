@@ -35,25 +35,25 @@ export const projectChoice = (projects, project) => `<select id="fun-project" ar
 const row = (id, name, more) => `<li data-key="${escape(id)}"><button type="button" class="fun-event" data-key="row:${escape(id)}" data-choose="${escape(id)}">${name} <span class="fun-quiet">${more}</span></button></li>`;
 const rows = (all) => (all.length ? `<ul class="fun-events">${all.join('')}</ul>` : '');
 
-function everything({ state, project }, legend) {
+function everything({ state, project }, legend, card) {
   const agents = [...state.agents].sort((a, b) => Boolean(b.stopped) - Boolean(a.stopped)).map((a) => row(a.id, `<b>${unbroken(escape(a.task ?? 'Agent'))}</b> ${escape(a.title)}`, escape(a.stopped ? 'has stopped' : [a.doing, a.stepMinutes !== null && `for ${minutes(a.stepMinutes)}`].filter(Boolean).join(' '))));
   const stations = state.stations.map((s) => row(s.id, `<b>${escape(s.name)}</b>`, s.key === 'version' ? escape(state.project.release ?? (project === null ? 'none that all use' : 'not known')) : s.known ? s.count.toLocaleString('en') : 'not on record'));
   return `<h3>Agents</h3>${agents.length ? folded('all-agents', agents, SHOWN, rows) : '<p class="fun-quiet">No agent is at work.</p>'}`
     + `<h3>Landing</h3>${state.landing ? rows([row('landing', `<b>${unbroken(escape(state.landing.tasks.join(', ')))}</b>`, escape(state.landing.failed.length ? 'has failed' : state.landing.stepName ?? 'under way'))]) : '<p class="fun-quiet">Nothing is landing.</p>'}`
     + `<h3>Stations</h3>${rows(stations)}`
-    + `${legend.length ? `<details class="fun-more" data-key="more:legend"><summary>What the signs mean</summary><dl class="fun-signs-of">${legend.map((l) => `<div><dt>${escape(l.sign)}</dt><dd>${escape(l.means)}</dd></div>`).join('')}</dl></details>` : ''}`;
+    + `${legend.length || card.length ? `<details class="fun-more" data-key="more:legend"><summary>What the signs mean</summary><dl class="fun-signs-of">${legend.map((l) => `<div><dt>${escape(l.sign)}</dt><dd>${escape(l.means)}</dd></div>`).join('')}</dl>${card.map((line) => `<p>${escape(line)}</p>`).join('')}</details>` : ''}`;
 }
 
 // The sound button says what is true now; a browser that cannot make sound has none.
 const SOUND = { off: 'Sound<span> is</span> off', waits: 'Sound waits<span> for a click</span>', on: 'Sound<span> is</span> on' };
 const soundButton = (is) => (is ? `<button type="button" class="fun-play" data-key="sound" data-sound aria-pressed="${is === 'on'}">${SOUND[is]}</button>` : '');
 
-/** `over` is what world-page.mjs shows: { told, about, open (`all`, `done` or null), folded, sound (the state of sound-switch.mjs), legend }. */
+/** `over` is what world-page.mjs shows: { told, about, open (`all`, `done` or null), folded, sound (the state of sound-switch.mjs), legend, card (the lines of card-name.mjs) }. */
 export function drawOver(state, view, over) {
-  const shown = known(state, view), { told, about, open, legend } = over;
+  const shown = known(state, view), { told, about, open, legend, card } = over;
   const panel = (name, title, inner) => `<section class="fun-part part-${name}" data-key="part:${name}" aria-label="${title}"${open === name && !over.folded ? '' : ' hidden'}>${inner}</section>`;
   const tab = (name, title) => `<button type="button" class="fun-play" data-key="open:${name}" data-open="${name}" aria-expanded="${open === name}">${title}</button>`;
   return `<div class="fun-head" data-key="head">${headline(state, view)}${attention(shown, view)}</div>${drawCard(about)}`
     + `<div class="fun-parts" data-key="parts"><div class="fun-tabs" data-key="tabs">${over.folded ? '' : tab('all', 'Everything<span> here</span>') + tab('done', 'Finished<span> work</span>')}${soundButton(over.sound)}<button type="button" class="fun-play" data-key="open:fold" data-open="fold">${over.folded ? 'Show the words' : 'Hide<span> the words</span>'}</button></div>`
-    + `${panel('all', 'Everything here', everything(told, legend))}${panel('done', 'Finished work', FINISHED)}</div>${strip(view)}`;
+    + `${panel('all', 'Everything here', everything(told, legend, card))}${panel('done', 'Finished work', FINISHED)}</div>${strip(view)}`;
 }

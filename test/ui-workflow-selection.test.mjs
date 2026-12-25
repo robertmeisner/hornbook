@@ -92,7 +92,14 @@ test('runs open and close in the Workflows document', { skip: binary ? false : r
   const expected = (n, prefix) => [[id(n)], id(n), prefix + id(n), prefix + id(n)];
   // DH-2917: without a choice the panel shows the newest run in progress, no row is open and no graph is drawn.
   const nothingOpen = [[], id(1), 'live-' + id(1), null];
-  await withPage(browser, url, { width: 1440, preload }, async ({ evaluate, sessionId }) => {
+  // A page waits only briefly for the task titles (DH-1567). Titles that came with a later answer would make the rows higher
+  // and move the page, so the cases start once the server knows them; this list shows no run in progress, so it reads none.
+  for (const until = Date.now() + 60000; !(await page(url, route + '?verdict=passed')).includes('<span class="run-title">Task 1</span>');) {
+    assert.ok(Date.now() < until, 'the server reads the task titles');
+    await new Promise(done => setTimeout(done, 50));
+  }
+  // Reduced motion: a smooth scroll to an opened row would still be moving the page while scrollY is measured.
+  await withPage(browser, url, { width: 1440, preload, features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, async ({ evaluate, sessionId }) => {
     assert.equal(await evaluate('pick(0)?.getAttribute("aria-label")?.includes(rows()[0].dataset.run)'), true, 'named run selector');
     assert.deepEqual(await evaluate('snapshot()'), nothingOpen);
     assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().left >=

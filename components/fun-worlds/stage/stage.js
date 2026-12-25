@@ -27,10 +27,13 @@ const wait = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 const rgb = (c) => [c.r, c.g, c.b];
 const fault = ({ id, name }, error) => ({ id, name, reason: String(error?.message || error) });
 
+/** The graphics card as the browser names it; a browser that hides it names itself or nothing. */
+function cardOf(gl) { const more = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? ''); }
+
 export const makeStage = (options) => new Stage(options);
 
 export class Stage {
-  #canvas; #worlds; #on; #look; #still; #book; #wallsOf; #renderer; #overlay = new Overlay(); #labels; #pace; #rig; #pointer; #sizes;
+  #canvas; #card; #worlds; #on; #look; #still; #book; #wallsOf; #renderer; #overlay = new Overlay(); #labels; #pace; #rig; #pointer; #sizes;
   #raf = 0; #gone = false; #turn = 0;                               // turn: the last call of world() counts
   #act = null; #before = null;                                      // the world on show, and what the one shown before it exports
   #told = null; #echo = new Echo(); #lamps = null; #lit = new Set(); #following = null; #mouse = false; #homeDist = 1; #busy = 0; #drawn = 0;
@@ -40,7 +43,7 @@ export class Stage {
   constructor({ canvas, labels, worlds, look = 'dark', still = false, calm = false, walls = '[data-wall]', finished = finishedWork([]), on = {} }) {
     this.#canvas = canvas; this.#worlds = worlds; this.#on = on; this.#look = look; this.#still = still; this.#book = finished; this.#wallsOf = walls;
     this.#renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
-    this.#renderer.info.autoReset = false; this.#labels = new Labels(labels, still); this.#labels.look(look); this.#pace = new Pace(still);
+    this.#renderer.info.autoReset = false; this.#card = cardOf(this.#renderer.getContext()); this.#labels = new Labels(labels, still); this.#labels.look(look); this.#pace = new Pace(still);
     this.#rig = new Rig({ still, calm, onTaken: () => { this.#following = null; on.taken?.(); } });
     this.#pointer = new Pointer(canvas, {
       move: (x, y) => this.#hover(x, y), leave: () => this.#hover(null), tap: (x, y, touch, time) => this.#tap(x, y, touch, time),
@@ -293,7 +296,7 @@ export class Stage {
   // ----- for looks and tests -----
   info() {
     const { render, memory, programs } = this.#renderer.info;
-    return { world: this.current?.id ?? null, fps: Math.round(this.#pace.fps), busy: Math.round(this.#busy * 100), quality: this.#pace.quality,
+    return { world: this.current?.id ?? null, card: this.#card, fps: Math.round(this.#pace.fps), busy: Math.round(this.#busy * 100), quality: this.#pace.quality,
       ratio: this.#ratio, pictures: this.#pace.count, drawn: this.#drawn, calls: render.calls, triangles: render.triangles, geometries: memory.geometries,
       textures: memory.textures, programs: programs?.length ?? 0, labels: this.#labels.standing(), things: this.#spots.all.length, mode: this.#rig.mode };
   }

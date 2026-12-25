@@ -15,6 +15,10 @@ export function duration(ms) {
 // The page's clock (src/ui-shell.mjs) runs this function's own source too, so it stays self-contained.
 export const unitsJoined = (text) => text.replace(/(\d) (?=[^\d\s<])/g, '$1\u00a0');
 
+// DH-2966: each number of a text in a slot of its own, which the top bar gives a fixed smallest width, so a figure that
+// changes moves no word. The live script (src/ui-live.mjs) runs this function's own source too.
+export const figures = (text) => text.replace(/\d+(?:\.\d+)?/g, '<span class="fig">$&</span>');
+
 // Dollars and cents; a cost above zero that rounds to $0.00 is never shown as free.
 export const money = (usd) => (typeof usd !== 'number' ? null : usd > 0 && usd.toFixed(2) === '0.00' ? 'under $0.01' : `$${usd.toFixed(2)}`);
 

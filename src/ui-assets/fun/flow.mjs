@@ -106,15 +106,17 @@ function lastDay(history, now) {
 }
 
 const SIGNS = [['landing', 'landing'], ['version', 'new version'], ['failure', 'failure'], ['bar', 'how much goes on']];
+// DH-2966: the strip is drawn from the end of the running minute, so it stands still within one and what has just happened
+// is on it. The handle counts from the time itself. fun.css puts each mark on a whole pixel.
 export function strip(view) {
   if (!view.history) return '';
-  const now = nowOf(view), { bars, marks } = lastDay(view.history, now), most = Math.max(10, ...bars), past = view.at !== null && view.at !== undefined;
+  const now = nowOf(view), end = Math.ceil(now / 60000) * 60000, { bars, marks } = lastDay(view.history, end), most = Math.max(10, ...bars), past = view.at !== null && view.at !== undefined;
   const value = past ? Math.round((view.at - now) / 60000) : 0, said = past ? `${clockOf(view.at)}, ${agoOf(view.at, now)}` : 'Now';
-  const left = (t) => `${(100 * (1 - (now - t) / DAY)).toFixed(2)}%`;
+  const left = (t) => `${(100 * (1 - (end - t) / DAY)).toFixed(2)}%`;
   return `<section class="fun-time" data-key="part:time" aria-label="The last day">
 <div class="fun-do" data-key="do"><button type="button" class="fun-play" data-key="do:play" data-do="play">${view.playing ? 'Pause' : past ? 'Play on' : 'Play the last day'}</button>${past ? '<button type="button" class="fun-play" data-key="do:now" data-do="now">Back to now</button>' : ''}</div>
 <div class="fun-strip" data-key="strip"><span class="fun-bars" aria-hidden="true">${bars.map((n) => `<i style="height:${Math.round((n / most) * 100)}%"></i>`).join('')}</span>
-<span class="fun-marks" aria-hidden="true">${marks.map((m) => `<i class="${m.kind}" style="left:${left(Date.parse(m.at))}"></i>`).join('')}</span>
+<span class="fun-marks" aria-hidden="true">${marks.map((m) => `<i class="${m.kind}" style="--at:${left(Date.parse(m.at))}"></i>`).join('')}</span>
 <input type="range" id="fun-handle" data-key="handle" aria-label="The time shown" min="-1440" max="0" step="1" value="${value}" aria-valuetext="${escape(said)}"></div>
 <p class="fun-signs" data-key="signs"><span class="fun-end">a day ago</span><span class="fun-legend">${SIGNS.map(([kind, name]) => `<span><i class="${kind}" aria-hidden="true"></i>${name}</span>`).join('')}</span><span class="fun-end">now</span></p></section>`;
 }

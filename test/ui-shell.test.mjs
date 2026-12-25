@@ -173,11 +173,15 @@ test('DH-2966: a figure of the top line that changes moves no word', { skip: loo
     fs.writeFileSync(file, shell([p], p, 'overview', '<div data-live="x"></div>', { views: [], pagePort: 4000, ...more }));
     return withPage(browser, pathToFileURL(file).href, { width, features, preload }, ({ evaluate }) => evaluate(`(async () => { ahead = ${later * 1000}; for (const end = Date.now() + 9000; Date.now() < end && !(parseInt(/\\d+/.exec(document.getElementById('live-status').textContent)) >= ${later});) await new Promise((ok) => setTimeout(ok, 20)); return ${words}; })()`));
   };
+  // The browser lays out in 1/64 px, so half a pixel is the same place.
+  const same = (a, b, message) => { const split = (list) => list.map((w) => w.split(' ')); const [now, then] = [split(a), split(b)];
+    assert.deepEqual(now.map(([word, x], i) => Math.abs(x - then[i]?.[1]) < 0.5 ? [word, then[i][1]] : [word, x]), then, message); };
   for (const width of [1440, 390]) {
     const first = await seen(width, few);
     for (const word of width === 1440 ? ['Updated', 'CPU', 'GB', 'runs', 'paused', 'Backlog', 'need'] : ['runs', 'paused', 'Backlog', 'need']) assert.ok(first.some((w) => w.startsWith(`${word} `)), `${width}: ${word} shows: ${first}`);
-    assert.deepEqual(await seen(width, many, 12), first, `${width}: small and large figures`);
-    assert.deepEqual(await seen(width, old(12, 50 * 60000)), await seen(width, old(2, 3 * 60000)), `${width}: the age of an old run list`);
+    if (width === 390) assert.ok(Number(first.find((w) => w.startsWith('runs ')).split(' ')[1]) > 110, `the counters stay clear of the menu button: ${first}`);
+    same(await seen(width, many, 12), first, `${width}: small and large figures`);
+    same(await seen(width, old(12, 50 * 60000)), await seen(width, old(2, 3 * 60000)), `${width}: the age of an old run list`);
   }
 });
 

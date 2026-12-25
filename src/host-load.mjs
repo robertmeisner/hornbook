@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { duration } from './ui-numbers.mjs';
+import { duration, figures } from './ui-numbers.mjs';
 
 // One short program run as a promise of its output on exit 0, as src/ui-update-check.mjs does (options last, windowsHide).
 const run = (bin, args, signal, env) => new Promise((resolve, reject) => {
@@ -184,7 +184,7 @@ export function hostLoadHtml(reading, now = Date.now()) {
   const oldAt = at + 180000;
   const age = known ? `read at ${clock(at)}, <time class="ticking" datetime="${new Date(at).toISOString()}">${duration(Math.max(0, now - at))}</time> ago` : 'reading time unknown';
   const flag = known ? `<strong data-old-at="${oldAt}">${now > oldAt ? 'Old · ' : ''}</strong>` : '';
-  return `<details class="host-load"><summary><span class="sr-only">Computer load </span>${flag}<span class="load-values">${values.join(' · ')}</span></summary>
+  return `<details class="host-load"><summary><span class="sr-only">Computer load </span>${flag}<span class="load-values">${figures(values.join(' · '))}</span></summary>
 <div class="load-info"><div>The whole computer, including this project · ${age}</div>
 ${notes.join('')}
 <div>On Windows a processor can exceed its rated speed. We show at most 100%.</div></div></details>`;

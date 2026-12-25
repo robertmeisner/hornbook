@@ -10,6 +10,7 @@ import { HELP_VIEW } from './ui-help.mjs';
 import { HOST_LOAD_STYLE, hostLoadHtml } from './host-load.mjs';
 import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
+import { figures } from './ui-numbers.mjs';
 import { landingSuffix, runLabel } from './ui-own-runs.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { SCENES, viewPhoto } from './ui-photos.mjs';
@@ -152,6 +153,9 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 .aura-3{bottom:-44vmax;left:16vw;background:radial-gradient(closest-side,var(--chroma-3),transparent);--lag:43s}
 @keyframes hb-drift{to{transform:translate3d(7vmax,5vmax,0) scale(1.12)}}
 .streaks{position:absolute;inset:-25% -40%;opacity:var(--streak-opacity);transform:rotate(-12deg);background:linear-gradient(90deg,transparent,var(--chroma-1),transparent) 8% 18%/34% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-3),transparent) 72% 31%/28% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-2),transparent) 26% 57%/42% 2px no-repeat,linear-gradient(90deg,transparent,var(--chroma-4),transparent) 88% 74%/24% 1px no-repeat,linear-gradient(90deg,transparent,var(--chroma-3),transparent) 40% 88%/30% 1px no-repeat;animation:hb-streak 38s steps(38) var(--drift-at,0s) infinite alternate}
+/* A view that asks for a still ground (stillGround) has the same fields and streaks without the drift; the
+   scroll motion below still moves them. */
+.backdrop[data-still] :is(.aura,.streaks){animation:none}
 @keyframes hb-streak{from{transform:rotate(-12deg) translate3d(-4%,0,0)}to{transform:rotate(-12deg) translate3d(4%,0,0)}}
 /* The grain is fine rings and rays from off-grid centres whose interference reads as noise; gradients only, no image address. */
 .grain{position:absolute;inset:0;opacity:var(--grain-opacity);mix-blend-mode:overlay;background:repeating-radial-gradient(circle at 13% 27%,#000 0 .6px,transparent .6px 2.1px),repeating-radial-gradient(circle at 71% 64%,#fff 0 .6px,transparent .6px 1.7px),repeating-conic-gradient(from 17deg at 41% 83%,#000 0 .7deg,transparent 0 1.9deg,#fff 0 2.4deg,transparent 0 3.1deg)}
@@ -193,6 +197,9 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 :where(:root:not([data-theme=green])) .aura-1{animation:hb-drift var(--drift) steps(64) calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate,hb-rise-1 linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
 :where(:root:not([data-theme=green])) .aura-3{animation:hb-drift var(--drift) steps(64) calc(var(--drift-at,0s) - var(--lag,0s)) infinite alternate,hb-rise-3 linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
 :where(:root:not([data-theme=green])) .streaks{animation:hb-streak 38s steps(38) var(--drift-at,0s) infinite alternate,hb-stretch linear both;animation-timeline:auto,scroll(root);animation-composition:replace,add}
+:where(:root:not([data-theme=green])) .backdrop[data-still] .aura-1{animation:hb-rise-1 linear both;animation-timeline:scroll(root);animation-composition:add}
+:where(:root:not([data-theme=green])) .backdrop[data-still] .aura-3{animation:hb-rise-3 linear both;animation-timeline:scroll(root);animation-composition:add}
+:where(:root:not([data-theme=green])) .backdrop[data-still] .streaks{animation:hb-stretch linear both;animation-timeline:scroll(root);animation-composition:add}
 :where(:root:not([data-theme=green])) .card,:where(:root:not([data-theme=green])) .entry,:where(:root:not([data-theme=green])) .needs-list li,:where(:root:not([data-theme=green])) .reveal,:where(:root:not([data-theme=green])) .panel:where(:not(.graph-section)),:where(:root:not([data-theme=green])) .task-pane .detail>section{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0% entry min(200px,100%)}
 }}
 .app{position:relative;z-index:1;display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
@@ -279,9 +286,17 @@ ${HOST_LOAD_STYLE}
 .theme-switch button:hover{color:var(--text)}
 .theme-switch button[aria-pressed=true]{background:var(--chroma-soft),var(--panel);color:var(--text);box-shadow:var(--shadow)}
 .theme-switch button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:var(--radius-pill)}
-.counter{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--muted);white-space:nowrap}
+.counter{display:inline-flex;align-items:center;justify-content:flex-end;font-variant-numeric:tabular-nums;gap:6px;padding:2px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--muted);white-space:nowrap}
 .counter::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .counter.running{color:var(--accent)}
+/* A figure that changes moves no word beside it. The words of a counter stand at its right end, with room for two
+   digits before them; a figure between words has a slot of its own. */
+.counter::before,.counter>.live-dot{margin-right:auto}
+.counter.running,.counter.paused,.counter-link[href$="#needs-you"] .counter{min-width:calc(var(--words) + var(--around))}
+/* --around is the padding, the line and the dot of a counter; on a narrow window only a running one has a dot. */
+.counter{--words:10.2ch;--around:35px}.counter.running{--words:6.5ch}.counter.paused{--words:8.6ch}
+.topbar .fig{display:inline-block;min-width:2ch;text-align:right;font-variant-numeric:tabular-nums}
+.topbar .load-values .fig{min-width:3ch}
 .counter.unread{color:var(--muted)}
 .dash{color:var(--muted);cursor:help}
 details.more{margin:0 0 14px}
@@ -439,8 +454,11 @@ h3{font-size:var(--text-md)}
   .counters:has(.dash,.upgrading,.aged){flex:0 1 auto;min-width:0;justify-content:flex-end;flex-wrap:wrap;row-gap:3px}
   .counter-link{min-width:0}
   .counter.running{white-space:normal;flex-wrap:wrap;row-gap:0}
+  .counter:not(.running){--around:22px}
 }
-@media (max-width:480px){.sidebar{padding-left:6px}.menu-button{padding:4px 6px;gap:3px}.topbar{padding:0 6px}.counters{gap:3px}.counter{padding:2px 4px;gap:3px}}
+@media (max-width:480px){.sidebar{padding-left:6px}.menu-button{padding:4px 6px;gap:3px}.topbar{padding:0 6px}.counters{gap:3px}.counter{padding:2px 4px;gap:3px;--around:20px}.counter:not(.running){--around:10px}}
+/* So narrow a window has no room to keep free. */
+@media (max-width:359px){.counter{--words:0px!important}}
 /* DH-1859: Green stays as it was. Each shared rule the Chromatic look restyled gets its earlier values back under Green;
    :where() keeps the specificity of the rule it restores, so a view's own style still wins as before. */
 :where(:root[data-theme=green]) h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 var(--space-3);text-shadow:none}
@@ -567,8 +585,10 @@ function runningCounter(running, to) {
   const link = (html) => `<a class="counter-link" href="${to}">${html}</a>`;
   const { count, landings, old, paused = 0, unread: some, error, why } = typeof running === 'number' ? { count: running } : running ?? {};
   if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(why ?? unread(error ?? 'no answer'))} runs${landingSuffix(landings)}</span>`);
+  const pausedToo = paused ? link(`<span class="counter paused">${paused} paused</span>`) : '';
   const mark = Array.isArray(some) && some.length ? ` <span class="dash" title="${escape(partly(some))}">partial</span>` : '';
-  return link(`<span class="counter running${old ? ` unread aged" title="${escape(older(old))}` : ''}">${count > 0 && !old ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}${old ? `, list ${ageOf(Math.max(...old.map((u) => u.ms)))} old` : ''}${landingSuffix(landings)}</span>`) + (paused ? link(`<span class="counter paused">${paused} paused</span>`) : '');
+  if (old) return link(`<span class="counter running unread aged" title="${escape(older(old))}"><span>${figures(runLabel(count))}${mark}${figures(`, list ${ageOf(Math.max(...old.map((u) => u.ms)))} old${landingSuffix(landings)}`)}</span></span>`) + pausedToo;
+  return link(`<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}${landingSuffix(landings)}</span>`) + pausedToo;
 }
 
 const ageOf = (ms) => {
@@ -579,7 +599,7 @@ const ageOf = (ms) => {
 // DH-2798: `{ ms }`, how long ago the shown backlog was last the newest; '' when it is not old.
 function agedCounter(backlog) {
   if (!backlog) return '';
-  return `<span class="counter aged" title="The backlog has changed since. hb reads the changes in the background, then this page shows them">Backlog ${ageOf(backlog.ms)} old</span>`;
+  return `<span class="counter aged" title="The backlog has changed since. hb reads the changes in the background, then this page shows them"><span>Backlog ${figures(ageOf(backlog.ms))} old</span></span>`;
 }
 
 // DH-2783: a view asks to be loaded again with this tag in its content. For an address with a `#` Chrome takes the refresh
@@ -598,7 +618,7 @@ const reloadAfter = (seconds) => `<script id="waiting-reload">(() => {
 })();</script>\n`;
 
 // A page up to its body's own parts: the head with the theme, and the backdrop. `title` is HTML; `attributes` go on the body and `first` stands before the backdrop.
-const opening = ({ title, scene, style, attributes = '', first = '' }) => `<!doctype html>
+const opening = ({ title, scene, style, attributes = '', first = '', still = false }) => `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
@@ -609,7 +629,7 @@ ${THEME_SCRIPT}
 ${REST_SCRIPT}
 <style>${style}</style></head>
 <body${attributes}>
-${first}<div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
+${first}<div class="backdrop" data-scene="${scene}" aria-hidden="true"${still ? ' data-still' : ''}><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
 `;
 const bootScripts = (boot) => (boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : '');
 
@@ -667,7 +687,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const first = `${SKIP}
 <span id="page-loading" class="waiting-bar page-loading" aria-hidden="true" hidden></span>
 `;
-  return `${opening({ title: `${record ? `${record} · ` : ''}${escape(here)} · ${place}`, scene, style: `${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}`, attributes: ` ${LEAVING}`, first })}<div class="app">
+  return `${opening({ title: `${record ? `${record} · ` : ''}${escape(here)} · ${place}`, scene, style: `${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}`, attributes: ` ${LEAVING}`, first, still: Boolean(views.find((v) => v.id === view)?.stillGround) })}<div class="app">
 <aside class="sidebar">
 <button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="var o=this.parentNode.classList.toggle('open');this.setAttribute('aria-expanded',o);this.querySelector('.menu-label').textContent=o?'Close':'Menu'">${ICONS.menu} <span class="menu-label">Menu</span></button>
 <div class="side-body" id="side-body">

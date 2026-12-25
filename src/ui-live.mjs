@@ -6,6 +6,7 @@
 // the items that are new or whose text changed. It runs no script that arrives in an answer.
 import { workflowSelection } from './ui-workflow-selection.mjs';
 import { duration } from './ui-flow.mjs';
+import { figures } from './ui-numbers.mjs';
 
 export const LIVE_MS = 15000;
 
@@ -46,13 +47,14 @@ export function folds(part) {
 }
 
 export const LIVE_SCRIPT = `(() => {
-  const DRIFT = ${JSON.stringify(DRIFT)}, FIELD = 'input,select,textarea,[contenteditable]', FOCUS = 'a,summary,button', duration = ${duration}, itemText = ${itemText}, texts = ${texts}, changedKeys = ${changedKeys}, folds = ${folds};
+  const DRIFT = ${JSON.stringify(DRIFT)}, FIELD = 'input,select,textarea,[contenteditable]', FOCUS = 'a,summary,button', duration = ${duration}, figures = ${figures}, itemText = ${itemText}, texts = ${texts}, changedKeys = ${changedKeys}, folds = ${folds};
   const status = document.getElementById('live-status');
   const foldsByPart = Object.create(null);
   let last = Date.now(), reason = '', busy = false, again = false, timer = null;
   const show = () => {
     if (!status) return;
-    status.textContent = document.hidden ? 'Paused' : reason ? 'Not updated: ' + reason : 'Updated ' + duration(Date.now() - last) + ' ago';
+    if (document.hidden || reason) status.textContent = reason && !document.hidden ? 'Not updated: ' + reason : 'Paused';
+    else status.innerHTML = 'Updated ' + figures(duration(Math.floor((Date.now() - last) / 1000) * 1000)) + ' ago';
     status.classList.toggle('live-fine', !document.hidden && !reason);
   };
   // A person selecting text or typing in a field of a live part is not interrupted: the update waits for the next turn.

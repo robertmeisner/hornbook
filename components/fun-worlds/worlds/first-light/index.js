@@ -111,10 +111,10 @@ class FirstLight {
   /** The light itself, and where it meets the glass. */
   #light(dt) {
     if (this.tall && this.crew.piles.accept) this.kit.lights.beam(this.fixed[3].at, this.fixed[3].anchor, 0.05, 0.05, this.kit.ink.pale, 0.3, 'line');
-    const { kit, heart, state, river } = this, l = river.levels[5]; river.frame(dt, { fail: heart.fail, swing: heart.swing,
+    const { kit, heart, state, river } = this, l = river.levels[5]; river.frame(dt, { swing: heart.swing,
       lit: state.tasks.length + state.agents.length > 0 });
-    heart.uniforms.uFlow.value = Math.min(1, river.out); kit.lights.glow(this.entry, 1.2 + l * 1.9 + heart.flash * 8, kit.dark ? kit.ink.pale : kit.ink.violet,
-      0.2 + l * 0.55 + heart.flash * 0.6);
+    heart.uniforms.uFlow.value = Math.min(1, river.out);
+    kit.lights.glow(this.entry, 1.2 + l * 1.9 + heart.uniforms.uShake.value * 8, kit.dark ? kit.ink.pale : kit.ink.violet, 0.2 + l * 0.55 + heart.flash * 0.6);
   }
   /** The finished tasks that are lit hang together as a constellation. */
   #constellation() { const { kit } = this, on = this.arm.lamps.uniforms.uLit.value; if (on < 0.05 || this.chain.length < 2) return;

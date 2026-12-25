@@ -87,10 +87,11 @@ export class Crew {
     this.gems.end(); this.lenses.end(); this.birds.frame(dt);
   }
   #lenses(dt) {
+    const { kit } = this;
     for (const k of LENSES) {
-      const n = this.piles[k]?.length ?? 0, r = this.rims[k] = near(this.rims[k], this.shapes[k].rim, 3, dt),
+      const n = this.piles[k]?.length ?? 0, r = this.rims[k] = near(this.rims[k], this.shapes[k].rim, kit.still ? 1e3 : 3, dt),
         f = this.flash[k] = near(this.flash[k] ?? 0, 0, 2.2, dt); [S.x, S.y, S.z] = this.centres[k];
-      this.lenses.set('aLens', this.lenses.add(S, [r * 2.15, r * 2.15, 1], this.facing), n ? 1 : 0.4, f, this.kit.marked(`station:${k}`) ? 1 : 0);
+      this.lenses.set('aLens', this.lenses.add(S, [r * 2.15, r * 2.15, 1], this.facing), n ? 1 : 0.4, f, kit.marked(`station:${k}`) ? 1 : 0);
     }
   }
   #gem(a, dt) {

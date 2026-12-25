@@ -107,6 +107,14 @@ test('the hour before the records began is told, and nothing is told when all of
   });
 });
 
+test('a landing that failed leaves the way of light in its own colours, for nothing failed there', async () => {
+  for (const look of ['dark', 'light']) await onBoth(book(moments.failed), ({ live, tell, run }, shape) => {
+    tell(moments.failed); run(1); const { lights, ink } = live.river.kit, { beam } = lights, seen = []; assert.ok(live.heart.fail > 0.9);
+    lights.beam = (...args) => seen.push(args[4]); live.river.frame(0.1, {}); lights.beam = beam;
+    assert.ok(seen.length > 6 && !seen.includes(ink.red), `${shape}, ${look}`);
+  }, { look });
+});
+
 // ----- reduced motion, and finished work that is lit -----
 test('in reduced motion every place stays the same over ten pictures', async () => {
   await onBoth(book(moments.quiet), ({ live, tell, run }, shape) => {
@@ -118,6 +126,20 @@ test('in reduced motion every place stays the same over ten pictures', async () 
   }, { still: true });
 });
 
+test('in reduced motion the ring stays where it is when a landing begins, goes on, ends or is given up, and only its light fades', async () => {
+  const over = { ...moments.usual, state: { ...moments.usual.state, landing: null } }, told = (kind) => [{ kind, target: 'landing', tasks: [], time: over.state.time }];
+  const MOVES = ['uShake', 'uThrow', 'uSpread', 'uSwing', 'uFeast'];
+  await onBoth(book(moments.usual), ({ live, tell, run }, shape) => {
+    const u = live.heart.uniforms, seen = (key) => MOVES.map((k) => u[k].value).join() + (key ? '' : `|${u.uDone.value}`); tell(over); run(0.2); const rest = seen(1);
+    for (const [kind, sample, light] of [['landing', moments.usual, 'uOpen'], ['landed', over, 'uFlash'], ['landing', moments.usual, 'uOpen'],
+      ['landing-step', moments.usual, 'uOpen'], ['dropped', over, 'uDrop']]) {
+      tell(sample, told(kind)); run(0.1); assert.ok(u[light].value > 0, `${shape}, ${kind}: it is told by light`); const first = seen();
+      run(2, { each: () => { assert.equal(seen(1), rest, `${shape}, ${kind}`); assert.equal(seen(), first, `${shape}, ${kind}: the front edge is there at once`); } });
+    }
+    run(3); assert.equal(u.uDrop.value, 0, 'and the light is gone again');
+  }, { still: true });
+});
+
 test('a day or one task that is lit marks exactly these finished tasks', async () => {
   const finished = book(moments.busy);
   await onBoth(finished, ({ live, tell, run }) => {
@@ -125,6 +147,17 @@ test('a day or one task that is lit marks exactly these finished tasks', async (
     for (const ids of [names(finished.days.at(-1).items), [finished.list[7].id]]) { live.finished(ids); run(1); assert.deepEqual(lit(), ids);
       assert.ok(live.arm.lamps.uniforms.uLit.value > 0.9); }
     live.finished(null); run(3); assert.ok(live.arm.lamps.uniforms.uLit.value < 0.01, 'and none afterwards');
+  });
+});
+
+test('another project that is landing opens its prism, and all that its light is worked out from is a number', async () => {
+  const { state } = moments.usual, sample = { ...moments.usual, state: { ...state, others: state.others.map((p) => ({ ...p, landing: true })) } };
+  await onBoth(book(sample), ({ live, tell, run }, shape) => {
+    tell(moments.usual); run(1); tell(sample); run(3); assert.equal([...live.others.all()].length, state.others.length);
+    for (const { heart: { uniforms: u } } of live.others.all()) {
+      for (const [k, { value }] of Object.entries(u)) if (typeof value === 'number') assert.ok(Number.isFinite(value), `${shape}: ${k} is ${value}`);
+      assert.ok(u.uOpen.value > 0.9 && u.uShare.value === 1, `${shape}: its fan of light is whole, for how far it is nobody told`);
+    }
   });
 });
 

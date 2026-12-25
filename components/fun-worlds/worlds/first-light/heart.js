@@ -12,11 +12,13 @@ const BURN = 8;                                                      // shortcut
 export class Heart {
   /** ring: false for the prism of another project, which never shows its test files. */
   constructor(kit, { sky, dim, at = [0, 0, 0], scale = 1, turn = 0.3, ring = true }) {
-    this.kit = kit; this.turn = turn; this.landing = null; this.done = this.open = this.fail = this.flash = this.drop = this.swing = this.feast = this.hush = 0;
+    this.kit = kit; this.turn = turn; this.landing = null;
+    this.goal = this.done = this.open = this.fail = this.flash = this.drop = this.swing = this.feast = this.hush = 0;
     this.uniforms = { uSky: { value: sky }, uDim: dim, uInv: { value: new THREE.Matrix4() }, uTurn: { value: new THREE.Matrix3() },
       uSeeds: { value: Array.from({ length: SEEDS }, () => new THREE.Vector4()) },
       uSeedC: { value: Array.from({ length: SEEDS }, () => new THREE.Color()) }, uCols: { value: 1 }, uRows: { value: RING.rows } };
-    for (const k of ['uFlow', 'uKnown', 'uShare', 'uOpen', 'uFail', 'uFlash', 'uSwing', 'uDone', 'uDrop', 'uFeast', 'uHush']) this.uniforms[k] = { value: 0 };
+    for (const k of ['uFlow', 'uKnown', 'uShare', 'uOpen', 'uFail', 'uFlash', 'uSwing', 'uDone', 'uDrop', 'uFeast', 'uHush', 'uSpread', 'uShake', 'uThrow'])
+      this.uniforms[k] = { value: 0 };
     this.root = new THREE.Group(); this.root.position.set(...at); this.root.scale.setScalar(scale); kit.scene.add(this.root);
     this.prism = new THREE.Mesh(prismShape(), kit.solid(PRISM, this.uniforms)); this.prism.renderOrder = 3; this.root.add(this.prism);
     this.spin = new THREE.Matrix4(); this.seeds = 0; this.wound = new THREE.Vector3();                // where the first failed test stands
@@ -52,7 +54,7 @@ export class Heart {
 
   frame(dt, t) {
     const { kit, uniforms: u, landing: l } = this, p = this.prism;
-    this.open = near(this.open, l ? 1 : 0, l ? 2.4 : 1.6, dt); if (l) this.done = near(this.done, this.goal, 3.5, dt);
+    this.open = near(this.open, l ? 1 : 0, l ? 2.4 : 1.6, dt); if (l) this.done = kit.still ? this.goal : near(this.done, this.goal, 3.5, dt);
     this.fail = near(this.fail, l?.failed.length ? 1 : 0, 3, dt);
     for (const [k, rate] of [['flash', 1.7], ['drop', 1.6], ['swing', 1.1]]) this[k] = this[k] < 0.004 ? 0 : near(this[k], 0, rate, dt);
     if (this.feast && ((this.feast += dt / CANDLES) >= 1 || l?.failed.length)) this.feast = 0;
@@ -60,8 +62,11 @@ export class Heart {
     p.rotation.set(0.05 * Math.sin(t * 0.17), this.turn + 0.16 * Math.sin(t * 0.13), 0.02 * Math.sin(t * 0.21)); p.position.y = 0.25 * Math.sin(t * 0.3);
     this.root.updateMatrixWorld();
     u.uInv.value.copy(p.matrixWorld).invert(); u.uTurn.value.setFromMatrix4(this.spin.extractRotation(p.matrixWorld));
-    u.uOpen.value = this.open; u.uDone.value = this.done; u.uShare.value = l ? clamp(this.done / this.shown.blades) : 1;
-    u.uFail.value = this.fail; u.uFlash.value = this.flash; u.uDrop.value = this.drop; u.uSwing.value = this.swing;
+    u.uOpen.value = this.open; u.uDone.value = this.done; u.uShare.value = l && this.ring ? clamp(this.done / this.shown.blades) : 1;
+    u.uFail.value = this.fail; u.uFlash.value = this.flash; u.uDrop.value = this.drop;
+    // the same as far as it moves something: in reduced motion the blades stay where they belong, and only their light tells what happened
+    const moves = kit.still ? 0 : 1; u.uSpread.value = moves ? this.open : 1; u.uShake.value = this.flash * moves; u.uThrow.value = this.drop * moves;
+    u.uSwing.value = this.swing * moves;
     u.uFeast.value = this.feast; u.uHush.value = this.hush; if (this.ring) this.ring.visible = this.open > 0.01 || this.feast > 0 || this.flash > 0;
     for (let i = this.seeds; i < SEEDS; i++) u.uSeeds.value[i].w = 0; this.seeds = 0;
     if (!this.ring || !l?.failed.length) return;

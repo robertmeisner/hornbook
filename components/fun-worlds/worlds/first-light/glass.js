@@ -87,17 +87,20 @@ export const PRISM = {
 
 // ----- the ring: one blade of glass for each test file, lit when its file has passed -----
 export const BLADES = {
-  v: /* glsl */`attribute float aI, aBad; uniform float uDim, uDone, uOpen, uCols, uRows, uFlash, uDrop, uFeast, uHush, uKnown;
+  v: /* glsl */`attribute float aI, aBad; uniform float uDim, uDone, uOpen, uCols, uRows, uFlash, uDrop, uFeast, uHush, uKnown, uSpread, uShake, uThrow;
     varying vec3 vC; varying float vA, vT;
     void main() {
       vT = position.y / .36; float col = floor(aI / uRows), row = aI - col * uRows, ang = 1.5708 - (col + .5) / uCols * 6.28318,
-        open = smoothstep(0., 1., clamp(uOpen * 1.8 - (col / uCols) * .8, 0., 1.));
-      float on = smoothstep(aI - .5, aI + 1.5, uDone) * uOpen, tip = exp(-abs(uDone - aI) * .035) * step(aI, uDone) * uOpen, bad = aBad * uOpen;
-      float r = 12.6 + mix(row * .16 + 1.6, row * .74, open) + bad * 1.1, big = 1. + bad * 2.6 + tip * .5; vec3 p = position; p.y *= mix(.55, 1., open);
-      float tw = (1. - open) * 1.2 + sin(uTime * .5 + col * .117 + row * .5) * .16 + uFlash * sin(col * .4 + uNow * 9.) * .6, cw = cos(tw), sw = sin(tw);
+        open = smoothstep(0., 1., clamp(uSpread * 1.8 - (col / uCols) * .8, 0., 1.));
+      float on = smoothstep(aI - .5, aI + 1.5, uDone) * uOpen, front = exp(-abs(uDone - aI) * .035) * step(aI, uDone),
+        tip = front * uOpen, bad = aBad * uOpen;
+      float r = 12.6 + mix(row * .16 + 1.6, row * .74, open) + aBad * uSpread * 1.1,
+        big = 1. + (aBad * 2.6 + front * .5) * uSpread; vec3 p = position; p.y *= mix(.55, 1., open);
+      float tw = (1. - open) * 1.2 + sin(uTime * .5 + col * .117 + row * .5) * .16 + uShake * sin(col * .4 + uNow * 9.) * .6, cw = cos(tw), sw = sin(tw);
       p = vec3(p.x * cw + p.z * sw, p.y, -p.x * sw + p.z * cw) * big; vec3 n = vec3(normal.x * cw + normal.z * sw, normal.y, -normal.x * sw + normal.z * cw);
-      vec2 er = vec2(cos(ang), sin(ang)), et = vec2(-er.y, er.x); r += uDrop * h11(aI + 3.) * 3.;
-      float lift = sin(col / uCols * 18.85 + uTime * .25) * .18 + (row - 3.) * -.12 + uFlash * sin(row * .9 - uNow * 7.) * .5 + uDrop * (h11(aI) - .5) * 5.;
+      vec2 er = vec2(cos(ang), sin(ang)), et = vec2(-er.y, er.x); r += uThrow * h11(aI + 3.) * 3.;
+      float lift = sin(col / uCols * 18.85 + uTime * .25) * .18 + (row - 3.) * -.12 + uShake * sin(row * .9 - uNow * 7.) * .5
+        + uThrow * (h11(aI) - .5) * 5.;
       vec3 q = vec3(er * (r + p.y) + et * p.x, p.z + lift), N = normalize(normalMatrix * vec3(er * n.y + et * n.x, n.z));
       gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.);
       float f = pow(abs(N.z), 3.) * .35 + pow(max(dot(N, normalize(vec3(sin(uTime * .21) * .8, .7, .6))), 0.), 9.) * 2.2;
@@ -107,7 +110,7 @@ export const BLADES = {
       // how many files have passed is not on record: the ring only says that a landing is under way
       float run = pow(.5 + .5 * sin(ang * 3. + uTime * .9), 5.); vC = mix(mix(uVio, uPale, .35 + .5 * run), vC, uKnown);
       vA = mix((.3 + f * .3 + .55 * run) * uOpen, vA, uKnown);
-      vA += uFlash * (.6 + .5 * sin(ang * 6. - uNow * 8.)); vC = mix(vC, uPale, uFlash * .4);
+      vA += uFlash * .6 + uShake * .5 * sin(ang * 6. - uNow * 8.); vC = mix(vC, uPale, uFlash * .4);
       if (uFeast > 0.) { float x = (col / uCols - uFeast * 1.2 * mix(1., uDone / (uCols * uRows), uOpen) + .06) * 16.,
           k = exp(-x * x) * mix(1., on, uOpen) * (.6 + .4 * step(.5, h11(aI + 9.)));
         vC = mix(vC, uGold, k); vA = vA * max(uOpen, sin(uFeast * 3.1416)) + k * .9; }

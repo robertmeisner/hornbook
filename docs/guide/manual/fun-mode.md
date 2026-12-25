@@ -108,7 +108,7 @@ Choose a world, then choose a thing in it to read about it and to open its page.
 
 ### What it shows
 
-What has just ended or moved: a run, a landing, a new version or a step of a task. The steps of one task are one line, the newest; a record that says nothing to a person is left out, and so is a landing that held no task. While the page is open, the same events also appear for a few seconds where they happen, always above the strip of the last day.
+What has just ended or moved: a run, a landing, a new version or a step of a task. The steps of one task are one line, the newest, and whatever else it did in the same minute has no line of its own; a record that says nothing to a person is left out, and so is a landing that held no task. While the page is open, the same events also appear for a few seconds where they happen, always above the strip of the last day.
 
 ### The rule
 

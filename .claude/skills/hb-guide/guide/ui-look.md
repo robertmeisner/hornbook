@@ -38,7 +38,8 @@ In WSL, `hb ui` reads these numbers from Windows through the connection to Windo
 
 ## How it moves
 
-- The colour fields drift by the clock, so a reload keeps their place unless the page rested.
+- The colour fields drift by the clock, so a reload keeps their place unless the page rested. On Live they and the streaks stand still and answer only your scrolling, so that what moves there is work.
+- A figure in the top bar that changes, such as the seconds since the last update, moves no word beside it: its digits are equally wide and it has room for its usual longest value. Only a window narrower than 360 px has no such room for the counters.
 - While you work in the page, the colour fields and the streaks move in small steps once a second, too small to notice, instead of every frame, so the graphics card is not kept busy redrawing the backdrop under the glass.
 - The pulsing dots, the loading and waiting bars and the light that runs along a running step move in small steps four to eight times a second, not every frame. Each change redraws the frosted panels under them, and drawn 60 times a second these small signs kept the graphics card busy for as long as the window was in front.
 - The page rests after a minute without use, or at once when its window is not in front: the drift, the streaks, the pulses, the waiting bars and the scroll motion stand still where they are, so the graphics card goes quiet. The next mouse move, key, touch or wheel turn, or the window coming back in front, wakes the page and everything goes on from where it stopped. The counting clocks and the live updates keep going while it rests.

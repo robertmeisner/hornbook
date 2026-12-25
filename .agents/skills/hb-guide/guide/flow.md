@@ -67,6 +67,14 @@ While the pump's workflow plugin refusal is the newest launch outcome in `runs.j
 5. A groomed task waits only for PO approval: the command the brief prints as that task's next action (the `you` section's `next` line), else the PO's `hb task ready` line.
 6. READY tasks can be built together now: `hb task next --parallel <n>`, where `n` counts the READY tasks the backlog's plan can run at once. While the pump is working or idle with `builds` above 0, it claims and starts those builds itself, so the move reads `let the pump start <n> builds` with `hb watch --all --as <you>`, and the coordinator watches the builds instead of claiming them.
 
-With no applicable move the section is the one line `Best next moves: none`. The moves come only from parts the brief already reads.
+**Approved work that waits too long.** When a READY task that can be built now was approved 2 hours ago or more and no pump starts builds, the build move leaves place 6 and comes right after a due landing, before the runs to record, the splits, the fast-lane offers and the approvals. It names the task that has waited longest, its wait and why nothing builds it:
+
+- No pump runs: `start the pump for 1 build (DH-7 has waited 3h 00m for a build and no pump runs; 1 READY task can be built together now (DH-7)): hb pump --as <you> --detach`. The same command works on a [private route](pump-private-route.md). Add `--land` or other [pump options](parallel.md) as you need them.
+- A pump is stalled or runs without build places, or its state or settings are unknown: the command is `hb task next --parallel <n>`, since only one pump runs per project.
+- Builds are held by a provider-route hold in the pump's status, or by a usage limit on an account that builds use (a running pump starts no build then either): the move reads `leave <n> builds waiting until the hold ends`, names the hold and when it ends, and points to the guide section about it instead of a start command. The limit is that of the profile the running pump was started with (`hb pump --profile`), else of the default profile, read in that profile's own account folder. When hb cannot read which accounts a build uses, a limit on any account counts. A hold without an end time is shown as the pump last read it; after you clear it, start the pump again, which reads it afresh.
+
+The wait counts from the approval, or from the release or rejection that sent the task back to READY. Below 2 hours, or while a pump starts builds, the move stays at place 6 as described there.
+
+With no applicable move the section is the one line `Best next moves: none`. The moves come only from parts the brief already reads, and from the usage readings of the profile that builds use.
 
 **Under `--json`.** The same moves are `nextMoves`, a list of `{ action, reason, command }` in the printed order; a part that cannot be ranked gives `{ unavailable: <reason> }` and prints `Best next moves: unavailable: <reason>`.

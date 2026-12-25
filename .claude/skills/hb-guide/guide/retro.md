@@ -39,15 +39,13 @@ The `evidence` step runs four read-only commands on the project's main checkout,
 - `hb runs report --days 7 --end <date> --json`, once for each period: runs, passes and cost per workflow and day, and the conflict repairs started on each release (`conflictsByRelease`).
 - `hb metrics --since <start> --until <end> --json`: the ledger and journal measures of the period and of the one before it, and the release activations of both periods with their times (`releases`).
 - `hb task list --json`: the tasks paused or in progress today.
-- `hb task history --json`: the owner's rejections in both periods, and when and why each task paused today was paused. It also names the review receipts of the current period.
+- `hb task history --json`: the owner's rejections in both periods, and when and why each task paused today was paused.
 
-The step then reads those review receipts from the local copy of the ledger with one Git command, which never contacts a remote, and keeps the faults that stopped a review (`reviewBlockers`): their number, and the newest 60 with task, date and the first 300 characters each. With all 60 listed they add about 25,000 characters to the file, roughly 6,000 tokens for each retrospective (an estimate from this project's reviews in December 2026).
-
-A command or a read that fails is named in the file's `sources` with its error, and what it would give stays empty (`null`); the step still passes, and the report says what could not be read.
+A command that fails is named in the file's `sources` with its error, and the counts it would give stay empty (`null`); the step still passes, and the report says what could not be read.
 
 ## What the counts mean
 
-`evidence.json` holds the same counts for `current` and `previous`, except `reviewBlockers`, which only `current` has, and its `definitions` repeat them:
+`evidence.json` holds the same counts for `current` and `previous`, and its `definitions` repeat them:
 
 | Count | Meaning | Source |
 |---|---|---|
@@ -58,7 +56,6 @@ A command or a read that fails is named in the file's `sources` with its error, 
 | `runs.buildsFromReceipts` | builds of the period known only from their receipts on the ledger, because this computer holds no readable record of them. When they are all that is known of a period, its runs, failures, repeated runs and conflict repairs are `null`, and so are the pauses, stops and time lost that the journal would give as 0: unknown, not zero | `hb runs report` `receipts.builds` |
 | `runs.repeated` | runs beyond a task's first in the period, any workflow, counting runs with a recorded cost; `runs.mostRuns` lists the tasks with the most | `hb metrics` `task.usd` |
 | `needsCoordinator` | `decisionWaitMs`: time tasks waited on a decision while a person alone holds the role that makes it, so 0 where agents hold PO and owner, paused tasks included; `coordinatorStops`: runs the coordinator stopped, by a coordinator item or by cancelling them | `flow.human_decision_wait`, `reliability.causes` |
-| `reviewBlockers` | the findings of severity `blocker` in the code reviews of the current period: `total` counts them all, and `newest` lists the latest 60 as `{ task, at, text }`, newest first, with the first 300 characters of each text. A blocker counts as the reviewer wrote it, also when it was later turned down or a later review of the same task repeats it, so count tasks, not entries. `null` means the reviews could not be read, and `sources` says why; a period without a blocker has a `total` of 0 and an empty list | `hb task history`; the review receipts on the ledger |
 | `rechecks` | recheck receipts recorded | `quality.recheck_receipts` |
 | `conflictRepairs` | `hornbook-conflict` runs | `hb runs report` |
 | `releases`, `conflictRepairsOnOtherReleases` | `releases` lists each release activation in the period as `{ release, at, conflictRepairs }`, where `conflictRepairs` counts the period's `hornbook-conflict` runs that started on that release; a release activated again in the period counts them on its first entry only. `conflictRepairsOnOtherReleases` counts the period's conflict repairs on releases not activated in the period, `(unrecorded)` included, so the two add up to `conflictRepairs`. The report compares a change in conflict repairs with the activations before it names a cause. `releases` and `conflictRepairsOnOtherReleases` are `null` when `hb metrics` was not read, and the conflict counts are `null` when the runs report was not read or the period's runs are unknown (`runs.buildsFromReceipts`) | `hb metrics` `releases`; `hb runs report` `conflictsByRelease` |
@@ -66,14 +63,14 @@ A command or a read that fails is named in the file's `sources` with its error, 
 | `cost.usd` | the cost of the period's runs | `hb metrics` `task.usd` |
 | `coverage` | for each `hb metrics` count of the period, `complete`, `partial` or `unavailable` from its rows' `sourceCoverage`: `unavailable` when it has no row or no row holds a value, `complete` when every row is complete, and `partial` otherwise, so an empty cohort row beside rows that hold the value leaves the count partial; an `unavailable` count is unknown, not zero | `hb metrics` `sourceCoverage` |
 
-`hb metrics` gives one row per model cohort; the counts add the rows up. `now.pausedTasks` lists today's paused tasks as `{ task, reason, since }`, from each one's latest pause, and `now.stalledNow` the tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children. When `hb task list` cannot be read `now.pausedTasks` is `null`; when only `hb task history` cannot be read each period's `rejectedTasks` and the current period's `reviewBlockers` are `null` and each paused task's `reason` and `since` are `null`.
+`hb metrics` gives one row per model cohort; the counts add the rows up. `now.pausedTasks` lists today's paused tasks as `{ task, reason, since }`, from each one's latest pause, and `now.stalledNow` the tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children. When `hb task list` cannot be read `now.pausedTasks` is `null`; when only `hb task history` cannot be read each period's `rejectedTasks` is `null` and each paused task's `reason` and `since` are `null`.
 
 ## The report and the proposals
 
 `retro-report.md` has three sections: Delivered, Not delivered and why, and Time and money, each against the previous period. `proposals.json` is a list; each item has a `kind`:
 
 - `optimisation`: `option`, the change and the measure it should move, and `evidence`.
-- `task`: `title` and `description`, for work the coordinator may file. When three or more tasks were stopped by one cause that no rule of the project covers, the report step is told to propose one task for it, with the rule in its own words, the place where agents read it and the task ids.
+- `task`: `title` and `description`, for work the coordinator may file.
 - `bug`: a defect in hb itself, with `title`, `rootCause` (the file and line in hb's source), `reproduction` (the smallest steps that show it), `evidence` and `release`.
 
 The final gate refuses a run whose report lacks one of the three sections or whose proposal lacks a field its kind needs, and names the missing part, for example `retro: proposals.json item 2 (bug) has no reproduction`.

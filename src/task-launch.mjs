@@ -448,10 +448,10 @@ export function handoffTaskAttempt(attempt, pid, archon = false) {
   writeJsonAtomic(attempt.file, { ...attempt, owner });
 }
 
-// POSIX starts go through a /bin/sh gate that waits on fd 3 for "start" before exec, so the program keeps the PID hb
-// recorded and the niceness hb gave the gate. Losing the spawning process before the start closes the pipe without
-// authorizing the exec. Windows has no exec handoff and no lowering.
-const GATE = 'IFS= read -r ready <&3 && [ "$ready" = start ] || exit 1; exec 3<&-; exec "$@"';
+// POSIX starts go through a /bin/sh gate that says on fd 3 that it runs and waits there for "start" before exec, so the
+// program keeps the PID hb recorded and the niceness hb gave the gate. Losing the spawning process before the start closes
+// the pipe without authorizing the exec. Windows has no exec handoff and no lowering.
+const GATE = 'echo ready >&3; IFS= read -r ready <&3 && [ "$ready" = start ] || exit 1; exec 3<&-; exec "$@"';
 // A program that cannot run starts directly, so Node reports the start failure as before instead of the gate's exit 127.
 const runnable = (bin, env) => (bin.includes('/') ? [bin] : ((env ?? process.env).PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, bin)))
   .some((file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } });
@@ -468,15 +468,25 @@ export function spawnGated(bin, args, { stdio = 'pipe', ...opts } = {}) {
 // its program's own code runs. Lowering only ever lowers; a child that is gone or refuses still starts at hb's priority.
 // Linux with session groups weighs whole sessions, so a child in a session of its own gets the niceness as session value too
 // (DH-2852); 'r+' never makes the file where the kernel has none.
+// macOS can lose a priority set while the shell is still being started (DH-2973), so it is set again once the shell says it
+// runs, or after half a second without that word.
 export function startLowered(child) {
-  if (process.platform !== 'win32' && validPid(child.pid)) {
-    const nice = Math.min(os.getPriority() + 10, 19);
-    try {
-      os.setPriority(child.pid, nice);
-      if (child.ownSession) fs.writeFileSync(path.join(process.env.HB_TEST_PROC_ROOT || '/proc', String(child.pid), 'autogroup'), String(nice), { flag: 'r+' });
-    } catch { /* starts at hb's own priority, or without a session value */ }
-  }
-  child.stdio[3]?.end('start\n');
+  const gate = child.stdio[3];
+  if (process.platform === 'win32' || !validPid(child.pid)) return void gate?.end('start\n');
+  const nice = Math.min(os.getPriority() + 10, 19);
+  try {
+    os.setPriority(child.pid, nice);
+    if (child.ownSession) fs.writeFileSync(path.join(process.env.HB_TEST_PROC_ROOT || '/proc', String(child.pid), 'autogroup'), String(nice), { flag: 'r+' });
+  } catch { /* starts at hb's own priority, or without a session value */ }
+  if (!gate) return;
+  const start = () => {
+    clearTimeout(limit);
+    gate.off('data', start);
+    try { os.setPriority(child.pid, nice); } catch { /* keeps the priority it has */ }
+    gate.end('start\n');
+  };
+  const limit = setTimeout(start, 500);
+  gate.on('data', start);
 }
 
 // Windows has no exec handoff, so a crash in its spawn/identity window leaves explicit uncertainty until the exact run can

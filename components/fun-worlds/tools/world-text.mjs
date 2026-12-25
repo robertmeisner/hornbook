@@ -5,6 +5,7 @@
 
 import { posix } from 'node:path';
 
+const NAME = 24, ABOUT = 90;                                        // letters of a name and of a sentence, as they fit where a world is chosen
 const KB = 1024, WHOLE = 1024 * KB, PICTURE = 25 * KB, LINES = 600, WIDE = 160;
 const OWN = /\.(js|jpg|png)$/;
 /** What an author keeps beside a world and a page never loads: notes, a licence, tests, pictures from trying it out, and what begins with a dot. */
@@ -117,11 +118,26 @@ export function sizeOfJpeg(bytes) {
   return null;
 }
 
+/** What world.json says: { name, about, wrong }, wrong being sentences that say what to do. The panel offers no world with one of them. */
+export function readAbout(bytes) {
+  let said = null; try { said = JSON.parse(Buffer.from(bytes ?? '').toString('utf8')); } catch { /* the sentence below says it */ }
+  if (!said || typeof said !== 'object') return { name: '', about: '', wrong: [bytes ? 'world.json cannot be read. Write it as { "name": "…", "about": "…" }.'
+    : 'There is no world.json. Write down the name of your world and one sentence about it: { "name": "…", "about": "…" }.'] };
+  const text = (key) => (typeof said[key] === 'string' ? said[key].trim() : ''), name = text('name'), about = text('about'), wrong = [];
+  for (const [key, value, most] of [['name', name, NAME], ['about', about, ABOUT]]) {
+    if (!value) wrong.push(`world.json: \`${key}\` is missing. Write ${key === 'name' ? 'what your world is called' : 'one sentence about your world'}.`);
+    else if (value.length > most) wrong.push(`world.json: \`${key}\` has ${value.length} letters. Bring it to ${most} or fewer.`);
+  }
+  return { name, about, wrong };
+}
+
 /** files: [{ name, bytes }], names from the folder on. Answers { must, better }, sentences that say what to do, and runs: may its code be played? */
 export function readFiles(files) {
   const must = [], better = [], aside = files.filter((f) => isAside(f.name)), own = files.filter((f) => !isAside(f.name));
   let runs = own.some((f) => f.name === 'index.js'); if (!runs) must.push('There is no index.js. Copy worlds/_template/index.js and change it.');
+  must.push(...readAbout(own.find((f) => f.name === 'world.json')?.bytes).wrong);
   for (const f of own) {
+    if (f.name === 'world.json') continue;
     if (!OWN.test(f.name)) { must.push(`${f.name}: only .js, .jpg and .png are loaded. Take it out, or write what it holds into a .js file.`); continue; }
     if (!f.name.endsWith('.js')) continue;
     const text = Buffer.from(f.bytes).toString('utf8'), lines = text.split(/\r?\n/), wide = lines.filter((l) => l.length > WIDE).length;

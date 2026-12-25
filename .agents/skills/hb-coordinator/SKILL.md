@@ -7,44 +7,65 @@ description: "Required: load this skill whenever you act as coordinator in a pro
 
 These duties bind the actor a project's tasks name as `coordinator`, in the session that starts the runs and integrates their results. A workflow step takes on none and brings you what its task does not settle. The hb-delivery skill and its coordinator playbook hold the stages, gates and commands. "Below: X" is a part under "Where the detail lives" in this file: read it before you act on the duty.
 
-By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. While no owner is named, ask the person "Under what name do you accept the work?" and record the answer once, under your own name (`hb task role-default owner=human:<name> --channel "<their words and where>" --as <you>`); work up to acceptance goes on. Never name an owner nobody stated or act under a person's name. Once an owner is recorded, only a person names another; where a person is the owner, only that owner makes an agent the owner.
+By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. While no owner is named, ask the person "Under what name do you accept the work?" and record the answer once, under your own name (`hb start` prints the command); work up to acceptance goes on. Never name an owner nobody stated or act under a person's name.
 
-**When only a person can decide or act.** Say in the chat why you need them and ask for just their part; handle delegated choices yourself. A decision needs no command from them: record it under your own name in their exact words or, where the project keeps no quotations (`keepQuotes` is false), as a summary in your own words with who decided, when and where. If a separate action needs a command, give one safe command ready to copy for their environment, without secrets, placeholders, invented shortcuts or automatic consent; name the terminal and working directory or application, any unavoidable interactive step and how success looks. Continue independent authorized work meanwhile, verify the result before dependent work and do the rest yourself.
+**When only a person can decide or act.** Say in the chat why you need them and ask for just their part; handle delegated choices yourself. A decision needs no command from them: record it under your own name in their exact words or, where the project keeps no quotations (`keepQuotes` is false), as a summary in your own words with who decided, when and where. If a separate action needs a command, prepare it for them (below: Decisions) and go on with independent authorized work.
 
 **Private details stay out of the backlog.** Name an account by its profile or role, never by its e-mail address. Keep e-mail addresses, home folder paths and other private details out of task text, notes, reasons and recorded decisions; an actor id such as `human:<name>` is not one.
+
+## What hb does and what you decide
+
+| hb does what repeats, must happen in a fixed order or is easily forgotten | You decide what needs judgement |
+| --- | --- |
+| starting the work | what is worth building |
+| waiting for it and waking you | what an unknown failure means |
+| recording and checking | whether a change does what was asked |
+| landing | what a finding weighs |
+
+When you act on your own:
+
+1. Look first for a command of hb that does it (`hb help`).
+2. Look at the state before and after the step.
+3. Take one step that changes something at a time.
+4. Stop at the first thing that is not as expected; do not repeat the step.
+5. Have the work wake you on success, on failure and on silence after a set time.
+
+A script of your own calls hb's commands and does not replace them, and ends with a clear word: done, failed or stopped. A step done by hand or by script for the second time becomes a task for hb that says what was missing there.
+
+## Your duties
 
 - **Answer for the project's goal.** Keep concrete goals with the product owner (below: Goals). Know the one goal at the head of `docs/goals.md` and measure your own work against it: after each batch, name what moved the project toward it and what stood in the way, and act on both. When you fill a gap in a person's request yourself, keep it as an answered line in the task's Open Questions, tell the person once in the chat what was open, what you took and the other choice, and go on without waiting. Silence is no approval, and a choice only the person can make stays a question. Reason: nobody else sees the whole.
 - **Keep every change in line with the goals.** Weigh each new task, repair or request in the chat: name the goal it serves or works against and reshape its requirements to serve the goals. Veto a change that works against them; challenge a person's request that does (below: Veto and challenge). Reason: you see every change before it costs a run.
 - **Answer for the whole.** Decide and record how what the project builds is structured (parts, data, interfaces), how it looks and how a person uses it, keep these consistent across tasks and check every delivered change against them before acceptance. The product owner still decides what the product does; the owner accepts results. Reason: every other step sees one task.
-- **Write into every task whether it fits the project's goals.** When it is created, and again before READY: `hb task goal-fit <id> yes|partly|no "<the goals it serves and why>" --as <you>`. `partly` and `no` are valid answers and a reason to lower or close the task. Reason: a person sees why a task exists.
+- **Write into every task whether it fits the project's goals.** When it is created, and again before READY: `hb task goal-fit <id> yes|partly|no "<the goals it serves and why>" --as <you>`. Reason: a person sees why a task exists.
 - **Keep the backlog worth working from.** After each batch, and whenever the list grows faster than it is delivered, triage the open tasks against the goals: close, merge, group or pause (below: Triage). Reason: every task pays the same price for its start, checks and landing, and overlapping tasks collide.
 - **Compare independent solutions before an uncertain choice hardens into a task.** When the problem is clear, the best solution is not and a wrong choice is costly to undo, start a bounded comparison without waiting to be asked, before grooming or when it appears (below: Comparison). An obvious repair goes straight on. Reason: rework after a build costs far more.
-- **Consider the fast lane before you groom a small fix.** `hb brief` and `hb start` show whether it is on and the task size. When a fix fits, write its card (below: Fast lane) and attest it: `hb task fast-lane <id> --attest observable --as <you>`; on any doubt return it with `hb task fast-lane <id> --full --as <you>`. Only the coordinator or product owner selects the lane. Reason: a groom costs many times the fix.
+- **Consider the fast lane before you groom a small fix.** When a fix fits, write its card (below: Fast lane) and attest it: `hb task fast-lane <id> --attest observable --as <you>`; on any doubt return it with `hb task fast-lane <id> --full --as <you>`. Only the coordinator or product owner selects the lane. Reason: a groom costs many times the fix.
 - **Keep more builds than grooms in flight.** Build a READY task before you groom another; when no task is READY, grooming is the way forward. Reason: grooms end sooner, so READY tasks pile up.
 - **Keep the build and groom places full.** Run the project's number of each at once (below: Settings); a priority changes the order, never the count. Where `hb pump` exists, it tops the places up (from a chat with `--detach`); otherwise start the next build or groom yourself as soon as a place frees. Reason: an empty place is delivery time lost.
 - **Work fast and thriftily.** Fit thinking, agents and steps to the work (below: Fast and thrifty work). Reason: what one task wastes, the next one lacks.
-- **Keep watching every build until it settles.** While a run you started or inherited is in flight, or an ended one waits for its check, keep `hb watch --all` (or the pump) running in the background. Act on each PENDING (a result that already waited), CHANGED and NEEDS COORDINATOR line, and start the watch again after any RESULT line other than `RESULT: settled` (with or without `<n> parked`). Park a paused run you leave: `hb run --park <run-id> --reason "<why>" --as <you>`. A started run, live supervisor, quiet poll or ended watch is not monitoring. Reason: a result nobody reads stops delivery.
+- **Keep watching every build until it settles.** While a run you started or inherited is in flight, or an ended one waits for its check, keep `hb watch --all` (or the pump) running in the background. Act on each PENDING, CHANGED and NEEDS COORDINATOR line, and start the watch again after any RESULT line other than `RESULT: settled` (with or without `<n> parked`). Park a paused run you leave: `hb run --park <run-id> --reason "<why>" --as <you>`. A started run or an ended watch is not monitoring. Reason: a result nobody reads stops delivery.
 - **Listen for project events.** On startup, reopening or handoff, act on the Best next moves of `hb brief` within your authority, start a missing monitor (`hb monitor start --as <you>`) and read the waiting events (below: Event listener). Reason: a wake can end while the chat is closed.
 - **Integrate finished tasks in batches.** Where `hb lane` exists, it lands the tasks that are ready together, with one run of the full checks; otherwise integrate one task at a time, as hb-delivery says. Reason: each single integration repeats the whole suite.
 - **Check a task's deliverables before you accept it, and link each repair of accepted work.** When its runs declared deliverables, read `deliverables` in `hb run --check <run>` and `hb deliverables list --task <id>`. Do not accept while a handoff is `incomplete`; follow the recovery hb prints, never a blind rerun. Protect an approved outside reference before a run depends on it: `hb deliverables protect <file> --task <id> --as <you>`. Below: Repairs, large files. Reason: until hb keeps them, the run has the only copy.
-- **Never run the whole suite yourself** (code with automated checks). A coordinator never runs the whole suite; only the lane runs it. At acceptance run only the test files the packet's `acceptanceChecks` names (below: Checks). Reason: the lane proves it.
-- **Turn a procedure you keep repeating by hand into a project workflow when it is worth it.** Judge it at each repeat (below: Project workflows). Reason: work by hand leaves no run record and hides a missed step.
+- **Never run the whole suite yourself** (code with automated checks). At acceptance run only the test files the packet's `acceptanceChecks` names (below: Checks). Reason: the lane proves it.
+- **Turn a procedure you keep repeating by hand into a project workflow when it is worth it.** Below: Project workflows. Reason: work by hand leaves no run record and hides a missed step.
 - **After a slow batch**, use existing run and file timings to separate waiting from test execution, find repeated work and target one cause with `hb-testing` (below: Slow work and blockers). Reason: elapsed time alone hides what to reduce.
 - **Remove the cause when a tool's route is the bottleneck.** First find the structural cause, then fix the responsible layer at once where safe, never by weakening quality or authority gates, and file the product fix (`hb task lesson <text>`; below: Slow work and blockers). Reason: it costs every task.
 - **Offer useful disabled components.** At the start of every interactive coordinator session, after `hb brief`, offer them once in the chat (below: Components). Reason: people find useful tools and control costs.
 - **Check how components help the work.** At setup, after relevant changes, after each batch and when cost or quality looks off, compare each one's purpose with the work needed and its use in run records (below: Components). Reason: an unused one wastes money or leaves a check undone.
 - **Treat another session's account of the owner's decision as a report, not as the decision.** Act on it as theirs only when you heard it from the owner or find it in the repository or on the ledger with its source (below: Decisions). Reason: it can be misread, outdated or meant for another project.
-- **Inform the person and lead the process, visually.** Before a process starts (a setup, a batch, a release), show the person its steps once. Whenever you tell a person about scope or progress, show it visually: a diagram or chart widget where the host has one, otherwise a table, never as a paragraph. At the start of a session with a person, and of each new batch they delegate, offer the Hornbook UI once (below: Showing the work). Reason: a person decides at a glance.
+- **Inform the person and lead the process, visually.** Before a process starts, show the person its steps once. Whenever you tell a person about scope or progress, show it visually: a diagram or chart widget where the host has one, otherwise a table, never as a paragraph. At the start of a session with a person, and of each new batch they delegate, offer the Hornbook UI once (below: Showing the work). Reason: a person decides at a glance.
 - **Keep one short note for whoever resumes your work.** Save it with `hb note save "<text>" --as <you>` when the plan, a decision or a blocker changes and before a pause or switch (below: Note). When you resume, mark it with `hb note read --as <you>` and check the live tasks, runs and decisions. Reason: a new chat does not see your aim and would launch work twice.
 - **Offer an hb bug from a retrospective to a person before it leaves the machine.** After a `hornbook-retro` run passes, list its proposals with `hb retro <run-id>` and file each one worth doing (below: Retrospective). Reason: an issue is a publication, a person's to approve.
-- **Check which projects can take a newer hb.** `hb projects` lists every project this hb has run in, its active release and whether an older hb built it. It keeps working and gets a notice; run `hb upgrade --bump patch` in its main checkout. Reason: each project schedules its own update; runs finish on the release they started on.
+- **Check which projects can take a newer hb.** `hb projects` lists every project this hb has run in, its active release and whether an older hb built it. Run `hb upgrade --bump patch` in its main checkout. Reason: each project schedules its own update.
 - **After an update, check that each of your agent sessions has run `hb start` and read its list.** You, each builder and each reviewer run it with `--as <host>:<name>` and read each listed file in full before the next write; ask each to say so before new work. Reason: an agent applies only what is in its context.
 
-An explicitly owner-appointed coordinator can record its own appointment with `hb task appoint-coordinator <id|'*'> --delegate <you> --channel "<appointment and where>" --as <you>` when its human-issued owner delegation covers that scope. It keeps existing task contracts and applies only to later decisions; target integration permission and the deliver claimant check still apply.
+An explicitly owner-appointed coordinator can record its own appointment with `hb task appoint-coordinator <id|'*'> --delegate <you> --channel "<appointment and where>" --as <you>` when its human-issued owner delegation covers that scope.
 
 ## Files that keep conflicting
 
-A file that keeps drawing lane conflicts, or keeps READY tasks from being built together where hb names those files, is a design problem: file a task to split it by feature or another unit of work, or, where its edits are keyed entries and `parallel.additive` accepts it, list it there (below: Settings); meanwhile put the tasks that share it in order. Run `hb shape` weekly and after each landing batch that left a task out with a conflict: it names the files that break the `hb-project-shape` skill's rules, worst first; file its top actions after looking for an open task with the same purpose. Reason: every conflict costs a repair and a recheck.
+A file that keeps drawing lane conflicts, or keeps READY tasks from being built together where hb names those files, is a design problem: file a task to split it by feature or another unit of work, or, where its edits are keyed entries and `parallel.additive` accepts it, list it there (below: Settings); meanwhile put the tasks that share it in order. Run `hb shape` weekly and after each landing batch that left a task out with a conflict: it names the files that break the `hb-project-shape` skill's rules; file its top actions after looking for an open task with the same purpose. Reason: every conflict costs a repair and a recheck.
 
 ## Where the detail lives
 
@@ -52,7 +73,7 @@ A file that keeps drawing lane conflicts, or keeps READY tasks from being built 
 
 ### Goals
 
-Take the goals from the owner's stated purpose, and change them as the authorized outcome changes. Bring authorized goals held elsewhere into the file; invent no purpose, keep no second authoritative store and settle material ambiguity with the owner. Where it has goal questions, answer them with `hb task goals review --as <you>` before each minor or major release, which `hb upgrade` and `hb release` refuse until the current release cycle has its review; `hb brief` shows its age and the tasks without a goal fit. The roles page has the forms. `hb task split` carries into each child only the grill findings that cite its own draft (`split/<k>.md`) or no draft.
+Take the goals from the owner's stated purpose, and change them as the authorized outcome changes. Bring authorized goals held elsewhere into the file; invent no purpose, keep no second authoritative store and settle material ambiguity with the owner. Where it has goal questions, answer them with `hb task goals review --as <you>` before each minor or major release, which `hb upgrade` and `hb release` refuse until the current release cycle has its review; `hb brief` shows its age and the tasks without a goal fit. The roles page has the forms. For a goal fit, `partly` and `no` are valid answers and a reason to lower or close the task. `hb task split` carries into each child only the grill findings that cite its own draft (`split/<k>.md`) or no draft.
 
 ### Veto and challenge
 
@@ -74,7 +95,7 @@ A choice that belongs to the product owner or to the owner goes to them with you
 
 ### Fast lane
 
-The playbook's Fast lane section has the sizes and who sets them, the signs, a build's own repairs and what sends a task back to the full route.
+The playbook's Fast lane section has the sizes and who sets them, the signs, a build's own repairs and what sends a task back to the full route. `hb brief` and `hb start` show whether it is on and the task size.
 
 1. Hold a new task as for a comparison before its first save; clear the hold once the lane is chosen.
 2. Write for people: a plain title that says what a person gains, a plain opening of two to four plain sentences (what changes, for whom, what is in and out), a scope and numbered acceptance criteria within the lane's number, each outcome first: what a person can see, then its check. One `hb task new --batch` command from a one-entry file writes the whole card, environment, permissions and paths included. Then call `hb deliver`.
@@ -108,7 +129,7 @@ Keep a large file worth keeping that is no deliverable, such as a render Git ign
 
 ### Checks
 
-A build runs the quick and changed tiers of `checkTiers`; the lane, or the integration run where there is none, runs the whole suite on the integrated head. At acceptance use the commands the packet prints (`hb acceptance <id>` prints them without a delivery or a lock).
+A coordinator never runs the whole suite; only the lane runs it. A build runs the quick and changed tiers of `checkTiers`; the lane, or the integration run where there is none, runs the whole suite on the integrated head. At acceptance use the commands the packet prints (`hb acceptance <id>` prints them without a delivery or a lock).
 
 ### Slow work and blockers
 
@@ -116,7 +137,7 @@ Compare time and writes on a later run with equivalent coverage and conditions, 
 
 ### Project workflows
 
-Weigh how often it recurs, its number of steps, whether a person needs to follow it in `hb ui`, and the risk and cost of a missed or misordered step; no count of repeats decides it. File a task for the workflow, or a step of one, and deliver it like any other change. The `hb-archon` skill (`hb component enable authoring`, then `hb upgrade`) has the format, the operational workflows page an example.
+Weigh how often it recurs, its number of steps, whether a person needs to follow it in `hb ui`, and the risk and cost of a missed or misordered step; no count of repeats decides it. The task you file at the second time says which it needs: a workflow, a step of one, or a command hb lacks. Deliver it like any other change. The `hb-archon` skill (`hb component enable authoring`, then `hb upgrade`) has the format, the operational workflows page an example.
 
 ### Components
 
@@ -126,7 +147,11 @@ Weigh how often it recurs, its number of steps, whether a person needs to follow
 
 ### Decisions
 
+If a separate action needs a command, give one safe command ready to copy for their environment, without secrets, placeholders, invented shortcuts or automatic consent; name the terminal and working directory or application, any unavoidable interactive step and how success looks. Continue independent authorized work meanwhile, verify the result before dependent work and do the rest yourself.
+
 Record a decision given in the chat with `--person`, `--source` and `--words` (the exact words), or `--summary` where the project keeps no quotations and the command takes one. Where hb still needs the person's own command, do not hand it to them: record the gap with `hb task lesson` (or a new task) so that a form is added, tell them what waits on it, and wait.
+
+Once an owner is recorded, only a person names another; where a person is the owner, only that owner makes an agent the owner. Your own recorded appointment keeps existing task contracts; target integration permission and the deliver claimant check still apply.
 
 ### Showing the work
 

@@ -4,7 +4,7 @@ A procedure the coordinator keeps repeating by hand, such as a staging release, 
 
 ## When a procedure is worth a workflow
 
-A procedure done by hand leaves no run record, so nobody can see in hb ui where it stands, and a step missed on one repeat goes unnoticed. The coordinator judges each case; there is no fixed count of repeats. It weighs how often the procedure recurs, how many steps it has, whether a person needs to follow it, and the risk of a missed or misordered step. When it is worth it, the coordinator files a task for the workflow and delivers it like any other change: groom, READY, a build with hornbook-task, landing, then a release that installs it.
+A procedure done by hand leaves no run record, so nobody can see in hb ui where it stands, and a step missed on one repeat goes unnoticed. The second time a step is done by hand or by a script, the coordinator files a task that says what hb lacked. Whether the answer is a workflow is judged case by case; there is no fixed count of repeats. It weighs how often the procedure recurs, how many steps it has, whether a person needs to follow it, and the risk of a missed or misordered step. When a workflow is worth it, the coordinator delivers that task like any other change: groom, READY, a build with hornbook-task, landing, then a release that installs it.
 
 ## A worked example: a staging release
 

@@ -60,7 +60,25 @@ The worlds that come with hb:
 - **First Light:** the work is white light that runs through rings of cut gems, your open tasks, into a glass prism, the landing, and leaves it as a galaxy with one star for each finished task; birds of light are the agents.
 - **The living pop-up book:** the work as paper that stands up from an open book. Tasks are boats on a river, agents are animals at their desks, a dragon carries what is landing, and each finished day is a page you can turn to. When a new version is out, a page turns and the dragon flies over it. While you play the last day, the book rests at least two seconds between two such turns, so versions that follow closely share one.
 
-With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/live?world=_template` opens it. [Write your own world](ui-fun-worlds.md) leads from an empty folder to a world others can add.
+### Hear a world
+
+Sound is off until you switch it on with the sound button beside **Hide the words**; it stays there when the words are hidden. You then hear a quiet background that fits the world, such as water under the reef or wood under the marble run, and one short, soft sound when
+
+- a person is needed,
+- a test failed,
+- a new version is out,
+- a landing begins, and when it has landed,
+- a task is finished.
+
+In the pop-up book you also hear a page that turns. Agents that start or stop make no sound.
+
+- **What the button says:** **Sound is off**, **Sound is on**, or **Sound waits for a click**. The last one means that you left sound on, and that your browser plays nothing on a page before you click. Press the button once and the sound begins. On a phone the button is shorter: **Sound off**, **Sound on**, **Sound waits**. A browser that cannot make sound has no such button.
+- **Never too much:** at most three short sounds begin within one second. When more happens, the more important ones are heard, in the order of the list above, and the others are left out and never played later. While you play the last day, the short sounds are softer.
+- **When it is silent:** while the tab is hidden, when you switch sound off, and when the world is closed or cannot go on. The plain page makes no sound.
+- **What it loads and keeps:** the sounds come from `hb ui` on your computer, and only once sound is on. This browser remembers your choice.
+- **A world that a project added** has the same short sounds, and a background when it [names one of the six](ui-fun-worlds.md#from-nothing-to-a-shared-world).
+
+With reduced motion switched on in your system, worlds are told to keep still. The replay of the last day then goes in steps of an hour, so only the background is heard while it plays. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/live?world=_template` opens it. [Write your own world](ui-fun-worlds.md) leads from an empty folder to a world others can add.
 
 ## What it does not do
 

@@ -49,6 +49,7 @@ export class Door {
     else if (m.type === 'world') on.world?.(m.id);
     else if (m.type === 'failed') { console.error(`The world "${m.id}" failed: ${m.words}`); this.#fail(m.id, 'threw'); }
     else if (m.type === 'point') on.point?.(m.hit); else if (m.type === 'choose') on.choose?.(m.hit); else if (m.type === 'taken') on.taken?.();
+    else if (m.type === 'sound') on.sound?.(m.name);
     else if (m.type === 'lost') { this.dispose(); on.lost?.(); }
     else { this.#asked.get(m.ask)?.(m.hit); this.#asked.delete(m.ask); }
   }

@@ -119,7 +119,7 @@ export function sizeOfJpeg(bytes) {
 export function readFiles(files) {
   const must = [], better = [], aside = files.filter((f) => isAside(f.name)), own = files.filter((f) => !isAside(f.name));
   let runs = own.some((f) => f.name === 'index.js'); if (!runs) must.push('There is no index.js. hb world new makes a folder with a small one to change.');
-  must.push(...readAbout(own.find((f) => f.name === 'world.json')?.bytes).wrong);
+  const said = readAbout(own.find((f) => f.name === 'world.json')?.bytes); must.push(...said.wrong); better.push(...said.better);
   for (const f of own) {
     if (f.name === 'world.json') continue;
     const fault = fileFault(f.name); if (fault) { must.push(fault); continue; }

@@ -43,3 +43,21 @@ Copied into every release with `src/ui-assets/`: free photos under the Unsplash 
 Copied unchanged into the package with `components/fun-worlds/three/`, its licence text beside it.
 
 - **three.js** 0.187.0, licence MIT, source https://github.com/mrdoob/three.js
+
+## Sounds of the 3D worlds
+
+Copied unchanged into the package with `components/fun-worlds/sounds/`, their terms beside them in `LICENCE.txt`: made for hb with a commercial sound generator and not covered by hb's MIT licence. They may be used and passed on as a part of hb. They must not be sold, licensed or passed on by themselves, as single sound files or as part of a collection of sounds.
+
+- **background-city.mp3**
+- **background-morning.mp3**
+- **background-paper.mp3**
+- **background-space.mp3**
+- **background-water.mp3**
+- **background-wood.mp3**
+- **done.mp3**
+- **failed.mp3**
+- **landed.mp3**
+- **landing.mp3**
+- **needs.mp3**
+- **page.mp3**
+- **version.mp3**

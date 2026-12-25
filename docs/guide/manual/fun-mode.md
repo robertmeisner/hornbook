@@ -102,7 +102,7 @@ A world is told the same facts as the plain page and can change nothing. When it
 
 ### How to use it
 
-Choose a world, then choose a thing in it to read about it and to open its page. **Everything here** lists the same things for the keyboard, **What the signs mean** explains the world's signs, and **Hide the words** folds the page away. A world fills the window; **Back to Live** at the top leads back to the page with the menu. The choice of project beside it opens another project, or all projects, in the same world.
+Choose a world, then choose a thing in it to read about it and to open its page. **Everything here** lists the same things for the keyboard, **What the signs mean** explains the world's signs, and **Hide the words** folds the page away. The sound button beside it switches on a quiet background and a short sound for each new version, landing, failed test, finished task and need for a person; **Sound waits for a click** means that the browser plays nothing before you press it. It is silent while the tab is hidden, and softer while the last day is played. With reduced motion only the background is heard then. A world fills the window; **Back to Live** at the top leads back to the page with the menu. The choice of project beside it opens another project, or all projects, in the same world.
 
 ## In the last ten minutes
 

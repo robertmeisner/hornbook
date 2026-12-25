@@ -13,7 +13,7 @@ import { builderRoot } from './identity.mjs';
 import { funWorlds } from './ui-fun-worlds.mjs';
 
 const BASE = '/hb-ui/fun/', TYPES = { '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'place.mjs', 'flow.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs', 'world.css', 'world-mode.mjs', 'world-choice.mjs', 'world-page.mjs', 'world-facts.mjs', 'world-draw.mjs', 'world-card.mjs'].flatMap((name) => {
+const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'place.mjs', 'flow.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs', 'world.css', 'world-mode.mjs', 'world-choice.mjs', 'world-page.mjs', 'world-facts.mjs', 'world-draw.mjs', 'world-card.mjs', 'sound-switch.mjs', 'sound-choice.mjs', 'sound.mjs'].flatMap((name) => {
   try { return [[name, fs.readFileSync(path.join(builderRoot, 'src', 'ui-assets', 'fun', name), 'utf8')]]; } catch { return []; }
 }));
 const ANSWERS = { 'now.json': nowReader, 'history.json': historyReader, 'done.json': doneReader };

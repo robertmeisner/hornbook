@@ -4,6 +4,8 @@
 
 /** The worlds that come with hb. Their names stay taken while a project has them off; test/fun-worlds-own.test.mjs compares them with the folder. */
 export const SHIPPED = ['_template', 'city', 'first-light', 'marbles', 'planet', 'popup', 'reef'];
+/** The backgrounds a world can name in world.json, each a file of components/fun-worlds/sounds. A world keeps its name for good, so none is ever renamed. */
+export const BACKGROUNDS = ['water', 'paper', 'city', 'space', 'wood', 'morning'];
 /** Letters of a name and of a sentence, as they fit where a world is chosen, and how much a world may weigh. */
 const NAME = 24, ABOUT = 90, KB = 1024;
 export const WHOLE = 1024 * KB;
@@ -38,15 +40,20 @@ export function nameFault(id) {
   return id === 'plain' ? 'plain is the name of the page without a world; give your world another one' : null;
 }
 
-/** What world.json says: { name, about, wrong }, wrong being sentences that say what to do. The panel offers no world with one of them. */
+/**
+ * What world.json says: { name, about, sound, better, wrong }. wrong are sentences that say what to do, and the panel offers no world with one of them;
+ * better are such sentences about a world that is offered all the same. sound is the background, null for none or one this hb does not know.
+ */
 export function readAbout(bytes) {
   let said = null; try { said = JSON.parse(Buffer.from(bytes ?? '').toString('utf8')); } catch { /* the sentence below says it */ }
-  if (!said || typeof said !== 'object') return { name: '', about: '', wrong: [bytes ? 'world.json cannot be read. Write it as { "name": "…", "about": "…" }.'
+  if (!said || typeof said !== 'object') return { name: '', about: '', sound: null, better: [], wrong: [bytes ? 'world.json cannot be read. Write it as { "name": "…", "about": "…" }.'
     : 'There is no world.json. Write down the name of your world and one sentence about it: { "name": "…", "about": "…" }.'] };
   const text = (key) => (typeof said[key] === 'string' ? said[key].trim() : ''), name = text('name'), about = text('about'), wrong = [];
   for (const [key, value, most] of [['name', name, NAME], ['about', about, ABOUT]]) {
     if (!value) wrong.push(`world.json: \`${key}\` is missing. Write ${key === 'name' ? 'what your world is called' : 'one sentence about your world'}.`);
     else if (value.length > most) wrong.push(`world.json: \`${key}\` has ${value.length} letters. Bring it to ${most} or fewer.`);
   }
-  return { name, about, wrong };
+  const known = said.sound === undefined || BACKGROUNDS.includes(said.sound);
+  return { name, about, sound: known ? said.sound ?? null : null, wrong,
+    better: known ? [] : [`world.json: \`sound\` names the background “${said.sound}”, which this hb does not know, so your world has none. Known are ${BACKGROUNDS.join(', ')}.`] };
 }

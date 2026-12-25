@@ -14,9 +14,9 @@ import { readJson } from './util.mjs';
 const optional = (e) => { if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e; return {}; };
 const { headersOf } = await import('../components/fun-worlds/tools/policy.mjs').catch(optional);
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png' };
-// What a browser may load: the frame, the stage, the library and the worlds. The handbook, the sample and the tools stay here.
-const SERVED = /^(?:frame\.html|(?:stage|three\/build|worlds\/[\w-]+)\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:js|jpg|png))$/;
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png', '.mp3': 'audio/mpeg' };
+// What a browser may load: the frame, the stage, the library, the worlds and, for the page around them, the sounds. The handbook, the sample and the tools stay here.
+const SERVED = /^(?:frame\.html|sounds\/[\w-]+\.mp3|(?:stage|three\/build|worlds\/[\w-]+)\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:js|jpg|png))$/;
 const EXAMPLE = '_template';
 
 function filesOf(folder) {
@@ -31,8 +31,8 @@ function worldsOf(folder, files) {
   const all = [...files.keys()].flatMap((name) => /^worlds\/([\w-]+)\/index\.js$/.exec(name)?.[1] ?? []).flatMap((id) => {
     let bytes = null;
     try { bytes = fs.readFileSync(path.join(folder, 'worlds', id, 'world.json')); } catch { /* readAbout says that it is missing */ }
-    const { name, about, wrong } = readAbout(bytes);
-    return wrong.length || !files.has(`worlds/${id}/thumb.jpg`) ? [] : [{ id, name, about }];
+    const { name, about, sound, wrong } = readAbout(bytes);
+    return wrong.length || !files.has(`worlds/${id}/thumb.jpg`) ? [] : [{ id, name, about, sound }];
   }).sort((a, b) => a.name.localeCompare(b.name, 'en'));
   const own = all.some((w) => w.id !== EXAMPLE);
   return all.map((w) => ({ ...w, offered: w.id !== EXAMPLE || !own }));
@@ -56,9 +56,9 @@ export function funWorlds(state, { base, page }) {
   const on = () => state.projects.filter((p) => of(p).on);
   // An added world lies two folders below the one of the stage, as every world does, because its files name the kit from there.
   const folderOf = (project) => `of-${encodeURIComponent(project.key)}/`;
-  const addedBy = (project, all) => of(project).added.map(({ id, name, about, from }) => {
+  const addedBy = (project, all) => of(project).added.map(({ id, name, about, sound, from }) => {
     const at = `${base}${folderOf(project)}${id}/`;
-    return { id, name, about, offered: true, file: `${at}index.js`, picture: `${at}thumb.jpg`, project: project.key, from: all ? `In ${project.name}, from ${from}` : `From ${from}` };
+    return { id, name, about, sound, offered: true, file: `${at}index.js`, picture: `${at}thumb.jpg`, project: project.key, from: all ? `In ${project.name}, from ${from}` : `From ${from}` };
   });
   const bytesOf = (name) => {
     const [, place, id, file] = /^(of-[^/]+\/)([^/]+)\/(.+)$/.exec(name) ?? [];

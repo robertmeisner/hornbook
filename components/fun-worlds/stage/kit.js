@@ -21,9 +21,10 @@ const LAID = { transparent: true, depthWrite: false, toneMapped: false, blending
 
 export class Kit {
   static stageOnly = ['hover', 'chosen', 'setLook', 'tick', 'flush', 'dispose'];
-  #owned = new Set(); #tone = new THREE.Color(); #lights = null; #sparks = null; #letters = null;
+  #owned = new Set(); #tone = new THREE.Color(); #lights = null; #sparks = null; #letters = null; #heard;
 
-  constructor({ scene, look, still, tall, finished }) {
+  constructor({ scene, look, still, tall, finished, heard = () => {} }) {
+    this.#heard = heard;
     Object.assign(this, ease, { THREE, scene, still, tall, finished, melt, travellers, path: makePath });
     this.ink = new Ink(); this.random = ease.dice(7);
     this.t = 0;                                                     // seconds for calm motion that goes on by itself; stands still in reduced motion
@@ -45,6 +46,9 @@ export class Kit {
   own(thing) { this.#owned.add(thing); return thing; }
   /** Dispose something before the end of the world, for example a shape that is built anew. */
   drop(thing) { if (!thing) return; thing.removeFromParent?.(); thing.geometry?.dispose(); thing.dispose?.(); this.#owned.delete(thing); }
+
+  /** Asks the page for the sound of this name; 'page' is the only one. Whether anything is heard is up to the page and the person. */
+  sound(name) { this.#heard(name); }
 
   // ----- materials: { v, f } are the two shaders; COMMON of glsl.js with its uniforms stands in front of both -----
   #material(shader, own, options) {

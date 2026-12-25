@@ -195,10 +195,12 @@ export class Book {
     this.cover.position.y = -this.thick - 0.08;
     this.desk.position.y = -this.thick - 0.17;
     if (turn) {
-      turn.s += dt * this.haste;
+      const step = dt * this.haste;
+      turn.s += step;
+      if (!turn.begin && turn.s > turn.rise && turn.s - step <= turn.rise) this.kit.sound('page'); // a new leaf rises
       if (turn.s >= turn.flat && this.then) this.#start(this.then.to, this.then);
       else if (turn.s >= turn.flat + RISES) this.#end();
-      else this.#bend(turn, dt * this.haste);
+      else this.#bend(turn, step);
     }
     const up = this.fold(0.01);
     this.wheel.scale.set(1, Math.max(0.001, up), 1);

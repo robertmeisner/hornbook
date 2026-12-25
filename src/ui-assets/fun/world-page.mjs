@@ -15,13 +15,14 @@ export const closedWords = (name, reason) => `The world “${name}” ${WHY[reas
 
 /**
  * `world` is { id, name, about, file } and `project` the key of the one it shows, null for all; `makeDoor` and `finishedWork` are those
- * of the stage, `frame()` puts an empty frame into the page and `door` holds more options of makeDoor. `changed` is
+ * of the stage, `frame()` puts an empty frame into the page and `door` holds more options of makeDoor. `sound` is the switch of
+ * sound-switch.mjs, null for a page that is never heard. `changed` is
  * called when the page must be drawn again, `closed(words)` when the world is gone, before that.
  */
-export function worldPage({ world, project, makeDoor, finishedWork, frame, door: options = {}, changed, closed }) {
+export function worldPage({ world, project, makeDoor, finishedWork, frame, door: options = {}, sound = null, changed, closed }) {
   let door = null, gone = false, view = null, off = null;
   let book = null, early = new Set(), done = null;                     // the finished work; those only a moment has told
-  let input = null, facts = null;                                      // what was told last
+  let input = null, facts = null, fast = false;                        // what was told last, and whether the last day was played
   let chosen = null, words = null, went = false, open = null, folded = false, lit = 'null';
 
   function end(reason) {
@@ -30,12 +31,13 @@ export function worldPage({ world, project, makeDoor, finishedWork, frame, door:
     off?.abort();
     door?.dispose();
     door = null;
+    sound?.close();
     closed(closedWords(world.name, reason));
     changed();
   }
   const on = {
     choose: (hit) => choose(hit?.id ?? null, { words: hit?.words }), taken: () => { went = false; },
-    failed: ({ reason }) => end(reason), lost: () => end('lost'),
+    failed: ({ reason }) => end(reason), lost: () => end('lost'), sound: (name) => sound?.heard([name], fast),
   };
   function start() {
     const place = frame();
@@ -73,12 +75,14 @@ export function worldPage({ world, project, makeDoor, finishedWork, frame, door:
     const added = facts ? newlyDone(facts, moments).filter((t) => book.add(t)) : [];
     if (added.length) { for (const t of added) early.add(t.id); is = worldFacts({ ...answer, finished: book }); }
     facts = is;
+    fast = playing;
     const first = !door;
     try {
       if (first) start();
       door.show(is.state, { flows: is.flows, moments, fast: playing, finished: book });
       if (first) door.world(world.id);
     } catch (error) { console.error(error); end('missing'); return; }
+    if (moments.length) sound?.heard(moments.map((m) => m.kind), playing);
     if (chosen && !about()) choose(null, { quiet: true });
   }
 
@@ -131,7 +135,7 @@ export function worldPage({ world, project, makeDoor, finishedWork, frame, door:
     look: (look) => door?.setLook(look),
     get folded() { return Boolean(door) && folded; },
     /** The page over the world, as HTML. */
-    draw: (state, shown) => drawOver(state, shown, { told: told(), about: about(), open, folded, legend: door?.current?.legend ?? [] }),
+    draw: (state, shown) => drawOver(state, shown, { told: told(), about: about(), open, folded, sound: sound?.state ?? null, legend: door?.current?.legend ?? [] }),
     end,
   };
 }

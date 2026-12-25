@@ -65,7 +65,7 @@
 .fun-tabs .fun-play{padding:var(--space-1) var(--space-3);background:var(--panel);font-size:var(--text-sm)}
 .fun-tabs .fun-play[data-open=fold]{border-color:var(--glass-line)}
 .fun-tabs .fun-play[data-open=fold]:hover{border-color:var(--accent)}
-.fun-tabs .fun-play[aria-expanded=true]{background:var(--chroma-soft),var(--panel)}
+.fun-tabs .fun-play:is([aria-expanded=true],[aria-pressed=true]){background:var(--chroma-soft),var(--panel)}
 .over-world .fun-time{position:static;grid-area:3/1/4/4;margin:0 calc(clamp(18px,3vw,40px) * -1)}
 .folded>:is(.fun-head,.fun-time){display:none}
 .part-all h3{margin:var(--space-3) 0 var(--space-1);font-size:var(--text-md)}

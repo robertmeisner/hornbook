@@ -56,7 +56,7 @@ export function addedWorlds(dir, { worlds = [] } = readJson(path.join(dir, 'rele
       if (!Object.hasOwn(w.files, name) || fileFault(name)) return null;
       try { const bytes = fs.readFileSync(path.join(folder, name)); return hashBytes(bytes) === w.files[name] ? bytes : null; } catch { return null; }
     };
-    const { name, about, wrong } = readAbout(read('world.json')), ready = !wrong.length && Object.hasOwn(w.files, 'thumb.jpg') && Object.hasOwn(w.files, 'index.js');
-    return { id: w.id, component: w.component, from: w.from, own: w.own === true, folder, names: Object.keys(w.files), name: ready ? name : null, about: ready ? about : null, read };
+    const { name, about, sound, wrong } = readAbout(read('world.json')), ready = !wrong.length && Object.hasOwn(w.files, 'thumb.jpg') && Object.hasOwn(w.files, 'index.js');
+    return { id: w.id, component: w.component, from: w.from, own: w.own === true, folder, names: Object.keys(w.files), name: ready ? name : null, about: ready ? about : null, sound, read };
   });
 }

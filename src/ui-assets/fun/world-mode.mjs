@@ -4,6 +4,7 @@
 import { projectOf } from './ask.mjs';
 import { choiceOf } from './world-choice.mjs';
 import { PLAIN, addressOf } from './world-draw.mjs';
+import { soundSwitch } from './sound-switch.mjs';
 import { closedWords, worldPage } from './world-page.mjs';
 
 const KEPT = 'hb-fun-world', STAGE = '/hb-ui/fun/stage/';
@@ -43,8 +44,9 @@ export async function worldMode({ stage, changed }) {
   projects.addEventListener('change', () => { const next = projects.value; projects.value = addressOf(project); keep(world.id); location.assign(next === addressOf() && world.project ? next : `${next}?world=${encodeURIComponent(world.id)}`); });
   const system = matchMedia('(prefers-color-scheme: light)'), theme = () => document.documentElement.dataset.theme;
   const look = () => (['light', 'dark'].includes(theme()) ? theme() : system.matches ? 'light' : 'dark');
+  const sound = soundSwitch({ background: world.sound, changed });
   const over = worldPage({
-    world, project, makeDoor: door.makeDoor, finishedWork: finished.finishedWork, changed, closed,
+    world, project, makeDoor: door.makeDoor, finishedWork: finished.finishedWork, sound, changed, closed,
     door: { address: told.frame, look: look(), still: matchMedia('(prefers-reduced-motion: reduce)').matches, walls: '.fun-top>*,.fun-lost,.fun-head,.fun-card,.fun-tabs,.fun-part,.fun-time' },
     frame() {
       const frame = document.createElement('iframe');
@@ -61,6 +63,7 @@ export async function worldMode({ stage, changed }) {
   const named = (target) => { const did = target.closest?.('[data-key^="did:"]'); return target.closest?.('[data-choose]')?.dataset.choose ?? (did && `task:${did.dataset.key.slice((project === null ? 'did:' : `did:${project}:`).length)}`); };
   stage.addEventListener('click', (e) => {
     if (!over.shown || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest('[data-sound]')) { sound.press(); return; }
     const id = named(e.target), open = e.target.closest('[data-open]')?.dataset.open;
     if (id === undefined || id === null) { if (['all', 'done', 'fold'].includes(open)) over.show(open); return; }
     e.preventDefault();

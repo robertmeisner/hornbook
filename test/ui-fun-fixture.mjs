@@ -84,7 +84,7 @@ export function addWorld(p, id) {
 // taken from the real folder; `json: null` leaves out what a world says about itself.
 export function worldsFolder(name, own = {}, { shipped = ['_template'] } = {}) {
   const from = path.join(import.meta.dirname, '..', 'components', 'fun-worlds'), folder = path.join(TEST_TMP, `worlds-${name}`);
-  for (const part of ['frame.html', 'STATE.md', 'sample.js', 'stage', 'three', 'tools', ...shipped.map((id) => `worlds/${id}`)]) fs.cpSync(path.join(from, part), path.join(folder, part), { recursive: true });
+  for (const part of ['frame.html', 'STATE.md', 'sample.js', 'sounds', 'stage', 'three', 'tools', ...shipped.map((id) => `worlds/${id}`)]) fs.cpSync(path.join(from, part), path.join(folder, part), { recursive: true });
   for (const [id, { js = '', json = { name: `The ${id}`, about: `A world of the test called ${id}.` } }] of Object.entries(own)) {
     const at = path.join(folder, 'worlds', id);
     fs.mkdirSync(at, { recursive: true });

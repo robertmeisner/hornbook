@@ -126,10 +126,10 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
     } finally { await flat.close(); }
   });
 
-  test('a world chosen for all projects opens the first that has it, and the page around it keeps its finished work, its look and the newer-release notice', async (t) => {
+  test('a world chosen for all projects stays with all of them, and the page around it keeps its finished work, its look and the newer-release notice', async (t) => {
     const { time, mill, page } = await busy(t, 'chosen');
     const chosen = await open(`${page.url}live`, (see) => see(() => { const a = document.querySelector('#fun-choice [data-world="_template"]'); return a && a.href; }));
-    assert.equal(chosen, `${page.url}p/shop/live?world=_template`);
+    assert.equal(chosen, `${page.url}live?world=_template`);
     await open(chosen, async (see) => {
       await see(() => document.querySelector('html.over-world') && document.querySelector('.fun-signs-of'));
       const found = await see(() => {
@@ -177,7 +177,7 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
     });
   });
 
-  test('DH-2948: another project chosen inside a world opens in the same world, and after a look at all projects the next one does too', async (t) => {
+  test('DH-2948: another project chosen inside a world opens in the same world, and so do all projects and the next one', async (t) => {
     const { page } = await busy(t, 'stays');
     await remember(page, '_template');
     const inWorld = () => { const pick = document.getElementById('fun-project'); return document.querySelector('html.over-world') && document.querySelector('.fun-signs-of') && { pick: pick?.checkVisibility() ?? false, at: pick?.value, shown: document.querySelector('#fun-choice>summary').innerText.replace(/\s+/g, ' ').trim(), kept: localStorage.getItem('hb-fun-world') }; };
@@ -191,10 +191,12 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
       await see(to('fun-project', '/p/mill/live'));
       assert.equal((await across(see, at('/p/mill/live?world=_template', inWorld))).at, '/p/mill/live', 'and the other project can be chosen again');
       await see(to('fun-project', '/live'));
-      assert.deepEqual(await across(see, at('/live', around)), { ...beside, kept: '_template' }, 'all projects are the plain page, and the choice is kept');
+      assert.deepEqual(await across(see, at('/live?world=_template', inWorld)), { pick: true, at: '/live', shown: '3D worlds Example world', kept: '_template' }, 'all projects stay in the world');
+      await see(to('fun-project', '/p/shop/live'));
+      assert.equal((await across(see, at('/p/shop/live?world=_template', inWorld))).at, '/p/shop/live', 'and so does the next project');
+      await see(() => { document.querySelector('.fun-back').click(); return true; });
+      await across(see, at('/p/shop/live?world=plain', around));
       assert.equal(await see(() => (document.getElementById('fun-project').checkVisibility() ? 'two' : 'one')), 'one', 'beside the menu one choice of project is enough');
-      await see(to('project-switcher', '/p/shop/live'));
-      assert.equal((await across(see, at('/p/shop/live', inWorld))).at, '/p/shop/live', 'the next project opens in the last world');
     });
   });
 

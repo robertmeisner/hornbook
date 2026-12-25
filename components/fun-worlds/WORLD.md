@@ -16,6 +16,9 @@ look page of the next chapter is quicker. How a finished world is shared, and ho
 
 All worlds are told the same facts in the same form. [STATE.md](STATE.md) lists them: read its first page before you go on.
 
+A world that comes with hb can also be asked to show **several projects at once**. The facts keep their form, and there are more of them: several hundred open tasks, numbers such as `mill:BK-12`, and tasks at Landing that belong to
+another landing than the one you are told. "Several projects at once" in STATE.md lists what is different, and the moment `several` of the look page shows it. A world that a project added shows that project only.
+
 ## Your first world
 
 You need `hb`, Node.js 24 or newer, and a browser that can draw 3D. You need no project, no copy of hb's source, no account and no connection to the internet. Any folder will do.
@@ -39,7 +42,7 @@ For a folder with several worlds in it, each in a folder of its own, `hb world l
 | Word in the address | What it does |
 | --- | --- |
 | `world` | The name of the folder, where there are several worlds |
-| `moment` | `quiet`, `usual` or `busy`; `failed`: things went wrong; `begun`: one task and nothing finished; `past`: an hour that has passed; `pile`: far more open tasks than in the busy hour; `day`: one day that plays by itself |
+| `moment` | `quiet`, `usual` or `busy`; `failed`: things went wrong; `begun`: one task and nothing finished; `past`: an hour that has passed; `pile`: far more open tasks than in the busy hour; `several`: two projects as one picture, with several hundred open tasks; `day`: one day that plays by itself |
 | `look` | `dark` or `light` |
 | `calm` | `calm=1`: the eye does not go for a flight by itself, good for pictures |
 | `still` | `still=1`: as for a person who wants less motion |
@@ -404,7 +407,8 @@ The stage does the rest. It writes the words, chooses who gets a label when ther
   (`fast`) up to 15 moments come in a second. `stamp` and `sparks` can take that. A big show leaves one out while the last still plays.
 - **Many equal moments make one big show.** `nth` counts the moments of one kind at one place within a breath. Show number 1 large and the others small, or eight agents that stop in
   one second become one white spot. An agent that ended is no longer in `state.agents`, but your cast still knows where it was. Leave out a kind of moment you do not know.
-- **It grows with the work.** Try no agent and twenty, one task and a hundred and thirty: a pile looks like a pile and still fits.
+- **It grows with the work.** Try no agent and twenty, one task and four hundred: a pile looks like a pile and still fits. Where hundreds of things stand, give each a simpler shape, so that the picture
+  stays under the [limits](#limits).
 - **Both looks are made**, not only the dark one. The light one is a page of pale lilac, not white fog.
 - **In reduced motion nothing travels, sways or pulses**, and every fact is still there. The kit does this for you. Your own motion does it too if it follows `kit.t`.
 

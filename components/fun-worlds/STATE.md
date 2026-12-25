@@ -7,7 +7,7 @@ show(state, { work, flows, since, moments, past, fast, instant })
 ```
 
 You need nothing else, and you never work a fact out yourself. How a world is written is told in [WORLD.md](WORLD.md). [sample.js](sample.js) holds an invented bakery
-in exactly this form: seven standing moments and one day.
+in exactly this form: eight standing moments and one day.
 
 | Handed to `show` | What it is |
 | --- | --- |
@@ -97,7 +97,7 @@ The second column says what a fact can be:
 
 | Fact | What it can be | What it means |
 | --- | --- | --- |
-| `key` | text | Its short name. Another key is another project |
+| `key` | text | Its short name. Another key is another project. Empty: [several projects at once](#several-projects-at-once) |
 | `name` | text | Its name for people |
 | `release` | text, or null | The version that is out now |
 | `needsYou` | number, or null | How many things wait for the person |
@@ -289,6 +289,19 @@ Each kind adds what is named here, and nothing else.
 | `landing-step` | `step`: number | The landing is at its next step |
 | `release` | `version`: text; `tasks`: list of text | A new version is out, with these tasks where they are known |
 | `needs` | `count`: number | Something more waits for the person |
+
+## Several projects at once
+
+A person with several projects can look at all of them together. A world is then told one joined picture in the same form, so you draw it like that of one project. The sample has it as the moment `several`. This is different:
+
+- `state.project` has an empty `key` and the name “All projects”. Its `release` is `null` when the projects do not all use the same version, and its `needsYou` is the sum.
+- Every number of a task begins with the key of its project: `mill:BK-12`. Two projects may both have a BK-12, and these are two tasks. The names of tasks, agents and finished work
+  follow: `task:mill:BK-12`, `agent:mill:a1`, `finished.get('mill:BK-12')`. Take a number as a whole. Only the first `:` of a name parts the kind of thing from the rest.
+- `landing` is one landing, also when several go on: a failed one before a running one, and then the oldest. Its `words` say how many others there are. The tasks of those stand at the
+  station `landing` too, but not in `landing.tasks`.
+- `others` is empty, because every project is in the picture already.
+- What cannot be read of one project is missing, and the page names it. The other projects are told all the same.
+- There may be several hundred open tasks and some thousand finished ones.
 
 ## The past
 

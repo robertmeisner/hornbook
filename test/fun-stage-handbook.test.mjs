@@ -117,7 +117,7 @@ test('every word for the address of the look page, and every moment, is one the 
 
 // ----- the facts -----
 test('every sample moment and every step of the sample day has the facts of STATE.md and no others', () => {
-  assert.deepEqual(Object.keys(moments), ['quiet', 'usual', 'busy', 'failed', 'begun', 'past', 'pile']); assert.equal(STATIONS.length, 10);
+  assert.deepEqual(Object.keys(moments), ['quiet', 'usual', 'busy', 'failed', 'begun', 'past', 'pile', 'several']); assert.equal(STATIONS.length, 10);
   for (const [name, scene] of scenes) {
     assert.deepEqual(wrongScene(scene, name), []); assert.deepEqual(scene.state.stations.map((s) => s.key), STATIONS, name);
     const { list, days } = finishedWork(scene.finished); assert.ok(list.length >= scene.state.done.listed, name);

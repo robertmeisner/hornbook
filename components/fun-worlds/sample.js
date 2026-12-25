@@ -1,8 +1,9 @@
 // sample.js: an invented bakery to try a world with, in the form of STATE.md. No name, number or title in it is real. Pure: no page, no clock.
 //
-// `moments` holds seven standing moments: quiet, usual, busy, failed, begun (a project that has just started), past (an hour that has passed, of which
-// less is recorded) and pile (much more open work than usual). `day` is one day for the replay: what a stage is shown, one after another. Everything
-// has the form { state, flows, moments, finished }: hand the first three to stage.show(), and finishedWork(finished) once, when the list is another one.
+// `moments` holds eight standing moments: quiet, usual, busy, failed, begun (a project that has just started), past (an hour that has passed, of which
+// less is recorded), pile (much more open work than usual) and several (two projects shown as one, with several hundred open tasks). `day` is one day
+// for the replay: what a stage is shown, one after another. Everything has the form { state, flows, moments, finished }:
+// hand the first three to stage.show(), and finishedWork(finished) once, when the list is another one.
 import { finishedWork } from './stage/finished.js';
 
 const MINUTE = 6e4, HOUR = 60 * MINUTE, OPENS = Date.parse('2026-03-03T08:00:00Z');
@@ -53,7 +54,7 @@ function landingOf(l, time) {
   if (!l) return null; const failed = l.failed ?? [], what = `A landing of ${many(l.tasks.length, 'task')}`, left = l.failed ? null : l.left ?? null;
   return { id: 'landing', key: l.tasks.join('+'), tasks: l.tasks, steps: LANDING, step: l.step, stepName: LANDING[l.step],
     tests: { done: l.passed, total: 240, failed }, share: l.passed / 240, minutes: Math.round((time - l.from) / MINUTE), minutesLeft: left, failed,
-    words: failed.length ? `${what} has a failed test: ${failed.join(', ')}` : `${what} has passed ${l.passed} of 240 test files` };
+    words: `${what} has ${failed.length ? `a failed test: ${failed.join(', ')}` : `passed ${l.passed} of 240 test files`}${l.also ?? ''}` };
 }
 const OTHERS = [{ key: 'mill', name: 'Old mill', release: '3.1', needsYou: 0, agents: 2, stopped: 0, landing: false, failed: 0, open: 9, done: 41 },
   { key: 'orchard', name: 'Orchard', release: null, needsYou: 1, agents: 0, stopped: 1, landing: false, failed: 0, open: 4, done: null }];
@@ -101,26 +102,30 @@ function flowsOf(moves, time) {
   return [...ways.values()].sort((a, b) => b.count - a.count);
 }
 
-// ----- the seven standing moments -----
-/** here: how many tasks stand where; at: which of them have an agent, as [station, step, minutes, more]; went: how many went along which way. */
-function standing({ here, at = [], landing = null, went = {}, first = 72, past = false, time = OPENS + 100 * MINUTE, ...more }) {
+// ----- the eight standing moments -----
+/** here: how many tasks stand where; at: which of them have an agent, as [station, step, minutes, more]; went: how many went along which way;
+ * name: the number of the n-th task; source: what is finished. */
+function standing({ here, at = [], landing = null, went = {}, first = 72, past = false, time = OPENS + 100 * MINUTE,
+  name = key, source = list, ...more }) {
   const tasks = new Map(), used = new Set(), moves = []; let n = first;
   for (const [station, count] of Object.entries(here)) for (let i = 0; i < count; i++, n++) {
     const later = past ? finished.get(key(n)) : null;               // what was open then is finished now, under the same title
-    tasks.set(key(n), { title: later?.title ?? title(n), station, priority: later?.priority ?? PRIORITIES[n % 5], since: time - (5 + n % 50) * MINUTE });
+    tasks.set(name(n), { title: later?.title ?? title(n), station, priority: later?.priority ?? PRIORITIES[n % 5], since: time - (5 + n % 50) * MINUTE });
   }
   const at0 = (station) => [...tasks].filter(([, t]) => t.station === station).map(([k]) => k);
   const agents = at.map(([station, step, minutes, extra], i) => { const free = at0(station), task = extra?.with ?? free.find((k) => !used.has(k)) ?? free[0];
-    used.add(task); return { run: `a${i + 1}`, task, workflow: station === 'refine' ? 'groom' : 'task', step, from: time - (minutes + step * 9) * MINUTE,
-      stepFrom: time - minutes * MINUTE, quiet: i % 4, ...extra }; });
+    used.add(task); return { run: `${task.slice(0, task.indexOf(':') + 1)}a${i + 1}`, task, workflow: station === 'refine' ? 'groom' : 'task', step,
+      from: time - (minutes + step * 9) * MINUTE, stepFrom: time - minutes * MINUTE, quiet: i % 4, ...extra }; });
   for (const [way, count] of Object.entries(went)) { const [from, to] = way.split('>'), known = at0(to);
     for (let i = 0; i < count; i++) {
-      moves.push({ time: time - (count - i) * 2.5 * MINUTE, task: known[i % (known.length || 1)] ?? key((past ? first - 1 : 60) - i), from, to });
+      moves.push({ time: time - (count - i) * 2.5 * MINUTE, task: known[i % (known.length || 1)] ?? name((past ? first - 1 : 60) - i), from, to });
     } }
   const l = landing && { from: time - 12 * MINUTE, step: 1, tasks: at0('landing'), ...landing };
-  const state = stateOf({ time, tasks, agents, landing: l, moves, ...more });
-  return { state: past ? forgotten(state) : state, flows: flowsOf(moves, time), moments: [], finished: more.work ? [] : list };
+  const state = stateOf({ time, tasks, agents, landing: l, moves, work: finishedWork(source), ...more });
+  return { state: past ? forgotten(state) : state, flows: flowsOf(moves, time), moments: [], finished: source };
 }
+// Two projects with the same numbers, as a world is told of all projects: see "Several projects at once" in STATE.md.
+const TWO = ['bakery', 'mill'], ofTwo = (n) => `${TWO[n % 2]}:${key(n >> 1)}`;
 const spread = (station, steps) => steps.map((step, i) => [station, step, 3 + i * 4]);
 
 export const moments = {
@@ -137,7 +142,7 @@ export const moments = {
     landing: { passed: 131, failed: ['oven-door.test'] },
     at: [...spread('refine', [1]), ['build', 0, 14, { stopped: 'the oven did not answer', quiet: 14 }], ...spread('build', [0, 2]), ...spread('review', [1])],
     went: { 'ready>build': 3, 'build>review': 2, 'review>build': 2, 'waiting>landing': 3 } }),
-  begun: standing({ here: { idea: 2, refine: 1 }, at: [['refine', 0, 2]], went: { 'idea>refine': 1 }, first: 1, work: finishedWork([]),
+  begun: standing({ here: { idea: 2, refine: 1 }, at: [['refine', 0, 2]], went: { 'idea>refine': 1 }, first: 1, source: [],
     release: null, others: [], project: { key: 'tea-room', name: 'Tea room' } }),
   past: standing({ past: true, time: OPENS - 89 * HOUR, first: 53, release: '1.3', others: [],
     here: { idea: 3, refine: 1, ready: 2, build: 3, waiting: 1, landing: 2, accept: 1 }, landing: { passed: 0 },
@@ -146,6 +151,12 @@ export const moments = {
   pile: standing({ here: { idea: 12, refine: 6, ready: 90, build: 12, review: 6, waiting: 9, landing: 4, accept: 5 }, landing: { passed: 0, left: 16 },
     at: [...spread('refine', [0, 1, 1, 2]), ...spread('build', [0, 0, 2, 0, 0, 2, 0, 0, 0, 2]), ...spread('review', [1, 3, 4, 1])],
     went: { 'refine>ready': 14, 'ready>build': 9, 'build>review': 8, 'review>build': 5, 'review>waiting': 5, 'waiting>landing': 4 } }),
+  several: standing({ here: { idea: 120, refine: 14, ready: 160, build: 24, review: 12, waiting: 18, landing: 10, accept: 12 }, first: 144, name: ofTwo,
+    needsYou: 3, source: TWO.flatMap((project) => list.map((t) => ({ ...t, id: `${project}:${t.id}` }))), project: { key: '', name: 'All projects' },
+    release: null, others: [], landing: { passed: 60, left: 12, tasks: [492, 494, 496, 498, 500].map(ofTwo), also: '; 1 other landing is under way' },
+    at: [...spread('refine', [0, 1, 1, 2, 0]), ...spread('build', [0, 0, 2, 0, 0, 2, 0, 0, 0, 2, 0, 0]), ...spread('review', [1, 3, 4, 1, 1])],
+    went: { 'idea>refine': 12, 'refine>ready': 14, 'ready>build': 18, 'build>review': 16, 'review>build': 7, 'review>waiting': 10,
+      'waiting>landing': 10, 'accept>done': 6 } }),
 };
 
 // ----- the day -----

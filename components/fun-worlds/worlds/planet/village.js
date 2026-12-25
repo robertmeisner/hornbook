@@ -40,7 +40,7 @@ export class Village {
       const [p, a, yaw, size] = STANDS[key];
       return new THREE.Vector3(x, y, z).applyMatrix4(stand(p, a, 0, yaw, size, M));
     };
-    this.chimneys = { build: roof('build', 0.62, 1.8, -0.28), refine: roof('refine', 0, 2.4, 0) };
+    this.chimney = roof('build', 0.62, 1.8, -0.28);
     this.stations = Object.fromEntries(
       Object.entries(STATIONS).map(([key, { name, at: place, ...s }]) => [
         key,
@@ -101,7 +101,7 @@ export class Village {
     }
     posts.end();
   }
-  /** Chimneys smoke while somebody works in the house, the engine while it drives. */
+  /** The chimney of the saw mill smokes while somebody builds, the engine while it drives. */
   #steam(dt) {
     const { kit, clouds, train, state } = this;
     if (kit.still) return;
@@ -114,10 +114,8 @@ export class Village {
     if (this.smoke < 0.2) return;
     this.smoke = 0;
     if (train.driving) clouds.steam(train.chimney(A), { size: 0.15, seconds: 1.7, up: 0.6 });
-    for (const [key, chimney] of Object.entries(this.chimneys)) {
-      const busy = state.agents.filter((a) => a.station === key && !a.stopped).length;
-      if (kit.random() < busy * 0.14) clouds.steam(chimney, { size: 0.13 + 0.012 * Math.min(8, busy), seconds: 2.6, up: 0.65 });
-    }
+    const busy = state.agents.filter((a) => a.station === 'build' && !a.stopped).length;
+    if (kit.random() < busy * 0.14) clouds.steam(this.chimney, { size: 0.13 + 0.012 * Math.min(8, busy), seconds: 2.6, up: 0.65 });
     if (train.landing && state.project.release && kit.random() < 0.25)
       clouds.steam(pointAt(PAD.p + 3, 40, 0.35, A), { size: 0.11, seconds: 1.5, up: 0.25, wild: 0.3 });
   }

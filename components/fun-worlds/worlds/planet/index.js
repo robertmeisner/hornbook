@@ -119,7 +119,7 @@ class Planet {
       { landing, ...stations } = this.stations;
     const named = [
       ...Object.values(stations),
-      state.landing ? this.train.tell((p) => this.hides(p)) : landing,
+      state.landing ? this.train.tell(this.camera.position) : landing,
       ...robots.things,
       ...(state.project.needsYou ? [robots.waiter] : []),
       ...this.others.things,

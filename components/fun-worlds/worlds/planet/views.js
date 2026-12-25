@@ -19,6 +19,13 @@ export function hidden(eye, point) {
   if (along <= 0 || near >= SIGHT) return false;
   return far > along - Math.sqrt(SIGHT - near) + 0.1;
 }
+/** Is a train there behind the planet, or so little over its far side that robots and houses stand before it? */
+export function trainHidden(eye, point) {
+  const { x, y, z } = point,
+    far = Math.hypot(x - eye.x, y - eye.y, z - eye.z),
+    past = (x * (x - eye.x) + y * (y - eye.y) + z * (z - eye.z)) / far; // how far beyond the edge of the planet
+  return hidden(eye, point) || (past > 1.5 && x * x + y * y + z * z - past * past < (R + 0.9) ** 2);
+}
 /** The first sight: on a wide page the whole planet; on a phone the whole width of the railway with a train on it and all of the front down to the gate,
  * more from above, so that the yards are deep. */
 const homeView = (tall) =>

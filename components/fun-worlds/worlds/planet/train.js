@@ -5,6 +5,7 @@ import { PINK } from './material.js';
 import { skyward, stand } from './shape.js';
 import { trainParts } from './rail-shapes.js';
 import { engineAt, houseAt, landingName } from './stands.js';
+import { hidden, trainHidden } from './views.js';
 
 const WAGONS = 12,
   GAP = 7.7,
@@ -180,11 +181,13 @@ export class Train {
     lights.beam(this.at, V, 0.55, 0.2, red, 0.9, 'pillar');
     lights.glow(this.at, 2.4, red, 0.6, 'call');
     lights.glow(this.house, 0.7, red, 0.9, 'call');
+    if (this.thing.at === this.house) this.marks.ring(this.house, 1.75, red, -1.2);
   }
-  /** The landing as a thing. Behind the planet the train is not seen: then the station house speaks for it (see landingName). */
-  tell(hidden) {
+  /** The landing as a thing. Where the train is not seen the station house speaks for it (see landingName). eye: where one looks from. */
+  tell(eye) {
     const t = this.thing,
-      { house, side } = landingName(this.at, hidden, this.kit.marked('landing'), t.anchor);
+      sight = { away: trainHidden(eye, this.at), hidden: (point) => hidden(eye, point), over: this.kit.marked('landing') },
+      { house, side } = landingName(this.at, sight, t.anchor);
     t.at = house ? this.house : this.at;
     t.side = side;
     return t;

@@ -181,8 +181,11 @@ export class Robots {
     this.#draw(base, POSES.sign, { clock: kit.t, tint: ink.amber, eyes: LIVE, energy: 1, seed: 0.4 });
     this.#alarm(waiter.at, 1.25, ink.amber);
     waiter.at.set(0, 0.75, 0).applyMatrix4(base);
-    V.set(0, 1.05, 0.1).applyMatrix4(base);
-    this.heads.body.push([V.x, V.y, V.z, 0.35 * size]);
+    // its head and the sign in its hand
+    for (const x of [0, 1]) {
+      V.set(x, 1.05 + 0.1 * x, 0.1).applyMatrix4(base);
+      this.heads.body.push([V.x, V.y, V.z, 0.35 * size]);
+    }
   }
   /** What belongs to the work: a board at the school, a saw horse, a plaster on a tree that is repaired. */
   #bench(a, base, home) {

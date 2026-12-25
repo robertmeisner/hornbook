@@ -53,22 +53,23 @@ const CLEAR = 38, // degrees around the railway that the sign at the gate keeps 
   Q = {};
 /** The middle of the engine when it stands at an angle of the railway. */
 export const engineAt = (angle, out = {}) => pointAt(TRACK, angle, DECK + 0.62, out);
-/** The station house, which speaks for the train while the train is behind the planet. */
+/** The station house, which speaks for the train while the train is behind the planet or the village. */
 export const houseAt = (out = {}) => pointAt(HOUSE.p, HOUSE.a, 1.3, out);
 /**
- * Where the name of the landing hangs. at: the engine; hidden(point): is it behind the planet for the eye? over: somebody looks at the train itself.
+ * Where the name of the landing hangs. at: the engine; away: it is out of sight; hidden(point): is that behind the planet for the eye? over: somebody
+ * looks at the train itself.
  * Written into `anchor`; answers { house: does the station house speak for the train, side }.
  */
-export function landingName(at, hidden, over, anchor) {
+export function landingName(at, { away, hidden, over }, anchor) {
   const up = (point, h) => {
     const k = 1 + h / Math.hypot(point.x, point.y, point.z);
     anchor.x = point.x * k;
     anchor.y = point.y * k;
     anchor.z = point.z * k;
   };
-  if (hidden(at)) {
-    up(houseAt(Q), 0.6);
-    return { house: true, side: 'above' };
+  if (away) {
+    pointAt(TRACK + 8, HOUSE.a + 8, 0.3, anchor); // under the railway beside the house: nothing else has its name there
+    return { house: true, side: 'right' };
   }
   if (!over) {
     // under the railway, and never on the sign with the number of finished tasks

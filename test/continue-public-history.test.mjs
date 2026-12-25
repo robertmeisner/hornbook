@@ -1,0 +1,226 @@
+// scripts/export-public-history.mjs --continue: the published history goes on with one public commit per new private one (DH-2919).
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+
+const script = fileURLToPath(new URL('../scripts/export-public-history.mjs', import.meta.url));
+const root = fs.mkdtempSync(path.join(TEST_TMP, 'continue-history-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+// Private-looking values are joined at run time so this file itself scans clean.
+const NAME = 'qzjdoe';
+const ADDRESS = NAME + '@' + 'mailbox-private' + '.org';
+const NOREPLY = '1234+owner@users.noreply.github.com';
+const HOST = 'vexillo' + 'quorn';
+
+const git = (repo, ...args) => execFileSync('git', ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { cwd: repo, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
+const put = (repo, files) => {
+  for (const [name, body] of Object.entries(files)) {
+    const file = path.join(repo, name);
+    if (body === null) { fs.rmSync(file); continue; }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  }
+};
+let clock = 0;
+const commit = (repo, message, files, how = ['commit', '-q', '-m', message], email = ADDRESS) => {
+  put(repo, files);
+  git(repo, 'add', '-A');
+  clock++;
+  execFileSync('git', how, { cwd: repo, windowsHide: true, env: {
+    ...process.env, GIT_AUTHOR_NAME: 'Q Doe', GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: 'Q Doe', GIT_COMMITTER_EMAIL: email,
+    GIT_AUTHOR_DATE: `${1700000000 + clock * 100} +0100`, GIT_COMMITTER_DATE: `${1700000050 + clock * 100} -0200` } });
+  return git(repo, 'rev-parse', 'HEAD').trim();
+};
+const init = (name) => {
+  const repo = path.join(root, name);
+  fs.mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main');
+  return repo;
+};
+let sequence = 0;
+const fresh = (name) => path.join(root, `${name}-${++sequence}`);
+const list = (rows, dir = root) => {
+  const file = path.join(dir, `list-${++sequence}.tsv`);
+  fs.writeFileSync(file, rows.map((row) => [row].flat().join('\t') + '\n').join(''));
+  return file;
+};
+const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', windowsHide: true });
+
+// The private repository: two published commits, then an edit, a side branch, its merge and one more edit.
+const app = (over = {}) => Object.values({ head: 'head', host: `runs on ${HOST}`, next: 'next to it', gap1: 'a', gap2: 'b', gap3: 'c', tools: 'kit-public and acme-tool and kit',
+  beside: 'beside the tools', gap4: 'd', gap5: 'e', gap6: 'f', tail: 'tail', ...over }).join('\n') + '\n';
+const source = init('private');
+const p1 = commit(source, 'First', { 'app.txt': app(), 'README.md': 'private readme\n', 'internal/plan.md': 'plan one\n', 'internal/deep/more.md': 'more\n',
+  'docs/costs.md': 'cost report\n', 'image.bin': Buffer.from([0, 1, 2, 3]), 'gone.md': 'gone soon\n' });
+const p2 = commit(source, `Second by ${ADDRESS}`, { 'other.md': 'other\n' });
+git(source, 'checkout', '-q', '-b', 'side');
+const s1 = commit(source, 'Side work', { 'side.md': `side on ${HOST}\n` });
+git(source, 'checkout', '-q', 'main');
+const p3 = commit(source, 'Third names a private plan', { 'app.txt': app({ next: 'next to it, edited' }), 'internal/plan.md': 'plan two\n', 'README.md': 'private readme, edited\n', 'docs/costs.md': 'cost report two\n' });
+const m1 = commit(source, '', {}, ['merge', '-q', '--no-ff', '-m', 'Merge the side work', 'side']);
+const p4 = commit(source, `Fourth\n\nSeen on ${HOST}.`, { 'app.txt': app({ next: 'next to it, edited', tools: 'kit-public and acme-tool and kit, edited', beside: 'beside the tools, edited' }), 'internal/new.md': 'a new plan\n', 'gone.md': null });
+git(source, 'tag', '0.1.0');
+const news = [s1, p3, m1, p4];
+
+// The public repository: both published commits as the whole-history mode writes them, and one edit made only in public.
+const MAP = [[ADDRESS, NOREPLY], [HOST, 'buildhost']];
+git(source, 'branch', 'keep', 'main');
+git(source, 'update-ref', 'refs/heads/main', p2);
+const clone = path.join(root, 'public');
+const whole = path.join(root, 'whole.git');
+const first = run('--map', list(MAP), source, whole);
+assert.equal(first.status, 0, first.stdout + first.stderr);
+git(source, 'update-ref', 'refs/heads/main', 'keep');
+git(source, 'branch', '-q', '-D', 'keep');
+git(root, 'clone', '-q', whole, clone);
+const [q1] = git(clone, 'rev-list', '--reverse', 'main').trim().split('\n');
+const publicApp = fs.readFileSync(path.join(clone, 'app.txt'), 'utf8');
+const q2 = commit(clone, 'An edit made only in public', { 'app.txt': publicApp.replace('tail', 'tail, edited in public') }, undefined, NOREPLY);
+const COMMITS = [[p1, q1], [p2, q2]];
+const sourceState = () => git(source, 'for-each-ref') + git(source, 'count-objects', '-v') + git(source, 'status', '--porcelain');
+const before = sourceState();
+
+// One continuation: its result, the copy, the old and the new commit map.
+const go = ({ published = q2, commits = list(COMMITS), out = fresh('commits'), map = list(MAP), from = source, publicClone = clone, extra = [] } = {}) => {
+  const copy = fresh('copy');
+  const oldMap = fs.readFileSync(commits, 'utf8');
+  const r = run('--continue', published, '--commits', commits, '--commits-out', out, '--map', map, ...extra, from, publicClone, copy);
+  assert.equal(fs.readFileSync(commits, 'utf8'), oldMap, 'the old commit map is not changed');
+  return { r, copy, out };
+};
+const good = (options) => {
+  const done = go(options);
+  assert.equal(done.r.status, 0, done.r.stdout + done.r.stderr);
+  done.map = new Map(fs.readFileSync(done.out, 'utf8').trim().split('\n').map((l) => l.split('\t')));
+  done.show = (id, file) => git(done.copy, 'show', `${done.map.get(id)}:${file}`);
+  done.files = (id) => git(done.copy, 'ls-tree', '-r', '--name-only', done.map.get(id)).trim().split('\n');
+  return done;
+};
+const stopped = ({ r, copy, out }, reason) => {
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, reason);
+  assert.ok(!fs.existsSync(copy), 'no finished copy');
+  assert.ok(!fs.existsSync(out), 'no new commit map');
+  for (const word of [NAME, HOST]) assert.ok(!(r.stdout + r.stderr).includes(word), 'no private text in the output');
+};
+
+test('the published history goes on: one public commit for each new private one, the same ids every time', () => {
+  const { copy, out, map } = good();
+  assert.deepEqual([...map.keys()].sort(), [p1, p2, ...news].sort(), 'one new line for each new commit');
+  assert.ok(fs.readFileSync(out, 'utf8').startsWith(COMMITS.map((c) => c.join('\t') + '\n').join('')), 'the old lines come first');
+  git(copy, 'merge-base', '--is-ancestor', q2, 'main');
+  assert.equal(git(copy, 'rev-parse', 'main').trim(), map.get(p4));
+  assert.equal(git(copy, 'rev-list', '--count', `${q2}..main`).trim(), String(news.length));
+  for (const id of news) {
+    const parents = (repo, commitId) => git(repo, 'show', '-s', '--format=%P', commitId).trim().split(' ');
+    assert.deepEqual(parents(copy, map.get(id)), parents(source, id).map((p) => map.get(p)));
+    const facts = (repo, commitId) => git(repo, 'show', '-s', '--date=raw', '--format=%an <%ae> %ad|%cn <%ce> %cd|%B', commitId);
+    assert.equal(facts(copy, map.get(id)), facts(source, id).replaceAll(ADDRESS, NOREPLY).replaceAll(HOST, 'buildhost'));
+  }
+  const again = good();
+  assert.equal(git(again.copy, 'rev-parse', 'main'), git(copy, 'rev-parse', 'main'));
+  assert.equal(fs.readFileSync(again.out, 'utf8'), fs.readFileSync(out, 'utf8'));
+});
+
+test('the copy holds only main, with the public edit kept, private texts replaced and the cost report left out', () => {
+  const { copy, show, files } = good();
+  assert.equal(git(copy, 'for-each-ref', '--format=%(refname)').trim(), 'refs/heads/main');
+  assert.equal(fs.existsSync(path.join(copy, 'FETCH_HEAD')), false, 'no path of this computer is kept');
+  assert.equal(show(p4, 'app.txt'), app({ host: 'runs on buildhost', next: 'next to it, edited', tools: 'kit-public and acme-tool and kit, edited', beside: 'beside the tools, edited', tail: 'tail, edited in public' }));
+  assert.equal(show(m1, 'side.md'), 'side on buildhost\n');
+  assert.deepEqual(files(p4), ['README.md', 'app.txt', 'image.bin', 'internal/deep/more.md', 'internal/new.md', 'internal/plan.md', 'other.md', 'side.md']);
+  // No commit of the private repository is in the copy, and of its file versions only those that are public as they are.
+  const inCopy = new Set(git(copy, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)').trim().split('\n'));
+  for (const id of [p1, p2, ...news]) assert.ok(!inCopy.has(id), 'a private commit in the copy');
+  for (const place of [`${p3}:app.txt`, `${p4}:app.txt`, `${s1}:side.md`, `${p1}:docs/costs.md`, `${p3}:docs/costs.md`]) assert.ok(!inCopy.has(git(source, 'rev-parse', place).trim()), `${place} is in the copy`);
+});
+
+test('what is new on a list is gone from the first new commit on, also in and beside an edited line', () => {
+  const dir = fresh('lists');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'readme.txt'), 'public readme\n');
+  fs.writeFileSync(path.join(dir, 'message.txt'), 'Third, told for everybody\n');
+  const lists = { map: list([...MAP, ['kit', 'kit-public'], ['acme-tool', 'tool']], dir), extra: [
+    '--leave-out', list(['internal/', 'gone.md'], dir), '--public-files', list([['README.md', 'readme.txt']], dir), '--messages', list([[p3, 'message.txt']], dir)] };
+  const { copy, map, show, files } = good(lists);
+  for (const id of news) {
+    assert.deepEqual(files(id), ['README.md', 'app.txt', 'image.bin', 'other.md', ...([m1, p4, s1].includes(id) ? ['side.md'] : [])]);
+    assert.equal(show(id, 'README.md'), 'public readme\n');
+    // `kit-public` stays as it is, `kit` becomes it, and `acme-tool` is longer than the replacement `tool` in it.
+    assert.match(show(id, 'app.txt'), /^kit-public and tool and kit-public(, edited)?$/m);
+  }
+  assert.equal(show(p4, 'app.txt'), app({ host: 'runs on buildhost', next: 'next to it, edited', tools: 'kit-public and tool and kit-public, edited', beside: 'beside the tools, edited', tail: 'tail, edited in public' }));
+  assert.equal(git(copy, 'show', '-s', '--format=%B', map.get(p3)).trim(), 'Third, told for everybody');
+  const patches = git(copy, 'log', '-p', '-m', '--format=%B', `${map.get(p3)}..main`);
+  for (const word of ['acme', 'a new plan', 'private plan', HOST]) assert.ok(!patches.includes(word), `${word} is in the new commits`);
+  const inCopy = new Set(git(copy, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)').trim().split('\n'));
+  for (const place of [`${p3}:internal/plan.md`, `${p4}:internal/new.md`, `${p3}:README.md`]) assert.ok(!inCopy.has(git(source, 'rev-parse', place).trim()), `${place} is in the copy`);
+
+  // Two versions one after the other give the same commits as both at once.
+  const half = fresh('half');
+  git(root, 'clone', '-q', '--bare', source, half);
+  git(half, 'update-ref', 'refs/heads/main', m1);
+  const one = good({ ...lists, from: half });
+  const two = good({ ...lists, published: one.map.get(m1), commits: one.out, publicClone: one.copy });
+  assert.equal(git(two.copy, 'rev-parse', 'main'), git(copy, 'rev-parse', 'main'));
+});
+
+test('with nothing new to publish it says so and writes nothing', () => {
+  const done = good();
+  const { r, copy, out } = go({ published: done.map.get(p4), commits: done.out, publicClone: done.copy });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /nothing new/);
+  assert.ok(!fs.existsSync(copy) && !fs.existsSync(out));
+});
+
+test('a conflict stops with the commit and the path, and a public version of the file is the way out', () => {
+  const other = fresh('other-public');
+  git(root, 'clone', '-q', clone, other);
+  const q3 = commit(other, 'An edit in the way', { 'app.txt': publicApp.replace('next to it', 'next to it, in other words') }, undefined, NOREPLY);
+  const options = { published: q3, commits: list([[p1, q1], [p2, q3]]), publicClone: other };
+  const conflict = go(options);
+  stopped(conflict, new RegExp(`${p3}.*conflict`));
+  assert.match(conflict.r.stderr, /app\.txt/);
+  const version = path.join(root, 'app-public.txt');
+  fs.writeFileSync(version, 'decided by hand\n');
+  assert.equal(good({ ...options, extra: ['--public-files', list([['app.txt', 'app-public.txt']])] }).show(p4, 'app.txt'), 'decided by hand\n');
+});
+
+test('it stops when the published commit or an older private commit has no place in the commit map', () => {
+  stopped(go({ commits: list([[p1, q1]]) }), /published commit is not in the commit map/);
+  stopped(go({ commits: list([[p2, q2]]) }), new RegExp(`${p1}.*no place in the commit map`));
+});
+
+test('it stops for a list or a commit map inside the private repository, read or to be written', () => {
+  const stray = path.join(source, 'private-lists');
+  fs.mkdirSync(stray);
+  const reason = /inside the private repository/;
+  try {
+    stopped(go({ commits: list(COMMITS, stray) }), reason);
+    stopped(go({ map: list(MAP, stray) }), reason);
+    stopped(go({ out: path.join(stray, 'new.tsv') }), reason);
+    for (const option of ['--leave-out', '--public-files', '--messages']) stopped(go({ extra: [option, list([], stray)] }), reason);
+  } finally { fs.rmSync(stray, { recursive: true }); }
+});
+
+test('it stops for a list it cannot use and names the line, never the text', () => {
+  stopped(go({ extra: ['--leave-out', path.join(root, 'missing.tsv')] }), /cannot read the --leave-out file/);
+  stopped(go({ map: list([...MAP, [`${HOST} without a tab`]]) }), /line 3/);
+  stopped(go({ extra: ['--public-files', list([['README.md', `${HOST}.txt`]])] }), /--public-files file line 1/);
+  stopped(go({ extra: ['--messages', list([['0'.repeat(40), 'message.txt']])] }), /--messages file line 1/);
+  const taken = list([]);
+  const { r } = go({ out: taken });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--commits-out.*already exists/);
+  assert.equal(fs.readFileSync(taken, 'utf8'), '');
+});
+
+// Runs last: node:test runs a file's top-level tests in order.
+test('the private repository is the same after every run', () => {
+  assert.equal(sourceState(), before);
+});

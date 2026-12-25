@@ -26,7 +26,7 @@ import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
 import { runsElsewhere } from './run-elsewhere.mjs';
-import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, pausedOnQuota, quotaCustodyRefusal, recordLockHolder, releaseStaleRun, resolveTaskLaunch, resumeFirst, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
+import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, economyStart, goneAnswer, journalLines, ownerGone, pausedOnQuota, quotaCustodyRefusal, recordLockHolder, releaseStaleRun, resolveTaskLaunch, resumeFirst, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
@@ -47,6 +47,7 @@ import { shellFolder } from './claude-config.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { flowLines, flowPart } from './flow-pace.mjs';
 import { buildRoles, ECONOMY_ROLES, economyFull, economyHolders, economyOptions, economyStartWords, poolDir, poolWaiting } from './pump-economy.mjs';
+import { economyLines } from './economy-savings.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
@@ -195,6 +196,7 @@ export function launchOutcomes(project) {
 //   launches(since, ended?) -> { tasks, unnamed, workflows }: launchingTasks(since, ended), the launches Archon has not named yet as { name, pid },
 //   and Map(task -> workflow) of the recent launch rows that name one (optional; a launch without one has no readable workflow)
 //   under economy only: poolWaiting() -> the roles of the live waiting records in the agent pool folder, or throws when unreadable
+//   economyLines?(profile) -> the savings and small repairs an economy pump names after its start line; optional (DH-2925)
 //   holds?(workflow) -> the provider-route holds that workflow uses, [] when none; optional, and without it nothing is held
 //   quota() -> { readings, workflows } or absent (no pacing): the subscription rows and the accounts each workflow uses
 //   saveQuota(readings) -> records the readings in the project state folder
@@ -2272,6 +2274,7 @@ export function projectIo(project, actor, economy) {
     running: (options) => runningTasks(project, options)?.running ?? null,
     launches: (since, ended) => { const workflows = new Map(); return { tasks: launchingTasks(project, since, workflows, ended), unnamed: launchesInProgress(project), workflows }; },
     poolWaiting: () => poolWaiting(poolDir(project)),
+    economyLines: (profile) => economyLines(project, actor, profile, { start: () => economyStart(project, profile), read: (args) => taskScript(project, args) }),
     // The same holds hb run admits against: this project's state folder and Archon's own run list, read for one workflow.
     holds(workflow) {
       let steps;
@@ -2410,6 +2413,7 @@ export async function pump(project, actor, {
     const limit = once ? 1 : cycles;
     const memo = { said: new Set(), tried: new Set(), refused: new Map() };
     say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (${economy ? economyStartWords(economy, builds) : `builds ${builds}, grooms ${grooms}`}${total === undefined ? '' : `, total ${total}`}${land ? ', approving clean grooms under pumpConfirm and landing the tasks at VERIFY' : ''})`);
+    if (economy) for (const line of io.economyLines?.(profile) ?? []) say(line);
     const seen = startState(drift(), economy);
     let places = { builds: null, grooms: null }, why = null;
     let scheduled = limit;

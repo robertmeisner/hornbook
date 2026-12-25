@@ -13,9 +13,10 @@ Add `agentPool` to the project's `hornbook.json`:
 - `total` is a whole number from 1 to 64: at most that many agent steps of this project run at once.
 - `roles` is optional. Each of its keys, `build`, `small-fix`, `review` and `refine`, is a whole number from 1 to `total` and caps that role on its own; a role without a key waits only on `total`.
 - `continue` is optional and lets a Codex agent continue another run's idle conversation of the same step; see [continuing an idle Codex conversation](agent-pool-continue.md).
+- `lessThinking` is optional and says for which tasks [Economy mode](pump-economy.md#what-it-saves) starts a build one thinking level lower: `"S"` (size S, the default), `"M"` (sizes S and M) or `"off"`. Any other value is refused with these three named. It changes nothing without Economy mode. Set it only when every hb that serves the project knows the key, because an older hb refuses the whole setting.
 - Any other key, `other` included, a `total` of 0 or a value that is not a whole number is refused with a message that names `agentPool`, and nothing is launched.
 
-Without `agentPool` nothing changes: the launch keeps the environment it had before. The pool is read from the project's own `hornbook.json` when a run is launched, resumed, adopted or answered, so a change takes effect on the next of these.
+Without `agentPool` nothing changes: the launch keeps the environment it had before. The pool is read from the project's own `hornbook.json` when a run is launched, resumed, adopted or answered, so a change takes effect on the next of these (`lessThinking` on the next launch).
 
 ## Choosing the numbers
 

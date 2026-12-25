@@ -43,17 +43,21 @@ An open page asks about once a second, and not at all while its tab is hidden. A
 
 A project can switch on the optional component `fun-worlds`: run `hb component enable fun-worlds`, then `hb upgrade`. After that **Worlds** stands at the top of Fun mode. It lists the plain page and each world with a small picture, its name and one sentence. This browser remembers your choice, and `/fun?world=<name>` opens one world directly. `hb component disable fun-worlds` and `hb upgrade` take the worlds away again.
 
-The worlds that come with hb:
-
-- **First Light:** the work is white light that runs through rings of cut gems, your open tasks, into a glass prism, the landing, and leaves it as a galaxy with one star for each finished task; birds of light are the agents.
-
 - **What you need:** a browser that can draw 3D, on a computer with a graphics card for smooth movement. Nothing is copied into your project: the worlds come with hb itself.
 - **What you see:** the same facts as on the plain page. The world fills the window; over it stand the sentence, what needs a look, the last day with its replay, and **Finished work** with the search. Choose a thing in the world to read about it and open its page. **Everything here** lists agents, stations and the landing for the keyboard and for screen readers. **Hide the words** leaves only the world.
 - **One project at a time:** a world shows one project. Chosen while all projects are shown, it opens the first project that has worlds; the names at the top change to another. A project without the component shows its plain page.
 - **What a world cannot do:** it runs in a closed frame. It gets the facts of the page and nothing else, cannot reach the panel, your files or the internet, and cannot start, stop or change work.
 - **When it cannot go on:** if the browser cannot draw 3D, the graphics stop, or a world has a mistake or gives no sign for ten seconds, the plain page is back at once, and one sentence says which world and why. A world made to keep the browser busy without end can still make the page stand still; close the tab then.
 
-With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. The example world, a start for people who write one, is offered only while there is no other. How to write a world is told in [the handbook](../../components/fun-worlds/WORLD.md).
+The worlds that come with hb:
+
+- **Little winter planet:** the work as a small planet in winter, with robots that build, a train that lands the work and a tree for every finished task.
+- **City at night:** ideas come by boat, are built one storey per step and cross a bridge of lamps into the tower of the day, where every finished task is a lit window.
+- **The marble run:** every task is a marble that rolls through a music box machine, tended by little gnomes.
+- **The glowing reef:** open tasks are jellyfish at their stations, agents are small submarines, a whale carries the landing with one light for each test file, and finished tasks grow as coral on a hill, one head for each day.
+- **First Light:** the work is white light that runs through rings of cut gems, your open tasks, into a glass prism, the landing, and leaves it as a galaxy with one star for each finished task; birds of light are the agents.
+
+With reduced motion switched on in your system, worlds are told to keep still. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/fun?world=_template` opens it. How to write a world is told in [the handbook](../../components/fun-worlds/WORLD.md).
 
 ## What it does not do
 

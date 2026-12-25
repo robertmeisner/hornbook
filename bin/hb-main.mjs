@@ -532,7 +532,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const { formatView, parseView, viewReport } = await import('../src/metrics-cohorts.mjs');
       const { formatMetrics, iso, metricsReport, metricWindows, readMetricActivations, readMetricSources } = await import('../src/metrics.mjs');
       return withLocalGit(() => {
-        if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json', 'change', 'window-days', 'view', 'step', 'class', 'model'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
+        if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json', 'change', 'window-days', 'view', 'step', 'class', 'model', 'size'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
         const spec = parseView(opts);
         const named = opts.change !== undefined;
         if (!named && opts['window-days'] !== undefined) throw new Error('--window-days needs --change');

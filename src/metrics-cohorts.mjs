@@ -3,17 +3,20 @@
 // the named views set cohorts side by side on purpose. Reads only: retained releases, run records and the pinned ledger.
 import fs from 'node:fs';
 import path from 'node:path';
-import { taskSize } from '../components/backlog/lib/format.mjs';
+import { SIZE_CLASSES, taskSize } from '../components/backlog/lib/format.mjs';
+import { launchedText, rewriteEffort } from './archon.mjs';
 import { usdSum } from './costs.mjs';
 import { DAY, REPORT_SCHEMA, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
 import { LATER_FIX_MEASURES, repairLinks } from './metrics-later-fixes.mjs';
 import { qualityRows } from './metrics-quality.mjs';
 import { MODEL_CLASSES, modelClassOf, readProjectModelClasses } from './model-classes.mjs';
 import { parseNodes, providerProfileFacts } from './models.mjs';
+import { workflowFile } from './names.mjs';
 import { supportsSelection, variantText } from './provider-profiles.mjs';
 import { releasePath } from './project.mjs';
 import { firstTimeRound } from './runs.mjs';
 import { bareFileName, sha256 } from './util.mjs';
+import { parseDefinition } from './workflow-definitions.mjs';
 
 export const SPECIAL_COHORTS = ['unknown', 'mixed', 'none'];
 export const VIEWS = ['effort-ladder', 'class-ladder', 'provider'];
@@ -63,9 +66,26 @@ export function recordedProfile(...records) {
   return selected;
 }
 
+// The mapping with the level each step has in the text a run really started with (DH-2925).
+function atLevels(models, text, name) {
+  const levels = new Map(parseDefinition(text, name).nodes.map((n) => [stepOf(n.id), n.effort]));
+  return Object.fromEntries(Object.entries(models).map(([step, b]) => [step, { ...b, effort: levels.get(step) ?? b.effort }]));
+}
+const topEffort = (text) => /^effort:\s*(\S+)/m.exec(text)?.[1];
+
+// The mapping of a run without a profile whose card or Economy mode changed its effort: its launch kept no digest, so the
+// level it recorded is applied to the retained workflow and its recorded step levels must agree with the result.
+function changedModels(mapping, names, level) {
+  const name = names.find((n) => object(mapping.models?.[n]));
+  try {
+    const text = fs.readFileSync(workflowFile(mapping.dir, name), 'utf8').replace(/\r\n/g, '\n');
+    return { [name]: atLevels(mapping.models[name], rewriteEffort(text, { from: topEffort(text) ?? mapping.effort, to: level }), name) };
+  } catch { return null; }
+}
+
 // `chosen` holds the profile and workflow names the project's runs and launches selected in this release: every variant is
 // checked against its recorded bytes, and only those are parsed (DH-2885).
-function profileModels(mapping, release, names, profile, chosen) {
+function profileModels(mapping, release, names, profile, chosen, recorded) {
   const { retained, dir } = mapping;
   if (retained.id !== release || !label(profile.variant)) return null;
   if (!Object.hasOwn(mapping, 'profiles')) {
@@ -81,13 +101,20 @@ function profileModels(mapping, release, names, profile, chosen) {
   const [pick] = matches;
   const name = names.find(n => Object.hasOwn(pick.variants ?? {}, n));
   if (!name || (profile.workflow && profile.workflow !== name) || pick.variants[name] !== profile.variant) return null;
+  const models = pick.models?.[name];
   // The launcher hashes UTF-8 text after effort overrides. The variant digest uses hashFile's byte encoding.
   if (profile.source != null) {
     try {
-      if (sha256(variantText(dir, pick.id, name)) !== profile.source) return null;
+      const text = variantText(dir, pick.id, name), from = topEffort(text);
+      if (sha256(text) !== profile.source) {
+        // A text with only step levels proves no change; it stands when the run's recorded step levels all equal it.
+        if (!from) return recorded ? { [name]: models } : null;
+        const launched = launchedText(text, { from, source: profile.source });
+        return launched && { [name]: atLevels(models, launched, name) };
+      }
     } catch { return null; }
   }
-  return { [name]: pick.models?.[name] };
+  return { [name]: models };
 }
 
 // The cohorts of a project's runs and tasks: attached to the sources by readMetricSources.
@@ -102,13 +129,15 @@ export function readCohorts(project, { runs, launches, launchWorkflows, ledger }
   };
   for (const l of launches) choose(l.release, [launchWorkflows?.get(l), l.workflow], l.profile);
   for (const run of runs) choose(run.release, [run.workflowRaw, run.workflow], run.profile);
-  const mapped = (release, rawName, workflow, profile) => {
-    if (profile === false) return 'unknown';
-    const id = JSON.stringify([release, rawName, workflow, profile?.id, profile?.variant, profile?.workflow, profile?.source]);
+  // `level` is the effort a card or Economy mode gave the run; `recorded` says its record holds step levels to compare.
+  const mapped = (release, rawName, workflow, profile, { level = null, recorded = false } = {}) => {
+    if (profile === false || (level && !profile?.source && !recorded)) return 'unknown';
+    const id = JSON.stringify([release, rawName, workflow, profile?.id, profile?.variant, profile?.workflow, profile?.source, level, recorded]);
     if (perWorkflow.has(id)) return perWorkflow.get(id);
     const mapping = release && readMapping(project, release, mappings);
     const names = [rawName, workflow].filter(Boolean);
-    const models = profile && mapping ? profileModels(mapping, release, names, profile, chosen.get(release)) : mapping?.models;
+    const models = profile && mapping ? profileModels(mapping, release, names, profile, chosen.get(release), recorded)
+      : level && mapping ? changedModels(mapping, names, level) : mapping?.models;
     const found = object(models) && names.find(name => Object.hasOwn(models, name) && object(models[name]));
     let result = 'unknown';
     const missingProof = !profile && supportsSelection(mapping?.retained?.providerProfiles);
@@ -145,7 +174,8 @@ export function readCohorts(project, { runs, launches, launchWorkflows, ledger }
     ofRun.set(l.run, ofRun.has(l.run) && ofRun.get(l.run) !== key ? 'unknown' : key);
   }
   for (const run of runs) {
-    const key = mapped(run.release, run.workflowRaw, run.workflow, run.profile);
+    const recorded = object(run.bindings) && Object.values(run.bindings).some((b) => label(b?.effort));
+    const key = mapped(run.release, run.workflowRaw, run.workflow, run.profile, { level: run.changedEffort, recorded });
     run.cohort = key !== 'unknown' && key !== 'none' && contradicted(key, run.bindings) ? 'unknown' : key;
     ofRun.set(run.run, run.cohort);
   }
@@ -291,10 +321,11 @@ const sum = (list) => list.reduce((a, b) => a + b, 0);
 const stat = (values) => ({ value: values.length ? median(values) : null, sampleSize: values.length });
 const total = (values) => ({ value: values.length ? sum(values) : null, sampleSize: values.length });
 
+const SIZES = [...SIZE_CLASSES.map((c) => c.name), 'XL'];
 export function parseView(opts) {
-  const { view, step, model, class: cls } = opts;
+  const { view, step, model, class: cls, size } = opts;
   if (view === undefined) {
-    const stray = ['step', 'model', 'class'].find((key) => opts[key] !== undefined);
+    const stray = ['step', 'model', 'class', 'size'].find((key) => opts[key] !== undefined);
     if (stray) throw new Error(`--${stray} needs --view`);
     return null;
   }
@@ -310,7 +341,8 @@ export function parseView(opts) {
   }
   if (model !== undefined && !/^[^/\s]+\/\S+$/.test(model)) throw new Error('--model must be <provider>/<model>, such as claude/claude-opus-5-5');
   if (cls !== undefined && !MODEL_CLASSES.includes(cls)) throw new Error(`--class must be ${MODEL_CLASSES.join(', ')}`);
-  return { view, workflow, step: rest.join('.'), ...(model !== undefined && { model }), ...(cls !== undefined && { class: cls }) };
+  if (size !== undefined && !SIZES.includes(size)) throw new Error(`--size must be ${SIZES.join(', ')}`);
+  return { view, workflow, step: rest.join('.'), ...(model !== undefined && { model }), ...(cls !== undefined && { class: cls }), ...(size !== undefined && { size }) };
 }
 
 // One project's view: the runs of the step's workflow started in the window, grouped into columns by the step's binding.
@@ -326,9 +358,11 @@ export function cohortView(sources, [since, until], spec) {
     return s.class === spec.class ? { key: `${id} ${s.effort ?? 'unset'}`, column: { provider: s.provider, model: s.model, effort: s.effort } } : { skip: 'outside' };
   };
   const runs = sources.runs.filter((r) => r.workflow === spec.workflow);
+  const sized = (r) => !spec.size || (r.task && c.taskSize(r.task) === spec.size);
   const classified = new Map(runs.map((r) => [r, columnOf(r)]));
-  const inWindow = runs.filter((r) => since <= r.startedAt && r.startedAt < until);
-  const excluded = { unknownRuns: 0, outsideRuns: 0, unknownTasks: 0, mixedTasks: 0 };
+  const started = runs.filter((r) => since <= r.startedAt && r.startedAt < until);
+  const inWindow = started.filter(sized);
+  const excluded = { unknownRuns: 0, outsideRuns: 0, unknownTasks: 0, mixedTasks: 0, ...(spec.size && { otherSizeRuns: started.length - inWindow.length }) };
   const columns = new Map();
   for (const run of inWindow) {
     const { key, column, skip } = classified.get(run);
@@ -355,6 +389,17 @@ export function cohortView(sources, [since, until], spec) {
   const known = (items, field) => items.map((i) => i[field]).filter((v) => v !== null && v !== undefined);
   const usd = (items) => { const v = known(items, 'usd'); return { value: v.length ? usdSum(v) : null, sampleSize: v.length }; };
   const tokens = (items) => Object.fromEntries(['input', 'cacheRead', 'output'].map((f) => [f, total(known(items, f))]));
+  // What a finished task cost: every build it had, failed and repeated ones included, summed and divided by the tasks whose
+  // last build passed. A task with a build that recorded no figure is left out of that figure's sample.
+  const perTask = (tasks) => {
+    const finished = spec.workflow !== BUILD ? [] : [...tasks].map((id) => byTask.get(id))
+      .filter((list) => list.reduce((a, b) => (b.startedAt > a.startedAt ? b : a)).verdict === 'passed');
+    const mean = (figure) => {
+      const sums = finished.map((list) => list.map(figure)).filter((v) => v.every((n) => Number.isFinite(n))).map(sum);
+      return { value: sums.length ? sum(sums) / sums.length : null, sampleSize: sums.length };
+    };
+    return { tasks: finished.length, tokens: Object.fromEntries(['input', 'cacheRead', 'output'].map((f) => [f, mean((r) => r.usage[f])])), minutes: mean((r) => r.wallMs === null ? null : r.wallMs / 60000) };
+  };
   const result = [];
   for (const [key, { column, runs: members, tasks }] of [...columns].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))) {
     const eligible = members.filter((r) => r.checkApplicable !== false);
@@ -372,30 +417,34 @@ export function cohortView(sources, [since, until], spec) {
       usd: { step: usd(stepNodes), run: usd(members.map((r) => r.usage)) },
       tokens: { step: tokens(stepNodes), run: tokens(members.map((r) => r.usage)) },
       wallMs: stat(members.map((r) => r.wallMs).filter((n) => n !== null)),
+      perTask: perTask(tasks),
     });
   }
   return { since: iso(since), until: iso(until), columns: result, excluded };
 }
 
 export function viewReport(projects, windows, spec) {
-  const { view, workflow, step, model, class: cls } = spec;
-  return { schemaVersion: REPORT_SCHEMA, crossCohort: true, view, step: `${workflow}.${step}`, ...(model && { model }), ...(cls && { class: cls }),
+  const { view, workflow, step, model, class: cls, size } = spec;
+  return { schemaVersion: REPORT_SCHEMA, crossCohort: true, view, step: `${workflow}.${step}`, ...(model && { model }), ...(cls && { class: cls }), ...(size && { size }),
     projects: projects.map(({ project, sources }) => ({ project, coverage: sources.coverage, ...cohortView(sources, windows.current, spec) })) };
 }
 
 const cell = ({ value, sampleSize }) => `${value ?? 'unavailable'} (n=${sampleSize})`;
-const tokenCell = (t) => ['input', 'cacheRead', 'output'].map((f) => `${f} ${cell(t[f])}`).join(', ');
+// A mean is written with at most one decimal; the JSON keeps the exact number.
+const meanCell = ({ value, sampleSize }) => cell({ value: value === null ? null : Math.round(value * 10) / 10, sampleSize });
+const tokenCell = (t, write = cell) => ['input', 'cacheRead', 'output'].map((f) => `${f} ${write(t[f])}`).join(', ');
 const textLabel = (value) => String(value).replace(/[\\|\p{Cc}\p{Cf}]/gu, (char) => `\\u{${char.codePointAt(0).toString(16)}}`);
 export function formatView(report) {
   const what = { 'effort-ladder': `effort ladder on ${report.model}`, 'class-ladder': 'class ladder', provider: `provider view within class ${report.class}` }[report.view];
-  const lines = [`Cross-cohort comparison | ${what} of ${report.step} | columns are different model setups, set side by side on purpose; observational, not causal`];
+  const lines = [`Cross-cohort comparison | ${what} of ${report.step}${report.size ? `, tasks of size ${report.size} only` : ''} | columns are different model setups, set side by side on purpose; observational, not causal`];
   for (const p of report.projects) {
     lines.push('', textLabel(p.project), `Period | [${p.since}, ${p.until})`,
-      `Left out | ${p.excluded.unknownRuns} unknown runs, ${p.excluded.unknownTasks} unknown tasks, ${p.excluded.mixedTasks} mixed tasks, ${p.excluded.outsideRuns} runs outside the selection`,
-      'Column | Run cohorts | Runs | Tasks | First-pass rate | Median review rounds | Blocker findings | Rework | Step USD | Run USD | Step tokens | Run tokens | Median run ms');
+      `Left out | ${p.excluded.unknownRuns} unknown runs, ${p.excluded.unknownTasks} unknown tasks, ${p.excluded.mixedTasks} mixed tasks, ${p.excluded.outsideRuns} runs outside the selection${report.size ? `, ${p.excluded.otherSizeRuns} runs of tasks of another or unknown size` : ''}`,
+      'Column | Run cohorts | Runs | Tasks | First-pass rate | Median review rounds | Blocker findings | Rework | Step USD | Run USD | Step tokens | Run tokens | Median run ms | Finished tasks | Tokens per finished task | Active minutes per finished task');
     for (const col of p.columns) {
       lines.push([textLabel(col.column), col.cohorts.map(textLabel).join(' / '), col.runs, col.tasks.length, cell(col.firstPass), cell(col.reviewRounds), cell(col.blockerFindings),
-        cell(col.rework), cell(col.usd.step), cell(col.usd.run), tokenCell(col.tokens.step), tokenCell(col.tokens.run), cell(col.wallMs)].join(' | '));
+        cell(col.rework), cell(col.usd.step), cell(col.usd.run), tokenCell(col.tokens.step), tokenCell(col.tokens.run), cell(col.wallMs),
+        col.perTask.tasks, tokenCell(col.perTask.tokens, meanCell), meanCell(col.perTask.minutes)].join(' | '));
     }
   }
   return lines.join('\n');

@@ -106,7 +106,7 @@ test('every file and command the handbook names is there', () => {
   const some = ['../../stage/kit/ease.js', 'worlds/_template/index.js', 'stage/door.js', 'tools/policy.mjs', 'thumb.jpg'];
   assert.deepEqual(some.filter((path) => !paths.includes(path)), []);
   assert.deepEqual([...new Set(commands)].sort(), ['components/fun-worlds/tools/check-world.mjs', 'test/fun-stage-page.mjs']);
-  assert.deepEqual(['stage/attic.js', './worlds/reef/index.js', 'tools/none.mjs'].filter(isThere), [], 'a file that is not there is found');
+  assert.deepEqual(['stage/attic.js', './worlds/no-such-world/index.js', 'tools/none.mjs'].filter(isThere), [], 'a file that is not there is found');
 });
 test('every word for the address of the look page, and every moment, is one the page knows', () => {
   const page = readFileSync(new URL('./fixtures/fun-stage/page.js', import.meta.url), 'utf8');

@@ -69,6 +69,7 @@ import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
 import { refuseWhileConsoleLive } from './answer-console.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
+import { lessThinking } from './economy-savings.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -2617,7 +2618,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom' || kind === CONFLICT);
   if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
   if (kind === CONFLICT && !task) throw new Error(`${CONFLICT} needs --task`);
-  let integration, sourceFacts, recovery, effortCard, large = false;
+  let integration, sourceFacts, recovery, effortCard, economyTask, large = false;
   const warnings = [];
   const originalMessage = message ?? '';
   if (task && kind === 'hornbook-task') {
@@ -2647,6 +2648,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
     // The card's optional effort; a hand-edited value outside the levels is refused before any Archon process.
     effortCard = cardEffort(show);
+    if (env.HB_AGENT_POOL_ECONOMY === '1') economyTask = { meta: show.meta, size: show.size };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     refuseOrigin(project, integration, task, route);
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
@@ -2782,7 +2784,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   if (['mid', 'light'].includes(builder?.class)) warnings.push(`note: ${task} is sized large, and ${builder.model}, a model of class ${builder.class}, builds it; a large task fits a frontier model better, and the build goes on`);
   return { message, base, integration, sourceFacts, warnings, route, baseTip,
     ...(prepareSteps && preparedPath && { preparedPath, stepRelease: release.id }),
-    ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }),
+    ...(effortCard !== undefined && { effortCard }), ...(economyTask && { economyTask }), ...(recovery && { recovery }),
     ...(selected && { profileSelection: selected }) };
 }
 
@@ -2879,11 +2881,37 @@ function withEffort({ HB_RUN_EFFORT: _inherited, ...env }, { level, source }) {
   return level ? { ...env, HB_RUN_EFFORT: `${level} (${source})` } : env;
 }
 
-// A card's level is the build's; `review` is the level the review has beside it in the text that will be launched.
-function runEffort(project, release, selection, workflow, task, level) {
+// The build a launch of this release starts with (DH-2925): the run's level, the build step's own one where a model mapping
+// gave it another, its provider, and the steps that got a short text. A loop step has no level of its own.
+function buildStart(project, release, selection, workflow) {
+  const text = releaseText(releasePath(project, release.id), workflow, selection?.id);
+  const level = workflowEffort(text, release);
+  const { lines, nodes } = parseNodes(text);
+  const node = nodes.find((n) => n.id === 'implement');
+  const key = node && !node.loop && effortKey(node);
+  return { level, build: key ? lineValue(lines[key.line]) : level, provider: renderedSteps(text).find((s) => s.node === 'implement')?.provider,
+    short: selection ? release.shortSteps?.profiles?.[selection.id] : release.shortSteps?.default };
+}
+// The same for the task builds a pump starts, with the profile it was given or the release's default one.
+export function economyStart(project, profile, env = process.env) {
+  const release = activeRelease(project), workflow = 'hornbook-task';
+  return buildStart(project, release, resolveRunProfile(release, releasePath(project, release.id), { workflow, requested: profile, steps: workflowSteps(project, workflow), env }), workflow);
+}
+
+// The effort of a task build: the card's level, or one below the run's own for a small task the economy pump starts
+// (DH-2925), whose `note` is the one line that says why such a build keeps its level. `override` is the level to write.
+function taskEffort(project, release, selection, workflow, task, { effortCard, economyTask }) {
+  const economy = economyTask && lessThinking(project, economyTask, buildStart(project, release, selection, workflow));
+  const override = economy?.level ?? effortCard;
+  return { ...runEffort(project, release, selection, workflow, task, override, economy?.level && 'economy'), override,
+    ...(economy?.reason && { note: `economy: this build keeps its level: ${economy.reason}` }) };
+}
+
+// A level given here is the build's; `review` is the level the review has beside it in the text that will be launched.
+function runEffort(project, release, selection, workflow, task, level, source) {
   if (level) {
     const text = releaseText(releasePath(project, release.id), workflow, selection?.id);
-    return { level, source: `task ${task}`, review: reviewEffort(rewriteEffort(text, { from: workflowEffort(text, release), to: level }), level) };
+    return { level, source: source || `task ${task}`, review: reviewEffort(rewriteEffort(text, { from: workflowEffort(text, release), to: level }), level) };
   }
   if (selection) {
     const text = variantText(releasePath(project, release.id), selection.id, workflow);
@@ -2891,7 +2919,7 @@ function runEffort(project, release, selection, workflow, task, level) {
   }
   return { level: release?.archon?.effort ?? null, source: 'manifest' };
 }
-const effortLine = ({ level, source, review }) => `effort: ${level} (${source})${review && review !== level ? `; review at ${review}` : ''}`;
+const effortLines = ({ level, source, review, note }) => [`effort: ${level} (${source})${review && review !== level ? `; review at ${review}` : ''}`, ...(note ? [note] : [])];
 
 const lineValue = (line) => scalar((line.match(/:\s*(.*)$/) ?? [])[1]);
 // A review round of the built workflow, or its fresh twin. A loop step has no effort of its own, so it is never one.
@@ -3159,7 +3187,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       // The same line a launch prints when a groom the pump started finds the task no longer waiting (DH-2241).
       if (checked.noWork) lines.push(checked.noWork.message);
       // The same line the run preparation prints: the effort this task's hornbook-task run would apply and its source.
-      if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(project, release, selection, workflow, task, checked.effortCard)));
+      if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(...effortLines(taskEffort(project, release, selection, workflow, task, checked)));
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     }
   } catch (err) {
@@ -3552,10 +3580,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   plain = archonEnv(release);
   checkStepRelease(release.id);
   // The effort this run starts with, for every launch: the provenance gate records it from HB_RUN_EFFORT (DH-2274). Only a
-  // hornbook-task run with a card applies the card's level, and only that run prints the line.
-  const cardTask = kind === 'hornbook-task' && task;
-  const started = runEffort(project, release, selection, workflow, task, cardTask ? pre.effortCard : null);
-  const effort = cardTask ? started : null;
+  // hornbook-task run with a task applies a level of its own, the card's or economy's, and only that run prints the line.
+  const effort = kind === 'hornbook-task' && task ? taskEffort(project, release, selection, workflow, task, pre) : null;
+  const started = effort ?? runEffort(project, release, selection, workflow, task, null);
   // The provider profile this fresh run selected, and the model facts of its compiled variant: the run's keys, routing,
   // charge mode and steps are judged for the variant it will actually run, not the conventional render (DH-1170).
   const archonForRun = selection ? { ...release.archon, models: selection.profile.models, modelSource: null } : release.archon;
@@ -3623,11 +3650,11 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }), ...(quotaSource && { quotaSource }),
       // A conflict run names the integration branch its release anchor must stay on (DH-1701).
       ...(kind === CONFLICT && pre.integration && { integration: pre.integration }) } : null;
-  // The per-run workflow source: the selected profile's compiled variant and, for a task run, the card's effort override
-  // composed into it. The installed tree and the release stay byte-identical; removing the folder belongs to the launcher
+  // The per-run workflow source: the selected profile's compiled variant and, for a task run, the card's or economy's
+  // effort override composed into it. The installed tree and the release stay byte-identical; removing the folder belongs to the launcher
   // that owns the run. It is written once every other refusal passed, after the branch and base.
   let runProfile = null;
-  const override = effort && pre.effortCard;
+  const override = effort?.override;
   if (selection || override) {
     const written = writeWorkflowSource(project, release, workflow, {
       level: override, profile: selection?.id ?? null,
@@ -3677,7 +3704,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // derived caps has no record and prints no line.
   const caps = capsLine(workflow, selection ? selection.profile.stepCaps : limits.stepCaps);
   if (caps) console.error(caps);
-  if (effort) console.error(effortLine(effort));
+  if (effort) for (const line of effortLines(effort)) console.error(line);
   return prep;
   } catch (error) {
     removeMessageFile(messageFile?.dir);

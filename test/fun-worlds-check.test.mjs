@@ -127,16 +127,22 @@ test('elsewhere the player gets no part of the environment', () => {
   assert.deepEqual(options.env, {});
 });
 
-/** Starts a process that says its number to this test and then hangs. Answers { number, ended }: the promise that it is gone, told by its connection. */
+/** Starts a process that says its number to this test and then hangs. Answers { number, line, ended }: its connection, and the promise that it is gone, told by the close of that. */
 async function hanging(start) {
-  const server = net.createServer(); await once(server.listen(0, '127.0.0.1'), 'listening');
+  const server = net.createServer().unref(); await once(server.listen(0, '127.0.0.1'), 'listening');
   start(['-e', `const s = require('net').connect(${server.address().port}, '127.0.0.1', () => s.write(String(process.pid), () => { for (;;); }))`]);
-  const [line] = await once(server, 'connection'); line.on('error', () => {}); const number = Number(String((await once(line, 'data'))[0]));
-  return { number, ended: once(line, 'close').then(() => server.close()) };
+  const [line] = await once(server, 'connection'); line.on('error', () => {});
+  // A listener and not once(): Windows reports ECONNRESET before the close, and an error refuses the promise of once().
+  const ended = new Promise((tell) => { line.on('close', () => { server.close(); tell(); }); });
+  return { number: Number(String((await once(line, 'data'))[0])), line, ended };
 }
 test('a world that hangs is ended at the limit', { timeout: 60000 }, async () => {
   let answer; const { ended } = await hanging((args) => { answer = runChild(process.execPath, args, { timeout: 2000 }); });
   assert.equal((await answer).late, true); await ended;
+});
+test('that a program is gone is told also when its connection reports an error before it closes, as on Windows', { timeout: 60000 }, async () => {
+  let program; const { line, ended } = await hanging((args) => { program = spawn(process.execPath, args, { stdio: 'ignore', windowsHide: true }); });
+  program.kill('SIGKILL'); line.destroy(new Error('read ECONNRESET')); await ended;
 });
 test('a check that is ended from outside ends the world it plays first', { skip: process.platform === 'win32' && 'Windows ends a process without telling it',
   timeout: 60000 }, async () => {

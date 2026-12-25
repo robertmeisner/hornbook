@@ -6,6 +6,7 @@ import { PROVIDER_TABLE, modelSets } from './models.mjs';
 import { modelClassesProblem } from './model-classes.mjs';
 import { ALLOWED } from './retrospect.mjs';
 import { landers } from '../components/backlog/lib/landing-gap.mjs';
+import { settingsFault } from '../components/backlog/lib/settings-fault.mjs';
 import { COMMIT, EXACT, pinRemote, snapshotGit, storedSnapshot } from './resolve.mjs';
 import { MANIFEST_NAMES, baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
 import { bareFileName, exists, readJson, writeJson } from './util.mjs';
@@ -381,6 +382,11 @@ function checkLayer(raw, name) {
   if ('policy' in raw) checkPolicy(raw.policy, fail);
 }
 
+// The settings in `text`; a text that is no JSON is refused under the name `where`, without quoting it.
+function parseSettings(text, where) {
+  try { return JSON.parse(text); } catch (e) { throw new Error(`${where}: invalid JSON${settingsFault(text, e)}`); }
+}
+
 // Merge order is base first, then the extending project; components merge by id.
 // A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
 // offline never fetches: a git base is read from its lock pin and a complete store snapshot only (the outdated check).
@@ -443,14 +449,16 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   // `gitRef` is set only on the layer a git reference resolved to; a layer under it has its own file or reference.
   const load = (file, chain, from, gitRef = null) => {
     const text = fs.readFileSync(file, 'utf8');
-    const raw = JSON.parse(text);
+    // A layer other than the project's own is named, so its error does not read as a fault in the project's manifest.
+    const where = gitRef ? `${MANIFEST}: ${gitRef} (resolved ${bases[gitRef].version} at ${bases[gitRef].commit.slice(0, 12)})`
+      : file === root ? MANIFEST : `${MANIFEST}: ${file}`;
+    const raw = parseSettings(text, where);
+    // `in` quotes a value that is no object in its error.
+    if (raw === null || typeof raw !== 'object') throw new Error(`${where}: expected a JSON object`);
     if ('bases' in raw) throw new Error(`${MANIFEST}: bases is written by hb into ${LOCK}; remove it`);
     const rel = path.relative(PROFILES, file);
     const shipped = rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
     if (shipped) checkShippedPins(file, raw.components ?? {});
-    // A layer other than the project's own is named, so its error does not read as a fault in the project's manifest.
-    const where = gitRef ? `${MANIFEST}: ${gitRef} (resolved ${bases[gitRef].version} at ${bases[gitRef].commit.slice(0, 12)})`
-      : file === root ? MANIFEST : `${MANIFEST}: ${file}`;
     try {
       checkLayer(raw, where);
     } catch (err) {
@@ -690,7 +698,7 @@ function validateQuiet({ checkQuietSeconds: quiet, checks, checkTiers: tiers }, 
 // that is larger. The gate applies the same rule when check-limit.json is absent.
 export const checkLimitSeconds = (m) => m.checkLimitSeconds ?? Math.max(3600, 15 * (m.testBudget?.suiteSeconds ?? 0));
 
-export const readProjectManifest = (dir) => readJson(manifestPath(dir));
+export const readProjectManifest = (dir) => parseSettings(fs.readFileSync(manifestPath(dir), 'utf8'), manifestName(dir));
 export const writeProjectManifest = (dir, m) => writeJson(manifestPath(dir), m);
 
 // A person is human:<name> and an agent <host>:<name>; the shape integration.allow accepts.

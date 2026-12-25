@@ -122,7 +122,7 @@ flowchart TD
 - **backlog:** exists so tasks and their receipts are read and written by one script, `hb task`, that enforces the gates.
 - **delivery:** exists so agents have the skills that say how to take, build, review and accept a task.
 - **authoring:** exists so the `hb-archon` skill reaches only people who create or change harness workflows; it is off by default, and `hb component enable authoring` followed by `hb upgrade` adds it.
-- **fun-worlds:** exists so the work of a project can be drawn as a small 3D world: one stage draws every world, and [its handbook](../../components/fun-worlds/WORLD.md) lets anybody write one. A world runs in a closed frame in which it can draw and do nothing else, and a check tells its author in plain words what to change. Nothing shows the worlds yet: no page opens them, and no project gets them.
+- **fun-worlds:** exists so the work of a project can be drawn as a small 3D world: one stage draws every world, and [its handbook](../../components/fun-worlds/WORLD.md) lets anybody write one. A world runs in a closed frame in which it can draw and do nothing else, and a check tells its author in plain words what to change. It is off by default; `hb component enable fun-worlds` followed by `hb upgrade` lets [Fun mode](ui-fun-mode.md#watch-it-as-a-3d-world) of `hb ui` offer the worlds for that project, and nothing is copied into it.
 - **workflows:** exist so the repeatable stages of a task are fixed sequences that cannot skip a step.
 - **hornbook-groom:** exists to refine a task until its criteria can be built and checked.
 - **hornbook-adjudicate:** exists to weigh review findings so only real defects stop a task.

@@ -80,6 +80,9 @@ test('every relative link in the README and the docs reaches an existing file an
   assert.deepEqual(problems, []);
 });
 
+// Rebuilt from no pages, the index keeps all but the generated entries, so only src/guide-index.mjs knows where they are.
+const over600 = (file, text) => (file === 'guide.md' ? guideFile.guideIndex(text, {}) : text).replace(/\n$/, '').split('\n').length > 600;
+
 test('the guide is its index and the topic files: guideText reads them, one Applies to builder line, none over 600 lines', () => {
   assert.deepEqual(fs.readdirSync(path.join(DOCS, 'guide')).filter((f) => !f.endsWith('.md')), [MANUAL]);
   assert.ok(TOPIC_FILES.length > 30, `only ${TOPIC_FILES.length} topic files`);
@@ -88,9 +91,22 @@ test('the guide is its index and the topic files: guideText reads them, one Appl
   assert.deepEqual(TOPIC_FILES.filter((f) => !text.includes(`](guide/${f})`)), [], 'the index links every topic file');
   assert.equal(text.split('\n').filter((l) => l.startsWith('Applies to builder')).length, 1);
   for (const file of ['guide.md', ...TOPIC_FILES.map((f) => `guide/${f}`)]) {
-    assert.ok(read(path.join(DOCS, file)).split('\n').length <= 601, `${file} is over 600 lines`);
+    assert.ok(!over600(file, read(path.join(DOCS, file))), `${file} is over 600 lines`);
   }
   for (const title of ['The Workflows view in hb ui', 'The run detail in hb ui']) assert.ok(text.includes(`[${title}](guide/ui-workflows.md#${slug(title)})`), `the index links ${title} in ui-workflows.md`);
+});
+
+// DH-2943: a release build writes the Topics list, so a new page must not push the index over a limit meant for people.
+test('600 lines limit each page and the index outside its generated list, not that list', () => {
+  const lines = (n) => 'text\n'.repeat(n);
+  const long = { 'a.md': `# Guide: A\n\nA.\n\n${'## Part\n'.repeat(700)}` };
+  const guide = (before, after) => guideFile.guideIndex(`# Guide\n\n${lines(before)}\n## Topics\n\n## After\n\n${lines(after)}`, long);
+  assert.ok(guide(1, 1).split('\n').length > 700);
+  assert.equal(over600('guide.md', guide(1, 1)), false, '700 generated lines are allowed');
+  assert.equal(over600('guide.md', guide(601, 0)), true, '601 lines by hand before the list');
+  assert.equal(over600('guide.md', guide(0, 601)), true, '601 lines by hand after the list');
+  assert.equal(over600('guide/a.md', lines(601)), true, 'a page of 601 lines');
+  assert.equal(over600('guide/a.md', lines(600)), false, 'a page of 600 lines');
 });
 
 test('the index links every heading of every topic file, and the topic file that holds it', () => {

@@ -9,7 +9,7 @@ import { day, moments } from '../components/fun-worlds/sample.js';
 import { eye, fit } from '../components/fun-worlds/stage/camera-pose.js';
 import { finishedWork } from '../components/fun-worlds/stage/finished.js';
 import { labelWords } from '../components/fun-worlds/stage/label-words.js';
-import { sizeOfJpeg } from '../components/fun-worlds/tools/world-text.mjs';
+import { readAbout, sizeOfJpeg } from '../components/fun-worlds/tools/world-text.mjs';
 import {
   BENCH, FLYING, GATE, MOST_LAMPS, NEEDS, PLAZAS, RAD, R, WAYS, apart, forest, ground, heap, isBack, lampsFor, placeOf, pointAt, trainAngle,
 } from '../components/fun-worlds/worlds/planet/places.js';
@@ -187,7 +187,8 @@ describe('with reduced motion', () => {
 });
 
 test('the world says who it is: a name, a sentence and a small picture for the choice', () => {
-  assert.ok(planet.name?.trim() && planet.name.length <= 24, planet.name); assert.match(planet.about ?? '', /^[A-Z].{20,89}\.$/);
+  const said = new URL('world.json', FOLDER), { name, about, wrong } = readAbout(fs.existsSync(said) ? fs.readFileSync(said) : null);
+  assert.deepEqual(wrong, [], 'Fun mode offers the world'); assert.equal(name, 'Little winter planet'); assert.match(about, /^[A-Z].{20,89}\.$/);
   const thumb = fs.readFileSync(new URL('thumb.jpg', FOLDER)); assert.deepEqual(sizeOfJpeg(thumb), [320, 200]);
   assert.ok(thumb.length <= 25 * 1024, `the small picture has ${thumb.length} bytes`);
 });

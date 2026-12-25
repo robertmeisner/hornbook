@@ -35,7 +35,9 @@ test('with the worlds off nothing of them is there; switched on in one project, 
   const own = worldsIn((await page.get('/fun?project=shop')).body);
   assert.equal(own.frame, `${BASE}frame.html`);
   assert.deepEqual(own.projects, ['shop']);
-  assert.deepEqual(own.worlds.map((w) => [w.id, w.offered]), [['_template', true]]);
+  const offered = own.worlds.filter((w) => w.offered).map((w) => [w.id, w.name]);
+  assert.ok(offered.some(([id, name]) => id === 'planet' && name === 'Little winter planet'), `the planet can be picked: ${JSON.stringify(offered)}`);
+  assert.equal(own.worlds.find((w) => w.id === '_template').offered, false, 'the example steps back once hb has a world of its own');
   await plain('?project=mill');
   assert.deepEqual(worldsIn((await page.get('/fun')).body), own, 'all projects knows which one to open');
   for (const [name, type] of [['frame.html', 'text/html; charset=utf-8'], ['stage/stage.js', 'text/javascript; charset=utf-8'], ['stage/kit/ink.js', 'text/javascript; charset=utf-8'], ['three/build/three.module.js', 'text/javascript; charset=utf-8'], ['worlds/_template/index.js', 'text/javascript; charset=utf-8'], ['worlds/_template/thumb.jpg', 'image/jpeg']]) {

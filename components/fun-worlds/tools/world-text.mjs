@@ -1,17 +1,14 @@
 // world-text.mjs: what the files of a world say about it before any of it runs. Pure: it gets the files and answers in plain words.
 //
-// It finds what somebody does without thinking of it. Who wants to hide something can hide it from a reader of text: what keeps a world in its place
-// is the frame and its policy (policy.mjs), not this.
+// What a world may hold is written once, in src/own-worlds.mjs, where the build takes it from too. This file finds what somebody does without thinking of
+// it. Who wants to hide something can hide it from a reader of text: what keeps a world in its place is the frame and its policy (policy.mjs), not this.
 
 import { posix } from 'node:path';
+import { fileFault, isAside, readAbout, sizeFault } from '../../../src/own-worlds.mjs';
 
-const NAME = 24, ABOUT = 90;                                        // letters of a name and of a sentence, as they fit where a world is chosen
-const KB = 1024, WHOLE = 1024 * KB, PICTURE = 25 * KB, LINES = 600, WIDE = 160;
-const OWN = /\.(js|jpg|png)$/;
-/** What an author keeps beside a world and a page never loads: notes, a licence, tests, pictures from trying it out, and what begins with a dot. */
-const ASIDE = /(^|\/)((pics|critic)\/|\.|LICENSE$)|\.(md|txt)$|\.test\.mjs$/i;
-/** Lies this file only beside the world? It is not counted, so the world may not load it either. */
-export const isAside = (name) => ASIDE.test(name);
+export { isAside, readAbout };
+
+const KB = 1024, PICTURE = 25 * KB, LINES = 600, WIDE = 160;
 /** Where a relative address in the file `name` of a world leads: { own } to a file of the world, { kit } to one of the kit, {} to anywhere else. */
 export function aimOf(name, address) {
   const at = posix.join('worlds/own', posix.dirname(name), address.split(/[?#]/)[0]);
@@ -118,19 +115,6 @@ export function sizeOfJpeg(bytes) {
   return null;
 }
 
-/** What world.json says: { name, about, wrong }, wrong being sentences that say what to do. The panel offers no world with one of them. */
-export function readAbout(bytes) {
-  let said = null; try { said = JSON.parse(Buffer.from(bytes ?? '').toString('utf8')); } catch { /* the sentence below says it */ }
-  if (!said || typeof said !== 'object') return { name: '', about: '', wrong: [bytes ? 'world.json cannot be read. Write it as { "name": "…", "about": "…" }.'
-    : 'There is no world.json. Write down the name of your world and one sentence about it: { "name": "…", "about": "…" }.'] };
-  const text = (key) => (typeof said[key] === 'string' ? said[key].trim() : ''), name = text('name'), about = text('about'), wrong = [];
-  for (const [key, value, most] of [['name', name, NAME], ['about', about, ABOUT]]) {
-    if (!value) wrong.push(`world.json: \`${key}\` is missing. Write ${key === 'name' ? 'what your world is called' : 'one sentence about your world'}.`);
-    else if (value.length > most) wrong.push(`world.json: \`${key}\` has ${value.length} letters. Bring it to ${most} or fewer.`);
-  }
-  return { name, about, wrong };
-}
-
 /** files: [{ name, bytes }], names from the folder on. Answers { must, better }, sentences that say what to do, and runs: may its code be played? */
 export function readFiles(files) {
   const must = [], better = [], aside = files.filter((f) => isAside(f.name)), own = files.filter((f) => !isAside(f.name));
@@ -138,15 +122,14 @@ export function readFiles(files) {
   must.push(...readAbout(own.find((f) => f.name === 'world.json')?.bytes).wrong);
   for (const f of own) {
     if (f.name === 'world.json') continue;
-    if (!OWN.test(f.name)) { must.push(`${f.name}: only .js, .jpg and .png are loaded. Take it out, or write what it holds into a .js file.`); continue; }
+    const fault = fileFault(f.name); if (fault) { must.push(fault); continue; }
     if (!f.name.endsWith('.js')) continue;
     const text = Buffer.from(f.bytes).toString('utf8'), lines = text.split(/\r?\n/), wide = lines.filter((l) => l.length > WIDE).length;
     const out = reaches(f.name, text), long = lines.length - (lines.at(-1) ? 0 : 1); must.push(...out); if (out.length) runs = false;
     if (long > LINES) better.push(`${f.name} has ${long} lines. Split it by theme: at most ${LINES} are easy to read.`);
     if (wide) better.push(`${f.name}: ${wide === 1 ? 'one line is' : `${wide} lines are`} longer than ${WIDE} characters. Break them.`);
   }
-  const whole = own.reduce((n, f) => n + f.bytes.length, 0);
-  if (whole > WHOLE) must.push(`The folder holds ${Math.round(whole / KB)} KB. Bring it under ${WHOLE / KB} KB: draw with shapes instead of pictures.`);
+  const whole = own.reduce((n, f) => n + f.bytes.length, 0), heavy = sizeFault(whole); if (heavy) must.push(heavy);
   const thumb = files.find((f) => f.name === 'thumb.jpg'), size = thumb && sizeOfJpeg(thumb.bytes);
   if (!thumb) must.push('There is no thumb.jpg. Add a picture of your world, 320 × 200 pixels, so that people can choose it by sight.');
   else {

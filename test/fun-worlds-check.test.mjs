@@ -109,13 +109,14 @@ test('without a folder the check says how it is used', async () => {
 });
 
 // ----- the process in which a world is played -----
-test('on Windows the player gets Windows paths, may read three folders and nothing else, and knows only what starts a program there', () => {
+test('on Windows the player gets Windows paths, may read three folders and the file with the rules and nothing else, and knows only what starts a program there', () => {
   const { file, args, options } = playCommand({ node: 'C:\\Program Files\\node.exe', shared: 'D:\\my hb\\components\\fun-worlds', folder: 'D:\\worlds\\reef',
     three: 'D:\\my hb\\components\\fun-worlds\\three\\build\\three.module.js', patience: 5, path: path.win32,
     env: { SYSTEMROOT: 'C:\\Windows', Path: 'C:\\Windows', USERPROFILE: 'C:\\somebody', A_KEY: 'secret', NODE_OPTIONS: '--import=x' } });
   assert.equal(file, 'C:\\Program Files\\node.exe'); assert.equal(args[0], '--permission');
   const read = ['D:\\my hb\\components\\fun-worlds', 'D:\\worlds\\reef', 'D:\\my hb\\components\\fun-worlds\\three\\build'];
-  assert.deepEqual(args.filter((a) => a.startsWith('--allow')), read.flatMap((place) => [`--allow-fs-read=${place}`, `--allow-fs-read=${place}\\*`]));
+  assert.deepEqual(args.filter((a) => a.startsWith('--allow')), [...read.flatMap((place) => [`--allow-fs-read=${place}`, `--allow-fs-read=${place}\\*`]),
+    '--allow-fs-read=D:\\my hb\\src\\own-worlds.mjs']);
   assert.deepEqual(args.slice(-3), ['D:\\my hb\\components\\fun-worlds\\tools\\world-play.mjs', 'D:\\worlds\\reef',
     'D:\\my hb\\components\\fun-worlds\\three\\build\\three.module.js']);
   assert.ok(args.includes('--disallow-code-generation-from-strings'));

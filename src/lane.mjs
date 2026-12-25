@@ -33,6 +33,7 @@ import { acquireHeavyCheckSync, ADMITTED_ENV } from '../components/backlog/lib/h
 import { stoodStill, stoodStillSeen } from '../components/backlog/lib/quiet-picture.mjs';
 import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
+import { failureReason, shortReason } from './failure-reason.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
@@ -767,7 +768,7 @@ export function laneCheck(project, request = null) {
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, bisectSkipped = null, reproduced = 0, ranAlone = [], slot = null, waitKept = false, ownFailed = null;
+      let failure = null, failureLog = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, bisectSkipped = null, reproduced = 0, ranAlone = [], slot = null, waitKept = false, ownFailed = null;
       try {
         outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -776,7 +777,7 @@ export function laneCheck(project, request = null) {
           setup = keptHostSetup(project, lane.id, { command: checkSetup, cwd: wt, candidate, execution, env });
           cleanupConfirmed = setup.cleanupConfirmed;
           lines.push(`setup: exit ${setup.exitCode} in ${Math.round(setup.durationMs / 1000)} s; output ${setup.output}${setup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}`);
-          if (setup.exitCode !== 0 || setup.timedOut || !cleanupConfirmed) failure = fs.readFileSync(path.join(project, setup.output), 'utf8');
+          if (setup.exitCode !== 0 || setup.timedOut || !cleanupConfirmed) failure = fs.readFileSync(path.join(project, failureLog = setup.output), 'utf8');
         }
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
@@ -890,6 +891,7 @@ export function laneCheck(project, request = null) {
           ended(line, { exitCode: r.suiteExitCode ?? r.exitCode, durationMs: r.durationMs, ...(r.timedOut && { timedOut: true }) });
           if (r.exitCode !== 0) {
             failure = log;
+            failureLog = r.output;
             lines.push(...failure.split('\n').filter((l) => /^\s*(✖|not ok|FAIL|Error)/.test(l)).slice(0, 15).map((l) => `  ${l.trim()}`));
           }
           const list = r.exitCode === 0 && resultsList(results);
@@ -949,7 +951,7 @@ export function laneCheck(project, request = null) {
               name: 'own tests', command: singleTest.map((x) => (x === '{test}' ? file : x)), candidate, execution, exitCode: r.exitCode || 1, durationMs: r.durationMs,
               loadAverage: null, outputSha256: r.outputSha256, output: r.output, setup, timing: { id: randomBytes(16).toString('hex'), at: now(), source: 'lane', release, tier: 'own' },
             }));
-            failure = fs.readFileSync(path.join(project, r.output), 'utf8');
+            failure = fs.readFileSync(path.join(project, failureLog = r.output), 'utf8');
             ownFailed = file;
           }
           if (ran.unconfirmed) {
@@ -1074,6 +1076,12 @@ export function laneCheck(project, request = null) {
       if (!ok) {
         const file = ownFailed ?? records.find((r) => r.failedAlone)?.failedAlone ?? bisect?.file ?? null, task = suspects.length === 1 ? suspects[0] : null;
         lane.result.failedTest = { file, task, uncertain: !!task && !(bisect && !bisect.possiblyFlaky) };
+        // DH-2977: why it failed, best read from the run of the file alone: a suite stopped early prints no reason.
+        const output = records.find((r) => r.failedOutput)?.failedOutput ?? failureLog;
+        let log = failure;
+        if (output && output !== failureLog) try { log = fs.readFileSync(path.join(project, output), 'utf8'); } catch { /* the check's own output stands in */ }
+        const reason = output && failureReason(log, { file, tail: !!late });
+        if (reason) lane.result.failedReason = { ...reason, output };
       }
       save(project, lane);
       return { ok, head: candidate, checks: records, suspects, ...(late && { timedOut: lane.result.timedOut }), ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }), lines };
@@ -1419,7 +1427,7 @@ function stateOf(lane, clock = Date.now()) {
           : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' && r.timedOut ? timeLimitNext(lane, r)
           : checks === 'failed' && !lane.steps.length ? `${on(lane)} itself fails its checks at the lane start ${short(lane.base)}, as the lane holds contained tasks only: hb lane drop, and a repair task for ${lane.integration}`
-          : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
+          : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : failedTaskOf(r.failedTest) ? `hb lane split ${r.failedTest.task} (the failed test points to it; it is excluded and waits for a later lane)` : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
   // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
   const [stage, since] = lane.recorded ? ['landed', r?.at] : lane.partial ? ['landed in part', lane.partial.at] : lane.pushed ? ['pushed', r?.at]
     : !holdsTask(lane) ? ['empty', lane.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
@@ -1439,14 +1447,25 @@ export function laneState(project, clock) {
 }
 
 // DH-2690: what an open or closed lane that stands at failed checks keeps of the failure, { file, task, uncertain }; null
-// for any other lane and for an older record. The landing page alone shows it, so laneStatus stays as it was.
+// for any other lane and for an older record.
 export const failedTestOf = (lane) => (lane?.result?.failedTest && stateOf(lane).checks === 'failed' ? lane.result.failedTest : null);
+// DH-2977: the same for why it failed, { case, message, output } (failureReason and the path of the whole output).
+export const failedReasonOf = (lane) => (lane?.result?.failedReason && stateOf(lane).checks === 'failed' ? lane.result.failedReason : null);
+// The task a failedTest points to without doubt, or null.
+export const failedTaskOf = (failed) => (failed?.task && !failed.uncertain ? failed.task : null);
 // DH-2909: the check whose silence failed the lane's last checks, with its `quiet`, or null.
 export const quietCheckOf = (lane) => (lane?.result?.timedOut?.quiet && stateOf(lane).checks === 'failed' ? lane.result.timedOut : null);
 
 // The lines a lane's last check stored (DH-2222), under one heading naming its head and time; none for an older record.
 const checkLinesOf = (r) => r?.lines ?? [];
 const checkBlock = (r) => (checkLinesOf(r).length ? [`last check on ${short(r.head)} at ${r.at}:`, ...r.lines.map((l) => `  ${l}`)] : []);
+// The failed case, the first lines it said (else the check's last ones) and where the rest is.
+function reasonLines(lane) {
+  const reason = failedReasonOf(lane);
+  if (!reason) return [];
+  return [reason.case === null ? 'last output of the failed check:' : `failed case: ${reason.case}`,
+    ...shortReason({ ...reason, message: reason.message.replace(/\n\s*(?=\n)/g, '') }, 3, 500).split('\n').filter(Boolean).map((l) => `  ${l}`), `  full output: ${reason.output}`];
+}
 
 // Read only, and without a fetch: what the lane holds and the next step. With no open lane, the most recently closed
 // lane and what its check said.
@@ -1455,7 +1474,7 @@ export function laneStatus(project) {
   if (!lane) {
     const l = closedLanes(project).filter((x) => typeof x?.closed === 'string').reduce((a, b) => (!a || b.closed > a.closed ? b : a), null);
     const last = l && { lane: l.id, outcome: l.outcome, closed: l.closed, selection: selectionOf(l), checkLines: checkLinesOf(l.result), ...(l.privacy?.lines?.length ? { privacy: l.privacy.lines } : {}) };
-    return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...(last.privacy ?? []), ...selectionLines(l), ...checkBlock(l.result)] : [])], last };
+    return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...(last.privacy ?? []), ...selectionLines(l), ...checkBlock(l.result), ...reasonLines(l)] : [])], last };
   }
   const { stage, since, ...state } = stateOf(lane);
   const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
@@ -1485,6 +1504,7 @@ export function laneStatus(project) {
       ...checkBlock(r),
       ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []),
       ...(lane.privacy?.ok === false && lane.privacy.head === H ? [`privacy check refused the lane on ${short(H)}:`, ...lane.privacy.lines.map((l) => `  ${l}`)] : []),
+      ...reasonLines(lane),
       `next: ${next}`,
     ],
   };

@@ -4,7 +4,7 @@ This page describes the read-only Setup view at `/p/<project>/setup` of what nee
 
 ## What needs repair
 
-The first line under the heading reads `Nothing needs repair`, or how many things do, such as `2 things need repair`. A list under it names each thing once: what is wrong, whether a person or an agent repairs it, and the step. The page itself repairs nothing.
+The first line under the heading reads `Nothing needs repair`, or how many things do, such as `2 things need repair`. A list under it names each thing once: what is wrong, whether a person or an agent repairs it, and the step. **Copy for an agent** beside a step for an agent copies a text to paste to yours: the project, what is wrong, the step and the check afterwards. A step for a person has no such button. The page itself repairs nothing.
 
 The list joins two sources:
 

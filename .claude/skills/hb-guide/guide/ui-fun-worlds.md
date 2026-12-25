@@ -2,13 +2,19 @@
 
 A world shows the work of a project as a small 3D scene in the [Live view](ui-fun-mode.md#watch-it-as-a-3d-world). hb brings six. This page shows how you make one of your own, share it as a git repository, and add a world that somebody else shared.
 
-A world is a folder with a JavaScript file that draws with [three.js](https://threejs.org), a picture and a name. An agent can write one for you: give it this page and tell it what you would like to see.
+A world is a folder with a JavaScript file that draws with [three.js](https://threejs.org), a picture and a name. An agent can write one for you, or add one that somebody shared:
+
+1. Open **Live** in `hb ui`, choose your project, and open **3D worlds**.
+2. Under **Add a world**, press **Copy** beside **Make a new world from a wish** or **Add a world from an address**. Open the text to read all of it.
+3. Paste it to your agent and replace the marked part, in square brackets, with your wish or the address.
+
+The text names the project, tells the agent to read `hb guide` and this page first, says when the work is done, and tells it to ask you before anything that costs money, publishes or needs a sign-in. The rest of this page is for the agent, and for you if you would rather do it yourself.
 
 ## From nothing to a shared world
 
 You need `hb`, Node.js 24 or newer, git, and a browser that can draw 3D. You need no project and no copy of hb's source until step 9. The example makes a pond with lanterns.
 
-1. **Make the folder.** `hb world new pond` puts a complete small world into the new folder `pond`. It also prints where the handbook lies on your computer: `WORLD.md` tells everything a world can do, and `STATE.md` beside it lists every fact a world is told. Read the first page of each now, and the rest when you need it.
+1. **Make the folder.** `hb world new pond` puts a complete small world into the new folder `pond`. It also prints the order of work up to adding the world, and where the handbook lies on your computer: `WORLD.md` tells everything a world can do, and `STATE.md` beside it lists every fact a world is told. Read the first page of each now, and the rest when you need it.
 2. **Look at it.** `hb world look pond` prints an address on this computer, `http://127.0.0.1:` with a number. Open it and leave the command running. You see your world with an invented bakery as its project. In the panel at the top, choose a **Moment**, a dark or a light **Look**, and **Play a day**.
 3. **Change it.** Open `pond/index.js`. Find the shapes near the top and change one, then load the page again: it always shows what you saved last. Go on with one thing at a time: the ground, the stations, the tasks, the agents, the landing, the finished work. Change `legend` with them, because it explains your signs to people.
 4. **Look at the hard moments.** Choose **Something failed**, **A big pile of work**, **Several projects** and **A project just begun**. A person should see within a second what is wrong and what waits for them. Make the window as narrow as a phone too.
@@ -24,7 +30,9 @@ You need `hb`, Node.js 24 or newer, git, and a browser that can draw 3D. You nee
    hb component add pond worlds --git https://git.example.org/you/pond.git
    ```
 
-10. **See it.** Open **Live** in `hb ui`, or load it again if it is open. **3D worlds** beside the headline lists your world before those of hb and says where it comes from. The list ends with the commands of step 9.
+   After each change `hb component` prints what comes next: the way into use, the check, where you see it and the guide page.
+
+10. **See it.** Open **Live** in `hb ui`, or load it again if it is open. **3D worlds** beside the headline lists your world before those of hb and says where it comes from. The list ends with the two texts for an agent; the commands of step 9 are folded under **Type the commands yourself**.
 
 For somebody else, sharing is the address of the repository and steps 9 and 10.
 

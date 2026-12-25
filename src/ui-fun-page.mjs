@@ -3,6 +3,7 @@
 // the answers are the functions in ANSWERS. A later part of Live adds a file and one name in its list.
 import fs from 'node:fs';
 import path from 'node:path';
+import { BLANKS, worldPrompts } from './agent-prompt.mjs';
 import { draw } from './ui-assets/fun/draw.mjs';
 import { PLAIN, addressOf, chooser, projectChoice } from './ui-assets/fun/world-draw.mjs';
 import { escapeHtml } from './ui-components.mjs';
@@ -13,7 +14,7 @@ import { builderRoot } from './identity.mjs';
 import { funWorlds } from './ui-fun-worlds.mjs';
 
 const BASE = '/hb-ui/fun/', TYPES = { '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'place.mjs', 'flow.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs', 'world.css', 'world-mode.mjs', 'world-choice.mjs', 'world-page.mjs', 'world-facts.mjs', 'world-draw.mjs', 'world-card.mjs', 'sound-switch.mjs', 'sound-choice.mjs', 'sound.mjs'].flatMap((name) => {
+const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'place.mjs', 'flow.mjs', 'done.css', 'done-page.mjs', 'done.mjs', 'days.mjs', 'world.css', 'world-mode.mjs', 'copy.mjs', 'world-choice.mjs', 'world-page.mjs', 'world-facts.mjs', 'world-draw.mjs', 'world-card.mjs', 'sound-switch.mjs', 'sound-choice.mjs', 'sound.mjs'].flatMap((name) => {
   try { return [[name, fs.readFileSync(path.join(builderRoot, 'src', 'ui-assets', 'fun', name), 'utf8')]]; } catch { return []; }
 }));
 const ANSWERS = { 'now.json': nowReader, 'history.json': historyReader, 'done.json': doneReader };
@@ -24,7 +25,7 @@ const data = (id, value) => `<script type="application/json" id="${id}">${JSON.s
 // The empty live part lets the frame's refresh follow the counters and the marks of the menu and leaves the rest to page.mjs.
 function page(chosen, state, worlds, projects) {
   const css = [...FILES.keys()].filter((name) => name.endsWith('.css') && (worlds || name !== 'world.css')).map((name) => `<link rel="stylesheet" href="${BASE}${name}">`).join('');
-  return `${css}<div data-live="live"></div><div class="fun-page">${worlds ? `<header class="fun-top"><a class="fun-back" href="${escapeHtml(addressOf(chosen?.key, PLAIN))}" data-world="${PLAIN}">Back to Live</a>${chooser(worlds, chosen?.key)}${projectChoice(projects, chosen?.key)}</header>` : ''}
+  return `${css}<div data-live="live"></div><div class="fun-page">${worlds ? `<header class="fun-top"><a class="fun-back" href="${escapeHtml(addressOf(chosen?.key, PLAIN))}" data-world="${PLAIN}">Back to Live</a>${chooser(worlds, chosen?.key, worldPrompts(chosen?.name).map((p) => ({ ...p, blanks: Object.values(BLANKS) })))}${projectChoice(projects, chosen?.key)}</header>` : ''}
 <p class="fun-lost" id="fun-lost" role="status" hidden></p>${worlds ? '<p class="fun-lost" id="fun-world-said" role="status" hidden></p>' : ''}
 <div class="fun-stage" id="fun-stage">${draw(state)}</div></div>
 <div class="fun-sky" id="fun-moments" aria-hidden="true"></div><p class="sr-only" id="fun-said" role="status"></p><div class="fun-about" id="fun-about" role="tooltip" hidden></div>

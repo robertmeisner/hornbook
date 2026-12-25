@@ -1,6 +1,7 @@
 // A 3D world behind Fun mode in the browser (DH-2895). page.mjs loads this where the choice of worlds is, also
 // while there is no world yet. It keeps a person's choice, opens the chosen world in its frame and hands on what they point at, press and choose; what
 // both sides show is world-page.mjs. The stage of the worlds is loaded only when one is opened.
+import './copy.mjs';
 import { projectOf } from './ask.mjs';
 import { choiceOf } from './world-choice.mjs';
 import { PLAIN, addressOf } from './world-draw.mjs';
@@ -19,11 +20,6 @@ export async function worldMode({ stage, changed }) {
   const choice = byId('fun-choice'), said = byId('fun-world-said'), projects = byId('fun-project');
   const mark = (id) => { for (const a of choice.querySelectorAll('[data-world]')) if (a.dataset.world === id) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); };
   document.addEventListener('click', (e) => { const id = e.target.closest?.('.fun-top [data-world]')?.dataset.world; if (id) keep(id); if (!choice.contains(e.target)) choice.open = false; });
-  choice.addEventListener('click', async ({ target }) => {
-    if (!target.matches('[data-copy]')) return;
-    try { await navigator.clipboard.writeText(target.previousElementSibling.textContent); target.textContent = 'Copied'; } catch { target.textContent = 'Select and copy'; }
-    setTimeout(() => { target.textContent = 'Copy'; }, 1500);
-  });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && choice.open) { e.preventDefault(); choice.open = false; choice.querySelector('summary').focus(); } });
 
   const { world, to, elsewhere } = choiceOf({ asked, kept: kept(), told, project });

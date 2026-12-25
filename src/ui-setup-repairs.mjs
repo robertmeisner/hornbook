@@ -44,10 +44,10 @@ function ofStep(s, { out, needs, profiles, hookWaits }) {
   const folder = /^claude-trust-(.+)$/.exec(s.id)?.[1];
   if (folder && !list(profiles.find((p) => obj(p).id === folder)?.routes).some((r) => r.provider === 'claude' && needs.has(needOf({ kind: 'account', provider: 'claude', reference: r.reference })))) return null;
   const component = RTK_STEPS.includes(s.id) || (s.id === 'codex-trust' && hookWaits) ? 'rtk' : /^tool-(.+)$/.exec(s.id)?.[1];
-  return { what: upper(s.what), actor: s.actor === 'person' ? 'person' : 'agent', step: s.step, ...(component && { component }) };
+  return { what: upper(s.what), actor: s.actor === 'person' ? 'person' : 'agent', step: s.step, ...(s.check && { check: s.check }), ...(component && { component }) };
 }
 
-// Every repair, the problems that stop work first: `[{ what, actor, step, component? }]`. `doctor` is the view's own
+// Every repair, the problems that stop work first: `[{ what, actor, step, check?, component? }]`. `doctor` is the view's own
 // reduction of the report, or undefined while there is none; `work` is howWorkRuns' answer.
 export function repairsOf(doctor, work) {
   const out = work.problems.map((p) => ({ ...p }));

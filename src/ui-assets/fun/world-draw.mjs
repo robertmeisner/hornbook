@@ -12,17 +12,22 @@ export const PLAIN = 'plain';
 
 // The choice in the head of the page: the plain page first, then each world with its picture, name and sentence, and where one that a project added
 // comes from. Such a world is there only for the project that added it, so its link leads to that one;
-// one of hb shows all projects too. The list ends with how to add a world; the commands are those of the guide page (docs/guide/ui-fun-worlds.md). `off`: no project of the panel has the worlds of hb switched on.
+// one of hb shows all projects too. The list ends with how to add a world: `prompts` are the texts for an agent (worldPrompts in src/agent-prompt.mjs), the commands those of the guide page (docs/guide/ui-fun-worlds.md). `off`: no project of the panel has the worlds of hb switched on.
 const CUBE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5l8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5zM3.5 7.25L12 12l8.5-4.75M12 12v9.5"/></svg>';
 // Each word stands whole, so that no line ends inside `--git`.
 const command = (text) => `<span class="fun-command"><code>${text.split(' ').map((word) => `<span>${escape(word)}</span>`).join(' ')}</code><button type="button" data-copy aria-label="Copy ${escape(text)}">Copy</button></span>`;
-const adding = (off) => `<li class="fun-add"><b>Add a world</b><span class="fun-quiet">Type these in the folder of a project.</span>`
-  + `${off ? `<p>Switch on the worlds that come with hb:</p>${command('hb component enable fun-worlds')}${command('hb upgrade')}` : ''}`
-  + `<p>Add one from git, then run <b>hb upgrade</b>:</p>${command('hb component add pond worlds --git your-name/pond')}<p>Make your own and share it; the guide shows how:</p>${command('hb guide ui-fun-worlds')}</li>`;
-export function chooser({ worlds, off }, project) {
+// The first line stands open with what the person fills in marked, and the rest is folded; the button copies both.
+const prompt = ({ name, text, blanks }) => {
+  const [first, ...rest] = text.split('\n'), marked = (s) => blanks.reduce((html, blank) => html.replaceAll(escape(blank), `<mark>${escape(blank)}</mark>`), escape(s));
+  return `<div class="fun-prompt"><b>${escape(name)}</b><details><summary>${marked(first)}</summary>${marked(`\n${rest.join('\n')}`)}</details><button type="button" data-copy aria-label="Copy the text: ${escape(name)}">Copy</button></div>`;
+};
+const adding = (off, prompts) => `<li class="fun-add"><b>Add a world</b><span class="fun-quiet">Copy a text for your agent and fill in what is marked.</span>${prompts.map(prompt).join('')}`
+  + `<details class="fun-typed"><summary>Type the commands yourself</summary><p>In the folder of a project:</p>${off ? `<p>Switch on the worlds that come with hb:</p>${command('hb component enable fun-worlds')}${command('hb upgrade')}` : ''}`
+  + `<p>Add one from git, then run <b>hb upgrade</b>:</p>${command('hb component add pond worlds --git your-name/pond')}<p>Make your own and share it; the guide shows how:</p>${command('hb guide ui-fun-worlds')}</details></li>`;
+export function chooser({ worlds, off }, project, prompts = []) {
   const entry = (id, href, picture, name, about, from) => `<li><a href="${escape(href)}" data-world="${escape(id)}">${picture}<span class="fun-words"><b>${escape(name)}</b><span class="fun-quiet">${escape(about)}</span>${from ? `<small class="fun-from">${escape(from)}</small>` : ''}</span></a></li>`;
   return `<details class="fun-worlds" id="fun-choice"><summary>${CUBE}<span>3D worlds</span><b id="fun-shown"></b></summary><ul>${entry(PLAIN, addressOf(project, PLAIN), '<span class="fun-plain" aria-hidden="true"><i></i><i></i><i></i></span>', 'Plain page', 'Everything in words and signs, without 3D.')}`
-    + `${worlds.filter((w) => w.offered).map((w) => entry(w.id, addressOf(w.project ?? project, w.id), `<img src="${escape(w.picture)}" alt="" width="320" height="200" loading="lazy">`, w.name, w.about, w.from)).join('')}${adding(off)}</ul></details>`;
+    + `${worlds.filter((w) => w.offered).map((w) => entry(w.id, addressOf(w.project ?? project, w.id), `<img src="${escape(w.picture)}" alt="" width="320" height="200" loading="lazy">`, w.name, w.about, w.from)).join('')}${adding(off, prompts)}</ul></details>`;
 }
 // The choice of project over a world, which hides the menu that holds it on the plain page.
 export const projectChoice = (projects, project) => `<select id="fun-project" aria-label="Project">${[{ name: 'All projects' }, ...projects].map((p) => `<option value="${escape(addressOf(p.key))}"${p.key === project ? ' selected' : ''}>${escape(p.name)}</option>`).join('')}</select>`;

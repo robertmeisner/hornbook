@@ -17,8 +17,8 @@ const worldsIn = (html) => JSON.parse(/<script type="application\/json" id="fun-
 // What the choice of worlds holds: the worlds it leads to and the commands a person can copy.
 const ON = ['hb component enable fun-worlds', 'hb upgrade'], ADD = ['hb component add pond worlds --git your-name/pond', 'hb guide ui-fun-worlds'];
 const choice = (html) => {
-  const list = /<details class="fun-worlds"[\s\S]*?<\/details>/.exec(html)?.[0] ?? '';
-  return { worlds: [...list.matchAll(/data-world="([^"]*)"/g)].map((m) => m[1]), commands: [...list.matchAll(/<code>(.*?)<\/code><button type="button" data-copy/g)].map((m) => m[1].replace(/<[^>]*>/g, '')) };
+  const list = /<details class="fun-worlds"[\s\S]*?<\/ul><\/details>/.exec(html)?.[0] ?? '';
+  return { worlds: [...list.matchAll(/data-world="([^"]*)"/g)].map((m) => m[1]), commands: [...(/<details class="fun-typed">[\s\S]*/.exec(list)?.[0] ?? '').matchAll(/<code>(.*?)<\/code><button type="button" data-copy/g)].map((m) => m[1].replace(/<[^>]*>/g, '')) };
 };
 // A path as it is written: fetch would tidy up `..` before it asks.
 const raw = (url, target) => new Promise((ok, no) => { const { hostname, port } = new URL(url); http.get({ hostname, port, path: target }, (res) => { res.resume(); ok(res.statusCode); }).on('error', no); });
@@ -63,6 +63,21 @@ test('with the worlds off none of their files is there and the choice says how t
   shop.worlds(false);
   await plain('/p/shop/live');
   await none();
+});
+
+test('DH-2954: the list offers two texts for an agent, with the project where one is chosen and what a person fills in marked', async (t) => {
+  const time = clock(), shop = project("R&D's shop", time);
+  const page = await serve(t, time, [shop, project('mill', time)]);
+  const texts = async (at) => [...(await page.get(at)).body.matchAll(/<div class="fun-prompt"><b>(.*?)<\/b><details>([\s\S]*?)<\/details><button type="button" data-copy/g)].map(([, name, html]) => ({
+    name, marked: [...html.matchAll(/<mark>(.*?)<\/mark>/g)].map((m) => m[1]), text: html.replace(/<[^>]*>/g, '').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&') }));
+  const address = [...(await page.get('/live')).body.matchAll(/<option value="(\/p\/[^"]*\/live)"/g)].map((m) => m[1]).find((at) => !at.includes('mill'));
+  const own = await texts(address), all = await texts('/live');
+  assert.deepEqual(own.map((p) => [p.name, p.marked]), [['Add a world from an address', ['[address of the world]']], ['Make a new world from a wish', ['[what you want to see]']]]);
+  assert.deepEqual(all.map((p) => p.marked), [['[name of the project]', '[address of the world]'], ['[name of the project]', '[what you want to see]']]);
+  for (const { text } of own) {
+    assert.ok(text.startsWith("In the project R&D's shop: "), text);
+    for (const part of [/hb guide first/, /hb component add/, /hb upgrade/, /^Done when: /m, /costs money, publishes something or needs a sign-in/]) assert.match(text, part);
+  }
 });
 
 test('a world is offered with its name, sentence and picture; one without them is not, and the example only where it is alone', async (t) => {

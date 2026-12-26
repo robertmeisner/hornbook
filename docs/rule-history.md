@@ -36,6 +36,7 @@ Until December 2026 these origins stood beside each rule. DH-2971 moved them her
 - **Shipped guidance serves every kind of project.** Writing, research, design, planning and data work are kept in git too. The policy's Lean code line, the hb-engineering and hb-testing skills and the Kind-of-work paragraph of the hornbook-task prompts show how a rule says that it holds only for code or tests. Set by `human:robert` in the Claude Code desktop coordinator session on 2026-12-03. Tracked by DH-1436.
 - **Every role knows the rules that make hb work best.** Set by `human:robert` in the Claude Code desktop coordinator session on 2026-12-18: product owners, implementers and reviewers should know the rules on splitting code and structuring tests. Tracked by DH-2365.
 - **Apply `hb-testing` here and in the shipped skills.** Set by `human:robert` in the Hornbook Codex coordination chat on 2026-12-20, as delivery speeds up. Tracked by DH-2485.
+- **Each behaviour is tested once, and tests are joined only with proof.** Set by `human:robert` in the coordinator's chat on 2026-12-26: tests are designed so that they cover the behaviour without many runs of the same thing, and every failure caught before is still caught. Almost every change added tests and almost none joined any, about 240 new test files a week. The rule took the place of an example and a few sentences that DH-2485 had put into hb-testing. Tracked by DH-3003.
 
 ### Judgement
 

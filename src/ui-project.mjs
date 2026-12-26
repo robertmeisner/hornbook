@@ -121,8 +121,10 @@ export function pinProject(project) {
   const ledger = kept ?? fetchLedger(project.dir, route);
   if (!ledger) throw new Error('its ledger has no revision to read');
   Object.assign(project, { ledger, backlog: backlogIdentity(project.dir), needsYou: [], agentQueue: [], done: [] });
-  return kept ? lastFetch(commonDir(project.dir), route.key) ?? 0 : null;
+  return kept ? fetchedAt(project) : null;
 }
+// When hb last fetched the project's ledger, in any process (epoch ms, 0 when unknown).
+export const fetchedAt = (project) => lastFetch(commonDir(project.dir), runRoute(project.dir).key) ?? 0;
 
 // DH-2982: fetches the project's ledger in a child process. hb's limits end a silent remote within about a minute; the
 // bound here is for a hung child, far above a slow transfer that still moves.

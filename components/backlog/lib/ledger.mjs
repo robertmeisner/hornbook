@@ -8,7 +8,7 @@ import { identityGone, processStart } from './heavy-checks.mjs';
 import { joinEdit } from './merge-card.mjs';
 import { manifestPath } from './names.mjs';
 import { forgetRemoteMemo, originRoute, pushWorkflowRefs, remoteGit } from './remotes.mjs';
-import { connectionLost, fetchFailure, heldLock, heldLockRefusal, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry, noAnswer } from './ref-lock.mjs';
+import { connectionLost, fetchFailure, heldLock, heldLockRefusal, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry, noAnswer, signInWanted } from './ref-lock.mjs';
 import { sweepRunRefs } from './run-refs.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
@@ -142,7 +142,7 @@ export function fetchRouteBranches(repo, route, dest, names, { leaveOut } = {}) 
   ])), starter.sleep);
   let kept = [...new Set(names)];
   let res = fetch(kept);
-  // A remote that did not answer four times is not asked once more.
+  // A remote that did not answer is not asked once more.
   if (!res.ok && kept.length && !noAnswer(res.err)) {
     // Raw: a branch name may end in a character trim() drops, such as a non-breaking space.
     const heads = runFetch(repo, route, ['ls-remote', '--heads'], [], { raw: true });
@@ -185,7 +185,7 @@ export function fetchLedger(repo, route = originRoute) {
     res = netRetry(() => lockRetry(() => runFetch(repo, route, ['fetch', '-q', '--prune', '--refmap='], [`+refs/heads/hb/*:${ns}/hb/*`])), starter.sleep);
   }
   // A private route's message leaves out the text it is given, so the ending follows it.
-  if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err || res.ended, route) + (route.key && res.ended ? `; ${res.ended}` : ''));
+  if (!res.ok) throw Object.assign(new Error(fetchFailure(BRANCH, res.err || res.ended, route) + (route.key && res.ended ? `; ${res.ended}` : '')), { signIn: signInWanted(res.err) });
   const tracked = route.ref(route.key ? '' : 'hb/');
   const copy = new Map();
   // Raw: a ref name may end in a character trim() drops, such as a non-breaking space.

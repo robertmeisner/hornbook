@@ -1,38 +1,66 @@
-// node remote-watch.mjs <seconds> <git arguments>: runs git with this process's own input and output and ends it when its
-// HTTP connection gets no answer for that long before the first request is sent (DH-2982, silent-remote.mjs). git tells
-// how far it is only in its curl trace, so that goes, without contents and secrets, to a private file removed at the end.
-// From the first request on, git's own low-speed limit counts and nothing is watched here.
-// shortcut: a second connection, as after a redirect to another host, is not watched; watch each when one shows up silent.
+// node remote-watch.mjs <connect> <answer> <git arguments>: runs git with this process's own input and output and ends it
+// when its HTTP connection is not made within <connect> seconds, or when nothing at all comes for <answer> seconds after a
+// request (0: no limit), so a server that sends only a sign of life while it prepares its answer is waited for (DH-2982,
+// silent-remote.mjs). git tells how far it is only in its curl trace. That comes over git's error output, is taken out of
+// it here and is written nowhere, because it can hold secrets.
+// shortcut: the trace holds the received data too, which bounds a fetch to about 20 MB/s; read less when that is felt.
 import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { endTree } from './process-tree.mjs';
 
-const [seconds, ...args] = process.argv.slice(2);
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-remote-watch-'));
-const trace = path.join(dir, 'curl');
-process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows: git still holds it */ } });
-const child = spawn('git', args, {
-  stdio: 'inherit', windowsHide: true,
-  env: { ...process.env, GIT_TRACE_CURL: trace, GIT_TRACE_CURL_NO_DATA: '1', GIT_TRACE_REDACT: '1' },
+const [connect, answer, ...args] = process.argv.slice(2);
+const TRACE = /\d\d:\d\d:\d\d\.\d+ \S+:\d+ +(?=== Info:|=> Send|<= Recv)/;
+// Unset, so that the trace has its time stamps and its data; the Bun switch is for this script alone.
+const { GIT_TRACE_BARE, GIT_TRACE_CURL_NO_DATA, BUN_BE_BUN, ...env } = process.env;
+const child = spawn('git', args, { stdio: ['inherit', 'inherit', 'pipe'], windowsHide: true, env: { ...env, GIT_TRACE_CURL: '2' } });
+
+// Seconds the current wait may last. 0 before the first sign of a connection and between requests, when git may be
+// waiting for the person, who is asked for a password.
+let limit = 0, heard = 0, unanswered = 0, silent = 0;
+let began = false;
+const seen = new Set();
+const wait = (seconds) => { limit = Number(seconds); heard = performance.now(); };
+function hear(line) {
+  // The request to a proxy to connect is part of making the connection.
+  if (/^=> Send header: (?!CONNECT )[A-Z]+ \S+ HTTP\//.test(line)) { began = true; unanswered += 1; wait(answer); return; }
+  if (/^== Info: .*(?:left intact|clos(?:e|ing) connection|shutting down connection)/i.test(line)) {
+    unanswered = Math.max(0, unanswered - 1);
+    if (!unanswered) limit = 0;
+    return;
+  }
+  if (unanswered) { if (!line.startsWith('==')) heard = performance.now(); return; }
+  if (!began || /^== Info: +Trying /.test(line)) { began = true; seen.clear(); wait(connect); }
+  // Some curl builds repeat the same lines while they wait for the server, so only a new line is a sign of life.
+  if (limit && !seen.has(line)) { seen.add(line); heard = performance.now(); }
+}
+let rest = '';
+child.stderr.setEncoding('latin1').on('data', (text) => {
+  const lines = (rest + text).split('\n');
+  rest = lines.pop();
+  let other = '';
+  for (const line of lines) {
+    const found = TRACE.exec(line);
+    if (found) hear(line.slice(found.index + found[0].length));
+    const own = found ? line.slice(0, found.index) : `${line}\n`;
+    if (own) other += own;
+  }
+  // What git says of a process ended here is not the reason.
+  if (other && !silent) process.stderr.write(other, 'latin1');
 });
-let size = 0, heard = performance.now(), silent = false;
-const timer = setInterval(() => {
-  let text = '';
-  try { text = fs.readFileSync(trace, 'latin1'); } catch { /* git has not started its connection */ }
-  if (/=> Send header: (?!CONNECT )/.test(text)) return clearInterval(timer);
-  // Before the connection git may be waiting for the person, who is asked for a password.
-  if (!text || text.length !== size) { size = text.length; heard = performance.now(); return undefined; }
-  if (performance.now() - heard < seconds * 1000) return undefined;
-  clearInterval(timer);
-  silent = true;
-  return endTree(child, { graceMs: 0 });
-}, 200);
+// After the output that is already there, so a busy computer is not taken for a silent server.
+const timer = setInterval(() => setImmediate(() => {
+  if (silent || !limit || performance.now() - heard < limit * 1000) return;
+  silent = limit;
+  endTree(child, { graceMs: 0 });
+}), 200);
 // Ctrl-C reaches git too; this process waits for its end and gives its answer.
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { child.kill(signal); });
 child.on('error', (e) => { console.error(`git: ${e.message}`); process.exit(127); });
-child.on('exit', (status) => {
-  if (silent) console.error(`fatal: unable to access the remote: Connection timed out, no answer for ${seconds} seconds`);
-  process.exit(silent ? 128 : status ?? 1);
+child.on('exit', () => { clearInterval(timer); });
+child.on('close', (status) => {
+  if (rest && !silent && !TRACE.test(rest)) process.stderr.write(rest, 'latin1');
+  if (silent) {
+    console.error(unanswered ? `fatal: the remote does not answer: it took the request and sent nothing for ${silent} seconds`
+      : `fatal: unable to access the remote: Connection timed out, no answer for ${silent} seconds`);
+  }
+  process.exitCode = silent ? 128 : status ?? 1;
 });

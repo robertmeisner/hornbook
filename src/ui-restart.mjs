@@ -8,7 +8,7 @@
 export const RESTART_POLLS = 30;
 export const RESTART_POLL_MS = 2000;
 
-const arg = (value) => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
+export const arg = (value) => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
 
 // The command that starts this page again: each --project as given, the bound port unless it is the default, and
 // --legacy-console when given.

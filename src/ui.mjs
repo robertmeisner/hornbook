@@ -27,9 +27,10 @@ import { readMetrics } from './ui-metrics.mjs';
 import { addressOf } from './ui-assets/fun/world-draw.mjs';
 import { funAnswers } from './ui-fun-page.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
-import { assignKeys, fetchAside, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
+import { AGAIN } from '../components/backlog/lib/ref-lock.mjs';
+import { assignKeys, fetchAside, fetchedAt, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
-import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
+import { arg, ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
 import { runSources } from './ui-run-sources.mjs';
 import { runLogs, runStateReader, stepStatesReader } from './ui-run-state.mjs';
@@ -552,24 +553,34 @@ export async function openUi(named = [], options = {}) {
   };
   for (const project of projects) if (!project.error) start(project);
   // DH-2982: asks the remote of a project shown from an earlier fetch, one fetch at a time; the ticker asks again while
-  // somebody looks at the project, until one succeeded. The first failure is named once in the terminal.
+  // somebody looks at the project, until one succeeded, here or in another hb command. The first failure is named once in
+  // the terminal. The fetch has no terminal, so a remote that wants a sign-in is left to the command that line names.
   const fetching = new Map();
   const fetchFailed = new Set();
+  const signIn = new Set();
+  const newest = async (project) => {
+    unfetched.delete(project);
+    await state.starting.get(project);
+    await state.refresh(project);
+  };
+  const fetchElsewhere = (project) => { try { return fetchedAt(project) > unfetched.get(project); } catch { return false; } };
   const fetchLate = (project) => {
     if (ended || !unfetched.has(project)) return null;
-    if (!fetching.has(project)) {
-      const run = track(fetchNewest(project, { signal: reads.signal })).then(async () => {
-        unfetched.delete(project);
-        await state.starting.get(project);
-        await state.refresh(project);
-      }, (e) => {
-        if (ended || fetchFailed.has(project)) return;
-        fetchFailed.add(project);
-        note(`hb: ui: ${project.key} shows the backlog fetched last and asks again: ${e.message}`);
-      }).finally(() => fetching.delete(project));
-      fetching.set(project, run);
-    }
-    return fetching.get(project);
+    if (fetching.has(project)) return fetching.get(project);
+    if (fetchElsewhere(project)) return newest(project);
+    if (signIn.has(project)) return null;
+    const run = track(fetchNewest(project, { signal: reads.signal })).then((got) => {
+      if (!got?.signIn) return newest(project);
+      signIn.add(project);
+      if (!ended) note(`hb: ui: ${project.key} shows the backlog fetched last, because its remote asks for a sign-in; run hb --project ${arg(project.dir)} task list in another terminal and answer it there, then this page shows the newest`);
+      return undefined;
+    }, (e) => {
+      if (ended || fetchFailed.has(project)) return;
+      fetchFailed.add(project);
+      note(`hb: ui: ${project.key} shows the backlog fetched last and asks again by itself: ${e.message.replace(AGAIN, '')}`);
+    }).finally(() => fetching.delete(project));
+    fetching.set(project, run);
+    return run;
   };
   let ticker = null;
   let updateTicker = null;

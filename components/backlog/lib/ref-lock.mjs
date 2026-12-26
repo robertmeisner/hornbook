@@ -17,13 +17,18 @@ export function lockRetry(attempt) {
   }
   return res;
 }
+// What a person does about it; hb ui, which asks again by itself, leaves it out.
+export const AGAIN = '; run the command again once it does';
 export const fetchFailure = (what, err, route) =>
-  `cannot fetch ${what} from ${route?.alias ?? 'origin'}${isLockRace(err) ? ` after ${LOCK_ATTEMPTS} attempts` : ''}: ${noAnswer(err) ? 'the remote does not answer; run the command again once it does' : route?.key ? route.detail(err) : err}`;
+  `cannot fetch ${what} from ${route?.alias ?? 'origin'}${isLockRace(err) ? ` after ${LOCK_ATTEMPTS} attempts` : ''}: ${noAnswer(err) ? `the remote does not answer${AGAIN}` : route?.key ? route.detail(err) : err}`;
 
 // The text of git, ssh or hb's own watch when nothing came from the remote for the whole limit (DH-2982).
 export const noAnswer = (text) => /Operation too slow|(?:Connection|Operation) timed out|Timeout, server .* not responding|the remote does not answer/i.test(text);
-// git's text when the connection to the remote was lost, timed out or its host name was not found (DH-1495).
-export const connectionLost = (text) => noAnswer(text) || /Connection reset by peer|Send failure|Recv failure|Could not resolve host/i.test(text);
+// git's text when the connection to the remote was lost, timed out or its host name was not found (DH-1495). A server that
+// took the request and then sent nothing for its long limit is not among them, so it is not asked again at once.
+export const connectionLost = (text) => /Connection reset by peer|Send failure|Recv failure|(?:Connection|Operation) timed out|Timeout, server .* not responding|Could not resolve host/i.test(text);
+// The text of git or ssh when the remote wants a sign-in it did not get.
+export const signInWanted = (text) => /could not read (?:Username|Password)|terminal prompts disabled|Authentication failed|Permission denied \(|Host key verification failed/i.test(text);
 // The waits before each try again after a lost connection, a server fault (DH-1120) or a held lock: three retries.
 export const NET_RETRY_MS = [1000, 2000, 4000];
 

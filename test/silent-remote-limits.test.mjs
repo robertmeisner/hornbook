@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { connectionLost, fetchFailure, noAnswer } from '../components/backlog/lib/ref-lock.mjs';
+import { fetchFailure, netRetry, noAnswer } from '../components/backlog/lib/ref-lock.mjs';
 import { limitedEnv, watchedGit } from '../components/backlog/lib/silent-remote.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -22,8 +22,8 @@ function used(command, config, env = {}) {
 }
 
 test("ssh gets hb's limits, and the person's own from the command or the ssh configuration win", { skip: !hasSsh && 'this computer has no ssh' }, () => {
-  assert.deepEqual(used('ssh', ''), ['12', '4', '3', 'no']);
-  assert.deepEqual(used('ssh', 'Host *\n  ConnectTimeout 40\n'), ['40', '4', '3', 'no']);
+  assert.deepEqual(used('ssh', ''), ['60', '20', '3', 'no']);
+  assert.deepEqual(used('ssh', 'Host *\n  ConnectTimeout 40\n'), ['40', '20', '3', 'no']);
   assert.deepEqual(used('ssh -o ConnectTimeout=50', 'ServerAliveInterval 20\nServerAliveCountMax 9\n'), ['50', '20', '9', 'no']);
   assert.deepEqual(used('ssh', '', { GIT_HTTP_LOW_SPEED_TIME: '30', HB_NO_QUESTIONS: '1' }), ['30', '10', '3', 'yes']);
 });
@@ -36,11 +36,11 @@ test('another ssh program stays as it is, and the ssh command of the environment
   assert.match(limitedEnv({ GIT_SSH_COMMAND: '"C:/Program Files/OpenSSH/ssh.exe" -4' }, [['core.sshcommand', 'other']]).GIT_SSH_COMMAND, / "C:\/Program Files\/OpenSSH\/ssh\.exe" -4 "\$@"/);
 });
 
-test('a server that took the request gets far more time, and a limit in the Git settings replaces it', () => {
+test('one limit holds for the connection and the answer, and a limit in the Git settings replaces it from the request on', () => {
   const limits = (env, entries) => watchedGit(['fetch', 'https://example.invalid/r.git'], env, entries).args.slice(1, 3);
-  assert.deepEqual(limits({}, []), ['12', '60']);
-  assert.deepEqual(limits({ GIT_HTTP_LOW_SPEED_TIME: '30' }, []), ['30', '150']);
-  assert.deepEqual(limits({}, [['http.lowspeedtime', '600']]), ['12', '0']);
+  assert.deepEqual(limits({}, []), ['60', '60']);
+  assert.deepEqual(limits({ GIT_HTTP_LOW_SPEED_TIME: '30' }, []), ['30', '30']);
+  assert.deepEqual(limits({}, [['http.lowspeedtime', '600']]), ['60', '0']);
 });
 
 test('only a read that can go over HTTP is watched, and never one whose curl trace the person asked for', () => {
@@ -55,13 +55,20 @@ test('only a read that can go over HTTP is watched, and never one whose curl tra
 
 test('the messages of git, ssh and the watch say that the remote does not answer; a reset keeps its own words', () => {
   for (const text of [
-    "fatal: unable to access 'x': Operation too slow. Less than 1 bytes/sec transferred the last 12 seconds",
+    "fatal: unable to access 'x': Operation too slow. Less than 1 bytes/sec transferred the last 60 seconds",
     'ssh: connect to host example.invalid port 22: Connection timed out', 'Timeout, server example.invalid not responding.',
+    'Connection to 127.0.0.1 port 22 timed out', "Failed to connect to example.invalid port 443 after 21046 ms: Couldn't connect to server",
+    'fatal: the remote does not answer: nothing came for 60 seconds',
   ]) {
     assert.ok(noAnswer(text), text);
     assert.equal(fetchFailure('hb/backlog', text), 'cannot fetch hb/backlog from origin: the remote does not answer; run the command again once it does');
   }
-  const taken = 'fatal: the remote does not answer: it took the request and sent nothing for 60 seconds';
-  assert.ok(noAnswer(taken) && !connectionLost(taken), 'such a server is not asked again at once');
+  assert.ok(!noAnswer("Failed to connect to example.invalid port 443 after 2045 ms: Couldn't connect to server"), 'a refusal keeps its own words');
   assert.match(fetchFailure('hb/backlog', 'Connection reset by peer'), /: Connection reset by peer$/);
+});
+
+test('a read that timed out is not tried again, a lost connection is', () => {
+  const tries = (err) => { let n = 0; netRetry(() => { n += 1; return { ok: false, err }; }, () => {}); return n; };
+  assert.equal(tries('ssh: connect to host example.invalid port 22: Connection timed out'), 1);
+  assert.equal(tries('Connection reset by peer'), 4);
 });

@@ -1,9 +1,8 @@
 // DH-2982: a remote that takes the connection and then says nothing. The server runs in this process, so everything that
-// asks it runs in a process of its own. A limit of a second or two (git's own GIT_HTTP_LOW_SPEED_TIME, which hb keeps
-// when it is set) stands for the one hb uses, so a command's four tries and the 7 s between them are all it waits. A
-// server that took the request gets five times that limit.
+// asks it runs in a process of its own. A limit of a few seconds (GIT_HTTP_LOW_SPEED_TIME) stands for hb's 60. Where a read
+// has to go on, every pause is some seconds shorter than the limit, because the other cases can hold up this process.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -63,18 +62,23 @@ async function watched(t, args, { cwd, seconds, env }) {
   return start(t, read.args, { cwd, env: read.env });
 }
 
-// The command lines of this computer's processes that name the port: git's helper for a remote gets its address.
-function processesOf(port) {
+// The command lines of this computer's processes that name the server: git's helper gets its address, ssh its port apart
+// from the host. Read without blocking, because the servers of the other cases run in this process.
+async function processesOf(port) {
   const [cmd, args] = process.platform === 'win32'
     ? ['powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }']]
     : ['ps', ['-A', '-ww', '-o', 'args=']];
-  const listed = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
-  assert.equal(listed.status, 0, listed.stderr);
-  return listed.stdout.split(/\r?\n/).filter((line) => line.includes('127.0.0.1') && line.includes(String(port)));
+  const stdout = await new Promise((resolve, reject) => {
+    execFile(cmd, args, { windowsHide: true, maxBuffer: 1 << 26 }, (error, out) => (error ? reject(error) : resolve(out)));
+  });
+  const named = new RegExp(`(?<![\\d.])127\\.0\\.0\\.1:${port}(?!\\d)|\\s-p ${port}\\s.*(?<![\\d.])127\\.0\\.0\\.1(?![\\d.])`);
+  return stdout.split(/\r?\n/).filter((line) => named.test(line));
 }
 async function nothingLeft(server) {
-  assert.ok(await within(5000, () => !server.open.size), 'every connection of the read is closed');
-  assert.deepEqual(processesOf(server.port), [], 'no git process of the read is left');
+  assert.ok(await within(20000, () => !server.open.size), 'every connection of the read is closed');
+  let left;
+  await within(20000, async () => { left = await processesOf(server.port); return !left.length; });
+  assert.deepEqual(left, [], 'no git process of the read is left');
 }
 
 const hasSsh = spawnSync('ssh', ['-V'], { windowsHide: true }).status === 0;
@@ -95,9 +99,7 @@ describe('a remote that never answers', { concurrency: true }, () => {
       git(project, 'remote', 'set-url', 'origin', `${scheme}://127.0.0.1:${server.port}/r.git`);
       const run = command(t, project, args, { GIT_HTTP_LOW_SPEED_TIME: '1', GIT_ALLOW_PROTOCOL: 'http:https:ssh' });
       assert.ok(await within(45000, () => run.ended), 'the command ended by itself');
-      // A connection that is not made is tried again; a server that took the request is not asked four times.
-      if (scheme === 'http') assert.equal(server.taken(), 1, 'the remote was asked once');
-      else assert.ok(server.taken() > 1, 'the remote was asked again');
+      assert.equal(server.taken(), 1, 'the remote was asked once');
       assert.equal(run.status, 1);
       assert.match(run.err, SENTENCE);
       assert.equal(git(project, 'rev-parse', LEDGER), before, 'the fetched copy is untouched');
@@ -132,16 +134,16 @@ describe('a remote that never answers', { concurrency: true }, () => {
       const bytes = fs.readFileSync(file);
       if (!req.url.includes('/info/refs')) { res.end(bytes); return; }
       const began = performance.now(), size = Math.ceil(bytes.length / 20);
-      for (let at = 0; at < bytes.length; at += size) { res.write(bytes.subarray(at, at + size)); await wait(250); }
+      for (let at = 0; at < bytes.length; at += size) { res.write(bytes.subarray(at, at + size)); await wait(350); }
       res.end();
       slow = Math.max(slow, performance.now() - began);
     }));
     git(project, 'remote', 'set-url', 'origin', `http://127.0.0.1:${server.port}/r.git`);
-    const run = command(t, project, ['list', '--json'], { GIT_HTTP_LOW_SPEED_TIME: '2' });
+    const run = command(t, project, ['list', '--json'], { GIT_HTTP_LOW_SPEED_TIME: '5' });
     assert.ok(await within(45000, () => run.ended), 'the command ended');
     assert.equal(run.status, 0, run.err);
     assert.match(run.out, /Slow-Task-Marker/);
-    assert.ok(slow > 4000, `the answer took ${Math.round(slow)} ms, longer than the limit`);
+    assert.ok(slow > 5000, `the answer took ${Math.round(slow)} ms, longer than the limit`);
   });
 
   test('a server that is still preparing its answer, with only a sign of life now and then, is waited for', async (t) => {
@@ -155,13 +157,13 @@ describe('a remote that never answers', { concurrency: true }, () => {
       const bytes = fs.readFileSync(file);
       if (!req.url.includes('/info/refs')) { res.end(bytes); return; }
       asked += 1;
-      // Nothing at all for three times the limit, then one byte in two seconds, longer than the whole limit for an answer.
-      await wait(3000);
-      for (let at = 0; at < 3; at += 1) { res.write(bytes.subarray(at, at + 1)); await wait(2000); }
+      // One byte every two seconds: every pause is shorter than the limit, all of them together are longer.
+      for (let at = 0; at < 3; at += 1) { await wait(2000); res.write(bytes.subarray(at, at + 1)); }
+      await wait(2000);
       res.end(bytes.subarray(3));
     }));
     git(project, 'remote', 'set-url', 'origin', `http://127.0.0.1:${server.port}/r.git`);
-    const run = command(t, project, ['list', '--json'], { GIT_HTTP_LOW_SPEED_TIME: '1' });
+    const run = command(t, project, ['list', '--json'], { GIT_HTTP_LOW_SPEED_TIME: '6' });
     assert.ok(await within(45000, () => run.ended), 'the command ended');
     assert.equal(run.status, 0, run.err);
     assert.match(run.out, /Prepared-Task-Marker/);
@@ -180,10 +182,40 @@ describe('a remote that never answers', { concurrency: true }, () => {
     git(project, 'remote', 'set-url', 'origin', `http://127.0.0.1:${server.port}/r.git`);
     // The helper stands for the person at the prompt: git waits for both in the same place.
     git(project, 'config', 'credential.helper', '!f() { if [ "$1" = get ]; then sleep 7; echo username=u; echo password=p; fi; }; f');
-    const run = command(t, project, ['list', '--json'], { GIT_HTTP_LOW_SPEED_TIME: '1' });
+    const run = command(t, project, ['list', '--json'], { GIT_HTTP_LOW_SPEED_TIME: '5' });
     assert.ok(await within(45000, () => run.ended), 'the command ended');
     assert.equal(run.status, 0, run.err);
     assert.match(run.out, /Typed-Password-Marker/);
+  });
+
+  test('a read ends when git has failed but its helper still waits for a silent server', async (t) => {
+    const project = path.join(TEST_TMP, 'helper-waits');
+    git(TEST_TMP, 'init', '-q', project);
+    const packet = (text) => (text.length + 4).toString(16).padStart(4, '0') + text;
+    const answers = [
+      ['command=fetch', () => packet('packfile\n') + packet('\x03the pack failed')], // an error in place of the pack, and no end
+      ['command=ls-refs', () => `${packet(`${'a'.repeat(40)} refs/heads/main\n`)}0000`],
+    ];
+    const server = await listen(t, http.createServer(async (req, res) => {
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/x-git-upload-pack-advertisement' });
+        res.end(`${packet('# service=git-upload-pack\n')}0000${packet('version 2\n')}${packet('ls-refs\n')}${packet('fetch\n')}0000`);
+        return;
+      }
+      let body = '';
+      for await (const part of req) body += part;
+      const [what, answer] = answers.find(([name]) => body.includes(name));
+      res.writeHead(200, { 'Content-Type': 'application/x-git-upload-pack-result' });
+      res.write(answer());
+      if (what !== 'command=fetch') res.end();
+    }));
+    const run = await watched(t, ['-c', 'protocol.version=2', 'fetch', `http://127.0.0.1:${server.port}/r.git`, 'main'], { cwd: project, seconds: 60 });
+    assert.ok(await within(25000, () => run.ended), 'the read ended by itself, long before the limit');
+    assert.equal(run.status, 128);
+    assert.match(run.err, /the pack failed/);
+    assert.doesNotMatch(run.err, /does not answer/);
+    // On Windows the helper, and with it its connection, may stay until the connection closes.
+    if (process.platform !== 'win32') await nothingLeft(server);
   });
 
   // `git -c alias.x='!…'` is a real git process on every system that runs the program given.
@@ -200,7 +232,7 @@ setInterval(() => { for (const line of ${JSON.stringify(lines)}) {
     const run = await watched(t, ['-c', `alias.x=!'${process.execPath.replaceAll('\\', '/')}' '${program}'`, 'x', 'https://example.invalid/r.git'], { cwd: TEST_TMP, seconds: 1 });
     assert.ok(await within(15000, () => run.ended), 'the read ended by itself');
     assert.equal(run.status, 128);
-    assert.equal(run.err, 'fatal: unable to access the remote: Connection timed out, no answer for 1 seconds\n');
+    assert.equal(run.err, 'fatal: the remote does not answer: nothing came for 1 seconds\n');
   });
 
   test('a read that is ended by force leaves no file, and no secret of the request is written', async (t) => {

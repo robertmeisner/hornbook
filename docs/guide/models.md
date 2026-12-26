@@ -225,7 +225,7 @@ hornbook-recheck.review: codex/gpt-6.1-sol high
 This list is refused, instead of shown with runs missing, in two cases. `hb brief` and `hb deliver` then name the home, the reason and what to do:
 
 - The home could not list its runs or its projects, or returned fewer runs than its own total, or gave no total and still filled the largest list hb asks for. Try again.
-- The home does not recognise this project and holds an unfinished run that hb cannot place: the run names no project, or one the home does not list, or one whose folder no longer exists. Have a person check that run, which is given by its id. If nobody needs it, they end it with the command shown, which removes the run's worktree with any uncommitted files. A finished run like that is only left out, and it blocks nothing in a home that does recognise this project.
+- The home does not recognise this project and holds an unfinished run that hb cannot place: the run names no project, or one the home does not list, or one whose folder no longer exists. Have a person check that run, which is given by its id. If nobody needs it, they first look in its worktree for uncommitted files and [files Git ignores](cut-off-files.md), because hb looked into no folder, and then end it with the command shown, which removes that worktree with all its files. A finished run like that is only left out, and it blocks nothing in a home that does recognise this project.
 
 For the engine in use, `hb deliver` and `hb task direct` refuse in the same two cases while it does not know the project. For a run hb cannot place, the way out is another one: have a person check that run first; when it is not this project's, a first run here helps, and `hb run hornbook-selftest --as <you>` uses no AI model.
 

@@ -38,7 +38,7 @@ Add this to `hornbook.json`:
 "run": { "memoryTmp": false }
 ```
 
-The manifest check refuses any other key under `run` and a `memoryTmp` that is not `true` or `false`, and names the setting.
+The only other key under `run` is [`rebuildable`](cut-off-files.md#files-that-can-be-made-again). The manifest check refuses any further key and a `memoryTmp` that is not `true` or `false`, and names the setting.
 
 ## Risks
 

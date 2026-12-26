@@ -20,7 +20,7 @@ The implementer claims a READY task and builds it on its own branch. A task name
 - Record friction: `hb task lesson "<what got in your way>" --task <id> --as <you>`
 
 Check only the part you work on, run related checks together in one command and repeat none whose work is unchanged: a start costs time and unchanged work gives no new answer. Required checks still run.
-Before writing tests, use `hb-testing` to choose the smallest check that runs alone and catches each failure.
+Before writing tests, use `hb-testing` to find the existing test to extend, or else the smallest check that runs alone and catches the failure.
 Put a unit's new text, code or data in its own file (the `hb-project-shape` skill).
 A task that changes a project's own workflows component runs `hb build --dry-run` before it reports done: it applies every release-build rule, which otherwise refuses only after landing, and writes nothing in the project.
 
@@ -34,7 +34,7 @@ A task that changes a project's own workflows component runs `hb build --dry-run
 
 - Review or recheck your own change, or record a review under a reviewer's name: the builder's own review does not count.
 - Merge your branch into the integration branch as implementer: that is the coordinator's step (`hb-coordinator` skill), also when you hold both roles.
-- Weaken, skip or delete a test to make a change pass.
+- Weaken, skip or delete a test to make a change pass. Joining tests as `hb-testing` says, with proof that each fault is still caught, is allowed.
 
 ## Where the detail lives
 

@@ -433,6 +433,8 @@ test('a restarted pump asks nothing about a failed repair or recheck that was de
     assert.match(text, status === 'failed' ? /^the hornbook-conflict run repair-1 of DH-2 failed/ : /^the recheck recheck-1 of DH-2 after .* failed/);
     assert.deepEqual(more, []);
     assert.deepEqual(asked(await pump(project, io)), [text], 'nothing is decided yet');
+    const own = { type: 'recheck', at: new Date(ended + 1000).toISOString(), actor: { id: `archon:${runs.at(-1).id}:review` } };
+    assert.deepEqual(asked(await pump(project, { ...io, history: () => [own] })), [text], 'what the failed run recorded itself decides nothing');
     task(project, ['start-hold', 'DH-2', '--reason', 'merged by hand'], { as: COORD });
     assert.deepEqual(asked(await pump(project, io)), []);
     assert.deepEqual(open(project), []);

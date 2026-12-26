@@ -2680,6 +2680,7 @@ export async function pump(project, actor, {
         const problem = economy && state?.poolProblem;
         if (problem && !memo.said.has(`pool:${problem}`)) { memo.said.add(`pool:${problem}`); say(poolProblemLine(problem, economy)); }
       }
+      memo.handover = !!why;
       // While a landing with its release is in flight the cycles go on (DH-1965), starting no second landing; the pump
       // hands over once it has ended, on its last cycle, or right after a launch the activated release refused.
       if (why && (!memo.landing || c === scheduled || memo.olderHb)) {
@@ -2696,7 +2697,6 @@ export async function pump(project, actor, {
         await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }), ...(total !== undefined && { total }), ...(economy && { economy }) });
         return;
       }
-      memo.handover = !!why;
       memo.olderHb = false;
       try { places = await pumpCycle({ actor, builds, grooms, total, economy, land, lane, last: c === scheduled, io, say, memo, profile, now: now() }); if (places.builds !== null && !route?.stopped()) route?.settle(memo.deferred.keys()); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       if (route?.stopped()) break;

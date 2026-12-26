@@ -673,10 +673,10 @@ function lanePass(project, lane, candidate, release, execution) {
     && keptPass(project, lane.id, result.records, { checks: result.checks, candidate, release, execution });
 }
 
-// Whether the lane's result stands for `candidate`, so no check runs again; `k` is how many lane commits origin holds.
 // What follows passed checks. These lines are kept with the lane, so an early landing's (DH-2999) name no yes that may come later.
 const landNext = (lane) => (waitsForYes(lane) ? "it lands once each of its tasks has its coordinator's yes; hb lane status names a missing one" : 'next: hb lane land --as <coordinator>');
 
+// Whether the lane's result stands for `candidate`, so no check runs again; `k` is how many lane commits origin holds.
 const reusable = (project, lane, candidate, release, execution, tip, k = 0) => lane.result?.head === candidate && lane.result.release === release
   && lanePass(project, lane, candidate, release, execution) && (!lane.result.reportBase || tip === lane.base || k > 0);
 

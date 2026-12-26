@@ -50,10 +50,29 @@ hb task land-yes <task>@<commit>... --as <coordinator>
 - **Who may say it.** The task's coordinator, or a delegate the coordinator recorded with `hb task delegate`. Only a person who holds the role can delegate it; where an agent holds it, the owner names another with `hb task appoint-coordinator`.
 - **When it is refused.** The task is not at VERIFY, it is paused, the commit is not its reviewed commit now, or the actor may not say it. Then nothing is recorded for any task the command names.
 - **It counts for that commit only.** When a task is reviewed again at a new commit, it needs a new yes. The pump compares the commit once more with the one that joined the landing.
-- **Tasks without a yes stay out** and the others land.
-- **It is not an acceptance.** The checks, the review and the owner's acceptance stay as they are. Landings by hand with `hb lane` and `hb deliver` do not ask for it.
+- **Tasks without a yes never land.** The others land without them. While nothing else can land, the pump already [checks the unread ones](#checked-before-your-yes).
+- **It is not an acceptance.** The checks, the review and the owner's acceptance stay as they are. Landings by hand with `hb lane` and `hb deliver` do not ask for it; only a landing the pump prepared before the yes does, also when you run `hb lane land` on it.
 
 The setting is read afresh at each landing, so the pump needs no restart. With any value other than `true` or `false` the pump lands nothing and says so. On [a private workflow remote](pump-private-route.md) you land by hand: a yes can be recorded and the brief lists what waits, but no pump acts on it. An older hb that reads the ledger ignores a yes and warns that its receipt type is `not known to this hb`.
+
+### Checked before your yes
+
+The checks take minutes, and so does your reading. The pump lets both run at the same time: when no landing is open and no task with a yes is ready, it prepares one landing with the reviewed tasks that lack only their yes, highest priority first, and checks it. This needs no setting of its own, and there is never more than one such landing.
+
+- **It lands with your last yes.** Once every task in it has its yes and the check has passed, it lands without a second check.
+- **Nothing lands unread.** The landing step reads the backlog itself and pushes nothing unless each task has a yes to exactly the commit that was checked, is still at VERIFY and is not paused. To take a yes back, pause the task or send it back before it lands.
+- **A check can stop counting.** When the integration branch moves or another hb release becomes active, the pump checks again at once, without waiting for your yes. After a move it first rebuilds the landing on the new branch; if that fails, it drops the landing and prepares it again.
+- **A read task never waits for an unread one.** When a task with a yes would start to land now, and another one in the early landing still lacks its yes, the pump drops the early landing, stops its check if it still runs, and lands what you have read. The [short wait](#tasks-that-finish-close-together) counts as if there had been no early landing.
+- **It is also dropped** when one of its tasks leaves VERIFY, is paused or has a new reviewed commit, and on the pump's last cycle while a yes is missing.
+- **Some tasks wait for the yes first.** A task whose merge differs from its reviewed change needs an independent recheck. It is left out of early landings until its reviewed commit or the integration branch changes, and lands the ordinary way after its yes. A task that conflicts with another one in the early landing stays out of that landing too.
+
+While it is open, the pump's log, `hb brief` and `hb lane status` say that the check runs or has passed and that only the yes is missing, with the tasks and the command:
+
+```
+its check has passed and only the yes is missing for APP-3: hb task land-yes APP-3@<commit> --as <coordinator>; a running hb pump --land then lands it
+```
+
+To land something by hand meanwhile, or to run `hb release`, first [make room](#when-to-step-in).
 
 ## When landing costs more than before
 
@@ -86,5 +105,6 @@ When a landing record cannot be read, the line says `landing overhead: unknown` 
 Leave landings to the pump. Step in when:
 
 - a task has to land now: `hb lane prep <task>`, `hb lane check`, `hb lane land --as <you>`;
+- an [early landing](#checked-before-your-yes) is in your way: `hb lane prep` then refuses and names it. Make room with `hb lane drop`. While its check still runs, the refusal says since when: wait for the end of that check, then run `hb lane drop`. After that the pump prepares no early landing of the same tasks until the integration branch or the reviewed commit of one of them changes;
 - the pump asks, in a `NEEDS COORDINATOR:` line, for a yes, a recheck or a failed check;
 - the overhead line appears: do what it names.

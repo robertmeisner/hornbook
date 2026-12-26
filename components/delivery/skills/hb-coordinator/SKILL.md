@@ -113,7 +113,7 @@ A pump with `--land` waits a short while for a task that is almost ready, lands 
 
 1. A task has to land now: land it yourself, since a landing by hand never waits.
 2. The pump asks for something in a `NEEDS COORDINATOR:` line, such as a failed check or a recheck.
-3. The brief lists reviewed tasks that wait for your yes (the project set `pump.landAfterYes`): read each change, then say so with the command it prints, `hb task land-yes <task>@<commit>... --as <you>`. Read them soon, because the pump waits only a while. The yes is no acceptance; give none for a change you did not read.
+3. The brief lists reviewed tasks that wait for your yes (the project set `pump.landAfterYes`): read each change, then say so with the command it prints, `hb task land-yes <task>@<commit>... --as <you>`. Read them soon: while nothing else can land, the pump already checks them, and they land as soon as the check has passed and each has its yes. To land something else by hand meanwhile, make room with `hb lane drop`, once a running check has ended. The yes is no acceptance; give none for a change you did not read.
 4. The brief prints `landing overhead:`: each landed task costs clearly more than in the week before. Do what the line names.
 
 ### Fast and thrifty work

@@ -32,10 +32,18 @@ A printed line is easy to miss, so each `NEEDS COORDINATOR:` line about a task a
 - `hb report`, in the With agents block, as `Pump request`;
 - the panel's With agents list, on the Tasks board and in its list layout.
 
-This includes a claimed task whose branch stays on the old release after a release, and the line that names the tasks left unstarted when a pump stops at its [private workflow route](pump-private-route.md). A request that a place already shows as a decision, such as an acceptance, stands there once. The offer of the [fast lane](overview.md#fast-lane-for-small-changes) and a waiting split come from the ledger, so `hb task report`, `hb report` and the panel show them without a pump too.
+This includes a claimed task whose branch stays on the old release after a release, and the line that names the tasks left unstarted when a pump stops at its [private workflow route](pump-private-route.md). A request that a place already shows as a decision, such as an acceptance, stands there once, and so does a run that `hb brief` or `hb report` already lists because its process is gone. The offer of the [fast lane](overview.md#fast-lane-for-small-changes) and a waiting split come from the ledger, so `hb task report`, `hb report` and the panel show them without a pump too.
 
 **When a request closes.** One the pump raises again in every cycle closes with the first full cycle that no longer raises it. One it says only once, such as a failed landing check, closes when the task's stage, version, claim or branch changes, when a decision about the task is recorded, or when a newer run of the task starts. A note, a lesson, a heartbeat, a goal-fit line or a check of a waiting reason closes nothing. A line about several tasks, such as a refused lane, is one entry: each task leaves it by the same rule, and the entry goes with the last one.
 
+Some requests about a run follow the run itself. The request about a run whose process is gone closes when the run goes on under the same id or has ended, also when it was released or cancelled. When the run stops again, the pump asks again; if the pump already tried once to release the run, it does not try a second time. The request about a build whose resume was refused closes when that build runs again or was cancelled. If the build fails again, the pump asks for the task's next step and does not resume it a second time.
+
+A repaired task that needs a build and whose claim another agent holds is named to that agent; when the claim passes to someone else, the pump names the task again to the new holder.
+
+**What an open request says.** A request raised again shows its current text and its current tasks, and keeps the time it was first named. When only its text or its tasks changed, the pump prints no second line.
+
 **After a restart or a stop.** A restarted pump keeps the open requests until its first full cycle has judged them. When the pump has stopped, they stay in view and begin with `the pump has stopped, last seen <time> UTC`.
+
+A restarted pump does not ask again about a failed conflict repair, or a failed recheck after a repair, when a decision about the task was recorded after that run ended. What the run recorded itself is no such decision. When the task's history cannot be read, the pump asks.
 
 **What is not listed.** Lines that concern no task, such as a full disk or a provider that does not answer, and the requests of a pump on another computer. The list is part of the pump's own status file, which every worktree of the project on this computer reads; a pump of an earlier release writes no list, and the places then show what they showed before.

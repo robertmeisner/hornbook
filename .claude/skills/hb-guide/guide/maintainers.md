@@ -155,27 +155,27 @@ For example, in Codex, retain the whole `exec_command` result, including its out
 
 ## Publishing a version
 
-These steps publish a version of Hornbook itself as a release on GitHub, with notes that tell readers what changed. Only the coordinator takes them. The three steps marked **owner's word** need the owner's explicit current authorization for this version; a yes to one of them is no yes to the next. Development activations and routine checks stay on isolated filesystem staging.
+These steps publish a version of Hornbook itself as a release on GitHub, with notes that tell readers what changed. Only the coordinator takes them, once a good group of finished tasks is ready. The owner's [standing permission](../coordinator-rules.md#current-owner-reservation-on-publication) covers the three public steps, 6, 7 and 9, and says what a good group is and what stays reserved to the owner. It drops no check: each step still waits for the ones before it. Development activations and routine checks stay on isolated filesystem staging.
 
 Run the commands from the Hornbook checkout unless a step says otherwise, with `gh` signed in to github.com. `<version>` is a number such as `0.12.722`, `<published>` is the full id of the commit that `main` on GitHub holds now, and `<commit>` is the full id that step 4 prints for the new one.
 
 1. **Let the version soak.** Run `node bin/hb.mjs soak`. It says whether the active version has done enough real work here ([soak](soak.md)). To publish without waiting, write the reason on the task.
 2. **Write the entry.** Add `## [<version>] - <date>` with its text to [CHANGELOG.md](../../CHANGELOG.md), under `## Unreleased`. Say in plain words what a reader will notice, without task numbers. Commit it on `main` on top of the activation of that version. No later activation may come between, because the version is read from `package.json` at the commit you publish.
 3. **Have the entry checked.** Somebody who did not write it compares each statement with the code. Correct the entry until they agree.
-4. **Make the public copy, scan it and have it reviewed.** Follow [Making a public copy of main's history](#making-a-public-copy-of-mains-history) from its first command to its last. The new version then stands in `../hornbook-public.git`, as a continuation of what is already public. Its last line, `main: <commit>`, names the commit to publish. The copy has commit ids of its own, so an id from this checkout does not work.
+4. **Make the public copy, scan it, compare its code and have it reviewed.** Follow [Making a public copy of main's history](#making-a-public-copy-of-mains-history) from its first command to its last. The new version then stands in `../hornbook-public.git`, as a continuation of what is already public. Its last line, `main: <commit>`, names the commit to publish. The copy has commit ids of its own, so an id from this checkout does not work.
 5. **Try it as a user would.** Run `node scripts/try-public-copy.mjs ../hornbook-public.git <published>`. It needs the network, because hb downloads its tools as for any new user, and Claude Code installed, because `hb upgrade` needs it. It took two minutes when it was measured on 2026-12-25.
    - It sets up an invented project with the new version by the commands of the README's Quickstart, switches the 3D worlds on, updates and checks that they are on. Then it sets up a second project with the published version, updates it to the new one and goes back with `hb rollback`. `hb cut` names these two trials as well.
    - Everything lies in one new temporary folder, so your own settings and projects stay untouched. It starts no AI run and pushes only to the local remotes of the two projects.
    - Each step prints its name and `ok`. A step that failed only because the network was gone or a download broke off is tried again up to three times, and the script says so. The first real failure ends it with exit 1, the name of the step and the folder to look into. Delete that folder when you are done. After a success the script deletes it.
    - The script does not show what needs an agent session, such as an agent reading its rules after `hb start` or a first AI run. It also does not take special steps that the version's entry in CHANGELOG.md asks for. Try those by hand: clone the copy with `git clone ../hornbook-public.git <new-folder>`, use that hb in a new test project, and set `HOME` (on Windows `USERPROFILE` too), `HB_HOME` and `ARCHON_HOME` to new folders first. An agent session needs your sign-in, so set only the last two for it.
-6. **Push `main` (owner's word).** Name the one commit that was scanned, reviewed and tried:
+6. **Push `main`.** Name the one commit that was scanned, reviewed and tried:
 
    ```sh
    git -C ../hornbook-public.git push https://github.com/robertmeisner/hornbook.git <commit>:refs/heads/main
    ```
 
    It sends that commit with its history, no other branch and no tag. If Git refuses the push, stop and find out why; never force it. Only after the push has succeeded, let the longer commit map take the place of the old one with `mv ../hornbook-private/commits-next.tsv ../hornbook-private/commits.tsv`, and bring the private backup up to date. From now on `<commit>` is what is published, also when the version itself never comes out.
-7. **Start the full hosted run (owner's word).** Read the entry once more first: a later correction makes a new commit, and that needs a new run. Then run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref main -f full=true` once. It tests exactly the commit that `main` holds, so push nothing more to `main` until the version is out. The run ID is the number in the run's address in Actions; `gh run list --repo robertmeisner/hornbook --workflow ci.yml --limit 1` prints it too.
+7. **Start the full hosted run.** Read the entry once more first: a later correction makes a new commit, and that needs a new run. Then run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref main -f full=true` once. It tests exactly the commit that `main` holds, so push nothing more to `main` until the version is out. The run ID is the number in the run's address in Actions; `gh run list --repo robertmeisner/hornbook --workflow ci.yml --limit 1` prints it too.
    - **See that all jobs are there.** A start without `full=true` is skipped, and GitHub still counts it as completed. So look for one job for each part on each system, 15 today, such as `test (windows-latest, 2/5)`:
 
      ```sh
@@ -183,9 +183,9 @@ Run the commands from the Hornbook checkout unless a step says otherwise, with `
      ```
 
    - **Read the log of a finished job while the run goes on.** The number at the start of its line is the job ID. `gh run view --log` refuses until the whole run has ended, but this works: `gh api repos/robertmeisner/hornbook/actions/jobs/<job-id>/logs`.
-   - **After a failure,** repair it locally. Once the repair has landed and is activated, it is a new version: begin again at step 1, and in step 2 give the entry the heading of that version. If nothing in the project needs a repair, start a new run or repeat all jobs, never the failed ones alone, again with the owner's word ([the hosted run](../testing.md#the-hosted-run)).
+   - **After a failure,** repair it locally. Once the repair has landed and is activated, it is a new version: begin again at step 1, and in step 2 give the entry the heading of that version. If nothing in the project needs a repair, start a new run or repeat all jobs, never the failed ones alone; the standing permission covers that too ([the hosted run](../testing.md#the-hosted-run)).
 8. **Run the release check.** Run `node scripts/verify-release.mjs --run <run-id> --commit <commit>`. It reads GitHub and changes nothing there. If the version may not go out, it says why and exits 1. Otherwise it writes the release notes to a file in the system's temporary folder and prints the two commands of step 9. Read the notes.
-9. **Push the two tags and create the release (owner's word).** In the public copy, which holds the commit, run the two printed commands as they stand, right after the check:
+9. **Push the two tags and create the release.** In the public copy, which holds the commit, run the two printed commands as they stand, right after the check:
 
    ```sh
    git push --atomic https://github.com/robertmeisner/hornbook.git <commit>:refs/tags/v<version> <commit>:refs/tags/<version>
@@ -221,7 +221,7 @@ The manifest contains the resolved source commit and each exported path, Git mod
 
 Relative symlinks must resolve within the exported tree to an included file or directory. Absolute links, escapes, cycles, excessive chains and missing or excluded targets are refused before the destination is created. Committed empty subtrees, gitlinks/submodules and unsupported modes or pathname encodings are refused rather than fetched or silently omitted. Supported paths are UTF-8 relative paths without backslashes, colons or Git metadata components. No new external data is fetched.
 
-A verified export is still a local review candidate. Privacy cleanup, independent review of the exact final manifest-bound candidate, and the owner's publication authorization remain pending. Export success does not establish that this source repository or its candidate is publication-clean.
+A verified export is still a local review candidate. Privacy cleanup and independent review of the exact final manifest-bound candidate remain pending, and only the steps of [Publishing a version](#publishing-a-version) publish anything. Export success does not establish that this source repository or its candidate is publication-clean.
 
 ### Scanning for private material
 
@@ -241,11 +241,11 @@ Each match prints as `<path>:<line>: <category>`, followed by one count line; th
 
 For the existing `robertmeisner/hornbook` repository, this replaces DH-2380. From migration start, stop private promotion and advisory dispatches. Keep all work on private local filesystem storage, including delivery, task, agent and work-in-progress refs, the `hb/backlog` ledger, logs and receipts. Never push workflow state to GitHub.
 
-Before changing visibility, verify a private backup and have an independent reviewer check the exact sanitized copy, including history, tags and binary metadata. Clear all residual sensitive references on GitHub, including old branches, tags, pull requests and their refs. If anything cannot be cleared or verified, keep the repository private. Only the coordinator with explicit owner authorization may publish the reviewed sanitized `main` and release tags. Obtain separate owner approval to change visibility.
+Before changing visibility, verify a private backup and have an independent reviewer check the exact sanitized copy, including history, tags and binary metadata. Clear all residual sensitive references on GitHub, including old branches, tags, pull requests and their refs. If anything cannot be cleared or verified, keep the repository private. Only the coordinator may publish the reviewed sanitized `main` and release tags, under the [standing permission](../coordinator-rules.md#current-owner-reservation-on-publication) for further versions. That permission does not cover visibility: a change needs the owner's own explicit decision.
 
-Every release still requires an owner-authorized full hosted run on the exact sanitized candidate with successful suite and smoke steps on Linux, Windows and macOS in one current attempt. Stop without this evidence. A changed candidate needs a fresh authorized full run. Advisory results never qualify.
+Every release still requires a full hosted run on the exact sanitized candidate with successful suite and smoke steps on Linux, Windows and macOS in one current attempt. Stop without this evidence. A changed candidate needs a fresh full run. Advisory results never qualify.
 
-The next version continues the history that is already public, so whoever cloned the published version can simply pull the new one. Three commands make the copy, scan it and try it. They work on this computer only and push nothing; publishing the copy stays the owner's decision. The mode for a continued history needs Git 2.45 or newer.
+The next version continues the history that is already public, so whoever cloned the published version can simply pull the new one. The commands below make the copy, scan it, compare its code and try it. They work on this computer only and push nothing; the push is step 6 of [Publishing a version](#publishing-a-version). The mode for a continued history needs Git 2.45 or newer.
 
 **The private files.** Keep them in a folder outside the repository, here `../hornbook-private`, and in the private backup. They hold what must never be published, so never commit them; the script refuses a file that lies inside the private repository. Each is a plain text file with one entry per line, the parts of an entry separated by one tab. Paths are written as Git writes them, from the top folder and with forward slashes.
 
@@ -301,9 +301,26 @@ Each match prints as commit, place and category, never the text. Exit 0 means no
 
 A line ending in `binary file, look at it` is no match and does not change the exit code. Words in the compressed parts of a picture or an archive are not found, so open each such file yourself: `git -C ../hornbook-public.git show <commit from the line>:<path> > <new file>`.
 
-**4. Have the exact copy reviewed.** The independent reviewer reads what `git -C ../hornbook-public.git log -p -c <published>..main` shows, and the binary files. A copy made again after the review is another copy if `main: <commit>` names another id, and needs its own review.
+**4. Compare the code.** The lists replace texts in every file, so a map line can also change code that has to stay as it is, such as a technical placeholder address. Before the review, name every file under `src`, `components` and `test` that differs between the private `main` and the copy. `<commit>` is the id that step 2 printed:
 
-**5. Try it.** Run `node scripts/try-public-copy.mjs ../hornbook-public.git <published>`. Step 5 of [Publishing a version](#publishing-a-version) says what it does, what it needs and what it does not show. This is the last command before the push.
+```sh
+GIT_ALTERNATE_OBJECT_DIRECTORIES=../hornbook-public.git/objects git diff --name-status --no-renames main <commit> -- src components test
+```
+
+The setting in front lets Git read the copy beside this repository for this one command; nothing is fetched or changed. No output means that the code is the same. `M` marks a changed file, `D` one that is missing in the copy and `A` one that only the copy has. To see what differs in a file, put its path in place of the three folders and leave out `--name-status`.
+
+A difference is right only where a list was meant to change that file. For any other, first look whether the published version has it already. `<private commit>` is the one that stands before `<published>` in `commits.tsv` (if several do, the one with the same date):
+
+```sh
+GIT_ALTERNATE_OBJECT_DIRECTORIES=../hornbook-public.git/objects git diff --no-renames <private commit> <published> -- <file>
+```
+
+- **The same difference stands there too:** it is an earlier edit of the public version. Leave it; making the copy again would not remove it.
+- **It is new in this copy:** correct the list that caused it, delete `../hornbook-public.git` and `commits-next.tsv`, and go back to 2.
+
+**5. Have the exact copy reviewed.** The independent reviewer reads what `git -C ../hornbook-public.git log -p -c <published>..main` shows, and the binary files. A copy made again after the review is another copy if `main: <commit>` names another id, and needs its own review.
+
+**6. Try it.** Run `node scripts/try-public-copy.mjs ../hornbook-public.git <published>`. Step 5 of [Publishing a version](#publishing-a-version) says what it does, what it needs and what it does not show. This is the last command before the push.
 
 **Which private files earlier versions left out.** `leave-out.txt` has to name them all: the script does not know what was left out before, stops with a conflict when such a file changes, and publishes a new file beside it. Before step 2, compare the file names of the published commit with those of its private commit, the one that stands before `<published>` in `commits.tsv` (if several do, the one with the same date):
 

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DETACHED, endTree, runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { remoteGitEnv } from '../components/backlog/lib/remotes.mjs';
+import { remoteGit } from '../components/backlog/lib/remotes.mjs';
 import { sweepRunRefs } from '../components/backlog/lib/run-refs.mjs';
 import { storePath } from './names.mjs';
 import { gitStarted } from './committed-state.mjs';
@@ -105,11 +105,18 @@ const DEFAULTS = { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 };
 
 export function run(cmd, args, opts = {}) {
   const { allowFail, ...spawnOpts } = opts;
-  if (cmd === 'git') { spawnOpts.env = remoteGitEnv(args, spawnOpts.env, spawnOpts.cwd); gitStarted(args); }
+  let start = { command: cmd, args };
+  if (cmd === 'git') {
+    const remote = remoteGit(args, spawnOpts.env, spawnOpts.cwd);
+    // A call with a time limit of its own needs no watch beside it.
+    if (spawnOpts.timeout === undefined) start = remote;
+    spawnOpts.env = remote.env;
+    gitStarted(args);
+  }
   // A console child opens a window on Windows unless the start hides it; the caller's option cannot turn that off (DH-152).
   const options = { ...DEFAULTS, ...spawnOpts, windowsHide: true };
   // A timed call ends the process tree at its timeout (DH-154).
-  const res = spawnOpts.timeout === undefined ? spawnSync(cmd, args, { ...DEFAULTS, ...spawnOpts, windowsHide: true }) : runTimed(cmd, args, options);
+  const res = spawnOpts.timeout === undefined ? spawnSync(start.command, start.args, { ...DEFAULTS, ...spawnOpts, windowsHide: true }) : runTimed(cmd, args, options);
   if (res.error && !allowFail) throw new Error(`${cmd}: ${res.error.message}`);
   if (res.status !== 0 && !allowFail) {
     throw new Error(`${cmd} ${args.join(' ')} ${res.signal ? `ended by ${res.signal}` : `exited ${res.status}`}: ${(res.stderr ?? '').trim().slice(-800)}`);

@@ -37,7 +37,8 @@ function seam({ onFetch = () => undefined, onPush = () => undefined }, fn) {
 test('connectionLost names a lost connection, a timeout or a failed name lookup, in any case', () => {
   for (const text of ['Connection reset by peer', 'OpenSSL SSL_read: Connection reset by peer', 'Send failure: Broken pipe', 'recv failure: Connection was reset',
     'Failed to connect to github.com port 443: Connection timed out', 'Could not resolve host: github.com']) assert.ok(refLock.connectionLost(text), text);
-  for (const text of ['Authentication failed', 'The requested URL returned error: 503', 'cannot lock ref', '']) assert.ok(!refLock.connectionLost(text), text);
+  for (const text of ['Authentication failed', 'The requested URL returned error: 503', 'cannot lock ref', '',
+    'ssh: connect to host h port 22: Operation timed out', 'Timeout, server h not responding.']) assert.ok(!refLock.connectionLost(text), text);
 });
 
 test('a ledger fetch reset once is fetched again after 1 s and the write succeeds', () => {

@@ -286,6 +286,19 @@ test('the List leads with a Needs you group and a With agents group, and a row t
   assert.ok(!title.includes('white-space:nowrap'), 'and wraps rather than cutting to one line');
 });
 
+test('a long check after the landing is cut in the With agents rows and cards, and the command of a request is not (DH-2984)', () => {
+  const tasks = ['DH-1', 'DH-2'].map((id) => ({ id, title: `Task ${id}`, stage: 'ACCEPTANCE' })), long = `${'compare every total '.repeat(12)}and read it`;
+  const waiting = [{ id: 'DH-1', outcome: 'Acceptance', result: 'Task DH-1', waitsOn: 'claude:coord', person: false, check: { line: '#2', text: long } },
+    { id: 'DH-2', outcome: 'Split', result: long, waitsOn: 'claude:coord', person: false }];
+  for (const layout of ['list', 'board']) {
+    const body = tasksView({ key: 'shop', name: 'shop', ledger: 'abc', ...splitWaiting(waiting) }, { read: () => ({ tasks }), selected: null, layout, ctx: {} });
+    const texts = [...body.matchAll(/<span class="(?:row-reason|card-wait)">([^<]*)</g)].map((m) => m[1]);
+    assert.ok(texts.includes(`waits on claude:coord for a split: ${long}`), layout);
+    const checks = texts.filter((x) => x.startsWith('waits for its check after landing (#2): compare'));
+    assert.ok(checks.length >= 1 && checks.every((x) => x.length <= 100 && x.endsWith('…')), `${layout}: ${checks}`);
+  }
+});
+
 // DH-1890: whether a compound selector such as `.a.b:not(.c)` matches an element with `classes`.
 const compoundMatches = (sel, classes) => [...sel.replace(/:not\([^)]*\)/g, '').matchAll(/\.([\w-]+)/g)].every((m) => classes.includes(m[1]))
   && ![...sel.matchAll(/:not\(\.([\w-]+)\)/g)].some((m) => classes.includes(m[1]));

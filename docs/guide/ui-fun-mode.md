@@ -7,7 +7,7 @@ It shows one project at `/p/<project>/live` and every project together at `/live
 ## What it shows
 
 1. The sentence: how many agents work, what is landing, what has failed and what waits for a person. When no workflow runs, it says so and how many tasks are ready to be built. Agents that somebody talks to outside a workflow do not show here.
-2. What needs a look first: failures, agents that stand still, how many failed runs of the last 24 hours are still open, and what waits for a person. Waiting work says what to do, such as Accept result, and shows a sign when it left pictures, sound or video.
+2. What needs a look first: failures, agents that stand still, how many failed runs of the last 24 hours are still open, and what waits for a person. Waiting work says what to do, such as Accept result, or which check after the landing it waits for, and shows a sign when it left pictures, sound or video.
 3. The stations of a task, from idea to done, with the tasks at each, and between them how many tasks went each way in the last hour and the last day. A click on a station's number opens its tasks.
 4. Each agent at its step, with its task, its time, and its model and effort. One that takes longer than its workflow usually does says by how much.
 5. With all projects shown, the projects side by side.

@@ -390,8 +390,9 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
   // DH-1750: the list leads with a Needs you and a With agents group, a row per waiting item naming whom it waits on;
   // like the board's Needs you copy, a waiting row is never marked selected.
   const titles = new Map(tasks.map((t) => [t.id, t.title]));
-  // A With agents row keeps its whole text: the command it asks for stands at its end (DH-2980).
-  const waitRow = (short) => (n) => `<li class="task-row">${idLink(href, n.id, media)}<span class="row-title">${esc(titles.get(n.id) ?? '')}</span><span class="row-reason">${esc(short(waitText(n, titles.get(n.id))))}</span></li>`;
+  // A With agents row keeps its whole text: the command it asks for stands at its end (DH-2980). A check
+  // after the landing holds no command, so it is cut like any other; the task's page has all of it (DH-2984).
+  const waitRow = (short) => (n) => `<li class="task-row">${idLink(href, n.id, media)}<span class="row-title">${esc(titles.get(n.id) ?? '')}</span><span class="row-reason">${esc((n.check ? cut : short)(waitText(n, titles.get(n.id))))}</span></li>`;
   // DH-1982: after Needs you, a Running now group, a row per task being built, refined or landed with its live line.
   const runRow = ({ id: task, line }) => `<li class="task-row" data-key="running:${esc(task)}">${idLink(href, task, media)}<span class="row-title">${esc(titles.get(task) ?? '')}</span><span class="row-reason">${line}</span></li>`;
   const running = loading ? [] : runningNow(project, live, lane, ctx?.now);

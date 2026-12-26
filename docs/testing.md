@@ -89,7 +89,7 @@ Run routine checks locally. Pushes, tags and pull requests never start hosted CI
 
 **Each system has its own number of parts.** A full run (`full=true`) has 18 jobs that run side by side: ten parts for Windows, which is the slowest, five for macOS and three for Linux. A Mac-only run (`macos=true`) has the five macOS jobs. The jobs are named like `test (windows-latest, 2/10)`. Each job prepares its own computer, runs its part with `npm test -- --part=<i>/<n>` and then the smoke step. Node sorts the test files and gives part i of n every n-th one, so together the parts of a system run every file once, and a new file needs no list. The jobs stand only in the two lists of `.github/workflows/ci.yml`, one for a full and one for a Mac-only run. Keep macOS at five jobs or less and a full run at 20 or less, because GitHub's free plan [runs at most that many at once](https://docs.github.com/en/actions/reference/limits). `test/ci-workflow.test.mjs` states the exact jobs, so change it together with the lists.
 
-**How long it takes.** Full runs before this split took 43 to 56 minutes (measured). With 18 jobs a full run should take about 28 minutes. That number is calculated from two earlier attempts of one commit and not yet measured.
+**How long it takes.** Full runs before this split took 43 to 56 minutes (measured). With 18 jobs a full run takes about 29 minutes: two runs of one commit on 2026-12-26 took 28 min 41 s and 28 min 31 s, measured from the first start to the last end.
 
 **Repeat one part locally.** `npm test -- --part=2/10` runs the test files of the job `test (windows-latest, 2/10)` on your computer; take the part from the name of the job. To repeat a single failed file, name it instead.
 

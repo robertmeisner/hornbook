@@ -182,3 +182,8 @@ test('the rule: a failed reading is reported beside what could be read, and a fo
   assert.equal(r.warnings.filter((w) => r.warningKeys?.[w] === 'Git packing not read').length, 1, r.warnings.join('\n'));
   assert.deepEqual(gitObjectSigns(fs.mkdtempSync(path.join(TEST_TMP, 'plain-')), given), { signs: [] });
 });
+
+test('hb doctor and the maintenance report ship the same rule', () => {
+  const bytes = (folder) => fs.readFileSync(path.resolve(import.meta.dirname, '../components', folder, 'git-objects.mjs'));
+  assert.ok(bytes('backlog/lib').equals(bytes('workflows/.shared')), 'the two git-objects.mjs copies are byte-identical');
+});

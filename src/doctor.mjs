@@ -41,7 +41,7 @@ export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, origin
 import { doctorCoverage, guidanceText, recordedCoverage } from './doctor-coverage.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
-import { bashQuote, gitObjectSigns, powershellQuote } from '../components/workflows/.shared/git-objects.mjs';
+import { bashQuote, gitObjectSigns, powershellQuote } from '../components/backlog/lib/git-objects.mjs';
 import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { spendLine } from './limits.mjs';
 import { recordLines, runRecords } from './run-records.mjs';

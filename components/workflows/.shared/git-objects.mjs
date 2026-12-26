@@ -1,6 +1,8 @@
 // DH-3000: the two signs that Git's own packing has stopped, read once for hb doctor and the maintenance report: an
 // abandoned objects/maintenance.lock (while it lies there Git packs nothing and still ends with exit code 0) and a pile-up
 // of loose objects. This module only reads: hb removes no lock and packs nothing.
+// Two byte-identical copies are shipped: components/backlog/lib (hb doctor, because hb's retained host holds that folder and
+// not the workflows) and components/workflows/.shared (maintain-evidence.mjs).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

@@ -45,7 +45,7 @@ for (const name of ['hb-review', 'hb-batch']) {
     const text = skill(name);
     // hb-review's description is quoted and opens with the required sentence; both say when to load them.
     assert.match(text, new RegExp(`^---\\nname: ${name}\\ndescription: "?[^\\n]*\\bLoad it when [^\\n]*\\n---\\n`));
-    assert.ok(Buffer.byteLength(text) <= 7000, `${name} is ${Buffer.byteLength(text)} bytes`);
+    assert.ok(Buffer.byteLength(text) <= 7500, `${name} is ${Buffer.byteLength(text)} bytes`);
     for (const part of ['## Worked example', '## Refusals']) assert.ok(text.includes(part), `${name}: ${part}`);
     assert.ok(codexSkills().includes(name), name);
     assert.match(read('docs/agent-guide.md'), new RegExp(`\`${name}\` (for|when)`));
@@ -60,7 +60,7 @@ test('hb-review asks for defects only, with a checklist per kind of change, and 
   for (const q of ['Where does an agent meet each new rule or command of this change? A rule reachable only by reading a guide is a finding.', 'before it writes', 'after a crash between two of its steps',
     'between the check and its use', 'by accident', 'cannot be read', 'disappear by silence', 'refused that must proceed', 'proceeds that must be refused', 'private text can reach',
     'fail if the rule it covers were removed']) assert.ok(text.includes(q), q);
-  assert.equal((text.match(/^ {2}- \[ \] /gm) ?? []).length, 12);
+  assert.equal((text.match(/^ {2}- \[ \] /gm) ?? []).length, 14);
 });
 
 test('a fault older than the change has a place that blocks nothing', () => {

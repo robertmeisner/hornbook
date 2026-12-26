@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { ciJobs } from './ci-jobs.mjs';
 import { argumentProblem, suiteArgs } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -126,4 +127,21 @@ test('the parts of a suite run every test file once between them, and a part tha
     assert.deepEqual(r.ran, []);
   }
   for (const args of [['--part'], ['--part', '1/3'], ['--part=01/3'], ['--part=1/3', '--part=2/3'], ['--quick', '--part=1/3']]) assert.ok(argumentProblem(args), args.join(' '));
+});
+
+test('the parts that ci.yml gives each system run every test file exactly once there', () => {
+  const list = ciJobs()?.full ?? assert.fail('ci.yml has no list of jobs per system');
+  // More files than any system has parts, so no part is empty.
+  const names = Array.from({ length: 13 }, (_, i) => `f${String(i).padStart(2, '0')}.test.mjs`);
+  const dir = fixture(Object.fromEntries(names.map((n) => [`test/${n}`, true])));
+  const ranBy = new Map();
+  for (const part of new Set(list.map((job) => job.part))) {
+    const r = run(dir, `--part=${part}`);
+    assert.equal(r.status, 0, r.out);
+    ranBy.set(part, r.ran);
+    fs.rmSync(path.join(dir, 'ran.txt'));
+  }
+  for (const os of ['windows-latest', 'macos-latest', 'ubuntu-latest']) {
+    assert.deepEqual(list.filter((job) => job.os === os).flatMap((job) => ranBy.get(job.part)).sort(), names, os);
+  }
 });

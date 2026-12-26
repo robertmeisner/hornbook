@@ -178,6 +178,8 @@ const TEXT_READERS = [
   ['docs/capabilities.md', 'dh-776-node-policy dh-965-personal-instructions step-cap'],
   ['docs/agent-guide.md', 'dh-29-guide hb-archon outdated'],
   ['docs/testing.md', 'archon-gitconfig'],
+  // Both compare the jobs listed in ci.yml with what they need. ci-workflow is in QUICK.
+  ['.github/workflows/ci.yml', 'suite-files verify-release'],
   // DH-2402: skill-condition reads every shipped SKILL.md description through a folder walk, importing none.
   [/^(?:components\/.+\/SKILL\.md|docs\/agent-guide\.md|profiles\/default\/hornbook\.json)$/, 'skill-condition'],
   ['docs/costs.md', 'run-preflight-readiness'],

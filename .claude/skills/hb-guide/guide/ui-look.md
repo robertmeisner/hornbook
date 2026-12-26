@@ -14,7 +14,7 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 
 | Views | Scene |
 | --- | --- |
-| Overview, Live | a figure in motion |
+| Live | a figure in motion |
 | Tasks and task pages, Decisions | light trails |
 | Workflows and run pages | a tunnel of light |
 | Documents, the Manual, Help | a dancer |
@@ -34,7 +34,7 @@ The explanation shows the sample time and age and stays open across updates. The
 
 In WSL, `hb ui` reads these numbers from Windows through the connection to Windows it inherited from the terminal that started it. When that connection stops answering, for example after that terminal closes, `hb ui` falls back to WSL's own connection to Windows and keeps using it. If Windows still gives no processor, graphics or disk number, the line shows Linux's own readings of the WSL machine instead, and the explanation says they were **read inside WSL**.
 
-`hb ui` samples about once a minute while a page is open. Pages show the last reading without waiting for a new one. Overview and Tasks pick up new readings as they refresh. Documents, Decisions and Help keep the reading from when the page opened.
+`hb ui` samples about once a minute while a page is open. Pages show the last reading without waiting for a new one. Live, Workflows and Tasks pick up new readings as they refresh. Documents, Decisions and Help keep the reading from when the page opened.
 
 ## How it moves
 
@@ -61,5 +61,5 @@ Green keeps its flat look: opaque panels, and no backdrop, photos or scroll moti
 ## Readable colours in every theme
 
 - **Stage colours**: each stage (Idea, Refining, Ready, Implementing, Review, Verify, Acceptance, Done, Closed) has its own colour in every theme, dark enough or bright enough to read as small text on the page and on panels.
-- **Links**: task ids in the Tasks list and the Overview table are underlined in every theme, as are other text links in the page content. Nav items, tabs, chips, whole rows and the task id heading a card are not underlined: their shape marks them.
+- **Links**: task ids in the Tasks list and the run lists are underlined in every theme, as are other text links in the page content. Nav items, tabs, chips, whole rows and the task id heading a card are not underlined: their shape marks them.
 - **Count badges**: the small number bubbles next to a heading have a fill that shows on the page and on panels.

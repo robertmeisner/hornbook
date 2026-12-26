@@ -14,13 +14,15 @@ Both this preview and ordinary `hb clean` show counts and estimated bytes. Add `
 - **Failed** means Archon reported failure and hb recorded a blocked verdict. A checkout shared with passed runs counts once as failed. The separate JSON list `failed` reports removal errors.
 - Missing or conflicting evidence, cancellations, interruptions, repaired refusals, retirements and special integration cleanup fall outside both estimates. The [ordinary safeguards](runs.md) still apply.
 
-## Save a snapshot for Overview
+<a id="save-a-snapshot-for-overview"></a>
+
+## Save a snapshot for the Setup page
 
 ```sh
 hb clean --completed-worktrees-only --save-preview
 ```
 
-This saves the two estimates and capture time locally for this project. The [project Overview](manual/overview.md) and the part Worktree space of [Setup](manual/setup.md#worktree-space) show the last saved figures and their age. Refreshing either page reads that snapshot without running cleanup. Repeat the command to update it. An ordinary preview or removal leaves the saved figures unchanged.
+This saves the two estimates and capture time locally for this project. The part Worktree space of [Setup](manual/setup.md#worktree-space) shows the last saved figures and their age. Refreshing the page reads that snapshot without running cleanup. Repeat the command to update it. An ordinary preview or removal leaves the saved figures unchanged.
 
 ## Confirm removal
 

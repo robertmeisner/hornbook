@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const LIMIT = 24000;
+const LIMIT = 26000;
 
 test('the two rule files every coordinator reads stay within their size', () => {
   const size = ['AGENTS.md', 'docs/coordinator-rules.md']

@@ -8,82 +8,24 @@ Entries are written when a version is published, not by each change.
 
 ## [0.12.818] - 2026-12-26
 
-What you will notice compared with 0.12.810:
-
-- **Projects that keep their tasks on a private remote can refine and build again.** With 0.12.810 such a run stopped at its first step with `must be distinct from origin`. If you use a private remote, update now.
-- `hb pump --land` lets tasks that finish close together share one full check, and can wait for your coordinator's yes before it lands anything.
-- `hb brief` names tasks that have been paused or held for a week without anybody checking why, and shows what the pump still asks for.
-- `hb outdated` tells you whether a newer Hornbook has been published.
-- A project that keeps no quotations from chats can now record every decision of a person as a summary.
-
-### Before you update
-
-- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.818`.
-- Then update each project once, on one computer: run `hb upgrade --bump patch` in its main folder, look at the files hb puts into the next commit, then commit and push (to your private remote, if you have one). Archon, which runs the workflows, stays at 0.20.2. On your other computers, pull and run `hb sync`.
-- If you come from a version before 0.12.810, read its notes below first.
-
-### Added
-
-**Writing and refining tasks**
-
-- `hb brief` lists each paused or held task whose reason nobody has checked for a week. `hb task still-waits` records that the reason still holds. [Checking why a task still waits](docs/guide/waiting-reasons.md).
-
-**Building and reviewing**
-
-- What `hb pump` asks of the coordinator about a task now also stands in `hb brief`, `hb report` and the panel until it is settled, not only in the pump's log. [Where an open request stays in view](docs/guide/pump-handled.md#where-an-open-request-stays-in-view).
-
-**Landing**
-
-- `hb pump --land` waits a short while for a task that is almost ready, so tasks that finish close together share one full check. It waits at most as long as your last landing check took, and lands at once when waiting gains nothing. [Landing tasks together](docs/guide/landing-together.md).
-- If you want every change looked at before it lands, set `"pump": { "landAfterYes": true }` in `hornbook.json`, after hb is updated on every computer. The pump then lands a task only after its coordinator said so with `hb task land-yes`. [The coordinator's yes](docs/guide/landing-together.md#the-coordinators-yes).
-- `hb brief` says when landing starts to cost each task more, and why. Metrics shows both figures per week.
-
-### Changed
-
-**Setting up**
-
-- `hb outdated` also compares your Hornbook with the newest published version and links to its notes. [What to do when it says newer](docs/guide/updating.md).
-
-**Writing and refining tasks**
-
-- With `keepQuotes` set to `false`, hb takes a summary in place of a person's exact words for every decision given in a chat: an approval, a refusal, an acceptance, an answer, a delegation or the end of a pause. Update hb on every computer first: an older one does not count such a decision. [Recording decisions without storing the chat](docs/guide/handover-summary.md).
-
-### Fixed
-
-**Setting up**
-
-- A short outage of GitHub while hb sets up its tools no longer stops `hb upgrade`; hb tries again up to three times.
-- An agent's background command can no longer act under a person's name either.
-
-**Building and reviewing**
-
-- With a private remote, the steps of a run no longer take hb's own short redirect of `origin` for a wrong setup. A project whose two remotes really are the same place is still refused. [Runs on a private workflow remote](docs/guide/runs.md).
-
-**Landing**
-
-- When a landing's check fails, its page and `hb lane status` show the failed case and what it said. [What a failed check says](docs/guide/landing.md#what-a-failed-check-says).
-
-**Computers and systems**
-
-- On a Mac, the builds hb starts give way to hb's own checks also when the system loses the first request for it.
-
-## [0.12.810] - 2026-12-25
-
 What you will notice compared with 0.12.773:
 
+- **Projects that keep their tasks on a private remote can refine and build again.** With 0.12.773 such a run stops at its first step with `must be distinct from origin`. If you use a private remote, update now.
 - Fun mode is now called **Live** and stands in the menu of `hb ui`, right under Overview. With several projects it also shows them side by side.
 - If you switch it on, Live can show the same facts as a moving 3D world. Six come with hb, and you can add your own.
 - In Workflows, a click on a run opens its steps right under it. A new list says why the runs of the last 24 hours failed and which are still open.
 - `hb pump --economy` builds small tasks with less thinking and says at its start which savings are in force.
 - When your Claude plan reaches its limit, hb reads from its message until when, and starts nothing on that account before then.
 - `hb brief` and `hb start` tell you when approved work has waited two hours or longer and nothing builds it.
+- `hb pump --land` lets tasks that finish close together share one full check, and can wait for your coordinator's yes before it lands anything.
+- `hb outdated` tells you whether a newer Hornbook has been published.
 - No clean-up deletes the only copy of a video, sound or picture of a kind your project keeps in Git LFS. The folders of finished runs now go by themselves; with a private remote, only those of landings.
 - Your project can say in a few lines what it protects and what it never does, and reviewers weigh their findings by that.
 - The board that `hb ui` opens uses Backlog.md 2 and shows every task. If you open that board by hand, read the note below first.
 
 ### Before you update
 
-- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.810`. A computer that still has 0.12.773 cannot work in a project that is already updated: hb stops there, writes nothing and names the update.
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.818`. A computer that still has 0.12.773 cannot work in a project that is already updated: hb stops there, writes nothing and names the update.
 - Let a landing (putting finished work on the main branch) finish first. Other builds may go on: they finish on the version they started with, and a build that waits for your answer can be answered afterwards. Only a build that waits at a usage limit, has failed or was cut off by a restart of the computer cannot go on after the update. Before `hb upgrade`, continue it with `hb run --resume <run-id> --as <claimant>` (whoever claimed the task). Or give it up and build the task again afterwards: end a paused one with `hb run --cancel <run-id> --as <you>`, a cut-off one with `hb run --wait <run-id> --as <you>` and the command it prints; both save its work. A failed one needs no command.
 - **Before `hb upgrade`, look into the folders of finished runs: what goes from there cannot be brought back.** After the update, whenever hb records the result of a run, it also removes the folders that other finished runs left behind; with a private remote, only those of landings. Files that Git ignores there go with them: build output, installed packages, a local database, and also pictures, sound and video, unless they are of a kind your project keeps in Git LFS. `hb clean` lists these folders without removing any; copy out what you still need. A folder stays if it has uncommitted changes, commits of its own, or the only copy of a picture, sound or video of such a kind. [What goes and what stays](docs/guide/runs.md#finished-folders).
 - Then update each project once, on one computer: run `hb upgrade --bump patch` in its main folder, look at the files hb puts into the next commit, then commit and push (to your private remote, if you have one) before new work. Archon, which runs the workflows, stays at 0.20.2. On your other computers, pull and run `hb sync`.
@@ -98,10 +40,21 @@ What you will notice compared with 0.12.773:
 
 - Write two short lists, "What we protect" and "What we never do", into your `AGENTS.md` or `CLAUDE.md`. Your product owner agent asks you for them once. What you name there as no worry blocks no work, but lost data, a leaked secret and a broken build always do. [Two examples to copy](docs/guide/getting-started.md#what-your-project-protects-and-never-does).
 
+**Writing and refining tasks**
+
+- `hb brief` lists each paused or held task whose reason nobody has checked for a week. `hb task still-waits` records that the reason still holds. [Checking why a task still waits](docs/guide/waiting-reasons.md).
+
 **Building and reviewing**
 
 - Economy mode starts the build of a small task (size S) one thinking level lower, with Claude, Codex and Pi; reviews keep their level. A task keeps its level if its card names one, or if it touches a sensitive area. Set `"lessThinking"` under `agentPool` in `hornbook.json` to `"M"` to include middle-sized tasks, or to `"off"`; first update hb on every computer, because an older one refuses the setting. [What it saves](docs/guide/pump-economy.md#what-it-saves).
 - When `hb pump --economy` starts, it also names up to three groups of small open tasks that change the same file and could be one task. You decide; it joins nothing by itself.
+- What `hb pump` asks of the coordinator about a task now also stands in `hb brief`, `hb report` and the panel until it is settled, not only in the pump's log. [Where an open request stays in view](docs/guide/pump-handled.md#where-an-open-request-stays-in-view).
+
+**Landing**
+
+- `hb pump --land` waits a short while for a task that is almost ready, so tasks that finish close together share one full check. It waits at most as long as your last landing check took, and lands at once when waiting gains nothing. [Landing tasks together](docs/guide/landing-together.md).
+- If you want every change looked at before it lands, set `"pump": { "landAfterYes": true }` in `hornbook.json` once hb and the project are updated. The pump then lands a task only after its coordinator said so with `hb task land-yes`. With a private remote you land by hand, and the setting changes nothing there. [The coordinator's yes](docs/guide/landing-together.md#the-coordinators-yes).
+- `hb brief` says when landing starts to cost each task more, and why. Metrics shows week by week how many tasks share a landing and how long the checks run for each landed task.
 
 **The panel `hb ui`**
 
@@ -127,11 +80,13 @@ What you will notice compared with 0.12.773:
 
 - After `hb component add`, `remove`, `enable`, `disable` or `set`, hb prints what comes next: how to put the change into use, how to check it and where you see it.
 - A new time limit for checks (`checkLimitSeconds`) takes effect only after `hb build --bump patch` and `hb apply`; the guide and hb's own advice now say so.
+- `hb outdated` also compares your Hornbook with the newest published version and links to its notes. [What to do when it says newer](docs/guide/updating.md).
 
 **Writing and refining tasks**
 
 - Agents that coordinate or build get short advice on working fast and with little use of your plan. The guide says [what hb does by itself and what the coordinating agent decides](docs/guide/roles.md#the-coordinators-duties).
 - When a change makes an old statement wrong, agents are told to correct it everywhere, and to call a value they could not read unknown instead of zero. They look at anything that moves in several pictures, not in one.
+- With `keepQuotes` set to `false`, hb takes a summary in place of a person's exact words for every decision given in a chat: an approval, a refusal, an acceptance, an answer, a delegation or the end of a pause. It then refuses `--words` and asks for `--summary`. Update hb on every computer first: an older one does not count such a decision. [Recording decisions without storing the chat](docs/guide/handover-summary.md).
 
 **Building and reviewing**
 
@@ -162,6 +117,8 @@ What you will notice compared with 0.12.773:
 **Setting up**
 
 - When hb cannot read `hornbook.json`, it names the file and, where it can, the line. If Windows PowerShell put an invisible mark at its start, hb says so and how to save the file without it; [one command](docs/guide/customising.md#making-it-yours) removes the mark.
+- A short outage of GitHub while hb registers the AI providers no longer stops `hb upgrade` at once: hb tries up to three times. If a download breaks off, run the same command again.
+- On Linux, WSL included, hb now also refuses a command under a person's name that an agent left running in the background. It cannot recognise such a command on Windows or a Mac, or in a container. [What hb recognises](docs/guide/updating.md).
 
 **Writing and refining tasks**
 
@@ -171,10 +128,12 @@ What you will notice compared with 0.12.773:
 
 - When hb ends a check that runs too long or falls silent, [the programs it started](docs/guide/checks.md#check-tiers) end too, such as a test server or a browser.
 - A finished second review that read the whole change still counts when another task lands meanwhile.
+- With a private remote, the steps of a run no longer take hb's own short redirect of `origin` for a wrong setup. Two remotes that really are the same place are still refused. [Runs on a private workflow remote](docs/guide/runs.md).
 
 **Landing**
 
 - hb keeps a finished run's folder if it holds the only copy of a picture, sound or video of a kind your project keeps in Git LFS, and names the file. Keep the file with `hb store put <file>` and note the printed code in the task, or let `hb clean --archive --yes` save it and remove the folder. [Files Git ignores](docs/guide/runs.md#ignored-media).
+- When a landing's check fails, its page and `hb lane status` show the failed case and what it said, or the last lines of the check where hb cannot read the case. [What a failed check says](docs/guide/landing.md#what-a-failed-check-says).
 
 **The panel `hb ui`**
 
@@ -185,6 +144,10 @@ What you will notice compared with 0.12.773:
 
 - The report on your deliveries counts a cancelled run by who asked for it, and calls numbers it could not read unknown instead of zero.
 - `hb ablate report`, which compares your setup with and without single rules, gives no advice when no attempt passed.
+
+**Computers and systems**
+
+- On a Mac, the builds hb starts give way to hb's own checks also when the system loses the first request for it.
 
 ## [0.12.773] - 2026-12-25
 

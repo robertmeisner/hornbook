@@ -58,12 +58,15 @@ test('the messages of git, ssh and the watch say that the remote does not answer
     "fatal: unable to access 'x': Operation too slow. Less than 1 bytes/sec transferred the last 60 seconds",
     'ssh: connect to host example.invalid port 22: Connection timed out', 'Timeout, server example.invalid not responding.',
     'Connection to 127.0.0.1 port 22 timed out', "Failed to connect to example.invalid port 443 after 21046 ms: Couldn't connect to server",
+    'Failed to connect to 192.0.2.1:443 after 21078 ms: Could not connect to server',
     'fatal: the remote does not answer: nothing came for 60 seconds',
   ]) {
     assert.ok(noAnswer(text), text);
     assert.equal(fetchFailure('hb/backlog', text), 'cannot fetch hb/backlog from origin: the remote does not answer; run the command again once it does');
   }
-  assert.ok(!noAnswer("Failed to connect to example.invalid port 443 after 2045 ms: Couldn't connect to server"), 'a refusal keeps its own words');
+  for (const text of ["Failed to connect to example.invalid port 443 after 2045 ms: Couldn't connect to server", 'Failed to connect to 192.0.2.1:443 after 2045 ms: Could not connect to server']) {
+    assert.ok(!noAnswer(text), `a refusal keeps its own words: ${text}`);
+  }
   assert.match(fetchFailure('hb/backlog', 'Connection reset by peer'), /: Connection reset by peer$/);
 });
 

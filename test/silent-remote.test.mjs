@@ -237,7 +237,9 @@ setInterval(() => { for (const line of ${JSON.stringify(lines)}) {
     const run = await watched(t, ['-c', `alias.x=!'${process.execPath.replaceAll('\\', '/')}' '${program}'`, 'x', 'https://example.invalid/r.git'], { cwd: TEST_TMP, seconds: 1 });
     assert.ok(await within(15000, () => run.ended), 'the read ended by itself');
     assert.equal(run.status, 128);
-    assert.equal(run.err, 'fatal: the remote does not answer: nothing came for 1 seconds\n');
+    // Git's shell, which starts the program, can print a warning of its own first on Windows.
+    assert.ok(run.err.endsWith('fatal: the remote does not answer: nothing came for 1 seconds\n'), run.err);
+    assert.doesNotMatch(run.err, /schannel|http\.c/);
   });
 
   test('a read that is ended by force leaves no file, and no secret of the request is written', async (t) => {

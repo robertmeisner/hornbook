@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
 import * as monitor from '../src/pump-monitor.mjs';
+import { splitWaiting } from '../src/ui-project.mjs';
 import { importCommits, makeProject, snapshot, task, taskFile } from './backlog-helpers.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
@@ -40,6 +41,20 @@ test('brief: an eligible fast-lane offer not yet answered is a next move naming 
   // Answered with the full route, the offer is gone.
   task(project, ['fast-lane', 'DH-1', '--full'], { as: COORD });
   assert.deepEqual(briefOf(project).moves.filter((l) => l.includes('fast-lane DH-1')), []);
+});
+
+test('brief, task report and the panel name the offer once with both commands until it is answered (DH-2980)', () => {
+  const { project } = fixture();
+  laneOn(project);
+  const offers = (list) => list.filter((i) => i.id === 'DH-1' && i.result.includes('fast-lane DH-1')).map((i) => [i.outcome, i.person, i.waitsOn, i.result.includes(ACCEPT) && i.result.includes(FULL)]);
+  const places = () => {
+    const { needsYou } = task(project, ['report', '--json']);
+    return { brief: briefOf(project).moves.filter((l) => l.includes(ACCEPT) && l.includes(FULL)).length, report: offers(needsYou), panel: offers(splitWaiting(needsYou).agentQueue) };
+  };
+  const offer = [['Fast lane', false, COORD, true]];
+  assert.deepEqual(places(), { brief: 1, report: offer, panel: offer });
+  task(project, ['fast-lane', 'DH-1', '--full'], { as: COORD });
+  assert.deepEqual(places(), { brief: 0, report: [], panel: [] });
 });
 
 test('event: the monitor sends one needs event for the offer and no duplicate on its next read', async () => {

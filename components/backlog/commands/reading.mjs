@@ -269,6 +269,9 @@ function briefDecisions(model, ordered, waits = new Map()) {
   });
 }
 
+// The decisions a coordinator takes, by the outcome hb task report names them with.
+const OFFERS = { 'fast-lane': 'Fast lane', split: 'Split' };
+
 // Every receipt, in ledger order.
 function receiptsInOrder(model) {
   return [...model.receipts.entries()].flatMap(([task, list]) => list.map((r) => ({ task, r })))
@@ -698,6 +701,8 @@ export default {
     const settings = parallelSettings(model.hb);
     const holders = pathHolders(model);
     const needsYou = [], finished = [], done = [], claims = [], next = [];
+    // DH-2980: the offers that wait on the coordinator, as hb brief lists them; only a task at REFINING has one.
+    const offers = Map.groupBy(briefDecisions(model, byOrdinal(model).filter((t) => model.derived(t.id).stage === 'REFINING')).filter((x) => OFFERS[x.kind]), (x) => x.task);
     const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
     // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
     // DH-1317: ended tasks hold no item; each item names the role holder it waits on, whether that is a person (an
@@ -718,6 +723,7 @@ export default {
         if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') item('PO approval', t.meta.title, roles.po.holder);
       }
       if (d.stage === 'ACCEPTANCE') item('Acceptance', t.meta.title, roles.owner.holder);
+      for (const o of offers.get(t.id) ?? []) needsYou.push({ id: t.id, outcome: OFFERS[o.kind], result: o.text, waitsOn: roles.coordinator.holder, person: false, since });
     }
     // AC #4: the latest owner acceptance in the window, with the count from the verify receipt it binds.
     for (const t of byOrdinal(model)) {

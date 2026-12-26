@@ -30,7 +30,7 @@ export const ledgerToggle = (project) => `<details class="ledger-more"><summary>
 // for agents (" — write the decision ... hb task save ...") is cut off; the report itself is unchanged. An item from
 // an older task script names no `waitsOn` and reads by role.
 const ASKED = { Decision: 'a decision from the owner or PO', 'PO approval': 'PO approval', Acceptance: 'acceptance by the owner' };
-const FOR = { Decision: 'a decision', 'PO approval': 'PO approval', Acceptance: 'acceptance' };
+const FOR = { Decision: 'a decision', 'PO approval': 'PO approval', Acceptance: 'acceptance', 'Fast lane': 'the short or the full route', Split: 'a split', 'Pump request': 'the pump' };
 export function needsText({ outcome, result, waitsOn }) {
   const what = String(result ?? '').split(' — write the decision')[0];
   if (waitsOn) return `waits on ${waitsOn} for ${FOR[outcome] ?? outcome ?? 'something'}: ${what}`;

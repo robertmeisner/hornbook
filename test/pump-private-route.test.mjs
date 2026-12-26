@@ -316,6 +316,7 @@ test('variants of a changed route', async (t) => {
   async function inProcess({ on = {}, runs = [], check, cycles = 2 } = {}) {
     fs.rmSync(recordOf(s), { force: true });
     delete process.env.HB_PUMP_ROUTE;
+    let open;
     const calls = [], said = [], ready = ['SHOP-1', 'SHOP-2'];
     const answer = (call, out) => { calls.push(call); on[call]?.(); return out; };
     const io = {
@@ -326,10 +327,11 @@ test('variants of a changed route', async (t) => {
       start: (workflow, id) => { runs.push({ id: `run-${id}`, workflow, task: id, status: 'running', stale: false, live: true, started: 0, ended: 0 }); return answer(`start ${id}`, { run: `run-${id}` }); },
       roles: () => ({ coordinator: COORD, po: COORD }), refining: () => [], status: () => ({ stage: 'READY', condition: null }),
       brief: () => ({ claims: [], decisions: [], next: [] }), running: () => [], launches: () => ({ tasks: [], unnamed: [] }), max: () => 2,
+      requests: (list) => { open = list.open; },
     };
     const route = admitPump(s.project, { cycles }, COORD, () => ROOT);
     const result = await runPump(s.project, COORD, { builds: 2, grooms: 0, cycles, io, route, lock: () => () => {}, env: {}, say: (l) => said.push(l), sleep: async () => {}, drift: () => null });
-    return { calls, said, result, writes: calls.filter((c) => c !== 'propose'), asks: said.filter((l) => l.startsWith('NEEDS COORDINATOR:')), tasks: JSON.parse(fs.readFileSync(recordOf(s), 'utf8')).tasks };
+    return { calls, said, open, result, writes: calls.filter((c) => c !== 'propose'), asks: said.filter((l) => l.startsWith('NEEDS COORDINATOR:')), tasks: JSON.parse(fs.readFileSync(recordOf(s), 'utf8')).tasks };
   }
 
   await t.test('a later cycle sees the runs and starts nothing more', async () => {
@@ -355,6 +357,8 @@ test('variants of a changed route', async (t) => {
       assert.equal(r.asks.length, 1, r.said.join('\n'));
       assert.match(r.asks[0], /SHOP-1.*the pump stopped and starts nothing more on the private workflow route hb-private/);
       assert.ok(r.tasks.includes('SHOP-1'));
+      // DH-2980: the line stays in the pump's list of open requests, under the tasks it left unstarted.
+      assert.deepEqual(r.open.map((e) => [e.key, e.tasks, `NEEDS COORDINATOR: ${e.text}`]), [['route:stop', r.tasks, r.asks[0]]]);
       s.untouched({ stdout: r.said.join('\n'), stderr: '' });
     });
   }

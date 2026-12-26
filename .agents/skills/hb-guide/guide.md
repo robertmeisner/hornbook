@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.815.
+Applies to builder 0.12.816.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -307,7 +307,8 @@ The guide is this index and the topic pages under `guide/`. This list is generat
     - [Check compiled command dispatch](guide/maintainers.md#check-compiled-command-dispatch)
   - [The website](guide/maintainers.md#the-website)
   - [Contributing and reporting](guide/maintainers.md#contributing-and-reporting)
-- [`guide/pump-handled.md`](guide/pump-handled.md): The pump says when a request it named to the coordinator has been handled; this page says which requests get the line, when it is printed and what a restart forgets.
+- [`guide/pump-handled.md`](guide/pump-handled.md): The pump says when a request it named to the coordinator has been handled; this page says which requests get the line, when it is printed, what a restart forgets, and where an open request stays in view until it is dealt with.
+  - [Where an open request stays in view](guide/pump-handled.md#where-an-open-request-stays-in-view)
 - [`guide/pump-ready-waits.md`](guide/pump-ready-waits.md): `hb pump` names each READY task it leaves unbuilt because a task it depends on is unfinished, so a wait that cannot end is seen and you can decide the order.
   - [The plain line](guide/pump-ready-waits.md#the-plain-line)
   - [The line that asks you to decide](guide/pump-ready-waits.md#the-line-that-asks-you-to-decide)

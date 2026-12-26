@@ -1,6 +1,6 @@
-// DH-1766: one run row for every page that lists runs (the Overview's Running now, the Workflows list and a task page's
-// Workflow runs): six cells, Task, Workflow, State, Step, When and Elapsed, drawn the same way wherever the run appears. A
-// page may add cells after them (the Workflows list adds Tokens and Cost) or beside the task (the Overview's Title).
+// DH-1766: one run row for every page that lists runs (the Workflows list and a task page's Workflow runs): six cells,
+// Task, Workflow, State, Step, When and Elapsed, drawn the same way wherever the run appears. A page may add cells after
+// them (the Workflows list adds Tokens and Cost) or beside the task.
 // When is relative ('9 min ago'): an active run's start, a settled run's end, the exact UTC time on hover; durations use
 // the shared form ('9 min 35 s', src/ui-flow.mjs).
 // DH-1837: every run list is a `run-list` table whose lead cells (Task, and Title where it has one) are `run-lead`; on a
@@ -95,12 +95,34 @@ export const taskRunsTable = (project, rows, now) => (rows.length
   ? runList('runs task-runs', RUN_HEADERS, rows.map((r) => `<tr data-run="${esc(r.run)}">${runCells(project, r, now).join('')}</tr>`), { box: 'runs-scroll', key: 'fold:task-runs', limit: Infinity })
   : '<p class="empty">No recorded runs for this task.</p>');
 
+// The table and the usual-time bar of a run row, before the styles of the pages that list runs (DH-3004).
+export const RUN_TABLE_STYLE = `
+.ov-label{display:none}
+@media (max-width:760px){.ov-label{display:inline}}
+.ov-title{overflow-wrap:anywhere}
+.ov-title .media-kind{display:inline-flex;vertical-align:middle;margin-left:4px}
+.ov-nowrap{white-space:nowrap}
+.ov-usual{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin-top:4px}
+.ov-bar{display:block;flex:1 0 4em;max-width:8em;height:4px;border-radius:var(--radius-pill);background:var(--line);overflow:hidden}
+.ov-bar>span{display:block;height:100%;border-radius:inherit;background:var(--chroma)}
+.ov-usual.over .ov-bar>span{background:var(--warn)}
+.ov-bar+.ov-over{font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--warn)}
+.ov-scroll{overflow-x:auto;max-width:100%}
+table.ov-table{width:100%;border-collapse:collapse;font-size:var(--text-md)}
+table.ov-table th,table.ov-table td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--glass-line)}
+table.ov-table th{padding-top:4px;font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--muted)}
+table.ov-table tbody tr{transition:background-color .2s}
+table.ov-table tbody tr:hover{background:var(--glass-2)}
+table.ov-table tbody tr:last-child>td{border-bottom:0}
+table.ov-table td.ov-title{min-width:9em}
+`;
+
 // DH-1837: the one style of every run list, in the page style once (WORKFLOWS_VIEW). At 760 px or less a row is two lines:
 // its lead cells, then the other cells muted and joined by " · ", a cell holding only a dash left out; no header and no
 // sideways scroll; line two breaks only between facts, never inside a time or a duration (DH-1899), and an Elapsed cell with
 // a usual-time note may put it under the time (DH-1945; the settled-cell rule stands alone, so a browser without :has()
 // drops only it). Wider, every cell but Title, Step and Reason stays on one line; :where() gives these exceptions no
-// weight, so a page's own rule for a cell still wins, as the Overview's wrapping outcome does (DH-2760).
+// weight, so a page's own rule for a cell still wins, as the failed runs' wrapping outcome does (DH-2760).
 // DH-2743: a step wraps between its words: `break-word` keeps the longest word as the column's least width, while
 // `anywhere` let the table narrow it to a few letters.
 export const RUN_LIST_STYLE = `

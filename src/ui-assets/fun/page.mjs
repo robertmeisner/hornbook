@@ -6,6 +6,7 @@ import { askFor, asker, projectOf } from './ask.mjs';
 import { finishedWork } from './done-page.mjs';
 import { draw, escape } from './draw.mjs';
 import { moments } from './now.mjs';
+import { placeOf } from './old-places.mjs';
 import { merged, moves, stateAt } from './past.mjs';
 import { bubbleAt, noticeAt } from './place.mjs';
 import { keyed, player } from './replay.mjs';
@@ -195,7 +196,16 @@ const hidden = () => document.hidden, asking = [asker({ ask, hidden }), asker({ 
 document.addEventListener('visibilitychange', () => asking.forEach((a) => a.seen()));
 asking.forEach((a) => a.start());
 finishedWork({ box: byId('fun-done'), state: () => state, morph, told: (next) => { done = next; over?.finished(next); } });
+// DH-3004: an address that names a part of Live after `#`, by its name or the one it had on the page before Live, opens
+// the plain page there, as a world draws no parts; the world that is kept opens again with an address that names none.
+function named() {
+  const place = placeOf(location.hash.slice(1), { project, first: state.projects[0]?.key, drawn: (id) => byId(id) !== null });
+  if (place?.to) location.replace(place.to); else if (place?.part && location.hash !== `#${place.part}`) location.replace(`#${place.part}`);
+  return place;
+}
+const place = named();
+addEventListener('hashchange', () => { if (named() && over && !new URLSearchParams(location.search).has('world')) { history.scrollRestoration = 'manual'; location.reload(); } });
 if (byId('fun-choice')) {
-  over = await (await import('./world-mode.mjs')).worldMode({ stage, changed: render });
+  over = await (await import('./world-mode.mjs')).worldMode({ stage, changed: render, plain: place !== null });
   if (over) { if (done) over.finished(done); render(); }
 }

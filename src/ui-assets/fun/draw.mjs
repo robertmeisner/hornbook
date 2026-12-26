@@ -56,7 +56,7 @@ const ABOUT_FIRST = {
   waits: 'Nothing goes on with this task until a person has answered. Its page shows what is asked.',
   check: 'This is in the project and is accepted once the check is made. Its page shows the whole check.',
 };
-// The failed attempts of a day that nothing has settled, as the Overview counts them; the list it leads to shows exactly these.
+// The failed attempts of a day that nothing has settled: the list it leads to shows exactly these.
 export const openFailures = (n) => `${n} open failed attempt${n === 1 ? '' : 's'} in the last 24 hours`;
 export const ABOUT_OPEN = 'These runs ended without success in the last 24 hours, and no later run or decision has settled them. The list says why each one stopped.';
 // Of an earlier time only what cannot be read is said here: what waited for a person then is not on record.
@@ -77,7 +77,7 @@ export function attention(state, view) {
   const ul = (rows) => (rows.length ? `<ul class="fun-items">${rows.map((r) => (typeof r === 'string' ? r : row(r))).join('')}</ul>` : '');
   const failures = open.map((p) => `<li data-key="open:${escape(p.key)}">${thing('fun-item failed', `open:${p.key}`, page(p.key, 'workflows?ended=open'), ABOUT_OPEN, `<span class="fun-words"><b>${openFailures(p.facts.open)}</b>${several(state) ? `<span class="fun-quiet">${escape(p.name)}</span>` : ''}</span>`)}</li>`);
   return part('first', alarms.length + failures.length + waits.length ? 'Look here first' : 'Not known', ul([...alarms, ...failures]) + folded('waits', waits, SHOWN.waits, ul)
-    + (dark.length ? `<ul class="fun-dark">${dark.map((i) => `<li data-key="${escape(i.key)}">${escape(i.text)}</li>`).join('')}</ul>` : ''));
+    + (dark.length ? `<ul class="fun-dark">${dark.map((i) => `<li data-key="${escape(i.key)}">${i.page ? `<a href="${escape(page(i.project, i.page))}">${escape(i.text)}</a>` : escape(i.text)}</li>`).join('')}</ul>` : ''));
 }
 
 function agents(state, view) {

@@ -14,7 +14,9 @@ Both this preview and ordinary `hb clean` show counts and estimated bytes. Add `
 - **Failed** means Archon reported failure and hb recorded a blocked verdict. A checkout shared with passed runs counts once as failed. The separate JSON list `failed` reports removal errors.
 - Missing or conflicting evidence, cancellations, interruptions, repaired refusals, retirements and special integration cleanup fall outside both estimates. The [ordinary safeguards](runs.md) still apply.
 
-## Save a snapshot for Overview
+<a id="save-a-snapshot-for-overview"></a>
+
+## Save a snapshot for the Setup page
 
 ```sh
 hb clean --completed-worktrees-only --save-preview

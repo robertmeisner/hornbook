@@ -45,7 +45,7 @@ export function runLogs() {
   };
 }
 
-// DH-2876: the reader `({ dir }, runId, run) => { step: state } | null` the Overview and the Workflows list share (DH-2942),
+// DH-2876: the reader `({ dir }, runId, run) => { step: state } | null` the Workflows list reads with (DH-2942),
 // apart from the run page's, so that page never shows an older state because a list asked first. It answers at once with what the last reading said and
 // reads in the background: at most two readings at once for the whole page, none for a run whose reading still runs or
 // ended less than 15 seconds ago. DH-2896: while the log of `run`, its row of the run list, names no step that began or

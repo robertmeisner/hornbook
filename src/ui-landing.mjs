@@ -1,5 +1,5 @@
-// DH-2275: a landing (an hb lane) as one run of hb ui. Its row among the runs of the Workflows view and the Overview's
-// Running now names its tasks and its current step: Merge, Full check, Land, and Release where the pump releases after
+// DH-2275: a landing (an hb lane) as one run of hb ui. Its row among the runs of the Workflows view
+// names its tasks and its current step: Merge, Full check, Land, and Release where the pump releases after
 // landing (pumpReleaseOn). Its page at /p/<project>/workflows/landing/<lane id> shows the steps in order, the lane and
 // its tasks, each with its merge state. Rows read local files only, with no fetch, process or ledger read: the open lane
 // (laneState), the closed lanes' records (closedLanes), the project's settings and its activation history. The page alone

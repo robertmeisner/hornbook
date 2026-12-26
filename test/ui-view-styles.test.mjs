@@ -114,7 +114,6 @@ function reportAll(views) {
 // holds them. This list may only shrink: a new rule is scoped with a class or id of its own view instead of added here,
 // and a rule cleaned up later leaves its entry.
 const KNOWN = {
-  overview: ['.ov-nowrap', '.ov-usual'],
   tasks: ['.timeline .tl-stage', '.timeline .tl-stage::before', '.timeline .tl-heading', '.tl-entry.mark',
     'details.question>summary'],
   workflows: ['.sub', 'details.fold', '.when time[title]', '.dash', '.bar'],

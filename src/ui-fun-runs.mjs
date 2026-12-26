@@ -9,7 +9,7 @@ import { variantFile, variantText } from './provider-profiles.mjs';
 import { runStep } from './run-step.mjs';
 import { taskIdInRun } from './task-launch.mjs';
 import { KEPT_MS, LATELY_MS, byStamp, journalReader, logReader, pauseReason } from './ui-fun-watch.mjs';
-import { definitionsOf } from './ui-overview-tracks.mjs';
+import { definitionsOf } from './ui-run-tracks.mjs';
 import { NOUN, objectMeta } from './ui-workflows.mjs';
 import { hashFile, readJson, sha256 } from './util.mjs';
 import { parseDefinition } from './workflow-definitions.mjs';

@@ -84,7 +84,7 @@ function taskRuns(journal) {
 }
 
 // One render of one checkout. A launch binds each run id to a single task.
-export function overviewMedia(project, journal) {
+export function mediaKinds(project, journal) {
   const groups = taskRuns(journal), cache = new Map();
   let root;
   function run(id) {

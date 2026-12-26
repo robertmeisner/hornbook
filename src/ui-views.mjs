@@ -14,7 +14,7 @@
 //   route     `({ project, parts, query, ctx, read, metrics, signal, setup, named, views, projects })` -> the view's HTML
 //             body (or a promise of it), `{ type, bytes }` for a file it serves as itself (a Buffer of the given
 //             content type, DH-1736), or null when it does not own the path; `parts` is the decoded path
-//             (`['p', key, id, ...]`, or `['overview']` for All projects, where `project` is the first named one),
+//             (`['p', key, id, ...]`; the page itself answers Live, src/ui.mjs),
 //             `query` the URLSearchParams, `ctx` the page's console, clock and limits, `read` the page's kept
 //             `(project, args)` task-script read (src/ui-reads.mjs), `metrics` the page's `hb metrics --json` reader,
 //             `signal` the page's stop signal for the reads it starts, `setup` its Setup readers (a test injects its
@@ -27,13 +27,12 @@ import { HELP_VIEW } from './ui-help.mjs';
 import { IMPROVEMENTS_VIEW } from './ui-improvements.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { METRICS_VIEW } from './ui-metrics.mjs';
-import { OVERVIEW_VIEW } from './ui-overview.mjs';
 import { SETUP_VIEW } from './ui-setup.mjs';
 import { TASKS_VIEW } from './ui-tasks.mjs';
 import { WORKFLOWS_VIEW } from './ui-workflows.mjs';
 
 // The order Help lists their sentences and the page joins their styles; the nav has its own order (src/ui-shell.mjs).
-export const REGISTERED = [OVERVIEW_VIEW, TASKS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, FUN_VIEW, MANUAL_VIEW, HELP_VIEW];
+export const REGISTERED = [TASKS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, FUN_VIEW, MANUAL_VIEW, HELP_VIEW];
 
 // Returns the registered views with `extra` (a caller's own, as a test passes) before Help, which stays last, refusing
 // a bad or repeated descriptor by id before any server starts. `reserved` holds the other path ids the page answers.

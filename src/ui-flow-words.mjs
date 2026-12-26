@@ -1,7 +1,5 @@
-// DH-2876: the Overview's Flow row in plain sentences, from hb brief's flow facts (flowFacts in src/flow-pace.mjs, whose own
-// lines stay as the brief and the pump read them). The stage tiles above it hold every count, so no sentence repeats one.
-import { escapeHtml as esc } from './ui-components.mjs';
-
+// DH-2876: a project's flow in plain sentences, from hb brief's flow facts (flowFacts in src/flow-pace.mjs, whose own lines
+// stay as the brief and the pump read them). Live draws them beside the stations, which hold every count, so none repeats one.
 const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 // [the pace and the estimate, then the bottleneck when there is one].
@@ -14,6 +12,3 @@ export function flowSentences(f) {
       : `At ${perDay} a day, the tasks from READY to VERIFY take about ${hours ? many(hours, 'hour') : many(days, 'day')}.`;
   return [`${pace}${behind} ${estimate}`, ...(f.bottleneck ? ['Bottleneck: landing. Fewer tasks landed than started 2 days running. Land bigger batches (pump.lane in hornbook.json) or start fewer builds (hb pump --builds).'] : [])];
 }
-
-export const flowRow = (f) => `<section class="panel ov-flow" aria-label="Flow">${f.unavailable ? `<p class="ov-none">Flow: unavailable (${esc(f.unavailable)})</p>`
-  : flowSentences(f).map((line, i) => `<p${i ? ' class="ov-bottleneck"' : ''}>${esc(line)}</p>`).join('')}</section>`;

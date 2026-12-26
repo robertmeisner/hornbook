@@ -98,7 +98,7 @@ export function backlogIdentity(dir) {
 
 // The native read: refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views
 // read that revision through the same verified script (src/ui-reads.mjs). `now` (the page clock, ISO) sets the report's
-// 24-hour window, whose accepted tasks are the Overview's Landed today.
+// 24-hour window, whose accepted tasks are its `done`.
 export function loadProject(project, now) {
   verifyScript(project);
   fetchLedger(project.dir, runRoute(project.dir));

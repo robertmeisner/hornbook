@@ -4,6 +4,7 @@
 // What cannot be read is null and named in `unknown`; no log text, path, error text or cost is answered.
 import { heavyCheckSettings, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { STATUSES } from '../components/backlog/lib/format.mjs';
+import { UNREADABLE } from './ui-assets/fun/now.mjs';
 import { listArgs, needsText } from './ui-backlog.mjs';
 import { repeatsBacklog } from './ui-components.mjs';
 import { landingReader } from './ui-fun-landing.mjs';
@@ -11,10 +12,11 @@ import { othersOf, projectFacts, reportsReader, unlisted } from './ui-fun-projec
 import { runsReader } from './ui-fun-runs.mjs';
 import { KEPT_MS, LATELY_MS, releaseReader, stepsReader } from './ui-fun-watch.mjs';
 import { cut, waitingItems } from './ui-next.mjs';
-import { actionOf } from './ui-overview-facts.mjs';
+import { actionOf } from './ui-work-facts.mjs';
 import { allArgs } from './ui-tasks.mjs';
 
-// How long the first look waits for a project that is still being read, and a later one while the last answer stands.
+// How long the first look waits in all for a project that is still being read, unless the page server sets its own limit
+// (`startWaitMs`), and how long a later one waits while the last answer stands.
 export const FIRST_MS = 2000, PATIENCE_MS = 50;
 // What a receipt on the backlog says happened to its task, by the kind in its file name.
 const STEPS = {
@@ -48,7 +50,9 @@ export function nowReader(state) {
   async function read(project, sources, alone) {
     const own = readers(project), unknown = [], at = now(), recent = (time) => at - Date.parse(time) <= LATELY_MS;
     const tryTo = async (fn, or, sentence) => { try { return await fn(); } catch { unknown.push(sentence); return or; } };
-    if (state.starting.has(project)) await within(state.starting.get(project), FIRST_MS);
+    // DH-3004: the start report and the first task list share one limit, as this is the first page a person sees.
+    const until = performance.now() + (state.startWaitMs ?? FIRST_MS), left = () => Math.max(0, until - performance.now());
+    if (state.starting.has(project)) await within(state.starting.get(project), left());
     const pending = state.starting.has(project);
     const { release, lately: versions } = own.release();
     const { runs, lately: ended } = await tryTo(() => own.runs(release ?? project.release), { runs: null, lately: [] }, 'some of its runs cannot be read');
@@ -60,11 +64,11 @@ export function nowReader(state) {
     // A failed attempt is settled once its task is done or closed, which only the list of all tasks says.
     const whole = Boolean(attempts?.some((a) => a.task));
     if (!project.error) {
-      const list = await within(state.read(project, whole ? allArgs(project) : listArgs(project)).then((r) => r.tasks, () => null), own.tasks ? PATIENCE_MS : FIRST_MS);
+      const list = await within(state.read(project, whole ? allArgs(project) : listArgs(project)).then((r) => r.tasks, () => null), own.tasks ? Math.min(PATIENCE_MS, left()) : left());
       if (list && list !== own.list) Object.assign(own, { list, whole, tasks: list.filter((t) => t.stage !== 'DONE' && t.stage !== 'CLOSED') });
     }
     const tasks = project.error ? null : own.tasks;
-    if (!tasks) unknown.push(pending ? 'its backlog is still being read' : 'its backlog cannot be read');
+    if (!tasks) unknown.push(pending ? 'its backlog is still being read' : UNREADABLE);
     else if (pending) unknown.push('what waits for a person there is still being read');
     const ready = pending ? null : tasks; // the history of a project that is still being read is not asked for
     const titles = new Map((tasks ? own.list : []).map((t) => [t.id, t.title]));

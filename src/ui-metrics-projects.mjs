@@ -1,6 +1,5 @@
-// The first-pass build rate, the cost per task and the six-week trend of several projects side by side (DH-1603): the
-// Overview's Quality and cost and the Metrics part All projects side by side (DH-2959) draw it. Nobody reads for it before
-// a person opens it.
+// The first-pass build rate, the cost per task and the six-week trend of several projects side by side (DH-1603): the Metrics
+// part All projects side by side (DH-2959) draws it. Nobody reads for it before a person opens it.
 import { escapeHtml as esc, label, table } from './ui-components.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 
@@ -36,3 +35,28 @@ export function sideBySide(readable, metrics, now, signal) {
   const rates = `<div class="ov-scroll">${table('ov-table ov-quality-table run-list', ['Project', 'First-pass, 7 days', 'Per task, 7 days'], rows)}</div>`;
   return `${rates}<h3>Trend, last six weeks</h3>${readable.map((p) => trendBlock(p, metrics, now, signal)).join('')}`;
 }
+
+export const SIDE_STYLE = `
+.ov-quality h3{font-size:var(--text-md);margin:18px 0 8px}
+.ov-wait{background:var(--chroma-soft),var(--glass-2);border-radius:var(--radius-sm);opacity:.8}
+table.ov-quality-table td.ov-num>:is(a,span){font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;line-height:inherit}
+table.ov-quality-table td.ov-num>.ov-label{font:inherit}
+table.ov-table td.ov-num,table.ov-quality-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+table.ov-table td.ov-num a{color:var(--accent);font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;text-decoration:none}
+table.ov-table td.ov-num a:hover{text-decoration:underline}
+.ov-trend-wait{height:96px;margin:0 0 8px}
+.ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.ov-line>h2{margin:0;font-size:var(--text-lg)}
+.ov-trend{margin:0 0 14px}
+.ov-trend h4{margin:0 0 2px;font-size:var(--text-md)}
+.ov-trend-cohort{margin:0 0 8px;font-size:var(--text-sm);color:var(--muted);overflow-wrap:anywhere}
+.ov-trend-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:0 0 8px}
+.ov-trend-figure{display:flex;flex-direction:column;gap:2px;min-width:0;padding:10px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius)}
+.ov-trend .trend{margin:0;display:flex;flex-direction:column;gap:2px}
+.ov-trend .trend-line{width:100%;height:auto;max-height:56px}
+.ov-trend .trend-series{fill:none;stroke:var(--accent);stroke-width:2}
+.ov-trend .trend-point{fill:var(--accent)}
+.ov-trend .trend-release{stroke:var(--warn)}
+.ov-trend .trend-finding{font-size:var(--text-xs);color:var(--muted)}
+.ov-trend .trend-note{margin:0 0 6px;font-size:var(--text-sm);color:var(--muted)}
+`;

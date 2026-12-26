@@ -1,4 +1,4 @@
-// DH-2876: the ledger history behind the pile-up marks on All projects. A history read takes a while, so the page never
+// DH-2876: the ledger history behind the pile-up marks and the pace on Live. A history read takes a while, so the page never
 // waits for it and it never stands in the queue that answers tasks and the board: `read(project, args)` runs beside them
 // (hb ui passes one that starts a process of its own).
 import { ledgerHistory } from './flow-pace.mjs';

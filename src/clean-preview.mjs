@@ -1,4 +1,4 @@
-// The Overview reads only the two aggregates. No paths or removal instructions are saved.
+// The Setup page reads only the two aggregates. No paths or removal instructions are saved.
 import fs from 'node:fs';
 import path from 'node:path';
 import { STATE_DIRS, statePath } from './names.mjs';

@@ -50,9 +50,9 @@ describe('an old address with a part, in a browser that remembers a 3D world', {
   before(async () => { if (lookup.error) throw lookup.error; browser = await openBrowser(lookup.binary); });
   after(() => browser?.close());
 
-  // Opens an address with the world kept and answers what `fn` first gives, also while the page moves on to another address.
-  const remembers = "if (!sessionStorage.getItem('met')) { sessionStorage.setItem('met', '1'); localStorage.setItem('hb-fun-world', '_template'); }";
-  const seen = (address, fn) => withPage(browser, address, { width: 1440, preload: remembers }, async ({ evaluate }) => {
+  // Opens an address with the world kept, in a browser that lets it open by itself, and answers what `fn` first gives, also while the page moves on to another address.
+  const remembers = "if (!sessionStorage.getItem('met')) { sessionStorage.setItem('met', '1'); localStorage.setItem('hb-fun-world', 'city'); }";
+  const seen = (address, fn) => withPage(browser, address, { width: 1440, preload: remembers, features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] }, async ({ evaluate }) => {
     for (const end = performance.now() + 20000; ;) {
       try { const got = await evaluate(`(${fn})()`); if (got) return got; } catch (e) { if (!/navigated|context|not find/i.test(e.message)) throw e; }
       if (performance.now() > end) throw new Error(`${address}: never seen: ${fn}, at ${await evaluate('location.href')}`);
@@ -67,24 +67,24 @@ describe('an old address with a part, in a browser that remembers a 3D world', {
     if (live && (!document.querySelector('.fun-time') || /Reading what was finished/.test(live.textContent) || !document.querySelector('#fun-choice [aria-current]'))) return null;
     if (live) { await Promise.all(['door', 'finished'].map((name) => import(`/hb-ui/fun/stage/${name}.js`))); await new Promise((ok) => { setTimeout(ok, 0); }); }
     const part = location.hash.startsWith('#part-') && document.getElementById(location.hash.slice(1)), box = part && part.getBoundingClientRect();
-    const end = document.documentElement.scrollHeight - innerHeight - scrollY < 2;
-    if (part && !(box.top >= 0 && box.bottom <= innerHeight && (end || box.top < 200))) return null;
+    // The page went down to the part, which stands above the time strip; near the end of the page it is not at the top.
+    if (part && !(box.top >= 0 && box.bottom <= document.querySelector('.fun-time').getBoundingClientRect().top && (scrollY > 0 || box.top < 200))) return null;
     return { at: location.pathname + location.search + location.hash, part: Boolean(part), world: document.getElementById('fun-world-said')?.textContent ?? '', kept: localStorage.getItem('hb-fun-world') };
   };
 
   test('each part ends at its new place on the plain page, or at the view that has it now, and the world stays kept', async (t) => {
     const time = clock(Date.now()), page = await serve(t, time, fixture(time)), at = (rel) => new URL(rel, page.url).toString();
     for (const [hash, all, one] of PARTS.slice(1)) for (const [from, to] of [[`/overview${hash}`, all], [`/p/shop/overview${hash}`, one]]) {
-      assert.deepEqual(await seen(at(from), settled), { at: to, part: to.includes('#'), world: '', kept: '_template' }, from);
+      assert.deepEqual(await seen(at(from), settled), { at: to, part: to.includes('#'), world: '', kept: 'city' }, from);
     }
     // A part named by its new name keeps to the plain page too; without one, and with a name nobody knows, the world opens.
-    assert.deepEqual(await seen(at('/p/shop/live#part-landing'), settled), { at: '/p/shop/live#part-landing', part: true, world: '', kept: '_template' });
+    assert.deepEqual(await seen(at('/p/shop/live#part-landing'), settled), { at: '/p/shop/live#part-landing', part: true, world: '', kept: 'city' });
     for (const from of ['/overview', `/overview${PARTS[0][0]}`, '/p/shop/live']) assert.match((await seen(at(from), settled)).world, /3D/, `${from} opens the world again`);
   });
 
   test('where nothing waits for a person, that part ends at the top of Live', async (t) => {
     const time = clock(Date.now()), page = await serve(t, time, fixture(time));
     const got = await seen(new URL('/p/mill/overview#needs-you', page.url).toString(), settled);
-    assert.deepEqual([got.world, got.kept, got.at.split('#')[0]], ['', '_template', '/p/mill/live']);
+    assert.deepEqual([got.world, got.kept, got.at.split('#')[0]], ['', 'city', '/p/mill/live']);
   });
 });

@@ -125,7 +125,7 @@ test('what cannot be read is named, and the rest is still shown', async (t) => {
   torn.work(2, 'DH-3', { listed: false, minutes: 0 });
   const bare = project('bare', time, { tasks: TASKS });
   bare.landing('lane-1', ['DH-2'], { minutes: 6, commands: [] });
-  const page = await serve(t, time, [dark, torn, bare]);
+  const page = await serve(t, time, [dark, torn, bare, project('lost', time, { tasks: null })]);
   const { status, body } = await page.get('/live');
   assert.equal(status, 200);
   const answer = await page.now();
@@ -133,6 +133,7 @@ test('what cannot be read is named, and the rest is still shown', async (t) => {
   assert.equal(of('dark').runs, null);
   assert.ok(of('dark').unknown.some((x) => /runs are not known/.test(x)));
   assert.match(text(body), /dark.{0,40}runs are not known/i);
+  assert.match(partOf(body, 'first'), /<a href="\/p\/lost\/tasks">lost: its backlog cannot be read<\/a>/, 'and that line leads to the page that names the reason');
   assert.ok(!inside(body).includes('/a/secret') && !JSON.stringify(answer).includes('/a/secret'), 'no path is answered');
   assert.deepEqual(of('torn').runs.map((r) => r.id).sort(), [ID(1), ID(2)]);
   assert.deepEqual([of('torn').runs[0].model, of('torn').runs[0].effort], [null, null], 'no record names the model');
@@ -151,7 +152,7 @@ test('DH-2898: a record without words of its own is left out of the last ten min
   assert.doesNotMatch(text((await page.get('/live')).body), /a step was recorded|path change/);
 });
 
-test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, the pump and the late agent in the words of the Overview, and a replay none of them', async (t) => {
+test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, the pump and the late agent, and a replay none of them', async (t) => {
   const time = clock(), waiting = [11, 12, 13, 14].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY'));
   const shop = project('shop', time, {
     tasks: [...TASKS, ...waiting, row('DH-8', 'Two scales', 'VERIFY'), row('DH-5', 'Kept carts', 'DONE')], needsYou: [{ id: 'DH-4', outcome: 'PO approval', waitsOn: 'human:po' }], done: [{ id: 'DH-5', at: time.iso(30), outcome: 'accepted' }],
@@ -162,12 +163,9 @@ test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, 
   shop.work(2, 'DH-3', { minutes: 5 });
   const page = await serve(t, time, [shop], { pump: async () => 'Pump: running, up to 2 builds and 1 groom' });
   const wait = async (rel, holds) => { let body = ''; for (let i = 0; i < 400; i += 1) { ({ body } = await page.get(rel)); if (holds(body)) break; await new Promise((r) => { setImmediate(r); }); } return body; };
-  const overview = await wait('/p/shop/overview', (h) => h.includes('ov-pump') && h.includes('strip-note') && h.includes('ov-flow'));
   const live = inside(await wait('/p/shop/live', (h) => h.includes('Pump:') && h.includes('piles up here')));
-  const lines = [...(/<section class="panel ov-flow"[\s\S]*?<\/section>/.exec(overview)?.[0] ?? '').matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map((m) => said(m[1]));
-  assert.ok(lines.length >= 2 && lines.some((l) => /^Bottleneck: /.test(l)) && /take about 8 days/.test(lines[0]), `the Overview tells the pace: ${lines}`);
-  const why = /<span class="strip-why">([\s\S]*?)<\/span>/.exec(overview)[1], way = said(partOf(live, 'way'));
-  for (const line of [...lines, 'piles up here', said(why)]) assert.ok(way.includes(line), `The way of a task tells: ${line}\n${way}`);
+  const lines = ['Last 3 days: 1 task started and 1 landed per day. Last 24 hours: 1 started and 0 landed, so landing is behind. At 1 a day, the tasks from READY to VERIFY take about 8 days.', 'Bottleneck: landing. Fewer tasks landed than started 2 days running.', 'Ready: 4 waiting, about 6 days at this pace.'], way = said(partOf(live, 'way'));
+  for (const line of [...lines, 'piles up here']) assert.ok(way.includes(line), `The way of a task tells: ${line}\n${way}`);
   assert.match(thingIn(live, 'station:Ready').says, /piles up here/, 'the mark stands at its station');
   assert.match(said(live), /Pump: running, up to 2 builds and 1 groom/);
   assert.match(thingIn(live, `run:${ID(1)}`).says, /over usual by 30 min/);

@@ -15,10 +15,10 @@ const framed = (body) => body.includes('<main class="main">') && body.includes('
 const REFRESH = '<meta http-equiv="refresh" content="5">';
 const heading = (body) => body.match(/<h1>([^<]*)<\/h1>/)?.[1];
 
-// shop's report answers on its own; the Overview of shop is then the real view.
+// shop's report answers on its own; Workflows of shop is then the real view.
 async function shopRead(p) {
   let tries = 0;
-  while (lines(await p.get('/p/shop/overview')).length) {
+  while (lines(await p.get('/p/shop/workflows')).length) {
     assert.ok((tries += 1) < 3000, "shop's start report answers");
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -46,11 +46,11 @@ async function page(t, label, names, hold) {
   };
 }
 
-test('a project still being read answers its Overview at once with a loading page', async (t) => {
+test('a project still being read answers a view at once with a loading page', async (t) => {
   const p = await page(t, 'held-one', ['shop'], ['shop']);
   await until(() => p.held.length === 1, 'the held start report');
-  const body = await p.get('/p/shop/overview');
-  assert.equal(p.held.length, 1, 'the Overview answered while the start report was held');
+  const body = await p.get('/p/shop/workflows');
+  assert.equal(p.held.length, 1, 'the view answered while the start report was held');
   assert.ok(framed(body), 'the loading page is inside the page frame');
   const [line, ...more] = lines(body);
   assert.deepEqual(more, [], 'one loading line');
@@ -62,63 +62,27 @@ test('a project still being read answers its Overview at once with a loading pag
   await p.stop();
 });
 
-test('two projects still being read keep the plural', async (t) => {
-  const p = await page(t, 'held-both', ['shop', 'cafe'], ['shop', 'cafe']);
-  await until(() => p.held.length === 2, 'the held start reports');
-  const body = await p.get('/overview');
-  const [line, ...more] = lines(body);
-  assert.deepEqual(more, [], 'one loading line');
-  assert.match(line, /\bshop\b/);
-  assert.match(line, /\bcafe\b/);
-  assert.equal(heading(body), 'Reading your projects');
-  assert.match(line, /shows the page once they are read\.$/);
-  await p.stop();
-});
-
-test('All projects names only the projects still loading', async (t) => {
-  const p = await page(t, 'held-two', ['shop', 'cafe'], ['cafe']);
-  await until(() => p.held.length === 1, 'the held start report');
-  await shopRead(p);
-  const body = await p.get('/overview');
-  assert.ok(framed(body), 'the loading page is inside the page frame');
-  const found = lines(body);
-  assert.equal(found.length, 1, 'one loading line');
-  assert.match(found[0], /\bcafe\b/, 'the held project is named');
-  assert.doesNotMatch(found[0], /\bshop\b/, 'the read project is not named');
-  await p.stop();
-});
-
 // DH-2636: the projects already read are shown while another one is still being read.
-test('All projects shows a read project while another is still being read', async (t) => {
+test('Live of all projects shows a read project and names only the one still being read, until that is read too', async (t) => {
   const p = await page(t, 'held-beside', ['shop', 'cafe'], ['cafe']);
   await until(() => p.held.length === 1, 'the held start report');
   await shopRead(p);
-  const rows = (body) => [...(body.match(/<table class="ov-table ov-summary">.*?<\/table>/s)?.[0] ?? '').matchAll(/href="\/p\/([^/"]+)\/overview"/g)].map((m) => m[1]);
-  const partial = await p.get('/overview');
-  assert.deepEqual(rows(partial), ['shop'], 'the summary has the row of the read project only');
-  assert.equal(heading(partial), 'Overview');
-  const [line, ...more] = lines(partial);
-  assert.deepEqual(more, [], 'one loading line');
-  assert.match(line, /still reading cafe\./, 'the line names the held project');
-  assert.ok(partial.indexOf(line) < partial.indexOf('<h1>'), 'the line stands above the Overview');
-  assert.ok(partial.includes(REFRESH), 'the page reloads itself every 5 seconds');
+  const seen = (body) => ({ reading: ['shop', 'cafe'].filter((name) => new RegExp(`${name}: [^<]*still being read`).test(body)), rows: [...new Set([...body.matchAll(/data-key="project:(\w+)"/g)].map((m) => m[1]))] });
+  assert.deepEqual(seen(await p.get('/live')), { reading: ['cafe'], rows: ['shop', 'cafe'] });
   await p.release();
   await p.started();
-  const whole = await p.get('/overview');
-  assert.deepEqual(rows(whole), ['shop', 'cafe'], 'both projects have a row');
-  assert.doesNotMatch(whole, /class="[^"]*\bstart-loading\b/, 'the line is gone');
-  assert.ok(!whole.includes(REFRESH), 'the reload is gone');
+  assert.deepEqual(seen(await p.get('/live')), { reading: [], rows: ['shop', 'cafe'] });
   await p.stop();
 });
 
-test('the Overview is the real view once the start report answers', async (t) => {
+test('a view is the real one once the start report answers', async (t) => {
   const p = await page(t, 'held-after', ['shop'], ['shop']);
   await until(() => p.held.length === 1, 'the held start report');
-  assert.equal(lines(await p.get('/p/shop/overview')).length, 1, 'the loading page first');
+  assert.equal(lines(await p.get('/p/shop/workflows')).length, 1, 'the loading page first');
   await p.release();
   await p.started();
-  const body = await p.get('/p/shop/overview');
-  assert.ok(framed(body), 'the Overview answers in the page frame');
+  const body = await p.get('/p/shop/workflows');
+  assert.ok(framed(body), 'the view answers in the page frame');
   assert.deepEqual(lines(body), [], 'no loading line');
   assert.doesNotMatch(body, /class="[^"]*\bstart-loading\b/, 'no start-loading class');
   await p.stop();
@@ -148,7 +112,7 @@ test('Live waits for projects still being read no longer than the limit of the p
     const body = await p.get(address);
     assert.equal(p.held.length, 2, `${address} answered while the start reports were held`);
     assert.deepEqual(lines(body), [], `${address} is the page itself`);
-    assert.match(body, /shop: (?:its backlog|what waits for a person there) is still being read/, `${address} names what is still being read`);
+    for (const name of address === '/live' ? ['shop', 'cafe'] : ['shop']) assert.match(body, new RegExp(`${name}: (?:its backlog|what waits for a person there) is still being read`), `${address} names what is still being read of ${name}`);
     assert.ok(waits.length > 0, `${address}: the waits are noted`);
     assert.deepEqual(waits.filter((ms) => ms > 0), [], `${address} sets no wait above the limit`);
   }

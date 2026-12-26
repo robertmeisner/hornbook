@@ -55,7 +55,7 @@ export function nowReader(state) {
     if (state.starting.has(project)) await within(state.starting.get(project), left());
     const pending = state.starting.has(project);
     const { release, lately: versions } = own.release();
-    const { runs, lately: ended } = await tryTo(() => own.runs(release ?? project.release), { runs: null, lately: [] }, 'some of its runs cannot be read');
+    const { runs, lately: ended } = await tryTo(() => own.runs(release ?? project.release, left()), { runs: null, lately: [] }, 'some of its runs cannot be read');
     if (!runs) unknown.push('its runs are not known, as the run list cannot be read');
     const { landing, lately: landed, unknown: dark } = await tryTo(own.landing, { landing: null, lately: [] }, 'its landing is not known');
     if (dark) unknown.push(dark);

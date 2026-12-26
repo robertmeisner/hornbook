@@ -33,7 +33,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     return shop;
   }
 
-  // DH-2959: the folder with all that Live took over from the Overview.
+  // DH-2959: a folder with something for every part of Live to tell.
   function whole(shop, time) {
     shop.tasks.push(row('DH-5', 'Kept carts', 'DONE'), ...[11, 12, 13, 14].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY')));
     Object.assign(shop, { needsYou: [{ id: 'DH-2', outcome: 'Acceptance', waitsOn: 'human:robert' }], done: [{ id: 'DH-3', at: time.iso(1), outcome: 'accepted' }],
@@ -55,7 +55,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
       const told = at === 'live' ? ['Projects', 'piles up here', '1 open failed attempt', 'Runs on all systems', 'over usual'] : ['Bottleneck: ', 'piles up here', 'Pump: running', '1 open failed attempt', 'over usual'];
       for (const width of [1440, 390]) await open(page.url + at, { width }, async (see) => {
         const parts = await see(`() => { const text = document.querySelector('.fun-page')?.textContent; if (!text) return null; const day = [...document.querySelectorAll('[data-day]')].at(-1); if (!day) return null; if (!document.querySelector('.fun-opened')) day.click(); if (!/took \\d/.test(document.querySelector('.fun-opened')?.textContent)) return null; const cut = [...document.querySelectorAll('.part-projects *,.fun-opened *')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline' && !el.closest('.sr')).map((el) => el.outerHTML.slice(0, 120)); return { lost: ${JSON.stringify(told)}.filter((x) => !text.includes(x)), cut }; }`);
-        assert.deepEqual(parts, { lost: [], cut: [] }, `${at} at ${width}: the parts that came from the Overview are there and whole`);
+        assert.deepEqual(parts, { lost: [], cut: [] }, `${at} at ${width}: the parts are there and whole`);
         const seen = await see(() => {
           const strip = document.querySelector('.fun-time'), side = document.querySelector('.sidebar');
           if (!strip) return null;
@@ -86,7 +86,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     }
   });
 
-  test('DH-2966: the ground of Live stands still and still follows scrolling, the Overview keeps its drift, and the marks of the strip stand on whole pixels', async (t) => {
+  test('DH-2966: the ground of Live stands still and still follows scrolling, another view keeps its drift, and the marks of the strip stand on whole pixels', async (t) => {
     const time = clock(Date.now()), page = await serve(t, time, [busy(time)]);
     // What moves each colour field and the streaks: with time (auto) or with scrolling.
     const ground = () => { const parts = [...document.querySelectorAll('.backdrop>:is(.aura,.streaks)')]; return parts.length === 4 && parts.map((el) => { const { animationName, animationTimeline } = getComputedStyle(el), by = animationTimeline.split(', '); return animationName.split(', ').map((name, i) => (name === 'none' ? name : `${name} ${by[i % by.length] === 'auto' ? 'time' : 'scroll'}`)).join(' + '); }); };
@@ -95,7 +95,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
       const lefts = await see(() => { const marks = [...document.querySelectorAll('.fun-marks i')]; return marks.length && marks.map((el) => getComputedStyle(el).left); });
       for (const left of lefts) assert.match(left, /^\d+px$/, `${at}: a mark on a whole pixel`);
     });
-    await open(`${page.url}p/shop/overview`, { width: 1440 }, async (see) => {
+    await open(`${page.url}p/shop/workflows`, { width: 1440 }, async (see) => {
       assert.deepEqual(await see(ground), ['hb-drift time + hb-rise-1 scroll', 'hb-drift time', 'hb-drift time + hb-rise-3 scroll', 'hb-streak time + hb-stretch scroll']);
     });
   });

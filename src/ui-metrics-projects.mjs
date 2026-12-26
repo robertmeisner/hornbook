@@ -40,10 +40,10 @@ export const SIDE_STYLE = `
 .ov-quality h3{font-size:var(--text-md);margin:18px 0 8px}
 .ov-wait{background:var(--chroma-soft),var(--glass-2);border-radius:var(--radius-sm);opacity:.8}
 table.ov-quality-table td.ov-num>:is(a,span){font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;line-height:inherit}
-table.ov-quality-table td.ov-num>.ov-label{font:inherit}
-table.ov-table td.ov-num,table.ov-quality-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
-table.ov-table td.ov-num a{color:var(--accent);font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;text-decoration:none}
-table.ov-table td.ov-num a:hover{text-decoration:underline}
+table.ov-quality-table td.ov-num>span:last-child{font:inherit}
+table.ov-quality-table td.ov-num,table.ov-quality-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+table.ov-quality-table td.ov-num a{color:var(--accent);font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;text-decoration:none}
+table.ov-quality-table td.ov-num a:hover{text-decoration:underline}
 .ov-trend-wait{height:96px;margin:0 0 8px}
 .ov-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
 .ov-line>h2{margin:0;font-size:var(--text-lg)}

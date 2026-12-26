@@ -1,5 +1,5 @@
-// DH-2959: Live of all projects compares them in the part Projects: each row says what the Overview's summary and stages say
-// of that project, each value leads where the Overview leads and never back to the Overview, and what cannot be read is named.
+// DH-2959: Live of all projects compares them in the part Projects: each row says what waits,
+// runs, is done and stands at each stage of that project, each value leads to the page that lists it, and what cannot be read is named.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clock, connect, partOf, project, row, said, serve, thingIn } from './ui-fun-fixture.mjs';
@@ -28,23 +28,20 @@ async function whole(page, rel = '/live') {
   return body;
 }
 
-test('each project has a row with the values of the Overview and their links, also one that is connected and not listed, and none leads to the Overview', async (t) => {
+test('each project has a row with its values and their links, also one that is connected and not listed, and none leads to the page that is gone', async (t) => {
   const time = clock(), shop = shopOf(time), shelf = project('shelf', time, { tasks: [row('DH-1', 'Two shelves', 'VERIFY')] }), system = connect(t, time, { shop: 1, mill: 2 });
   const page = await serve(t, time, [shop, shelf]);
-  const html = await whole(page), own = inside(html), { body: overview } = await page.get('/overview');
+  const html = await whole(page), own = inside(html);
   assert.equal(said(/<h2[\s\S]*?<\/h2>/.exec(partOf(html, 'projects'))?.[0] ?? ''), 'Projects');
-  // The summary and the stages of the Overview, as they are drawn there.
-  const summary = Object.fromEntries([...overview.matchAll(/<tr data-key="project:(\w+)">([\s\S]*?)<\/tr>/g)].map(([, key, r]) => [key, [...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].slice(1).map((m) => said(m[1]).match(/\d+/)[0])]));
-  assert.deepEqual(summary, { shop: ['1', '1', '1', '2'], shelf: ['0', '0', '0', '0'] });
+  const summary = { shop: ['1', '1', '1', '2'], shelf: ['0', '0', '0', '0'] }, stages = { shop: { IDEA: 1, REFINING: 0, READY: 4, IMPLEMENTING: 2, REVIEW: 0, VERIFY: 0, ACCEPTANCE: 1 }, shelf: { IDEA: 0, REFINING: 0, READY: 0, IMPLEMENTING: 0, REVIEW: 0, VERIFY: 1, ACCEPTANCE: 0 } };
   for (const [key, values] of Object.entries(summary)) {
     assert.deepEqual(['waiting', 'running', 'paused', 'done'].map((name) => number(of(html, key, name))), values, key);
     assert.deepEqual(['', 'waiting', 'running', 'paused', 'done', 'stage:READY'].map((name) => of(html, key, name).href), ['live', 'tasks', 'workflows', 'workflows', 'live#part-done', 'tasks?layout=board#stage-READY'].map((rel) => `/p/${key}/${rel}`), key);
-    for (const [, stage, count] of overview.matchAll(new RegExp(`data-key="stage:${key}:(\\w+)"[\\s\\S]*?<span class="strip-count">(\\d+)<`, 'g'))) assert.equal(number(of(html, key, `stage:${stage}`)), count, `${key} at ${stage}`);
+    for (const [stage, count] of Object.entries(stages[key])) assert.equal(number(of(html, key, `stage:${stage}`)), String(count), `${key} at ${stage}`);
   }
   assert.match(of(html, 'shop', 'running').says, /1 run · 1 landing$/);
-  const why = /title="([^"]*)">piles up here/.exec(overview)[1];
   assert.match(of(html, 'shop', 'stage:READY').says, /piles up here/);
-  assert.ok(said(rowOf(html, 'shop')).includes(why), `the reason is told: ${why}`);
+  assert.match(said(rowOf(html, 'shop')), /Ready: 4 waiting, about 12 days at this pace\./, 'the reason is told');
   assert.doesNotMatch(rowOf(html, 'shelf'), /piles up here/);
   assert.deepEqual([of(html, 'shop', 'open').href, of(html, 'shop', 'open').says], ['/p/shop/workflows?ended=open', '1 open failed attempt in the last 24 hours']);
   assert.deepEqual(of(html, 'shelf', 'open'), {}, 'none is no line');
@@ -52,7 +49,7 @@ test('each project has a row with the values of the Overview and their links, al
   const reports = [...partOf(html, 'projects').matchAll(/<a [^>]*href="(\/combined-runs[^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => [m[1].replaceAll('&amp;', '&'), said(m[2])]);
   assert.deepEqual(reports, [[combined('shop'), `1 on ${system}`], [combined('mill'), '2 runs'], ['/combined-runs', 'Runs on all systems']]);
   assert.match(said(partOf(html, 'projects')), new RegExp(`mill ${system} · Studio .*2 runs 12 s ago`), 'the connected project that is not listed has its own row');
-  assert.doesNotMatch(own, /href="[^"]*\/overview/, 'nothing leads to the Overview');
+  assert.doesNotMatch(own, /href="[^"]*\/overview/, 'nothing leads to the page that is gone');
   assert.equal(partOf((await page.get('/p/shop/live')).body, 'projects'), '', 'one project alone is compared with none');
 });
 

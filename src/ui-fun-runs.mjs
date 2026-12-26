@@ -44,14 +44,14 @@ export function runsReader(project, { ownRuns, now }) {
   let list = null, installed = { release: undefined };
 
   // The last list stands while a newer one is read, so no look waits for Archon.
-  async function kept() {
+  async function kept(patience) {
     const read = Promise.resolve(ownRuns(project)).then((answer) => {
       if (answer.error) { list = null; return; }
       const at = now() - (answer.ageMs ?? 0);
       if (list?.runs !== answer.runs) list = { runs: answer.runs, at };
     });
     let timer;
-    if (list && now() - list.at < STALE_MS) await Promise.race([read, new Promise((resolve) => { timer = setTimeout(resolve, PATIENCE_MS); })]);
+    if (list && now() - list.at < STALE_MS) await Promise.race([read, new Promise((resolve) => { timer = setTimeout(resolve, patience); })]);
     else await read;
     clearTimeout(timer);
     return list;
@@ -78,8 +78,9 @@ export function runsReader(project, { ownRuns, now }) {
     return { nodes: plans.get(id).nodes, steps: (plans.get(id).nodes ?? installed.of(workflow)?.nodes ?? []).map((n) => n.id) };
   }
 
-  return async (release) => {
-    const at = now(), said = journal(), answer = await kept();
+  // `left` is what the look may still wait in all.
+  return async (release, left = PATIENCE_MS) => {
+    const at = now(), said = journal(), answer = await kept(Math.min(PATIENCE_MS, left));
     const lately = [...said].filter(([, r]) => r.state === 'ended' && r.verdict && at - Date.parse(r.at) <= LATELY_MS).map(([id, r]) => {
       const workflow = currentWorkflow(r.launch?.workflow ?? '');
       return { kind: 'run', id, task: r.launch?.task ?? r.launch?.deliveryLaunch?.task ?? null, workflow, name: NOUN[workflow] ?? (workflow || 'A run'), verdict: r.verdict, says: SAYS[r.verdict] ?? `ended ${r.verdict}`, at: r.at };

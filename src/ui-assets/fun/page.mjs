@@ -189,7 +189,12 @@ async function askHistory() {
   whole = next.projects.some((p) => had?.projects.find((o) => o.key === p.key)?.unknown.length > p.unknown.length);
   view.history = next;
   render();
-  if (!had) heights.observe(stage.querySelector('.fun-time'), { box: 'border-box' });
+  if (!had) {
+    heights.observe(stage.querySelector('.fun-time'), { box: 'border-box' });
+    // The strip makes the page longer and covers its foot, so the part the address names goes up to where it now can.
+    const part = byId(location.hash.slice(1)), box = part?.getBoundingClientRect();
+    if (box && box.top >= 0 && box.bottom <= innerHeight) part.scrollIntoView();
+  }
   if (had && view.at === null) light(next.projects.filter((p) => !had.projects.includes(p)), Date.parse(had.at), Infinity);
 }
 const hidden = () => document.hidden, asking = [asker({ ask, hidden }), asker({ ask: askHistory, hidden, everyMs: HISTORY_MS })];

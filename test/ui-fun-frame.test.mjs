@@ -49,7 +49,7 @@ test('under both names of this computer the page may frame the one frame page, a
   const page = await serve(t, time, [shop]);
   for (const host of HOSTS) {
     const home = under(page.url, host), headers = async (rel) => { const res = await fetch(home + rel); await res.arrayBuffer(); return res.headers; };
-    const around = await headers('/p/shop/live'), inside = await headers(FRAME), file = await headers('/hb-ui/fun/stage/stage.js'), other = await headers('/overview');
+    const around = await headers('/p/shop/live'), inside = await headers(FRAME), file = await headers('/hb-ui/fun/stage/stage.js'), other = await headers('/p/shop/tasks');
     assert.equal(around.get('content-security-policy'), `frame-src ${home}${FRAME}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`);
     const policy = inside.get('content-security-policy').split('; ');
     for (const rule of ["default-src 'none'", "connect-src 'none'", "frame-src 'none'", "form-action 'none'", 'sandbox allow-scripts', `img-src ${['stage/', 'worlds/', 'three/build/'].map((f) => `${home}/hb-ui/fun/${f}`).join(' ')} data: blob:`]) assert.ok(policy.includes(rule), rule);
@@ -173,10 +173,10 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
       assert.deepEqual(await across(see, at('/p/shop/live?world=plain', around)), beside, 'back on Live');
       await across(see, () => { const pick = document.getElementById('project-switcher'); pick.value = '/p/mill/live'; pick.dispatchEvent(new Event('change')); return true; });
       assert.deepEqual(await across(see, at('/p/mill/live', around)), beside, 'the other project');
-      await across(see, () => { document.querySelector('nav.sections a[href="/p/mill/overview"]').click(); return true; });
-      await across(see, at('/p/mill/overview', () => { document.querySelector('nav.sections a[href="/p/mill/live"]').click(); return true; }));
+      await across(see, () => { document.querySelector('nav.sections a[href="/p/mill/tasks"]').click(); return true; });
+      await across(see, at('/p/mill/tasks', () => { document.querySelector('nav.sections a[href="/p/mill/live"]').click(); return true; }));
       assert.deepEqual(await across(see, at('/p/mill/live', around)), beside, 'Live opened from the menu');
-    });
+    }, { motion: 'no-preference' });
   });
 
   test('DH-2948: another project chosen inside a world opens in the same world, and so do all projects and the next one', async (t) => {
@@ -199,7 +199,7 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
       await see(() => { document.querySelector('.fun-back').click(); return true; });
       await across(see, at('/p/shop/live?world=plain', around));
       assert.equal(await see(() => (document.getElementById('fun-project').checkVisibility() ? 'two' : 'one')), 'one', 'beside the menu one choice of project is enough');
-    });
+    }, { motion: 'no-preference' });
   });
 
   test("DH-2948: from a project's own world another project opens as the plain page, with one line that says so", async (t) => {
@@ -212,15 +212,15 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
       const said = await across(see, at('/p/mill/live?world=pond', () => { const line = document.getElementById('fun-world-said'); return line && !line.hidden && line.textContent; }));
       assert.equal(said, 'The world “Lantern pond” belongs to the project shop, so this project opens as the plain page.');
       assert.deepEqual(await see(around), { ...beside, kept: 'pond' }, 'the choice stays for the project that has the world');
-    });
+    }, { motion: 'no-preference' });
   });
 
   test('DH-2947: a world that cannot open leaves the person on Live with the menu and the reason, and is not tried again', async (t) => {
     const { page } = await busy(t, 'cannot', { breaks: { js: 'export default { legend: [], create() { throw new Error("broke"); } };', json: { name: 'Broken', about: 'It breaks.' } } });
     await remember(page, 'breaks');
-    const said = await open(`${page.url}p/shop/live`, async (see) => { const { said } = await see(left); assert.deepEqual(await see(around), beside); return said; });
+    const said = await open(`${page.url}p/shop/live`, async (see) => { const { said } = await see(left); assert.deepEqual(await see(around), beside); return said; }, { motion: 'no-preference' });
     assert.equal(said, 'The world “Broken” has a mistake and was closed. This page shows the same facts without it.');
-    await open(`${page.url}p/shop/live`, async (see) => { await see(settled); assert.deepEqual({ ...await see(around), said: await see(() => [document.getElementById('fun-world-said').textContent]) }, { ...beside, said: [''] }); });
+    await open(`${page.url}p/shop/live`, async (see) => { await see(settled); assert.deepEqual({ ...await see(around), said: await see(() => [document.getElementById('fun-world-said').textContent]) }, { ...beside, said: [''] }); }, { motion: 'no-preference' });
   });
 
   test('DH-3004: with less motion asked for, the world of an earlier visit does not open by itself, and choosing one opens it', async (t) => {

@@ -88,7 +88,7 @@ test('three runs and one overlapping landing have separate units in the project 
 test('no view, no page not found, no help and no card of a 3D world links an old address of Live', async (t) => {
   const time = clock(), p = project('shop', time, { tasks: [row('DH-1', 'Clear prices', 'VERIFY')], needsYou: [{ id: 'DH-1', outcome: 'Acceptance', waitsOn: 'the owner' }] });
   p.worlds(true);
-  const page = await serve(t, time, [p, project('mill', time)]), ids = REGISTERED.map((v) => v.id).filter((id) => id !== 'overview');
+  const page = await serve(t, time, [p, project('mill', time)]), ids = REGISTERED.map((v) => v.id);
   const views = ['/live', '/combined-runs', '/nothing-here', '/p/shop/nothing-here', '/p/shop/task/DH-999', ...ids.map((id) => `/p/shop/${id}`)];
   const old = (html) => [...html.matchAll(/(?:href|value|action)="([^"]*)"/g)].map((m) => m[1]).filter((href) => /(?:^|\/)overview(?:[?#/]|$)/.test(href));
   const seen = new Set(views);

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
 import * as monitor from '../src/pump-monitor.mjs';
+import { render, report } from '../src/report.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
 import { importCommits, makeProject, snapshot, task, taskFile } from './backlog-helpers.mjs';
 
@@ -55,6 +56,17 @@ test('brief, task report and the panel name the offer once with both commands un
   assert.deepEqual(places(), { brief: 1, report: offer, panel: offer });
   task(project, ['fast-lane', 'DH-1', '--full'], { as: COORD });
   assert.deepEqual(places(), { brief: 0, report: [], panel: [] });
+});
+
+test('report: the offer keeps the placeholders of its commands in Markdown (DH-2986)', async () => {
+  const { project } = fixture();
+  laneOn(project);
+  const data = await report(project, { now: '2026-12-19T08:00:00.000Z', runs: async () => ({ runs: [] }), env: { ...process.env, DEEPSEEK_API_KEY: '' } });
+  const [offer] = data.needsYou.filter((i) => i.outcome === 'Fast lane');
+  assert.match(offer.result, /--as <coordinator>/, 'the JSON value stays plain');
+  const row = render(data).split('\n').find((l) => l.includes(ACCEPT));
+  assert.match(row, /--as `<coordinator>`/);
+  assert.doesNotMatch(row.replace(/`[^`]*`/g, ''), /<coordinator>/);
 });
 
 test('event: the monitor sends one needs event for the offer and no duplicate on its next read', async () => {

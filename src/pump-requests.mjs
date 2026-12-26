@@ -16,6 +16,8 @@ export const NO_TASK = Object.freeze([]);
 // The receipts that record a decision about a task. Every other one closes nothing: a heartbeat, a goal-fit line, a handover.
 const DECISIONS = new Set(['po-decision', 'owner-decision', 'adjudication', 'recheck', 'interpretation', 'answer', 'dependency-override', 'scope-change',
   'fast-lane', 'fast-lane-diff', 'path-change', 'start-hold', 'groom-hold', 'land-yes', 'checkpoint', 'resume', 'direct', 'close', 'reopen']);
+// Whether a task's history holds a decision made after this run of it ended. What the run itself recorded is none.
+export const decidedAfter = (history, run) => history.some((r) => DECISIONS.has(r.type) && Date.parse(r.at) > run.ended && !r.actor?.id?.includes(run.id));
 
 // What a said-once request compares, from the answers of hb task status and hb task history.
 export const taskFacts = (status, history) => ({
@@ -45,8 +47,9 @@ export function openRequests(io = {}, halted = () => false) {
       return [t, { ...rows[t], run: run?.id ?? null, started: run?.started ?? 0 }];
     }));
   };
+  const aboutOf = (tasks) => [...new Set(tasks.filter(Boolean))];
   const add = ({ key, tasks, text, once = false, kind }) => {
-    const about = [...new Set(tasks.filter(Boolean))];
+    const about = aboutOf(tasks);
     if (!about.length) return;
     open.set(key, { key, tasks: about, text, at: open.get(key)?.at ?? new Date().toISOString(), ...(kind && { kind }), ...(once && { once, facts: factsOf(about) }) });
     publish();
@@ -54,12 +57,15 @@ export function openRequests(io = {}, halted = () => false) {
   return {
     // The start of a cycle, with its run list; the pump adds the runs it starts to the same array.
     see(list) { runs = list; raised.clear(); },
-    // `again`: this pump said the line before. An entry still open then keeps its text, the one that was printed.
+    // `again`: this pump said the line before. An entry still open takes the text and tasks of now and keeps its first time.
     raise(request, again = false) {
       if (halted()) return;
       if (again || !request.once) raised.add(request.key);
-      if (!(again && open.has(request.key))) add(request);
+      const was = again && open.get(request.key);
+      if (!was || was.text !== request.text || was.tasks.join() !== aboutOf(request.tasks).join()) add(request);
     },
+    // When the open entry of this key was first raised, in milliseconds; NaN without one.
+    since: (key) => Date.parse(open.get(key)?.at),
     // The line a pump says as it ends.
     finish: add,
     // Closes what the pump itself sees dealt with: every key that begins with one of the prefixes, but `except`; with

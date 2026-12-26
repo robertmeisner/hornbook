@@ -51,7 +51,7 @@ import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { flowLines, flowPart } from './flow-pace.mjs';
 import { buildRoles, ECONOMY_ROLES, economyFull, economyHolders, economyOptions, economyStartWords, poolDir, poolWaiting } from './pump-economy.mjs';
 import { economyLines } from './economy-savings.mjs';
-import { NO_TASK, openRequests, taskFacts } from './pump-requests.mjs';
+import { NO_TASK, decidedAfter, openRequests, taskFacts } from './pump-requests.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
@@ -227,7 +227,7 @@ export function launchOutcomes(project) {
 //   reviews nothing
 //   adjudicated?(id, run) -> { receipt, counted } of the adjudication receipt naming the run, or null; optional, none without it
 //   history?(id) -> the task's receipt rows in the ledger's order (hb task history); optional, and without it no code
-//   adjudication is started or confirmed
+//   adjudication is started or confirmed, and a restarted pump asks about a failed repair or recheck that was decided on
 //   continuation?(id) -> stoppedContinuation for the task's claim and recorded interpretations ({ action, run, reason }),
 //   or null when none or unreadable; resume?(runId) -> the reply of hb run --resume, or throws its refusal (DH-2284);
 //   optional, and without both no failed build is continued
@@ -474,9 +474,14 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   };
 
   // (a) Record what ended.
+  // A request about a run that went on or ended is over, and said again when the run stops again (DH-2986).
+  const over = (key) => { requests.settle([key]); memo.said.delete(key); };
   for (const r of runs) {
-    if (r.stale && !memo.tried.has(`release:${r.id}`) && !memo.said.has(`stale:${r.id}`) && !beingRecorded(r)) {
-      if (restartable(r)) {
+    if (!r.stale) over(`stale:${r.id}`);
+    if (r.status !== 'failed' || r.ended > requests.since(`resume:${r.id}:refused`)) over(`resume:${r.id}:refused`);
+    if (r.stale && !memo.said.has(`stale:${r.id}`) && !beingRecorded(r)) {
+      // One release is tried per run; a run that stops again after it is the coordinator's.
+      if (!memo.tried.has(`release:${r.id}`) && restartable(r)) {
         once(`release:${r.id}`);
         const kind = r.workflow === 'hornbook-groom' ? 'groom' : 'build';
         let out;
@@ -484,6 +489,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         if (out?.ended) tell(`ended:${r.id}`, `run ${r.id}${of(r)} ended while this pump looked at it, so it was not released; this pump checks it again next cycle`);
         else if (out?.released) say(`released run ${r.id}${of(r)}: Archon showed this ${kind} running after its process was gone; its work is saved, and this pump starts the ${kind} again`);
         else needOnce([r.task], `stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone, and this pump did not release it because not all of its work is saved: ${String(out?.text || 'no reason given').slice(0, 4000)}; ${resumeFirst(r.id, r.workflow)}save its commits and get the release command with: ${waitCommand(r.id, actor)}`);
+        memo.said.add(`stale:${r.id}`); // looked at, also when nothing is asked
       } else needOnce([r.task], `stale:${r.id}`, goneAnswer(r.id, r.workflow, actor, r.task), { kind: 'stopped' });
     }
     if (r.status === 'paused') {
@@ -874,6 +880,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   };
   const readStatus = (id) => { try { return io.status(id); } catch { return null; } };
   const quote = (e) => String(e.message).slice(0, 400);
+  // A restarted pump asks nothing about a failed run a decision followed (DH-2986); an unreadable history leaves it asking.
+  const decided = (r) => { try { return decidedAfter(io.history?.(r.task) ?? [], r); } catch { return false; } };
   // The role confirm-recheck takes, and the ledger counts a code adjudication from: the task's coordinator or a delegate.
   const coordinates = (roles) => roles?.coordinator === actor || (roles?.coordinators ?? []).includes(actor);
   // The adjudication receipt the ledger holds for a run, or null: an io without the fact, or a failed read, finds none.
@@ -1490,7 +1498,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (r && r.started >= at) {
         // Said once: only the task's own facts, or a later recheck or build, show that a person dealt with it (DH-2980).
         const dealt = ['hornbook-recheck', 'hornbook-task'].some((w) => last(w, task)?.started >= r.ended);
-        if (r.status === 'failed') { if (!dealt && once(`failed:${key}`)) needOnce([task], key, `the ${CONFLICT_RUN} run ${r.id} of ${task} failed and is not started again for this conflict; its conflict-handoff.json says why: merge by hand or change the task, then recheck the new head with hb run hornbook-recheck --task ${task}${onProfile} --subject code`); }
+        if (r.status === 'failed') { if (!dealt && once(`failed:${key}`) && !decided(r)) needOnce([task], key, `the ${CONFLICT_RUN} run ${r.id} of ${task} failed and is not started again for this conflict; its conflict-handoff.json says why: merge by hand or change the task, then recheck the new head with hb run hornbook-recheck --task ${task}${onProfile} --subject code`); }
         else if (r.status === 'completed') {
           const build = repairBuild(r);
           if (build === undefined) continue;
@@ -1547,16 +1555,24 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   async function buildRepaired(task, r) {
     const b = last('hornbook-task', task), build = memo.repairBuilds?.get(r.id), key = `repair-build:${r.id}`;
     if (b && b.started >= r.ended) { if (!b.live) memo.conflicts.delete(task); return; }
-    if (busy(task) || memo.tried.has(key)) return;
-    // The brief lists no claim of a VERIFY task (DH-1862), so the holder comes from the task's own status.
-    const holder = readStatus(task)?.claim?.actor?.id ?? null;
+    if (busy(task)) return;
+    // The brief lists no claim of a VERIFY task (DH-1862), so the holder comes from the task's own status; without it the
+    // next cycle looks again.
+    const status = readStatus(task);
+    if (!status) return;
+    const holder = status.claim?.actor?.id ?? null;
     const next = `hb run hornbook-task --task ${task}${onProfile} --as ${holder ?? '<claimant>'}`;
     const failing = `check ${build?.check ?? '(unnamed)'} fails on the merge the ${CONFLICT_RUN} run ${r.id} committed`;
     if (holder !== actor) {
-      if (once(`holder:${key}`)) needOnce([task], key, `${task}: ${failing}, and its claim is held by ${holder ?? 'no one'}, not ${actor}, so this pump starts no build of it; start it with ${next}`);
+      // Named once per claim, so a new holder is told too.
+      const claims = (memo.repairClaims ??= new Map()), claim = status.claim?.receipt ?? holder;
+      if (claims.get(r.id) === claim) return;
+      claims.set(r.id, claim);
+      memo.said.delete(key);
+      needOnce([task], key, `${task}: ${failing}, and its claim is held by ${holder ?? 'no one'}, not ${actor}, so this pump starts no build of it; start it with ${next}`);
       return;
     }
-    if (!mine(task, 'its build after the conflict repair') || !buildFree(task) || held(task, 'build') || heldRoutes('hornbook-task').length) return;
+    if (memo.tried.has(key) || !mine(task, 'its build after the conflict repair') || !buildFree(task) || held(task, 'build') || heldRoutes('hornbook-task').length) return;
     once(key);
     const detail = {};
     const result = await started(`build (${failing})`, 'hornbook-task', task, { quiet: true, detail });
@@ -1638,7 +1654,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       return;
     }
     if (rc.status === 'failed') {
-      if (once(`failed:${rc.id}`)) needOnce([task], `repair-recheck:${rc.id}`, `the recheck ${rc.id} of ${task} after the ${CONFLICT_RUN} run ${r.id} failed; inspect it with hb run --check ${rc.id} --as ${actor}, then recheck the head with hb run hornbook-recheck --task ${task}${onProfile} --subject code`);
+      if (once(`failed:${rc.id}`) && !decided(rc)) needOnce([task], `repair-recheck:${rc.id}`, `the recheck ${rc.id} of ${task} after the ${CONFLICT_RUN} run ${r.id} failed; inspect it with hb run --check ${rc.id} --as ${actor}, then recheck the head with hb run hornbook-recheck --task ${task}${onProfile} --subject code`);
       return;
     }
     const confirmKey = `repair-confirm:${rc.id}`;

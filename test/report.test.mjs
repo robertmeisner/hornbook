@@ -295,6 +295,13 @@ test('only an open task counts for a refused landing unless the ledger is unread
   assert.match(bare.status, / 2 need you /);
 });
 
+test('render: a placeholder in any row stands in code, beside text already in code and a cut-off code mark', () => {
+  const row = (result) => render({ status: 's', done: [{ id: 'DH-1', outcome: 'Title', result }] }).split('\n').find((l) => l.includes('DH-1')).split('Title: ')[1];
+  assert.equal(row('hb run --wait r1 --as <you> --reason "<why>"'), 'hb run --wait r1 --as `<you>` --reason "`<why>`"');
+  assert.equal(row('run `hb go --as <you>` or ``a ` <b>``, 1 < 2 and 3 > 2'), 'run `hb go --as <you>` or ``a ` <b>``, 1 < 2 and 3 > 2');
+  assert.equal(row('refused: run `hb go; then --as <you>'), 'refused: run \\`hb go; then --as `<you>`');
+});
+
 test('needs you: the open lane and a refused landing with how long each has waited, counted by the status line', async () => {
   const { project } = fixture();
   laneFixture(project);
@@ -302,7 +309,7 @@ test('needs you: the open lane and a refused landing with how long each has wait
   assert.deepEqual(data.needsYou.slice(3), LANE_ITEMS);
   assert.match(data.status, /^\d+ running · 5 need you · 2 ready$/);
   const text = render(data);
-  assert.match(text, /\| lane-7 \| Lane \| checks passed, waiting 1h 05m; next: hb lane land --as <coordinator> \|\n\| DH-6 \| Landing refused \| check-failed \(retry\), waiting 30m \|\n/);
+  assert.match(text, /\| lane-7 \| Lane \| checks passed, waiting 1h 05m; next: hb lane land --as `<coordinator>` \|\n\| DH-6 \| Landing refused \| check-failed \(retry\), waiting 30m \|\n/);
   // The ledger's items also carry waitsOn, person and since (DH-1317); the lane's items keep the three plain fields.
   for (const item of data.needsYou.slice(3)) assert.deepEqual(Object.keys(item).sort(), ['id', 'outcome', 'result']);
   // Read without the ledger: an unreadable ledger leaves both items and their count.

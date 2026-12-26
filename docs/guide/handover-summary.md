@@ -33,7 +33,7 @@ The commands with `--person` are `hb task resume`, `ready` (also with `--decline
 
 The other form is refused, and so is a request with both or neither. A refusal writes nothing. When the setting is the reason, the refusal names it and who may change it.
 
-The setting applies to new records only. Decisions already recorded, in either form, keep counting, and a handover already recorded may be run again without changing anything. Words already on the backlog are not rewritten.
+The setting applies to new records only. Decisions already recorded, in either form, keep counting, and a handover already recorded may be run again without changing anything. So may a recorded acceptance, if it is sent with the same text and the values it was bound to (`--expect-version` and `--expect-verify`, or an entry of `hb task accept --batch`). Words already on the backlog are not rewritten.
 
 ## Handing over tasks
 
@@ -84,7 +84,7 @@ The limits are unchanged: the recorder is the coordinator default or the coordin
 
 `--channel` is free text that hb does not check. In a project with `keepQuotes` off, write a summary there too, not a quotation.
 
-With `keepQuotes` off, the refusals of `hb task role-default`, `hb task new` and `hb task save` about the owner ask for a summary and print the command above. They never ask for the person's words.
+With `keepQuotes` off, the refusals of `hb task role-default`, `hb task new` and `hb task save` about the owner ask for a summary and print the command above. They never ask for the person's words. Wherever hb says that no owner is named yet, it asks for a summary too.
 
 With `keepQuotes` off, `hb start` and `hb task start` also tell every agent in one line, before the first command, to write a person's decision down as a summary with who decided, when and where.
 

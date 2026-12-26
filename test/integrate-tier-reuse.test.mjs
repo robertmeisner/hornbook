@@ -3,7 +3,7 @@ import test from 'node:test';
 import { checksKey } from '../src/archon.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
 import { GATE_NODE } from './integrate-helpers.mjs';
-import { tierReuse } from './integrate-tier-reuse-helper.mjs';
+import { supervisorsEnded, tierReuse } from './integrate-tier-reuse-helper.mjs';
 const EXECUTION = { node: GATE_NODE, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
 
 test('integration reuse requires the full tier key even when quick commands match', () => {
@@ -22,3 +22,10 @@ test('integration reuse requires the full tier key even when quick commands matc
 
 
 test('tiered fast lane reuses full checks', () => tierReuse('full'));
+
+test("the wait for hb's supervisor ends with it, and names its pid at the limit", () => {
+  const looks = [[{ pid: 4242 }], []];
+  supervisorsEnded({ running: () => looks.shift() });
+  assert.equal(looks.length, 0, 'the wait returned while a supervisor still ran');
+  assert.throws(() => supervisorsEnded({ running: () => [{ pid: 4242 }] }, { limitMs: 1 }), /pid 4242, still ran 1 ms/);
+});

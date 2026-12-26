@@ -117,7 +117,7 @@ export function verify(args, execute = execFileSync) {
   return [
     `eligible commit=${commit} version=${version} run=${run} attempt=${attempt}`,
     `Nothing was tagged, pushed or released. Read the notes in ${file}`,
-    "With the owner's word for this publication, run these two commands in the public copy, one after the other:",
+    'To publish this version, run these two commands in the public copy, one after the other:',
     `git push --atomic ${site}.git ${commit}:refs/tags/${tag} ${commit}:refs/tags/${version}`,
     `gh release create ${tag} --repo ${repo} --verify-tag --title ${tag} --notes-file ${file.includes("'") ? `"${file}"` : `'${file}'`}`,
   ].join('\n');

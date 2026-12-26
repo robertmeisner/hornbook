@@ -93,7 +93,7 @@ Run routine checks locally. Pushes, tags and pull requests never start hosted CI
 
 **Repeat one part locally.** `npm test -- --part=2/5` runs the test files of that job on your computer. To repeat a single failed file, name it instead.
 
-**Never repeat only the failed jobs for a release.** GitHub then lists the other jobs again under the new attempt number, although they ran in the earlier attempt. The release check compares each job's start time with the start of the attempt and refuses such a mix. Start a new run or repeat all jobs, with the same authorization as any full run.
+**Never repeat only the failed jobs for a release.** GitHub then lists the other jobs again under the new attempt number, although they ran in the earlier attempt. The release check compares each job's start time with the start of the attempt and refuses such a mix. Start a new run or repeat all jobs, under the same permission as any full run.
 
 Only the Windows `npm test` step requests `HB_HEAVY_WORKERS=3`. The previous four-core runner ran one suite with two test files at once. A third worker tests whether that dedicated runner can finish sooner. Linux and macOS receive an empty value and keep the default calculation.
 
@@ -101,7 +101,7 @@ In the suite log of each Windows job, look for `# hb-test-concurrency` and check
 
 ### Checking a version before it is published
 
-To publish a version of Hornbook, follow [Publishing a version](guide/maintainers.md#publishing-a-version). It names every step in order, and which ones need the owner's word.
+To publish a version of Hornbook, follow [Publishing a version](guide/maintainers.md#publishing-a-version). It names every step in order. The coordinator takes them under the owner's [standing permission](coordinator-rules.md#current-owner-reservation-on-publication).
 
 One of its steps is the release check, `node scripts/verify-release.mjs --run <run-id> --commit <commit>`. It reads GitHub directly through `gh`, even without a GitHub origin, and changes nothing there. It accepts only:
 
@@ -111,9 +111,9 @@ One of its steps is the release check, `node scripts/verify-release.mjs --run <r
 
 On any refusal it names the reason. Otherwise it writes the release notes to a temporary file and prints the two commands that publish the version. It runs neither.
 
-**From migration start**, stop private transfers, advisory dispatches and private promotion. Keep all workflow state on private local filesystem storage. Never push it to GitHub. Follow the [backup, independent review and visibility rules](guide/maintainers.md#making-a-public-copy-of-mains-history). Only the coordinator with explicit owner approval may publish reviewed sanitized `main` and release tags to the existing repository.
+**From migration start**, stop private transfers, advisory dispatches and private promotion. Keep all workflow state on private local filesystem storage. Never push it to GitHub. Follow the [backup, independent review and visibility rules](guide/maintainers.md#making-a-public-copy-of-mains-history). Only the coordinator may publish reviewed sanitized `main` and release tags to the existing repository, under the [standing permission](coordinator-rules.md#current-owner-reservation-on-publication).
 
-Every release requires separate owner authorization for a full hosted run on the exact sanitized candidate. Require successful `npm test` and smoke steps in every part on Linux, Windows and macOS in one current attempt. Stop if that evidence is unavailable, stale, skipped, cancelled, failed or advisory. Any candidate change requires a fresh authorized full run. Testing grants no publication authority.
+Every release requires a full hosted run on the exact sanitized candidate. Require successful `npm test` and smoke steps in every part on Linux, Windows and macOS in one current attempt. Stop if that evidence is unavailable, stale, skipped, cancelled, failed or advisory. Any candidate change requires a fresh full run. Testing grants no publication authority.
 
 `full=true` takes precedence over `macos`. Each part of each platform runs once. A failure in one part fails the full run while the other jobs finish. In either mode, inspect both `npm test` and smoke in every job. Smoke runs even if preparation, the snapshot check or the suite fails, unless cancelled. Neither mode deploys or publishes anything.
 

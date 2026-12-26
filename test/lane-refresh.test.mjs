@@ -8,7 +8,9 @@ import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
 import * as lane from '../src/lane.mjs';
 
-import { COORD, fixture, originMain, checksRun, receipts, message, prepared } from './lane-fixture.mjs';
+import { COORD, fixture, originMain, checksRun, receipts, message, reusedLane } from './lane-fixture.mjs';
+
+const { prepared } = reusedLane(); // one lane for the file, put back for each case (DH-3005)
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';

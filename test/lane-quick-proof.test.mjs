@@ -3,13 +3,29 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
+import { quickCoverage } from '../src/lane-report-proof.mjs';
+import { resultsList } from '../src/rerun-alone.mjs';
 import { git } from '../src/util.mjs';
-import { fixture } from './lane-fixture.mjs';
+import { LANE_ENV, fixture } from './lane-fixture.mjs';
+import { setAside } from './rewind.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 
+// One prepared lane of two tasks, put back for each case (DH-3005); a case writes its own check commands after that.
+let lane;
+function preparedLane() {
+  if (lane) lane.putBack();
+  else {
+    const p = fixture(), prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+    assert.ok(prep.ok, prep.lines.join('\n'));
+    lane = { p, putBack: setAside(p, { env: LANE_ENV }) };
+  }
+  return lane.p;
+}
+
 function trace(mode) {
-  const { project, root } = fixture();
+  const { project, root } = preparedLane();
   const shared = path.join(project, '.harness/releases/test/archon/hornbook/.shared');
   const script = path.join(root, 'count.cjs'), log = path.join(root, 'trace');
   const tiers = path.join(shared, 'check-tiers.json');
@@ -21,8 +37,6 @@ function trace(mode) {
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   fs.writeFileSync(tiers, JSON.stringify({ quick, full, afterFix: { test: node + ' changed' },
     singleTest: [process.execPath, script, 'solo', '{test}'] }));
-  const prep = lanePrep(project, ['DH-1', 'DH-2']);
-  assert.ok(prep.ok, prep.lines.join('\n'));
   const { steps } = JSON.parse(fs.readFileSync(path.join(project, '.harness/integration/lane/current.json')));
   const tree = git(project, 'rev-parse', steps[1].merge + '^{tree}').stdout.trim();
   fs.writeFileSync(script, `
@@ -34,10 +48,10 @@ let ids = [file || tier];
 if (tier === 'lint') { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({tier}) + '\\n'); return; }
 if (tier === 'quick' && mode === 'empty') ids = [];
 if (tier === 'quick' || tier === 'other') {
-  const plan = mode === 'duplicate' ? ['quick','quick'] : [...ids];
-  if (mode === 'missing' || tier === 'other') plan.push('omitted');
+  const plan = [...ids];
+  if (tier === 'other') plan.push('omitted');
   if (mode === 'unreadable') fs.writeFileSync(results + '.expected', '{');
-  else if (mode !== 'absent' && mode !== 'empty') fs.writeFileSync(results + '.expected', JSON.stringify(plan));
+  else if (mode !== 'empty') fs.writeFileSync(results + '.expected', JSON.stringify(plan));
   if (mode === 'dirty') fs.writeFileSync('untracked', '');
   if (mode === 'contract') {
     const config = ${JSON.stringify(tiers)};
@@ -47,7 +61,7 @@ if (tier === 'quick' || tier === 'other') {
 }
 if (tier === 'changed' && proof !== ${JSON.stringify(tree)}) ids.unshift('quick');
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({tier, ids, proof, base, head}) + '\\n');
-const fail = (mode === 'retry' && tier === 'changed') || (mode === 'recovered' && tier === 'quick');
+const fail = mode === 'retry' && tier === 'changed';
 if (mode !== 'no-report' || tier !== 'quick') fs.writeFileSync(results, JSON.stringify(ids.map(id => ({id, status: fail ? 'failed' : 'passed'}))));
 if (fail) process.exitCode = 1;
 `);
@@ -63,7 +77,7 @@ if (fail) process.exitCode = 1;
   return { calls, decision, tree, base: steps[0].base };
 }
 
-for (const mode of ['direct', 'retry', 'absent']) test(`two merges supply quick proof only to the changed command (${mode})`, () => {
+for (const mode of ['direct', 'retry']) test(`two merges supply quick proof only to the changed command (${mode})`, () => {
   const { calls, decision, tree, base } = trace(mode);
   assert.deepEqual(calls, [
     { tier: 'quick', ids: ['quick'] },
@@ -91,10 +105,38 @@ test('a withheld line names the unreadable quick plan and its check', () => {
   assert.match(decision, /quick proof withheld: quick tier test: .*host-checks\/.+\/results-[0-9a-f]{16}\.json\.expected/);
 });
 
-for (const mode of ['missing', 'empty', 'no-report', 'duplicate', 'partial', 'skipped', 'recovered', 'dirty', 'contract', 'moved']) {
+for (const mode of ['empty', 'no-report', 'partial', 'skipped', 'dirty', 'contract', 'moved']) {
   test(`ignore inherited quick proof when evidence is ${mode}`, () => {
     const { calls, decision, base } = trace(mode);
     assert.deepEqual(calls.find(c => c.tier === 'changed'), { tier: 'changed', ids: ['quick', 'changed'], base });
     assert.match(decision, /test.*quick proof withheld.+(coverage|plan|results|skipped|direct|dirty|contract|HEAD)/);
   });
 }
+
+// The rule itself, on the files a quick command leaves: its plan, its results and its record. The lanes above show that the
+// check asks it and obeys the answer.
+test('a quick pass is proof only when it is direct and its results cover its plan', () => {
+  const folder = fs.mkdtempSync(path.join(TEST_TMP, 'coverage-')), results = path.join(folder, 'results.json');
+  const list = (...ids) => JSON.stringify(ids.map((id) => ({ id, status: 'passed' }))), failed = JSON.stringify([{ id: 'a', status: 'failed' }]);
+  for (const [what, plan, written, expected, record = {}] of [
+    ['no plan and no results, as a lint', null, null, null],
+    ['no plan, all passed', null, list('a'), null],
+    ['no plan, unreadable results', null, '{', 'unreadable quick results results.json'],
+    ['no plan, empty results', null, '[]', 'empty quick results results.json'],
+    ['no plan, a failed entry', null, failed, 'failed entry in quick results results.json'],
+    ['a covered plan', '["a","b"]', list('b', 'a'), null],
+    ['an unreadable plan', '{', list('a'), 'unreadable quick plan results.json.expected'],
+    ['an empty plan', '[]', '[]', 'empty or ambiguous quick plan'],
+    ['a plan that names a test twice', '["a","a"]', list('a', 'b'), 'empty or ambiguous quick plan'],
+    ['a plan without results', '["a"]', null, 'missing quick results results.json'],
+    ['a plan with unreadable results', '["a"]', '{', 'unreadable quick results results.json'],
+    ['a planned test without a result', '["a","b"]', list('a'), 'incomplete or invalid quick coverage'],
+    ['a planned test that failed', '["a"]', failed, 'incomplete or invalid quick coverage'],
+    ['a result nobody planned', '["a"]', list('a', 'b'), 'incomplete or invalid quick coverage'],
+    ['a suite that passed only after reruns alone', '["a"]', list('a'), 'no direct pass', { suiteExitCode: 1 }],
+    ['a suite that ran out of time', '["a"]', list('a'), 'no direct pass', { timedOut: true }],
+  ]) {
+    for (const [file, text] of [[results, written], [`${results}.expected`, plan]]) if (text === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, text);
+    assert.equal(quickCoverage(folder, results, resultsList(results), record), expected, what);
+  }
+});

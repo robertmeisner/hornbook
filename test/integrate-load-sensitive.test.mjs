@@ -86,14 +86,12 @@ test('a killed host check refuses check-failed, runs no file alone and leaves ma
   assert.deepEqual([alone(), originMain(p), verifies(p).length], [[], before, 0]);
 });
 
-test('no singleTest, an invalid results list or more than 20 failed files start no rerun and refuse check-failed', async () => {
-  const many = Array.from({ length: 21 }, (_, i) => `test/f${i}.test.mjs`);
-  for (const [tiers, suite] of [[false, failing(FLAKY)], [true, { results: 'not a list', flaky: [FLAKY] }], [true, { results: [{ id: FLAKY }], flaky: [FLAKY] }], [true, failing(...many)]]) {
-    const { p } = prepared({ tiers });
-    const before = originMain(p);
-    assert.equal(await refusal(run(p, suite)), 'check-failed', JSON.stringify(suite));
-    const j = onlyJournal(p);
-    assert.equal(j.refusal.message, `check test exited 1${atLoad(j.hostChecks[0].loadAverage)}`);
-    assert.deepEqual([alone(), originMain(p), verifies(p).length], [[], before, 0]);
-  }
+// The other reasons for no rerun are tables in test/rerun-alone.test.mjs.
+test('without singleTest a failed host check starts no rerun and refuses check-failed', async () => {
+  const { p } = prepared({ tiers: false });
+  const before = originMain(p);
+  assert.equal(await refusal(run(p, failing(FLAKY))), 'check-failed');
+  const j = onlyJournal(p);
+  assert.equal(j.refusal.message, `check test exited 1${atLoad(j.hostChecks[0].loadAverage)}`);
+  assert.deepEqual([alone(), originMain(p), verifies(p).length], [[], before, 0]);
 });

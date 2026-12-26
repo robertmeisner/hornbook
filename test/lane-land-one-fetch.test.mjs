@@ -9,7 +9,9 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { commitOnTaskBranch, git, startedOnly, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { laneLand } from '../src/lane.mjs';
-import { COORD, fixture, message, originMain, prepared } from './lane-fixture.mjs';
+import { COORD, fixture, message, originMain, reusedLane } from './lane-fixture.mjs';
+
+const { prepared } = reusedLane(); // one lane for the file, put back for each case (DH-3005)
 
 process.env.HB_HEAVY_CHECKS = '0';
 
@@ -78,6 +80,20 @@ test('a ledger that moves during an attempt still makes the land try again befor
   const landed = ledgerMovesBeforeDh2(p, () => laneLand(p.project, { actor: COORD }));
   assert.equal(landed.ok, true, landed.lines.join('\n'));
   assert.deepEqual([originMain(p), landed.stages], [prep.head, { 'DH-1': 'ACCEPTANCE', 'DH-2': 'ACCEPTANCE' }]);
+});
+
+// DH-3005: the two traps of test/rewind.mjs, which the cases above rely on: a script they edit is the original again in the
+// next case, and a script nobody edited keeps its change time, so hb goes on answering reads in this process.
+test('a script that one case edits is the original again in the next, and the others are never copied', () => {
+  const p = fixture();
+  prepared(p);
+  const bin = path.join(p.project, '.harness/bin'), edited = path.join(bin, 'task.mjs'), other = path.join(bin, 'lib/format.mjs');
+  const original = fs.readFileSync(edited, 'utf8'), { ctimeMs } = fs.statSync(other);
+  startedOnly(p.project);
+  assert.notEqual(fs.readFileSync(edited, 'utf8'), original, 'the script already held the edit of an earlier case');
+  prepared(p);
+  assert.equal(fs.readFileSync(edited, 'utf8'), original);
+  assert.equal(fs.statSync(other).ctimeMs, ctimeMs);
 });
 
 test('a lane task whose reviewed head moved after prep is refused with the existing message and nothing is pushed', () => {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { advance, git, makeReady, refine, setup, sharedSnapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { laneCheck, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
+import { setAside } from './rewind.mjs';
 
 const COORD = 'claude:coord';
 const PARAGRAPH = 'This paragraph is kept on one long line, the way the guide keeps its paragraphs, so two tasks that each change a few words of it conflict line by line although their changes never touch the same words.';
@@ -125,5 +126,30 @@ const pushedWithoutRecord = (p) => {
   assert.equal(laneStatus(p.project).pushed, null);
 };
 
+// DH-3005: the variables a rewound lane needs again.
+const LANE_ENV = ['LANE_CHECK_COUNTER'];
+// For a test file whose cases start from the same lane: its own prepared(p) and pushedWithoutRecord(p). The first call does
+// the work and sets the state aside; every later one points `p` at that lane and puts it back as it was (test/rewind.mjs).
+// pushedWithoutRecord(p) follows prepared(p) directly, since it puts back the push of the untouched prepared lane.
+function reusedLane() {
+  let lane, pushed;
+  return {
+    prepared(p) {
+      if (lane) lane.putBack();
+      else {
+        const prep = prepared(p);
+        lane = { p: { ...p }, prep, putBack: setAside(p, { env: LANE_ENV }) };
+      }
+      Object.assign(p, lane.p);
+      return lane.prep;
+    },
+    pushedWithoutRecord(p) {
+      assert.equal(p.root, lane?.p.root, 'pushedWithoutRecord(p) takes the lane that prepared(p) put back');
+      if (pushed) return pushed();
+      pushedWithoutRecord(p);
+      pushed = setAside(p, { env: LANE_ENV });
+    },
+  };
+}
 
-export { COORD, PARAGRAPH, BOTH, fixture, originMain, checksRun, receipts, message, untouched, prepared, pushedWithoutRecord };
+export { LANE_ENV, reusedLane, COORD, PARAGRAPH, BOTH, fixture, originMain, checksRun, receipts, message, untouched, prepared, pushedWithoutRecord };

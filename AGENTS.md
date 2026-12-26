@@ -5,7 +5,7 @@ These rules add to the shipped policy and the hb-delivery skill. `human:robert` 
 If you coordinate, or work with a person in an interactive session, first read [docs/coordinator-rules.md](docs/coordinator-rules.md) in full, in parts if your tool cuts long output, and again after your context was summarised: its rules bind you. Three of them concern every agent:
 
 - Every code change goes through a claimed task and hb's workflows. An interactive session starts with `hb brief`.
-- Public pushes, publication and upstream submissions require the owner’s explicit current authorization. Workflow state (the ledger, logs, receipts and task branches) is never pushed to GitHub. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds.
+- Public pushes, publication and upstream submissions require the owner’s explicit current authorization. The only exceptions are the coordinator’s two standing permissions, for a further version of Hornbook and for closing a fixed issue ([limits](docs/coordinator-rules.md#current-owner-reservation-on-publication)). Workflow state (the ledger, logs, receipts and task branches) is never pushed to GitHub. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds.
 - Every command that starts new model-backed work on Hornbook itself takes `--profile claude-subscription`. Never switch the profile or the model silently. When the profile or its model is not available, the work stays pending: no older model, other provider or paid API route takes its place.
 
 ## Working on hb itself

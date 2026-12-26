@@ -101,6 +101,7 @@ The hb-coordinator skill states these duties with their steps and limits:
 
 - **The reservation** supersedes DH-2380 for the existing `robertmeisner/hornbook` repository. The full hosted run for each release came with DH-2440.
 - **Reviewing and sweeping what becomes public, and upstream proposals.** Tracked by DH-9 and DH-15.
+- **The coordinator publishes further versions by itself.** Set by `human:robert` in the coordinator's chat on 2026-12-26, as a standing permission they can take back at any time, so that finished work reaches the people who use Hornbook sooner and no version waits for a separate answer. Every check before a version stays. Tracked by DH-2989, which also added the comparison of the code: the first public copy of 0.12.818 had replaced technical placeholder addresses in shipped code (DH-2988).
 - **The coordinator closes fixed issues.** Set by `human:robert` in the Claude Code desktop coordinator session on 2026-12-08. Tracked by DH-1664.
 
 ### Learning from delivery

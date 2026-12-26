@@ -23,12 +23,12 @@ const needYou = (projects) => /<span class="counter amber">([^<]*)<\/span>/.exec
 
 // The projects as resolveProjects gives them, before the page reads them.
 const named = () => [
-  { dir: path.join(TEST_TMP, 'a', 'notebook'), name: 'notebook', release: 'r', menu: [] },
-  { dir: path.join(TEST_TMP, 'b', 'notebook-b'), name: 'notebook', release: 'r', menu: [] },
+  { dir: path.join(TEST_TMP, 'a', 'harbor'), name: 'harbor', release: 'r', menu: [] },
+  { dir: path.join(TEST_TMP, 'b', 'harbor-b'), name: 'harbor', release: 'r', menu: [] },
   { dir: path.join(TEST_TMP, 'c', 'shop'), name: 'shop', release: 'r', menu: [] },
 ];
 
-// Read projects: the two notebook checkouts read one backlog with the same 10 waiting items and 1 done task.
+// Read projects: the two harbor checkouts read one backlog with the same 10 waiting items and 1 done task.
 function readProjects() {
   const projects = named();
   assignKeys(projects);
@@ -42,8 +42,8 @@ function readProjects() {
 test('#1 the Project options name a clashing manifest name with its folder and keep their keys', () => {
   const projects = named();
   assignKeys(projects);
-  assert.deepEqual(options(frame(projects)).slice(1), [['/p/notebook/live', 'notebook (notebook)'], ['/p/notebook-2/live', 'notebook (notebook-b)'], ['/p/shop/live', 'shop']]);
-  assert.deepEqual(projects.map((p) => p.manifestName), ['notebook', 'notebook', 'shop']);
+  assert.deepEqual(options(frame(projects)).slice(1), [['/p/harbor/live', 'harbor (harbor)'], ['/p/harbor-2/live', 'harbor (harbor-b)'], ['/p/shop/live', 'shop']]);
+  assert.deepEqual(projects.map((p) => p.manifestName), ['harbor', 'harbor', 'shop']);
 });
 
 test('#1 a clash of folder basenames too names the full folder; a fake with no manifest name keeps its name', () => {

@@ -35,7 +35,7 @@ const IGNORED = [
   'sign.p12', 'sub/sign.p12',
   'id_rsa', 'sub/id_rsa',
   'id_ed25519', 'sub/id_ed25519',
-  '.cori-secrets/token', 'sub/.cori-secrets/token',
+  '.shop-secrets/token', 'sub/.shop-secrets/token',
   // The existing node_modules/ rule keeps its behaviour.
   'node_modules/x',
 ];

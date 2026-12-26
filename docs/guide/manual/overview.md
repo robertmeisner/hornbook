@@ -34,7 +34,7 @@ A card comes from the project's report on the backlog ledger, which the page rea
 
 - a material open question, which waits on the task's owner (Answer groom question);
 - a task in REFINING whose only missing [gate](glossary.md#gate) into [READY](glossary.md#ready) is the product owner's approval of its current version (Approve READY);
-- a task at [ACCEPTANCE](glossary.md#acceptance), which waits on its owner (Accept result, or the check after the landing that is still open). While such a check waits for its time, for example `after seven days`, the task has no card and is not counted; its card on Tasks says until when.
+- a task at [ACCEPTANCE](glossary.md#acceptance), which waits on its owner (Accept result, or the check after the landing that is still open). While such a check waits for its time, for example `after seven days`, the task has no card and is not counted; its card on Tasks says until when. Once the time has passed, the task has its card here again, and the card names the check with its text.
 
 The same item waiting on an agent is not shown here; the Tasks board lists it under With agents. On All projects a backlog that two checkouts of one project read (the same first ledger commit and remote) gives its cards once, from the first named checkout.
 

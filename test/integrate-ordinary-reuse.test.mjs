@@ -65,6 +65,12 @@ test("an ordinary task reuses the build's checks after its worktree and run bran
 // The verdict hb's run journal holds last for the build.
 const lastVerdict = ({ p, review }) => fs.readFileSync(path.join(p.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n')
   .map((line) => JSON.parse(line)).filter((line) => line.run === review.run && line.verdict).at(-1).verdict;
+// A wrong verdict is shown with the problems hb recorded for the build.
+const verdictIs = (ctx, expected) => {
+  const verdict = lastVerdict(ctx);
+  const { problems } = JSON.parse(fs.readFileSync(path.join(ctx.archon.state, 'arch/artifacts/runs', ctx.review.run, 'run-record.json'), 'utf8'));
+  assert.equal(verdict, expected, `the last verdict is ${verdict}, not ${expected}; recorded problems: ${JSON.stringify(problems)}`);
+};
 const withoutWorktree = (run) => {
   const wt = worktree(run), branch = git(wt, 'branch', '--show-current');
   git(run.p.project, 'worktree', 'remove', '--force', wt);
@@ -77,7 +83,7 @@ test('a pass the build reused stays a pass after its worktree is gone', () => {
     withoutWorktree(run);
     return { preview: `checks key ${run.key} reused from verify`, checks: [{ ...run.entry, reused: true, step: 'verify' }] };
   });
-  assert.equal(lastVerdict(ctx), 'passed');
+  verdictIs(ctx, 'passed');
   reused(ctx);
 });
 
@@ -90,7 +96,7 @@ test('a changed check result without a worktree still blocks', () => {
     assert.notEqual(key, run.key);
     return { preview: `checks key ${run.key} reused from verify`, checks: [{ ...run.entry, reused: true, step: 'verify', head, tree, key }] };
   });
-  assert.equal(lastVerdict(ctx), 'blocked');
+  verdictIs(ctx, 'blocked');
   checkedInFull(ctx);
 });
 

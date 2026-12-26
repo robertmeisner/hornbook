@@ -8,6 +8,15 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { CHECK_LIMIT_SECONDS, COORD, fixture, GATE_NODE, hb, journal, ROOT, useArchon } from './integrate-helpers.mjs';
 
+// `hb deliver` returns while the build's detached supervisor may still verify the same run, so a case changes the build's
+// files only after this wait: a supervisor that reads half of the change records the build as blocked (DH-2994).
+export function supervisorsEnded(archon, { limitMs = 60000 } = {}) {
+  const end = performance.now() + limitMs;
+  for (let left; (left = archon.running()).length;) {
+    assert.ok(performance.now() < end, `hb's supervisor, pid ${left.map(({ pid }) => pid).join(', ')}, still ran ${limitMs} ms after the delivery`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  }
+}
 
 export function tierReuse(tier) {
 const p = fixture({ fastLane: true, delivery: true, tiers: true });
@@ -20,6 +29,7 @@ const deliver = () => {
   return JSON.parse(result.stdout);
 };
 assert.equal(deliver().outcome, 'attestation-required');
+supervisorsEnded(archon);
 const history = task(p.project, ['history', '--task', 'DH-1', '--json']);
 const review = history.history.filter((r) => r.type === 'review').map((r) => JSON.parse(git(p.project, 'show', `${history.ledger}:${r.receipt}`))).at(-1);
 const art = path.join(archon.state, 'arch/artifacts/runs', review.run);
@@ -60,6 +70,7 @@ const deliver = () => {
   return { result: JSON.parse(result.stdout), stderr: result.stderr };
 };
 assert.equal(deliver().result.outcome, 'admission-required');
+supervisorsEnded(archon);
 const history = task(p.project, ['history', '--task', 'DH-1', '--json']);
 const review = history.history.filter((r) => r.type === 'review').map((r) => JSON.parse(git(p.project, 'show', `${history.ledger}:${r.receipt}`))).at(-1);
 const art = path.join(archon.state, 'arch/artifacts/runs', review.run);

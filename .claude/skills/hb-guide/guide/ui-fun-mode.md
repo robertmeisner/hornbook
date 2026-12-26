@@ -7,7 +7,7 @@ It shows one project at `/p/<project>/live` and every project together at `/live
 ## What it shows
 
 1. The sentence: how many agents work, what is landing, what has failed and what waits for a person. When no workflow runs, it says so and how many tasks are ready to be built. Agents that somebody talks to outside a workflow do not show here.
-2. What needs a look first: failures, agents that stand still, how many failed runs of the last 24 hours are still open, and what waits for a person. Waiting work says what to do, such as Accept result, and shows a sign when it left pictures, sound or video.
+2. What needs a look first: failures, agents that stand still, how many failed runs of the last 24 hours are still open, and what waits for a person. Waiting work says what to do, such as Accept result, or which check after the landing it waits for, and shows a sign when it left pictures, sound or video.
 3. The stations of a task, from idea to done, with the tasks at each, and between them how many tasks went each way in the last hour and the last day. A click on a station's number opens its tasks.
 4. Each agent at its step, with its task, its time, and its model and effort. One that takes longer than its workflow usually does says by how much.
 5. With all projects shown, the projects side by side.
@@ -21,7 +21,7 @@ Only work moves on the page: tasks on their way, the signs of agents and tests a
 
 The [manual page](manual/fun-mode.md) explains each part.
 
-Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.
+Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A delivered task that waits for a check after the landing says until when, or for which check, and names nobody as its holder. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.
 
 ## Compare your projects
 

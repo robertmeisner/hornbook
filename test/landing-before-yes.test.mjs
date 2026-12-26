@@ -58,13 +58,13 @@ test('the state of the tasks decides whether an early landing starts, stays, lan
 const OLD = { id: 'lane-old', steps: [{ task: 'DH-90' }], landedSteps: 1, outcome: 'landed', closed: at(-90), result: { records: [], timing: { runningAt: at(-120), finishedAt: at(-100) } } };
 
 // A project whose lane keeps its state between commands as hb lane does. `apart`: tasks whose merge needs a recheck;
-// `clash`: a task that conflicts with another one of its lane; `w.hold`: an early check runs until it is stopped.
-function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, runs = [], open = [] } = {}) {
+// `clash`: a task that conflicts with another one of its lane; `stuck`: tasks that conflict with main itself; `w.hold`: an early check runs until it is stopped.
+function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuck = [], runs = [], open = [] } = {}) {
   const w = { rows, runs, open, main: 'm1'.padEnd(40, '0'), release: 'r1', closed: [OLD], lane: null, calls: [], lines: [], landed: [], started: [], hold: false, stopped: 0, fails: false, n: 0, minute: 0 };
   const memo = { said: new Set(), tried: new Set() };
   const build = (tasks, marks) => {
-    const joined = tasks.filter((id) => !(clash[id] && tasks.indexOf(clash[id]) >= 0 && tasks.indexOf(clash[id]) < tasks.indexOf(id)));
-    w.lane = { id: `lane-${++w.n}`, base: w.main, ...marks, checks: 'not run on this head', release: null, conflicts: tasks.filter((id) => !joined.includes(id)).map((id) => ({ task: id, files: ['a.txt'], record: 'r.json', at: at(w.minute) })),
+    const joined = tasks.filter((id) => !stuck.includes(id) && !(clash[id] && tasks.indexOf(clash[id]) >= 0 && tasks.indexOf(clash[id]) < tasks.indexOf(id)));
+    w.lane = { id: `lane-${++w.n}`, base: w.main, ...marks, checks: 'not run on this head', release: null, conflicts: tasks.filter((id) => !joined.includes(id)).map((id) => ({ task: id, files: ['a.txt'], record: 'r.json', at: at(w.minute), ...(stuck.includes(id) && { withIntegration: true }) })),
       steps: joined.map((id) => ({ task: id, base: w.main, merge: `${id}-merge`, reviewedHead: w.rows.find((r) => r.id === id).reviewedHead, samePatch: !apart.includes(id) })) };
     return { ok: true, lane: w.lane.id, steps: w.lane.steps, contained: [], conflicts: w.lane.conflicts, waiting: [], carrying: [], lines: w.lane.conflicts.map((c) => `${c.task}: left out`) };
   };
@@ -114,6 +114,8 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, runs
     laneAsync: async (sub) => { w.started.push(`lane ${sub}`); return { ok: true, results: [], lines: [] }; },
     verifying: () => w.rows.filter((r) => r.stage === 'VERIFY'),
     landingTasks: () => ({ verifying: w.rows.filter((r) => r.stage === 'VERIFY'), unfinished: [...w.rows, ...w.open] }),
+    // As closedLaneConflicts and openLaneConflicts read them: a dropped lane that held a task gives none.
+    conflicts: () => w.closed.filter((l) => l.outcome === 'landed' || !l.steps.length).flatMap((l) => l.conflicts ?? []), openConflicts: () => w.lane?.conflicts ?? [],
     landings: () => w.closed, landAfterYes: () => true, integrationHead: () => w.main, activeRelease: () => w.release,
     async lane(sub, tasks = [], opts = {}) { if (sub !== 'status') w.calls.push([sub, ...tasks].join(' ')); return lane[sub](tasks, opts); },
   };
@@ -193,6 +195,12 @@ test('a task whose merge needs a recheck is prepared early once, starts no reche
   assert.deepEqual(w.started, ['lane recheck']);
 });
 
+test('a task that conflicts with main gets its repair once, also when the early landing that found it is dropped for a recheck at once', async () => {
+  const w = world({ apart: ['DH-1'], stuck: ['DH-2'] });
+  for (const minute of [0, 1, 2]) await w.cycle(minute);
+  assert.deepEqual([w.took(), w.started], [['prep DH-1 DH-2', 'drop'], ['hornbook-conflict DH-2']], text(w));
+});
+
 test('after a drop by hand the pump prepares the same tasks early again only once main or a reviewed commit changed', async () => {
   for (const change of [(w) => { w.main = 'm9'.padEnd(40, '0'); }, (w) => { w.rows[0].reviewedHead = head('DH-1', 1); }]) {
     const w = world();
@@ -216,8 +224,8 @@ test('the last cycle and a hand-over do not wait for a yes; the new pump checks 
   // The first pump prepares the early landing; another release becomes active while it sleeps.
   let handed = null;
   await pump('unused', COORD, { ...quiet, cycles: 5, sleep: async () => { await rest(); w.release = 'r2'; }, reexec: async (args) => { handed = args; } });
-  // It hands over once the check has ended, long before its last cycle.
-  assert.ok(handed?.cycles >= 3, text(w));
+  // The end of the check starts the second cycle at once, and the third hands over.
+  assert.equal(handed?.cycles, 3, text(w));
   assert.deepEqual([w.took(), w.landed, w.lane?.beforeYes], [['prep DH-1 DH-2', 'check'], [], true], text(w));
   // The new pump: checked under r2 before any yes, landed after both.
   let cycles = 0;
@@ -236,13 +244,20 @@ test('the last cycle and a hand-over do not wait for a yes; the new pump checks 
   assert.deepEqual(w.took(), [], text(w));
 });
 
-test("the pump's log says that the check has passed and only the yes is missing, with the tasks and the command", async () => {
+test("the pump's log says that the check runs, then that it has passed, and that only the yes is missing, with the tasks and the command", async () => {
   const w = world();
-  await w.cycle(0);
-  await w.cycle(1);
+  w.hold = true;
+  const running = new Promise((resolve) => { w.running = resolve; });
   const command = `hb task land-yes DH-1@${head('DH-1')} DH-2@${head('DH-2')} --as ${COORD}`;
-  const said = w.lines.filter((l) => /check(s)? (has|have) passed and only the yes is missing for DH-1 DH-2/.test(l) && l.includes(command));
-  assert.equal(said.length, 1, text(w));
+  const said = (state) => w.lines.filter((l) => state.test(l) && l.includes(`only the yes is missing for DH-1 DH-2: ${command}`)).length;
+  const { landing } = await w.begin(0);
+  await Promise.race([running, landing]);
+  await w.begin(1);
+  assert.deepEqual([said(/its check runs/), said(/checks have passed/)], [1, 0], text(w));
+  w.finish();
+  await landing;
+  await w.cycle(2);
+  assert.deepEqual([said(/its check runs/), said(/checks have passed/)], [1, 1], text(w));
 });
 
 // ---- the real landing step, its texts and a real running check -----------------------------------------------------

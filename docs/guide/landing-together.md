@@ -72,7 +72,7 @@ While it is open, the pump's log, `hb brief` and `hb lane status` say that the c
 its check has passed and only the yes is missing for APP-3: hb task land-yes APP-3@<commit> --as <coordinator>; a running hb pump --land then lands it
 ```
 
-To land something by hand meanwhile, or to run `hb release`, first [make room](#when-to-step-in).
+To land something by hand meanwhile, or to run `hb release`, first [make room](#when-to-step-in). Do the same before you go back to an older hb release: one from before this feature does not ask for the yes when it pushes.
 
 ## When landing costs more than before
 

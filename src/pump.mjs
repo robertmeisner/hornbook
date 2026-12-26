@@ -9,7 +9,7 @@
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
 import { pumpStarts } from './pump-starts.mjs';
-import { LANE, closeTasks, earlyStep, gatherWait, landingTasks, unreadTasks, waitLine, yesMissing } from './pump-gather.mjs';
+import { LANE, closeTasks, earlyStep, earlyTasks, gatherWait, landingTasks, unreadTasks, waitLine, yesMissing } from './pump-gather.mjs';
 import { runStep } from './run-step.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
 import { spawn } from 'node:child_process';
@@ -1863,7 +1863,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let checkedNow = false;
     if (early) {
       const named = laneTasks(lane).join(' ');
-      if (lane.checks === 'checking') { tell(`land:early:checking:${lane.lane}`, `a check of the early landing of ${named} that this pump did not start still runs; this pump goes on once it has ended`); return; }
+      if (lane.checks === 'checking') { tell(`land:early:checking:${lane.lane}`, `a check of the early landing of ${named} that this pump did not start still runs${step.missing ? ` and ${yesMissing(step.missing)}` : ''}; this pump goes on once it has ended`); return; }
       if (step.do === 'drop') return dropEarly(step.why);
       if (lane.checks === 'failed') return dropEarly('its check failed');
       set = laneTasks(lane);
@@ -1919,6 +1919,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (await drop('no task joined the lane')) { conflicted(null, prep); await repairConflicts(); }
       return;
     }
+    // A conflict with the integration branch itself is noted now, for the next cycle to repair: an early landing can be
+    // dropped before a cycle has read it from the open lane, and a dropped lane that held a task passes none on.
+    if (early && step.do === 'start') conflicted(null, { conflicts: (prep.conflicts ?? []).filter((c) => c.withIntegration) });
     if (!early) {
       if (!(await stillAgreed(prep))) return;
       prepared = true;
@@ -2002,6 +2005,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       for (const id of apart) seen.apart.add(id);
       if (apart.length) return dropEarly(`the merge of ${apart.join(' ')} needs an independent recheck, which waits for the yes`);
       if (memo.last && step.do !== 'land') return dropEarly("a yes is still missing on this pump's last cycle");
+      const { missing } = earlyTasks(stepsOf(prep), verifying);
+      if (missing.length) say(`the early landing of ${ids.join(' ')}: its check runs and ${yesMissing(missing)}; it lands once the check has passed and each task has its yes`);
       const controller = new AbortController();
       memo.early = { steps: stepsOf(prep), base: prep.base ?? prep.steps?.[0]?.base, release, controller };
       let passed;

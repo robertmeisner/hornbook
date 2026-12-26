@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { git, makeProject } from './backlog-helpers.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import * as util from '../src/util.mjs';
@@ -19,7 +20,7 @@ const HOME = path.join(TEST_TMP, 'home');
 const RUNS = path.join(TEST_TMP, 'runs.json');
 // The leftovers stand under the system temporary folder, where the three commands make theirs.
 const made = [];
-after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
+after(() => { for (const dir of made) removeFolder(dir); });
 
 // The fake Archon: a link to node under tools/archon that prints an empty run list.
 fs.mkdirSync(path.join(HOME, '.dev-harness/tools/archon/test'), { recursive: true });

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { engineHome } from '../src/archon-home.mjs';
 import { storeDir } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { isolatedEnv } from './run-suite.mjs';
 import { git, task } from './backlog-helpers.mjs';
@@ -12,7 +13,7 @@ import { enginePath, recoveryRoot, thawWorkflowSources } from './archon-fixtures
 import { CASE, failedTaskRun, historicalHost } from './historical-recovery-fixture.mjs';
 
 const SHARED = fs.mkdtempSync(path.join(TEST_TMP, 'genuine-shared-'));
-test.after(() => fs.rmSync(SHARED, { recursive: true, force: true }));
+test.after(() => removeFolder(SHARED));
 const HOST = historicalHost(SHARED);
 
 test('installed Archon follows a custom HB_HOME', () => {

@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { activationBlockers } from '../src/activation.mjs';
 import { engineHome } from '../src/archon-home.mjs';
@@ -64,7 +65,7 @@ function fixture() {
   const calls = (version) => { try { return fs.readFileSync(path.join(root, `calls-${version}`), 'utf8').trim().split('\n').map((l) => JSON.parse(l)); } catch { return []; } };
   const restore = () => {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    fs.rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   };
   return { project, answer, calls, restore };
 }

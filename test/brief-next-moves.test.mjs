@@ -2,11 +2,11 @@
 // in-memory flow rows with an injected time; only the approval test builds a small real ledger, as brief-flow does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { flowFacts } from '../src/flow-pace.mjs';
 import { nextMoves, rankMoves } from '../src/brief-moves.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -96,7 +96,7 @@ test('approval move and JSON: a groomed task waiting only for PO approval gets t
     task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
     const g = task(p.project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'grill').receipt;
     task(p.project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
     return p;
   });
   // The brief's time is a minute after the ledger's last receipt, so no wall clock decides the flow windows.

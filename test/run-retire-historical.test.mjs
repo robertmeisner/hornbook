@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
 import { retireSettledRun } from '../src/archon.mjs';
@@ -68,7 +69,7 @@ const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, p
 Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
 after(() => {
   for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  fs.rmSync(root, { recursive: true, force: true });
+  removeFolder(root);
 });
 const retire = (row) => retireSettledRun(p, { runId: row.id, actor: BY, reason: 'too old to check', runs: [row] });
 

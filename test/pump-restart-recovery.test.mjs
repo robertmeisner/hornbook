@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { statePath } from '../src/names.mjs';
 import { projectIo, pumpCycle } from '../src/pump.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-12T12:00:00Z');
@@ -59,7 +60,7 @@ async function twoCycles({ dead, others = [], journal = [], release, before, aft
   };
   const memo = { said: new Set(), tried: new Set(), refused: new Map() };
   for (let i = 0; i < 2; i++) await pumpCycle({ actor: ACTOR, builds, grooms, io, memo, now: NOW, say: (line) => lines.push(line) });
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeFolder(dir);
   return { calls, lines };
 }
 

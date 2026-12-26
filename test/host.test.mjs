@@ -11,11 +11,12 @@ import { hostPath, hostRelease, importHost, recoveryBinding, verifyHost } from '
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflow } from './release-fixture.mjs';
 import { placeStandIn, standInBytes } from './stand-in-binary.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 const base = process.env.HB_TEST_TMP ?? path.join(os.tmpdir(), 'hb-test-tmp');
 fs.mkdirSync(base, { recursive: true });
 const root = fs.mkdtempSync(path.join(base, 'host-'));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 
 test('imports and rechecks the complete host, including paths with spaces', (t) => {
   const source = path.join(root, 'source with spaces');

@@ -8,6 +8,7 @@ import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { hostPlatform, providerGap, toolPath } from '../src/tools.mjs';
 import { sha256, writeFile, writeJson } from '../src/util.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -24,7 +25,7 @@ const release = {
 
 function workspace(t, corrupt = false, agent = false) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-validator-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const project = path.join(root, 'project');
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: root, USERPROFILE: root,

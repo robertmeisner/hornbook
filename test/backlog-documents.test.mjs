@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { documents, refused, sources } from '../components/backlog/lib/documents.mjs';
 import { fixtures, git, task } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
  test('refresh copies committed documents and preserves unchanged copies', () => {
   // A project whose ledger is already initialised is a shared template, so this file copies it instead of making one.
@@ -89,7 +90,7 @@ import { fixtures, git, task } from './backlog-helpers.mjs';
     const beforeMissing = git(path.join(project, 'backlog'), 'rev-parse', 'HEAD');
     assert.match(task(project, ['docs', 'refresh'], { as: 'test:actor', fail: true }), /README.md/);
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), beforeMissing);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('copy rule refuses sensitive lines and accepts relative lines', () => {
@@ -111,7 +112,7 @@ test('the committed repository sources refresh in a temporary project with dry-r
     const output = task(project, ['docs', 'refresh', '--dry-run'], { as: 'test:actor' });
     assert.equal((output.match(/ added/g) ?? []).length, 9);
     assert.match(output, /nothing was written/);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
  test('existing front matter identifies documents independently of their filenames', () => {
@@ -169,7 +170,7 @@ test('refresh copies each guide topic file as its own document and removes the c
     const afterRemoval = git(ledger, 'rev-parse', 'HEAD');
     assert.deepEqual(refresh().slice(9), ['doc-10 docs/guide/checks.md unchanged']);
     assert.equal(git(ledger, 'rev-parse', 'HEAD'), afterRemoval);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('a refused line in a guide topic file fails the refresh and writes nothing', () => {
@@ -179,7 +180,7 @@ test('a refused line in a guide topic file fails the refresh and writes nothing'
     assert.match(task(project, ['docs', 'refresh'], { as: 'test:actor', fail: true }), /docs\/guide\/checks\.md:2/);
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), ledgerHead);
     assert.equal(fs.existsSync(path.join(project, 'backlog/docs')), false);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('HEAD yields one guide document for every docs/guide/*.md file', () => {

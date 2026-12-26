@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { allRunsJson, allRunsListing, engineListings, startRunsListing } from '../src/archon.mjs';
 import { engineHome } from '../src/archon-home.mjs';
@@ -82,7 +83,7 @@ function fixture({ fresh, old = FALLBACK, oldAll = EMPTY, used = true }) {
   const argv = (v) => { try { return fs.readFileSync(path.join(root, `argv-${v}`), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
   const restore = () => {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    fs.rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   };
   return { project, base, runs, argv, restore };
 }

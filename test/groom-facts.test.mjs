@@ -8,13 +8,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
 import { writeJson } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-groom-facts-'));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 
 const node = (id, pick = []) => `  - id: ${id}\n${pick.map((l) => `    ${l}\n`).join('')}`;
 const OPUS = ['provider: claude', 'model: "opus"', 'effort: xhigh'];

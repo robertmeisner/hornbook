@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
 import { advance, makeReady, setup, sharedSnapshot, task, taskPath } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { EventEmitter, MIN, T0, box, definition, eventsFor, install, iso, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, until, writeJournal } from './ui-workflow-helpers.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
@@ -268,7 +269,7 @@ test('Running now: a pulsing dot, a counting clock and a bar against the usual t
   const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'ui-overview-usual-'));
   const b = box('usual');
-  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(b.root, { recursive: true, force: true }); });
+  t.after(() => { removeFolder(dir); removeFolder(b.root); });
   // Three passed hornbook-task runs of 60 minutes each, the day before: hornbook-task usually takes 1 h 00 min.
   writeJournal(dir, b, [7, 8, 9].map((n) => ({ run: ID(n), verdict: 'passed', startedAt: iso(-DAY - n * 2 * 60 * MIN), completedAt: iso(-DAY - n * 2 * 60 * MIN + 60 * MIN), at: iso(-DAY) })));
   const listed = (step, o) => ({ ...runObject({ codebase: { id: 'cb1' }, ...o }), current_step_name: step });

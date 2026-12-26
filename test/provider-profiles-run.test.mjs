@@ -13,6 +13,7 @@ import { parseNodes, providerProfileFacts } from '../src/models.mjs';
 import { continuationProfile, profileEnv, profileRecord, resolveAccounts, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, readJson, treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 const RUN = 'run-profile';
 const START = '0123456789abcdef0123456789abcdef01234567';
@@ -66,7 +67,7 @@ test('profile account: the run environment carries the selected account, never t
   const source = prep.where[prep.where.indexOf('--workflow-source') + 1];
   assert.equal(fs.readFileSync(path.join(source, '.archon/workflows/hornbook/demo/demo.yaml'), 'utf8'), variant(WORK_MODEL));
   assert.equal(prep.profile.variant, hashFile(variantFile(path.join(p, '.harness/releases/test'), 'work', 'demo')));
-  fs.rmSync(source, { recursive: true, force: true });
+  removeFolder(source);
 });
 
 // DH-2626: a second workflow of the release whose one step runs a saved command. No profile records a model for it.
@@ -96,7 +97,7 @@ test('DH-2626: a workflow whose only model step runs a saved command launches on
   withEnv({ WORK_CLAUDE_KEY: 'synthetic-work-key', HB_HOME: stand.home, ARCHON_HOME: process.env.ARCHON_HOME });
   for (const [profile, billing] of [['sub', 'estimate'], ['work', 'charged']]) {
     const prep = prepareRun(made.p, 'saved', '', { noWorktree: true, profile });
-    fs.rmSync(prep.where[prep.where.indexOf('--workflow-source') + 1], { recursive: true, force: true });
+    removeFolder(prep.where[prep.where.indexOf('--workflow-source') + 1]);
     assert.equal(prep.profile.id, profile);
     assert.equal(prep.billing, billing);
   }
@@ -128,7 +129,7 @@ test('profile preflight: a roster-only release refuses an explicit profile in bo
   const launched = prepareRun(supported.p, 'demo', '', { noWorktree: true, profile: 'work' });
   assert.equal(launched.profile.id, 'work');
   assert.equal(launched.profile.variant, hashFile(variantFile(path.join(supported.p, '.harness/releases/test'), 'work', 'demo')));
-  fs.rmSync(launched.where[launched.where.indexOf('--workflow-source') + 1], { recursive: true, force: true });
+  removeFolder(launched.where[launched.where.indexOf('--workflow-source') + 1]);
 });
 
 // A fake Archon that prints one run detail, as test/models-run.test.mjs does for verifyRun.

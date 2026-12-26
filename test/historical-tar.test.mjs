@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { historicalHost } from './historical-recovery-fixture.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 test('historical extraction keeps the destination out of Git Bash tar arguments', () => {
@@ -24,6 +25,6 @@ test('historical extraction keeps the destination out of Git Bash tar arguments'
   } finally {
     childProcess.spawnSync = original;
     syncBuiltinESMExports();
-    fs.rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   }
 });

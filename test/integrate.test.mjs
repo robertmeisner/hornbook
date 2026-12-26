@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { bindLaunch, permission, recoverLaunch } from '../src/integrate.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 test('integration permission refuses malformed actor identities', () => {
@@ -15,7 +16,7 @@ test('integration permission refuses malformed actor identities', () => {
     git('add', 'harness.json');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'fixture');
     assert.equal(permission(dir, 'HEAD', 'main', 'human:owner').ok, false);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 

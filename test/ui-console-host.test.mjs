@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { archonEnv, consoleChild } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
@@ -45,7 +46,7 @@ test('with no HOST set, archonEnv and the console bind 127.0.0.1', () => {
       assert.equal(archonEnv().HOST, '127.0.0.1');
       assert.equal(consoleHost(dir), '127.0.0.1');
     });
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 test('a HOST the environment sets is kept by archonEnv and the console', () => {
@@ -55,5 +56,5 @@ test('a HOST the environment sets is kept by archonEnv and the console', () => {
       assert.equal(archonEnv().HOST, '0.0.0.0');
       assert.equal(consoleHost(dir), '0.0.0.0');
     });
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });

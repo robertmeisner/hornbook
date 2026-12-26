@@ -10,6 +10,7 @@ import { validate, loadManifest } from '../src/manifest.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { keptSetup } from '../src/integrate.mjs';
 import { sha256 } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { preloadEnv } from './runtime-fakes.cjs';
 const FAKES = path.join(import.meta.dirname, 'runtime-fakes.cjs');
@@ -23,7 +24,7 @@ test('setup validation, inheritance and release digest', async (t) => {
   for (const checkSetup of [[], [''], [1], 'node x', {}, null]) assert.throws(() => validate({ ...m, checkSetup }), /checkSetup/);
   assert.doesNotThrow(() => validate({ ...m, checkSetup: ['node', 'setup.mjs'] }));
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-build-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const component = (name, kind) => ({ kind, source: { type: 'local', path: path.join(root, 'components', name) } });
   const base = { ...m, agents: ['codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] }, components: { core: component('core', 'plugin'), policy: component('policy', 'policy'), workflows: { ...component('workflows', 'workflows'), include: ['.shared', 'hornbook-selftest'] } }, checks: { test: 'node -e 0' } };
   json(path.join(dir, 'harness.json'), base);
@@ -40,7 +41,7 @@ test('setup validation, inheritance and release digest', async (t) => {
 
 test('setup runs before checks, baseline setup and reuse; failures stop checks', (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-gate-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, windowsHide: true });
@@ -162,7 +163,7 @@ test('DH-869 fresh-worktree setup context inventory remains complete', () => {
 
 test('DH-869 supervised setup duration is diagnostic while outcome and intact proof remain mandatory', (t) => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-duration-'));
-  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  t.after(() => removeFolder(project));
   const run = 'duration', candidate = 'a'.repeat(40), command = ['project-setup'];
   const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 0.02 };
   const output = '.harness/integration/host-checks/duration/' + 'f'.repeat(32) + '.log';
@@ -184,7 +185,7 @@ test('DH-869 supervised setup duration is diagnostic while outcome and intact pr
 
 test('DH-870 controlled checks, reuse and baseline records keep their literal bytes', (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-record-bytes-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const preload = path.join(dir, 'inputs.cjs'), uuid = '00000000-0000-4000-8000-000000000001';
@@ -285,7 +286,7 @@ function retryFixture(t, nodeArgs = []) {
   const machine = { HB_HOME: path.join(dir, 'hb-home'), HB_HEAVY_CHECKS: '1' };
   const busy = acquireHeavyCheckSync({ project: repo, run: 'busy-machine', env: machine, kind: 'build', log: () => {} });
   assert.equal(busy.slot, 1, 'the fixture holds the busy machine\'s only slot');
-  t.after(() => { busy.releaseSync(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { busy.releaseSync(); removeFolder(dir); });
   return { dir, repo, out, shared, ready, done, resume, order, post, run, git, prepare, body, nodeBody, caller, approve, machine };
 }
 // Waits for the marker file a started process writes once it is ready. A wait that reaches its ceiling without the marker

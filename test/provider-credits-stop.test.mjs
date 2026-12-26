@@ -11,6 +11,7 @@ import { expandRounds } from '../src/build.mjs';
 import { detect } from '../src/retrospect.mjs';
 import { ROOT, RUN, node, stage, useArchon } from './run-retrospective-helpers.mjs';
 import { archonCommand } from './fixture-archon-command.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // Issue #312's error as Archon wrote it for a Pi step on an OpenAI key.
@@ -19,7 +20,7 @@ const WORDING = '"You have no credits remaining"';
 const STOP = 'provider account has no credits';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'provider-credits-'));
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+after(() => removeFolder(root));
 
 // One checked run whose implement step failed for lack of credits, shared by the report and retrospective cases.
 let checked;

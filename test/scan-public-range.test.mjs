@@ -6,11 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const script = fileURLToPath(new URL('../scripts/scan-public-range.mjs', import.meta.url));
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'scan-range-'));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 
 // Private-looking values are joined at run time so this file itself scans clean.
 const NAME = 'qzjdoe';

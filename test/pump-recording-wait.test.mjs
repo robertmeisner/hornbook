@@ -10,6 +10,7 @@ import test from 'node:test';
 import * as archon from '../src/archon.mjs';
 import { pumpCycle } from '../src/pump.mjs';
 import { git, run } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-16T03:06:00Z');
@@ -152,6 +153,6 @@ test('recordLockHolder reads the real lock', async () => {
     assert.ok(git(dir, 'update-ref', `refs/hb/record/${id}`, blob).ok);
     assert.deepEqual(archon.recordLockHolder(dir, id), { host: null, pid: null });
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   }
 });

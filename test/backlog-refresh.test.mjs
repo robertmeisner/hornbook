@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { advance, commitOnTaskBranch, fixtures, git, ledgerTip, makeReady, refine, setup, sharedSnapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 // Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
@@ -227,7 +228,7 @@ const notCovered = (head) => `task branch head ${head.slice(0, 12)} is not cover
 const refreshDirs = () => fs.readdirSync(os.tmpdir())
   .filter((name) => name.startsWith('hb-refresh-') && name.includes(`-${process.pid}-`))
   .map((name) => path.join(os.tmpdir(), name));
-after(() => { for (const dir of refreshDirs()) fs.rmSync(dir, { recursive: true, force: true }); });
+after(() => { for (const dir of refreshDirs()) removeFolder(dir); });
 
 const branches = (p) => ({
   branch: git(p.project, 'branch', '--show-current'),

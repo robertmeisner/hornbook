@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import { interrupt, spawnWait } from './interrupt-cli.mjs';
 import os from 'node:os';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
@@ -172,7 +173,7 @@ beforeEach(() => {
       spawnSync('git', ['reset', '-q'], { cwd: p, windowsHide: true });
       fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify(active));
       fs.writeFileSync(prov, JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
-      fs.rmSync(newer, { recursive: true, force: true });
+      removeFolder(newer);
       fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
     }
   });

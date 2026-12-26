@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath } from '../src/names.mjs';
 import { upgrade as upgradeHere } from '../src/upgrade.mjs';
@@ -29,7 +30,7 @@ before(() => {
   fs.mkdirSync(template);
   for (const name of ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs', 'package.json', 'LICENSE']) fs.cpSync(path.join(root, name), path.join(template, name), { recursive: true });
 });
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => removeFolder(tmp));
 
 // Hornbook's own source checkout, as test/source-release.test.mjs builds it: its upgrade is its own copy of src.
 async function ownCheckout() {

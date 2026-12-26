@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { projectIo, pumpCycle } from '../src/pump.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
@@ -69,7 +70,7 @@ test('claims again once readable', async () => {
 
 test('real journal read', (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-journal-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const file = path.join(dir, '.hornbook', 'runs.jsonl');
   fs.mkdirSync(path.dirname(file));
   fs.writeFileSync(file, '{"run":"a"}\n{damaged\n');

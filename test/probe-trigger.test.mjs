@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { statePath } from '../src/names.mjs';
@@ -95,7 +96,7 @@ await import(${JSON.stringify(pathToFileURL(archonStub).href)});
     const store = path.join(runDir, 'archon-default-assistant/home/store');
     for (const folder of [store, path.join(store, 'inner')]) assert.equal(fs.statSync(folder).mode & 0o700, 0o700, `${name}: ${folder}`);
     assert.equal(fs.statSync(outside).mode & 0o777, 0o555, 'the folder behind the link stays as it is');
-    fs.rmSync(runDir, { recursive: true });
+    removeFolder(runDir);
   }
 });
 

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { buildCheckSays, checkSays, faultLine, landingSteps } from '../src/check-fault.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 test('the line that names the error is quoted, not the last one', () => {
   const missing = ['node:internal/modules/cjs/loader:1228', '  throw err;', '  ^', '', "Error: Cannot find module '/app/check.mjs'", '    at node:internal/main:1:2', '  code: \'MODULE_NOT_FOUND\'', '}', '', 'Node.js v22.0.0', ''];
@@ -30,7 +31,7 @@ test('a log that is gone or empty never hides the refusal', () => {
     assert.equal(checkSays([{ name: 'test', log: 'empty.log' }], dir), '; full output: empty.log');
     assert.equal(checkSays([{ name: 'lint', log: 'gone.log' }, { name: 'test', log: 'red.log' }], dir), '; test says: Error: no; full output: red.log');
     assert.deepEqual([buildCheckSays(undefined), buildCheckSays(dir)], ['', '']);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 test('the steps name hb deliver to the claimant and the commands by hand to everybody else', () => {

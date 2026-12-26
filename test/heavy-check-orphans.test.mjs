@@ -5,6 +5,7 @@ import test from 'node:test';
 import { randomBytes } from 'node:crypto';
 import { acquireHeavyCheckSync, groupGone, identityGone, lockDirectory, processStart, slotName } from '../components/backlog/lib/heavy-checks.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { uncollected } from './uncollected.mjs';
 
@@ -89,7 +90,7 @@ function observe(change, at) {
     process.kill = kill;
     Atomics.wait = wait;
     performance.now = clock;
-    fs.rmSync(home, { recursive: true, force: true });
+    removeFolder(home);
   }
 }
 

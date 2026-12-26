@@ -13,6 +13,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { LEGACY_ENGINE } from '../src/archon-home.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { git } from './backlog-helpers.mjs';
 import { CASE, failedTaskRun, historicalHost } from './historical-recovery-fixture.mjs';
@@ -62,6 +63,6 @@ test('a recovery check builds the costs page from every Archon home, or leaves i
       restore();
     }
   } finally {
-    fs.rmSync(shared, { recursive: true, force: true });
+    removeFolder(shared);
   }
 });

@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { clearRecordLocks, gitStarts, untilGone } from './run-detach-helpers.mjs';
@@ -30,7 +31,7 @@ function staleRepo(lockAgeMs) {
   const when = new Date(Date.now() - lockAgeMs);
   fs.utimesSync(lock, when, when);
   // Removing the lock and the ref lets a helper still looping from a failed case end.
-  const cleanup = () => { fs.rmSync(lock, { force: true }); try { git(repo, 'update-ref', '-d', REF); } catch { /* already gone */ } fs.rmSync(repo, { recursive: true, force: true }); };
+  const cleanup = () => { fs.rmSync(lock, { force: true }); try { git(repo, 'update-ref', '-d', REF); } catch { /* already gone */ } removeFolder(repo); };
   return { repo, lock, cleanup };
 }
 

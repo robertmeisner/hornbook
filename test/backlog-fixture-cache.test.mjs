@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { fixturesRoot, git, makeProject, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const cache = fixturesRoot();
@@ -29,7 +30,7 @@ test('building a template removes expired ones no running test uses, and keeps t
   const abandoned = template('abandoned', built, [exited]);
   const used = template('used', built, [process.pid]);
   const created = () => fs.readdirSync(cache).filter((e) => e.endsWith(`-${tag}-new`)).map((e) => path.join(cache, e));
-  t.after(() => { for (const dir of [unused, abandoned, used, ...created()]) fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { for (const dir of [unused, abandoned, used, ...created()]) removeFolder(dir); });
   const source = path.join(TEST_TMP, 'source');
   fs.mkdirSync(source);
   fs.writeFileSync(path.join(source, 'f.txt'), 'state');
@@ -80,7 +81,7 @@ const builtAt = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'map.json'), 
 // Building marks a template in use at one place and copying at another, so each kind of user has its own case.
 for (const [use, name, builder] of [['built', 'busy', 'this process'], ['only copies', 'copied', 'another process']]) {
   test(`an expired template a live process ${use} stays whole when another process asks for it, and that one gets its own`, (t) => {
-    t.after(() => { for (const dir of publishedAs(name)) fs.rmSync(dir, { recursive: true, force: true }); });
+    t.after(() => { for (const dir of publishedAs(name)) removeFolder(dir); });
     const shared = `${tag} ${name}`;
     if (builder === 'another process') copyInAnotherProcess(shared, source(builder));
     const mine = source('this process');
@@ -98,7 +99,7 @@ for (const [use, name, builder] of [['built', 'busy', 'this process'], ['only co
 }
 
 test('an expired template whose only user has ended is rebuilt in place', (t) => {
-  t.after(() => { for (const dir of publishedAs('ended')) fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { for (const dir of publishedAs('ended')) removeFolder(dir); });
   assert.deepEqual(copyInAnotherProcess(`${tag} ended`, source('ended process')), both('ended process'));
   const [dir] = publishedAs('ended');
   // A process that was killed leaves its mark behind.

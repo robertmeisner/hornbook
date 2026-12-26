@@ -9,6 +9,7 @@ import { applyProject } from '../src/apply.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import writes from '../components/workflows/.shared/test-writes.cjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // Raw V8 files would count toward the fixture write budget.
@@ -30,7 +31,7 @@ function advances() {
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     return writes.writeBytes() - before >= 1_000_000;
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 }
 const skip = LINUX ? (advances() ? false : 'the temp root does not advance write_bytes after an fsynced 1 MB write') : 'no per-process write counter on this platform';
 

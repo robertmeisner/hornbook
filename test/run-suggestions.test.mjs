@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { finalRun, runWorkflow } from '../src/archon.mjs';
 import { suggestionTitle } from '../src/suggestions.mjs';
@@ -505,7 +506,7 @@ const unit = (task = 'DH-1') => {
   const record = { run: RUN, artifacts: fs.mkdtempSync(path.join(TEST_TMP, 'run-sg-rec-')), provenance: { task } };
   const sent = [];
   return { record, sent, write: (text) => fs.writeFileSync(path.join(record.artifacts, 'task-record.md'), text),
-    note: () => noteTaskRecord(record, { runTask: (args) => sent.push(args) }), done: () => fs.rmSync(record.artifacts, { recursive: true }) };
+    note: () => noteTaskRecord(record, { runTask: (args) => sent.push(args) }), done: () => removeFolder(record.artifacts) };
 };
 
 test('a changed record of a resumed run is noted as a new line, an unchanged or earlier text is not noted again', () => {

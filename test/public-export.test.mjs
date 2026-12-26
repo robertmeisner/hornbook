@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { exportCandidate, verifyCandidate } from '../scripts/export-public-candidate.mjs';
 
@@ -40,7 +41,7 @@ test.beforeEach(() => {
   commit = git(base, 'rev-parse', 'HEAD').trim();
 });
 test.after(() => {
-  if (root) fs.rmSync(root, { recursive: true, force: true });
+  if (root) removeFolder(root);
   if (process.platform === 'win32') assert.equal(root, undefined, 'Skipped export tests must not create a fixture');
 });
 

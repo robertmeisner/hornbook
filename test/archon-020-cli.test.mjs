@@ -6,6 +6,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { uncollected } from './uncollected.mjs';
@@ -136,7 +137,7 @@ test('the session of the process that executes the run gets the lowered niceness
   const proc = process.env.HB_TEST_PROC_ROOT;
   const state = path.join(TEST_TMP, 'state.json');
   const session = path.join(proc, '4242', 'autogroup');
-  t.after(() => { for (const file of [proc, state]) fs.rmSync(file, { recursive: true, force: true }); });
+  t.after(() => { for (const file of [proc, state]) removeFolder(file); });
   writeFile(path.join(proc, 'self', 'autogroup'), '');
   for (const [host, want] of [[os.hostname(), String(Math.min(os.getPriority() + 10, 19))], ['another-host', '']]) {
     writeFile(session, '');

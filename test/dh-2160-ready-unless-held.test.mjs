@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { clone, fixtures, ledgerTip, sharedSnapshot, task, writeJsonFile } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import * as pump from '../src/pump.mjs';
 
@@ -18,7 +19,7 @@ const groomed = () => sharedSnapshot('dh-2160 groomed', () => {
   task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
   const g = task(p.project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'grill').receipt;
   task(p.project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: COORD });
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeFolder(dir);
   return p;
 });
 // The same task, held from a second clone the first checkout has not fetched.

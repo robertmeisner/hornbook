@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import test, { after, before, describe } from 'node:test';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { shell, starLink } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
@@ -38,7 +39,7 @@ test('a copy of hb with no package.json beside src loads the shell and leaves th
     const bare = await import(pathToFileURL(path.join(copy, 'src/ui-shell.mjs')).href);
     const html = bare.shell([project], project, 'tasks', '<h1>Tasks</h1>', { views: REGISTERED, pagePort: 4000, running: 0 });
     assert.ok(footOf(html).includes('Backlog.md') && !html.includes('Star on GitHub'), 'the shell renders without the link');
-  } finally { fs.rmSync(copy, { recursive: true, force: true }); }
+  } finally { removeFolder(copy); }
 });
 
 test('with no https repository address the link is left out', () => {

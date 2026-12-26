@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const script = fileURLToPath(new URL('../scripts/try-public-copy.mjs', import.meta.url));
 const root = fs.realpathSync(fs.mkdtempSync(path.join(TEST_TMP, 'try-copy-')));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 
 const LOG = path.join(root, 'calls.jsonl');
 const PLAN = path.join(root, 'faults.json');

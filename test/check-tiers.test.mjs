@@ -8,6 +8,7 @@ import { validate } from '../src/manifest.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { failureLine, fingerprintOf, readRecord, recordPath, recoverable, writeRecord } from '../components/workflows/.shared/fingerprints.mjs';
 import { HARNESS_GITIGNORE } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -26,7 +27,7 @@ test('tier contract rejects partial, empty and ambiguous settings', () => {
 
 test('tiers isolate and cache baseline and classify full failures; a failure that passes alone with its own result recovers', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-tiers-'));
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  t.after(() => removeFolder(temp));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args, cwd = repo) => spawnSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, windowsHide: true });
@@ -120,7 +121,7 @@ test('tiers isolate and cache baseline and classify full failures; a failure tha
 
 test('failure classifications use valid same-check baseline evidence and cap isolated reruns', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-classify-'));
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  t.after(() => removeFolder(temp));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, windowsHide: true });
@@ -154,7 +155,7 @@ test('failure classifications use valid same-check baseline evidence and cap iso
 
 test('a failed full check runs only its failing tests at the baseline, once per run, and names none for no test', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-single-baseline-'));
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  t.after(() => removeFolder(temp));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env: { ...env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, encoding: 'utf8', windowsHide: true });
@@ -195,7 +196,7 @@ test('a failed full check runs only its failing tests at the baseline, once per 
 
 test('a path identity outside the checkout is unknown and never run at the baseline, while plain identities are', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-outside-baseline-'));
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  t.after(() => removeFolder(temp));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env: { ...env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, encoding: 'utf8', windowsHide: true });
@@ -240,7 +241,7 @@ test('a path identity outside the checkout is unknown and never run at the basel
 
 test('release ships the tier contract and full checks for host integration', async (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-tier-build-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const component = (name, kind) => ({ kind, source: { type: 'local', path: path.join(root, 'components', name) } });
   const tiers = { quick: { q: 'node -e 0' }, full: { f: 'node -e 0' }, singleTest: ['node', '{test}'] };
   const workflows = { ...component('workflows', 'workflows'), include: ['.shared', 'hornbook-selftest'] };
@@ -253,7 +254,7 @@ test('release ships the tier contract and full checks for host integration', asy
 
 test('quick passes never satisfy a full gate even when commands are identical', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-tier-reuse-'));
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  t.after(() => removeFolder(temp));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, windowsHide: true });
@@ -311,7 +312,7 @@ test('workflow prompts direct retries to evidence and groom changed expectations
 // `head` file marks the head checkout: a single-test run that finds it is the head rerun, otherwise it is the baseline one.
 function scratch(t, prefix, tiers, files) {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, prefix));
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  t.after(() => removeFolder(temp));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env: { ...env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }, encoding: 'utf8', windowsHide: true });
@@ -739,7 +740,7 @@ test('a record that cannot be read or written never fails a check and leaves no 
 
 test('the record drops entries older than 30 days, keeps the newest 200 and is written whole', (t) => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-fp-record-'));
-  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  t.after(() => removeFolder(project));
   assert.deepEqual(readRecord(project), []);
   const at = (days) => new Date(Date.now() - days * 86400000).toISOString();
   const make = (n, firstSeen, lastSeen) => ({ fingerprint: n.toString(16).padStart(64, '0'), check: 'full', id: `t${n}`, classification: 'load-sensitive', baseline: null, task: 'DH-1', run: 'r', firstSeen, lastSeen, hits: 1 });

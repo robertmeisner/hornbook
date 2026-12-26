@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { armStallDump } from './stall-dump.mjs';
 import { COMMAND_LINE_LIMIT, RUN_MESSAGE_LIMIT, buildBatch, checkRunMessage, messagePointer, preflightRun, prepareMessage, prepareRecovery, prepareRun, recordedFullMessage, recoverSourceIntent, removeMessageFile, restoreMessageFile, runMessageRoute, runWorkflow, verifyRun } from '../src/archon.mjs';
@@ -50,7 +51,7 @@ const saved = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS', 'TMPDIR', 'TMP', 'T
 const restore = () => {
   for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 };
-after(() => { restore(); fs.rmSync(ROOT, { recursive: true, force: true }); });
+after(() => { restore(); removeFolder(ROOT); });
 process.env.HB_HOME = HOME;
 process.env.TMPDIR = OS_TMP; process.env.TMP = OS_TMP; process.env.TEMP = OS_TMP;
 process.env.HB59_STATE = STATE;
@@ -568,7 +569,7 @@ test('B1: recoverSourceIntent matches the launch proof against the full message 
     assert.equal(lines().at(-1).run, 'run-1');
   } finally {
     removeMessageFile(prepared.dir);
-    fs.rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   }
 });
 
@@ -614,7 +615,7 @@ test('B1: prepareRecovery rebuilds and hashes the full message behind a file-rou
   } finally {
     for (const k of keys) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
     removeMessageFile(prepared.dir);
-    fs.rmSync(wt, { recursive: true, force: true });
+    removeFolder(wt);
     resetState();
   }
 });

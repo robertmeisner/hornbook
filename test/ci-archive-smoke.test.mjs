@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import expected from '../package.json' with { type: 'json' };
 import { archiveSmoke } from '../scripts/ci-archive-smoke.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 const root = path.dirname(import.meta.dirname);
 const targets = {
@@ -83,7 +84,7 @@ function exercise(target, fault, stage, count) {
 
 test('Windows archive probes use the filesystem case of the temporary base', t => {
   const parent = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'hb-case-'));
-  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  t.after(() => removeFolder(parent));
   const base = path.join(parent, 'Temp');
   const alias = path.join(parent, 'temp');
   fs.mkdirSync(base);

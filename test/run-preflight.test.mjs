@@ -4,6 +4,7 @@ import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -22,7 +23,7 @@ const ACTOR = 'claude:tester';
 const OS_TMP = fs.mkdtempSync(path.join(TEST_TMP, 'os-tmp-'));
 for (const v of ['TMPDIR', 'TMP', 'TEMP']) process.env[v] = OS_TMP;
 const TMP = path.join(os.tmpdir(), `hb-fix-${ID}`);
-after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10 }));
+after(() => removeFolder(TMP));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const ledger = (dir, release) => fs.writeFileSync(path.join(dir, '.harness/ledger.json'), `${JSON.stringify({ release, files: {} })}\n`);
 
@@ -142,7 +143,7 @@ if (cmd === 'refresh') {
     else files = execFileSync('git', [...id, 'diff', '--name-only', '--diff-filter=U'], { cwd: dir, encoding: 'utf8', windowsHide: true }).trim().split('\\n').filter(Boolean);
   } finally {
     spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: process.cwd(), windowsHide: true });
-    fs.rmSync(parent, { recursive: true, force: true });
+    removeFolder(parent);
   }
   if (files) {
     process.stderr.write('task: merging origin/main into ' + branch + ' conflicts in ' + files.join(', ') + '; nothing was pushed and ' + branch + ' is unchanged.\\n');

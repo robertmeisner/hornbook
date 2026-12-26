@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 import { buildRelease } from '../src/build.mjs';
@@ -49,8 +50,8 @@ before(() => {
 after(() => {
   removeLink(insideLink); // each link goes before anything under it
   removeLink(link);
-  if (target) fs.rmSync(target, { recursive: true, force: true });
-  if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+  if (target) removeFolder(target);
+  if (scratch) removeFolder(scratch);
 });
 
 const hook = (command, guard = GUARD) => spawnSync(process.execPath, [guard], {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { buildBatch } from '../src/archon.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildModel, countedReceipts, deriveTask } from '../components/backlog/lib/state.mjs';
 import { commitOnTaskBranch, dropLane, fixtures, git, laneCandidate, run, scratch, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
@@ -517,7 +518,7 @@ test('buildBatch carries review coverage into its receipt', () => {
     const empty = buildBatch({ workflow: 'hornbook-task', run: 'run1', provenance: { task: 'DH-1' }, nodes: {} },
       { actor: 'claude:coord', artifacts: dir, status: { batchBaseline: 'base' }, head: 'h', tree: 't' });
     assert.deepEqual(empty.batch.receipts[1].coverage, []);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 

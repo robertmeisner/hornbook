@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { NODE_CORE_MARK, buildRelease, inlinePolicyCore, nodeCore, policyCore } from '../src/build.mjs';
 import { parseNodes } from '../src/models.mjs';
@@ -16,7 +17,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(file, 'utf8');
 const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'dh776-'));
 process.env.HB_HOME = path.join(tmp, 'home');
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => removeFolder(tmp));
 
 // An Archon version whose Codex provider was read to prepend systemPrompt, so the Codex-step policy cell is decided by the nodes.
 const [READ] = Object.entries(CODEX_SYSTEM_PROMPT_READ).find(([, result]) => result === 'prepends');

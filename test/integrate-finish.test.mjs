@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { preloadEnv } from './runtime-fakes.cjs';
 import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { finishIntegrate } from '../src/integrate.mjs';
 import { CHECK_LIMIT_SECONDS, COORD, check, fixture, GATE_NODE, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
@@ -338,6 +339,6 @@ test('timed out host setup ends its descendant before refusing', async () => {
     delete process.env.HB_TEST_SETUP_READY_FILE;
     if (!pid && fs.existsSync(ready)) pid = Number(fs.readFileSync(ready, 'utf8'));
     if (pid && needsCleanup) { try { process.kill(pid, 'SIGKILL'); } catch {} }
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   }
 });

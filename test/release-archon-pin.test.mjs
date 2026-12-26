@@ -7,6 +7,7 @@ import { boundaryAdmission } from '../src/step-boundary.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -37,5 +38,5 @@ test('a normal build with the repository Archon pin records its exact locked com
     });
     assert.equal(decision.available, false);
     assert.match(decision.reason, /matching installed Archon 0\.20\.2 Claude provider is required/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });

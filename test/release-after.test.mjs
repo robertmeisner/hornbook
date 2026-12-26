@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after as afterAll, before } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { validate } from '../src/manifest.mjs';
 
@@ -73,7 +74,7 @@ process.exit(Number(code));
   git(work, 'fetch', '-q', 'origin');
   template = { work, bare };
 });
-afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+afterAll(() => removeFolder(tmp));
 
 // A fresh copy of the template with its own bare origin; release is the one setting that changes what the release does.
 function checkout(name, release = {}, extra = {}) {

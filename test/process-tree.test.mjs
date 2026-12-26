@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { run } from '../src/util.mjs';
 import { callJev, callJevAsync } from '../components/backlog/lib/jev.mjs';
@@ -269,7 +270,7 @@ test('runTimed closes and removes its output files when spawnSync rejects option
   const dir = fs.mkdtempSync(path.join(root, 'throw-'));
   const previous = Object.fromEntries(['TMPDIR', 'TMP', 'TEMP'].map((key) => [key, process.env[key]]));
   Object.assign(process.env, { TMPDIR: dir, TMP: dir, TEMP: dir });
-  t.after(() => { for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value; fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value; removeFolder(dir); });
   const opened = [];
   const closed = [];
   const open = fs.openSync.bind(fs);

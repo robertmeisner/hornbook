@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fixtures, makeReady, refine, task } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const PACK = path.join(repoRoot, 'components/workflows/.shared/context-pack.mjs');
@@ -28,7 +29,7 @@ before(() => {
   refine(p.project, 'DH-2', 'claude:coord', { description: 'Do DH-2, redrafted.' });
   task(p.project, ['ready', 'DH-2', '--decline', '--channel', 'chat: declined after the approval'], { as: 'human:robert' });
 });
-after(() => fs.rmSync(p.root, { recursive: true, force: true }));
+after(() => removeFolder(p.root));
 
 const show = (id, ...more) => task(p.project, ['show', id, '--json', ...more]);
 

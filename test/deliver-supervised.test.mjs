@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import * as delivery from '../src/deliver.mjs';
 
 const ACTOR = 'codex:worker';
 const dirs = [];
-after(() => { for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true }); });
+after(() => { for (const dir of dirs) removeFolder(dir); });
 const project = () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-supervised-'));
   dirs.push(dir);

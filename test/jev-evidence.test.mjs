@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { git } from './backlog-helpers.mjs';
 import {
@@ -70,7 +71,7 @@ const runStub = (request, route = 'decide', env = {}) => {
   const file = path.join(dir, 'request.json');
   fs.writeFileSync(file, JSON.stringify(request));
   const res = spawnSync(process.execPath, [STUB, route, file, '--live'], { encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true });
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeFolder(dir);
   return res;
 };
 

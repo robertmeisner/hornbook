@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { acquireHeavyCheck as acquireV1 } from './fixtures/heavy-checks-v1.mjs';
@@ -1047,7 +1048,7 @@ for (const stubborn of [false, true]) test(`cancelled gate recovers when its hel
   const home = heavyHome('cancelled');
   const a = gateProject('cancelled'), b = gateProject('waiting');
   t.after(() => {
-    for (const dir of [home, a.dir, b.dir]) fs.rmSync(dir, { recursive: true, force: true });
+    for (const dir of [home, a.dir, b.dir]) removeFolder(dir);
   });
   const fixture = custodyFixture(a, false, false, stubborn);
   a.write('checks.json', { leaves: fixture.command, next: `"${process.execPath}" -e 0` });

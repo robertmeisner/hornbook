@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, beforeEach } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { activeRelease, allRunsListing, engineListings, forgetSavedListing, otherEngineTaskRows, runsReader, updateCostRecord } from '../src/archon.mjs';
 import { engineHome } from '../src/archon-home.mjs';
@@ -76,7 +77,7 @@ writeFile(path.join(project, 'docs/costs.md'), '| **Total** | 42 |\n');
 
 after(() => {
   for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  fs.rmSync(root, { recursive: true, force: true });
+  removeFolder(root);
 });
 
 const run = (id, codebase, { status = 'completed', at = '2026-01-02T10:00:00.000Z', folder = before } = {}) => ({

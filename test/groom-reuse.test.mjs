@@ -10,6 +10,7 @@ import {
   baseline, command, count, clearIntegration, git, gitTry, hash, integrationDir, integrationJournal, nextId,
   laneReceipt, laneRecord, receiptOf, record, recordFile, repo, run, saveLedger, saveLedgers, sharedRel, tmp, write,
 } from './groom-baseline-fixture.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 test('only host-bound passing evidence is reused; altered logs and contracts cause fresh checks', () => {
   const first = run({ check: command }); assert.equal(first.proc.status, 0, first.proc.stderr); assert.ok(record(first));
@@ -143,7 +144,7 @@ test('a groom run from a linked worktree reads the journal and ledger in the mai
     assert.equal(count(), before);
   } finally {
     gitTry('worktree', 'remove', '--force', wt);
-    fs.rmSync(wt, { recursive: true, force: true });
+    removeFolder(wt);
     clearIntegration();
   }
 });

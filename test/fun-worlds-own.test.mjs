@@ -9,6 +9,7 @@ import path from 'node:path';
 import test, { after, before, describe } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { git } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { findBrowser, findFullBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
 import { clock, project, serve } from './ui-fun-fixture.mjs';
@@ -86,7 +87,7 @@ describe('a world from a git repository, in a project where the worlds that come
     const { code, out, err } = await ended; assert.equal(code, 0, out + err);
     assert.deepEqual(readJson(path.join(mill.dir, 'harness.json')).components.pond, { kind: 'worlds', source: { type: 'git', url: address } });
   });
-  after(() => fs.rmSync(address, { recursive: true, force: true }));
+  after(() => removeFolder(address));
 
   test('the open page offers it after the upgrade, says where it comes from and serves its files as it serves those of hb', async (t) => {
     setComponent(mill.dir, 'pond', { enabled: false }); await mill.upgrade();

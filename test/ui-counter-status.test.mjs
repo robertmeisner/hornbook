@@ -7,12 +7,13 @@ import { ownRunsReader, runningCount } from '../src/ui-own-runs.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { writeJson } from '../src/util.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { T0, runObject } from './ui-workflow-helpers.mjs';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-counter-'));
-  t.after(() => fs.rmSync(root, { recursive: true }));
+  t.after(() => removeFolder(root));
   const projects = ['shop', 'lab'].map(key => ({ key, name: key, dir: path.join(root, key) }));
   const bar = async (shop, lab) => {
     const all = Boolean(lab);
@@ -58,7 +59,7 @@ test('only a live local upgrade appears in the project and combined headers', as
 // count alone; an older one its last known count and its age, and nothing else on the page is taken from it.
 test('a list of 20 seconds shows only its count, one of 5 minutes its last known count and its age', async t => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-counter-age-'));
-  t.after(() => fs.rmSync(dir, { recursive: true }));
+  t.after(() => removeFolder(dir));
   const shop = { key: 'shop', name: 'shop', dir }, lab = { key: 'lab', name: 'lab', dir: path.join(dir, 'lab') };
   const run = (n, status) => runObject({ id: `0000000${n}-0000-4000-8000-000000000001`, status, origin: dir, codebase: { id: 'cb1' }, startedAt: 0 });
   let clock = T0, broken = false;

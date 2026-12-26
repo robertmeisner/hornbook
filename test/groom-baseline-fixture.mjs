@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { importCommits } from './backlog-helpers.mjs';
 import * as archon from '../src/archon.mjs';
@@ -76,7 +77,7 @@ export const execution = () => ({ node: process.version, platform: process.platf
 export const journalFile = (run) => path.join(integrationDir, `${run}.json`);
 export const gitTry = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true });
 export function clearIntegration() {
-  fs.rmSync(integrationDir, { recursive: true, force: true });
+  removeFolder(integrationDir);
   execFileSync('git', ['update-ref', '--stdin'], { cwd: repo, input: 'delete refs/heads/hb/backlog\ndelete refs/remotes/origin/hb/backlog\n', windowsHide: true });
 }
 // The ledger receipt files, written with one git fast-import as the backlog helpers build a synthetic history.
@@ -137,4 +138,4 @@ export async function groom(config, options) {
 }
 export const settled = async (g) => ({ ...g, proc: await g.done, result: fs.existsSync(g.file) ? json(g.file) : null });
 
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => removeFolder(tmp));

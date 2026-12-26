@@ -3,11 +3,12 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const guard = path.resolve(import.meta.dirname, '../components/hb-read-guard/hooks/guard.mjs');
 const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-read-guard-'));
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => removeFolder(tmp));
 
 const hook = (input, env = {}) => spawnSync(process.execPath, [guard], {
   input: JSON.stringify({ tool_input: input }),

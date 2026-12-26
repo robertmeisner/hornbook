@@ -13,6 +13,7 @@ import { monitorStatus } from '../src/pump-monitor.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
 import { hashFile, writeFile, writeJson } from '../src/util.mjs';
 import { makeReady, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -139,7 +140,7 @@ test('wiring: hb brief takes the wait and the usage limit from its own reads', (
   const held = first();
   assert.match(held.reason, /claude, the account builds use, is at its usage limit until/);
   assert.doesNotMatch(JSON.stringify(held), START);
-  fs.rmSync(home, { recursive: true, force: true });
+  removeFolder(home);
 });
 
 test('the limit is read on the accounts of the profile the builds use, not on the account of the shell', async () => {
@@ -194,5 +195,5 @@ test('the limit is read on the accounts of the profile the builds use, not on th
   held(first('main', read('idle')), 'main');
   // The pump command the move prints names no profile, so a stopped pump's last one does not count.
   assert.equal(first('second', pumped('stopped')).command, 'hb pump --as claude:coord --detach');
-  fs.rmSync(home, { recursive: true, force: true });
+  removeFolder(home);
 });

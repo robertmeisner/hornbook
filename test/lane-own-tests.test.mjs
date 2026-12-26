@@ -10,6 +10,7 @@ import test from 'node:test';
 import { laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
 import { ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { COORD, fixture, checksRun } from './lane-fixture.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // Every case but the slot case runs without waiting for a slot (docs/testing.md).
@@ -105,7 +106,7 @@ test('the own test file runs under the lane\'s slot', () => {
   let checked;
   try { checked = laneCheck(p.project); } finally {
     for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-    fs.rmSync(home, { recursive: true, force: true });
+    removeFolder(home);
   }
   assert.equal(checked.ok, true, checked.lines.join('\n'));
   assert.deepEqual(own(p).map((e) => [e.id, e.admitted]), [[FILE, '1']]);

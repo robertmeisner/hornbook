@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -57,7 +58,7 @@ test('AC 4: the pack lists the matching files with their lines, the test naming 
     assert.match(pack, /Test files are named `\*\.test\.mjs` under `test\/` \(1 found\)\./);
     assert.match(pack, /`npm test` \(checks\.test in harness\.json\)/);
     assert.match(res.stdout, /^context-pack: \d+ of \d+ file\(s\), tests \*\.test\.mjs, check npm test$/m);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('AC 4: the pack is always written, and each list it cannot fill says so', () => {
@@ -81,7 +82,7 @@ test('AC 4: the pack is always written, and each list it cannot fill says so', (
     assert.match(pack, /^The repository's test-file naming convention is unknown: no test file named in a common pattern was found\.$/m);
     assert.doesNotMatch(pack, /Test files are named `helpers\.mjs`/);
     assert.match(pack, /^The project's manifest names no check command\.$/m);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('AC 4: a gitignored env file and a key file never reach the pack', () => {
@@ -106,7 +107,7 @@ test('AC 4: a gitignored env file and a key file never reach the pack', () => {
     assert.doesNotMatch(pack, /`\.env`|`id_rsa`/, 'an ignored env file or a key file is never listed');
     assert.match(pack, /^- `src\/payments\.mjs`$/m, 'a tracked file still matches');
     assert.doesNotMatch(res.stdout, /sk_live_secretvalue/, 'the summary line names no secret');
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('AC 4: a tracked symbolic link is never read, so its target cannot reach the pack', { skip: !canLink && 'symlinks need a privilege here' }, () => {
@@ -127,7 +128,7 @@ test('AC 4: a tracked symbolic link is never read, so its target cannot reach th
     const pack = fs.readFileSync(path.join(art, 'context-pack.md'), 'utf8');
     assert.match(pack, /^- `src\/payments\.mjs`$/m, 'a tracked regular file still matches');
     assert.doesNotMatch(pack, /notes\.txt|secretvalue/, 'a tracked link and its target never reach the pack');
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('AC 4: the groom runs the pack before the cycle with no model call, and the draft reads it first', () => {

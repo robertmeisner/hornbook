@@ -158,7 +158,7 @@ test('DH-2898: each kind of record hb writes has words of its own, and a build l
     'fast-lane': 'Fast lane chosen or declined', 'fast-lane-diff': 'Change confirmed small enough for the fast lane',
     'path-change': 'Planned files changed', 'role-change': 'Roles changed', interpretation: 'Meaning of the task settled',
     close: 'Closed', reopen: 'Reopened', fixes: 'Repairs a defect of another task', answer: "A reviewer's question answered",
-    landing: 'Later arrival on another branch', 'groom-hold': 'Hold on refinement set or lifted', 'start-hold': 'Hold on the start set or lifted', 'land-yes': 'Yes given to landing',
+    landing: 'Later arrival on another branch', 'groom-hold': 'Hold on refinement set or lifted', 'start-hold': 'Hold on the start set or lifted', 'still-waits': 'Reason to wait checked: it still holds', 'land-yes': 'Yes given to landing',
     evidence: 'Evidence kept', redaction: 'Private details removed from the records',
     review: 'Review: recorded no verdict', verify: 'Landed', direct: 'Landed', checkpoint: 'Paused', 'scope-change': 'Returned: scope change',
   };

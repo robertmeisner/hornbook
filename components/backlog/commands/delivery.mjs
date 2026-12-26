@@ -725,6 +725,22 @@ export default {
       : `${id} is held from the pump's READY approval and the automatic claim (${reason})${until ? ` until ${until} is DONE` : ''}; clear it with hb task start-hold ${id} --clear --reason "<why>"`);
   },
 
+  // Somebody checked why a paused or held task waits and the reason still holds (DH-2978), so hb brief leaves the task out
+  // of its long waits for a week. It moves nothing: the pause or hold, its reason and its start stay as they are.
+  'still-waits'(opts) {
+    const id = opts._[0];
+    const reason = typeof opts.reason === 'string' ? scrub(opts.reason).replace(/\s+/g, ' ').trim() : '';
+    if (!id || !reason) throw new Error('usage: still-waits <id> --reason "<one sentence>" --as <coordinator or PO>');
+    const actor = makeActor(opts, call.env);
+    write(opts, actor, (model) => {
+      const d = model.derived(task(model, id).id);
+      decides(model, id, actor, ['coordinator', 'po'], 'record a check of why it waits for');
+      if (ended(d.stage) || !(d.condition === 'PAUSED' || d.groomHold || d.startHold)) throw refuse(`${id} is neither paused nor held, so it has no reason to check; nothing recorded`);
+      return { message: `Check why ${id} waits`, changes: [newReceipt('still-waits', id, { reason }, actor, coordinatorFor(model, task(model, id), actor.id) ? 'coordinator' : 'po')] };
+    });
+    print(opts, { id, type: 'still-waits', reason }, `recorded that ${id} still waits (${reason}); hb brief names it again after a week`);
+  },
+
   // Prepare an object only; the host pushes it together with the integration ref under leases.
   'integration-fence'(opts) {
     guardWrite();

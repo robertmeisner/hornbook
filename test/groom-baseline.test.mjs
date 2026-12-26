@@ -100,7 +100,7 @@ test('with check tiers a fresh groom runs the setup and the quick tier only and 
     assert.equal(count(), middle);
   } finally {
     fs.rmSync(path.join(shared, 'check-tiers.json'), { force: true });
-    clearIntegration();
+    clearIntegration({ step: false });
   }
 });
 
@@ -136,7 +136,7 @@ test('with check tiers an integration or lane pass of tiers.full is reused as th
     }
   } finally {
     fs.rmSync(path.join(shared, 'check-tiers.json'), { force: true });
-    clearIntegration();
+    clearIntegration({ step: false });
   }
 });
 
@@ -242,7 +242,7 @@ test('DH-869 integration and lane setup copies survive a groom reuse chain', () 
       assert.equal(hash(path.join(chained.art, 'groom-baseline/check-setup.log')), setup.outputSha256);
       assert.equal(count(), before);
     }
-  } finally { clearIntegration(); }
+  } finally { clearIntegration({ step: false }); }
 });
 
 
@@ -301,5 +301,5 @@ test('DH-870 controlled groom and all adoption records keep literal bytes', asyn
       assert.equal(fs.readFileSync(r.file, 'utf8'), JSON.stringify(expected, null, 2) + '\n');
       assert.deepEqual(fs.readFileSync(path.join(r.art, 'groom-baseline', entry.log)), fs.readFileSync(path.join(repo, j.hostChecks[0].output)));
     }
-  } finally { clearIntegration(); }
+  } finally { clearIntegration({ step: false }); }
 });

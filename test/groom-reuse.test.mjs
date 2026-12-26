@@ -124,7 +124,7 @@ test('a matching finished integration is reused without running checks and names
     const node = { nodeId: 'baseline-check', state: 'completed', outputPreview: r.proc.stdout.trim() };
     assert.ok(archon.groomBaselineEvidence([node], r.art));
     assert.ok(record(r));
-  } finally { clearIntegration(); }
+  } finally { clearIntegration({ step: false }); }
 });
 
 test('a groom run from a linked worktree reads the journal and ledger in the main checkout', () => {
@@ -145,7 +145,7 @@ test('a groom run from a linked worktree reads the journal and ledger in the mai
   } finally {
     gitTry('worktree', 'remove', '--force', wt);
     removeFolder(wt);
-    clearIntegration();
+    clearIntegration({ step: false });
   }
 });
 
@@ -172,7 +172,7 @@ test('a closed lane whose checks passed on the baseline is reused, and its sourc
     const untouched = run({ other: [...command, 'lane-fresh'] });
     const fresh = archon.groomBaselineEvidence([{ nodeId: 'baseline-check', state: 'completed', outputPreview: untouched.proc.stdout.trim() }], untouched.art);
     assert.equal(fresh.source, 'fresh'); assert.equal(fresh.run, null);
-  } finally { clearIntegration(); }
+  } finally { clearIntegration({ step: false }); }
 });
 
 test('a partly landed lane counts through its landed steps that were not given up', () => {
@@ -185,7 +185,7 @@ test('a partly landed lane counts through its landed steps that were not given u
     const r = run(checks);
     assert.equal(r.result.reusedSource, 'lane');
     assert.equal(count(), before);
-  } finally { clearIntegration(); }
+  } finally { clearIntegration({ step: false }); }
 });
 
 test('a lane pass is not reused without a matching receipt or when head, release, checks, contract or a log differs', () => {
@@ -221,5 +221,5 @@ test('a lane pass is not reused without a matching receipt or when head, release
     fresh((f) => { fs.appendFileSync(path.join(repo, f.lane.result.records[0].output), 'altered'); });
     // A lane that is still open has only current.json.
     fresh((f) => { fs.renameSync(path.join(integrationDir, 'lane', f.lane.id, 'lane.json'), path.join(integrationDir, 'lane', 'current.json')); f.lane = { ...f.lane, id: 'x' }; });
-  } finally { clearIntegration(); }
+  } finally { clearIntegration({ step: false }); }
 });

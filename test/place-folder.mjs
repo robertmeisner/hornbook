@@ -6,8 +6,8 @@ import { removeFolder } from './remove-folder.mjs';
 
 export function placeFolder(t, home) {
   const dir = lockDirectory({ HB_HOME: home });
-  const clear = () => removeFolder(dir);
-  t.after(clear);
+  const clear = () => removeFolder(dir, { step: true });
+  t.after(() => removeFolder(dir));
   fs.mkdirSync(dir, { recursive: true });
   const me = { pid: process.pid, start: processStart(process.pid) };
   let count = 0;

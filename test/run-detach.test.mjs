@@ -122,7 +122,7 @@ const peer = (role, launcher) => until(() => {
 
 // Everything a test starts is ended at its end, so no process or folder is left behind. Each record a started process
 // wrote about itself in STATE is ended separately, even after an assertion failed; the supervisor records itself too.
-const cleanup = async () => {
+const endAll = async (options) => {
   const files = fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((f) => f.endsWith('.pid')).map((f) => path.join(STATE, f)) : [];
   for (const file of files) {
     try {
@@ -136,14 +136,17 @@ const cleanup = async () => {
   // A process an earlier case started may still be recording the same run id; the next hb run --check would wait 60 s
   // for its record lock and refuse (DH-1445), so wait here, and fail naming the holder if it never lets go.
   await clearRecordLocks(p);
-  removeFolder(path.join(root, 'arch'));
+  removeFolder(path.join(root, 'arch'), options);
   resetStandInDirectory(fs, STATE);
   publishStandInState(fs, STATE, { runs: [] });
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   const dir = path.join(p, '.harness');
   if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) if (f.startsWith('last-run-')) fs.rmSync(path.join(dir, f), { force: true });
 };
-beforeEach(cleanup);
+// A hook hands its function the test context, so neither of these takes an argument.
+const cleanup = () => endAll();
+const cleanStart = () => endAll({ step: true }); // the next case needs the run files of the last one gone
+beforeEach(cleanStart);
 
 const launch = (workflow = 'hornbook-selftest', opts = {}) => launchDetached(p, workflow, 'x', { noWorktree: true, actor: 'claude:test', timing: FAST, ...opts });
 
@@ -591,7 +594,7 @@ test('a default CLI launch survives its session and a later check records comple
 // session gone and no --check call.
 test('a supervisor outside the launching session\'s process tree survives its kill and records the ended run', { skip: process.platform !== 'linux' }, async (t) => {
   t.after(cleanup);
-  await cleanup();
+  await cleanStart();
   // The status read hangs, so hb stays in the launcher while the session is killed: the launch is never confirmed here.
   flag('get.hang');
   const wrapper = await launchThroughSession(t, ['--as', 'claude:test']);
@@ -624,7 +627,7 @@ test('a supervisor outside the launching session\'s process tree survives its ki
 // AC #2, managed part: a task run recorded by its supervisor also writes its task run receipt.
 test('the supervisor records a managed task run and its task run receipt', async (t) => {
   t.after(cleanup);
-  await cleanup();
+  await cleanStart();
   const { project } = setup();
   fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
   fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
@@ -675,7 +678,7 @@ test('the supervisor records a managed task run and its task run receipt', async
 // DoD #1: a run whose supervisor was killed is recorded by `hb run --check` with no extra flags.
 test('a run whose supervisor was killed is recorded by hb run --check with no extra flags', { skip: process.platform === 'win32' }, async (t) => {
   t.after(cleanup);
-  await cleanup();
+  await cleanStart();
   const r = await launch();
   assert.ok(r.started, JSON.stringify(r));
   const run = await peer('run');

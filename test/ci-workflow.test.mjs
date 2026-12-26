@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { ciJobs } from './ci-jobs.mjs';
 
 const yml = fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8').replace(/^\s*#.*$/gm, '');
 const smoke = fs.readFileSync(new URL('../scripts/ci-smoke.mjs', import.meta.url), 'utf8');
@@ -12,8 +13,9 @@ test('only manual dispatch can request hosted CI', () => {
 });
 
 const jobs = block('jobs');
-const matrix = jobs.match(/^        os: \$\{\{ fromJSON\(inputs\.full && '([^']+)' \|\| '([^']+)'\) \}\}$/m);
-const parts = jobs.match(/^        part: \[(.+)\]$/m);
+// The names GitHub shows for a list of jobs, and those of parts 1 to n of n on one system.
+const names = (list) => list.map(({ os, part }) => `test (${os}, ${part})`).sort();
+const parts = (os, n) => Array.from({ length: n }, (_, i) => `test (${os}-latest, ${i + 1}/${n})`);
 // The suite step runs the part of its own job (DH-2754).
 const SUITE = /^        run: npm test -- --part=\$\{\{ matrix\.part \}\}$/m;
 
@@ -26,26 +28,24 @@ test('absent or false options skip the only job before runner allocation', () =>
 test('macos=true alone selects only macOS, advisory, with full history', () => {
   assert.match(jobs, /fetch-depth: 0$/m);
   assert.match(jobs, /node-version: 24$/m);
-  assert.ok(matrix);
-  assert.deepEqual(JSON.parse(matrix[2]), ['macos-latest']);
+  assert.deepEqual(names(ciJobs()?.mac ?? []), parts('macos', 5).sort());
   assert.match(jobs, /^    continue-on-error: \$\{\{ !inputs\.full \}\}$/m);
 });
 
-test('full=true selects exactly three systems regardless of macos', () => {
+test('full=true shares the suite among ten Windows, five macOS and three Linux jobs regardless of macos', () => {
   assert.match(block('on'), /^      full:\n(?:        .*\n)*?        type: boolean\n        default: false$/m);
   assert.deepEqual(jobs.match(/^    runs-on: .*$/gm), ['    runs-on: ${{ matrix.os }}']);
-  assert.ok(matrix);
-  assert.deepEqual(JSON.parse(matrix[1]), ['ubuntu-latest', 'windows-latest', 'macos-latest']);
+  const full = names(ciJobs()?.full ?? []);
+  assert.deepEqual(full, [...parts('windows', 10), ...parts('macos', 5), ...parts('ubuntu', 3)].sort());
+  // GitHub's free plan runs at most five macOS jobs and 20 jobs in all at once: more would only wait.
+  assert.ok(full.filter((name) => name.includes('macos')).length <= 5 && full.length <= 20);
 });
 
-test('every system runs all parts of the suite, one job each', () => {
-  assert.ok(parts, 'the matrix has no parts');
-  const list = parts[1].split(', ');
-  // GitHub runs at most five macOS jobs at once.
-  assert.ok(list.length >= 2 && list.length <= 5, `${list.length} parts`);
-  assert.deepEqual(list, list.map((_, i) => `${i + 1}/${list.length}`));
-  // The systems and the parts are the whole matrix: no include or exclude adds or drops a job.
-  assert.equal(jobs.match(/^      matrix:\n((?:        .*\n)+)/m)?.[1], `${matrix[0]}\n${parts[0]}\n`);
+test('the lists of jobs are the whole matrix, and each job is named after its system and part and runs that part', () => {
+  // No other key of the matrix adds or drops a job.
+  assert.deepEqual(jobs.match(/^      matrix:\n((?:        .*\n)+)/m)?.[1].match(/^ {8}\S.*$/gm), ['        include: >-']);
+  // The release check and the guide know the jobs by these names.
+  assert.deepEqual(jobs.match(/^    name: .*$/gm), ['    name: test (${{ matrix.os }}, ${{ matrix.part }})']);
   assert.match(jobs.split(/^ {6}- /m).find((step) => step.startsWith('name: npm test\n')), SUITE);
 });
 

@@ -37,7 +37,12 @@ test('each project has a row with its values and their links, also one that is c
   for (const [key, values] of Object.entries(summary)) {
     assert.deepEqual(['waiting', 'running', 'paused', 'done'].map((name) => number(of(html, key, name))), values, key);
     assert.deepEqual(['', 'waiting', 'running', 'paused', 'done', 'stage:READY'].map((name) => of(html, key, name).href), ['live', 'tasks', 'workflows', 'workflows', 'live#part-done', 'tasks?layout=board#stage-READY'].map((rel) => `/p/${key}/${rel}`), key);
-    for (const [stage, count] of Object.entries(stages[key])) assert.equal(number(of(html, key, `stage:${stage}`)), String(count), `${key} at ${stage}`);
+    for (const [stage, count] of Object.entries(stages[key])) {
+      const { says, href } = of(html, key, `stage:${stage}`);
+      assert.deepEqual([number({ says }), href], [String(count), `/p/${key}/tasks?layout=board#stage-${stage}`], `${key} at ${stage}`);
+    }
+    const quiet = [...rowOf(html, key).matchAll(/<li data-stage="(\w+)"[^>]*><a class="[^"]*\bstrip-zero\b/g)].map((m) => m[1]);
+    assert.deepEqual(quiet, Object.keys(stages[key]).filter((stage) => !stages[key][stage]), `${key}: every zero and nothing else is quiet`);
   }
   assert.match(of(html, 'shop', 'running').says, /1 run · 1 landing$/);
   assert.match(of(html, 'shop', 'stage:READY').says, /piles up here/);

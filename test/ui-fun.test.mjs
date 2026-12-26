@@ -2,8 +2,10 @@
 // addresses lead to it (DH-2947); its first state stands in the page, what failed or waits for a person first; nothing is
 // loaded from outside, no name outside its fixed list is served, and what cannot be read is named and never guessed.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { draw } from '../src/ui-assets/fun/draw.mjs';
+import { statePath } from '../src/names.mjs';
 import { stateAt } from '../src/ui-assets/fun/past.mjs';
 import { readPump } from '../src/ui-pump.mjs';
 import { ID, clock, partOf, project, row, said, serve, thingIn } from './ui-fun-fixture.mjs';
@@ -139,7 +141,10 @@ test('what cannot be read is named, and the rest is still shown', async (t) => {
   torn.work(2, 'DH-3', { listed: false, minutes: 0 });
   const bare = project('bare', time, { tasks: TASKS });
   bare.landing('lane-1', ['DH-2'], { minutes: 6, commands: [] });
-  const page = await serve(t, time, [dark, torn, bare, project('lost', time, { tasks: null })]);
+  const lost = project('lost', time, { tasks: null });
+  lost.landing('lane-1', ['DH-2']);
+  fs.truncateSync(statePath(lost.dir, 'integration/lane/current.json'), 9);
+  const page = await serve(t, time, [dark, torn, bare, lost]);
   const { status, body } = await page.get('/live');
   assert.equal(status, 200);
   const answer = await page.now();
@@ -148,6 +153,7 @@ test('what cannot be read is named, and the rest is still shown', async (t) => {
   assert.ok(of('dark').unknown.some((x) => /runs are not known/.test(x)));
   assert.match(text(body), /dark.{0,40}runs are not known/i);
   assert.match(partOf(body, 'first'), /<a href="\/p\/lost\/tasks">lost: its backlog cannot be read<\/a>/, 'and that line leads to the page that names the reason');
+  assert.ok(of('lost').unknown.some((x) => /landing is not known, as its record cannot be read/i.test(x)), 'a torn landing record is not "no landing"');
   assert.ok(!inside(body).includes('/a/secret') && !JSON.stringify(answer).includes('/a/secret'), 'no path is answered');
   assert.deepEqual(of('torn').runs.map((r) => r.id).sort(), [ID(1), ID(2)]);
   assert.deepEqual([of('torn').runs[0].model, of('torn').runs[0].effort], [null, null], 'no record names the model');

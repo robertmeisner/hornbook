@@ -1,7 +1,8 @@
 // The helpers the hb ui views share for a project's task list (DH-1226; the Backlog view itself folded into Tasks,
 // DH-1440): the task list read every view shares, the fold, the ledger toggle, a waiting item's sentence, a task's age
 // and the error view every ledger-reading view shows for a project that cannot be read.
-import { escapeHtml as escape } from './ui-components.mjs';
+import { checkText } from '../components/backlog/lib/after-landing-wait.mjs';
+import { dateText, escapeHtml as escape } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
 
 // The task list at the page's ledger revision, one argument list for every view so the page reads it once.
@@ -28,10 +29,12 @@ export const ledgerToggle = (project) => `<details class="ledger-more"><summary>
 
 // A waiting item as one plain sentence after its task id: whom it waits on and for what. The report's instruction
 // for agents (" — write the decision ... hb task save ...") is cut off; the report itself is unchanged. An item from
-// an older task script names no `waitsOn` and reads by role.
+// an older task script names no `waitsOn` and reads by role. DH-2984: an item that waits for a check after the landing
+// (`check`, or `until` while its time runs) names that check, not the person or agent who cannot act on it yet.
 const ASKED = { Decision: 'a decision from the owner or PO', 'PO approval': 'PO approval', Acceptance: 'acceptance by the owner' };
 const FOR = { Decision: 'a decision', 'PO approval': 'PO approval', Acceptance: 'acceptance', 'Fast lane': 'the short or the full route', Split: 'a split', 'Pump request': 'the pump' };
-export function needsText({ outcome, result, waitsOn }) {
+export function needsText({ outcome, result, waitsOn, ...item }) {
+  if (item.check || item.until) return checkText(item.check ?? item, dateText);
   const what = String(result ?? '').split(' — write the decision')[0];
   if (waitsOn) return `waits on ${waitsOn} for ${FOR[outcome] ?? outcome ?? 'something'}: ${what}`;
   return ASKED[outcome] ? `waits for ${ASKED[outcome]}: ${what}` : `${outcome ?? ''}: ${what}`;

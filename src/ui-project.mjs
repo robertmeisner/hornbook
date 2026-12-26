@@ -106,7 +106,7 @@ export function loadProject(project, now) {
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   project.ledger = report.ledger;
   project.backlog = backlogIdentity(project.dir);
-  Object.assign(project, splitWaiting(report.needsYou ?? []));
+  Object.assign(project, waitsOf(report));
   project.done = report.done ?? [];
 }
 
@@ -120,7 +120,7 @@ export function pinProject(project) {
   const kept = ledgerTip(project);
   const ledger = kept ?? fetchLedger(project.dir, route);
   if (!ledger) throw new Error('its ledger has no revision to read');
-  Object.assign(project, { ledger, backlog: backlogIdentity(project.dir), needsYou: [], agentQueue: [], done: [] });
+  Object.assign(project, { ledger, backlog: backlogIdentity(project.dir), ...waitsOf({}), done: [] });
   return kept ? fetchedAt(project) : null;
 }
 // When hb last fetched the project's ledger, in any process (epoch ms, 0 when unknown).
@@ -139,7 +139,7 @@ export async function startReport(project, { read, now, warm, idle }) {
   const report = await read(project, ['report', '--no-fetch', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   if (report.ledger !== project.ledger) return moveTo(project, report, { warm, idle });
-  Object.assign(project, splitWaiting(report.needsYou ?? []), { done: report.done ?? [] });
+  Object.assign(project, waitsOf(report), { done: report.done ?? [] });
   return project.ledger;
 }
 
@@ -148,6 +148,9 @@ export async function startReport(project, { read, now, warm, idle }) {
 export function splitWaiting(items) {
   return { needsYou: items.filter((i) => i.person !== false), agentQueue: items.filter((i) => i.person === false) };
 }
+// DH-2984: the same with `waiting`, the delivered tasks whose check after the landing waits for its time (none from an
+// older task script): they wait on nobody, so no list and no count of what waits on somebody holds them.
+const waitsOf = (report) => ({ ...splitWaiting(report.needsYou ?? []), waiting: report.waiting ?? [] });
 
 // DH-1399: the project's local ledger tip, with no fetch. The ref listing is read afresh, because refs() keeps one
 // listing per process and other hb commands move the ref while the page runs.
@@ -160,13 +163,19 @@ export function ledgerTip(project) {
 // the views on a copy of the project that carries the new revision and shares the kept reads and the reader; once no
 // request is in flight (`idle`), the new revision replaces the old one in one step and the old revision's reads are
 // dropped. Returns the new revision, or null when there is none. A failure throws and leaves the old views answering.
+// DH-2984: a wait that ended moves its task among those that wait on somebody without a new revision, so the report alone
+// is read again then, once per end.
 export async function refreshProject(project, { tipOf, read, now, warm, idle }) {
   const at = tipOf(project);
-  if (!at || at === project.ledger) return null;
+  const ended = (project.waiting ?? []).some((w) => Date.parse(w.until) <= (now ? Date.parse(now) : Date.now()));
+  if (!at || (at === project.ledger && !ended)) return null;
   // DH-1567: the refresh reads through the project's second worker, so the page's own reads never wait behind it.
   const report = await read(aside(project), ['report', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
-  if (report.ledger === project.ledger) return null;
+  if (report.ledger === project.ledger) {
+    Object.assign(project, waitsOf(report));
+    return null;
+  }
   return moveTo(project, report, { warm, idle });
 }
 
@@ -174,11 +183,11 @@ export async function refreshProject(project, { tipOf, read, now, warm, idle }) 
 // request is in flight, moves the project to that revision in one step and drops the old revision's reads.
 async function moveTo(project, report, { warm, idle }) {
   project.reads ??= new Map();
-  const next = aside(project, { ledger: report.ledger, ...splitWaiting(report.needsYou ?? []), done: report.done ?? [], decisionData: null });
+  const next = aside(project, { ledger: report.ledger, ...waitsOf(report), done: report.done ?? [], decisionData: null });
   await warm(next);
   await idle();
   const old = project.ledger;
-  Object.assign(project, { ledger: next.ledger, needsYou: next.needsYou, agentQueue: next.agentQueue, done: next.done, decisionData: null });
+  Object.assign(project, { ledger: next.ledger, needsYou: next.needsYou, agentQueue: next.agentQueue, waiting: next.waiting, done: next.done, decisionData: null });
   adoptAside(project);
   dropReads(project, old);
   dropLessons(project, old);

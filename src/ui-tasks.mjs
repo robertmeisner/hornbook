@@ -19,7 +19,7 @@ import { findTasks } from './ui-find.mjs';
 import { historyCard, historyRuns, settledLine } from './ui-history.mjs';
 import { laneState } from './lane.mjs';
 import { LONG_TEXT_STYLE, itemText } from './ui-long-text.mjs';
-import { cut, nextStep, nextSteps, showRow, waitText } from './ui-next.mjs';
+import { cut, nextStep, nextSteps, showRow, waitText, waitingItems } from './ui-next.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { runRecordReader } from './runs.mjs';
@@ -189,7 +189,7 @@ function factsRow(project, show, href, tasks, now, rows) {
   const link = (id) => `<a href="${esc(href({ task: id }))}">${esc(id)}</a>`;
   const deps = show.meta?.dependencies ?? [];
   const children = show.derived?.children ?? [];
-  const line = nextStep(showRow(show), { waiting: [...(project.needsYou ?? []), ...(project.agentQueue ?? [])], stages: new Map(tasks.map((t) => [t.id, t.stage])), now })?.line ?? '';
+  const line = nextStep(showRow(show), { waiting: waitingItems(project), stages: new Map(tasks.map((t) => [t.id, t.stage])), now })?.line ?? '';
   const claimant = show.derived?.claim?.actor?.id;
   const stage = show.derived?.stage;
   const settled = FINISHED.has(stage) ? settledLine(rows, now) : '';

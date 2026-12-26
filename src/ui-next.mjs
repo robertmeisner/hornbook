@@ -67,7 +67,7 @@ function refineStep({ groomHold: hold, declined, regrill, coordinator }) {
   return coordinator ? `waits on ${coordinator} for ${what}` : `waits for ${what}`;
 }
 
-// row: a row of `hb task list`, or showRow; waiting: the project's items that wait on a person or an agent; stages: the
+// row: a row of `hb task list`, or showRow; waiting: waitingItems of the project; stages: the
 // stage of each task the page knows, by id; now: ms. Returns { line, short }, or null when nothing comes next.
 export function nextStep(row, { waiting = [], stages = new Map(), now = Date.now() } = {}) {
   if (ENDED.has(row.stage)) return null;
@@ -78,9 +78,12 @@ export function nextStep(row, { waiting = [], stages = new Map(), now = Date.now
   return Object.hasOwn(STEPS, row.stage ?? '') ? both(STEPS[row.stage](row, stages)) : null;
 }
 
+// Every item of a project's report that says what a task waits for: a person, an agent or a time (DH-2984).
+export const waitingItems = (project) => [...(project.needsYou ?? []), ...(project.agentQueue ?? []), ...(project.waiting ?? [])];
+
 // nextStep for every card of a page: its waiting items and the stages of its rows are gathered once.
 export function nextSteps(project, rows, now) {
-  const waiting = [...(project.needsYou ?? []), ...(project.agentQueue ?? [])];
+  const waiting = waitingItems(project);
   const stages = new Map(rows.map((t) => [t.id, t.stage]));
   return (row) => nextStep(row, { waiting, stages, now });
 }

@@ -4,13 +4,14 @@
 // What cannot be read is null and named in `unknown`; no log text, path, error text or cost is answered.
 import { heavyCheckSettings, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { STATUSES } from '../components/backlog/lib/format.mjs';
-import { listArgs } from './ui-backlog.mjs';
+import { listArgs, needsText } from './ui-backlog.mjs';
 import { repeatsBacklog } from './ui-components.mjs';
 import { landingReader } from './ui-fun-landing.mjs';
 import { othersOf, projectFacts, reportsReader, unlisted } from './ui-fun-projects.mjs';
 import { runsReader } from './ui-fun-runs.mjs';
 import { KEPT_MS, LATELY_MS, releaseReader, stepsReader } from './ui-fun-watch.mjs';
-import { ACTIONS } from './ui-overview-facts.mjs';
+import { cut, waitingItems } from './ui-next.mjs';
+import { actionOf } from './ui-overview-facts.mjs';
 import { allArgs } from './ui-tasks.mjs';
 
 // How long the first look waits for a project that is still being read, and a later one while the last answer stands.
@@ -67,14 +68,16 @@ export function nowReader(state) {
     else if (pending) unknown.push('what waits for a person there is still being read');
     const ready = pending ? null : tasks; // the history of a project that is still being read is not asked for
     const titles = new Map((tasks ? own.list : []).map((t) => [t.id, t.title]));
-    const waits = (project.needsYou ?? []).map((i) => ({ task: i.id, what: ACTIONS[i.outcome] ?? i.outcome ?? 'look at it', media: facts.media(i.id) }));
+    // DH-2984: a delivered task that waits for a check says so, and nobody holds it: the agent that built it is done.
+    const checks = new Map(waitingItems(project).filter((i) => i.check || i.until).map((i) => [i.id, cut(needsText(i))]));
+    const waits = (project.needsYou ?? []).map((i) => ({ task: i.id, what: actionOf(i) ?? 'look at it', media: facts.media(i.id), ...(i.check && { says: checks.get(i.id) }) }));
     return {
       key: project.key, name: project.name, release: release ?? project.release ?? null,
       // The first checkout of the same backlog, which tells what stands in it.
       sameAs: (repeatsBacklog(project, state.projects) && state.projects.find((p) => !p.error && p.backlog === project.backlog)?.name) || null,
       waiting: project.error || pending ? null : waits.length, waits,
       stages: tasks && Object.fromEntries(STATUSES.filter((s) => s !== 'DONE').map((s) => [s, tasks.filter((t) => t.stage === s).length])),
-      tasks: tasks && tasks.map((t) => ({ id: t.id, title: t.title ?? null, stage: t.stage, priority: t.priority ?? null, holder: t.claimant ?? null })),
+      tasks: tasks && tasks.map((t) => ({ id: t.id, title: t.title ?? null, stage: t.stage, priority: t.priority ?? null, holder: checks.has(t.id) ? null : t.claimant ?? null, ...(checks.has(t.id) && { wait: checks.get(t.id) }) })),
       runs: runs?.map(({ begun, ...r }) => ({ ...r, title: titles.get(r.task) ?? null, over: facts.over({ ...r, begun }) })) ?? null, landing,
       facts: {
         done: project.error || pending ? null : (project.done ?? []).length, pile: facts.pile(ready), others: othersOf(project, sources),

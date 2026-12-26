@@ -46,7 +46,7 @@ export function first({ projects }) {
     ...each((p) => (landingNow(p)?.failed && !p.landing.failures.length ? [{ kind: 'failed', key: `failed:${p.landing.id}`, landing: p.landing.id, text: `The check of the landing of ${list(p.landing.tasks)} failed` }] : [])),
     ...each((p) => failedRuns(p).map((e) => ({ kind: 'failed', key: `failed:${e.id}`, run: e.id, text: `${about(e)} ${e.says}` }))),
     ...each((p) => stopped(p).map((r) => ({ kind: 'stopped', key: `run:${r.id}`, run: r.id, text: `${r.kind}${r.task ? ` of ${r.task}` : ''} has stopped. ${r.stopped}` }))),
-    ...each((p) => p.waits.map((w) => ({ kind: 'waits', key: `waits:${p.key}:${w.task}:${w.what}`, task: w.task, text: `${w.task} waits for a person: ${w.what}`, media: w.media }))),
+    ...each((p) => p.waits.map((w) => ({ kind: 'waits', key: `waits:${p.key}:${w.task}:${w.what}`, task: w.task, check: Boolean(w.says), text: `${w.task} ${w.says ?? `waits for a person: ${w.what}`}`, media: w.media }))),
     ...each((p) => p.unknown.map((text, i) => ({ kind: 'unknown', key: `unknown:${p.key}:${i}`, text: `${p.name}: ${text}` }))),
   ];
 }

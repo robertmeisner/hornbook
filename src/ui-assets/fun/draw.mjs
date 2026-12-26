@@ -54,6 +54,7 @@ const ABOUT_FIRST = {
   failed: 'This did not pass. Next, somebody looks at the reason and repairs it. Its page shows what happened.',
   stopped: 'This agent stands still and goes on by itself, or once somebody has answered. Its page shows what it waits for.',
   waits: 'Nothing goes on with this task until a person has answered. Its page shows what is asked.',
+  check: 'This is in the project and is accepted once the check is made. Its page shows the whole check.',
 };
 // The failed attempts of a day that nothing has settled, as the Overview counts them; the list it leads to shows exactly these.
 export const openFailures = (n) => `${n} open failed attempt${n === 1 ? '' : 's'} in the last 24 hours`;
@@ -69,7 +70,7 @@ export function attention(state, view) {
     const title = run?.title ?? project.tasks?.find((t) => t.id === task)?.title;
     const inner = `<b>${escape(item.text)}${pictures(item.media)}</b>${title ? `<span class="fun-title">${escape(title)}</span>` : ''}${several(state) ? `<span class="fun-quiet">${escape(project.name)}</span>` : ''}`;
     const href = item.run ? runPage(item.project, item.run) : item.landing ? landingPage(item.project, item.landing) : taskPage(item.project, item.task);
-    return `<li data-key="${escape(item.key)}">${thing(`fun-item ${item.kind}`, item.key, href, ABOUT_FIRST[item.kind], `${item.kind === 'stopped' && run ? bot(run) : ''}<span class="fun-words">${inner}</span>`)}</li>`;
+    return `<li data-key="${escape(item.key)}">${thing(`fun-item ${item.kind}`, item.key, href, ABOUT_FIRST[item.check ? 'check' : item.kind], `${item.kind === 'stopped' && run ? bot(run) : ''}<span class="fun-words">${inner}</span>`)}</li>`;
   };
   const dark = items.filter((i) => i.kind === 'unknown'), waits = items.filter((i) => i.kind === 'waits');
   const alarms = items.filter((i) => i.kind !== 'unknown' && i.kind !== 'waits');

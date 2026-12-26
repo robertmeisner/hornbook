@@ -65,8 +65,8 @@ export function flow(state, view) {
   const net = (place) => list.reduce((n, w) => n + (w.to === place ? w.hour.length : 0) - (w.from === place ? w.hour.length : 0), 0);
   const station = (name, i, { what, next, stages }, tasks, count, href) => {
     const more = name === 'Done' ? 0 : net(name), key = `station:${name}`;
-    const token = ({ id, title, stage, priority, holder, project, busy }) => `<li data-key="task:${escape(project.key)}:${escape(id)}">${thing(`fun-token${busy ? ' busy' : ''}`, `task:${project.key}:${id}`, taskPage(project.key, id),
-      `${title ? `${title}. ` : ''}A task${several(state) ? ` of ${project.name}` : ''} at the station ${name}: ${what}.${priority ? ` Its priority is ${priority}.` : ''}${holder ? ` ${holder} holds it.` : ''} Next, ${next}.`,
+    const token = ({ id, title, stage, priority, holder, wait, project, busy }) => `<li data-key="task:${escape(project.key)}:${escape(id)}">${thing(`fun-token${busy ? ' busy' : ''}`, `task:${project.key}:${id}`, taskPage(project.key, id),
+      `${title ? `${title}. ` : ''}A task${several(state) ? ` of ${project.name}` : ''} at the station ${name}: ${what}.${priority ? ` Its priority is ${priority}.` : ''}${wait ? ` It ${wait.replace(/\.$/, '')}.` : holder ? ` ${holder} holds it.` : ''} Next, ${next}.`,
       escape(id), ` data-stage="${escape(stage ?? 'VERIFY')}"`)}</li>`;
     const ul = (items) => (items.length ? `<ul class="fun-tokens">${items.map(token).join('')}</ul>` : '');
     const about = `A station in the life of a task: ${what}.${next ? ` Next, ${next}.` : ''}${count === null ? ' How many tasks stand here is not known.' : ''}${more > 0 ? ` ${more} more than an hour ago.` : ''}`;

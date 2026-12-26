@@ -8,6 +8,7 @@ import { runRecordReader } from './runs.mjs';
 import { taskIdInRun } from './task-launch.mjs';
 import { listArgs } from './ui-backlog.mjs';
 import { ALL_RUNS, ago } from './ui-components.mjs';
+import { cut } from './ui-next.mjs';
 import { runLabel } from './ui-own-runs.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { UNSUCCESSFUL, cancellation, runReason, stoppedStep, taskOfRun } from './ui-run-reason.mjs';
@@ -15,7 +16,9 @@ import { SYSTEMS, reports } from './ui-run-sources.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal } from './ui-workflows.mjs';
 
 // The report's Needs you kinds as one short action line.
-export const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
+const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
+// What a waiting item asks for; DH-2984: a check after the landing that is not made yet names itself.
+export const actionOf = ({ outcome, check }) => (check ? cut(`Check after landing (${check.line}): ${check.text}`) : ACTIONS[outcome] ?? outcome);
 
 // One project's runs in progress as rows (a paused one marked), or the reason a source could not say. DH-1469: the rows
 // come from Archon's run list, so no console started (DH-1373) is no note; a console adds its live step detail.
@@ -131,7 +134,7 @@ export function endedAttempts(p, { journal, listed, active }, now, readRecord = 
     const later = cancelled ? { cancelled } : next?.at > failedAt ? next : done ? { done: true } : null;
     const waiting = (p.needsYou ?? []).find((item) => item.id === task) ?? (p.agentQueue ?? []).find((item) => item.id === task);
     return {
-      row: v, record, run: v.run, verdict: v.verdict, task, workflow, later, waitsOn: waiting?.waitsOn,
+      row: v, record, run: v.run, verdict: v.verdict, task, workflow, later, waitsOn: waiting?.check ? null : waiting?.waitsOn,
     };
   });
 }

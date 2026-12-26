@@ -11,7 +11,7 @@ import { duration } from './ui-flow.mjs';
 import { sideBySide } from './ui-metrics-projects.mjs';
 import { hasOpenLanding, runLabel } from './ui-own-runs.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
-import { ACTIONS, NO_REPORTS, RENEW_SPACE, builds, elsewhere, failedAttempts, flowOf, keptPile, otherRuns, running, settle, sourceFigure, tasksOf, worktreeSpace } from './ui-overview-facts.mjs';
+import { NO_REPORTS, RENEW_SPACE, actionOf, builds, elsewhere, failedAttempts, flowOf, keptPile, otherRuns, running, settle, sourceFigure, tasksOf, worktreeSpace } from './ui-overview-facts.mjs';
 import { flowRow } from './ui-overview-flow.mjs';
 import { overviewMedia } from './ui-media.mjs';
 import { mediaIcons } from './ui-media-icons.mjs';
@@ -28,7 +28,7 @@ const scroll = (html) => `<div class="ov-scroll">${html}</div>`;
 // DH-1683: a card waiting for a person pulses once when the page opens (the shared attention sign of DH-1682).
 // DH-1687: every item of the live Overview carries a unique data-key.
 const keyOf = (...parts) => ` data-key="${esc(parts.join(':'))}"`;
-const needsCard = (p, item, titles, media) => `<li class="ov-card attention"${keyOf('need', p.key, item.id, item.outcome ?? '')}>${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-title">${esc(titles.get(item.id) ?? '')}${mediaIcons(media.task(item.id))}</span><span class="ov-action">${esc(ACTIONS[item.outcome] ?? item.outcome)}</span></li>`;
+const needsCard = (p, item, titles, media) => `<li class="ov-card attention"${keyOf('need', p.key, item.id, item.outcome ?? '')}>${chip(p.name, 'ov-tag')}${taskLink(p.key, item.id)}<span class="ov-title">${esc(titles.get(item.id) ?? '')}${mediaIcons(media.task(item.id))}</span><span class="ov-action">${esc(actionOf(item))}</span></li>`;
 
 // DH-1679: Done, last 24 hours lists its tasks in these columns; a title wraps in its cell, and DH-1836: an Elapsed
 // duration stays on one line (OVERVIEW_STYLE). DH-1766: Running now draws the shared run row (src/ui-run-row.mjs) with the

@@ -6,6 +6,25 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.831] - 2026-12-26
+
+What you will notice compared with 0.12.825:
+
+- **Before hb gives up a run that was cut off**, for example by a restart, **it tells you which files you would lose.** It now looks into the run's folder for every workflow, and also finds files that Git ignores, such as a finished video, and files inside Git submodules. A long list is shortened: hb names the first 20 uncommitted files and the ten largest ignored files or folders, and counts the rest. While there is such a file, hb does not give the run up by itself: copy out what you need, then use the command it prints. It does not look for commits made only inside a submodule. [The files of a cut-off run](docs/guide/cut-off-files.md).
+- Installed packages (`node_modules`, Python environments) hold no run back. Other files that Git ignores do, also build output such as `dist` or `__pycache__`. If your project makes such files, name them in `hornbook.json` with `"run": { "rebuildable": ["dist"] }`. Otherwise a cut-off run that holds them waits for you, and `hb pump` does not start its work again by itself.
+- **`hb ui` now opens on Live, and the Overview page is gone.** Everything it told stands in Live, Workflows, Metrics or Setup. Your bookmarks still work: each old address leads to the page that tells it now. [Where you find each part](docs/guide/ui-overview.md).
+- `hb doctor` and the maintenance report say when Git has stopped packing its small files, which makes tests and landings slower, and give the commands that repair it. hb itself removes and packs nothing. [When Git stops packing](docs/guide/maintain.md#when-git-stops-packing).
+- **Agents extend an existing test before they write a new one.** Tests that prove the same may be joined. The commit message must then show, for each check that goes, which remaining test still finds the fault, and the reviewer checks this. The script that lists removed tests and the final gate have not changed.
+
+### Before you update
+
+- If you come from 0.12.818, first read "Before you update" of 0.12.825 below. If you come from an older version, read that section of every version below that is newer than yours, the oldest first: their warnings and settings still apply to you. Wherever they name a version to check out, take 0.12.831.
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.831`.
+- Before you run `hb upgrade`, let a landing (putting finished work on the main branch) finish. Other builds may go on. As before, only a build that waits at a usage limit, has failed or was cut off cannot go on after `hb upgrade`: until then you can still continue it or give it up, with the commands in the notes of 0.12.818.
+- Then run `hb upgrade --bump patch` once in the main folder of each project, on one computer, and commit and push what it changes (to your private remote, if you have one). On your other computers, pull and run `hb sync`. If `hb ui` is open, start it again.
+- If Git ignores your build output, name it in `run.rebuildable` afterwards, once every computer has the new hb: 0.12.825 refuses the setting. A script that reads the page `/overview` of `hb ui` is now sent on to Live.
+- To go back, run `hb rollback` on the computer where you ran `hb upgrade`, then the Git commands it prints, then commit and push; on your other computers, pull and run `hb sync` again. hb itself can stay at 0.12.831; then the new first page of `hb ui`, the look for files of a cut-off run and the warnings of `hb doctor` stay as well. If you want hb 0.12.825 back too, first take the setting `rebuildable` out of `hornbook.json`.
+
 ## [0.12.825] - 2026-12-26
 
 What you will notice compared with 0.12.818:

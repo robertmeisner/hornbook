@@ -112,10 +112,10 @@ test('the marker counts at the start of a line and right behind its Check:, and 
   const timed = 'The export opens. Check: after-landing: after seven days walk it on staging';
   assert.deepEqual(afterLandingWait(items(PROSE, timed), since, soon), { line: '#2', period: 'seven days', until: '2026-12-08T00:00:00.000Z' });
   for (const text of [PROSE, QUOTED]) assert.equal(afterLandingWait(items(`${text} After seven days it is read.`), since, soon), null, text);
-  // The open check: a timed wait that still runs, else the first marked line that is not ticked and names no time.
+  // The open check: a timed wait that still runs, else the first marked line that is not ticked, its time passed or none set (DH-2991).
   assert.deepEqual(openCheck(items(PROSE, QUOTED, WALK, timed), since, soon), { line: '#4', period: 'seven days', until: '2026-12-08T00:00:00.000Z' });
-  assert.deepEqual(openCheck(items(PROSE, QUOTED, timed, WALK), since, late), { line: '#4', text: 'walk it on staging' });
-  assert.equal(openCheck(items(PROSE, QUOTED, timed), since, late), null, 'a time that has passed leaves an ordinary acceptance');
+  assert.deepEqual(openCheck(items(PROSE, QUOTED, timed, WALK), since, late), { line: '#3', text: 'after seven days walk it on staging' });
+  assert.deepEqual(openCheck(items(PROSE, QUOTED, timed), since, late), { line: '#3', text: 'after seven days walk it on staging' }, 'a time that has passed leaves the check to make');
   assert.deepEqual(openCheck({ acceptance: [{ checked: true, text: WALK }], dod: [{ checked: false, text: 'after-landing: read\n  the log' }] }, null, late), { line: 'DoD #1', text: 'read the log' });
 });
 
@@ -125,14 +125,14 @@ test('a time before the line\'s own Check: describes the product and sets no wai
   assert.deepEqual(openCheck({ acceptance }, '2026-12-01T00:00:00Z', '2026-12-01T01:00:00Z'), { line: '#1', text: 'open staging' });
 });
 
-test('hb task report keeps a running wait apart from what needs somebody, and names a check without a time (DH-2984)', () => {
+test('hb task report keeps a running wait apart from what needs somebody, and names a check without a time or whose time has passed (DH-2984, DH-2991)', () => {
   const report = (days, ...more) => task(project, ['report', ...more, '--no-fetch', '--now', at('DH-1', days)]);
   const mine = (items) => (items ?? []).filter((i) => i.id === 'DH-1').map(({ since, ...item }) => item);
   const ordinary = { id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', waitsOn: OWNER, person: true };
   const [early, late] = [report(1, '--json'), report(8, '--json')];
   assert.deepEqual(mine(early.needsYou), [], 'nobody is asked while the wait runs');
   assert.deepEqual(mine(early.waiting), [{ id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', line: '#2', until: at('DH-1', 7) }]);
-  assert.deepEqual([mine(late.needsYou), mine(late.waiting)], [[ordinary], []]);
+  assert.deepEqual([mine(late.needsYou), mine(late.waiting)], [[{ ...ordinary, check: { line: '#2', text: TIMED.slice('after-landing: '.length) } }], []]);
   // DH-2 waits for a check without a time: it stays with its owner and names the check.
   const { since, ...second } = early.needsYou.find((i) => i.id === 'DH-2');
   assert.deepEqual(second, { ...ordinary, id: 'DH-2', result: 'Task 2', check: { line: '#2', text: 'walk the export page on staging' } });

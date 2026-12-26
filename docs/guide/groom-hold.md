@@ -29,6 +29,8 @@ A new task is an idea, and the first save of its card makes it REFINING, where t
 
 While an IDEA or REFINING task is held, `hb task status <id> --json` carries `groomHold` with its `reason`, `by` (the actor) and `at` (the time); the key is absent when there is no hold. `hb task show <id> --json` carries it under `derived`. Every row of `hb task list --json` carries `groomHold`, `null` when there is none.
 
+After a week `hb brief` asks whether the reason still holds: [checking why a task still waits](waiting-reasons.md).
+
 ## What it skips
 
 - `hb pump` starts no groom of a held task. It reads the hold from the list row it already reads each cycle, and again from the fresh status read just before a groom, and says once per pump: `<id> is held from grooming (<reason>); this pump grooms it once hb task groom-hold <id> --clear --reason <why> is recorded`. It grooms the task in the first cycle after the hold is cleared.

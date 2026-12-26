@@ -76,8 +76,9 @@ export const integrationDir = path.join(repo, '.harness/integration');
 export const execution = () => ({ node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 30 });
 export const journalFile = (run) => path.join(integrationDir, `${run}.json`);
 export const gitTry = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true });
-export function clearIntegration() {
-  removeFolder(integrationDir);
+// A step by default: the next step needs the records gone. A finally block passes { step: false } (test/remove-folder.mjs).
+export function clearIntegration({ step = true } = {}) {
+  removeFolder(integrationDir, { step });
   execFileSync('git', ['update-ref', '--stdin'], { cwd: repo, input: 'delete refs/heads/hb/backlog\ndelete refs/remotes/origin/hb/backlog\n', windowsHide: true });
 }
 // The ledger receipt files, written with one git fast-import as the backlog helpers build a synthetic history.

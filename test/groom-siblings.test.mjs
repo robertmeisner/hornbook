@@ -47,7 +47,7 @@ test('an integration journal is not reused when candidate, release, commands, co
     fresh(null, { receipt: (j) => receiptOf(j, { checks: j.hostChecks.map((c) => ({ ...c, command: 'other' })) }) });
     fresh((j) => { fs.rmSync(path.join(repo, j.hostChecks[0].output)); });
     fresh((j) => { fs.appendFileSync(path.join(repo, j.hostChecks[0].output), 'altered'); });
-  } finally { clearIntegration(); }
+  } finally { clearIntegration({ step: false }); }
 });
 
 const until = async (condition, ...grooms) => {

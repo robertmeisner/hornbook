@@ -1,5 +1,6 @@
-// DH-2993: what a test's own folder that cannot be removed does to the test (test/remove-folder.mjs). Most cases start a
-// small test file that names its system, refuses the removals and skips the waits, so no folder is really held.
+// DH-2993: what a test's own folder that cannot be removed does to the test (test/remove-folder.mjs). A case of
+// tidying up starts a small test file that names its system, refuses the removals and skips the waits, and a case of a
+// step does the same in this process, so no folder is really held.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';

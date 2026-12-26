@@ -49,6 +49,31 @@ test('after a groom with advice the pump approves only 3 minutes after its newes
   assert.deepEqual(late.approve(), []);
 });
 
+// DH-3012: the unread parts are a reason of their own, so the line about the advice wait does not swallow it, and they
+// win over the wait, whose line says that the pump approves the task later.
+test('a text with unread parts after the advice wait is asked about in a line of its own', async () => {
+  const status = groomed({ advice: [{ receipt: 'g', id: 'S1', severity: 'should', text: 'tighten' }], groomedAt: ago(1) });
+  const p = pump({ status });
+  await p.cycle();
+  status.unread = ['Scope', 'Definition of Done'];
+  await p.cycle();
+  await p.cycle();
+  assert.deepEqual(p.calls, []);
+  assert.equal(p.approve().length, 2, p.lines.join('\n'));
+  assert.ok(p.approve()[0].includes('its groom left 1 advice finding(s)'), p.approve()[0]);
+  assert.ok(p.approve()[1].includes('no independent reviewer has read these parts of its text: Scope, Definition of Done;'), p.approve()[1]);
+});
+
+test('a text saved between the two reads of a cycle is left to the next cycle without a line', async () => {
+  const status = groomed({ version: 'b'.repeat(64) });
+  const p = pump({ status });
+  await p.cycle();
+  assert.deepEqual([p.calls, p.approve()], [[], []]);
+  status.version = V;
+  await p.cycle();
+  assert.deepEqual([p.calls, p.approve()], [[`ready DH-1 ${V.slice(0, 4)}`], []]);
+});
+
 test('the pump confirms no adjudication of a held task', async () => {
   const lines = [], calls = [];
   const run = (id, workflow) => ({ id, workflow: `hornbook-${workflow}`, task: 'DH-1', status: 'completed', stale: false, live: false, started: NOW - 60000, ended: NOW - 60000 });

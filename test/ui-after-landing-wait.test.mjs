@@ -1,6 +1,7 @@
 // DH-2984: what the panel says of a delivered task whose check comes after the landing. While the time of the check still
 // runs the task is on no list of what waits on somebody and in no count; its card, its row, its node on Links and its page
-// say until when it waits. A check without a time stays where it is and names itself in place of a person or an agent.
+// say until when it waits. A check without a time, or whose time has passed, stands where an
+// acceptance does and names itself in place of a person or an agent.
 // The page server reads a real fixture ledger recorded at one fixed time; the clock of the page is the test's own.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -15,6 +16,7 @@ const LANDED = Date.parse('2026-12-26T03:15:00.000Z');
 const DAY = 86400000;
 const UNTIL = 'waits until 2 Jan 2027, 03:15 UTC for its check after landing (#2)';
 const WALK = 'waits for its check after landing (#2): walk the export page on staging';
+const DUE = 'waits for its check after landing (#2): after seven days compare the numbers of the two weeks';
 const TIMED = 'after-landing: after seven days compare the numbers of the two weeks';
 const UNTIMED = 'after-landing: walk the export page on staging';
 // Each kind of check once with a person as the owner and once with an agent.
@@ -52,6 +54,7 @@ test('a delivered task in the panel shows what it waits for', { timeout: 120000 
   const clock = { now: LANDED + DAY }, out = output();
   startUi(t, [install(delivered())], optionsFor(boxFor('after-landing'), out, { signals: new EventEmitter(), extra: { now: () => new Date(clock.now) } }));
   const url = await readyUrl(out), get = (address) => readAt(new URL(address, url).toString());
+  const fact = async (id) => said(/<li class="fact-waits">([\s\S]*?)<\/li>/.exec(await get(`/p/shop/task/${id}`))?.[1] ?? '');
 
   await t.test('the Overview: one card, for the check without a time that a person makes; both counts agree', async () => {
     const html = await get('/p/shop/overview');
@@ -84,23 +87,27 @@ test('a delivered task in the panel shows what it waits for', { timeout: 120000 
   await t.test('Links and the page of the task', async () => {
     const html = await get('/p/shop/tasks?layout=links');
     const next = (id) => said(/<g class="node-next"><title>([^<]*)</.exec(part(html, '<a class="node"', `data-id="${id}"`))?.[1] ?? '');
-    const fact = async (id) => said(/<li class="fact-waits">([\s\S]*?)<\/li>/.exec(await get(`/p/shop/task/${id}`))?.[1] ?? '');
     for (const [id, line] of [['DH-1', UNTIL], ['DH-2', WALK], ['DH-3', UNTIL], ['DH-4', WALK]]) {
       assert.equal(next(id), line, `${id} on Links`);
       assert.equal(await fact(id), line, `the page of ${id}`);
     }
   });
 
-  await t.test('once the time has passed, the next refresh at the same revision brings the acceptance back', async () => {
+  await t.test('once the time has passed, the next refresh at the same revision asks for the check by name', async () => {
     clock.now = LANDED + 8 * DAY;
     let html;
     for (const end = performance.now() + 30000; performance.now() < end; await new Promise((r) => { setTimeout(r, 50); })) {
       html = await get('/p/shop/tasks?layout=board');
       if (card(html, 'needs-you', 'DH-1')) break;
     }
-    assert.match(card(html, 'needs-you', 'DH-1'), /waits on human:robert for acceptance$/);
-    assert.match(card(html, 'with-agents', 'DH-3'), /waits on claude:coord for acceptance$/);
+    for (const [column, id] of [['needs-you', 'DH-1'], ['with-agents', 'DH-3']]) {
+      assert.ok(card(html, column, id).includes(DUE), `${column}: ${card(html, column, id)}`);
+      assert.doesNotMatch(card(html, column, id), /waits on|human:robert|claude:coord/, column);
+      assert.equal(await fact(id), DUE, `the page of ${id}`);
+    }
     assert.deepEqual(counted(html), { menu: 2, top: 2 });
+    const cards = (await get('/p/shop/overview')).split('<li class="ov-card attention"').slice(1).map((c) => words(c.split('</li>')[0]));
+    assert.match(cards.find((c) => c.includes('DH-1')) ?? '', /Check after landing \(#2\): after seven days compare the numbers of the two weeks$/);
   });
 });
 

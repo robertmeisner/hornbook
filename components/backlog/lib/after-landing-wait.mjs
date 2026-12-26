@@ -62,13 +62,13 @@ export function afterLandingWait(sections, since, now) {
   return wait && { line: wait.line, period: wait.period, until: new Date(wait.end).toISOString() };
 }
 
-// DH-2984: the check a delivered task waits for: the wait above while it runs, else the first marked line that names no
-// time, as { line, text }, because hb cannot know whether that one can be made already. Null: an ordinary acceptance.
+// DH-2984: the check a delivered task waits for: the wait above while it runs, else the first marked line as
+// { line, text }, whether its time has passed (DH-2991) or it names none. Null: an ordinary acceptance.
 export function openCheck(sections, since, now) {
   const wait = afterLandingWait(sections, since, now);
   if (wait) return wait;
-  const { line, text } = marked(sections).find((m) => !m.period) ?? {};
-  return line ? { line, text } : null;
+  const [first] = marked(sections);
+  return first ? { line: first.line, text: first.text } : null;
 }
 
 // The words hb's next step and brief use for a wait.

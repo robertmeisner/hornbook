@@ -769,7 +769,7 @@ function buildAfterLandingFixture(lines = ['after-landing: after seven days comp
   } finally { mock.timers.reset(); }
 }
 
-test('waiting: a check whose time still runs is named under Waiting and asks nobody; one without a time names itself (DH-2984)', async () => {
+test('waiting: a check whose time still runs is named under Waiting and asks nobody; one without a time, or whose time has passed, names itself (DH-2984, DH-2991)', async () => {
   const { project } = snapshot('report-after-landing', buildAfterLandingFixture);
   const at = (days) => new Date(Date.parse(AT(6)) + days * 24 * HOUR).toISOString();
   const read = (days) => panel(project, { now: at(days), since: at(days - 1), runs: async () => ({ runs: [] }) });
@@ -787,7 +787,7 @@ test('waiting: a check whose time still runs is named under Waiting and asks nob
   ].join('\n')), render(early));
   const late = await read(8);
   assert.match(late.status, / · 2 need you · /, late.status);
-  assert.deepEqual(plain(late.needsYou)[0], { id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', waitsOn: 'human:robert', person: true });
+  assert.deepEqual(plain(late.needsYou)[0], { id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', waitsOn: 'human:robert', person: true, check: { line: '#2', text: 'after seven days compare the two weeks' } });
   assert.equal(Object.hasOwn(late, 'waiting'), false, 'a report without a running wait reads as before');
   assert.ok(!blocks(render(late)).includes('Waiting'));
 });

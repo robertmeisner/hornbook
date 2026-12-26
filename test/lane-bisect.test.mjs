@@ -24,14 +24,14 @@ function prepare(p) {
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   return prep;
 }
-let shared;
+let lane3;
 function preparedLane() {
-  if (shared) shared.putBack();
+  if (lane3) lane3.putBack();
   else {
     const p = fixture({ third: true }), prep = prepare(p);
-    shared = { p, prep, putBack: setAside(p, { env: LANE_ENV }) };
+    lane3 = { p, prep, putBack: setAside(p, { env: LANE_ENV }) };
   }
-  return shared;
+  return lane3;
 }
 
 // With `lfs`, the release runs lfs as pointers and the lane's base makes every task's src/dh-N/DH-N.txt LFS-filtered;

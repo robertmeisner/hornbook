@@ -164,6 +164,13 @@ describe('many files, links and folders that cannot be read', () => {
     assert.ok(text.includes('renders/locked (EACCES)') && text.includes(wt), text);
   });
 
+  // Git ends with exit code 0 and only this warning, so the answer itself is injected: permissions do not work everywhere.
+  test('a warning of a successful git status counts as something that could not be read', async () => {
+    const { statusRows } = await import('../src/unsaved-files.mjs');
+    assert.deepEqual(statusRows({ ok: true, stdout: '', stderr: 'warning: could not open directory \'locked/\': Permission denied\n' }),
+      { readable: true, files: [], ignored: [], unread: ['could not open directory \'locked/\': Permission denied'] });
+  });
+
   const locks = process.platform !== 'win32' && process.getuid?.() !== 0;
   test('an uncommitted folder that cannot be opened holds the run and is named', { skip: !locks && 'permissions do not hold this user' }, () => {
     const { wt } = worktree({ 'locked/notes.txt': 'x' });

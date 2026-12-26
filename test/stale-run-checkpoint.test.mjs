@@ -1,6 +1,6 @@
 // DH-934: before hb names or runs `workflow abandon` on a run Archon reports active, a hornbook-task run's uncommitted edits
 // are committed as a checkpoint on the run's own branch, what stays unsaved is listed, and the abandon is skipped unless
-// the worktree is gone or clean. Archon 0.14.0 abandon removes the worktree with its uncommitted files and keeps the branch.
+// the worktree is gone or clean. A run of another workflow gets the list and the hold without a checkpoint (DH-2995). Archon 0.14.0 abandon removes the worktree with its uncommitted files and keeps the branch.
 // A temporary git repository with real worktrees, the Archon stand-in, and a task script that answers one status call; the
 // stand-in's abandon removes the worktree as Archon 0.14.0 does, so a wrong order would lose the edits. The project and the
 // run worktrees share one repository, as a managed run's do, and its origin holds the claimed hb/task/DH-7 branch.
@@ -328,11 +328,11 @@ describe('abandonAdvice for a hornbook-task run', () => {
     });
   });
 
-  test('a run of another workflow gets no checkpoint and no hold, however dirty its worktree', () => {
+  test('a run of another workflow gets no checkpoint; what its worktree holds is named and holds it (DH-2995)', () => {
     const { wt } = worktree({ 'src/a.txt': 'changed\n', 'notes.txt': 'outside\n' });
     runs(taskRun(wt, { workflow_name: 'hornbook-groom' }));
     const before = head(wt);
-    assert.deepEqual(advise(), { safe: true, text: EFFECT });
+    assert.deepEqual(advise(), { safe: false, text: `${listed(wt, ['src/a.txt', 'notes.txt'])} ${EFFECT}` });
     assert.equal(head(wt), before);
     assert.deepEqual(dirty(wt), ['notes.txt', 'src/a.txt']);
   });
@@ -557,9 +557,16 @@ describe('cancelRun', () => {
     assert.equal(head(wt), before);
   });
 
-  test('another workflow still active after the cancel is abandoned, whatever its worktree holds', () => {
+  test('another workflow still active after the cancel is abandoned only once its worktree holds nothing unsaved (DH-2995)', () => {
     flag('cancel.keep');
     const { wt } = worktree({ 'notes.txt': 'outside\n' });
+    runs(taskRun(wt, { workflow_name: 'hornbook-groom' }));
+    assert.deepEqual(abandon(), { status: 'running', text: `${listed(wt, ['notes.txt'])} ${EFFECT}` });
+    assert.deepEqual(subs(), ['get', 'cancel', 'get', 'get --verbose']);
+    assert.ok(fs.existsSync(path.join(wt, 'notes.txt')));
+    resetStandInDirectory(fs, STATE);
+    flag('cancel.keep');
+    fs.rmSync(path.join(wt, 'notes.txt'));
     runs(taskRun(wt, { workflow_name: 'hornbook-groom' }));
     assert.deepEqual(abandon(), { status: 'cancelled', text: '' });
     assert.deepEqual(subs(), ['get', 'cancel', 'get', 'get --verbose', 'abandon', 'get']);

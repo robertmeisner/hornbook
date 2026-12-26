@@ -669,17 +669,28 @@ export function validate(m, MANIFEST = 'the manifest') {
     }
   }
   // DH-1731: "run": { "memoryTmp": false } keeps workflow runs on the caller's temp folder (src/run-memory-tmp.mjs).
+  // DH-2995: "run": { "rebuildable": ["dist"] } names ignored files a cut-off run may lose (src/unsaved-files.mjs).
   if (m.run !== undefined) {
     if (m.run === null || typeof m.run !== 'object' || Array.isArray(m.run)) fail('run must be an object');
     for (const [k, v] of Object.entries(m.run)) {
-      if (k !== 'memoryTmp') fail(`run.${k} is not a setting`);
-      if (typeof v !== 'boolean') fail(`run.memoryTmp must be true or false, not ${JSON.stringify(v)}`);
+      if (k === 'rebuildable') {
+        const problem = rebuildableProblem(v);
+        if (problem) fail(problem);
+      } else if (k !== 'memoryTmp') fail(`run.${k} is not a setting`);
+      else if (typeof v !== 'boolean') fail(`run.memoryTmp must be true or false, not ${JSON.stringify(v)}`);
     }
   }
   if (m.checkTiers !== undefined) validateTiers(m.checkTiers, fail);
   if (m.checkLimitSeconds !== undefined && !(typeof m.checkLimitSeconds === 'number' && m.checkLimitSeconds > 0)) fail('checkLimitSeconds must be a positive number of seconds');
   if (m.checkQuietSeconds !== undefined) validateQuiet(m, fail);
   if (m.release !== undefined) checkRelease(m.release, fail);
+}
+
+// What is wrong with a run.rebuildable value, or null. An entry is a plain name or a path from the project's top folder.
+export function rebuildableProblem(list) {
+  if (!Array.isArray(list)) return `run.rebuildable must be a list of folder or file names, not ${JSON.stringify(list)}`;
+  const wrong = list.find((e) => typeof e !== 'string' || !e.trim() || /[\\*]|^[a-z]:/i.test(e) || e.split('/').some((part) => ['', '.', '..'].includes(part)));
+  return wrong === undefined ? null : `run.rebuildable takes a name ("dist") or a path from the project's top folder ("packages/app/coverage"), with / between folders and without a leading or closing /, ".", "..", "\\" or "*", not ${JSON.stringify(wrong)}`;
 }
 
 // checkQuietSeconds (DH-2909): the seconds a check may print nothing, one number for every check or an object of check names.

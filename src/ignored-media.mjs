@@ -11,6 +11,18 @@ import { run } from './util.mjs';
 const NONE = { files: [], reason: null };
 const attempt = (fn, otherwise) => { try { return fn(); } catch { return otherwise; } };
 
+// Whether a path relative to folder dir belongs to installed packages, which can be installed again: node_modules, or a
+// Python environment (a folder with a pyvenv.cfg).
+export function installedIn(dir) {
+  const environments = new Map();
+  const inEnvironment = (folder) => {
+    if (folder === '.') return false;
+    if (!environments.has(folder)) environments.set(folder, fs.existsSync(path.join(dir, folder, 'pyvenv.cfg')) || inEnvironment(path.posix.dirname(folder)));
+    return environments.get(folder);
+  };
+  return (f) => f.split('/').includes('node_modules') || inEnvironment(path.posix.dirname(f));
+}
+
 // { files, reason }: the ignored media files of worktree dir, relative to it, that hb keeps nowhere else, and why dir
 // stays for them, or null. When Git gives no answer files is null.
 export function ignoredMedia(project, dir) {
@@ -19,14 +31,9 @@ export function ignoredMedia(project, dir) {
   // Every ignored file, not the pathspec :(attr:filter=lfs): Git 2.56 looks for that one only in folders with a tracked file.
   const listed = ask(['--no-optional-locks', 'ls-files', '-z', '--others', '--ignored', '--exclude-standard']);
   if (!listed.ok) return unknown(listed);
-  const environments = new Map();
-  const inEnvironment = (folder) => {
-    if (folder === '.') return false;
-    if (!environments.has(folder)) environments.set(folder, fs.existsSync(path.join(dir, folder, 'pyvenv.cfg')) || inEnvironment(path.posix.dirname(folder)));
-    return environments.get(folder);
-  };
-  // A repository of its own is listed as a folder, `<path>/`; innerRepository judges it. Installed packages can be installed again.
-  const names = listed.stdout.split('\0').filter((f) => f && !f.endsWith('/') && !f.split('/').includes('node_modules') && !inEnvironment(path.posix.dirname(f)));
+  const installed = installedIn(dir);
+  // A repository of its own is listed as a folder, `<path>/`; innerRepository judges it.
+  const names = listed.stdout.split('\0').filter((f) => f && !f.endsWith('/') && !installed(f));
   if (!names.length) return NONE;
   const attr = ask(['check-attr', '-z', '--stdin', 'filter'], { input: names.map((f) => `${f}\0`).join('') });
   if (!attr.ok) return unknown(attr);

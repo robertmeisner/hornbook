@@ -6,6 +6,67 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.818] - 2026-12-26
+
+What you will notice compared with 0.12.810:
+
+- **Projects that keep their tasks on a private remote can refine and build again.** With 0.12.810 such a run stopped at its first step with `must be distinct from origin`. If you use a private remote, update now.
+- `hb pump --land` lets tasks that finish close together share one full check, and can wait for your coordinator's yes before it lands anything.
+- `hb brief` names tasks that have been paused or held for a week without anybody checking why, and shows what the pump still asks for.
+- `hb outdated` tells you whether a newer Hornbook has been published.
+- A project that keeps no quotations from chats can now record every decision of a person as a summary.
+
+### Before you update
+
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.818`.
+- Then update each project once, on one computer: run `hb upgrade --bump patch` in its main folder, look at the files hb puts into the next commit, then commit and push (to your private remote, if you have one). Archon, which runs the workflows, stays at 0.20.2. On your other computers, pull and run `hb sync`.
+- If you come from a version before 0.12.810, read its notes below first.
+
+### Added
+
+**Writing and refining tasks**
+
+- `hb brief` lists each paused or held task whose reason nobody has checked for a week. `hb task still-waits` records that the reason still holds. [Checking why a task still waits](docs/guide/waiting-reasons.md).
+
+**Building and reviewing**
+
+- What `hb pump` asks of the coordinator about a task now also stands in `hb brief`, `hb report` and the panel until it is settled, not only in the pump's log. [Where an open request stays in view](docs/guide/pump-handled.md#where-an-open-request-stays-in-view).
+
+**Landing**
+
+- `hb pump --land` waits a short while for a task that is almost ready, so tasks that finish close together share one full check. It waits at most as long as your last landing check took, and lands at once when waiting gains nothing. [Landing tasks together](docs/guide/landing-together.md).
+- If you want every change looked at before it lands, set `"pump": { "landAfterYes": true }` in `hornbook.json`, after hb is updated on every computer. The pump then lands a task only after its coordinator said so with `hb task land-yes`. [The coordinator's yes](docs/guide/landing-together.md#the-coordinators-yes).
+- `hb brief` says when landing starts to cost each task more, and why. Metrics shows both figures per week.
+
+### Changed
+
+**Setting up**
+
+- `hb outdated` also compares your Hornbook with the newest published version and links to its notes. [What to do when it says newer](docs/guide/updating.md).
+
+**Writing and refining tasks**
+
+- With `keepQuotes` set to `false`, hb takes a summary in place of a person's exact words for every decision given in a chat: an approval, a refusal, an acceptance, an answer, a delegation or the end of a pause. Update hb on every computer first: an older one does not count such a decision. [Recording decisions without storing the chat](docs/guide/handover-summary.md).
+
+### Fixed
+
+**Setting up**
+
+- A short outage of GitHub while hb sets up its tools no longer stops `hb upgrade`; hb tries again up to three times.
+- An agent's background command can no longer act under a person's name either.
+
+**Building and reviewing**
+
+- With a private remote, the steps of a run no longer take hb's own short redirect of `origin` for a wrong setup. A project whose two remotes really are the same place is still refused. [Runs on a private workflow remote](docs/guide/runs.md).
+
+**Landing**
+
+- When a landing's check fails, its page and `hb lane status` show the failed case and what it said. [What a failed check says](docs/guide/landing.md#what-a-failed-check-says).
+
+**Computers and systems**
+
+- On a Mac, the builds hb starts give way to hb's own checks also when the system loses the first request for it.
+
 ## [0.12.810] - 2026-12-25
 
 What you will notice compared with 0.12.773:

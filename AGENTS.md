@@ -42,7 +42,7 @@ In this repository only files named `*.test.mjs` under `test/` run as tests; a f
 
 - A harness or test-practice fix found here is made in the shipped components where it applies, so every project using hb gets it. Shipped guidance serves every kind of project kept in git, not only code: a rule that holds only for code or tests says so.
 - Product owners, implementers and reviewers each know two rules: each unit of work in its own file (hb-project-shape) and focused tests that run alone (hb-testing). The hb-po, hb-implementer and hb-review skills and the prompts of the groom's draft and grill steps and the recheck step name both, as a should finding and never a reason to run a test suite.
-- Apply `hb-testing` in Hornbook itself and in the skills we ship: plan and review tests by the failures they catch, and use measured delays to reduce repeated work, preserving coverage and all required integration and full release checks.
+- Apply `hb-testing` in Hornbook itself and in the skills we ship: plan and review tests by the failures they catch, and use measured delays to reduce repeated work, preserving coverage and all required integration and full release checks. Test each behaviour once, at the cheapest place that catches its failure: extend the existing test first, and join tests only with the proof `hb-testing` asks for.
 
 ## Judgement
 

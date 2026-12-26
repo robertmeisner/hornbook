@@ -14,15 +14,15 @@ const DOCS = {
     // DH-1433: the view text moved to one guide page per view; runs.md keeps the page-wide bullets.
     views: [],
     phrases: ['--legacy-console', '`ui-page.json`', '`keepOnSwitch`', '`X-Frame-Options: DENY`', '`src/ui-views.mjs`',
-      '`ui.menu`', '`/api/health`', '`N need you`', 'All projects Overview at `/overview`', '](ui-overview.md)',
+      '`ui.menu`', '`/api/health`', '`N need you`', 'Live of all projects at `/live`', '](ui-fun-mode.md)',
       'it stops only a console it started itself'],
   },
   // DH-1536: the README's feature list moved to docs/guide/features.md, its links rewritten to resolve from docs/guide/.
   'docs/guide/features.md': {
     // The feature list cuts one sentence at its clauses, which open with a verb, so a view is named in its bullet's lead clause.
     leadClause: true,
-    views: ['Overview', 'Tasks', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
-    phrases: ['`/overview`', '`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`?links=1`',
+    views: ['Live', 'Tasks', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
+    phrases: ['`/live`', '`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`?links=1`',
       '`/p/<project>/docs`', '`/p/<project>/setup`', 'decisions are still made in the chat',
       "one link to Archon's console for controls", 'It never changes a task, claim or ledger.'],
   },
@@ -30,7 +30,8 @@ const DOCS = {
 
 // DH-1433: each view's own guide page, with phrases from its text in the old runs.md list.
 const PAGES = {
-  overview: ['Overview shows Needs you cards', 'a Running now table', 'the tasks landed in the last 24 hours'],
+  // Live keeps the file name of its first name, Fun mode.
+  'fun-mode': ['`/p/<project>/live`', 'what waits for a person', 'every finished task'],
   // DH-1442: the Connections page folded into the Tasks page's Links layout.
   tasks: ['`/p/<project>/tasks`', '`/p/<project>/task/<id>`', '`?layout=list`', 'gives as `stageSince`',
     '`?links=1`', '`/p/<project>/connections`', '`?focus=<id>`', 'highlights the whole path'],
@@ -42,7 +43,7 @@ const PAGES = {
   improvements: ['`/p/<project>/improvements`', '`No lesson recorded yet`', '`/p/<project>/improvements/run/<run id>`'],
 };
 const VIEWS = Object.keys(PAGES);
-const title = (view) => view[0].toUpperCase() + view.slice(1);
+const title = (view) => (view === 'fun-mode' ? 'Live' : view[0].toUpperCase() + view.slice(1));
 
 function item(file) {
   const result = uiItem(file, read(file).split('\n'));
@@ -84,7 +85,7 @@ test('each view has its own guide page with its text', () => {
     const file = `docs/guide/ui-${view}.md`;
     assert.ok(fs.existsSync(path.join(root, file)), `${file} exists`);
     const text = read(file);
-    assert.equal(text.split('\n')[0], `# Hornbook guide: hb ui ${title(view)} view`, `${file} starts with its title line`);
+    assert.equal(text.split('\n')[0], `# Hornbook guide: hb ui ${title(view)}${view === 'fun-mode' ? '' : ' view'}`, `${file} starts with its title line`);
     for (const phrase of phrases) assert.ok(text.includes(phrase), `${file} holds ${phrase}`);
   }
 });
@@ -97,7 +98,7 @@ test("the features page's hb ui item names each view in one bullet that links it
     const bullets = nested.filter((line) => line.includes(link));
     assert.equal(bullets.length, 1, `docs/guide/features.md: one hb ui bullet links ${link}`);
     const words = bullets[0].replace(/\[[^\]]*\]\([^)]*\)/g, '');
-    assert.match(words, new RegExp(`\\b${view}\\b`, 'i'), `docs/guide/features.md: the bullet linking ${link} names the ${title(view)} view`);
+    assert.match(words, new RegExp(`\\b${title(view)}\\b`, 'i'), `docs/guide/features.md: the bullet linking ${link} names the ${title(view)} view`);
   }
 });
 

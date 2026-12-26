@@ -5,7 +5,7 @@ This manual explains the pages of hb: what each part shows, where its numbers co
 ## What this is
 
 - The manual ships with hb, so it always describes the release you are running.
-- A view or panel that has a section here carries a small round "?" beside its title, named "How this works" and what it explains, such as "How this works: needs you"; it opens that section.
+- A view or panel that has a section here carries a small round "?" beside its title, named "How this works" and what it explains, such as "How this works: the run list"; it opens that section.
 - The [glossary](glossary.md) defines the words the page and the manual use, such as [stage](glossary.md#stage), [gate](glossary.md#gate) and [lane](glossary.md#lane).
 
 ## How to read a section
@@ -20,8 +20,7 @@ A word in a section that has a meaning of its own in hb links to its [glossary](
 
 ## Pages
 
-- [Overview](overview.md): Needs you, the project summary, Running now, Done, last 24 hours and Quality and cost.
-- [Live](fun-mode.md): all work as it happens, what needs a look first, the last day and the finished tasks.
+- [Live](fun-mode.md): the first page, with all work as it happens: what needs a look first, the agents, the projects side by side, the landing, the last day and the finished tasks.
 - [Workflows](workflows.md): the run list, the run panel, the step graph, a run's page and its steps, the installed workflows, and how to read any workflow's graph and describe your own steps.
 - [Tasks](tasks.md): the stage columns and a task's page, section by section.
 - [Links](connections.md): the links diagram of the Tasks Links layout.

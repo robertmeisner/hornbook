@@ -138,7 +138,9 @@ Setup reads the estimate that was saved last and never scans the project itself,
 
 ### How to use it
 
-Run `hb clean --completed-worktrees-only --save-preview` in the project terminal and load Setup again. How to remove the worktrees of successful runs stands under [Worktree space of the Overview](overview.md#worktree-space).
+Run `hb clean --completed-worktrees-only --save-preview` in the project terminal and load Setup again. Without `--save-preview` the command shows the worktrees and leaves the saved figures as they are.
+
+To remove the worktrees of successful runs and their branches, read that preview first, then run `hb clean --completed-worktrees-only --yes`. hb checks each one again and keeps the work of failed runs, so that you can still look into it. Keep `--completed-worktrees-only` in the command: plain `hb clean --yes` can also retire failed work. The guide page `docs/guide/clean-success.md` has the exact rules.
 
 ## Roles and delegations
 

@@ -1,5 +1,5 @@
 // DH-2918: what a temporary folder that cannot be removed does to a test file that has ended (test/temp-root.mjs).
-// Each case starts a small test file that names its system and makes the removal fail, so no folder is really held.
+// Each case starts a small test file that names its system and makes the removal fail without the waits, so no folder is really held.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -14,6 +14,7 @@ import { TEST_TMP } from ${JSON.stringify(new URL('./temp-root.mjs', import.meta
 const [platform, code, result] = process.argv.slice(2);
 Object.defineProperty(process, 'platform', { value: platform });
 fs.rmSync = (folder) => { throw Object.assign(new Error(code + ', cannot remove ' + folder), { code }); };
+Atomics.wait = () => 'timed-out';
 test('a case', () => { console.log('folder ' + TEST_TMP); if (result === 'fails') throw new Error('the case failed'); });
 `);
 

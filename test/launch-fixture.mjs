@@ -7,6 +7,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { git, setup, makeReady, task, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { leftOnWindows } from './remove-folder.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 export function launchMarkers(name) {
@@ -121,8 +122,9 @@ export async function removeLaunchRoot(root, remove = fs.rmSync, pause = delay) 
   for (let retries = 0; ; retries++) {
     try { return remove(root, { recursive: true, force: true }); }
     catch (error) {
-      if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(error.code) || retries >= 10) throw error;
-      await pause(50);
+      if (['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(error.code) && retries < 10) await pause(50);
+      else if (leftOnWindows(root, error)) return;
+      else throw error;
     }
   }
 }

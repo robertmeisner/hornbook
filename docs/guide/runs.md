@@ -413,7 +413,7 @@ A run Archon stopped from outside reports `metadata.stop_reason.reason: process_
 
 Inspect the affected step's effects in the identified checkout. If eligible, explicitly resume that same run using the command the check prints. For a task run this is `hb run --resume <run-id> --as <claimant>`. To give up the run, preserve the checkout's work first and explicitly abandon that exact run using the printed Archon command. If an adopter uses the checkout, inspect the adopter and its custody first. A cancelled run with its checkout retained still needs that custody inspected before release is retried.
 
-An operator-stop check records the stop without checkpointing edits. Copy out uncommitted work, and the [files Git ignores](cut-off-files.md) that you need, before abandoning the run.
+An operator-stop check records the stop without checkpointing edits. The recovery text names the files that giving up the run would delete: the uncommitted ones and the [files Git ignores](cut-off-files.md), with the sizes of the ignored ones, or it says that hb could not read them. Copy out what you need before abandoning the run. It names no files for a run in the caller's own checkout, for a checkout that is gone, or for one an adopter uses.
 
 Check the original run again. Verified in-place resume or explicit abandonment with confirmed checkout release clears the hold and keeps its cause in the journal. A run that used the caller's checkout has no separate worktree to release. `hb brief` shows the recorded stop as the task's next action. `hb deliver` shows it before automatic continuation or stale-run advice.
 

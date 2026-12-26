@@ -6,24 +6,24 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.823] - 2026-12-26
+## [0.12.825] - 2026-12-26
 
 What you will notice compared with 0.12.818:
 
-- **A server that does not answer no longer keeps an hb command waiting without end when it reads your branches.** After about a minute of silence, a command that needs the newest state ends with one clear sentence. Sending (a push) and the steps inside a running build on `origin` have no such limit yet. [What the limit covers and how to change it](docs/guide/silent-remote.md).
-- `hb ui` opens at once on the backlog it fetched last, says how old it is while the server is silent, and shows the newest one by itself once the server answers. If your server asks for a password or a key passphrase, the panel can no longer ask you for it: its terminal names a command to run in a second terminal, and after that the page shows the newest backlog.
-- **You see what a delivered task really waits for.** When a check after the landing is still open, the panel and `hb report` name it. When that check has to wait for a time, they say until when, and until then the task is not counted as waiting for you. After that time the task asks for your acceptance again without naming the check, so look at its page and make the check before you accept.
-- Such a check is now also recognised when `after-landing:` stands right after `Check:` in a criterion, not only at the start of the line.
-- The list of what `hb pump` asks for says what is to be done now, and while the pump runs, a request goes away once it is dealt with. A pump started again does not ask about a failed repair of a merge conflict when a decision about that task has been recorded since.
+- **A server that does not answer no longer keeps an hb command or a step of a run waiting without end when it reads your branches.** After about a minute of silence, a command or step that needs the newest state ends with one clear sentence. Start a run that stopped this way again once the server answers. Sending (a push) has no such limit, a few setups are exempt, and so is a conflict run on a task branch from before the update. [What the limit covers and how to change it](docs/guide/silent-remote.md).
+- `hb ui` opens at once on the backlog it fetched last, if it has fetched one before, says how old it is while the server is silent, and shows the newest one by itself once the server answers. If your server asks for a password or a key passphrase, the panel can no longer ask you for it: its terminal names a command to run in a second terminal, and after that the page shows the newest backlog.
+- **You see what a delivered task really waits for.** When a check after the landing is still open, the panel and `hb report` name it. When that check has to wait for a time, they say until when, and until then the task is not counted as waiting for you. Once that time has passed, the task asks for your acceptance and names the first check that is still open.
+- Such a check is now also recognised when `after-landing:` stands right after `Check:` in a criterion, not only at the start of the line. hb looks for a waiting time, such as "after 24 hours", only in the text after `after-landing:`. So write the waiting time there, and put what merely describes the product before the marker, as in `The link ends after 24 hours. Check: after-landing: open the page`. `hb report` cuts a long check to one short line; `hb report --json` has all of it.
+- The list of what `hb pump` asks for says what is to be done now, and while the pump runs, a request about a run that stopped now also goes away when that run goes on or is ended. A pump started again does not ask about a failed repair of a merge conflict when a decision about that task has been recorded since.
 - A project that keeps no quotations (`keepQuotes` is `false`) is asked for a summary in more places, also where no owner is named yet. An acceptance recorded before you changed that setting is recognised when you send the same full command again, as hb printed it (with `--expect-version` and `--expect-verify`).
 
 ### Before you update
 
-- If you come from 0.12.773, follow the notes of 0.12.818 below instead, with `git checkout 0.12.823`. If you come from an older version, first read "Before you update" of every version below that is newer than yours, the oldest first: their warnings and settings still apply to you. Wherever they name a version to check out, take 0.12.823.
-- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.823`.
+- If you come from 0.12.773, follow the notes of 0.12.818 below instead, with `git checkout 0.12.825`. If you come from an older version, first read "Before you update" of every version below that is newer than yours, the oldest first: their warnings and settings still apply to you. Wherever they name a version to check out, take 0.12.825.
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.825`.
 - Before you run `hb upgrade`, let a landing (putting finished work on the main branch) finish. Other builds may go on. As before, only a build that waits at a usage limit, has failed or was cut off cannot go on after `hb upgrade`: until then you can still continue it or give it up, with the commands in the notes of 0.12.818.
 - Then run `hb upgrade --bump patch` once in the main folder of each project, on one computer, and commit and push what it changes (to your private remote, if you have one). On your other computers, pull and run `hb sync`. If `hb ui` is open, start it again.
-- To go back, run `hb rollback` on the computer where you ran `hb upgrade`, then the Git commands it prints, then commit and push; on your other computers, pull and run `hb sync` again. hb itself can stay at 0.12.823 or go back to 0.12.818 as well: no setting has to change first.
+- To go back, run `hb rollback` on the computer where you ran `hb upgrade`, then the Git commands it prints, then commit and push; on your other computers, pull and run `hb sync` again. hb itself can stay at 0.12.825 or go back to 0.12.818 as well: no setting has to change first.
 
 ## [0.12.818] - 2026-12-26
 

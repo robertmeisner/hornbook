@@ -119,6 +119,12 @@ test('the marker counts at the start of a line and right behind its Check:, and 
   assert.deepEqual(openCheck({ acceptance: [{ checked: true, text: WALK }], dod: [{ checked: false, text: 'after-landing: read\n  the log' }] }, null, late), { line: 'DoD #1', text: 'read the log' });
 });
 
+test('a time before the line\'s own Check: describes the product and sets no wait (DH-2990)', async () => {
+  const { openCheck } = await import('../components/backlog/lib/after-landing-wait.mjs');
+  const acceptance = [{ checked: false, text: 'A login link ends after 24 hours. Check: after-landing: open staging' }];
+  assert.deepEqual(openCheck({ acceptance }, '2026-12-01T00:00:00Z', '2026-12-01T01:00:00Z'), { line: '#1', text: 'open staging' });
+});
+
 test('hb task report keeps a running wait apart from what needs somebody, and names a check without a time (DH-2984)', () => {
   const report = (days, ...more) => task(project, ['report', ...more, '--no-fetch', '--now', at('DH-1', days)]);
   const mine = (items) => (items ?? []).filter((i) => i.id === 'DH-1').map(({ since, ...item }) => item);

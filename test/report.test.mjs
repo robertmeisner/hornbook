@@ -753,11 +753,11 @@ test('deepseek: an invalid response leaves the previous snapshot unchanged', asy
 });
 
 // DH-2984: two delivered tasks whose checks come after the landing: DH-1's a week later, DH-2's without a time.
-function buildAfterLandingFixture() {
+function buildAfterLandingFixture(lines = ['after-landing: after seven days compare the two weeks', 'after-landing: walk the export page on staging']) {
   freeze(AT(6));
   try {
-    const p = setup(2);
-    for (const [id, line] of [['DH-1', 'after-landing: after seven days compare the two weeks'], ['DH-2', 'after-landing: walk the export page on staging']]) {
+    const p = setup(lines.length);
+    for (const [id, line] of lines.map((text, i) => [`DH-${i + 1}`, text])) {
       const file = taskPath(p.project, id);
       fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('- [ ] #1 It works', `- [ ] #1 It works\n- [ ] #2 ${line}`));
       task(p.project, ['save', id, '--json'], { as: 'claude:coord' });
@@ -790,6 +790,17 @@ test('waiting: a check whose time still runs is named under Waiting and asks nob
   assert.deepEqual(plain(late.needsYou)[0], { id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', waitsOn: 'human:robert', person: true });
   assert.equal(Object.hasOwn(late, 'waiting'), false, 'a report without a running wait reads as before');
   assert.ok(!blocks(render(late)).includes('Waiting'));
+});
+
+test('a long check after the landing is cut to 100 characters in the text and whole in the data (DH-2990)', async () => {
+  // The code marks and the bar stand inside the first 100 characters: the limit counts the words before Markdown escaping.
+  const check = 'open `a|b` on staging, <name> the export and walk every page of it with a person who has never seen the product before';
+  const { project } = snapshot('report-long-check', () => buildAfterLandingFixture([`The export opens. Check: after-landing: ${check}`]));
+  const data = await panel(project, { now: AT(7), since: AT(6), runs: async () => ({ runs: [] }) });
+  assert.deepEqual(data.needsYou.map((i) => i.check), [{ line: '#2', text: check }]);
+  const sentence = render(data).match(/ \((waits for its check after landing .*)\)$/m)[1].replaceAll('\\|', '|').replaceAll('`<name>`', '<name>');
+  assert.ok(sentence.length <= 100, `${sentence.length}: ${sentence}`);
+  assert.match(sentence, /^waits for its check after landing \(#2\): open `a\|b` on staging, <name> the export .*…$/);
 });
 
 test('json: the same object keys and item shapes as the panel, status without Markdown', async () => {

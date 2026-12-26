@@ -37,10 +37,13 @@ function createdAt(created) {
   return m ? `${m[1]}T${m[2] ?? '00:00'}:00.000Z` : null;
 }
 
+// The pauses since the last resume, oldest first.
+export const pausesOf = (valid) => valid.slice(valid.findLastIndex((r) => r.type === 'resume') + 1).filter((r) => r.type === 'checkpoint' && r.condition === 'PAUSED');
+
 // The pause in force: when it began and why; null when the task is not paused. A second pause gives its own reason and
 // leaves the start of the first one.
 export function pauseOf(valid, paused) {
   if (!paused) return null;
-  const pauses = valid.slice(valid.findLastIndex((r) => r.type === 'resume') + 1).filter((r) => r.type === 'checkpoint' && r.condition === 'PAUSED');
+  const pauses = pausesOf(valid);
   return pauses.length ? { at: pauses[0].at ?? null, reason: pauses.at(-1).reason ?? null } : null;
 }

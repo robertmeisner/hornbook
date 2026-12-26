@@ -75,7 +75,7 @@ const SAYS = {
   'fast-lane': 'Fast lane chosen or declined', 'fast-lane-diff': 'Change confirmed small enough for the fast lane',
   'path-change': 'Planned files changed', interpretation: 'Meaning of the task settled', close: 'Closed', reopen: 'Reopened',
   fixes: 'Repairs a defect of another task', answer: "A reviewer's question answered", landing: 'Later arrival on another branch',
-  'groom-hold': 'Hold on refinement set or lifted', 'start-hold': 'Hold on the start set or lifted', 'land-yes': 'Yes given to landing', evidence: 'Evidence kept',
+  'groom-hold': 'Hold on refinement set or lifted', 'start-hold': 'Hold on the start set or lifted', 'still-waits': 'Reason to wait checked: it still holds', 'land-yes': 'Yes given to landing', evidence: 'Evidence kept',
   redaction: 'Private details removed from the records',
 };
 // The same record type holds the choice of the lane and its reversal; an older task script does not say which it was.

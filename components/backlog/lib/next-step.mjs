@@ -98,6 +98,12 @@ export const takeoverLines = (as, t) => {
     `  landing finished work: ${t.landing.map(may).join('; ') || 'who may is unknown'}`];
 };
 const human = (id) => /^human:/.test(id ?? '');
+// Everyone who may lift a pause: v: { po, owner, handoverOwner }.
+export const resumersText = (v) => {
+  const people = [human(v.po) && `its PO (${v.po})`, human(v.owner) && `its owner (${v.owner})`,
+    human(v.handoverOwner) && `the human owner (${v.handoverOwner})`, 'a human delegate of the PO'].filter(Boolean);
+  return `only a person resumes it: ${people.slice(0, -1).join(', ')}${people.length > 1 ? ' or ' : ''}${people.at(-1)}`;
+};
 // The person whose resume counts: the PO, else the owner, else the handover owner (DH-1021) or, without one, the
 // project's human owner (DH-1071), when that one is a person.
 export const resumePerson = (po, owner, handoverOwner) => [po, owner, handoverOwner].find(human) ?? null;
@@ -190,9 +196,7 @@ function stepFor(v) {
     if (v.canResume) return mine(`hb task resume ${id} ${channel(v, '<your words and where you said them>')} --as ${as}`);
     // A pause stays a wait: the coordinator records the resume once the person decides, and does not ask again and again.
     const person = recorder(v) && resumePerson(v.po, v.owner, v.handoverOwner);
-    const people = [human(v.po) && `its PO (${v.po})`, human(v.owner) && `its owner (${v.owner})`,
-      human(v.handoverOwner) && `the human owner (${v.handoverOwner})`, 'a human delegate of the PO'].filter(Boolean);
-    return wait(`${id} is paused; only a person resumes it: ${people.slice(0, -1).join(', ')}${people.length > 1 ? ' or ' : ''}${people.at(-1)}${person
+    return wait(`${id} is paused; ${resumersText(v)}${person
       ? `; when ${person} says in the chat to resume it, record it under your own name: hb task resume ${id} ${wordsForm(person, as, v.form)}` : ''}`);
   }
   if (['IMPLEMENTING', 'REVIEW'].includes(v.stage) && v.continuation && !v.openTask && !v.openCode) {

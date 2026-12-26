@@ -13,11 +13,12 @@ import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, projectOwner, pumpConfirmSetting, quotesForm, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
-import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
+import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
 import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceWait } from '../task.mjs';
 import { waitText } from '../lib/after-landing-wait.mjs';
+import { ageText, longWaitLines, longWaits } from '../lib/long-waits.mjs';
 import { ADD_CHECK, NO_CHECK_FINISHED } from '../lib/no-checks.mjs';
 
 // Files and changed lines of a range, with code, tests and docs apart. A rename is one file, its lines counted from the
@@ -176,6 +177,16 @@ function chatResume(model, id) {
     ? ` When ${person} says in the chat to resume it, its coordinator records it: \`hb task resume ${id} ${wordsForm(person, coordinator, quotesForm(model))}\`.` : '';
 }
 
+// What to do when the reason of a pause has ended: who may resume the task, and the command that records their decision.
+function resumeText(model, id) {
+  const t = task(model, id);
+  const roles = effectiveRoles(model, t);
+  const resumers = resumeOwners(model, t);
+  const words = quotesForm(model) === 'summary' ? CHANNEL_SUMMARY : '<their words and where they said them>';
+  return `${resumersText({ po: roles.po.holder, owner: roles.owner.holder, handoverOwner: resumers.handover ?? resumers.project })}.${
+    chatResume(model, id) || ` They record it: \`hb task resume ${id} --channel "${words}" --as <that person>\`.`}`;
+}
+
 // The repair build is named first only at REVIEW, where branch findings are owed; findings owed later are integration
 // findings, which keep the adjudication route alone (DH-1705).
 const repairBuild = (d) => d.stage === 'REVIEW' ? `, repair it with hb run hornbook-task --task ${d.id} --as <claimant>; if its repair is not code` : ' whose repair is not code';
@@ -321,6 +332,8 @@ export function briefOf(base, { ended } = {}) {
   const plan = briefPlan(model);
   // The tasks under a start hold (DH-2146): the plan leaves them out, and each is named once here.
   const held = ordered.flatMap((t) => { const h = model.derived(t.id).startHold; return h ? [{ task: t.id, ...h }] : []; });
+  // The paused and held tasks whose reason nobody checked for a week (DH-2978).
+  const long = longWaits(model, ordered, (id) => resumeText(model, id));
   const mismatches = [...new Set([...plan.claim, ...plan.parallel])].flatMap((id) => branchMismatches(model, model.tasks.get(id)));
   // READY tasks the pump and hb deliver would start but cannot, as no coordinator or PO may also build them (DH-2153).
   const buildSplit = buildSplits(model, ordered.map((t) => t.id), { readyOnly: true });
@@ -358,6 +371,7 @@ export function briefOf(base, { ended } = {}) {
     ...(buildSplit.length ? ['builds stopped', ...buildSplit.map((g) => `  ${splitText(g)}`)] : []),
     ...(landingLines.length ? ['landing gaps', ...landingLines.map((l) => `  ${l}`)] : []),
     ...(held.length ? ['held', ...held.map((h) => `  ${startHoldLine(h.task, h)}`)] : []),
+    ...(long.length ? ['waiting a week or longer; check that the reason still holds before you repeat it to a person', ...long.flatMap(longWaitLines).map((l) => `  ${l}`)] : []),
     ...(hotFiles.length ? ['hot files', ...hotFiles.map((h) => `  ${shareLine(h)}`)] : []),
     'decisions', ...(decisions.length ? decisions.flatMap((d) => [`  ${d.task} ${d.kind}: ${d.text}`, ...(d.settle ? [`    settle: ${d.settle}`] : [])]) : ['  none']),
     ...(waiting.length ? ['waiting', ...waiting.map((w) => `  ${w.task} ${waitText(w)}`)] : []),
@@ -374,13 +388,14 @@ export function briefOf(base, { ended } = {}) {
     ...(buildSplit.length ? [shortLine('builds stopped', buildSplit.map(splitText), stoppedCount)] : []),
     ...(landingLines.length ? [shortLine('landing gaps', landingLines)] : []),
     ...(held.length ? [shortLine('held', held.map((h) => startHoldText(h.task, h)))] : []),
+    ...(long.length ? [shortLine('waiting a week or longer', long.map((w) => `${w.task} ${ageText(w.days)}`))] : []),
     shortLine('decisions', decisions.map((d) => `${d.task} ${d.kind}`)),
     ...(waiting.length ? [shortLine('waiting', waiting.map((w) => `${w.task} until ${w.until}`))] : []),
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegationsShown.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
   ended?.save();
-  return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm, keepQuotes: keepQuotesSetting(model) }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, waiting, delegations, runs, text, short,
+  return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm, keepQuotes: keepQuotesSetting(model) }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), ...(long.length && { longWaits: long }), decisions, waiting, delegations, runs, text, short,
     ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }), ...(buildSplit.length && { buildSplit }),
     ...(landingGap.length && { landingGap }), ...(landingUnknown.length && { landingUnknown }) };
 }

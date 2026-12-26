@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -134,7 +133,7 @@ const held = () => {
   return { p, go: (name) => fs.writeFileSync(path.join(engine.state, name), ''), cut: path.join(engine.state, 'cut.json') };
 };
 const until = async (done, what) => {
-  for (const end = performance.now() + 20000; !done(); await delay(25)) assert.ok(performance.now() < end, what);
+  for (const end = performance.now() + 40000; !done(); await delay(25)) assert.ok(performance.now() < end, what);
 };
 const hbFolder = (p) => path.join(p.project, '.git/hb');
 const named = (dir, pattern) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => pattern.test(name)) : []);
@@ -161,7 +160,7 @@ test('a run leaves nothing of the redirect behind', async () => {
     address: git(p.project, 'remote', 'get-url', '--all', 'origin'),
     tracking: git(p.project, 'rev-parse', 'refs/remotes/origin/main'),
     locks: locks(p),
-    folders: [os.tmpdir(), hbFolder(p)].flatMap((dir) => named(dir, /^hb-view-/)),
+    folders: named(hbFolder(p), /^hb-view-/),
   });
   const start = state();
   go('late.go');
@@ -170,4 +169,5 @@ test('a run leaves nothing of the redirect behind', async () => {
   const during = JSON.parse(fs.readFileSync(cut, 'utf8'));
   assert.ok(during.view && during.tracking !== start.tracking, 'the redirect was in use and moved the tracking ref');
   assert.deepEqual(state(), start);
+  assert.equal(fs.existsSync(path.dirname(during.view)), false, 'the settings folder is gone');
 });

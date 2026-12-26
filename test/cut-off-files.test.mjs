@@ -1,12 +1,13 @@
 // DH-2995: before hb names or runs `workflow abandon` on a cut-off run it names the run's folder and every file that would
-// go with it, for every workflow and with the files Git ignores, and it gives such a run up only when nothing is lost. The
+// go with it, for every workflow and with the files Git ignores, and it gives such a run up only when nothing is lost.
+// DH-2997: the same for the files in submodules, and in the recovery text of an operator stop. The
 // pump's release has its cases in stale-run-release.test.mjs, a spend stop in spend-limits.test.mjs.
-import { beforeEach, describe, test } from 'node:test';
+import { before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { UUID, RUNS_FILE, bin, interruptedLines, p, publish, reset, root, sh, status, subs, taskRun, worktree, write } from './cut-off-project.mjs';
-import { abandonAdvice, cancelRun, clearOldPausedRun, retireSettledRun } from '../src/archon.mjs';
+import { abandonAdvice, cancelRun, clearOldPausedRun, operatorStopResult, retireSettledRun } from '../src/archon.mjs';
 import { validate } from '../src/manifest.mjs';
 
 const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
@@ -133,6 +134,34 @@ describe('many files, links and folders that cannot be read', () => {
     assert.match(text, /renders\/ \(at least 9 files, at least 90 B\)/);
   });
 
+  const many = (folder, n, data = 10) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${folder}f${i}.log`, data]));
+  test('a large render behind a folder of very many small files is counted and named first', () => {
+    const { wt } = worktree({ ...many('dist/', 60), 'renders/film.mp4': 3e6 });
+    const { safe, text } = advise(wt, GROOM, { entryLimit: 40 });
+    assert.equal(safe, false);
+    assert.match(text, /: renders\/ \(1 file, 3\.0 MB\), dist\/ \(at least 37 files, at least 370 B\)\. /);
+  });
+
+  test('entries that fit the limit together are counted in full, however uneven they are', () => {
+    const { wt } = worktree({ ...many('renders/', 30), 'z.log': 1 });
+    assert.match(advise(wt, GROOM, { entryLimit: 40 }).text, /: renders\/ \(30 files, 300 B\), z\.log \(1 B\)\. /);
+  });
+
+  test('folders of links that fit the limit together stay safe, however uneven they are', () => {
+    const { wt } = worktree();
+    for (const [folder, n] of [['dist', 30], ['renders', 2]]) {
+      fs.mkdirSync(path.join(wt, folder));
+      for (let i = 0; i < n; i += 1) fs.symlinkSync(root, path.join(wt, folder, `l${i}`), 'junction');
+    }
+    assert.deepEqual(advise(wt, GROOM, { entryLimit: 40 }), { safe: true, text: EFFECT });
+  });
+
+  test('the unnamed rest says how many of its entries were not fully counted', () => {
+    const { wt } = worktree(many('', 30));
+    assert.match(advise(wt, GROOM, { entryLimit: 20 }).text, /, and 20 more \(10 of them not fully counted\)\. /);
+    assert.match(advise(wt).text, /, and 20 more\. /);
+  });
+
   test('a groom whose git status fails holds the run and says so', () => {
     const { wt } = worktree();
     fs.writeFileSync(path.resolve(wt, sh(wt, 'rev-parse', '--git-path', 'index')), 'not an index');
@@ -180,6 +209,107 @@ describe('many files, links and folders that cannot be read', () => {
       assert.equal(safe, false);
       assert.ok(text.includes('locked/') && text.includes(wt), text);
     } finally { fs.chmodSync(path.join(wt, 'locked'), 0o700); }
+  });
+});
+
+describe('submodules', () => {
+  const local = ['-c', 'protocol.file.allow=always', 'submodule', '--quiet'];
+  const addModule = (dir, source) => {
+    sh(dir, ...local, 'add', source.replaceAll('\\', '/'), 'module');
+    sh(dir, ...local, 'update', '--init', '--recursive');
+  };
+  const source = (name, inner) => {
+    const dir = path.join(root, name);
+    sh(root, 'init', '-q', '-b', 'main', dir);
+    sh(dir, 'config', 'user.name', 'Test');
+    sh(dir, 'config', 'user.email', 'test@example.invalid');
+    write(dir, '.gitignore', '*.mp4\nnode_modules/\n');
+    sh(dir, 'add', '.gitignore');
+    if (inner) addModule(dir, inner);
+    sh(dir, 'commit', '-qm', 'init');
+    return dir;
+  };
+  let plain, nested;
+  before(() => { plain = source('plain'); nested = source('nested', plain); });
+  const withModule = (from, ignore) => {
+    const { wt } = worktree();
+    addModule(wt, from);
+    if (ignore) sh(wt, 'config', '-f', '.gitmodules', 'submodule.module.ignore', ignore);
+    sh(wt, 'add', '.gitmodules');
+    sh(wt, 'commit', '-qm', 'module');
+    return wt;
+  };
+  const holds = (wt, ...named) => {
+    const { safe, text } = advise(wt);
+    assert.equal(safe, false, text);
+    for (const name of named) assert.ok(text.includes(name), text);
+  };
+
+  test('an ignored file is named with its size, also in a submodule of a submodule', () => {
+    const wt = withModule(nested);
+    write(wt, 'module/node_modules/a.js', 'x');
+    write(wt, 'module/module/node_modules/a.js', 'x');
+    assert.deepEqual(advise(wt), { safe: true, text: EFFECT });
+    write(wt, 'module/module/clip.mp4', 'xyz');
+    holds(wt, ': module/module/clip.mp4 (3 B).');
+    write(wt, 'module/clip.mp4', 'xyzxyz');
+    holds(wt, ': module/clip.mp4 (6 B), module/module/clip.mp4 (3 B).');
+  });
+
+  test('one that is not checked out is safe, and a file left in its folder is named', () => {
+    const wt = withModule(plain);
+    sh(wt, 'submodule', '--quiet', 'deinit', '-f', 'module');
+    assert.deepEqual(advise(wt), { safe: true, text: EFFECT });
+    write(wt, 'module/notes.txt', 'xyz');
+    holds(wt, 'module/ (1 file, 3 B)');
+  });
+
+  test('an uncommitted file holds the run although the project hides the submodule\'s changes', () => {
+    const wt = withModule(plain, 'all');
+    assert.deepEqual(advise(wt), { safe: true, text: EFFECT });
+    write(wt, 'module/notes.txt', 'x');
+    holds(wt, `Uncommitted in the run's worktree ${wt} (1 file): module/notes.txt.`);
+  });
+
+  test('one that cannot be read holds the run although the project hides its changes', () => {
+    const wt = withModule(plain, 'all');
+    const module = path.join(wt, 'module');
+    fs.writeFileSync(path.resolve(module, sh(module, 'rev-parse', '--git-path', 'index')), 'not an index');
+    holds(wt, 'module/ (its git status cannot be read)');
+  });
+});
+
+describe('the recovery text of an operator stop', () => {
+  const next = (workingPath, extra = {}) => operatorStopResult(p, { run: UUID, workflow: 'hornbook-groom', release: 'test', status: 'failed', artifacts: root, workingPath,
+    operatorStop: { reason: 'outcome_unknown', steps: ['draft'], cause: null }, ...extra }, 'claude:me').nextAction;
+
+  test('names the uncommitted and the ignored files of the checkout, in one line', () => {
+    const { wt } = worktree({ 'notes.txt': 'only here\n', 'renders/film.mp4': 3e6 });
+    const text = next(wt);
+    assert.ok(text.includes('1 uncommitted file (notes.txt)') && text.includes('renders/ (1 file, 3.0 MB)'), text);
+    assert.ok(!text.includes('\n') && text.includes(`hb run --check ${UUID}`), text);
+  });
+
+  test('says so when the checkout cannot be read, and never throws', (t) => {
+    const { wt } = worktree();
+    fs.writeFileSync(path.resolve(wt, sh(wt, 'rev-parse', '--git-path', 'index')), 'not an index');
+    assert.match(next(wt), /git status that cannot be read/);
+    t.mock.method(fs, 'realpathSync', () => { throw new Error('gone\nmeanwhile'); });
+    assert.match(next(wt), /could not read what the checkout holds \(gone meanwhile\)/);
+  });
+
+  test('names no files for a clean, a missing, the caller\'s own and an adopted checkout', () => {
+    const plain = (text, where) => assert.ok(text.startsWith(`Inspect the step's effects for run ${UUID} in ${where}. Confirm the run's status`), text);
+    const { wt } = worktree();
+    plain(next(wt), wt);
+    const gone = path.join(root, 'no-such-folder');
+    plain(next(gone), gone);
+    write(p, 'loose.txt', 'x');
+    plain(next(p, { noWorktree: true }), 'the caller checkout');
+    write(wt, 'notes.txt', 'x');
+    const adopter = UUID.replace('fedcba01', 'fedcba02');
+    fs.writeFileSync(RUNS_FILE, `${JSON.stringify({ run: UUID, recovery: 'adopt', state: 'started', continuedBy: adopter })}\n`);
+    assert.ok(next(wt).startsWith(`Inspect the step's effects for run ${UUID} in ${wt}. Run ${adopter} adopted the checkout.`), next(wt));
   });
 });
 

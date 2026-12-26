@@ -13,6 +13,7 @@ import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
 import { wordMergeFile } from './wordmerge.mjs';
 import writes from './test-writes.cjs';
+import { windowsSetupLeft } from './windows-setup.mjs';
 import { LEAK_GUARD, leakOwners, partialFailure, planOf } from './leak-owners.mjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -392,8 +393,9 @@ function runCheck(name, command, env, seconds, options = {}) {
       await requireEnd();
       if (running === child) { running = null; runningEnd = null; }
       await drained([child.stdout, child.stderr], DRAIN_MS);
-      if (activePostFixAttempt && name === 'check-setup' && status > 0 && !timedOut && !capped && !error
-        && child.stdout.readableEnded && child.stderr.readableEnded) activePostFixAttempt.exitedSetup = child.pid;
+      if (activePostFixAttempt && name === 'check-setup' && status > 0 && !timedOut && !capped && !error) {
+        activePostFixAttempt.exitedSetup = { setup: child.pid, open: !child.stdout.readableEnded || !child.stderr.readableEnded };
+      }
       child.stdout.destroy();
       child.stderr.destroy();
       let stderr = Buffer.concat(parts.stderr).toString('utf8');
@@ -2310,43 +2312,17 @@ function postFixSupervisor(supervisor) {
   value.supervisor = supervisor;
   savePostFixAttempt(file, value); // Before the supervisor is told to start its check.
 }
-// A normal Windows exit can still leave children with closed pipes. Query only on a failed deferred setup.
-function windowsSetupEnded(pid) {
-  const root = process.env.SystemRoot;
-  if (process.platform !== 'win32' || !/^[a-z]:\\/i.test(root) || !Number.isSafeInteger(pid) || pid <= 0) return false;
-  const system = path.join(root, 'System32');
-  const shell = path.join(system, 'WindowsPowerShell/v1.0/powershell.exe');
-  const script = `$ErrorActionPreference = 'Stop'
-    $query = [System.Management.ManagementObjectSearcher]::new("SELECT ProcessId,ParentProcessId,CreationDate FROM Win32_Process")
-    $rows = foreach ($p in $query.Get()) {
-      if ($p.ProcessId -in 0,4) { continue }
-      $time = [System.Management.ManagementDateTimeConverter]::ToDateTime($p.CreationDate).ToUniversalTime()
-      $micros = [long](($time.Ticks - 621355968000000000L) / 10)
-      '[{0},{1},{2}]' -f $p.ProcessId,$p.ParentProcessId,$micros
-    }
-    [Console]::Write('[' + ($rows -join ',') + ']')`;
-  const result = spawnHidden(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-    cwd: system, env: { SystemRoot: root, PATH: system }, encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
-  });
-  if (result.status !== 0 || result.error || result.stderr) return false;
-  let rows;
-  try { rows = JSON.parse(result.stdout); } catch { return false; }
-  if (!Array.isArray(rows) || !rows.every(row => Array.isArray(row) && row.length === 3
-    && row.every(x => Number.isSafeInteger(x) && x > 0))) return false;
-  const starts = new Map(rows.map(([id, , start]) => [id, start]));
-  const gate = starts.get(process.pid);
-  if (!gate || starts.has(pid) || starts.size !== rows.length
-    || !rows.some(([id, parent, start]) => id === result.pid && parent === process.pid && start > gate)) return false;
-  // Each newer process must trace through strictly older live parents to the gate or an earlier process.
-  // A missing helper or reused parent PID breaks that chain, even if the worker closed both pipes.
-  return rows.every(([id, parent, start]) => id === process.pid || start < gate || starts.get(parent) < start);
-}
 const setupFailureDigest = (attempt, record, log) => sha256(JSON.stringify(['setup-tree-v2', attempt, sha256(record), sha256(log)]));
 function finishFailedSetup({ file, value, lock, me, exitedSetup }, record, text) {
   if (stopped || !exitedSetup || value.owner.start !== null || value.context.node !== 'save-review-r' + (value.context.n + 1)
     || !sameOwner(lockOwner(lock), me)) return;
-  if (supervised ? !knownIdentity(value.supervisor) || !identityGone(value.supervisor) || !groupGone(value.supervisor.pid)
-    : !windowsSetupEnded(exitedSetup)) return;
+  if (supervised) {
+    if (exitedSetup.open || !knownIdentity(value.supervisor) || !identityGone(value.supervisor) || !groupGone(value.supervisor.pid)) return;
+  } else {
+    // A normal Windows exit can still leave children with closed pipes. What stood in the way only explains a later refusal.
+    const setupLeft = windowsSetupLeft(exitedSetup);
+    if (setupLeft) return savePostFixAttempt(file, { ...value, setupLeft });
+  }
   // Publish under the lock. A crash before release leaves the unknown lock in place and prevents admission.
   savePostFixAttempt(file, { ...value, setupFailure: setupFailureDigest(value, record, text) });
   releaseLock(lock, me);
@@ -2381,7 +2357,7 @@ function postFixAttempt(outDir, n, replay = false) {
       || setupFailure !== setupFailureDigest(prior, fs.readFileSync(setupFile), fs.readFileSync(setup.log)))) throw new Error('invalid setup failure proof');
     if (replay || a.state === 'running') {
       if ((!setupFailure && (!knownIdentity(a.owner) || !identityGone(a.owner)))
-        || (a.supervisor !== null && (!knownIdentity(a.supervisor) || !identityGone(a.supervisor) || !groupGone(a.supervisor.pid)))) throw new Error('attempt owner or check tree is live or unknown');
+        || (a.supervisor !== null && (!knownIdentity(a.supervisor) || !identityGone(a.supervisor) || !groupGone(a.supervisor.pid)))) throw new Error('attempt owner or check tree is live or unknown' + (typeof a.setupLeft === 'string' ? '; ' + a.setupLeft : ''));
     }
     if (replay) {
       const fix = readJson(roundFile(outDir, 'fixes', n)), review = readJson(roundFile(outDir, 'reviews', n));

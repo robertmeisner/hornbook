@@ -247,7 +247,7 @@ test('DH-2949: the page of all projects lies over a world that is told them all,
   assert.deepEqual([s.last('state').state.project, s.last('state').state.others], [{ key: '', name: 'All projects', release: 'rel-1', needsYou: 0 }, []]);
   assert.deepEqual(s.last('work').items.map((t) => t.id), ['shop:DH-90', 'shop:DH-91', 'shop:DH-92', 'mill:DH-93']);
   for (const [id, words, href] of [['task:mill:DH-1', /mill:DH-1 .*being built/, '/p/mill/task/DH-1'], ['task:shop:DH-1', /shop:DH-1 /, '/p/shop/task/DH-1'], ['task:mill:DH-93', /Faster sails Done/, '/p/mill/task/DH-93'], ['agent:mill:a', /Agent on mill:DH-1/, '/p/mill/workflows/run/a'],
-    ['landing', /1 other landing is under way/, '/p/mill/workflows/landing/lane-9'], ['station:build', /Building .*4 tasks/, '/overview#tasks-per-stage'], ['station:version', /Versions .*rel-1/, '/overview'], ['version:rel-1', /In use: Shop, Mill/, '/overview']]) {
+    ['landing', /1 other landing is under way/, '/p/mill/workflows/landing/lane-9'], ['station:build', /Building .*4 tasks/, '/live?world=plain#part-projects'], ['station:version', /Versions .*rel-1/, '/live?world=plain'], ['version:rel-1', /In use: Shop, Mill/, '/live?world=plain']]) {
     await s.out({ type: 'choose', hit: now({ id }) });
     assert.match(text(card(s.html())), words, id);
     assert.ok(card(s.html()).includes(`href="${href}"`), `${id}: ${card(s.html())}`);

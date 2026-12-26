@@ -170,12 +170,12 @@ test("every view carries the backdrop and its family's title photo", () => {
   const turned = { trails: 'turned', tunnel: 'turned tinted', dancer: 'turned', prism: 'turned' };
   assert.match(style, /\n\.view-photo \.turned\{filter:invert\(1\) hue-rotate\(180deg\) saturate\(1\.05\)\}/, 'a turned photo is inverted and its hue turned back');
   assert.match(style, /\n\.view-photo \.turned\.tinted\{filter:invert\(1\) grayscale\(1\) sepia\(\.35\) hue-rotate\(215deg\) saturate\(2\.2\)\}/, 'a tinted photo is also toned violet');
-  const pages = [...REGISTERED.filter((v) => v.label).map((v) => [v.id, v.label, false]), ['overview', 'All projects', true]];
+  const pages = [...REGISTERED.filter((v) => v.label).map((v) => [v.id, v.label, false]), ['live', 'All projects', true]];
   for (const [id, label, all] of pages) {
     const html = shell([project], project, id, '', { views: REGISTERED, pagePort: 1, running: 0, all });
     const scene = SCENES[all ? 'all' : id];
     assert.ok(family.get(scene)?.includes(label), `${label}: its scene ${scene} serves the family ${family.get(scene)}`);
-    assert.ok(html.includes(`<div class="backdrop" data-scene="${scene}" aria-hidden="true"${label === 'Live' ? ' data-still' : ''}>`), `${label}: the backdrop of its scene`);
+    assert.ok(html.includes(`<div class="backdrop" data-scene="${scene}" aria-hidden="true"${id === 'live' ? ' data-still' : ''}>`), `${label}: the backdrop of its scene`);
     assert.ok(html.includes(`<img class="photo-dark" src="/hb-ui/photo/${scene}-dark.webp"`), `${label}: the dark photo`);
     const lightImg = turned[scene] ? `<img class="photo-light ${turned[scene]}" src="/hb-ui/photo/${scene}-dark.webp"` : `<img class="photo-light" src="/hb-ui/photo/${scene}-light.webp"`;
     assert.ok(html.includes(lightImg), `${label}: the light photo ${lightImg}`);

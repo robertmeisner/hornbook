@@ -37,7 +37,7 @@ const failedRows = (p, attempts, titles, media) => attempts.map((a, i) => `<tr c
 const FAILED_COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason'];
 const failedTable = (rows) => runList('ov-table ov-failed-table', FAILED_COLUMNS, rows, { box: 'ov-scroll', key: 'fold:failed' });
 
-// DH-2876: the heading's counts after the finished tasks: the failed attempts, those still open first and in red, or
+// DH-2876: the heading's counts: the failed attempts, those still open first and in red, or
 // quiet once all are settled (DH-2898), and apart from them the cancelled runs. The open ones are part of the failed ones.
 function endedBadges(failed, open, stopped) {
   const title = failed === 1 ? 'The failed attempt is still open' : `${open} of the ${failed} failed attempts are still open`;

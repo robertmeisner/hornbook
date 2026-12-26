@@ -1,4 +1,4 @@
-// DH-2908: a run somebody cancelled is called cancelled in the history of its task and on the Overview, with or without
+// DH-2908: a run somebody cancelled is called cancelled in the history of its task and beside the failed attempts, with or without
 // a name on record, and Fun mode tells of no landing that held no task. Everything is drawn in this process from a run
 // journal in a test folder, or from a state given to the model.
 import assert from 'node:assert/strict';
@@ -6,9 +6,10 @@ import test from 'node:test';
 import { draw } from '../src/ui-assets/fun/draw.mjs';
 import { moments } from '../src/ui-assets/fun/now.mjs';
 import { amount, stateAt } from '../src/ui-assets/fun/past.mjs';
-import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { tasksHref, tasksView } from '../src/ui-tasks.mjs';
-import { noMetrics, noRuns } from './ui-page-helpers.mjs';
+import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
+import { endedList } from '../src/ui-workflows-failed.mjs';
+import { noRuns } from './ui-page-helpers.mjs';
 import { MIN, T0, box, iso, writeJournal } from './ui-workflow-helpers.mjs';
 
 const RUN = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -47,20 +48,20 @@ test('of a run that was taken up again, the history calls only the cancelled try
   assert.deepEqual(builds(project, [[1, 'blocked', 61], [1, 'blocked', 41], [1, 'passed', 21]]).told.map(([, said]) => said), ['Build blocked', 'Build cancelled', 'Build passed']);
 });
 
-// ---- the Overview ----
+// ---- the list of what failed or was cancelled ----
 
 async function finished(runs) {
-  const project = projectOf('overview', runs.map((r, i) => ({ run: RUN(i + 1), task: `DH-${i + 1}`, at: iso(-(i + 1) * MIN), ...r })));
-  const page = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns }, projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  const project = projectOf('ended', runs.map((r, i) => ({ run: RUN(i + 1), task: `DH-${i + 1}`, at: iso(-(i + 1) * MIN), ...r })));
+  const page = await endedList(project, { now: T0, ownRuns: noRuns }, 'failed', async () => ({ tasks: [] }));
   const row = (n) => new RegExp(`<tr[^>]*data-key="failed:shop:${RUN(n)}"[^>]*>[\\s\\S]*?</tr>`).exec(page)?.[0] ?? '';
-  return { heading: text(/<h2>(Done, last 24 hours[\s\S]*?)<\/h2>/.exec(page)[1]), row };
+  return { heading: text(/<h2>(Failed or cancelled, last 24 hours[\s\S]*?)<\/h2>/.exec(page)[1]), row };
 }
 
-test('the Overview counts a run cancelled without a name as cancelled, and says that no name was recorded', async () => {
+test('the list counts a run cancelled without a name as cancelled, and says that no name was recorded', async () => {
   for (const [what, run] of [['no name in the journal', { recordExtra: { status: 'cancelled' } }], ['a caller that gave none', NO_NAME], ['a verdict that says so', { verdict: 'cancelled', recordExtra: { status: 'cancelled' } }],
     ['a verdict that says so after a step had failed', { verdict: 'cancelled', recordExtra: { status: 'cancelled', nodes: { implement: 'failed' } } }]]) {
     const { heading, row } = await finished([run]);
-    assert.equal(heading, 'Done, last 24 hours 0 1 cancelled', `${what}: one cancelled run and no failed or open one`);
+    assert.equal(heading, 'Failed or cancelled, last 24 hours 1 cancelled', `${what}: one cancelled run and no failed or open one`);
     assert.match(row(1), /^<tr[^>]* data-settled/, what);
     assert.match(row(1), /<span class="sign sign-stopped">[\s\S]*?Cancelled<\/span>/, what);
     assert.match(text(row(1)), /Cancelled · no name recorded /, what);
@@ -68,9 +69,9 @@ test('the Overview counts a run cancelled without a name as cancelled, and says 
   }
 });
 
-test('the Overview names who cancelled a run, and a run that a spending limit stopped still counts as failed', async () => {
+test('the list names who cancelled a run, and a run that a spending limit stopped still counts as failed', async () => {
   const { heading, row } = await finished([NAMED, { rowExtra: { stopped: 'budget' }, recordExtra: { status: 'cancelled', stopped: 'budget' } }]);
-  assert.equal(heading, 'Done, last 24 hours 0 1 open · 1 failed · 1 cancelled');
+  assert.equal(heading, 'Failed or cancelled, last 24 hours 1 open · 1 failed · 1 cancelled');
   assert.match(text(row(1)), /Cancelled · human:pat/);
   assert.match(row(2), /sign-failed[\s\S]*<strong>Open<\/strong>/);
 });

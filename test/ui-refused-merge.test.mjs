@@ -63,8 +63,8 @@ test('a refused merge reads as blocked with its reason in every run view', async
   const inPanel = text(panel.slice(panel.lastIndexOf('<', panel.indexOf(r.run))).slice(0, 1500));
   assert.match(inPanel, /\bBlocked\b/, "the task's panel");
   assert.doesNotMatch(inPanel, /Passed/);
-  const attempt = text(rowOf(await read('overview'), r.run, 'ov-failed'));
-  assert.match(attempt, /\bBlocked\b/, "the Overview's failed attempts");
+  const attempt = text(rowOf(await read('workflows?ended=failed'), r.run, 'failed:shop:'));
+  assert.match(attempt, /\bBlocked\b/, "the list of failed attempts");
   assert.match(attempt, /check test exited 1\b/, "and hb's own reason there");
 });
 
@@ -106,8 +106,8 @@ test('a later merge settles the refused one', async (t) => {
   r.rows([r.verdict, { ...r.verdict, run: LATER, at }]);
   r.put(LATER, { ...r.landing, run: LATER, phase: 'done', refusal: null, at, hostChecks: [] });
   const read = await open(t, r);
-  const attempt = text(rowOf(await read('overview'), r.run, 'ov-failed'));
-  assert.match(attempt, /Passed later/, 'the Overview lists the old attempt as settled');
+  const attempt = text(rowOf(await read('workflows?ended=failed'), r.run, 'failed:shop:'));
+  assert.match(attempt, /Passed later/, 'the list keeps the old attempt as settled');
   assert.match(text(rowOf(await read('workflows'), LATER, 'data-run=')), /\bPassed\b/, 'the new run');
   assert.doesNotMatch(cardOf(await read('tasks?layout=board')), /not merged/, 'the card has no mark of the refusal');
 });

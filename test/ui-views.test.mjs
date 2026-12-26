@@ -215,7 +215,7 @@ test('openUi refuses an id the page already uses and a view without an id or a l
 // DH-1471: what a lead used to say about its data sources, read times and read-only nature is in the view's Help
 // sentence. DH-1846: the one-sentence purpose left too, into the view's manual page, so an index page has no lead at
 // all. Metrics and Setup get readers that answer.
-const INDEX = ['overview', 'tasks', 'workflows', 'docs', 'metrics', 'decisions', 'improvements', 'setup'];
+const INDEX = ['tasks', 'workflows', 'docs', 'metrics', 'decisions', 'improvements', 'setup'];
 const WORKING = {
   metrics: async () => ({ schemaVersion: 2, measures: {}, projects: [] }),
   setup: { doctor: async () => ({}), task: async () => ({}), settings: async () => ({}), env: {} },

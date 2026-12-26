@@ -270,8 +270,8 @@ test('a change to a view module alone selects the drawn-page check', () => {
     fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
     fs.writeFileSync(path.join(repo, name), text);
   };
-  put('src/ui.mjs', "import './ui-overview.mjs';\nexport const openUi = () => 1;\n");
-  put('src/ui-overview.mjs', 'export const overview = 1;\n');
+  put('src/ui.mjs', "import './ui-board.mjs';\nexport const openUi = () => 1;\n");
+  put('src/ui-board.mjs', 'export const board = 1;\n');
   put('test/ui-drawn.test.mjs', fs.readFileSync(path.join(import.meta.dirname, 'ui-drawn.test.mjs'), 'utf8'));
   for (const pad of ['a', 'b', 'c']) put(`test/pad-${pad}.test.mjs`, '\n');
   const commit = (message) => git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', message);
@@ -279,8 +279,8 @@ test('a change to a view module alone selects the drawn-page check', () => {
   git(repo, 'add', '-A');
   commit('base');
   const start = git(repo, 'rev-parse', 'HEAD');
-  put('src/ui-overview.mjs', 'export const overview = 2;\n');
-  commit('change the Overview view');
+  put('src/ui-board.mjs', 'export const board = 2;\n');
+  commit('change the board');
   const selection = changedSelection(start, repo);
   assert.deepEqual(selection.files, ['test/ui-drawn.test.mjs']);
   assert.equal(selection.capped, false);

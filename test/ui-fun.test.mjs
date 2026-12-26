@@ -116,6 +116,19 @@ test('at first sight: how many agents work, the landing, then the failure and wh
   assert.match(text((await page.get('/p/shop/live')).body), /longer than the last one took/, 'past the time of the last landing the page promises no end');
 });
 
+test('what waits for a person says in plain words what to do, with the title of its task, and leads to it; its question stays there', async (t) => {
+  const asks = { 'DH-1': ['Decision', 'Answer groom question'], 'DH-2': ['Acceptance', 'Accept result'], 'DH-3': ['PO approval', 'Approve READY'] };
+  const time = clock(), shop = project('shop', time, { tasks: TASKS, needsYou: Object.entries(asks).map(([id, [outcome]]) => ({ id, outcome, question: 'Question-Text-Marker', waitsOn: 'human:pat' })) });
+  const { body } = await (await serve(t, time, [shop])).get('/p/shop/live');
+  for (const [id, [, words]] of Object.entries(asks)) {
+    const thing = thingIn(body, `waits:shop:${id}:${words}`);
+    for (const say of [id, TASKS.find((x) => x.id === id).title, words]) assert.ok(thing.says.includes(say), `${id} says ${say}: ${thing.says}`);
+    assert.equal(Object.values(asks).filter(([, other]) => thing.says.includes(other)).length, 1, `${id} asks for one thing`);
+    assert.equal(thing.href, `/p/shop/task/${id}`);
+  }
+  assert.ok(!body.includes('Question-Text-Marker'));
+});
+
 test('what cannot be read is named, and the rest is still shown', async (t) => {
   const time = clock();
   const dark = project('dark', time, { tasks: TASKS });

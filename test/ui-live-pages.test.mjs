@@ -19,7 +19,7 @@ const ID = '00000001-0000-4000-8000-000000000001';
 const parts = (body) => [...body.matchAll(/\sdata-live="([^"]+)"/g)].map((m) => m[1]);
 const script = (body) => body.includes('<script id="live-update">');
 
-test('both Overviews, the Workflows list and the Tasks board and list are live; only active runs update their header, Links stays static', async (t) => {
+test('the Workflows list and the Tasks board and list are live; only active runs update their header, Links stays static', async (t) => {
   const b = box('live-pages');
   const dir = install(shop());
   const checkout = fs.realpathSync(dir);
@@ -47,9 +47,13 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   };
   const out = output();
   const signals = new EventEmitter();
+  // One other system, without a report yet, opens the page Runs on all systems.
+  process.env.HB_UI_SOURCES = path.join(b.root, 'sources.json');
+  t.after(() => { delete process.env.HB_UI_SOURCES; });
+  fs.writeFileSync(process.env.HB_UI_SOURCES, JSON.stringify([{ machine: 'Studio', system: 'windows', project: 'shop-win', file: 'one.json' }]));
   startUi(t, [dir], optionsFor(b, out, { signals, port: stub.port, version: '0.17.1', extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
   const url = await pageUrl(out);
-  for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs', 'run-panel']],
+  for (const [address, want] of [['/p/shop/workflows', ['today', 'runs', 'run-panel']],
     ['/p/shop/tasks?layout=board', ['stages', 'board']], ['/p/shop/tasks?layout=list', ['rows']]]) {
     const body = await page(url, address);
     assert.deepEqual(parts(body), want, `${address} has its live part`);
@@ -91,20 +95,20 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
     }
 
   });
-  // DH-2877: a counter and a question mark outside every keyed item keep the keyboard too, and stay the same link.
-  await t.test('an update keeps the focus on a counter and on a question mark of the Overview', { skip: binary ? false : reason }, async (t) => {
+  // DH-2877: a counter and a link outside every keyed item keep the keyboard too, and stay the same link.
+  await t.test('an update keeps the focus on a counter and on a link of a live part that has no key', { skip: binary ? false : reason }, async (t) => {
     const browser = await openBrowser(binary);
     t.after(() => browser.close());
     const preload = `window.setInterval = (fn, ms) => { if (ms === 15000) window.refresh = fn; };`;
-    for (const width of [1440, 390]) await withPage(browser, new URL('/p/shop/overview', url).href, { width, preload }, async ({ evaluate }) => {
+    for (const width of [1440, 390]) await withPage(browser, new URL('/combined-runs?system=none', url).href, { width, preload }, async ({ evaluate }) => {
       const kept = (selector) => evaluate(`(async () => {
-        const before = document.querySelector(${JSON.stringify(selector)}), at = [...document.querySelectorAll(before.classList.contains('how-link') ? '.how-link' : '.counter-link')].indexOf(before);
+        const all = () => [...document.querySelectorAll('a')], before = document.querySelector(${JSON.stringify(selector)}), at = all().indexOf(before);
         before.focus();
         await window.refresh();
         const now = document.activeElement;
-        return { replaced: !before.isConnected, same: now.getAttribute('href') === before.getAttribute('href') && [...document.querySelectorAll('.' + now.classList[0])].indexOf(now) === at };
+        return { replaced: !before.isConnected, same: now.getAttribute('href') === before.getAttribute('href') && all().indexOf(now) === at };
       })()`);
-      for (const selector of ['.counters a[href$="#running-now"]', '.counters a[href$="#needs-you"]', 'main .how-link', 'main .panel .how-link']) assert.deepEqual(await kept(selector), { replaced: true, same: true }, `${width}: ${selector}`);
+      for (const selector of ['.counters a[href$="#running-now"]', '.counters a[href$="#part-first"]', '[data-live="all-runs"] .empty a']) assert.deepEqual(await kept(selector), { replaced: true, same: true }, `${width}: ${selector}`);
     });
   });
   now += MIN;

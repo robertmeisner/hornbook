@@ -14,7 +14,7 @@ import { shell } from '../src/ui-shell.mjs';
 import * as archon from '../src/archon.mjs';
 import { runWorkflow } from '../src/archon.mjs';
 import { writeJson } from '../src/util.mjs';
-import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
+import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { readJournal, runHref } from '../src/ui-workflows.mjs';
 import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -88,16 +88,16 @@ test('one read serves 15 seconds; a list slower than the bound is an error now a
 
 test('the counter is a dash whose title names the reason when the list cannot be read', () => {
   const p = { key: 'shop', name: 'shop' };
-  const html = shell([p], p, 'overview', '', { views: [], pagePort: 1, running: { error: 'archon exited 1' } });
+  const html = shell([p], p, 'live', '', { views: [], pagePort: 1, running: { error: 'archon exited 1' } });
   assert.match(html, /<span class="counter running unread"><span class="dash" title="Active runs are not counted: Archon&#39;s run list cannot be read \(archon exited 1\)\. The next page load asks again">—<\/span> runs<\/span>/);
-  assert.match(shell([p], p, 'overview', '', { views: [], pagePort: 1, running: 0 }), /<span class="counter running">0 runs<\/span>/);
+  assert.match(shell([p], p, 'live', '', { views: [], pagePort: 1, running: 0 }), /<span class="counter running">0 runs<\/span>/);
 });
 
 // DH-1579: one unreadable project no longer hides the count of the others; the mark's hover names it and why.
 test('the counter counts the projects that answered and its mark names each unread project and why', async () => {
   const a = { ...project(), key: 'alpha', name: 'alpha' }, b = { ...project(), key: 'beta', name: 'beta' };
   const partial = { count: 1, unread: [{ name: 'beta', error: 'archon exited 1' }] };
-  const html = shell([a, b], a, 'overview', '', { views: [], pagePort: 1, running: partial });
+  const html = shell([a, b], a, 'live', '', { views: [], pagePort: 1, running: partial });
   assert.match(html, /<span class="counter running"><span class="live-dot" aria-hidden="true"><\/span>1 run <span class="dash" title="Not counted: beta, whose Archon run list cannot be read \(archon exited 1\)\. The next page load asks again">partial<\/span><\/span>/);
   const ownRuns = async (p) => (p === a ? { runs: [at(a.dir, ID(1), 'running')] } : { error: 'archon exited 1' });
   assert.deepEqual(await own.runningCount([a, b], ownRuns), { ...partial, paused: 0 });
@@ -188,7 +188,7 @@ test('a new launch records the Archon home it runs under in its launch row', asy
   assert.deepEqual([...readJournal(w.dir).homes], [defaultHome()], 'the journal names the home');
 });
 
-test("runs under another Archon home the journal names count in Running now and in the page's running count", async (t) => {
+test("runs under another Archon home the journal names stand among the runs in progress and in the page's running count", async (t) => {
   homesEnv(t);
   const w = world();
   const other = path.join(w.root, 'own-base', 'hornbook-engines', 'test');
@@ -197,10 +197,9 @@ test("runs under another Archon home the journal names count in Running now and 
   writeJournal(w.dir, box('homes-journal'), [{ run: ID(2), task: 'DH-2', archonHome: other }]);
   const ownRuns = ownRunsReader({ timeoutMs: 60000, now: () => T0 });
   assert.deepEqual(await own.runningCount([w], ownRuns), { count: 2, paused: 0 }, 'the default home run and the other home run');
-  const body = await OVERVIEW_VIEW.route({ project: w, parts: ['p', w.key, 'overview'], query: new URLSearchParams(), ctx: { now: T0, ownRuns }, projects: [w], read: async () => ({ tasks: [] }) });
-  const running = /<section class="panel ov-running"[^>]*>([\s\S]*?)<\/section>/.exec(body)?.[1] ?? '';
-  for (const id of [ID(1), ID(2)]) assert.ok(running.includes(runHref(w, id)), `Running now lists ${id}`);
-  for (const id of [ID(3), ID(4)]) assert.ok(!running.includes(id), `Running now leaves out ${id}`);
+  const body = await WORKFLOWS_VIEW.route({ project: w, parts: ['p', w.key, 'workflows'], query: new URLSearchParams('verdict=running'), ctx: { now: T0, ownRuns } });
+  for (const id of [ID(1), ID(2)]) assert.ok(body.includes(runHref(w, id)), `the list of runs in progress names ${id}`);
+  for (const id of [ID(3), ID(4)]) assert.ok(!body.includes(id), `and leaves out ${id}`);
 });
 
 test('the running counter separates one open landing and ignores unreadable lane state', async () => {
@@ -226,7 +225,7 @@ const soon = async (read, ms = 50) => {
 };
 
 for (const seconds of [20, 180]) {
-  test(`Overview and its counter during a ten-second refresh of a ${seconds}-second-old list`, async (t) => {
+  test(`Workflows and its counter during a ten-second refresh of a ${seconds}-second-old list`, async (t) => {
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 });
     const p = project();
     const listed = (n) => ({ runs: [at(p.dir, ID(n), 'running')] });
@@ -234,10 +233,10 @@ for (const seconds of [20, 180]) {
     const ownRuns = ownRunsReader({ list: () => ++calls === 1 ? listed(1) : new Promise((resolve) => setTimeout(resolve, 10000, listed(2))) });
     const load = async () => {
       const [body, running] = await Promise.all([
-        OVERVIEW_VIEW.route({ project: p, parts: ['p', p.key, 'overview'], query: new URLSearchParams(), ctx: { now: Date.now(), ownRuns }, projects: [p], read: async () => ({ tasks: [] }) }),
+        WORKFLOWS_VIEW.route({ project: p, parts: ['p', p.key, 'workflows'], query: new URLSearchParams(), ctx: { now: Date.now(), ownRuns } }),
         own.runningCount([p], ownRuns),
       ]);
-      return shell([p], p, 'overview', body, { views: [], pagePort: 1, running });
+      return shell([p], p, 'live', body, { views: [], pagePort: 1, running });
     };
     assert.ok((await load()).includes(runHref(p, ID(1))));
     t.mock.timers.tick(seconds * 1000);
@@ -251,12 +250,12 @@ for (const seconds of [20, 180]) {
     t.mock.timers.tick(3000);
     const page = seconds === 20 ? await load() : await pending;
     if (seconds === 20) {
-      assert.ok(page.includes(runHref(p, ID(1))), 'Running now keeps the previous row');
+      assert.ok(page.includes(runHref(p, ID(1))), 'the list keeps the previous row');
       assert.doesNotMatch(page, /Run list read/, 'the age of the list is never a line of its own');
       assert.match(page, />1 run<\/span>/);
     } else {
       assert.ok(!page.includes(runHref(p, ID(1))));
-      assert.match(page, /Not shown.*run list is unavailable/);
+      assert.match(page, /run list is unavailable: [^<]+\. Recorded history is shown/);
       assert.match(page.replace(/<[^>]+>/g, ''), /1 run, list 3 min old/, 'the counter keeps the last known count with its age');
     }
     t.mock.timers.tick(7000);
@@ -457,10 +456,10 @@ test('a known landing survives an unavailable run list alone and in a partial to
   const read = async (item) => item === p ? { error: 'unavailable' } : { runs: [at(other.dir, ID(1), 'running')] };
   const label = async (projects) => {
     const running = await own.runningCount(projects, read);
-    const html = shell(projects, p, 'overview', '', { views: [], pagePort: 1, all: projects.length > 1, running });
-    return /<span class="counter running[^"]*">(.*?)<\/span><\/a>/.exec(html)[1].replace(/<[^>]+>/g, '');
+    const html = shell(projects, p, 'live', '', { views: [], pagePort: 1, all: projects.length > 1, running });
+    return [...html.matchAll(/<span class="counter running[^"]*">(.*?)<\/span><\/a>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
   };
-  assert.deepEqual([await label([p]), await label([p, other])], ['— runs · 1 landing', '1 run partial · 1 landing']);
+  assert.deepEqual([await label([p]), await label([p, other])], [['— runs', '1 landing'], ['1 run partial', '1 landing']]);
 });
 
 // DH-2343: a read the page stops (its stop signal) ends its child at once, after the child's close, instead of after the

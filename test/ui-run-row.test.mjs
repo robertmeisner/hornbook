@@ -1,6 +1,5 @@
 import { launch } from './ui-model-fixture.mjs';
-// DH-1766: one run row on the Overview's Running now, the Workflows list and a task page's Workflow runs, with one time
-// form. In-process over a bare project folder holding a run journal and one run record; Archon's run list is a stub
+// DH-1766: one run row on the Workflows list and a task page's Workflow runs, with one time form. In-process over a bare project folder holding a run journal and one run record; Archon's run list is a stub
 // function and the page clock is injected. No network, console, browser or real Archon.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,9 +8,8 @@ import test from 'node:test';
 import { setEnv } from './archon-homes-fixture.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { RUN_HEADERS, runCells, settledRow, taskRunsTable } from '../src/ui-run-row.mjs';
+import { RUN_HEADERS, RUN_TABLE_STYLE, runCells, settledRow, taskRunsTable } from '../src/ui-run-row.mjs';
 import { duration } from '../src/ui-flow.mjs';
-import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { runsCard } from '../src/ui-tasks.mjs';
 
@@ -43,16 +41,15 @@ function fixture(t) {
 }
 
 const pages = async ({ project, ctx }) => ({
-  overview: await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams(), ctx, projects: [project], read: async () => ({ tasks: [{ id: 'DH-7', title: 'Seven' }] }) }),
   workflows: await WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows'], query: new URLSearchParams(), ctx }),
   task: runsCard(project, 'DH-7', [], ctx),
 });
-// The <td> cells of the first table row that links the run's page; the Overview's Title cell is its own, beside Task.
+// The <td> cells of the first table row that links the run's page.
 const cellsOf = (html, id) => {
   const at = html.indexOf(`/workflows/run/${id}"`);
   assert.ok(at > 0, `the page lists run ${id}`);
   const row = html.slice(html.lastIndexOf('<tr', at), html.indexOf('</tr>', at));
-  return [...row.matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)].map((m) => m[0]).filter((c) => !c.startsWith('<td class="ov-title'));
+  return [...row.matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)].map((m) => m[0]);
 };
 const text = (html) => html.replace(/<[^>]+>/g, '');
 
@@ -97,7 +94,7 @@ test('the Workflows list and the page of a run name the task once its list is th
   }
 });
 
-test('the Overview, the Workflows list and a task page draw the same run with the same six cells', async (t) => {
+test('the Workflows list and a task page draw the same run with the same six cells', async (t) => {
   const got = await pages(fixture(t));
   const shared = (id) => {
     const cells = cellsOf(got.workflows, id);
@@ -105,16 +102,29 @@ test('the Overview, the Workflows list and a task page draw the same run with th
     assert.ok(cells.pop().includes(control));
     return cells;
   };
-  const active = shared(ACTIVE).slice(0, 6);
-  assert.deepEqual(cellsOf(got.overview, ACTIVE), active, 'Running now and the Workflows list draw the running run alike');
   const settled = shared(SETTLED);
   assert.deepEqual(cellsOf(got.task, SETTLED).slice(0, 6), settled.slice(0, 6), 'the task page and the Workflows list draw the settled run alike');
   assert.equal(settled.length, 8, 'the Workflows list adds Tokens and Cost after the six cells');
   assert.match(got.task, /<table class="runs task-runs run-list"><thead><tr><th>Task<\/th><th>Workflow<\/th><th>State<\/th><th>Step<\/th><th>When<\/th><th>Elapsed<\/th><\/tr>/, 'the task page lists its runs as a table');
-  assert.match(got.overview, /<th>Task<\/th><th>Title<\/th><th>Workflow<\/th><th>State<\/th><th>Step<\/th><th>When<\/th><th>Elapsed<\/th>/, 'Running now keeps the task title beside Task');
   // The same run through the task page's own path: the History's runs as settled rows.
   const project = { key: 'shop' };
   assert.deepEqual(taskRunsTable(project, [settledRow({ run: SETTLED, workflow: 'hornbook-groom', verdict: 'passed', at: new Date(AT).toISOString() })], NOW).match(/<td class="when">[\s\S]*?<\/td>/)[0], settled[4], 'a History run has the same When');
+});
+
+// DH-1683: a thin bar of the time so far against the workflow's usual time.
+test('a run in progress has a bar against its usual time, amber and by how much past it, none without a usual time, and a paused one no pulsing dot', () => {
+  const HOUR = 60 * MIN, row = (more) => { const cells = runCells({ key: 'shop' }, { run: ACTIVE, task: 'DH-7', workflow: 'hornbook-task', verdict: 'running', active: true, started: AT, at: new Date(AT).toISOString(), step: 'implement', usualMs: HOUR, ...more }, AT + 30 * MIN); return { step: cells[3], elapsed: cells[5] }; };
+  const counts = (start, shown) => `<time class="ticking" datetime="${new Date(start).toISOString()}">${shown}</time>`, bar = (width) => `<span class="ov-bar" role="img" aria-label="usual 1 h 00 min"><span style="width:${width}%"></span></span>`;
+  assert.equal(row({}).elapsed, `<td class="run-elapsed">${counts(AT, '30\u00a0min 00\u00a0s')}<span class="ov-usual" title="usual 1 h 00 min">${bar('50.0')}</span></td>`, 'half of the usual time');
+  const late = row({ started: AT - HOUR }).elapsed;
+  assert.ok(late.includes(`<span class="ov-usual over" title="usual 1 h 00 min, over usual by 30 min 00 s">${bar('100.0')}`), late);
+  assert.match(text(late), /over usual by 30\u00a0min 00\u00a0s/);
+  assert.match(RUN_TABLE_STYLE, /^\.ov-usual\.over \.ov-bar>span\{(?:[^}]*;)?background:var\(--warn\)[;}]/m, 'past the usual time the bar is amber');
+  assert.match(RUN_TABLE_STYLE, /^\.ov-bar\+\.ov-over\{(?:[^}]*;)?color:var\(--warn\)[;}]/m, 'and so is the note after it');
+  assert.equal(row({ usualMs: null }).elapsed, `<td class="run-elapsed">${counts(AT, '30\u00a0min 00\u00a0s')}</td>`, 'no bar without a usual time');
+  const paused = row({ verdict: 'paused', step: 'approve', started: AT + 10 * MIN });
+  assert.equal(paused.step, '<td class="run-step">approve</td>', 'a paused run is not moving');
+  assert.match(paused.elapsed, /class="ticking".*width:33\.3%/, 'its clock and bar stay');
 });
 
 test('the duration helper reads 45 s, 9 min 35 s and 1 h 05 min', () => {
@@ -125,7 +135,7 @@ test('the duration helper reads 45 s, 9 min 35 s and 1 h 05 min', () => {
 
 test('on an injected clock When reads 9 min ago with the exact UTC time on hover, and no row shows a raw date or a short id', async (t) => {
   const got = await pages(fixture(t));
-  for (const [page, id, word] of [['overview', ACTIVE, 'Started'], ['workflows', ACTIVE, 'Started'], ['workflows', SETTLED, 'Ended'], ['task', SETTLED, 'Ended']]) {
+  for (const [page, id, word] of [['workflows', ACTIVE, 'Started'], ['workflows', SETTLED, 'Ended'], ['task', SETTLED, 'Ended']]) {
     const cells = cellsOf(got[page], id);
     assert.equal(cells[4], `<td class="when"><time datetime="${new Date(AT).toISOString()}" title="${word} ${EXACT}">9\u00a0min ago</time></td>`, `${page}: When of ${id}`);
     const shown = text(cells.join(''));
@@ -191,7 +201,7 @@ test('on a phone the Elapsed cell lets its usual-time note wrap under the time, 
   ].join('\n'), 'the rules outside the phone block are unchanged, the Elapsed cell kept on one line on a wide window');
 });
 
-test('both lists follow the verified launch across parallel steps with detail only for the selected run', async t => {
+test('the list follows the verified launch across parallel steps with detail only for the selected run', async t => {
   const f = fixture(t);
   const { dir } = f.project;
   launch(dir, ACTIVE);
@@ -199,20 +209,17 @@ test('both lists follow the verified launch across parallel steps with detail on
   f.ctx.ownRuns = async () => ({ runs: [run] });
   const reads = [];
   f.ctx.runState = (project, id) => { reads.push(['workflows', project.key, id]); };
-  // DH-2876, DH-2942: both lists ask one reader of their own, so the run's page never shows an older state because of it.
+  // DH-2876, DH-2942: the list asks a reader of its own, so the run's page never shows an older state because of it.
   f.ctx.stepStates = (project, id) => { reads.push(['strip', project.key, id]); return null; };
   for (const ids of [null, ['review', 'audit']]) {
     run.active_nodes = ids;
-    const { overview, workflows } = await pages(f);
-    for (const page of [overview, workflows]) {
-      const row = text(cellsOf(page, ACTIVE).join(''));
-      if (!ids) assert.match(row, /implement · planned gpt-6.3-astra, assigned low/);
-      else assert.match(row, /review · planned gpt-6.3-astra, assigned high.*audit · planned other, assigned low/);
-    }
+    const row = text(cellsOf((await pages(f)).workflows, ACTIVE).join(''));
+    if (!ids) assert.match(row, /implement · planned gpt-6.3-astra, assigned low/);
+    else assert.match(row, /review · planned gpt-6.3-astra, assigned high.*audit · planned other, assigned low/);
   }
   const of = (page) => reads.filter(([from]) => from === page).map(([, ...read]) => read);
   assert.deepEqual(of('workflows'), [['shop', ACTIVE], ['shop', ACTIVE]], 'one selected run per Workflows render');
-  assert.deepEqual(of('strip'), Array(4).fill(['shop', ACTIVE]), 'and its steps once per Overview and once per list, from the shared reader');
+  assert.deepEqual(of('strip'), [['shop', ACTIVE], ['shop', ACTIVE]], 'and its steps once per list, from the shared reader');
 });
 
 // DH-2878: a build whose second review failed, as hb records one: of the third round only the closing check ran.

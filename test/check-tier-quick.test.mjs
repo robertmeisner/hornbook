@@ -524,7 +524,7 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['components/backlog/lib/groom.mjs', 'backlog-overlap'],
     ['components/workflows/.shared/gate.mjs', 'gate-leak-owner'],
     ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'outdated'],
-    ['src/ui-overview.mjs', 'ui-run-header'],
+    ['src/ui-workflows-failed.mjs', 'ui-run-header'],
     ['src/runs.mjs', 'runs-report'],
     ['src/build.mjs', 'dh-31-apply'],
     ['src/util.mjs', 'isolation npm-test-script'],

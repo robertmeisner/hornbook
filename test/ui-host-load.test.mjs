@@ -20,7 +20,7 @@ const GB = 2 ** 30;
 const AT = Date.parse('2026-12-12T14:47:00.000Z');
 // Loaded per test, so the frame and page tests show their own failing assertion before the module exists.
 const hostLoadModule = () => import('../src/host-load.mjs');
-const page = (hostLoad) => shell([project], project, 'overview', '', { views: [], pagePort: 4000, running: 0, hostLoad });
+const page = (hostLoad) => shell([project], project, 'live', '', { views: [], pagePort: 4000, running: 0, hostLoad });
 const topbar = (html) => /<header class="topbar">([\s\S]*?)<\/header>/.exec(html)[1];
 const menu = (html) => /<div class="side-body" id="side-body">([\s\S]*?)<\/aside>/.exec(html)[1];
 const readout = (html) => /<summary>.*?<span class="load-values">(.*?)<\/span><\/summary>/.exec(html)?.[1].replace(/<[^>]+>/g, '');
@@ -219,7 +219,7 @@ const WIDTHS = [1440, 1200, 1199, 960, 780, 761];
 function frameFile(name, hostLoad) {
   const shop = { key: 'hornbook', name: 'hornbook', needsYou: [{ id: 'DH-1' }, { id: 'DH-2' }] };
   const file = path.join(TEST_TMP, `${name}.html`);
-  fs.writeFileSync(file, shell([shop], shop, 'overview', '<div data-live="overview"><h1>Overview</h1></div>', { views: REGISTERED, pagePort: 4000, running: 2, hostLoad }));
+  fs.writeFileSync(file, shell([shop], shop, 'workflows', '<div data-live="runs"><h1>Workflows</h1></div>', { views: REGISTERED, pagePort: 4000, running: 2, hostLoad }));
   return pathToFileURL(file).href;
 }
 

@@ -622,6 +622,13 @@ test('the acceptance packet lists a Definition of Done after-landing: line as an
   assert.deepEqual(result.packet.openChecks, [walk]);
 });
 
+// DH-2984: the marker also counts right behind the line's own `Check:`; a line that only speaks of it is no check.
+test('the acceptance packet lists a line marked behind its Check:, and no line that mentions the marker', async () => {
+  const walk = 'The export opens. Check: after-landing: walk it on staging';
+  const dod = [walk, 'The guide says that a line with after-landing: waits.'].map((text) => ({ checked: false, text }));
+  assert.deepEqual((await completeDelivery(criteriaFixture(NAMED, undefined, dod))).packet.openChecks, [walk]);
+});
+
 test('a task with no after-landing: line gives an empty openChecks list', async () => {
   const result = await completeDelivery(criteriaFixture(NAMED, undefined, [{ checked: false, text: 'The named test files pass.' }]));
   assert.deepEqual(result.packet.openChecks, []);

@@ -4,6 +4,7 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkText } from '../components/backlog/lib/after-landing-wait.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { settleLine } from '../components/backlog/lib/format.mjs';
 import { goneAnswer, ownerGone, startRunsListing } from './archon.mjs';
@@ -177,7 +178,9 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   }
   const ledger = ledgerError ? null : (data?.ledger ?? null);
   const fromLedger = (items, pick = ({ id, outcome, result }) => ({ id, outcome, result })) => (ledgerError ? [unavailable('Ledger', ledgerError)] : (items ?? []).map(pick));
-  const needsYou = fromLedger(data?.needsYou, ({ id, outcome, result, waitsOn, person, since }) => ({ id, outcome, result, waitsOn, person, since }));
+  const needsYou = fromLedger(data?.needsYou, ({ id, outcome, result, waitsOn, person, since, check }) => ({ id, outcome, result, waitsOn, person, since, ...(check && { check }) }));
+  // DH-2984: delivered tasks whose check after the landing is not due yet. They ask nobody, so no count holds them.
+  const waiting = (data?.waiting ?? []).map(({ id, outcome, result, since, line, until }) => ({ id, outcome, result, since, line, until }));
   // Keep local refusals unless the ledger confirms the task has finished.
   // A lane whose check is running waits on no one: it is listed under Running (DH-1546).
   let laneCheck = null;
@@ -224,7 +227,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
       });
     }
   }
-  needsYou.push(...pumpRequests(project, shownInReport(needsYou)));
+  needsYou.push(...pumpRequests(project, shownInReport([...needsYou, ...waiting])));
   if (laneCheck) running.push(laneCheck);
   const today = Number.isFinite(nowMs) ? new Date(nowMs).toISOString().slice(0, 10) : '';
   if (ledgerError) running.push(unavailable('Ledger', ledgerError));
@@ -327,7 +330,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   }
 
   const status = statusOf({ needsYou, done, running, next, numbers });
-  return { ledger, now, since, status, needsYou, done, running, next, numbers, uiState: await ui(project) };
+  return { ledger, now, since, status, needsYou, ...(waiting.length && { waiting }), done, running, next, numbers, uiState: await ui(project) };
 }
 
 // Markdown drops a placeholder such as <coordinator> as an unknown tag, so it stands in code (DH-2986). Text in code stays
@@ -341,8 +344,10 @@ export function render(data) {
   const lines = [`**${data.status}**`];
   const agents = (data.needsYou ?? []).filter((i) => i.person === false);
   const oldest = agents.filter((i) => Number.isFinite(Date.parse(i.since))).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
-  const result = (i) => `${i.result}${i.waitsOn ? ` (waits on ${i.waitsOn})` : ''}`;
-  for (const [title, items] of [['Needs you', (data.needsYou ?? []).filter((i) => i.person !== false)], ['With agents', agents], ['Done', data.done], ['Running', data.running], ['Next', data.next], ['Numbers', data.numbers]]) {
+  // DH-2984: a check after the landing is what such a task waits for, so it stands in place of a person or an agent.
+  const waitsFor = (i) => (i.check || i.until ? checkText(i.check ?? i) : i.waitsOn && `waits on ${i.waitsOn}`);
+  const result = (i) => `${i.result}${waitsFor(i) ? ` (${waitsFor(i)})` : ''}`;
+  for (const [title, items] of [['Needs you', (data.needsYou ?? []).filter((i) => i.person !== false)], ['With agents', agents], ['Waiting', data.waiting], ['Done', data.done], ['Running', data.running], ['Next', data.next], ['Numbers', data.numbers]]) {
     if (!items?.length) continue;
     lines.push(`### ${title}`);
     if (title === 'With agents' && oldest) lines.push(`Oldest wait: ${elapsed(oldest.since, Date.parse(data.now))} (${cell(oldest.id)})`);

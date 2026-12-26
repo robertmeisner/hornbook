@@ -16,8 +16,8 @@ import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, histo
 import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
-import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceWait } from '../task.mjs';
-import { waitText } from '../lib/after-landing-wait.mjs';
+import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceCheck, acceptanceWait } from '../task.mjs';
+import { checkText, waitText } from '../lib/after-landing-wait.mjs';
 import { ageText, longWaitLines, longWaits } from '../lib/long-waits.mjs';
 import { ADD_CHECK, NO_CHECK_FINISHED } from '../lib/no-checks.mjs';
 
@@ -715,7 +715,7 @@ export default {
     const sinceMs = Date.parse(since);
     const settings = parallelSettings(model.hb);
     const holders = pathHolders(model);
-    const needsYou = [], finished = [], done = [], claims = [], next = [];
+    const needsYou = [], waiting = [], finished = [], done = [], claims = [], next = [];
     // DH-2980: the offers that wait on the coordinator, as hb brief lists them; only a task at REFINING has one.
     const offers = Map.groupBy(briefDecisions(model, byOrdinal(model).filter((t) => model.derived(t.id).stage === 'REFINING')).filter((x) => OFFERS[x.kind]), (x) => x.task);
     const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
@@ -731,13 +731,18 @@ export default {
       const roles = effectiveRoles(model, t);
       const since = (model.receipts.get(t.id) ?? []).map((r) => r.at).filter((at) => Number.isFinite(Date.parse(at)))
         .reduce((a, b) => (a && Date.parse(a) >= Date.parse(b) ? a : b), null);
-      const item = (outcome, result, waitsOn) => needsYou.push({ id: t.id, outcome, result, waitsOn, person: !waitsOn || waitsOn.split(',').some((id) => id.trim().startsWith('human:')), since });
+      const item = (outcome, result, waitsOn, more) => needsYou.push({ id: t.id, outcome, result, waitsOn, person: !waitsOn || waitsOn.split(',').some((id) => id.trim().startsWith('human:')), since, ...more });
       for (const q of openQuestions(t).filter((x) => x.material)) item('Decision', `${material(q.text)} — ${settleLine(t.id)}`, roles.owner.holder);
       if (d.stage === 'REFINING') {
         const ready = d.gates.find((g) => g.into === 'READY');
         if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') item('PO approval', t.meta.title, roles.po.holder);
       }
-      if (d.stage === 'ACCEPTANCE') item('Acceptance', t.meta.title, roles.owner.holder);
+      // DH-2984: nobody can do anything before a timed check after the landing is due, so its task asks nobody until then.
+      if (d.stage === 'ACCEPTANCE') {
+        const check = acceptanceCheck(model, t.id);
+        if (check?.until) waiting.push({ id: t.id, outcome: 'Acceptance', result: t.meta.title, line: check.line, until: check.until, since });
+        else item('Acceptance', t.meta.title, roles.owner.holder, check && { check });
+      }
       for (const o of offers.get(t.id) ?? []) needsYou.push({ id: t.id, outcome: OFFERS[o.kind], result: o.text, waitsOn: roles.coordinator.holder, person: false, since });
     }
     // AC #4: the latest owner acceptance in the window, with the count from the verify receipt it binds.
@@ -786,11 +791,12 @@ export default {
       }
     }
     if (tests) delete tests.order;
-    const data = { ledger: model.commit, now, since, needsYou, finished, done, claims, next, tests };
+    const data = { ledger: model.commit, now, since, needsYou, waiting, finished, done, claims, next, tests };
     const testsText = (t) => (t.pass === null ? `count not recorded (${t.checks.map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
-    const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}`);
+    const check = (i) => (i.check || i.until ? ` (${checkText(i.check ?? i)})` : '');
+    const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}${check(i)}`);
     print(opts, data, () => [
-      ...line('needs', needsYou), ...line('done', done),
+      ...line('needs', needsYou), ...line('waiting', waiting), ...line('done', done),
       ...claims.map((c) => `claim ${c.id} ${c.actor}: ${c.at}`), ...line('next', next),
       ...(tests ? [`tests ${tests.task}: ${testsText(tests)} ${tests.release ?? ''}`.trimEnd()] : []),
       `ledger ${model.commit}`, `now ${now}`, `since ${since}`,

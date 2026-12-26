@@ -141,6 +141,13 @@ test('the answers of the build review stand in the output, the open ones first',
   assert.deepEqual(unreadable.commands, result.commands);
 });
 
+// DH-2984: a line marked right behind its own `Check:` is asked of nobody before the landing; one that mentions the marker is.
+test('a criterion marked behind its Check: is not asked of a reviewer', () => {
+  const acceptance = criteria('The export opens. Check: after-landing: walk it on staging', 'The guide says that a line with after-landing: waits.');
+  const { result } = lookup({ acceptance, ...reviewed(round('new', 'review', 'b', [[2, 'met', 'docs/a.md:1']])) });
+  assert.deepEqual(result.reviewAnswers, [{ criterion: 2, answer: 'met', place: 'docs/a.md:1', commit: 'b'.repeat(40) }]);
+});
+
 test('it reads only the ledger, runs no test and works while a landing holds the delivery lock', () => {
   const lock = path.join(project, '.git/hb/delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });

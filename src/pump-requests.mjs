@@ -129,6 +129,7 @@ export function pumpRequests(project, shown = []) {
 }
 
 // The panel's With agents items: those of the ledger's report, then the pump's requests as they stand now, because the
-// panel keeps its report until the ledger moves.
+// panel keeps its report until the ledger moves. DH-2984: a request to accept a task whose check still waits for its time
+// is left out, as `hb report` leaves it out: nobody can act on it yet.
 export const agentItems = (project) => [...(project.agentQueue ?? []),
-  ...pumpRequests(project.dir, shownInReport([...(project.needsYou ?? []), ...(project.agentQueue ?? [])]))];
+  ...pumpRequests(project.dir, shownInReport([...(project.needsYou ?? []), ...(project.agentQueue ?? []), ...(project.waiting ?? [])]))];

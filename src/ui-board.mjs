@@ -13,7 +13,7 @@ import { duration } from './ui-flow.mjs';
 import { landingHref } from './ui-landing.mjs';
 import { laneConflicts } from './lane.mjs';
 import { refusedMerges } from './ui-merge-refusal.mjs';
-import { nextSteps, waitText } from './ui-next.mjs';
+import { cut, nextSteps, waitText } from './ui-next.mjs';
 import { runRecordReader } from './runs.mjs';
 import { agentItems } from './pump-requests.mjs';
 import { recordedRow, runHref } from './ui-workflows.mjs';
@@ -214,7 +214,7 @@ export function boardView(project, { read, now, allDone = false, selected = null
   const waiting = (col) => (n) => {
     const what = String(n.result ?? '').split(' — write the decision')[0];
     const title = byId.get(n.id)?.title ?? what;
-    return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.key ?? n.outcome ?? ''}`)}">${head(n.id)}${titleLink(n.id, title)}<span class="card-wait">${esc(waitText(n, title))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
+    return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.key ?? n.outcome ?? ''}`)}">${head(n.id)}${titleLink(n.id, title)}<span class="card-wait">${esc(n.check ? cut(waitText(n, title)) : waitText(n, title))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
   };
   // DH-1982: a Running now card: the task's title and what is happening, never marked selected, like a waiting card.
   const runningCard = ({ id, line }) => `<li class="stage-card" data-key="${esc(`running-now:${id}`)}">${head(id)}${titleLink(id, byId.get(id)?.title)}${line}</li>`;

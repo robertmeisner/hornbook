@@ -173,3 +173,25 @@ test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, 
   assert.match(then, /DH-1/, 'the replay shows that time');
   for (const only of [...lines, 'piles up here', 'Pump:', 'over usual', 'Approve']) assert.ok(!then.includes(only), `known for now only: ${only}`);
 });
+
+test('DH-2984: a delivered task shows the check it waits for and no holder; a task in work shows who holds it', async (t) => {
+  const time = clock(), accept = { outcome: 'Acceptance', waitsOn: 'claude:coord', person: false }, check = { line: '#2', text: 'walk the export page on staging' };
+  const shop = project('shop', time, {
+    tasks: [row('DH-1', 'Weekly numbers', 'ACCEPTANCE', { claimant: 'claude:timed' }), row('DH-2', 'Export page', 'ACCEPTANCE', { claimant: 'claude:untimed' }),
+      row('DH-3', 'Faster search', 'IMPLEMENTING', { claimant: 'claude:worker' }), row('DH-4', 'Clear prices', 'ACCEPTANCE', { claimant: 'claude:agent' })],
+    needsYou: [{ ...accept, id: 'DH-2', result: 'Export page', waitsOn: 'human:robert', person: true, check }, { ...accept, id: 'DH-4', result: 'Clear prices', check }],
+    waiting: [{ id: 'DH-1', outcome: 'Acceptance', result: 'Weekly numbers', line: '#2', until: '2027-01-02T03:15:00.000Z' }],
+  });
+  const page = await serve(t, time, [shop]), { body } = await page.get('/p/shop/live');
+  const says = (id) => said(new RegExp(`<a [^>]*data-key="task:shop:${id}"[^>]*aria-description="([^"]*)"`).exec(body)?.[1] ?? '');
+  assert.match(says('DH-1'), /It waits until 2 Jan 2027, 03:15 UTC for its check after landing \(#2\)\. Next,/);
+  for (const id of ['DH-2', 'DH-4']) assert.match(says(id), /It waits for its check after landing \(#2\): walk the export page on staging\. Next,/, id);
+  for (const id of ['DH-1', 'DH-2', 'DH-4']) assert.doesNotMatch(says(id), /holds it/, id);
+  assert.match(says('DH-3'), /claude:worker holds it\./);
+  const first = said(partOf(body, 'first'));
+  assert.match(first, /DH-2 waits for its check after landing \(#2\): walk the export page on staging/);
+  assert.doesNotMatch(first, /waits for a person|Accept result|DH-1|DH-4/, 'nobody else is asked');
+  const now = await page.project('shop');
+  assert.deepEqual(now.tasks.map((x) => [x.id, x.holder]), [['DH-1', null], ['DH-2', null], ['DH-3', 'claude:worker'], ['DH-4', null]]);
+  assert.equal(now.waiting, 1);
+});

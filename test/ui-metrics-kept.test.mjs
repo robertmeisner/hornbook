@@ -9,7 +9,6 @@ import test from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { TEST_TMP } from './temp-root.mjs';
 import { METRICS_VIEW } from '../src/ui-metrics.mjs';
-import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const MIN = 60000;
@@ -42,7 +41,8 @@ function panel(dir, answer = () => new Promise(() => {})) {
   return {
     calls,
     metrics: (search = '') => METRICS_VIEW.route({ project, parts: ['p', 'shop', 'metrics'], query: new URLSearchParams(search), ctx: ctx(), metrics, signal }),
-    overview: () => OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams('quality=1'), ctx: ctx(), projects: [project], read: async () => ({ tasks: [] }), metrics, signal }),
+    // All projects side by side, opened: this project beside one that cannot be read.
+    beside: async () => (await METRICS_VIEW.route({ project, projects: [project, { key: 'gone', name: 'gone', error: 'unreadable' }], parts: ['p', 'shop', 'metrics'], query: new URLSearchParams('projects=1'), ctx: ctx(), metrics, signal })).split('<h2>All projects side by side')[1],
   };
 }
 // A first panel that finishes its five reports in `dir`, then stops.
@@ -75,19 +75,19 @@ test('a second panel over the same repository shows the last report, its age and
   assert.ok(!body.includes(NOTICE), 'nothing waits');
   await drain();
   assert.deepEqual(second.calls, [[]], 'the new report is being read');
-  const overview = await panel(dir).overview();
-  assert.match(overview, /First-pass build rate, last 7 days, 50%/);
-  assert.match(overview, /Read <time [^>]*>12 min ago<\/time> · a new report is being made/);
+  const beside = await panel(dir).beside();
+  assert.match(beside, /First-pass build rate, last 7 days, 50%/);
+  assert.match(beside, /Read <time [^>]*>12 min ago<\/time> · a new report is being made/);
 });
 
-test('a report that is not ten minutes old is shown without a new one, and the Overview does not name its age', async (t) => {
+test('a report that is not ten minutes old is shown without a new one, and the comparison of all projects does not name its age', async (t) => {
   clock(t);
   const dir = repository();
   await finished(dir);
   t.mock.timers.tick(9 * MIN);
   const second = panel(dir);
   assert.equal(age(await second.metrics()), 'Read 9 min ago');
-  assert.doesNotMatch(await second.overview(), /9 min ago/);
+  assert.doesNotMatch(await second.beside(), /9 min ago/);
   await drain();
   assert.deepEqual(second.calls, []);
 });
@@ -133,7 +133,7 @@ test('another checkout, period or shape, a report no view can draw and a damaged
     assert.ok((await p.metrics()).includes(NOTICE), name);
     await drain();
     assert.deepEqual(p.calls, [[]], `${name}: its report is read once`);
-    assert.match(await panel(dir).overview(), /class="ov-value ov-wait"/, `${name}: the Overview waits too`);
+    assert.match(await panel(dir).beside(), /class="ov-value ov-wait"/, `${name}: the comparison waits too`);
     for (const [file, bytes] of whole) fs.writeFileSync(file, bytes);
   }
   for (const [file, bytes] of whole) fs.writeFileSync(file, bytes.subarray(0, bytes.length >> 1));

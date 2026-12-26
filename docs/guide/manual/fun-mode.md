@@ -10,7 +10,7 @@ One sentence says how many agents are at work, whether something is landing, and
 
 ### The rule
 
-The number of tasks ready to be built is the number at the station Ready. Agents that somebody talks to outside a workflow do not show on this page. A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. It stays among the open ones for 24 hours, until its task passes later, runs again, is done or is closed; a run somebody cancelled is never one of them. What waits for a person is the same list as Needs you on the [Overview](overview.md). What cannot be read is named here, and nothing is guessed in its place.
+The number of tasks ready to be built is the number at the station Ready. Agents that somebody talks to outside a workflow do not show on this page. A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. It stays among the open ones for 24 hours, until its task passes later, runs again, is done or is closed; a run somebody cancelled is never one of them. What waits for a person is the same list as Needs you on the [Overview](overview.md). A task there that waits for its check after the landing says so: `DH-2 waits for its check after landing (#2): walk the export page on staging`. While such a check waits for its time, the task is not on the list. What cannot be read is named here, and nothing is guessed in its place.
 
 ### How to use it
 
@@ -50,7 +50,7 @@ Work piles up at a stage that holds at least three waiting tasks, not paused and
 
 ### How to use it
 
-Many tasks at one station show where work piles up. Point at a task to read its title and what comes next. Click the number of a station to open the board at that stage, or, with all projects shown, to go to [Projects](#projects), which has the tasks of each. Point at an arrow to read what the way means, and click it to list the tasks that went it in the last day; click it again to close the list. On a touch screen, touch the arrow and then **Show the tasks**.
+Many tasks at one station show where work piles up. Point at a task to read its title, who holds it and what comes next; a delivered task that waits for a check after the landing says that, or until when it waits, and no holder. Click the number of a station to open the board at that stage, or, with all projects shown, to go to [Projects](#projects), which has the tasks of each. Point at an arrow to read what the way means, and click it to list the tasks that went it in the last day; click it again to close the list. On a touch screen, touch the arrow and then **Show the tasks**.
 
 ## Projects
 

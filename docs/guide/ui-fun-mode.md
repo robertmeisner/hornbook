@@ -21,7 +21,7 @@ Only work moves on the page: tasks on their way, the signs of agents and tests a
 
 The [manual page](manual/fun-mode.md) explains each part.
 
-Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.
+Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A delivered task that waits for a check after the landing says until when, or for which check, and names nobody as its holder. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.
 
 ## Compare your projects
 

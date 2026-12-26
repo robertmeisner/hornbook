@@ -12,7 +12,7 @@ It takes no lock, so it works while a landing holds the delivery lock; it writes
 
 ## What the review answered
 
-Many criteria name no test file, so no command can show whether they hold. The reviewer of a build answers each of them, except those that begin `after-landing:`, and says in one short line where it looked or what kept it from seeing it. `hb acceptance` lists these answers before the decision, and `hb deliver`'s packet holds the same list as `reviewAnswers`. The open ones come first:
+Many criteria name no test file, so no command can show whether they hold. The reviewer of a build answers each of them, except those marked `after-landing:` at their start or right after their `Check:`, and says in one short line where it looked or what kept it from seeing it. `hb acceptance` lists these answers before the decision, and `hb deliver`'s packet holds the same list as `reviewAnswers`. The open ones come first:
 
 1. `not met`: the reviewer looked and the criterion does not hold.
 2. `cannot tell from here`: the reviewer could not see it, for example because it needs another platform or a person.

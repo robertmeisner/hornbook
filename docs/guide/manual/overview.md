@@ -26,7 +26,7 @@ On a phone, the seven stage links wrap into closely spaced rows. Each track and 
 
 ### What it shows
 
-One card per decision that waits on a person: the project, the task's link, its title and one action line, which is Accept result, Answer groom question or Approve READY. With nothing waiting the panel is one line, `Nothing needs you.`; when nothing is running either, the page opens with the single line `Nothing needs you and nothing is running.` (or `No decisions waiting and nothing is running.` with open attempts) in its place and draws no Running now panel.
+One card per decision that waits on a person: the project, the task's link, its title and one action line, which is Accept result, the check to make after the landing (`Check after landing (#2): walk the export page on staging`), Answer groom question or Approve READY. With nothing waiting the panel is one line, `Nothing needs you.`; when nothing is running either, the page opens with the single line `Nothing needs you and nothing is running.` (or `No decisions waiting and nothing is running.` with open attempts) in its place and draws no Running now panel.
 
 ### The rule
 
@@ -34,7 +34,7 @@ A card comes from the project's report on the backlog ledger, which the page rea
 
 - a material open question, which waits on the task's owner (Answer groom question);
 - a task in REFINING whose only missing [gate](glossary.md#gate) into [READY](glossary.md#ready) is the product owner's approval of its current version (Approve READY);
-- a task at [ACCEPTANCE](glossary.md#acceptance), which waits on its owner (Accept result).
+- a task at [ACCEPTANCE](glossary.md#acceptance), which waits on its owner (Accept result, or the check after the landing that is still open). While such a check waits for its time, for example `after seven days`, the task has no card and is not counted; its card on Tasks says until when.
 
 The same item waiting on an agent is not shown here; the Tasks board lists it under With agents. On All projects a backlog that two checkouts of one project read (the same first ledger commit and remote) gives its cards once, from the first named checkout.
 
@@ -76,7 +76,7 @@ Under them come the failed attempts of the same 24 hours: each run that ended wi
 
 A run somebody cancelled is not a failure. The heading counts it apart, for example `1 cancelled`, and its row has a grey sign followed by who cancelled it, or by `no name recorded` when nobody recorded who did. A task accepted in the same window appears in both lists if it had a failed attempt.
 
-**Open** rows have a coloured stripe and name the person or agent the task waits on when Needs you or With agents lists them. A quieter row links to the latest retry in the same project with the same known task and workflow. **Passed later** means the retry passed after the failure. **Running now** means it started after the failure and is still running. Select the workflow name for the original run. The short reason keeps the failed check visible. Select a folded reason to read it in full.
+**Open** rows have a coloured stripe and name the person or agent the task waits on when Needs you or With agents lists them, unless it waits for a check after the landing. A quieter row links to the latest retry in the same project with the same known task and workflow. **Passed later** means the retry passed after the failure. **Running now** means it started after the failure and is still running. Select the workflow name for the original run. The short reason keeps the failed check visible. Select a folded reason to read it in full.
 
 ### The rule
 

@@ -2,7 +2,8 @@
 // asks it runs in a process of its own. A limit of a few seconds (GIT_HTTP_LOW_SPEED_TIME) stands for hb's 60. Where a read
 // has to go on, every pause is some seconds shorter than the limit, because the other cases can hold up this process.
 import assert from 'node:assert/strict';
-import { execFile, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -68,9 +69,11 @@ async function processesOf(port) {
   const [cmd, args] = process.platform === 'win32'
     ? ['powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }']]
     : ['ps', ['-A', '-ww', '-o', 'args=']];
-  const stdout = await new Promise((resolve, reject) => {
-    execFile(cmd, args, { windowsHide: true, maxBuffer: 1 << 26 }, (error, out) => (error ? reject(error) : resolve(out)));
-  });
+  const list = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  let stdout = '';
+  list.stdout.setEncoding('utf8').on('data', (text) => { stdout += text; });
+  const [status] = await once(list, 'close');
+  assert.equal(status, 0, `${cmd} lists the processes`);
   const named = new RegExp(`(?<![\\d.])127\\.0\\.0\\.1:${port}(?!\\d)|\\s-p ${port}\\s.*(?<![\\d.])127\\.0\\.0\\.1(?![\\d.])`);
   return stdout.split(/\r?\n/).filter((line) => named.test(line));
 }

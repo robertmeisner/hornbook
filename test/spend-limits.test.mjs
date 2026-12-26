@@ -689,6 +689,14 @@ describe('builds beside runs', { concurrency: true }, () => {
     };
     const provenance = () => writeJson(path.join(ARTIFACTS, 'provenance.json'), { release: 'test', lockFingerprint: readJson(path.join(REL, 'release.json')).lockFingerprint, builder, baseline });
     const detail = (status, nodes) => ({ checkout_baseline: { commit: baseline }, id: RUN, workflow_name: 'w', status, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), working_path: wt, nodes, metadata: {}, started_at: '2026-11-05T12:00:00.000Z', completed_at: '2026-11-05T12:05:00.000Z' });
+    // A run worktree of its own, clean unless files are named: hb abandons a run only when its folder can be read and holds nothing unsaved.
+    const runTree = (...files) => {
+      const dir = path.join(fs.mkdtempSync(path.join(root, 'tree-')), 'wt');
+      const r = spawnSync('git', ['worktree', 'add', '-q', '--detach', dir], { cwd: p, encoding: 'utf8', windowsHide: true });
+      assert.equal(r.status, 0, r.stderr);
+      for (const file of files) fs.writeFileSync(path.join(dir, file), 'x\n');
+      return dir;
+    };
     const today = (id, usd, tokens = 0) => ({ id, workflow_name: 'w', status: 'completed', started_at: new Date().toISOString(), metadata: { total_tokens_in: tokens, total_tokens_out: 0, total_cost_usd: usd } });
     const runsLog = () => fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     // A workflow with one DeepSeek step: a run of it is a DeepSeek run from launch.
@@ -802,7 +810,7 @@ nodes:
         // cancelRun reads the run before the cancel, then reads it again after.
         put('statuses.json', ['running', 'running', 'running']);
         const nodes = [agent('review', null, 1200)];
-        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('completed', [...nodes, gate]), hold: true });
+        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: { ...detail('completed', [...nodes, gate]), working_path: runTree() }, hold: true });
         const reason = 'run limit 1200 of 1000 tokens reached after step review';
         assert.deepEqual(stopped, [`hb: stopped: ${reason}`]);
         assert.deepEqual(errors.filter((e) => /could not stop/.test(e)).map((e) => e.split(';')[0]), [`hb: could not stop run ${RUN}: Archon reports it running`]);
@@ -811,16 +819,14 @@ nodes:
         assert.ok(r.problems.includes(`spend limit: ${reason}`));
       });
 
-      // DH-934: a build run that Archon keeps running, with a file left in its worktree, is not abandoned; the line names the file.
-      test('a hornbook-task run Archon keeps running is not abandoned while files stay uncommitted, and the line names them', async (t) => {
+      // DH-934, and DH-2995 for every workflow: a run that Archon keeps running, with a file left in its worktree, is not abandoned; the line names the file.
+      for (const workflow_name of ['hornbook-task', 'w']) test(`a ${workflow_name} run Archon keeps running is not abandoned while files stay uncommitted, and the line names them`, async (t) => {
         useLimits({ runTokens: 1000 });
         put('cancel.fail', true);
         put('statuses.json', ['running', 'running']);
-        const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
-        spawnSync('git', ['init', '-q', dir], { windowsHide: true });
-        fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
+        const dir = runTree('leftover.txt');
         const nodes = [agent('review', null, 1200)];
-        const { errors } = await go(t, { polls: [{ nodes }], final: { ...detail('completed', [...nodes, gate]), workflow_name: 'hornbook-task', working_path: dir, user_message: 'build it' }, hold: true });
+        const { errors } = await go(t, { polls: [{ nodes }], final: { ...detail('completed', [...nodes, gate]), workflow_name, working_path: dir, user_message: 'build it' }, hold: true });
         const lines = errors.filter((e) => /could not stop/.test(e));
         assert.equal(lines.length, 1);
         assert.ok(lines[0].startsWith(`hb: could not stop run ${RUN}: Archon reports it running; check it with: `), lines[0]);
@@ -890,7 +896,7 @@ nodes:
         // cancelRun reads the run before the cancel, then reads it again after.
         put('statuses.json', ['running', 'running']);
         const nodes = [agent('first', 15, 10)];
-        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('cancelled', nodes), hold: true });
+        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: { ...detail('cancelled', nodes), working_path: runTree() }, hold: true });
         assert.deepEqual(stopped, ['hb: stopped: daily limit $1005.00 of $1000.00 reached after step first']);
         assert.deepEqual(calls().filter((c) => ['cancel', 'abandon'].includes(c[0])), [['cancel', RUN], ['abandon', RUN]]);
         assert.equal(errors.filter((e) => /could not stop/.test(e)).length, 0);

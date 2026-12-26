@@ -57,6 +57,7 @@ import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaun
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
+import { adviceOf, lossOf, unsavedFiles } from './unsaved-files.mjs';
 import { activeDrift, releaseAnchor } from './host.mjs';
 import { committedState } from './committed-state.mjs';
 import { restoreRelease } from './release-restore.mjs';
@@ -589,7 +590,7 @@ function ownEntry(project, entry, whole, limit) {
     return refuse(`${stuck}have a person check that run first; when it is not this project's, a first run here helps, `
       + 'and the self-test uses no AI model: hb run hornbook-selftest --as <you>', [...runs, unplaced]);
   }
-  return refuse(`${stuck}have a person check it and, if nobody needs it, end it with: ${releaseCommand(entry.bin, unplaced.id, listEnv(entry))} (${ABANDON_EFFECT})`, [...runs, unplaced]);
+  return refuse(`${stuck}have a person check it and, if nobody needs it, look in its worktree for uncommitted files and files Git ignores first, because hb looked into no folder; then end it with: ${releaseCommand(entry.bin, unplaced.id, listEnv(entry))} (${ABANDON_EFFECT})`, [...runs, unplaced]);
 }
 
 // The one entry of a merged list: the selected home's answer as it came, an older home's by ownEntry, saving what was
@@ -4271,7 +4272,8 @@ export function neverStarted(r, now = Date.now()) {
 
 // A pending run that never started is abandoned in Archon through the home that owns it, and retired only once Archon
 // reads it back settled; an unreadable or still active status records nothing. A working folder that holds uncommitted
-// files, or whose status cannot be read, refuses before the abandon, which would delete them (ABANDON_EFFECT).
+// files or ignored files at risk (unsavedFiles), or that cannot be read, refuses before the abandon, which would delete
+// them (ABANDON_EFFECT).
 function retirePending(project, run, id, by, why, now) {
   let found;
   try { found = runHomeFor(project, id); } catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing abandoned, nothing recorded`); }
@@ -4281,11 +4283,9 @@ function retirePending(project, run, id, by, why, now) {
   if (!detail || typeof detail !== 'object') throw new Error(`run ${id} cannot be read from Archon; nothing abandoned, nothing recorded`);
   if (!neverStarted(detail, now)) throw new Error(`run ${id} is ${detail.status ?? 'unknown'} in Archon and has an owner, a current step or a start under ${NEVER_STARTED_MS / 60000} minutes ago, so it may still start; nothing abandoned, nothing recorded`);
   const wt = typeof detail.working_path === 'string' ? detail.working_path : '';
-  if (wt && exists(wt)) {
-    const dirty = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
-    if (!dirty.ok) throw new Error(`run ${id}'s working folder ${wt} has a git status that cannot be read, so its uncommitted files are unknown; nothing abandoned, nothing recorded`);
-    const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
-    if (files.length) throw new Error(`run ${id}'s working folder ${wt} holds ${files.length} uncommitted file${files.length === 1 ? '' : 's'} (${files.slice(0, 20).join(', ')}${files.length > 20 ? ', …' : ''}), which workflow abandon would delete; copy them out first; nothing abandoned, nothing recorded`);
+  if (wt && fs.statSync(wt, { throwIfNoEntry: false })) {
+    const loss = lossOf(unsavedFiles(project, wt, { timeout: STATUS_READ_MS }));
+    if (loss) throw new Error(`run ${id}'s working folder ${wt} ${loss}; copy out what you need first; nothing abandoned, nothing recorded`);
   }
   const stop = archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
   if (stop?.refused) throw new Error(stop.refused);
@@ -4299,8 +4299,9 @@ function retirePending(project, run, id, by, why, now) {
 // DH-2315: a paused hornbook-task run of an older version of `task` holds the checkout a fresh build needs, and after a
 // scope change it can never resume (continuation.mjs). Its run branch's commits go to hb/task/<task> first (pushRunHead,
 // as cancel delivers them); it is abandoned in its own Archon home, read back settled and retired, only when then no
-// uncommitted file and no commit hb/task/<task> lacks is left. Returns the retirement line, or { refused: <why> } with
-// nothing abandoned. A run of another task or workflow, not paused, of the current version or a --no-worktree run is refused.
+// uncommitted file, no ignored file at risk (unsavedFiles) and no commit hb/task/<task> lacks is left. Returns the
+// retirement line, or { refused: <why> } with nothing abandoned. A run of another task or workflow, not paused, of the
+// current version or a --no-worktree run is refused.
 export const SUPERSEDED = 'superseded: the task version changed';
 export function clearOldPausedRun(project, id, { task, actor } = {}) {
   const refuse = (why) => ({ refused: why });
@@ -4331,10 +4332,8 @@ export function clearOldPausedRun(project, id, { task, actor } = {}) {
   try { route = runRoute(project); } catch (e) { return refuse(`the workflow route cannot be read (${e.message})`); }
   const pushed = pushRunHead(project, { id: task, head, runBranch: branch, status, route, proof });
   if (pushed.outcome === 'refused') return refuse(`its commits were not delivered to hb/task/${task}: ${pushed.reason}`);
-  const dirty = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
-  if (!dirty.ok) return refuse(`run ${id}'s worktree ${wt} has a git status that cannot be read`);
-  const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
-  if (files.length) return refuse(`run ${id}'s worktree ${wt} holds ${files.length} uncommitted file${files.length === 1 ? '' : 's'} (${files.slice(0, 20).join(', ')}), which workflow abandon would delete`);
+  const loss = lossOf(unsavedFiles(project, wt, { timeout: STATUS_READ_MS }));
+  if (loss) return refuse(`run ${id}'s worktree ${wt} ${loss}`);
   const left = git(project, 'rev-list', head, '--not', route.ref(`hb/task/${task}`));
   if (!left.ok || left.stdout.trim()) return refuse(left.ok ? `run ${id}'s branch ${branch} keeps commits hb/task/${task} lacks` : `run ${id}'s branch ${branch} cannot be compared with hb/task/${task}`);
   const stop = archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
@@ -4461,23 +4460,8 @@ function releaseCommand(bin, id, env) {
   return home && path.resolve(home) !== path.resolve(archonBase()) ? `ARCHON_HOME="${home}" ${command}` : command;
 }
 
-// The text of abandonAdvice: the lead sentences, the uncommitted files (the first 20 and a count of the rest, cut to fit),
-// then ABANDON_EFFECT whole, at most ADVICE_LIMIT characters.
-function adviceText(lead, files, wt) {
-  const all = files.slice(0, 20).join(', ') + (files.length > 20 ? `, and ${files.length - 20} more` : '');
-  const sentence = (list) => `Uncommitted in the run's worktree ${wt} (${files.length} file${files.length === 1 ? '' : 's'}): ${list}. hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.`;
-  const parts = (list) => [...lead, ...(files.length ? [sentence(list)] : [])];
-  const over = [...parts(all), ABANDON_EFFECT].join(' ').length - ADVICE_LIMIT;
-  const body = parts(over > 0 ? `${all.slice(0, Math.max(0, all.length - over - 1))}…` : all).join(' ');
-  if (!body) return ABANDON_EFFECT;
-  const text = `${body} ${ABANDON_EFFECT}`;
-  if (text.length <= ADVICE_LIMIT) return text;
-  // A long lead (a delivery reason and its commits) can exceed the limit on its own. Keep the warning about unsaved
-  // files and the abandon effect whole, and shorten the lead and the file list instead.
-  const tail = files.length ? `${sentence('…')} ${ABANDON_EFFECT}` : ABANDON_EFFECT;
-  const head = lead.join(' ').slice(0, Math.max(0, ADVICE_LIMIT - tail.length - 2));
-  return head ? `${head}… ${tail}` : tail;
-}
+// The text of abandonAdvice: the lead sentences, what a look into the worktree found (unsavedFiles), then ABANDON_EFFECT.
+const adviceText = (lead, look, wt) => adviceOf(lead, look, wt, ABANDON_EFFECT, ADVICE_LIMIT);
 
 // The commits an advice names: the first 20, each cut to 120 characters, then a count of the rest. Bounded so the advice
 // stays inside its 4000-character limit even with the delivery reason beside it.
@@ -4541,21 +4525,22 @@ function deliverBeforeAbandon(project, id, detail, task, status, timeout, claimU
 
 // For a run Archon reports active, before hb names or runs `workflow abandon` on it: the commits its run branch holds
 // that the task branch lacks are delivered, what a hornbook-task builder left uncommitted inside the task's claimed paths
-// becomes a checkpoint on the run's own branch, and what stays unsaved is listed. Never throws. safe is true only when
-// nothing is undelivered and the worktree is gone or a fresh git status of it, after the checkpoint, succeeds and shows
-// it clean; a run, claim or status that cannot be read is unsafe. Another workflow's worktree is never checkpointed; a cancel that asks with `paused` checks it for unsaved files.
-export function abandonAdvice(bin, project, id, env, timeout, { paused = false } = {}) {
+// becomes a checkpoint on the run's own branch. Then, for a run of every workflow, a fresh look into its worktree lists what
+// stays unsaved: the uncommitted files and the ignored files that cannot be made again, with sizes (unsavedFiles). Never
+// throws. safe is true only when nothing is undelivered and the worktree is gone, or was read whole and holds no such file;
+// a run, claim, status or folder that cannot be read, or one above entryLimit, is unsafe. Another workflow's worktree is
+// never checkpointed, and its run in the project's own folder is always safe, because no abandon removes that folder.
+export function abandonAdvice(bin, project, id, env, timeout, { entryLimit } = {}) {
   const lead = [];
   let wt = '';
   let delivery = '';
   try {
     const detail = archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env);
-    if (!detail || typeof detail !== 'object') return { safe: false, text: adviceText([`hb could not read run ${id} from Archon, so it cannot tell whether its worktree holds uncommitted files.`], [], wt), delivery };
+    if (!detail || typeof detail !== 'object') return { safe: false, text: adviceText([`hb could not read run ${id} from Archon, so it cannot tell whether its worktree holds uncommitted files.`], null, wt), delivery };
     wt = typeof detail.working_path === 'string' ? detail.working_path : '';
     const build = currentWorkflow(detail.workflow_name) === 'hornbook-task';
-    if (!build && !paused) return { safe: true, text: adviceText([], [], wt), delivery };
     const task = build && String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1];
-    const hasWt = !!wt && (build ? exists(wt) : fs.statSync(wt, { throwIfNoEntry: false }));
+    const hasWt = !!wt && !!fs.statSync(wt, { throwIfNoEntry: false });
     let safe = true;
     let status = null;
     let paths = null;
@@ -4580,25 +4565,22 @@ export function abandonAdvice(bin, project, id, env, timeout, { paused = false }
     if (shipped.note) lead.push(shipped.note);
     delivery = shipped.delivery;
     if (shipped.unsafe) safe = false;
-    if (!hasWt) return { safe, text: adviceText(lead, [], wt), delivery };
-    const dirty = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
-    if (!dirty.ok) {
-      lead.push(`hb could not read the git status of the run's worktree ${wt}, so it cannot tell what is uncommitted.`);
-      return { safe: false, text: adviceText(lead, [], wt), delivery };
-    }
-    const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
-    if (files.length && build && !task) lead.push('The run\'s message names no task, so hb could not tell which files its claim covers and saved nothing.');
-    return { safe: safe && !files.length, text: adviceText(lead, files, wt), delivery };
+    if (!hasWt) return { safe, text: adviceText(lead, null, wt), delivery };
+    const look = unsavedFiles(project, wt, { timeout, limit: entryLimit });
+    if (!build && look.own) return { safe, text: adviceText(lead, null, wt), delivery };
+    if (look.files.length && build && !task) lead.push('The run\'s message names no task, so hb could not tell which files its claim covers and saved nothing.');
+    return { safe: safe && look.safe, text: adviceText(lead, look, wt), delivery };
   } catch (e) {
-    return { safe: false, text: adviceText([`hb could not check run ${id}: ${String(e.message).slice(0, 300)}.`], [], wt), delivery };
+    return { safe: false, text: adviceText([`hb could not check run ${id}: ${String(e.message).slice(0, 300)}.`], null, wt), delivery };
   }
 }
 
-// The command for a process that is not a child of Archon: cancel, then abandon a run still active, when abandonAdvice says
-// that loses nothing. The run is read and its run branch's commits delivered before the cancel, so a cancel that succeeds
-// still keeps the finished work; a delivery that fails never blocks or fails the cancel. Archon 0.13.2 refuses both for a
-// foreground run whose own process still lives. Returns { status, text }: the status Archon then reports, or null, the
-// advice text while the run is still active and only the delivery note once it is cancelled.
+// The command for a process that is not a child of Archon: cancel, then abandon a run still active, when abandonAdvice
+// says that loses nothing, no uncommitted file and no ignored one, whatever the workflow. The run is read and its run
+// branch's commits delivered before the cancel, so a cancel that succeeds still keeps the finished work; a delivery
+// that fails never blocks or fails the cancel. Archon 0.13.2 refuses both for a foreground run whose own process still
+// lives. Returns { status, text }: the status Archon then reports, or null, the advice text while the run is still
+// active and only the delivery note once it is cancelled.
 // Archon 0.20 answers not_stopped while an ended process is still listed, so that cancel is asked once more. Its
 // no_owner_answered leads to the abandon only when the run's owner was on this machine and is gone (DH-2699). A run it is
 // still starting is asked for again for START_CANCEL_MS on a person's cancel; one that has not begun then gives `starting`.
@@ -4637,7 +4619,7 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false, wa
   let text = '';
   const unresolved = (state) => ACTIVE.includes(state) || (explicit && state === 'paused');
   if (unresolved(status)) {
-    const advice = abandonAdvice(bin, project, id, env, timeout, { paused: ownerless || status === 'paused' });
+    const advice = abandonAdvice(bin, project, id, env, timeout);
     text = advice.text;
     if (advice.delivery) note = advice.delivery;
     if (advice.safe) {
@@ -4649,9 +4631,10 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false, wa
   return { status, text: unresolved(status) ? text : note };
 }
 
-// hb pump's release of a stale run (DH-1972): in the run's own engine home, abandonAdvice saves its work first, and only
-// when that answers safe is the run abandoned; once Archon reads it back settled, the run journal gets its interrupted
-// line, so the pump sees the build or groom as stopped from outside. A run no longer stale is left alone. Never throws.
+// hb pump's release of a stale run (DH-1972): in the run's own engine home, abandonAdvice saves its work first, and
+// only when that answers safe, so no uncommitted or ignored file would be lost, is the run abandoned; once Archon reads
+// it back settled, the run journal gets its interrupted line, so the pump sees the build or groom as stopped from
+// outside. A run no longer stale is left alone. Never throws.
 // The whole release runs under the run's record lock and reads the run first under it (DH-2439): a run that ended on its own
 // while the pump looked at it, or while it waited for its supervisor's lock, is neither saved, abandoned nor recorded over.
 // Answers { released, text }, with ended: true for such a run; text is the advice text, which names the undelivered commits or unsaved files.
@@ -5545,7 +5528,7 @@ export function pausedAnswer(project, runId, detail, found, actor, reason) {
   const env = found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv();
   const wt = detail.working_path ? ` ${detail.working_path}` : '';
   return `${reason}; run ${runId} (${detail.workflow_name}) is paused: hb run --check ${runId} --as ${actor} records the pause and names how it goes on. ` +
-    `To give it up, copy the uncommitted files out of its worktree${wt} first, then run: ${releaseCommand(bin, runId, env)}. ${ABANDON_EFFECT} ` +
+    `To give it up, copy the uncommitted files and the files Git ignores that you need out of its worktree${wt} first, then run: ${releaseCommand(bin, runId, env)}. ${ABANDON_EFFECT} ` +
     `A run whose task is DONE or CLOSED is settled with hb run --retire ${runId} --as ${actor} --reason "<why>" instead.`;
 }
 export async function waitRun(project, runId, actor, options = {}) {

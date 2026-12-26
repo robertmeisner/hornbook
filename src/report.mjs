@@ -330,7 +330,10 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   return { ledger, now, since, status, needsYou, done, running, next, numbers, uiState: await ui(project) };
 }
 
-const cell = (v) => String(v ?? '').replaceAll('|', '\\|').replace(/\r?\n/g, ' ');
+// Markdown drops a placeholder such as <coordinator> as an unknown tag, so it stands in code (DH-2986). Text in code stays
+// as it is, and a code mark without its pair is escaped, so it takes none of ours.
+const cell = (v) => String(v ?? '').replaceAll('|', '\\|').replace(/\r?\n/g, ' ')
+  .replace(/(?<!`)(`+)(?!`)[^]*?[^`]\1(?!`)|`+|<[a-z/!?][^<>]*>/gi, (part, code) => (code ? part : part[0] === '`' ? part.replaceAll('`', '\\`') : `\`${part}\``));
 
 // AC #8: the status line, then the blocks in order. One or two items are lines, three or more a table, empty blocks are left out.
 // DH-1317: Needs you holds what waits on a person; what waits on an agent goes to With agents, under its oldest wait.

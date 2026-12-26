@@ -12,7 +12,7 @@ import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, projectOwner, pumpConfirmSetting, quotesForm, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
+import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
 import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
@@ -162,7 +162,7 @@ function nextAction(model, t, d, wait) {
   if (d.stage === 'VERIFY' && d.fastLane?.next) return `attest: inspect the diff and attest it with ${d.fastLane.next}`;
   if (d.stage === 'VERIFY') return `verify: integrate into ${liveBranch(model.hb, t.meta.integration) || 'main'} and record verify`;
   if (wait) return `waits: ${waitText(wait)}`;
-  return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
+  return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${noOwner(model)}`;
 }
 
 // The coordinator's route for a pause a person lifts in the chat (DH-1116): its agent coordinator by field or handover
@@ -569,10 +569,10 @@ function startText(s) {
   // No role at all (a ledger made without hb apply --as): the default, recorded by the agent that sets the harness up.
   if (s.noneNamed) {
     lines.push(...ROLE_TABLE, `nobody holds a role yet. ${DEFAULT} The agent that sets the harness up records it for itself, under its own name:`,
-      `  hb task role-default coordinator=${me} po=${me} implementer=pool:agents --as ${me}`, ...ownerLines(me).map((l) => `  ${l}`), `  ${RECORDING}`, ...ADAPT);
+      `  hb task role-default coordinator=${me} po=${me} implementer=pool:agents --as ${me}`, ...ownerLines(me, s.keepsQuotes ? 'words' : 'summary').map((l) => `  ${l}`), `  ${RECORDING}`, ...ADAPT);
   } else if (!s.ownerNamed) {
     // The owner is a person, still to be named: the coordinator asks the one question and records the answer.
-    lines.push(...(s.actor && s.actor === s.coordinatorDefault ? ownerLines(s.actor)
+    lines.push(...(s.actor && s.actor === s.coordinatorDefault ? ownerLines(s.actor, s.keepsQuotes ? 'words' : 'summary')
       : [`the owner is still to be named: the coordinator${s.coordinatorDefault ? ` (${s.coordinatorDefault})` : ''} asks the person "${OWNER_QUESTION}" and records the answer`]));
   }
   if (!s.actor) {

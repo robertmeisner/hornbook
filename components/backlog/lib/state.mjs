@@ -338,6 +338,10 @@ export function keepQuotesSetting(model) {
 // The form a printed command for a person's decision takes here: 'words', or 'summary' where no quotations are kept.
 export const quotesForm = (model) => (keepQuotesSetting(model).value === false ? 'summary' : 'words');
 
+// What --channel holds where the project keeps no quotations, and the option as a hint for this form prints it.
+export const CHANNEL_SUMMARY = '<a summary of the decision, never a quotation: who decided, when and where>';
+export const channelOption = (form, words) => `--channel "${form === 'summary' ? CHANNEL_SUMMARY : words}"`;
+
 // Why a new record in this form ('words' or 'summary') is refused here, or null. `field` names each form as the command takes it.
 export function quotesProblem(model, form, field = (f) => f) {
   const { value, problem } = keepQuotesSetting(model);
@@ -350,7 +354,7 @@ export function quotesProblem(model, form, field = (f) => f) {
 }
 
 // Why a task at ACCEPTANCE cannot be accepted yet: no person is named to accept it.
-export const NO_OWNER = 'no owner is named yet: the coordinator asks the person "Under what name do you accept the work?" and records it once: hb task role-default owner=human:<name> --channel "<their words and where>" --as <the coordinator>';
+export const noOwner = (model) => `no owner is named yet: the coordinator asks the person "Under what name do you accept the work?" and records it once: hb task role-default owner=human:<name> ${channelOption(quotesForm(model), '<their words and where>')} --as <the coordinator>`;
 
 // The roles new tasks get, from config.yml's role_defaults.
 export const ROLE_DEFAULTS = ['po', 'owner', 'coordinator', 'implementer'];
@@ -628,7 +632,7 @@ export function taskDecisions(model, task, derived) {
   }
   if (derived.stage === 'ACCEPTANCE') {
     const owner = (derived.roles ?? effectiveRoles(model, task)).owner.holder;
-    out.push({ task: task.id, kind: 'acceptance', text: owner ? `${owner} accepts or rejects` : NO_OWNER });
+    out.push({ task: task.id, kind: 'acceptance', text: owner ? `${owner} accepts or rejects` : noOwner(model) });
   }
   return out;
 }
@@ -2002,7 +2006,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
       // The decision's own owner when its receipt names one; otherwise the owner in force now.
       const judge = withOwner(model, task, decision);
-      if (!roleHolder(delegations, 'owner', judge, decision?.order)) reasons.push(NO_OWNER);
+      if (!roleHolder(delegations, 'owner', judge, decision?.order)) reasons.push(noOwner(model));
       if (!decision) reasons.push('no owner acceptance');
       else {
         if (decision.order <= verify?.order) reasons.push('the acceptance must follow its verify receipt');
@@ -2045,7 +2049,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     for (const s of ['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']) gates.push({ into: s, ok: true, reasons: [], direct: true });
     const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
     const judge = withOwner(model, task, decision);
-    const reasons = [...(roleHolder(delegations, 'owner', judge, decision?.order) ? [] : [NO_OWNER]), ...(!decision ? ['no owner acceptance'] : [
+    const reasons = [...(roleHolder(delegations, 'owner', judge, decision?.order) ? [] : [noOwner(model)]), ...(!decision ? ['no owner acceptance'] : [
       ...(decision.order <= direct.order ? ['the acceptance must follow its direct record'] : []),
       ...(decision.verify !== direct.file ? ['the acceptance does not bind the current direct record'] : []),
       ...(!holdsRole(delegations, 'owner', decider(decision), judge, decision.order) ? [`${decider(decision).id} is not the owner (${roleHolder(delegations, 'owner', judge, decision.order) || 'none named'}) or a delegate`] : []),

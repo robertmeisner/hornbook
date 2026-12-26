@@ -24,7 +24,7 @@
 
 import { startHoldText } from './groom.mjs';
 import { workflowRef } from './remotes.mjs';
-import { historyFetchText } from './state.mjs';
+import { CHANNEL_SUMMARY, channelOption, historyFetchText } from './state.mjs';
 import { waitText } from './after-landing-wait.mjs';
 import { NO_CHECK_FINISHED } from './no-checks.mjs';
 
@@ -58,8 +58,8 @@ export const unsettledLines = (as, holders) => {
     "skip the question when the person or the project's instruction file (AGENTS.md, CLAUDE.md) already named your role"];
 };
 // The coordinator's one question while no owner is named, and the command that records the answer under its own name.
-export const ownerLines = (as) => [`the owner is still to be named: ask the person "${OWNER_QUESTION}" and record the answer, with their words, under your own name:`,
-  `hb task role-default owner=human:<name> --channel "<their words and where>" --as ${as}`];
+export const ownerLines = (as, form) => [`the owner is still to be named: ask the person "${OWNER_QUESTION}" and record the answer, ${form === 'summary' ? 'as a summary of the decision' : 'with their words'}, under your own name:`,
+  `hb task role-default owner=human:<name> ${channelOption(form, '<their words and where>')} --as ${as}`];
 // How the first task is made, for a coordinator with none.
 export const firstTask = (as) => ['no task yet; the first one:', '  write the project\'s goal at the head of docs/goals.md', `  hb task new "<title>" --as ${as}`,
   `  hb task goal-fit <id> yes "<the goals it serves>" --as ${as}`, `  hb run hornbook-groom --task <id> --as ${as}`];
@@ -71,9 +71,8 @@ const FORMS = {
   words: { text: '<their exact words>', source: '<where and when they said them>' },
   summary: { text: '<your summary of what they decided>', source: '<who decided, when and where>' },
 };
-// What --channel holds where the project keeps no quotations.
-export const CHANNEL_SUMMARY = '<a summary of the decision, never a quotation: who decided, when and where>';
-const channel = (v, words) => `--channel "${v.form === 'summary' ? CHANNEL_SUMMARY : words}"`;
+export { CHANNEL_SUMMARY };
+const channel = (v, words) => channelOption(v.form, words);
 export const wordsForm = (person, as, form = 'words') => `--person ${person} --${form} "${FORMS[form].text}" --source "${FORMS[form].source}" --as ${as}`;
 
 // Taking a project over (DH-2565): the two commands an agent runs itself once a person says it takes over, in the order

@@ -45,7 +45,7 @@ The file is a JSON array with one object per task. This one, given by the coordi
 - **`task`, `version`, `verify` and `integrated`** are required. They are the task id and the values of `--expect-version`, `--expect-verify` and `--expect-integrated` in the accept command hb prints for a landed task; `hb task next-step <id>` prints it again.
 - **The decision's own words** are required, in one of two forms. hb never fills them in.
   - `channel`: the decision of whoever runs the command, as the owner or a delegate the owner recorded, and where it was made.
-  - `person`, `words` and `source`: a person's decision from the chat, recorded by the task's coordinator. The person must hold the owner role on that task or a delegation of it.
+  - `person`, `words` and `source`: a person's decision from the chat, recorded by the task's coordinator. The person must hold the owner role on that task or a delegation of it. Where the project keeps no quotations (`keepQuotes` is `false`), `summary` takes the place of `words`: the coordinator's own account of the decision ([turning quotations off](handover-summary.md#turning-quotations-off)).
 - **`scope` and `residuals`** are optional and mean the same as `--scope` and `--residuals`. Without them the receipt says `as reviewed` and `none`.
 
 In the example APP-3 is accepted by `human:pat`, and APP-4 by `claude:coordinator`, which must therefore be the owner of APP-4 or its delegate.
@@ -56,8 +56,8 @@ A task id or an option for one task, such as `--channel` or `--expect-version`, 
 
 A refusal exits with 1 and records nothing. It comes in one of two forms:
 
-- **The file itself is wrong:** a value or the words are missing, an entry has both forms of words, a key is unknown, or a task is named twice. The message names each entry by its place and task. No task has been looked at yet.
-- **A decision does not hold:** the task, its verify receipt or its commit moved since you checked it, the task is paused, the person may not decide it, or the acceptance would leave the task short of DONE, such as a parent with an open child. One message lists every such task with its reason:
+- **The file itself is wrong:** a value or the decision's words (or summary) are missing, an entry has both `channel` and a person's decision or both `words` and `summary`, a key is unknown, or a task is named twice. The message names each entry by its place and task. No task has been looked at yet.
+- **A decision does not hold:** the task, its verify receipt or its commit moved since you checked it, the task is paused, the person may not decide it, the entry has `words` where the project takes a `summary` or the other way round (`keepQuotes` decides), or the acceptance would leave the task short of DONE, such as a parent with an open child. One message lists every such task with its reason:
 
   ```text
   task: nothing recorded; 2 of 3 acceptances do not hold:
@@ -70,3 +70,5 @@ Check those tasks again, then correct their entries or take them out, and run th
 ## Running the same file again
 
 A second run writes nothing and exits with 0. If some decisions of the file are recorded already, only the others are added. So after an interruption, run the same file again.
+
+A decision that is recorded already is recognised even if the project changed `keepQuotes` in between. An entry that is not recorded yet needs the form the project takes now; while one has the other form, nothing of the file is recorded.

@@ -12,7 +12,7 @@ import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, stamp, s
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, expectedChildren, leaseOf, parallelSettings, pausedRuns, proposeSet, refuse } from './lib/groom.mjs';
-import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, ownerOf, quotesForm, quotesProblem, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
+import { admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
@@ -939,7 +939,7 @@ export function onlyOwner(model, t) {
 export function decides(model, id, actor, roles, verb) {
   const t = task(model, id);
   const named = withOwner(model, t);
-  if (roles.includes('owner') && !named.meta.owner) throw new Error(`${id} has no owner yet: ${NO_OWNER}`);
+  if (roles.includes('owner') && !named.meta.owner) throw new Error(`${id} has no owner yet: ${noOwner(model)}`);
   if (roles.some((role) => roleFor(model, t, role, actor.id))) return;
   if (roles.length === 1 && roles[0] === 'owner') throw refuse(`${actor.id} may not ${verb} ${id}; ${onlyOwner(model, named)}`);
   if (roles.length === 1 && roles[0] === 'po' && !holderOf(model, t, 'po')) throw refuse(`${actor.id} may not ${verb} ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
@@ -964,9 +964,10 @@ export function chatWords(opts) {
   return { person: opts.person, [form]: opts[form], source: opts.source };
 }
 
-// Refuses a person's decision in the form this project does not record: their words or a summary (keepQuotes).
-export function chatForm(model, said) {
-  const problem = said && quotesProblem(model, said.summary === undefined ? 'words' : 'summary', (f) => `--${f}`);
+// Refuses a person's decision in the form this project does not record: their words or a summary (keepQuotes). `field` names
+// each form as the caller takes it: the command's option, or the key of a file.
+export function chatForm(model, said, field = (f) => `--${f}`) {
+  const problem = said && quotesProblem(model, said.summary === undefined ? 'words' : 'summary', field);
   if (problem) throw refuse(problem);
 }
 
@@ -976,6 +977,11 @@ export function chatLimits(model, id, actor, said, role, verb) {
   if (!said) return;
   if (id === '*') throw refuse('a person\'s decision from the chat is recorded for one task, never for the whole ledger (*); nothing recorded');
   chatForm(model, said);
+  saidLimits(model, id, actor, said, role, verb);
+}
+// The two limits alone, for an acceptance, which checks the form only when it is not recorded already.
+export function saidLimits(model, id, actor, said, role, verb) {
+  if (!said) return;
   const t = task(model, id);
   if (actor.kind !== 'agent' || !coordinatorFor(model, t, actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s ${said.summary === undefined ? 'words' : 'decision'} for ${id}; only an agent holding the coordinator role on ${id} (its coordinator field, a handover, a delegation or an appointment) may; nothing recorded`);
   if (role && !roleFor(model, t, role, said.person)) {

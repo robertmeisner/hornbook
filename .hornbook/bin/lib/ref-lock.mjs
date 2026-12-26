@@ -17,11 +17,18 @@ export function lockRetry(attempt) {
   }
   return res;
 }
+// What a person does about it; hb ui, which asks again by itself, leaves it out.
+export const AGAIN = '; run the command again once it does';
 export const fetchFailure = (what, err, route) =>
-  `cannot fetch ${what} from ${route?.alias ?? 'origin'}${isLockRace(err) ? ` after ${LOCK_ATTEMPTS} attempts` : ''}: ${route?.key ? route.detail(err) : err}`;
+  `cannot fetch ${what} from ${route?.alias ?? 'origin'}${isLockRace(err) ? ` after ${LOCK_ATTEMPTS} attempts` : ''}: ${noAnswer(err) ? `the remote does not answer${AGAIN}` : route?.key ? route.detail(err) : err}`;
 
+// The text of git, ssh or hb's own watch when nothing came from the remote until a time limit ended the wait (DH-2982). git
+// words a refused connection like one the system gave up on; only the second takes 10 seconds or more.
+export const noAnswer = (text) => /Operation too slow|(?:Connection|Operation)(?: to \S+ port \d+)? timed out|Failed to connect to \S+(?: port |:)\d+ after \d{5,} ms|Timeout, server .* not responding|the remote does not answer/i.test(text);
 // git's text when the connection to the remote was lost, timed out or its host name was not found (DH-1495).
 export const connectionLost = (text) => /Connection reset by peer|Send failure|Recv failure|Connection timed out|Could not resolve host/i.test(text);
+// The text of git or ssh when the remote wants a sign-in it did not get.
+export const signInWanted = (text) => /could not read (?:Username|Password)|terminal prompts disabled|Authentication failed|Permission denied \(|Host key verification failed/i.test(text);
 // The waits before each try again after a lost connection, a server fault (DH-1120) or a held lock: three retries.
 export const NET_RETRY_MS = [1000, 2000, 4000];
 
@@ -36,11 +43,12 @@ export function heldLock(text) {
 export const heldLockRefusal = ({ ref, file }, pushes, route) =>
   `push failed after ${pushes} attempts: another hb or git process holds the lock on ${ref} in ${route.alias}, so nothing was written. Run the command again in a minute. If it still fails while no hb clean, hb run --check or other ledger write is running, a stopped process left the lock behind: delete ${route.key ? `the .lock file of ${ref} in the repository of ${route.alias}` : file}`;
 
-// Runs attempt() (which returns { ok, err }) again after each wait while it fails with a lost connection.
+// Runs a read, attempt() (which returns { ok, err }), again after each wait while it fails with a lost connection. One that
+// ended by a time limit has waited long enough.
 export function netRetry(attempt, sleep = pause) {
   let res = attempt();
   for (const ms of NET_RETRY_MS) {
-    if (res.ok || !connectionLost(res.err)) break;
+    if (res.ok || noAnswer(res.err) || !connectionLost(res.err)) break;
     sleep(ms);
     res = attempt();
   }

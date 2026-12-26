@@ -7,8 +7,8 @@ import { parseTask, parseYaml } from './format.mjs';
 import { identityGone, processStart } from './heavy-checks.mjs';
 import { joinEdit } from './merge-card.mjs';
 import { manifestPath } from './names.mjs';
-import { forgetRemoteMemo, originRoute, pushWorkflowRefs, remoteGitEnv } from './remotes.mjs';
-import { connectionLost, fetchFailure, heldLock, heldLockRefusal, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
+import { forgetRemoteMemo, originRoute, pushWorkflowRefs, remoteGit } from './remotes.mjs';
+import { connectionLost, fetchFailure, heldLock, heldLockRefusal, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry, noAnswer, signInWanted } from './ref-lock.mjs';
 import { sweepRunRefs } from './run-refs.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
@@ -32,20 +32,22 @@ export const setRefNotice = (fn = toStderr) => { refNotice = fn; };
 // the caller asked for failures back (allowFail), which keeps what such a caller gets today.
 const RETRY_MS = [25, 50, 100, 200];
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
-const spawnHidden = (command, args, options) => spawnSync(command, args, { ...options, windowsHide: true });
+// `start` is the process that stands for the git command: git itself, or the watch around a read (DH-2982).
+const spawnHidden = (command, args, options, start = { command, args }) => spawnSync(start.command, start.args, { ...options, windowsHide: true });
 let starter = { spawn: spawnHidden, sleep: pause };
 // Test seam: replace the spawn and the sleep; no argument restores them.
 export const setGitSpawn = (over = {}) => { starter = { spawn: spawnHidden, sleep: pause, ...over }; };
-const notStarted = (res) => res.error?.syscall === 'spawnSync git' && res.status === null && res.signal === null;
+const notStarted = (res) => res.error?.syscall?.startsWith('spawnSync') && res.status === null && res.signal === null;
 const refused = (res) => notStarted(res) && ['EAGAIN', 'ENOMEM'].includes(res.error.code);
 export function spawnGit(args, options, { allowFail = false } = {}) {
   // Retry diagnostics are parsed in English, including direct batch/status calls.
-  const childOptions = { ...options, env: { ...remoteGitEnv(args, options?.env ?? process.env, options?.cwd), LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' } };
-  let res = starter.spawn('git', args, childOptions);
+  const start = remoteGit(args, options?.env ?? process.env, options?.cwd);
+  const childOptions = { ...options, env: { ...start.env, LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' } };
+  let res = starter.spawn('git', args, childOptions, start);
   for (const ms of RETRY_MS) {
     if (!refused(res)) break;
     starter.sleep(ms);
-    res = starter.spawn('git', args, childOptions);
+    res = starter.spawn('git', args, childOptions, start);
   }
   if (res.error && (refused(res) || !allowFail)) {
     const ended = silentEnd(res);
@@ -140,7 +142,8 @@ export function fetchRouteBranches(repo, route, dest, names, { leaveOut } = {}) 
   ])), starter.sleep);
   let kept = [...new Set(names)];
   let res = fetch(kept);
-  if (!res.ok && kept.length) {
+  // A remote that did not answer is not asked once more.
+  if (!res.ok && kept.length && !noAnswer(res.err)) {
     // Raw: a branch name may end in a character trim() drops, such as a non-breaking space.
     const heads = runFetch(repo, route, ['ls-remote', '--heads'], [], { raw: true });
     if (heads.ok) {
@@ -182,7 +185,7 @@ export function fetchLedger(repo, route = originRoute) {
     res = netRetry(() => lockRetry(() => runFetch(repo, route, ['fetch', '-q', '--prune', '--refmap='], [`+refs/heads/hb/*:${ns}/hb/*`])), starter.sleep);
   }
   // A private route's message leaves out the text it is given, so the ending follows it.
-  if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err || res.ended, route) + (route.key && res.ended ? `; ${res.ended}` : ''));
+  if (!res.ok) throw Object.assign(new Error(fetchFailure(BRANCH, res.err || res.ended, route) + (route.key && res.ended ? `; ${res.ended}` : '')), { signIn: signInWanted(res.err) });
   const tracked = route.ref(route.key ? '' : 'hb/');
   const copy = new Map();
   // Raw: a ref name may end in a character trim() drops, such as a non-breaking space.

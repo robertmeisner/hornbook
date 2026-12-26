@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir } from './cache.mjs';
 import { manifestName } from './names.mjs';
 import { settingsFault } from './settings-fault.mjs';
+import { isRemoteRead, LIMIT_KEYS, limitedEnv, watchedGit } from './silent-remote.mjs';
 
 const refuse = (why) => new Error(`workflowRemote routing refused: ${why}`);
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -43,9 +44,33 @@ const ask = (git) => (cwd, args, options) => {
   return memo.get(key);
 };
 
+// The git process of one command, { command, args, env }, with git's settings read at most once. A read from a remote gets
+// the limits for a remote that does not answer (DH-2982).
+export function remoteGit(args, env, cwd) {
+  const plain = { command: 'git', args, env };
+  const read = isRemoteRead(args);
+  if (!read && args[0] !== 'push') return plain;
+  const source = env ?? process.env;
+  let entries;
+  // [key, value] each; null when the settings could not be read. Git returns 1 for no matches.
+  const settings = () => {
+    if (entries !== undefined) return entries;
+    const config = spawnSync('git', ['config', '--null', '--get-regexp', REMOTE_KEYS], { cwd, env: source, encoding: 'utf8', windowsHide: true });
+    entries = config.error || (config.status !== 0 && config.status !== 1) ? null
+      : config.stdout.split('\0').filter(Boolean).map((entry) => { const [key, ...value] = entry.split('\n'); return [key, value.join('\n')]; });
+    return entries;
+  };
+  const local = withoutWindowsPath(env, settings);
+  if (!read) return { ...plain, env: local };
+  const known = settings() ?? [];
+  return watchedGit(args, limitedEnv(local ?? source, known), known);
+}
+export const remoteGitEnv = (args, env, cwd) => remoteGit(args, env, cwd).env;
+export const REMOTE_KEYS = `^(core\\.askpass|credential(\\..*)?\\.helper|${LIMIT_KEYS})$`;
+
 // On WSL, credential helpers can spend seconds searching Windows directories on each trip.
-export function remoteGitEnv(args, env, cwd) {
-  if (!['fetch', 'push', 'ls-remote'].includes(args[0]) || process.platform !== 'linux' || !/microsoft/i.test(os.release())) return env;
+function withoutWindowsPath(env, settings) {
+  if (process.platform !== 'linux' || !/microsoft/i.test(os.release())) return env;
   const source = env ?? process.env;
   if (!source.PATH) return env;
   const PATH = source.PATH.split(':').filter((dir) => !/^\/mnt\/[a-zA-Z]\//.test(dir)).join(':');
@@ -53,13 +78,9 @@ export function remoteGitEnv(args, env, cwd) {
   const windowsProgram = (value) => /\.exe(?:["'\s]|$)/i.test(value);
   if ([source.GIT_SSH_COMMAND, source.GIT_SSH, source.GIT_ASKPASS, source.SSH_ASKPASS].some(windowsProgram)) return env;
 
-  const keys = '^(core\\.(sshcommand|askpass)|credential(\\..*)?\\.helper)$';
-  const config = spawnSync('git', ['config', '--null', '--get-regexp', keys], {
-    cwd, env: source, encoding: 'utf8', windowsHide: true,
-  });
-  // Git returns 1 for no matches. Keep PATH intact if settings could not be read.
-  if (config.error || (config.status !== 0 && config.status !== 1)) return env;
-  if (config.stdout.split('\0').some((entry) => windowsProgram(entry.slice(entry.indexOf('\n') + 1)))) return env;
+  // Keep PATH intact if settings could not be read.
+  const known = settings();
+  if (!known || known.some(([key, value]) => /^(core|credential)\./.test(key) && windowsProgram(value))) return env;
   return { ...source, PATH };
 }
 

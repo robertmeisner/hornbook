@@ -1,5 +1,5 @@
-// DH-2942: the strip under a run in progress in the Workflows list shows its real steps without a visit to the Overview:
-// the list starts the Overview's own background reading, and draws no strip while it does not know the steps. One page
+// DH-2942: the strip under a run in progress in the Workflows list shows its real steps: the list starts a background
+// reading of them, and draws no strip while it does not know the steps. One page
 // server per case on synthetic runs in scratch folders with a set clock: no network, no model and no real Archon.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +11,7 @@ import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, MIN, T0, box, install, optionsFor, output, page, pageUrl, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 
 const id = (n) => 'run-' + String(n).padStart(8, '0');
-const LIST = '/p/shop/workflows', OVERVIEW = '/p/shop/overview';
+const LIST = '/p/shop/workflows';
 const STEPS = Array.from({ length: 12 }, (_, i) => `step-${String(i).padStart(2, '0')}`);
 
 // `count` runs in progress, run 1 the newest, each at step `at` with the steps before it done, as its log and its reading
@@ -34,15 +34,15 @@ async function shop(t, name, count = 2) {
   for (let i = 0; i < 9; i++) move();
   const active = () => runs.map((n) => ({ ...runObject({ id: id(n), workflow: 'long-build', status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: -n * MIN }), current_step_name: STEPS[f.at], transcript_path: log(n) }));
   writeJournal(dir, b, runs.map((n) => ({ run: id(n), workflow: 'long-build', task: 'DH-1' })));
-  const runRead = async (_, run) => {
+  const runRead = async (_, run, { signal } = {}) => {
     f.reads.push(run);
-    if (run === id(2)) await f.hold;
+    if (run === id(2) && f.hold) await Promise.race([f.hold, new Promise((_done, stopped) => { signal?.addEventListener('abort', () => stopped(new Error('the page stopped'))); })]);
     return { ...active().find((r) => r.id === run), nodes: STEPS.slice(0, f.at + 1).map((nodeId, i) => ({ nodeId, state: i < f.at ? 'completed' : 'running' })) };
   };
   const out = output();
-  startUi(t, [dir], optionsFor(b, out, { signals: new EventEmitter(), version: null, extra: { now: () => new Date(f.clock), runRead, runList: async () => ({ runs: active() }) } }));
+  const signals = new EventEmitter(), run = startUi(t, [dir], optionsFor(b, out, { signals, version: null, extra: { now: () => new Date(f.clock), runRead, runList: async () => ({ runs: active() }) } }));
   const url = await pageUrl(out);
-  return Object.assign(f, { move, open: (rel) => page(url, rel) });
+  return Object.assign(f, { move, open: (rel) => page(url, rel), stop: () => { signals.emit('SIGINT'); return run; } });
 }
 
 const strip = (html, n) => new RegExp(`<tr class="ov-track" data-key="track:shop:${id(n)}">[\\s\\S]*?</tr>`).exec(html)?.[0] ?? '';
@@ -61,7 +61,7 @@ async function listShowsDone(f) {
   return assert.fail('the strips of the list never showed the done steps');
 }
 
-test('the list shows the done steps of every run in progress without a visit to the Overview', async (t) => {
+test('the list shows the done steps of every run in progress', async (t) => {
   const f = await shop(t, 'strip-first');
   const first = await f.open(LIST);
   assert.ok(first.includes(`data-run="${id(2)}"`), 'the run is in the list');
@@ -88,24 +88,32 @@ test('a list opened again much later draws no old state as today\'s, also while 
   await listShowsDone(f);
 });
 
-test('the list and the Overview side by side share one reading per run and interval', async (t) => {
+test('the list open in several windows shares one reading per run and interval', async (t) => {
   const f = await shop(t, 'strip-shared');
   for (let interval = 1; interval <= 3; interval++) {
     f.reads.length = 0;
-    for (const rel of [LIST, OVERVIEW, LIST, OVERVIEW]) await f.open(rel);
+    for (let window = 1; window <= 3; window++) await f.open(LIST);
     const count = (n) => f.reads.filter((r) => r === id(n)).length;
-    assert.equal(count(2), 1, `interval ${interval}: one reading for both pages`);
+    assert.equal(count(2), 1, `interval ${interval}: one reading for all windows`);
     // The details panel reads the run it shows each time it is drawn, so its strip needs no reading of the list's own.
-    assert.equal(count(1), 3, `interval ${interval}: two for the panel, one for the Overview`);
+    assert.equal(count(1), 3, `interval ${interval}: one for each panel`);
     f.move();
     f.clock += 15000;
   }
 });
 
-test('of many runs in progress the list has the steps of the newest five read, as the Overview does', async (t) => {
+test('of many runs in progress the list has the steps of the newest five read', async (t) => {
   const f = await shop(t, 'strip-many', 7);
   await listShowsDone(f);
   const html = await f.open(LIST);
   assert.deepEqual([...new Set(f.reads)].sort(), [1, 2, 3, 4, 5].map(id));
   assert.deepEqual([6, 7].map((n) => strip(html, n)), ['', ''], 'the others have no strip');
+});
+
+test('a page that stops ends a reading of steps that is still open', async (t) => {
+  const f = await shop(t, 'strip-stop');
+  f.hold = new Promise(() => {});
+  assert.equal(strip(await f.open(LIST), 2), '', 'the list is there while the reading is open');
+  assert.ok(f.reads.includes(id(2)));
+  assert.equal(await f.stop(), 0);
 });

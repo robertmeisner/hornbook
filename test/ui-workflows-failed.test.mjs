@@ -324,3 +324,10 @@ test('a journal that lost lines or cannot be read is named above the list, so an
   fs.mkdirSync(file);
   assert.match(await drawn(project), /source-problem[\s\S]*The run journal cannot be read: /);
 });
+
+test('beside an older console nothing is called missing, and a run list that cannot be read is still named', async () => {
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir: box('older').root }, ctx = { legacy: true, consoleUrl: 'http://console.test' };
+  writeJournal(project.dir, box('older-journal'), []);
+  assert.doesNotMatch(await drawn(project, { ctx }), /source-problem/);
+  assert.match(await drawn(project, { ctx: { ...ctx, ownRuns: async () => ({ error: 'list-failure-marker' }) } }), /source-problem[\s\S]*Archon&#39;s run list is unavailable \(list-failure-marker\)/);
+});

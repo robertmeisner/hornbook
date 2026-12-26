@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { draw } from '../src/ui-assets/fun/draw.mjs';
 import { stateAt } from '../src/ui-assets/fun/past.mjs';
+import { readPump } from '../src/ui-pump.mjs';
 import { ID, clock, partOf, project, row, said, serve, thingIn } from './ui-fun-fixture.mjs';
 
 const text = (html) => html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
@@ -175,6 +176,30 @@ test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, 
   const then = said(draw(stateAt(now, history, at), { at, history }));
   assert.match(then, /DH-1/, 'the replay shows that time');
   for (const only of [...lines, 'piles up here', 'Pump:', 'over usual', 'Approve']) assert.ok(!then.includes(only), `known for now only: ${only}`);
+});
+
+test('DH-2182: the pump line says how the pump runs, that it is stopped, or why it is not known, and one that never answers is asked once and holds no page', async (t) => {
+  const time = clock(), shop = project('shop', time), held = async () => ({ pid: 4242 });
+  const status = (more) => ({ schema: 1, pid: 4242, phase: 'cycle', startedAt: time.iso(60), lastCycleAt: time.iso(1), grooms: 1, builds: 2, ...more });
+  for (const [readStatus, probe, says] of [
+    [() => status({ land: true, economy: true, pool: { total: 5, roles: { build: 2, 'small-fix': 1, refine: 1 } } }), held, 'running, economy: agent pool total 5, build 2, small-fix 1, refine 1, landing'],
+    [() => status({ land: false }), held, 'running, builds 2, grooms 1, not landing (started without --land)'],
+    [() => null, async () => null, 'stopped'],
+    [() => status(), async () => new Error('the pump lock probe failed (EACCES)'), 'unknown (the pump lock probe failed (EACCES))'],
+    [() => { throw new Error('status read broke\nsecond line'); }, held, 'unknown (status read broke)'],
+  ]) assert.equal(await readPump({ dir: shop.dir, io: { readStatus, probe } }), `Pump: ${says}`);
+  let asked = 0;
+  const page = await serve(t, time, [shop, project('shelf', time)], { pump: ({ dir }) => { asked += dir === shop.dir ? 1 : 0; return new Promise(() => {}); } });
+  for (let i = 0; i < 20; i += 1, time.forward(2.5)) {
+    const { status: code, body } = await page.get('/p/shop/live');
+    assert.deepEqual([code, /Pump:/.test(inside(body))], [200, false], `opened ${i + 1} times`);
+  }
+  assert.equal(asked, 1);
+  const known = await serve(t, time, [shop, project('shelf', time)], { pump: async () => 'Pump: stopped' });
+  let own = '';
+  for (let i = 0; i < 400 && !own.includes('Pump: stopped'); i += 1) { own = inside((await known.get('/p/shop/live')).body); await new Promise((r) => { setImmediate(r); }); }
+  assert.match(own, /Pump: stopped/);
+  assert.doesNotMatch(inside((await known.get('/live')).body), /Pump:/, 'all projects together have no pump');
 });
 
 test('DH-2984: a delivered task shows the check it waits for and no holder; a task in work shows who holds it', async (t) => {

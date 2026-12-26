@@ -1,7 +1,10 @@
 // DH-2959: Live of all projects compares them in the part Projects: each row says what waits,
 // runs, is done and stands at each stage of that project, each value leads to the page that lists it, and what cannot be read is named.
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
+import { runSources } from '../src/ui-run-sources.mjs';
+import { elsewhere, otherRuns } from '../src/ui-work-facts.mjs';
 import { clock, connect, partOf, project, row, said, serve, thingIn } from './ui-fun-fixture.mjs';
 
 const TASKS = [row('DH-1', 'Shorter checkout', 'IMPLEMENTING'), row('DH-2', 'Clear prices', 'ACCEPTANCE'), row('DH-3', 'Faster search', 'IMPLEMENTING'), row('DH-4', 'Night colours', 'IDEA'), row('DH-5', 'Kept carts', 'DONE'), row('DH-6', 'One basket', 'DONE'),
@@ -100,4 +103,29 @@ test('the number of open failures goes down as a day passes, with no new line in
   assert.deepEqual(await seen(), ['1 open failed attempt in the last 24 hours', true]);
   time.forward(23 * 3600);
   assert.deepEqual(await seen(), [null, false]);
+});
+
+test('a project of its own page says what its other system runs and how fresh that is, beside what runs here', async (t) => {
+  const time = clock(), system = connect(t, time, { shop: 2, mill: 1 });
+  const { body } = await (await serve(t, time, [shopOf(time)])).get('/p/shop/live');
+  assert.match(said(inside(body)), new RegExp(`2 on ${system} 12 s ago`));
+  assert.doesNotMatch(inside(body), /project=mill/, 'another project is not told here');
+});
+
+// DH-2637: what the reports of the other systems count, in process over reports on a set clock.
+test('a report counts the runs in progress, tells two machines of one system apart, and is current for three minutes', () => {
+  const at = Date.parse('2026-12-20T10:00:00.000Z'), STATES = ['running', 'queued', 'pending', 'paused', 'passed', 'unknown'];
+  const source = (project, system = 'windows', machine = 'Studio') => ({ machine, system, project, file: `${machine}-${system}-${project}.json` });
+  const report = (s, states = ['running']) => ({ version: 1, system: s.system, project: s.project, observedAt: new Date(at).toISOString(), warnings: [], runs: states.map((status, i) => ({ run: String(i + 1).repeat(64), attempt: String(i + 2).repeat(64), at: new Date(at - 90000).toISOString(), status, task: 'DH-1', workflow: 'hornbook-task' })) });
+  const told = (files, { ms = 0, host = 'wsl' } = {}) => {
+    const held = new Map([[path.resolve('sources.json'), files.map(([s]) => s)], ...files.map(([s, r]) => [path.resolve(s.file), r])]);
+    const sources = runSources('sources.json', (file) => { if (!held.get(file)) throw new Error('private read error'); return held.get(file); }, host).inProgress(at + ms);
+    return { shop: otherRuns({ key: 'shop', name: 'shop' }, sources).map((f) => [f.text.replaceAll('\u00a0', ' '), f.seconds, f.title]), others: elsewhere([{ key: 'shop', name: 'shop' }], sources).map((s) => s.project) };
+  };
+  const shop = source('Shop'), cafe = source('shop', 'windows', 'Café Nord'), here = source('shop', 'wsl'), games = source('games', 'wsl');
+  assert.deepEqual(told([[shop, report(shop, STATES)]], { ms: 180000 }), { shop: [['3 on Windows', 180, 'Reported by Studio']], others: [] }, 'paused, finished and unconfirmed runs are not counted, and three minutes is still current');
+  assert.deepEqual(told([[shop, report(shop)], [cafe, report(cafe, [])]]).shop.map(([says]) => says), ['1 on Windows (Studio)', '0 on Windows (Café Nord)']);
+  assert.deepEqual(told([[here, report(here)], [games, report(games)]]), { shop: [], others: ['games'] }, 'a report of this system adds nothing to a project that is listed, and brings one that is not');
+  assert.deepEqual(told([[here, report(here)]], { host: 'windows' }).shop.map(([says]) => says), ['1 on WSL']);
+  assert.deepEqual(told([[shop, report(shop)], [cafe, null]], { ms: 180001 }).shop, [['Windows (Studio) report outdated', null, 'The last report is more than three minutes old.'], ['Windows (Café Nord) report missing', null, 'The report is missing or cannot be used.']]);
 });

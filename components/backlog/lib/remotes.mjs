@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { commonDir } from './cache.mjs';
 import { manifestName } from './names.mjs';
 import { settingsFault } from './settings-fault.mjs';
 
@@ -464,9 +465,39 @@ function configured(cwd, alias, git, resolve) {
   return { fetch: urls(false), push: urls(true) };
 }
 
-export function resolveWorkflowRoute(project, { primary, checkout, alias }, git) {
+// The Git view hb gives the Archon process of one launch (workflowBaseView in src/archon-gitconfig.mjs) redirects origin to
+// the private remote until the run branch exists, and the run's steps inherit it. Its folder lies in the repository's own
+// Git folder, so its place shows that hb made it. Besides the redirect it holds exactly these settings.
+export const runViewRoot = (project) => path.join(commonDir(project), 'hb');
+export const RUN_VIEW_FOLDER = 'hb-view-';
+export const RUN_VIEW_FILE = 'view.gitconfig';
+// Origin follows no tags, prunes nothing and keeps its HEAD ref, so Archon's fetch writes only the base's tracking ref.
+export const RUN_VIEW_SETTINGS = [['remote.origin.tagOpt', '--no-tags'], ['remote.origin.prune', 'false'], ['remote.origin.pruneTags', 'false'], ['remote.origin.followRemoteHEAD', 'never']];
+
+// The environment entries that put hb's own redirect out of force: each include of it gets a key Git does not use. Every
+// other setting in the environment, another redirect included, stays. A view that is already gone needs none.
+function withoutRunView(primary, git, env) {
+  const own = (file) => {
+    const found = path.isAbsolute(file) && real(file);
+    if (!found || path.basename(found) !== RUN_VIEW_FILE) return false;
+    const dir = path.dirname(found);
+    if (!path.basename(dir).startsWith(RUN_VIEW_FOLDER) || !sameDirectory(path.dirname(dir), real(runViewRoot(primary)))) return false;
+    const held = git(primary, ['config', '--file', found, '--no-includes', '--null', '--list'], { allowFail: true, raw: true, env: quietRouteTrace });
+    const [redirect, ...rest] = held.out.split('\0').filter(Boolean);
+    return held.ok && /^url\..+\.insteadof\n/.test(redirect) && rest.join('\0') === RUN_VIEW_SETTINGS.map(([key, value]) => `${key.toLowerCase()}\n${value}`).join('\0');
+  };
+  const off = {};
+  for (let i = 0; i < (Number(env.GIT_CONFIG_COUNT) || 0); i++) {
+    if (/^includeIf\.gitdir:.+\.path$/.test(env[`GIT_CONFIG_KEY_${i}`]) && own(env[`GIT_CONFIG_VALUE_${i}`] ?? '')) off[`GIT_CONFIG_KEY_${i}`] = 'hb.unusedView';
+  }
+  return off;
+}
+
+// `env` is the environment `git` runs with.
+export function resolveWorkflowRoute(project, { primary, checkout, alias }, git, env = process.env) {
   if (alias === 'origin') return boundRoute(originRoute);
-  const routeGit = ask((cwd, args, options) => git(cwd, args, { ...options, env: { ...quietRouteTrace, ...options?.env } }));
+  const direct = withoutRunView(primary, git, env);
+  const routeGit = ask((cwd, args, options) => git(cwd, args, { ...options, env: { ...quietRouteTrace, ...direct, ...options?.env } }));
   const verify = (cwd) => {
     const endpoints = new Map();
     const resolve = (url, name) => {

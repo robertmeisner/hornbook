@@ -4,9 +4,9 @@
 // apply, and Archon's new entries go to the harness. hb never writes the person's files; it only reads them.
 // Each personal configuration has a harness file of its own, so runs with different settings never change each other's.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { RUN_VIEW_FILE, RUN_VIEW_FOLDER, RUN_VIEW_SETTINGS, runViewRoot } from '../components/backlog/lib/remotes.mjs';
 import { run, sha256, storeDir } from './util.mjs';
 
 const WIN = process.platform === 'win32';
@@ -278,7 +278,8 @@ export function harnessGitConfig(env = process.env, clock = realClock) {
 // worktree at --from. On a private workflow route a Git view, local to the Archon process, makes origin's URL the verified
 // private one in the two Git directories Archon may work from (one env includeIf each): the launch checkout's own and the
 // project's shared one, where Archon fetches even for a launch from a linked worktree. In the main checkout they are the
-// same. A run's worktree has another Git directory, so its steps keep the shared configuration. Archon's fetch still
+// same. A run's worktree has another Git directory, so its steps keep the shared configuration there; the route check, which
+// reads the primary checkout, leaves the view out (withoutRunView in components/backlog/lib/remotes.mjs). Archon's fetch still
 // writes origin's tracking ref for <base>, so that ref's earlier value is kept here and restored by restoreBaseView once
 // the worktree is cut.
 const GLOB = /[*?[\\]/;
@@ -292,11 +293,12 @@ export function workflowBaseView(project, route, base, tip, env = process.env, d
   if (!gitDirs.length || gitDirs.some((d) => GLOB.test(d))) throw new Error(`hb: the Git directory of ${project} cannot be named in a Git condition; nothing launched`);
   if (!originUrl) throw new Error('hb: Archon cuts a run from origin, and this checkout has no origin remote; nothing launched');
   const ref = `refs/remotes/origin/${base}`;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-view-'));
-  const file = path.join(dir, 'view.gitconfig');
-  // Origin follows no tags, prunes nothing and keeps its HEAD ref, so the fetch writes only the base's tracking ref.
-  for (const [key, value] of [[`url.${route.fetchUrl(project)}.insteadOf`, originUrl], ['remote.origin.tagOpt', '--no-tags'],
-    ['remote.origin.prune', 'false'], ['remote.origin.pruneTags', 'false'], ['remote.origin.followRemoteHEAD', 'never']]) {
+  // The route check recognises the view by this place.
+  const root = runViewRoot(project);
+  fs.mkdirSync(root, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(root, RUN_VIEW_FOLDER));
+  const file = path.join(dir, RUN_VIEW_FILE);
+  for (const [key, value] of [[`url.${route.fetchUrl(project)}.insteadOf`, originUrl], ...RUN_VIEW_SETTINGS]) {
     const set = run('git', ['config', '--file', file, key, value], { allowFail: true });
     if (!set.ok) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error(`hb: cannot write the run's Git view: ${set.stderr.trim()}`); }
   }

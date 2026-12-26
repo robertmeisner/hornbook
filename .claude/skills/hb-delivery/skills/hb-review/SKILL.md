@@ -38,6 +38,8 @@ A review by the task's implementer is recorded but does not count, and `hb task 
 - **A file people look at** (a picture, mockup, rendered page, PDF or other document, video)
   - [ ] Did you open the file itself and judge it against the task's criteria, not only its diff? Picture or PDF page: the host's file viewer (in Claude Code, Read shows a picture or a PDF page). Video: still frames from hb-frames, the read-guard plugin's command. Page: a browser at the widths and themes the task names. Moving page or animation: several pictures over the movement, compared for flicker, what stands still and what stays too long; a still one needs one picture only per width and theme.
 - **Tests** (these questions apply to code and tests)
+  - [ ] Does an existing test already catch what a new case or file catches? Name it in a `should` finding.
+  - [ ] Were tests joined or replaced? Accept it when a commit message names, for each check that went, a fault and the test line that still catches it, and the line you doubt most holds when tried in a scratch copy. Otherwise it is a weakened test, a `blocker`; a missing line is a `should` finding if the named test plainly asserts the same.
   - [ ] Would this test fail if the rule it covers were removed? Use `hb-testing` to weigh each costly test’s distinct failure against added time and disk writes within project budgets. Separate measurements from estimates.
 
 ## Recording it

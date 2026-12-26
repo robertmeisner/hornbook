@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.829 7c5f39e88d0f8033423a8e7100c161becc3c68307a9113e272b9ab9f43d25428
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.830 4ef9498028126d9aedbe52ee43fe52c516bb77121950c7a0d0ddab7866c3b0ad
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
@@ -90,14 +90,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -139,7 +141,7 @@ nodes:
 
       Recommended answers: for each question you identify, and each question you receive from a prior finding or an owner question, choose the answer you recommend and write the affected normative sections and fields (Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan, and fields such as dependencies, paths and environment) as if that recommended answer were accepted, so that a PO who agrees can approve the reviewed draft without editing it. The recommendation is proposed text, never a decision, an approval or a permission, and the task must not say or imply that the question is answered. Stay within every binding restriction (Scope, Excluded, explicit user and file restrictions, read-only roles, secrets, spend, publication) and within existing authority, and assume no missing fact, authority or approval: where the recommended answer would need new authority, draft the safe authorized baseline, name that authority in the question and ask for the decision. Write each such Open Questions line, as task-fields.md describes, to state the recommendation, an alternative and what choosing that alternative changes in the task (the sections, criteria, plan steps or fields that would change). An unanswered material question stays open and blocks READY until the PO or owner decides it explicitly, with the authority the task already records: never tick it, write an answer on it or treat your recommendation as that decision. A question already on the task in task.json stays exactly as it is, open or answered: do not reword it or add a second line for it; draft by an answer recorded on it, and for an open one write its recommendation into the draft and, when its line lacks the recommendation or the alternative, state them in one line of Implementation Notes.
 
-      Name existing tests whose expectations must change for the new behavior, where the task changes code, and state the expected changes in the plan. For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.
+      Name existing tests whose expectations must change for the new behavior, where the task changes code, and state the expected changes in the plan. For each new check of code, name in the plan the existing test it extends by a row or an assertion, or say in a few words why none fits. For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.
 
       Put a feature's new documentation and code in that feature's own file (its own guide page or section, module or test file), and likewise any other unit of work's text or data in that unit's own file (a chapter, topic or data set), and add to a central file that many tasks edit, such as a README, one long guide page, a command table or a registry, at most a one-line link or registration, so tasks about different units of work change different files.
 
@@ -243,14 +245,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -355,14 +359,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -515,14 +521,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -564,7 +572,7 @@ nodes:
 
       Recommended answers: for each question you identify, and each question you receive from a prior finding or an owner question, choose the answer you recommend and write the affected normative sections and fields (Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan, and fields such as dependencies, paths and environment) as if that recommended answer were accepted, so that a PO who agrees can approve the reviewed draft without editing it. The recommendation is proposed text, never a decision, an approval or a permission, and the task must not say or imply that the question is answered. Stay within every binding restriction (Scope, Excluded, explicit user and file restrictions, read-only roles, secrets, spend, publication) and within existing authority, and assume no missing fact, authority or approval: where the recommended answer would need new authority, draft the safe authorized baseline, name that authority in the question and ask for the decision. Write each such Open Questions line, as task-fields.md describes, to state the recommendation, an alternative and what choosing that alternative changes in the task (the sections, criteria, plan steps or fields that would change). An unanswered material question stays open and blocks READY until the PO or owner decides it explicitly, with the authority the task already records: never tick it, write an answer on it or treat your recommendation as that decision. A question already on the task in task.json stays exactly as it is, open or answered: do not reword it or add a second line for it; draft by an answer recorded on it, and for an open one write its recommendation into the draft and, when its line lacks the recommendation or the alternative, state them in one line of Implementation Notes.
 
-      Name existing tests whose expectations must change for the new behavior, where the task changes code, and state the expected changes in the plan. For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.
+      Name existing tests whose expectations must change for the new behavior, where the task changes code, and state the expected changes in the plan. For each new check of code, name in the plan the existing test it extends by a row or an assertion, or say in a few words why none fits. For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.
 
       Put a feature's new documentation and code in that feature's own file (its own guide page or section, module or test file), and likewise any other unit of work's text or data in that unit's own file (a chapter, topic or data set), and add to a central file that many tasks edit, such as a README, one long guide page, a command table or a registry, at most a one-line link or registration, so tasks about different units of work change different files.
 
@@ -679,14 +687,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -791,14 +801,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -903,14 +915,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -1015,14 +1029,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -1212,14 +1228,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -1261,7 +1279,7 @@ nodes:
 
       Recommended answers: for each question you identify, and each question you receive from a prior finding or an owner question, choose the answer you recommend and write the affected normative sections and fields (Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan, and fields such as dependencies, paths and environment) as if that recommended answer were accepted, so that a PO who agrees can approve the reviewed draft without editing it. The recommendation is proposed text, never a decision, an approval or a permission, and the task must not say or imply that the question is answered. Stay within every binding restriction (Scope, Excluded, explicit user and file restrictions, read-only roles, secrets, spend, publication) and within existing authority, and assume no missing fact, authority or approval: where the recommended answer would need new authority, draft the safe authorized baseline, name that authority in the question and ask for the decision. Write each such Open Questions line, as task-fields.md describes, to state the recommendation, an alternative and what choosing that alternative changes in the task (the sections, criteria, plan steps or fields that would change). An unanswered material question stays open and blocks READY until the PO or owner decides it explicitly, with the authority the task already records: never tick it, write an answer on it or treat your recommendation as that decision. A question already on the task in task.json stays exactly as it is, open or answered: do not reword it or add a second line for it; draft by an answer recorded on it, and for an open one write its recommendation into the draft and, when its line lacks the recommendation or the alternative, state them in one line of Implementation Notes.
 
-      Name existing tests whose expectations must change for the new behavior, where the task changes code, and state the expected changes in the plan. For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.
+      Name existing tests whose expectations must change for the new behavior, where the task changes code, and state the expected changes in the plan. For each new check of code, name in the plan the existing test it extends by a row or an assertion, or say in a few words why none fits. For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.
 
       Put a feature's new documentation and code in that feature's own file (its own guide page or section, module or test file), and likewise any other unit of work's text or data in that unit's own file (a chapter, topic or data set), and add to a central file that many tasks edit, such as a README, one long guide page, a command table or a registry, at most a one-line link or registration, so tasks about different units of work change different files.
 
@@ -1376,14 +1394,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -1488,14 +1508,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -1600,14 +1622,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -1712,14 +1736,16 @@ nodes:
 
       These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-      Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+      Pick the smallest independent check for each risk.
 
       - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-      - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-      When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+      Respect check permissions and all integration and full release gates.
 
-      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+      - Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+      - Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+      - Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
       - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
       - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
       - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
@@ -1886,7 +1912,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.829 7c5f39e88d0f8033423a8e7100c161becc3c68307a9113e272b9ab9f43d25428
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.830 4ef9498028126d9aedbe52ee43fe52c516bb77121950c7a0d0ddab7866c3b0ad
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

@@ -7,14 +7,16 @@ description: Write and design fast, focused automated tests that prove the chang
 
 These rules apply to code and tests. For text or data, inspect each criterion instead.
 
-Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
+Pick the smallest independent check for each risk.
 
 - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
-- Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-When two process tests exercise the same branch, ask what each alone catches. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+Respect check permissions and all integration and full release gates.
 
-- Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+- Test behavior named by acceptance criteria. A row or an assertion proves one as well as a test of its own.
+- Extend before you add: give the test that already runs this behaviour or prepares this state a row or an assertion. Add a case only for a fault no existing case catches, and a file only for a unit that has none (a task is not a unit). One case may prove several criteria.
+- Two cases are the same when every plausible fault that fails one fails the other. For another setting, route or platform run only the case that shows the difference.
+- Join or replace tests only when every fault they caught is still caught: for each check that goes, put one small fault into the code, see a remaining test fail, undo the fault, and list check, fault and failing `<test file>:<line>` in a commit message of the change. A check without such a line stays.
 - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
 - Where rendering is available, inspect changed pages, charts and documents as rendered at the sizes and themes people use. Look at what moves or changes by itself in several pictures over the movement (as a guide five to ten within a second or two for flicker, one per stage of a longer course) and compare them for flicker, what stands still and what stays too long; a still result needs one picture only per size and theme.
 - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.

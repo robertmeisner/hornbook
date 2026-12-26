@@ -1313,7 +1313,7 @@ function prepare(args, sync) {
     setGitEnv({ ...call.env, ...quietRouteTrace });
   }
   guardWorkflowRemote(config.alias, `task ${cmd}`, cmd !== 'direct');
-  call.route = resolveWorkflowRoute(call.project, config, git);
+  call.route = resolveWorkflowRoute(call.project, config, git, call.env);
   if (config.alias !== 'origin') call.project = config.checkout;
   manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);

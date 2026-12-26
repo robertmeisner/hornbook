@@ -280,7 +280,7 @@ A new test file stays under ten seconds when it runs alone on a quiet computer, 
 
 - **Check a rule by calling the function that holds it.** For the backlog, import the exported functions in `components/backlog/lib/*.mjs`, such as `buildModel` in `state.mjs`, and pass them the inputs a test needs.
 - **Start the real command once per behaviour that only a start can show**, such as an exit code, two agents racing for the same claim or a real push.
-- **Run variants of an `hb` command with `hbHere` in `test/hb-here.mjs`.** It runs the command code in the test process and returns the exit status and what was printed. Use it for cases that differ only in values or in the state of the project. Only a real start shows how `bin/hb.mjs` reads the options, its guards before a command, and the hand-off to the `hb` version a release retains, so each form of a command and each option a file uses keeps at least one real start.
+- **Run variants of an `hb` command with `hbHere` in `test/hb-here.mjs`.** It runs the command code in the test process and returns the exit status and what was printed. Use it for cases that differ only in values or in the state of the project. Only a real start shows how `bin/hb.mjs` reads the options, its guards before a command, and the hand-off to the `hb` version a release retains, so each form of a command and each option keeps at least one real start in one of the test files.
 - **Share the set-up.** Cases that only read use one project per file, and a starting state is prepared by calling the code that writes it, not by a chain of task commands.
 
 ## Leaked test processes

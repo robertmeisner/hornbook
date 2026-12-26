@@ -3,9 +3,11 @@
 // real ledger, so each case fails when a request is lost, kept too long or shown twice.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { goneAnswer } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { projectIo } from '../src/pump.mjs';
 import { agentItems, openRequests, pumpRequests, taskFacts } from '../src/pump-requests.mjs';
@@ -15,6 +17,7 @@ import { boardView } from '../src/ui-board.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
 import { tasksView } from '../src/ui-tasks.mjs';
 import { git, makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
@@ -314,6 +317,143 @@ test('the line of a stopped private route stands with the tasks it left unstarte
   assert.equal(agentItems({ dir: project }).length, 1);
 });
 
+// DH-2986: an open entry says what is to be done now. The open requests as said, also after the pump has stopped.
+const standing = (dir) => open(dir).map(([tasks, text]) => [tasks, text.replace(/^the pump has stopped, last seen [\d: -]+ UTC: /, '')]);
+test('a request raised again shows its current step or items, keeps its first time and is printed once', async () => {
+  const row = (action) => ({ brief: () => ({ claims: [], settings: {}, decisions: [], next: [{ id: 'DH-2', stage: 'VERIFY', action }] }) });
+  const paused = { id: 'run-paused', workflow: 'hornbook-task', task: 'DH-1', status: 'paused', live: false, stale: false, started: Date.now(), ended: Date.now() };
+  const items = (answered) => ({ runs: () => [paused], decision: () => ({ decision: true, items: ['which store?', 'which colour?'], answered, task: 'DH-1' }) });
+  for (const [first, then, gone, stays] of [
+    [row('adjudicate the findings'), row('integrate it'), 'adjudicate the findings', 'integrate it'],
+    [items([]), items(['which store?']), 'which store?', 'which colour?'],
+  ]) {
+    const { project } = fixture();
+    const io = quiet(first);
+    let was;
+    const lines = await pump(project, io, [() => { [was] = pumpRequests(project); Object.assign(io, then); }]);
+    const [is, ...more] = pumpRequests(project);
+    assert.deepEqual([asked(lines).length, more], [1, []], lines.join('\n'));
+    assert.ok(was.result.includes(gone));
+    assert.deepEqual([is.result.includes(gone), is.result.includes(stays), is.since], [false, true, was.since], is.result);
+  }
+});
+
+test('a request of two tasks raised again for both after one had left it names both', async () => {
+  const { project } = fixture();
+  const lane = failedLane(project, []);
+  // The refused prep is asked for again in every cycle, after the cycle has judged the list.
+  const io = { ...lane, lane: (sub) => { if (sub === 'prep') throw new Error('the checkout is not clean'); return lane.lane(sub); } };
+  const lines = await pump(project, io, [() => { task(project, ['start-hold', 'DH-2', '--reason', 'looked at'], { as: COORD }); }, () => {}], { land: true });
+  assert.equal(asked(lines).length, 1, lines.join('\n'));
+  assert.deepEqual(standing(project), [[['DH-1', 'DH-2'], asked(lines)[0]]]);
+});
+
+// A run of DH-1 whose process is gone, and what it becomes.
+const GONE = { id: 'run-gone', workflow: 'hornbook-recheck', task: 'DH-1', status: 'running', live: false, stale: true, started: Date.now(), ended: Date.now() };
+const AGAIN = { live: true, stale: false }, ENDED = { status: 'cancelled', stale: false };
+// One pump over the run `first`, which changes in each pause as `steps` say. Returns what was asked and what stood in the
+// list after each cycle.
+async function follow(first, steps, over = {}, options = {}) {
+  const { project } = fixture();
+  const run = { ...first }, listed = [];
+  const look = () => { listed.push(standing(project).map(([, text]) => text)); };
+  const lines = await pump(project, quiet({ runs: () => [{ ...run }], ...over }), steps.map((step) => () => { look(); Object.assign(run, step); }), options);
+  look();
+  return { asks: asked(lines), listed };
+}
+
+test('the request about a stopped run goes when the run goes on or ends, and comes again when it stops again', async () => {
+  const text = goneAnswer(GONE.id, GONE.workflow, COORD, 'DH-1');
+  assert.deepEqual(await follow(GONE, [{}, ENDED]), { asks: [text], listed: [[text], [text], []] });
+  assert.deepEqual(await follow(GONE, [AGAIN, GONE, AGAIN, GONE]), { asks: [text, text, text], listed: [[text], [], [text], [], [text]] });
+});
+
+test('a build the pump could not release is asked about again when it stops again, after one release tried in all', async () => {
+  const build = { ...GONE, workflow: 'hornbook-task' };
+  let releases = 0;
+  const { asks, listed } = await follow(build, [AGAIN, build, {}], {
+    status: () => ({ stage: 'IMPLEMENTING', condition: null, claim: { actor: { id: COORD } } }),
+    releaseStale: () => { releases += 1; return { released: false, text: 'one file is not saved' }; },
+  });
+  assert.equal(releases, 1);
+  assert.match(asks[0], /this pump did not release it because .*one file is not saved/);
+  assert.deepEqual(asks.slice(1), [goneAnswer(build.id, build.workflow, COORD, 'DH-1')]);
+  assert.deepEqual(listed, [[asks[0]], [], [asks[1]], [asks[1]]]);
+});
+
+test('the request about a refused resume goes when the run is cancelled or runs again, and a second failure asks for the next step', async () => {
+  const failed = { ...GONE, workflow: 'hornbook-task', status: 'failed', stale: false, started: Date.now() - 2000, ended: Date.now() - 1000 };
+  const refused = async (steps) => {
+    let resumes = 0;
+    const out = await follow(failed, steps, {
+      recorded: () => new Map([[failed.id, 'blocked']]),
+      status: () => ({ stage: 'IMPLEMENTING', condition: null, claim: { actor: { id: COORD } } }),
+      brief: () => ({ claims: [{ task: 'DH-1', actor: { id: COORD } }], settings: {}, decisions: [], next: [{ id: 'DH-1', stage: 'IMPLEMENTING', action: 'read why the build failed' }] }),
+      continuation: () => (resumes ? null : { action: 'resume', run: failed.id }),
+      resume: () => { resumes += 1; throw new Error('its worktree is busy'); },
+    }, { builds: 1 });
+    assert.equal(resumes, 1);
+    assert.match(out.asks[0], /its resume was refused: its worktree is busy/);
+    assert.deepEqual(out.listed[0], [out.asks[0]]);
+    return { ...out, listed: out.listed.map((texts) => texts.filter((t) => t.includes('its resume was refused')).length) };
+  };
+  assert.deepEqual((await refused([{}, ENDED])).listed, [1, 1, 0]);
+  const again = { status: 'failed', live: false };
+  for (const [steps, listed] of [
+    [[{ ...AGAIN, status: 'running' }, again], [1, 0, 0]],
+    // It ran and failed between two looks of the pump.
+    [[{ ended: Date.now() + 3600000 }], [1, 0]],
+  ]) {
+    const out = await refused(steps);
+    assert.deepEqual(out.listed, listed);
+    assert.match(out.asks.at(-1), /^DH-1 is IMPLEMENTING and its last build .*: read why the build failed$/);
+  }
+});
+
+test('the brief shows a stopped run once', async () => {
+  const { project } = fixture();
+  const row = { id: GONE.id, workflow_name: 'hornbook-recheck', user_message: 'DH-1 code', status: 'running', started_at: new Date().toISOString(), working_path: project, metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } } };
+  await pump(project, quiet({ runs: () => [GONE] }));
+  assert.equal(open(project).length, 1, 'the pump lists it');
+  const { brief: text } = await places(project, false, { runs: () => ({ runs: [row] }), get: () => row });
+  assert.equal(text.split('its process is gone').length - 1, 1, text);
+  // A run the brief does not list keeps the request.
+  assert.match((await places(project)).brief, /open requests of the pump\n.*its process is gone/);
+});
+
+test('a restarted pump asks nothing about a failed repair or recheck that was decided on, and asks when the decisions cannot be read', async () => {
+  for (const status of ['failed', 'completed']) {
+    const { project } = fixture();
+    const runs = [];
+    const io = { ...repaired(project, status, runs), history: projectIo(project, COORD).history };
+    // The fixture's own receipts are older than the end of the failed run.
+    const ended = runs[0].ended = Date.now();
+    if (status === 'completed') runs.push({ ...HAND, id: 'recheck-1', status: 'failed', started: ended, ended });
+    const [text, ...more] = asked(await pump(project, io));
+    assert.match(text, status === 'failed' ? /^the hornbook-conflict run repair-1 of DH-2 failed/ : /^the recheck recheck-1 of DH-2 after .* failed/);
+    assert.deepEqual(more, []);
+    assert.deepEqual(asked(await pump(project, io)), [text], 'nothing is decided yet');
+    task(project, ['start-hold', 'DH-2', '--reason', 'merged by hand'], { as: COORD });
+    assert.deepEqual(asked(await pump(project, io)), []);
+    assert.deepEqual(open(project), []);
+    assert.deepEqual(asked(await pump(project, { ...io, history: () => { throw new Error('no ledger'); } })), [text]);
+  }
+});
+
+test('a repaired task that needs a build is named again to the new holder of its claim', async () => {
+  const claimOf = (id) => ({ receipt: `claim-${id}`, actor: { id } });
+  for (const [first, asks] of [['codex:w1', /its claim is held by codex:w1, not claude:coord/], [COORD, /^the build of DH-2 did not start .*the worktree is locked/]]) {
+    const { project } = fixture();
+    let claim = claimOf(first);
+    const io = repaired(project, 'completed', [], { repairBuild: () => ({ check: 'test' }), status: () => ({ stage: 'VERIFY', condition: null, claim }), start: () => ({ error: 'the worktree is locked' }) });
+    const lines = await pump(project, io, [() => {}, () => { claim = claimOf('codex:w2'); }, () => {}], { builds: 1 });
+    assert.equal(asked(lines).length, 2, lines.join('\n'));
+    assert.match(asked(lines)[0], asks);
+    assert.match(asked(lines)[1], /its claim is held by codex:w2, .* --as codex:w2$/);
+    assert.deepEqual(standing(project), [[['DH-2'], asked(lines)[1]]]);
+  }
+});
+
 // The requests that concern no task, by the start of their key; every other one names its tasks.
 const WITHOUT_TASK = ['`profile:', '`providers:', 'PLUGINS_BLOCK', '`journal:', '`next:${e', '`retro:', '`start:${RETRO}', '`optimise-review:', '`flow:', '`land:size:', '`land:yes:${JSON', "'land:yes:script'"];
 // The other sources that hold the words, and why their lines are not the pump's own requests about a task.
@@ -335,4 +475,26 @@ test('every NEEDS COORDINATOR line the pump can print names its tasks or stands 
   const holders = fs.readdirSync(SRC).filter((f) => f.endsWith('.mjs') && f !== 'pump.mjs' && fs.readFileSync(path.join(SRC, f), 'utf8').includes('NEEDS COORDINATOR'));
   assert.deepEqual(holders.filter((f) => !ELSEWHERE[f]), ['pump-route.mjs'].filter((f) => holders.includes(f)));
   assert.deepEqual(code('release.mjs').filter((l) => l.includes('NEEDS COORDINATOR')).map((l) => /\{ task: id, needs \}/.test(l)), [true]);
+});
+
+// The requests about a task that the pump raises in every cycle while they are open; every other one is said once. By the
+// start of the key, or, where the key is a variable, with what follows it.
+const REPEATED = ['adjudication:', 'decision:', 'groom-retired:', 'groom:', 'groomed:', 'integrate:', 'key, text, { kind });', 'launchRefused:', 'paused:', 'questions:', 'quota:', "release:hold"];
+// The kinds that keep a request from standing twice where a place shows it as a decision already.
+const KINDS = { 'decision:': 'run-decision', 'fast-lane:': 'fast-lane', 'land:yes:': 'land-yes', 'questions:': 'question', 'split:': 'd.kind', 'stale:': 'stopped', '${d.kind}:': 'd.kind' };
+
+test('every request about a task is said once or repeated as listed, and keeps the kind that lets it stand once', () => {
+  const source = fs.readFileSync(path.join(SRC, 'pump.mjs'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+  // A call runs to the end of its statement, or to the next call.
+  const calls = [...source.matchAll(/\b(need|needOnce|ask)\((?=\[|laneTasks|`)((?:(?!\b(?:need|needOnce|ask)\()[^])*?)[;}]$/gm)].map(([call, helper, args]) => {
+    // The key follows the tasks; ask() has it fourth, after what the request waits for, the task and its words.
+    const rest = helper === 'ask' ? args.split(', ').slice(3).join(', ') : args.replace(/^(\[[^\]]*\]|laneTasks\([^)]*\)(?=, )|laneTasks\(prep \?\? lane\)), /, '');
+    const key = /^[`']/.test(rest) ? /^.((?:\$\{d\.kind\}:)?[^$`':]*(?::(?:yes|hold))?:?)/.exec(rest)[1] : `${rest};`.slice(0, 40);
+    return { helper, key, kind: /\{ kind: '([\w-]+)' \}/.exec(call)?.[1] ?? /\b(d\.kind)\)/.exec(call)?.[1] };
+  });
+  const keys = (helper) => [...new Set(calls.filter((c) => c.helper === helper).map((c) => c.key))].sort();
+  assert.ok(keys('needOnce').length > 20, `${keys('needOnce').length} requests said once found`);
+  assert.deepEqual(keys('need'), [...REPEATED].sort());
+  assert.deepEqual(keys('needOnce').filter((k) => REPEATED.includes(k)), [], 'raised in every cycle, but said once here');
+  assert.deepEqual(Object.fromEntries(calls.filter((c) => c.kind).map((c) => [c.key, c.kind]).sort()), Object.fromEntries(Object.entries(KINDS).sort()));
 });

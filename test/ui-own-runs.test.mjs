@@ -171,7 +171,7 @@ function world() {
   writeJson(path.join(dir, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeJson(path.join(dir, '.harness/releases/test/release.json'), { id: 'test', components: {}, plugins: [], skills: {}, gates: { 'hornbook-selftest': ['done'] }, tools: { archon: TOOL } });
   fs.mkdirSync(path.join(root, 'wt'), { recursive: true });
-  return { root, dir, key: 'cori', name: 'cori' };
+  return { root, dir, key: 'harbor', name: 'harbor' };
 }
 
 test('a new launch records the Archon home it runs under in its launch row', async (t) => {

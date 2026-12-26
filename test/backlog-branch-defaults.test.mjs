@@ -8,7 +8,7 @@ import { fixtures, git, importCommits, ledgerTip, run, snapshot, task, taskFile,
 
 const actor = { as: 'human:robert' };
 const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), 'utf8')).meta;
-const badTarget = 'cori-schema main';
+const badTarget = 'harbor-schema main';
 const targets = ['baseline', 'integration'];
 const ready = (id) => ['ready', id, '--channel', 'approved in fixture'];
 const worker = { as: 'codex:w1' };

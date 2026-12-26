@@ -21,8 +21,8 @@ import { hashFile, sha256, walk } from '../src/util.mjs';
 
 // Synthetic only: no real credential, no provider session and no network beyond loopback.
 const KEY = 'sk-ant-api03-SYNTHETICKEYONLYFORTHEOFFLINETEST0123456789';
-const ROSTER_VAR = 'CORI_CLAUDE_API_KEY';
-const PI_VAR = 'CORI_PI_ANTHROPIC_KEY';
+const ROSTER_VAR = 'HARBOR_CLAUDE_API_KEY';
+const PI_VAR = 'HARBOR_PI_ANTHROPIC_KEY';
 const release = { id: 'fixture', providerProfiles: { profiles: [
   { id: 'claude-api', accounts: { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: ROSTER_VAR } } } } },
   { id: 'pi-api', accounts: { pi: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: PI_VAR } } } } },
@@ -91,8 +91,8 @@ test('a dedicated key and a trusted executable admit the Claude route; each unsa
     ['a key with a quote and a space', { env: { [KEY_VAR]: `${KEY}" x` } }, /not a usable Anthropic API key/],
     ['the ordinary Anthropic key', { env: { ANTHROPIC_API_KEY: KEY } }, /must differ from ANTHROPIC_API_KEY/],
     ['the ordinary OAuth token', { env: { CLAUDE_CODE_OAUTH_TOKEN: KEY } }, /must differ from CLAUDE_CODE_OAUTH_TOKEN/],
-    ['the roster profile key', { env: { [ROSTER_VAR]: KEY } }, /must differ from CORI_CLAUDE_API_KEY \(provider profile claude-api\)/],
-    ['the roster Pi Anthropic key', { env: { [PI_VAR]: KEY } }, /must differ from CORI_PI_ANTHROPIC_KEY \(provider profile pi-api\)/],
+    ['the roster profile key', { env: { [ROSTER_VAR]: KEY } }, /must differ from HARBOR_CLAUDE_API_KEY \(provider profile claude-api\)/],
+    ['the roster Pi Anthropic key', { env: { [PI_VAR]: KEY } }, /must differ from HARBOR_PI_ANTHROPIC_KEY \(provider profile pi-api\)/],
     ['a relative executable', { env: { [CLAUDE_BIN_VAR]: 'claude' } }, /absolute Claude executable/],
     ['a missing executable', { env: { [CLAUDE_BIN_VAR]: path.join(bin, 'absent') } }, /readable executable file/],
     ['an executable others can modify', { env: { [CLAUDE_BIN_VAR]: open } }, /only its owner can modify/],

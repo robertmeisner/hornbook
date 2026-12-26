@@ -20,7 +20,7 @@ import { git, hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 const admission = () => import('../src/launch-admission.mjs');
 
 const REPO = path.resolve(import.meta.dirname, '..');
-const KEY = 'CORI_CLAUDE_API_KEY';
+const KEY = readJson(path.join(REPO, 'hornbook.json')).providerProfiles.profiles['claude-api'].accounts.claude.apiKeyEnv.anthropic;
 const SYNTHETIC = 'synthetic-dh1593-not-a-real-key';
 const WF = 'hornbook-task';
 const ACTOR = 'claude:coordinator';

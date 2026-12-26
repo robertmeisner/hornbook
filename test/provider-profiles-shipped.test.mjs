@@ -20,7 +20,6 @@ import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
-const KEY = 'CORI_CLAUDE_API_KEY';
 const SENTINEL = 'sentinel-dh1564-not-a-real-key';
 const OPENAI_KEY = 'HB_OPENAI_API_KEY';
 const OPENAI_SENTINEL = 'sentinel-dh2406-not-a-real-key';
@@ -31,6 +30,7 @@ const platform = `${process.platform}-${process.arch}`;
 const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
 
 const shipped = readJson(path.join(REPO, 'hornbook.json'));
+const KEY = shipped.providerProfiles.profiles['claude-api'].accounts.claude.apiKeyEnv.anthropic;
 const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
 function repoWorkflows() {
   const dir = path.join(REPO, 'components/workflows');
@@ -125,6 +125,7 @@ test('shipped profiles: codex-builds refines tasks, builds, reviews code and res
 });
 
 test('shipped profiles: each compiles with the repository workflows on its own route', () => {
+  assert.match(KEY, /._CLAUDE_API_KEY$/, 'claude-api names its own key variable');
   const roster = compiled();
   assert.deepEqual(roster.profiles.map((p) => p.id), IDS);
   const [personal, sub, api, pi, davero] = ['claude-personal', 'claude-subscription', 'claude-api', 'pi', 'davero-api-key'].map((id) => roster.profiles.find((p) => p.id === id));

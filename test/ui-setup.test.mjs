@@ -515,7 +515,7 @@ const PROVIDER_PROFILES = { runtime: 'profile-selection', profiles: [
   { id: 'claude-subscription', models: { 'hornbook-task': { implement: SUBSCRIPTION, review: SUBSCRIPTION, fix: SUBSCRIPTION }, 'hornbook-groom': { draft: SUBSCRIPTION }, 'hornbook-adjudicate': { propose: SUBSCRIPTION } } },
 ] };
 const subscriptionDoctor = (name) => ({ ...doctorOf(name), profiles: { status: 'ok', release: 'rel-shop-7', selectable: true, default: 'claude-api', allowed: ['claude-api', 'claude-subscription'], profiles: [
-  { id: 'claude-api', default: true, routes: [{ provider: 'claude', mode: 'api-key', reference: 'CORI_CLAUDE_API_KEY', state: 'unavailable', detail: 'CORI_CLAUDE_API_KEY is not set', reset: null }] },
+  { id: 'claude-api', default: true, routes: [{ provider: 'claude', mode: 'api-key', reference: 'HARBOR_CLAUDE_API_KEY', state: 'unavailable', detail: 'HARBOR_CLAUDE_API_KEY is not set', reset: null }] },
   { id: 'claude-subscription', default: false, routes: [{ provider: 'claude', mode: 'config-dir', reference: '/home/x/.claude-work', state: 'ready', detail: 'signed in', reset: null }] },
 ] } });
 
@@ -528,7 +528,7 @@ test('problems case: the list at the top names the default that cannot run with 
     const body = main((await settled(at('/p/shop/setup'))).body);
     const work = partOf(body, 'work');
     assert.deepEqual(topOf(body), { line: '1 thing needs repair hb doctor gave 1 warning; the command prints it.', entries: [
-      'The default profile claude-api cannot run: its key CORI_CLAUDE_API_KEY is not set. Runs use claude-subscription. A person: to run on claude-api, set CORI_CLAUDE_API_KEY where hb runs.'] });
+      'The default profile claude-api cannot run: its key HARBOR_CLAUDE_API_KEY is not set. Runs use claude-subscription. A person: to run on claude-api, set HARBOR_CLAUDE_API_KEY where hb runs.'] });
     assert.ok(!work.includes('cannot run'), 'the part does not say it again');
     assert.match(text(work), /Runs use the profile claude-subscription, named by the newest run in the run journal\./);
     assert.equal(text(rowOf(work, '<strong>Building</strong>')), 'Building claude opus high claude account /home/x/.claude-work ready');
@@ -536,7 +536,7 @@ test('problems case: the list at the top names the default that cannot run with 
     assert.match(text(partOf(body, 'models')), /Every step, from the profile claude-subscription/);
     const profiles = partOf(body, 'profiles');
     assert.match(text(rowOf(profiles, '/home/x/.claude-work')), /^claude-subscription Used by recent runs CLI sign-in/);
-    assert.match(text(rowOf(profiles, 'CORI_CLAUDE_API_KEY')), /^claude-api Default API key/);
+    assert.match(text(rowOf(profiles, 'HARBOR_CLAUDE_API_KEY')), /^claude-api Default API key/);
   }, { doctor: async (p) => subscriptionDoctor(p.name) });
 });
 

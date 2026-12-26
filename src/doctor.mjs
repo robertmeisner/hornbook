@@ -41,6 +41,7 @@ export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, origin
 import { doctorCoverage, guidanceText, recordedCoverage } from './doctor-coverage.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
+import { bashQuote, gitObjectSigns, powershellQuote } from '../components/workflows/.shared/git-objects.mjs';
 import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { spendLine } from './limits.mjs';
 import { recordLines, runRecords } from './run-records.mjs';
@@ -396,8 +397,6 @@ export function pushState(project, id, route = originRoute) {
     if (typeof branch !== 'string' || branch.startsWith('-') || !git(project, 'check-ref-format', `refs/heads/${branch}`).ok) {
       return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is unavailable; inspect the ledger and determine the integration branch before setting the origin default`;
     }
-    const bashQuote = (value) => /^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-    const powershellQuote = (value) => /^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "''")}'`;
     const ref = `refs/heads/${branch}:refs/remotes/origin/${branch}`;
     const command = (quote, separator) => (refs.includes(`origin/${branch}`) ? '' : `git fetch origin ${quote(ref)}${separator}`) + `git remote set-head origin ${quote(branch)}`;
     const bash = command(bashQuote, ' and ');
@@ -1014,6 +1013,10 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (pointer) report.pointerMissing = pointer;
   const gitFound = gitVersion();
   report.warnings.push(...gitTooOldWarnings(gitFound), ...gitSnapshotWarnings(gitFound, project));
+  // DH-3000: an abandoned lock that stops Git's own packing, and a pile-up of loose objects; read only.
+  const packing = gitObjectSigns(project, { now: now().getTime(), ...external.gitObjects });
+  for (const { key, text } of packing.signs) keyWarning(report, text, key);
+  if (packing.unavailable) keyWarning(report, `whether Git still packs this repository could not be read: ${packing.unavailable}`, 'Git packing not read');
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp'), path.join(storeDir(), 'test-tmp'), path.join(storeDir({}), 'test-tmp')];

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gitObjectSigns } from './git-objects.mjs';
 import { statePath } from './names.mjs';
 import { UPKEEP } from './maintain-upkeep.mjs';
 
@@ -120,6 +121,11 @@ export const COLLECTORS = {
     const f = Object.fromEntries(git(ctx.project, ['count-objects', '-v']).trim().split('\n').map((l) => l.split(': ')).map(([k, v]) => [k, Number(v)]));
     return { count: f.count, bytes: f.size * 1024, garbageBytes: f['size-garbage'] * 1024 };
   },
+  // An abandoned maintenance lock and a pile-up of loose objects, as { signs, unavailable? }; the report prints the texts.
+  gitPacking(ctx) {
+    ctx.source('objects/maintenance.lock and the names in the object folders');
+    return gitObjectSigns(ctx.project, { now: ctx.now, ...ctx.gitObjects });
+  },
   releases(ctx) {
     const state = statePath(ctx.project);
     const dir = path.join(state, 'releases');
@@ -206,17 +212,18 @@ function mainCheckout(cwd) {
   return path.basename(common) === '.git' ? path.dirname(common) : cwd;
 }
 
-// Injectable: now (ms), tmp (the system temporary folder), free() (free bytes), uid, so tests use neither clock nor disk.
+// Injectable: now (ms), tmp (the system temporary folder), free() (free bytes), uid and gitObjects (gitObjectSigns' options),
+// so tests use neither clock nor disk.
 export function gather(outDir, {
   project = mainCheckout(process.cwd()), workspace = workspaceOf(outDir), now = Date.now(), tmp = os.tmpdir(),
-  free = () => { const s = fs.statfsSync(project); return s.bavail * s.bsize; }, uid = process.getuid?.() ?? 0,
+  free = () => { const s = fs.statfsSync(project); return s.bavail * s.bsize; }, uid = process.getuid?.() ?? 0, gitObjects,
 } = {}) {
   project = path.resolve(project);
   const { du, recent } = sizer(now);
   const sources = [];
   const out = { evidence: MARK, at: iso(now), project, workspace: workspace && path.resolve(workspace), sources };
   for (const [kind, collect] of Object.entries(COLLECTORS)) {
-    const ctx = { project, workspace: out.workspace, outDir, now, tmp, free, uid, du, recent, source: (read) => sources.push({ kind, read }) };
+    const ctx = { project, workspace: out.workspace, outDir, now, tmp, free, uid, gitObjects, du, recent, source: (read) => sources.push({ kind, read }) };
     try { out[kind] = collect(ctx); } catch (e) { out[kind] = { unavailable: e.message }; }
   }
   fs.writeFileSync(path.join(outDir, 'evidence.json'), `${JSON.stringify(out, null, 2)}\n`);

@@ -85,7 +85,7 @@ test('baseline release remains installed, activates, rolls back and verifies run
   const root = path.resolve(import.meta.dirname, '..');
   const clone = path.join(TEST_TMP, 'baseline');
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
-  git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, clone);
+  git(TEST_TMP, 'clone', '-q', '--shared', root, clone);
   const baseline = historicalRevision(clone, legacyBaseline);
   git(clone, 'checkout', '-q', '--detach', baseline);
   const manifest = readJson(path.join(clone, 'harness.json'));
@@ -166,7 +166,7 @@ test('baseline release remains installed, activates, rolls back and verifies run
   }
   assert.ok(fs.existsSync(path.join(oldDir, 'archon/harness/harness-task')));
   const candidate = path.join(TEST_TMP, 'candidate');
-  git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, candidate);
+  git(TEST_TMP, 'clone', '-q', '--shared', root, candidate);
   // Its Git components come from the copies this repository tracks, so the build downloads nothing (DH-2811).
   const settings = readJson(manifestPath(candidate));
   for (const [id, c] of Object.entries(readJson(path.join(candidate, 'profiles/default/hornbook.json')).components)) {

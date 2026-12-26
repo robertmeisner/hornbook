@@ -113,6 +113,7 @@ The hb-coordinator skill states these duties with their steps and limits:
 
 ### Files and worktrees
 
+- **Helper agents borrow the repository.** Set by the coordinator on 2026-12-26 after the speed study the owner asked for: an abandoned lock file had stopped Git's own packing for a week, 82,058 loose objects (2.4 GB) had piled up, and every copy of the repository made landings wait for the disk. Tracked by DH-3000.
 - **Project deliverables are kept in the project.** Set by `human:robert` in the Hornbook Codex coordinator chat on 2026-12-05. Tracked by DH-1586.
 - **Finished worktrees are removed.** Set by `human:robert` in the Hornbook Codex project chat on 2026-12-05. Tracked by DH-1568.
 - **The retirement of the legacy integration branch.** Tracked by DH-185; the helper came with DH-888 and its `--unless-retired` behaviour with DH-890.

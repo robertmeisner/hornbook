@@ -105,6 +105,11 @@ test('20 failed files are the most that run alone: each runs once, in the order 
   const { dir, opts, runs } = setup([], undefined, failing(...files(20)));
   const out = rerunAlone(dir, 'run', { exitCode: 1 }, opts);
   assert.deepEqual([out.exitCode, out.loadSensitive.map((x) => x.id), ids(runs)], [0, files(20), files(20)]);
+  // A file the lane already ran alone while the suite went on counts once against the limit and does not run again.
+  const early = files(20)[3], lane = setup([], undefined, failing(...files(20)));
+  const retries = [[early, { passed: true, listed: 'passed', exitCode: 0, timedOut: false, durationMs: 1, output: 'early.log', outputSha256: 'early' }]];
+  const settled = rerunAlone(lane.dir, 'run', { exitCode: 1 }, { ...lane.opts, progress: { retries } });
+  assert.deepEqual([settled.exitCode, settled.loadSensitive?.map((x) => x.id), ids(lane.runs)], [0, files(20), files(20).filter((id) => id !== early)]);
 });
 
 // DH-1079: a failed leak guard is no test to run alone; the files its hook failures name are. The log is what the spec reporter

@@ -6,10 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptEnv } from './process-tree.mjs';
 
-// For a connection that is not made: four tries of 12 s and the 7 s between them (NET_RETRY_MS) keep one command's wait
-// within a minute. A server that took the request may still prepare its answer, so it gets five times that, once.
-export const SILENT_SECONDS = 12;
-const ANSWER_TIMES = 5;
+// The one limit, for making the connection and for the answer: long enough for a person to confirm a sign-in on a phone.
+// A read it ended is not tried again (netRetry in ref-lock.mjs), so a command waits about a minute.
+const SILENT_SECONDS = 60;
 const beside = fileURLToPath(new URL('./remote-watch.mjs', import.meta.url));
 // A Bun-compiled hb has its scripts in the folder that holds the binary (src/identity.mjs).
 const WATCH = fs.existsSync(beside) ? beside : path.join(path.dirname(process.execPath), 'components/backlog/lib/remote-watch.mjs');
@@ -54,5 +53,5 @@ export function watchedGit(args, env, entries) {
   const traced = !['', '0', 'false', undefined].includes(env.GIT_TRACE_CURL?.toLowerCase()) || env.GIT_CURL_VERBOSE !== undefined;
   if (!overHttp || traced) return { command: 'git', args, env };
   const own = entries.some(([key]) => /^http\..*lowspeedtime$/.test(key)), seconds = secondsIn(env);
-  return { command: process.execPath, args: [WATCH, String(seconds), String(own ? 0 : seconds * ANSWER_TIMES), ...args], env: scriptEnv(env) };
+  return { command: process.execPath, args: [WATCH, String(seconds), String(own ? 0 : seconds), ...args], env: scriptEnv(env) };
 }

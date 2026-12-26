@@ -1,11 +1,11 @@
 // node remote-watch.mjs <connect> <answer> <git arguments>: runs git with this process's own input and output and ends it
-// when its HTTP connection is not made within <connect> seconds, or when nothing at all comes for <answer> seconds after a
-// request (0: no limit), so a server that sends only a sign of life while it prepares its answer is waited for (DH-2982,
+// when nothing new is heard of its HTTP connection for <connect> seconds while that is made, or nothing at all comes for
+// <answer> seconds after a request (0: no limit). A sign of life from a server that prepares its answer counts (DH-2982,
 // silent-remote.mjs). git tells how far it is only in its curl trace. That comes over git's error output, is taken out of
 // it here and is written nowhere, because it can hold secrets.
 // shortcut: the trace holds the received data too, which bounds a fetch to about 20 MB/s; read less when that is felt.
 import { spawn } from 'node:child_process';
-import { endTree } from './process-tree.mjs';
+import { endTree, outsideGroup } from './process-tree.mjs';
 
 const [connect, answer, ...args] = process.argv.slice(2);
 const TRACE = /\d\d:\d\d:\d\d\.\d+ \S+:\d+ +(?=== Info:|=> Send|<= Recv)/;
@@ -17,6 +17,10 @@ const child = spawn('git', args, { stdio: ['inherit', 'inherit', 'pipe'], window
 // waiting for the person, who is asked for a password.
 let limit = 0, heard = 0, unanswered = 0, silent = 0;
 let began = false;
+// The helper that makes git's connections, noted at each new one, because it cannot be found once git has ended.
+// shortcut: not on Windows, nor when git ends within the milliseconds before that look; the helper then stays until its
+// connection closes.
+const helpers = outsideGroup(child.pid, { running: () => child.exitCode === null && child.signalCode === null });
 const seen = new Set();
 const wait = (seconds) => { limit = Number(seconds); heard = performance.now(); };
 function hear(line) {
@@ -28,7 +32,7 @@ function hear(line) {
     return;
   }
   if (unanswered) { if (!line.startsWith('==')) heard = performance.now(); return; }
-  if (!began || /^== Info: +Trying /.test(line)) { began = true; seen.clear(); wait(connect); }
+  if (!began || /^== Info: +Trying /.test(line)) { began = true; seen.clear(); helpers.left(); wait(connect); }
   // Some curl builds repeat the same lines while they wait for the server, so only a new line is a sign of life.
   if (limit && !seen.has(line)) { seen.add(line); heard = performance.now(); }
 }
@@ -55,12 +59,13 @@ const timer = setInterval(() => setImmediate(() => {
 // Ctrl-C reaches git too; this process waits for its end and gives its answer.
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { child.kill(signal); });
 child.on('error', (e) => { console.error(`git: ${e.message}`); process.exit(127); });
-child.on('exit', () => { clearInterval(timer); });
+// A helper that still waits for the server holds git's error output open after git has failed.
+child.on('exit', () => {
+  clearInterval(timer);
+  setTimeout(() => { helpers.send('SIGKILL'); child.stderr.destroy(); }, 2000).unref();
+});
 child.on('close', (status) => {
   if (rest && !silent && !TRACE.test(rest)) process.stderr.write(rest, 'latin1');
-  if (silent) {
-    console.error(unanswered ? `fatal: the remote does not answer: it took the request and sent nothing for ${silent} seconds`
-      : `fatal: unable to access the remote: Connection timed out, no answer for ${silent} seconds`);
-  }
+  if (silent) console.error(`fatal: the remote does not answer: nothing came for ${silent} seconds`);
   process.exitCode = silent ? 128 : status ?? 1;
 });

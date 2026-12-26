@@ -205,6 +205,8 @@ describe('a remote that never answers', { concurrency: true }, () => {
       let body = '';
       for await (const part of req) body += part;
       const [what, answer] = answers.find(([name]) => body.includes(name));
+      // Like a real server, it takes a while: the watch looks for the helper while git still runs.
+      if (what === 'command=fetch') await wait(2000);
       res.writeHead(200, { 'Content-Type': 'application/x-git-upload-pack-result' });
       res.write(answer());
       if (what !== 'command=fetch') res.end();

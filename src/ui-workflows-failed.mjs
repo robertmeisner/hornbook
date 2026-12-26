@@ -1,5 +1,6 @@
 // The runs that ended without success in the last 24 hours, as rows (DH-1695): the Workflows choices Failed or cancelled
 // and Still open (DH-2959) draw them.
+import { journalNotes } from './journal-damage.mjs';
 import { MONTHS, dash, escapeHtml as esc, problems, sign, taskLink } from './ui-components.mjs';
 import { mediaKinds } from './ui-media.mjs';
 import { mediaIcons } from './ui-media-icons.mjs';
@@ -54,7 +55,8 @@ export async function endedList(p, ctx, choice, read) {
   settle(all, list.tasks);
   const open = all.filter((a) => !a.later), stopped = all.filter((a) => a.later?.cancelled).length;
   const shown = choice === 'open' ? open : all, titles = new Map(list.tasks.map((t) => [t.id, t.title]));
-  const unread = [...now.notes, list.error && `${p.name}: its tasks cannot be read, so a run can stand here as open although its task is done (${list.error})`].filter(Boolean);
+  const unread = [...now.notes, now.journal.error && `The run journal cannot be read: ${now.journal.error}`, ...journalNotes(p.dir, now.journal).map((n) => n.text),
+    list.error && `${p.name}: its tasks cannot be read, so a run can stand here as open although its task is done (${list.error})`].filter(Boolean);
   return `${problems(unread)}<h2>${ENDED[choice].name}, last 24 hours ${endedBadges(all.length - stopped, open.length, stopped)}</h2>
 ${shown.length ? failedTable(failedRows(p, shown, titles, mediaKinds(p, now.journal))) : `<p class="empty">${ENDED[choice].none}</p>`}`;
 }

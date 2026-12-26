@@ -2,7 +2,7 @@
 
 `hb task start-hold` holds a refined or approved task back from the pump's automatic READY approval and from the automatic choice of the next task to claim, until its coordinator or PO clears the hold or a named other task is finished.
 
-Under `hb pump --land` and the ledger setting `pumpConfirm`, a clean groom is approved READY within seconds and claimed and built soon after. Sometimes that is too soon: the PO wants to write guidance first, or the task reads records another task is still changing. A pause is meant for work that waits on an owner decision and needs a resume, and a new dependency changes the task's version and drops its grill and approval. A start hold is the light answer: the task keeps its stage, its version and its approval, and only the automatic steps after the groom leave it alone. It is the counterpart of the [groom hold](groom-hold.md), which stops only the automatic groom of a REFINING task.
+Under `hb pump --land` and the ledger setting `pumpConfirm`, a clean groom whose text an independent reviewer has read is approved READY within seconds and claimed and built soon after. Sometimes that is too soon: the PO wants to write guidance first, or the task reads records another task is still changing. A pause is meant for work that waits on an owner decision and needs a resume, and a new dependency changes the task's version and drops its grill and approval. A start hold is the light answer: the task keeps its stage, its version and its approval, and only the automatic steps after the groom leave it alone. It is the counterpart of the [groom hold](groom-hold.md), which stops only the automatic groom of a REFINING task.
 
 ## The command
 
@@ -33,10 +33,10 @@ After a week `hb brief` asks whether the reason still holds: [checking why a tas
 
 ## The advice wait
 
-Under `--land`, a groom that left advice findings (the `advice` list of `hb task status <id> --json` is not empty) is approved no earlier than 3 minutes after its newest grill or task recheck at the current version, the `groomedAt` time of the same status, measured on the pump's own clock. Until then the approve line ends with `its groom left <n> advice finding(s); the pump approves it from <UTC time> unless it is held`. The PO uses the time to write guidance in the task's Implementation Notes, which keeps the version, or to hold the task: a hold recorded during the wait stops the approval. A groom with no advice findings is approved at once, as before. The wait is fixed; the PO can still approve READY by hand sooner.
+Under `--land`, a groom that left advice findings (the `advice` list of `hb task status <id> --json` is not empty) is approved no earlier than 3 minutes after its newest grill or task recheck at the current version, the `groomedAt` time of the same status, measured on the pump's own clock. Until then the approve line ends with `its groom left <n> advice finding(s); the pump approves it from <UTC time> unless it is held`. The PO uses the time to write guidance in the task's Implementation Notes, which keeps the version, or to hold the task: a hold recorded during the wait stops the approval. A groom with no advice findings is approved at once, unless its text has parts no independent reviewer has read: the pump never approves those by itself, with or without advice ([READY for a clean groom](parallel.md#keeping-the-places-full)). The wait is fixed; the PO can still approve READY by hand sooner.
 
 ## What it leaves alone
 
 - No record written by hand is held: `hb task claim`, `hb task ready` without `--unless-held`, `hb deliver <id>` and a hand-started `hb run` work as before.
-- What `pumpConfirm` approves, apart from the hold and the advice wait, is unchanged.
+- What `pumpConfirm` approves, apart from the hold and the advice wait, is unchanged: a clean groom, or an adjudication that rejects every finding, and in both cases only a text without parts no independent reviewer has read.
 - The groom hold, pause and resume, dependencies and `hb task override` are unchanged. The "cannot move" check of the pump's [dependency waits](pump-ready-waits.md) still counts only a groom hold or a pause.

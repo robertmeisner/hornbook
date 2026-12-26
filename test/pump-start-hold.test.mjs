@@ -1,5 +1,6 @@
 // DH-2146: under --land and pumpConfirm the pump records no READY for a task under a start hold, waits 3 minutes after a
-// groom that left advice findings before it approves, and claims no READY task under a start hold. Fake reads and writes,
+// groom that left advice findings before it approves, and claims no READY task under a start hold. DH-3012: nor does it
+// approve a text with parts no independent reviewer has read, or one whose reading state it does not know. Fake reads and writes,
 // an injected clock; no ledger and no provider.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -49,21 +50,72 @@ test('after a groom with advice the pump approves only 3 minutes after its newes
   assert.deepEqual(late.approve(), []);
 });
 
-test('the pump confirms no adjudication of a held task', async () => {
+// DH-3012: the unread parts are a reason of their own, so the line about the advice wait does not swallow it, and they
+// win over the wait, whose line says that the pump approves the task later.
+test('a text with unread parts after the advice wait is asked about in a line of its own', async () => {
+  const status = groomed({ advice: [{ receipt: 'g', id: 'S1', severity: 'should', text: 'tighten' }], groomedAt: ago(1) });
+  const p = pump({ status });
+  await p.cycle();
+  status.unread = ['Scope', 'Definition of Done'];
+  await p.cycle();
+  await p.cycle();
+  assert.deepEqual(p.calls, []);
+  assert.equal(p.approve().length, 2, p.lines.join('\n'));
+  assert.ok(p.approve()[0].includes('its groom left 1 advice finding(s)'), p.approve()[0]);
+  assert.ok(p.approve()[1].includes('no independent reviewer has read these parts of its text: Scope, Definition of Done;'), p.approve()[1]);
+});
+
+test('a text saved between the two reads of a cycle is left to the next cycle without a line', async () => {
+  const status = groomed({ version: 'b'.repeat(64) });
+  const p = pump({ status });
+  await p.cycle();
+  assert.deepEqual([p.calls, p.approve()], [[], []]);
+  status.version = V;
+  await p.cycle();
+  assert.deepEqual([p.calls, p.approve()], [[`ready DH-1 ${V.slice(0, 4)}`], []]);
+});
+
+// The pump beside an ended adjudication that rejects the one finding of DH-1; `status` gives the answer of each read.
+function adjudicated(status) {
   const lines = [], calls = [];
   const run = (id, workflow) => ({ id, workflow: `hornbook-${workflow}`, task: 'DH-1', status: 'completed', stale: false, live: false, started: NOW - 60000, ended: NOW - 60000 });
   const io = {
     runs: () => [run('groom', 'groom'), run('adj', 'adjudicate')], recorded: () => new Map([['groom', 'passed'], ['adj', 'passed']]),
-    status: () => groomed({ startHold: { reason: 'R', until: null, by: PO, at: ago(1) } }),
+    status,
     check: (id) => { calls.push(`check ${id}`); return { verdict: 'passed', proposal: { text: JSON.stringify({ subject: 'task', taskVersion: V, findings: [{ receipt: 'g', finding: 'F1', disposition: 'rejected' }] }), digest: 'd'.repeat(64) } }; },
     confirm: (id) => { calls.push(`confirm ${id}`); }, ready: (id) => { calls.push(`ready ${id}`); },
     roles: () => ({ po: PO, coordinator: PO, version: V }), refining: () => [{ id: 'DH-1', condition: null }],
     brief: () => ({ claims: [], decisions: [], next: [], delegations: [], settings: { pumpConfirm: { value: true, source: 'default' } } }),
     propose: () => ({ ids: [], free: 0 }), start: () => { throw new Error('unexpected launch'); }, claim() {},
   };
-  await pumpCycle({ actor: PO, builds: 0, grooms: 0, io, memo: { said: new Set(), tried: new Set() }, now: NOW, say: (l) => lines.push(l) });
-  assert.deepEqual(calls, []);
-  assert.ok(lines.some((l) => l.startsWith('NEEDS COORDINATOR: the adjudication of DH-1 ended') && l.includes('(not confirmed by the pump: it is held: R)')), lines.join('\n'));
+  const memo = { said: new Set(), tried: new Set() };
+  const cycle = () => pumpCycle({ actor: PO, builds: 0, grooms: 0, io, memo, now: NOW, say: (l) => lines.push(l) });
+  return { lines, calls, cycle, asked: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: the adjudication of DH-1 ended')) };
+}
+
+test('the pump confirms no adjudication of a held task', async () => {
+  const p = adjudicated(() => groomed({ startHold: { reason: 'R', until: null, by: PO, at: ago(1) } }));
+  await p.cycle();
+  assert.deepEqual(p.calls, []);
+  assert.ok(p.asked()[0]?.includes('(not confirmed by the pump: it is held: R)'), p.lines.join('\n'));
+});
+
+test('an adjudication whose text cannot be known as read waits for a later cycle, and is confirmed once a reviewer has read it', async () => {
+  let answer;
+  const p = adjudicated(() => { if (answer instanceof Error) throw answer; return groomed(answer); });
+  const steps = [
+    [{ version: 'b'.repeat(64) }, [], 0],
+    [new Error('no ledger'), [], 1],
+    [{ version: V, unread: ['Scope'] }, ['check adj'], 2],
+    [{ version: V }, ['check adj', 'confirm adj', 'ready DH-1'], 2],
+  ];
+  for (const [status, calls, asked] of steps) {
+    answer = status;
+    await p.cycle();
+    assert.deepEqual([p.calls, p.asked().length], [calls, asked], p.lines.join('\n'));
+  }
+  assert.ok(p.asked()[0].includes('(not confirmed by the pump: its status could not be read: no ledger)'), p.asked()[0]);
+  assert.ok(p.asked()[1].includes('(not confirmed by the pump: no independent reviewer has read these parts of its text: Scope;'), p.asked()[1]);
 });
 
 test('the pump claims no READY task under a start hold and says so once per hold', async () => {

@@ -1935,6 +1935,19 @@ function operatorStopResolution(project, hold, detail, read) {
   return events.slice(stop + 1).some((event) => event.event_type === 'workflow_resumed') ? 'resumed' : null;
 }
 
+// What giving up a run with an operator stop would delete from its checkout, as a sentence for the recovery text, or ''. The
+// caller's own checkout and one that is gone lose nothing. Never throws.
+function checkoutLoss(project, { noWorktree, workingPath }) {
+  try {
+    if (noWorktree || !workingPath || !fs.statSync(workingPath, { throwIfNoEntry: false })) return '';
+    const look = unsavedFiles(project, workingPath, { timeout: STATUS_READ_MS });
+    const loss = look.own ? null : lossOf(look);
+    return loss ? ` The checkout ${loss}; hb does not save them, so copy out what you need first.` : '';
+  } catch (e) {
+    return ` hb could not read what the checkout holds (${String(e.message).replace(/\s+/g, ' ').slice(0, 300)}); look there yourself first, because workflow abandon deletes it.`;
+  }
+}
+
 export function operatorStopResult(project, hold, actor, detail) {
   const { run: id, workflow, artifacts, workingPath } = hold;
   detail = matchesOperatorStop(hold, detail) ? detail : undefined;
@@ -1957,13 +1970,14 @@ export function operatorStopResult(project, hold, actor, detail) {
   const resume = currentWorkflow(workflow) === 'hornbook-task'
     ? `hb run --resume ${id} --as ${as}`
     : `${archon} workflow resume ${selector}`;
+  const loss = adopter ? '' : checkoutLoss(project, hold);
   const nextAction = adopter
     ? `${inspect}. Run ${adopter} adopted the checkout. Inspect its custody with hb run --check ${adopter} --as ${as}.`
     : !detail
-      ? `${inspect}. Confirm the run's status and checkout custody with ${check} before explicitly continuing or giving up the run.`
+      ? `${inspect}.${loss} Confirm the run's status and checkout custody with ${check} before explicitly continuing or giving up the run.`
       : detail.status === 'cancelled'
-      ? `${inspect}. Checkout release remains unconfirmed. Inspect its custody and preserve the work before retrying release with ${abandon}, then run ${check}.`
-      : `${inspect}. Explicitly resume the same run if eligible with ${resume}, or preserve the checkout and explicitly abandon it with ${abandon}. Then run ${check}.`;
+      ? `${inspect}.${loss} Checkout release remains unconfirmed. Inspect its custody and preserve the work before retrying release with ${abandon}, then run ${check}.`
+      : `${inspect}.${loss} Explicitly resume the same run if eligible with ${resume}, or preserve the checkout and explicitly abandon it with ${abandon}. Then run ${check}.`;
   const diagnostic = adopter ? ' See run-record.json for the Archon diagnostic.' : operatorStop.cause ? ` Archon reported: ${operatorStop.cause}` : '';
   const reason = `run ${id} has an operator stop (outcome_unknown)${operatorStop.steps.length ? ` in ${operatorStop.steps.join(', ')}` : ''}.${diagnostic}`;
   return { run: id, workflow, status: detail?.status ?? hold.status, verdict: 'blocked', operatorStop, reason, nextAction,

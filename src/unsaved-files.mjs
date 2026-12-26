@@ -37,61 +37,119 @@ function madeAgain(project, wt) {
     || declared.some((entry) => (entry.includes('/') ? `${rel}/`.startsWith(`${entry}/`) : rel.split('/').includes(entry)));
 }
 
+// Each row measured with a part of limit, the entries one look counts. Rows that fit together are all counted in full. When
+// they do not, every row starts again with an equal part, and what the finished ones leave goes to the others, until no
+// more of them finishes. That takes few rounds: what is left over shrinks quickly from one to the next.
+function shareLimit(rows, limit, measure) {
+  let left = limit;
+  const found = rows.map((row) => {
+    const one = measure(row, left);
+    left -= one.used;
+    return one;
+  });
+  if (!found.some((one) => one.cut)) return found;
+  let open = rows.map((_, at) => at);
+  left = limit;
+  for (let before = Infinity; open.length && open.length < before;) {
+    before = open.length;
+    const share = Math.floor(left / before);
+    const extra = left % before;
+    open.forEach((at, i) => { found[at] = measure(rows[at], share + (i < extra ? 1 : 0)); });
+    open = open.filter((at) => found[at].cut);
+    left = limit - found.reduce((sum, one) => sum + (one.cut ? 0 : one.used), 0);
+  }
+  return found;
+}
+
 // { own, readable, files, ignored, unread, safe } of the existing worktree wt. ignored holds what cannot be made again, the
 // largest first, as { path, folder, files, bytes, atLeast }; unread names what could not be looked at. own is a run in the
 // project's own folder, which no abandon removes, so its ignored files are not looked for. Links are neither followed nor
-// counted. shortcut: Git lists no ignored file inside a submodule, look into submodules when a run loses one there.
+// counted. Git tells the worktree nothing about ignored files in a submodule, nor about uncommitted ones its ignore setting
+// hides, so every checked-out submodule, nested ones too, is asked itself; paths start at the worktree's top. Of one that is
+// not checked out Git reports no file at all, so whatever lies in its folder counts as ignored.
 export function unsavedFiles(project, wt, { timeout, limit = ENTRY_LIMIT } = {}) {
-  const ask = (...args) => run('git', args, { cwd: wt, allowFail: true, timeout, env: withLongPaths(process.env) });
-  const [prefix, gitDir, common] = ask('rev-parse', '--path-format=absolute', '--show-prefix', '--git-dir', '--git-common-dir').stdout.split('\n');
-  const same = fs.realpathSync(wt) === fs.realpathSync(project);
-  const own = same || (prefix === '' && !!gitDir && gitDir === common);
-  const status = ask('status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', `--ignored=${own ? 'no' : 'matching'}`);
+  // No optional locks: the run may be going on in this worktree.
+  const askIn = (cwd, ...args) => run('git', ['--no-optional-locks', ...args], { cwd, allowFail: true, timeout, env: withLongPaths(process.env) });
+  const statusIn = (cwd, ignored) => askIn(cwd, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', `--ignored=${ignored}`);
+  const [prefix, gitDir, common] = askIn(wt, 'rev-parse', '--path-format=absolute', '--show-prefix', '--git-dir', '--git-common-dir').stdout.split('\n');
+  const top = fs.realpathSync(wt);
+  const own = top === fs.realpathSync(project) || (prefix === '' && !!gitDir && gitDir === common);
+  const status = statusIn(wt, own ? 'no' : 'matching');
   // Below another repository's top folder Git answers for that repository, so the worktree itself was not read.
   const { readable, files, ignored: rows, unread } = statusRows({ ...status, ok: status.ok && (own || prefix === '') });
+  const attempt = (rel, problems, fn) => {
+    try { return fn(path.join(wt, rel)); } catch (e) {
+      problems.push(`${rel} (${e.code ?? e.message})`);
+      return null;
+    }
+  };
+  const seen = new Set([top]);
+  // base is a repository's path from the worktree's top, '' or with a slash at its end.
+  const submodulesOf = (base) => {
+    const index = askIn(path.join(wt, base), 'ls-files', '--stage', '-z');
+    if (!index.ok) unread.push(`${base || './'} (its submodules cannot be listed)`);
+    // An entry reads `<mode> <hash> <stage>\t<path>`, and mode 160000 is a submodule.
+    const names = index.ok ? index.stdout.split('\0').filter((row) => row.startsWith('160000 ')).map((row) => row.slice(row.indexOf('\t') + 1)) : [];
+    for (const rel of new Set(names.map((name) => `${base}${name}/`))) {
+      const real = attempt(rel, unread, (dir) => (fs.statSync(dir, { throwIfNoEntry: false }) ? fs.realpathSync(dir) : null));
+      const inside = real && path.relative(top, real);
+      // Gone, or a link in its place.
+      if (!real || seen.has(real) || path.isAbsolute(inside) || inside.split(path.sep)[0] === '..') continue;
+      seen.add(real);
+      const problems = [];
+      const checkedOut = attempt(rel, problems, (dir) => fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false }));
+      unread.push(...problems);
+      if (problems.length) continue;
+      if (!checkedOut) { rows.push(rel); continue; }
+      const place = askIn(real, 'rev-parse', '--show-prefix');
+      const answer = statusIn(real, 'matching');
+      const inner = statusRows({ ...answer, ok: answer.ok && place.ok && place.stdout.trim() === '' });
+      if (!inner.readable) { unread.push(`${rel} (its git status cannot be read)`); continue; }
+      files.push(...inner.files.map((name) => rel + name));
+      rows.push(...inner.ignored.map((name) => rel + name));
+      unread.push(...inner.unread.map((warning) => `${rel}: ${warning}`));
+      submodulesOf(rel);
+    }
+  };
+  if (readable && !own) submodulesOf('');
   const made = madeAgain(project, wt);
-  let left = limit;
-  const measure = (row) => {
-    const found = { path: row, folder: row.endsWith('/'), files: 0, bytes: 0, atLeast: false };
-    const look = (rel, fn) => {
-      try { return fn(path.join(wt, rel)); } catch (e) {
-        unread.push(`${rel} (${e.code ?? e.message})`);
-        found.atLeast = true;
-        return null;
-      }
-    };
+  // One row counted within room entries: cut when there are more, used is what it took.
+  const measure = (row, room) => {
+    const found = { path: row, folder: row.endsWith('/'), files: 0, bytes: 0, atLeast: false, used: 0, cut: false, problems: [] };
     const folders = [];
-    // False when the limit is reached.
+    // False when the room is used up.
     const count = (rel) => {
-      if (left <= 0) { found.atLeast = true; return false; }
-      left -= 1;
+      if (found.used >= room) { found.cut = true; return false; }
+      found.used += 1;
       if (made(rel)) return true;
-      const entry = look(rel, (file) => fs.lstatSync(file));
+      const entry = attempt(rel, found.problems, (file) => fs.lstatSync(file));
       if (entry?.isDirectory()) folders.push(rel);
       else if (entry?.isFile()) { found.files += 1; found.bytes += entry.size; }
       return true;
     };
-    if (!count(row.replace(/\/$/, ''))) return found;
-    while (folders.length) {
+    count(row.replace(/\/$/, ''));
+    while (folders.length && !found.cut) {
       const folder = folders.pop();
-      const whole = look(folder, (file) => {
+      attempt(folder, found.problems, (file) => {
         const dir = fs.opendirSync(file);
         try {
-          for (let entry = dir.readSync(); entry; entry = dir.readSync()) if (!count(`${folder}/${entry.name}`)) return false;
-          return true;
+          for (let entry = dir.readSync(); entry && count(`${folder}/${entry.name}`);) entry = dir.readSync();
         } finally { dir.closeSync(); }
       });
-      if (whole === false) break;
     }
+    found.atLeast = found.cut || found.problems.length > 0;
     return found;
   };
-  const ignored = rows.filter((row) => !made(row.replace(/\/$/, ''))).map(measure).filter((e) => e.files || e.atLeast)
+  const counted = shareLimit(rows.filter((row) => !made(row.replace(/\/$/, ''))), limit, measure);
+  unread.push(...counted.flatMap((one) => one.problems));
+  const ignored = counted.filter((e) => e.files || e.atLeast)
     .sort((a, b) => b.bytes - a.bytes || (a.path < b.path ? -1 : 1));
   return { own, readable, files, ignored, unread, safe: readable && !files.length && !ignored.length && !unread.length };
 }
 
-const list = (names, shown) => names.slice(0, shown).map((name) => name.replace(/[\x00-\x1f\x7f]/g, '?')).join(', ')
-  + (names.length > shown ? `, and ${names.length - shown} more` : '');
+// partly is how many of the unnamed rest were not counted in full.
+const list = (names, shown, partly = 0) => names.slice(0, shown).map((name) => name.replace(/[\x00-\x1f\x7f]/g, '?')).join(', ')
+  + (names.length > shown ? `, and ${names.length - shown} more${partly ? ` (${partly} of them not fully counted)` : ''}` : '');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function measured({ path: name, folder, files, bytes, atLeast }) {
   if (atLeast && !files) return `${name} (not counted)`;
@@ -109,7 +167,7 @@ function shares(lists, room) {
   });
   return cut;
 }
-const listsOf = ({ files, ignored, unread }) => [list(files, FILES_SHOWN), list(ignored.map(measured), IGNORED_SHOWN), list(unread, IGNORED_SHOWN)];
+const listsOf = ({ files, ignored, unread }) => [list(files, FILES_SHOWN), list(ignored.map(measured), IGNORED_SHOWN, ignored.slice(IGNORED_SHOWN).filter((e) => e.atLeast).length), list(unread, IGNORED_SHOWN)];
 
 // The sentences of an advice about worktree wt: the lead, what the look found, then the closing sentence whole, at most
 // limit characters. The lists give way first, then the lead; the folder and the closing sentence always stay.

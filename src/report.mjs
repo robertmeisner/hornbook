@@ -12,6 +12,7 @@ import { taskReads } from './task-reads.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, runAsync, writeJsonAtomic } from './util.mjs';
 import { startEnv } from './identity.mjs';
+import { cut } from './ui-next.mjs';
 import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
 import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
 import { laneWaiting } from './lane.mjs';
@@ -344,8 +345,9 @@ export function render(data) {
   const lines = [`**${data.status}**`];
   const agents = (data.needsYou ?? []).filter((i) => i.person === false);
   const oldest = agents.filter((i) => Number.isFinite(Date.parse(i.since))).sort((a, b) => Date.parse(a.since) - Date.parse(b.since))[0];
-  // DH-2984: a check after the landing is what such a task waits for, so it stands in place of a person or an agent.
-  const waitsFor = (i) => (i.check || i.until ? checkText(i.check ?? i) : i.waitsOn && `waits on ${i.waitsOn}`);
+  // DH-2984: a check after the landing is what such a task waits for, so it stands in place of a person or an agent,
+  // cut as in the panel; the data keeps the whole check (DH-2990).
+  const waitsFor = (i) => (i.check || i.until ? cut(checkText(i.check ?? i)) : i.waitsOn && `waits on ${i.waitsOn}`);
   const result = (i) => `${i.result}${waitsFor(i) ? ` (${waitsFor(i)})` : ''}`;
   for (const [title, items] of [['Needs you', (data.needsYou ?? []).filter((i) => i.person !== false)], ['With agents', agents], ['Waiting', data.waiting], ['Done', data.done], ['Running', data.running], ['Next', data.next], ['Numbers', data.numbers]]) {
     if (!items?.length) continue;

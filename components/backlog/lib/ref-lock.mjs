@@ -26,7 +26,7 @@ export const fetchFailure = (what, err, route) =>
 // words a refused connection like one the system gave up on; only the second takes 10 seconds or more.
 export const noAnswer = (text) => /Operation too slow|(?:Connection|Operation)(?: to \S+ port \d+)? timed out|Failed to connect to \S+ port \d+ after \d{5,} ms|Timeout, server .* not responding|the remote does not answer/i.test(text);
 // git's text when the connection to the remote was lost, timed out or its host name was not found (DH-1495).
-export const connectionLost = (text) => /Connection reset by peer|Send failure|Recv failure|(?:Connection|Operation) timed out|Timeout, server .* not responding|Could not resolve host/i.test(text);
+export const connectionLost = (text) => /Connection reset by peer|Send failure|Recv failure|Connection timed out|Could not resolve host/i.test(text);
 // The text of git or ssh when the remote wants a sign-in it did not get.
 export const signInWanted = (text) => /could not read (?:Username|Password)|terminal prompts disabled|Authentication failed|Permission denied \(|Host key verification failed/i.test(text);
 // The waits before each try again after a lost connection, a server fault (DH-1120) or a held lock: three retries.

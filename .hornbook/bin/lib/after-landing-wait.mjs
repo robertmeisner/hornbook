@@ -1,7 +1,8 @@
-// DH-2359: an unticked after-landing line that sets a time after the landing ("after 24 hours", "two days later", "the
-// first seven-day window") holds a task's accept step until that time has passed since the task reached ACCEPTANCE. Any
-// other length of time in the line ("two minutes shorter", "in under an hour") is no wait (DH-2848). Pure: it reads only
-// the items and times it is given (task.mjs passes the counted verify receipt's time and model.now).
+// DH-2359: an unticked after-landing line whose check sets a time after the landing ("after 24 hours", "two days later",
+// "the first seven-day window") holds a task's accept step until that time has passed since the task reached ACCEPTANCE.
+// Any other length of time in the check ("two minutes shorter", "in under an hour") is no wait (DH-2848), and neither is
+// one in the words before the line's own `Check:` (DH-2990). Pure: it reads only the items and times it is given
+// (task.mjs passes the counted verify receipt's time and model.now).
 
 const WORDS = ['a', 'an', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen'];
 const UNIT_MS = { minute: 60e3, hour: 3600e3, day: 86400e3, week: 7 * 86400e3 };
@@ -17,7 +18,7 @@ const WAITS = [
 ].map((source) => new RegExp(source, 'gi'));
 const count = (n) => (/^\d+$/.test(n) ? Number(n) : Math.max(1, WORDS.indexOf(n) - 1));
 
-// The longest wait one line names, as { period, ms }, or null.
+// The longest wait a text names, as { period, ms }, or null.
 export function periodOf(text) {
   let best = null;
   for (const [, num = 'one', unit] of WAITS.flatMap((wait) => [...String(text).matchAll(wait)])) {
@@ -41,10 +42,10 @@ export function markedCheck(text) {
   return rest.startsWith(MARK) ? rest.slice(MARK.length).trim() : null;
 }
 
-// The marked lines not ticked yet, each { line: '#n' | 'DoD #n', text, period: what periodOf gives }.
+// The marked lines not ticked yet, each { line: '#n' | 'DoD #n', text: its check, period: what periodOf reads in that check }.
 const marked = ({ acceptance = [], dod = [] }) => [['#', acceptance], ['DoD #', dod]].flatMap(([prefix, items]) => items.flatMap((item, i) => {
   const text = item.checked ? null : markedCheck(item.text);
-  return text === null ? [] : [{ line: `${prefix}${i + 1}`, text, period: periodOf(item.text) }];
+  return text === null ? [] : [{ line: `${prefix}${i + 1}`, text, period: periodOf(text) }];
 }));
 
 // The after-landing line still waiting at `now`, the one whose wait ends last: { line: '#n' | 'DoD #n', period, until },
@@ -61,13 +62,13 @@ export function afterLandingWait(sections, since, now) {
   return wait && { line: wait.line, period: wait.period, until: new Date(wait.end).toISOString() };
 }
 
-// DH-2984: the check a delivered task waits for: the wait above while it runs, else the first marked line that names no
-// time, as { line, text }, because hb cannot know whether that one can be made already. Null: an ordinary acceptance.
+// DH-2984: the check a delivered task waits for: the wait above while it runs, else the first marked line as
+// { line, text }, whether its time has passed (DH-2991) or it names none. Null: an ordinary acceptance.
 export function openCheck(sections, since, now) {
   const wait = afterLandingWait(sections, since, now);
   if (wait) return wait;
-  const { line, text } = marked(sections).find((m) => !m.period) ?? {};
-  return line ? { line, text } : null;
+  const [first] = marked(sections);
+  return first ? { line: first.line, text: first.text } : null;
 }
 
 // The words hb's next step and brief use for a wait.

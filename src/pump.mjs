@@ -4,7 +4,8 @@
 // READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR, and
 // one about a task stays in the list of open requests (pump-requests.mjs) until it is dealt with. The
 // exceptions are on unless the ledger opts out: under the setting pumpConfirm, the task's PO confirms an adjudication that
-// rejects every finding and records READY, and under --land the task's coordinator confirms a lane recheck that has no
+// rejects every finding and records READY, and with --land also records READY for a clean groom, neither while the text has
+// parts no independent reviewer has read (DH-3012); under --land the task's coordinator confirms a lane recheck that has no
 // selected and no new finding. For a repaired task at REVIEW the task's coordinator also confirms the repair recheck with
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
@@ -105,6 +106,8 @@ const UNCERTAIN = Symbol('launch unconfirmed');
 const FULL = Symbol('no place under --total');
 // A start refused because the workflow plugins are not ready (DH-2197): every launch refuses alike, so launches stop.
 const BLOCKED = Symbol('launches blocked');
+// The task moved between two reads of one cycle: the next cycle decides, and nothing is said.
+const NEXT_CYCLE = Symbol('decided in the next cycle');
 const PLUGINS_BLOCK = 'launch-blocked:workflow-plugins';
 
 
@@ -811,9 +814,14 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   const waits = new Set();
   // The pump's actor is the PO of a task, or a PO delegate the task's human PO recorded.
   const poOf = (id, roles) => roles?.po === actor || (brief.delegations ?? []).some((d) => d.role === 'po' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor === roles?.po && String(d.actor).startsWith('human:'));
+  // DH-3012: the parts of a text that no independent reviewer has read (`unread` of the status; an older release names none)
+  // are approved by a person or agent on purpose, never by the pump. `first` is what has to come before that approval.
+  const UNREAD = 'no independent reviewer has read these parts of its text: ';
+  const unreadWhy = (id, s, first = '') => s?.unread?.length ? `${UNREAD}${s.unread.join(', ')}; approve it as it is with ${first}hb task ready ${id} --channel "<approval>" --as <po>, or have it read first with hb task scope-change ${id} --reason "<why>" --regrill --as <po>` : null;
+  const movedSince = (s, roles) => !!s?.version && s.version !== roles.version;
   // Under --land and pumpConfirm the PO approves a groom whose READY gate misses only that approval (DH-1291). True when
-  // recorded; null when the task is READY or later at this fresh read (approved since the brief, DH-1382); otherwise why
-  // not, or false when --land is off.
+  // recorded; null when the task is READY or later at this fresh read (approved since the brief, DH-1382); NEXT_CYCLE when
+  // its text was saved between the reads; otherwise why not, or false when --land is off.
   const approved = async (id) => {
     if (!land) return false;
     if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
@@ -821,6 +829,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let s, roles, drafts, accepted;
     try { s = io.status(id); roles = io.roles(id); drafts = io.splitDrafts?.(id, roles.version); accepted = io.acceptedBlockers?.(id, roles.version) ?? []; } catch (e) { return `it could not be read: ${String(e.message).slice(0, 200)}`; }
     if (['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'].includes(s?.stage)) return null;
+    if (movedSince(s, roles)) return NEXT_CYCLE;
     if (s?.startHold) return `it is held: ${s.startHold.reason}`;
     const reasons = s?.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
     if (s?.stage !== 'REFINING' || s.condition || reasons.length !== 1 || reasons[0] !== 'no PO approval for the current version') return `its READY gate needs more: ${reasons.join('; ') || s?.stage}`;
@@ -831,6 +840,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // An accepted finding is a fault the text still holds until a new version or a later groom round (DH-1971).
     if (accepted.length) return `its counted adjudication accepted the blocker finding${accepted.length === 1 ? '' : 's'} ${accepted.map((f) => `${f.receipt}#${f.finding}`).join(', ')}, which no new version or groom has addressed; groom ${id} again (hb run hornbook-groom --task ${id}${onProfile} --as <coordinator>) or approve READY by hand`;
     if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
+    const unread = unreadWhy(id, s);
+    if (unread) return unread;
     // The advice wait (DH-2146) runs on this cycle's clock from the newest grill at the current version (groomedAt).
     const advice = s.advice?.length ?? 0;
     const from = advice ? Date.parse(s.groomedAt) + ADVICE_WAIT_MS : NaN;
@@ -852,9 +863,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     const why = d.kind === 'po-approval' ? await approved(d.task) : false;
     if (why === null) continue;
     if (d.kind !== 'acceptance') waits.add(d.task);
-    if (why === true) continue;
+    if (why === true || why === NEXT_CYCLE) continue;
     const what = d.kind === 'po-approval' ? 'READY approval' : d.kind === 'acceptance' ? 'acceptance' : 'an owner answer';
-    const kind = typeof why !== 'string' ? '' : why.startsWith('it is held: ') ? ':held' : why.startsWith('its groom left ') ? ':advice' : '';
+    const kind = typeof why !== 'string' ? '' : why.startsWith('it is held: ') ? ':held' : why.startsWith('its groom left ') ? ':advice' : why.startsWith(UNREAD) ? ':unread' : '';
     ask(`${d.kind}:${d.task}`, d.task, what, `${d.kind}:${d.task}${kind}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>${why ? ` (not approved by the pump: ${why})` : ''}`
       : d.kind === 'acceptance' ? `${d.task} waits for acceptance: ${d.text}` : `${d.task} has an open question for the owner: ${d.text}`, d.kind);
   }
@@ -1119,27 +1130,36 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
 
   // Under the ledger setting pumpConfirm, an adjudication that accepts and defers no finding needs no judgement: when
   // this pump's actor is the task's PO or a PO delegate the PO recorded, it confirms the proposal by its digest and
-  // records READY on the version the adjudication weighed. True when done; otherwise why not, or false when the setting
-  // is off or this adjudication was tried before. Both writes refuse on their own if the task version moved.
+  // records READY on the version the adjudication weighed. True when done; NEXT_CYCLE when the task was saved between the
+  // reads; otherwise why not, or false when the setting is off or this adjudication was tried before. Both writes refuse
+  // on their own if the task version moved. One left for its unread parts is weighed again in every cycle from the answer
+  // kept here, without reading the ended run again, so its request goes on naming them and a recheck lets it through.
+  const kept = (memo.unreadAdjudications ??= new Map());
   const confirmed = async (id, run) => {
     if (brief.settings?.pumpConfirm?.value !== true) return false;
     if (memo.tried.has(`confirmed:${run.id}`)) return true;
-    if (!once(`confirm:${run.id}`)) return false;
+    if (!once(`confirm:${run.id}`) && !kept.has(run.id)) return false;
     let roles;
     try { roles = io.roles(id); } catch (e) { return `its roles could not be read: ${e.message}`; }
     if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
-    let held = null;
-    try { held = io.status?.(id)?.startHold; } catch { /* an unreadable status holds nothing here: the READY write itself refuses a hold (--unless-held) */ }
-    if (held) return `it is held: ${held.reason}`;
-    let out;
-    try { out = await io.check(run.id); } catch (e) { return `it could not be read: ${e.message}`; }
+    // Unread parts are known from the status alone, so one that cannot be read confirms nothing and is read again.
+    const again = () => { if (!kept.has(run.id)) memo.tried.delete(`confirm:${run.id}`); };
+    let s;
+    try { s = io.status?.(id); } catch (e) { again(); return `its status could not be read: ${String(e.message).slice(0, 200)}`; }
+    if (movedSince(s, roles)) { again(); return NEXT_CYCLE; }
+    if (s?.startHold) return `it is held: ${s.startHold.reason}`;
+    let out = kept.get(run.id);
+    try { out ??= await io.check(run.id); } catch (e) { return `it could not be read: ${e.message}`; }
     let proposal;
     try { proposal = JSON.parse(out?.proposal?.text); } catch { return 'it has no readable proposal'; }
     const findings = Array.isArray(proposal?.findings) ? proposal.findings : [];
     if (out.verdict !== 'passed' || proposal.subject !== 'task' || !findings.length) return 'it has no passed proposal on task findings';
-    const kept = findings.filter((f) => f?.disposition !== 'rejected');
-    if (kept.length) return `it ${[...new Set(kept.map((f) => f?.disposition))].join(' and ')} ${kept.length} of ${findings.length} findings, which needs judgement`;
+    const standing = findings.filter((f) => f?.disposition !== 'rejected');
+    if (standing.length) return `it ${[...new Set(standing.map((f) => f?.disposition))].join(' and ')} ${standing.length} of ${findings.length} findings, which needs judgement`;
     if (proposal.taskVersion !== roles.version) return `${id} changed since the adjudication weighed it`;
+    const unread = unreadWhy(id, s, `hb run --check ${run.id} --digest <digest> --as <coordinator>, then `);
+    if (unread) { kept.set(run.id, out); return unread; }
+    kept.delete(run.id);
     try { await io.confirm(run.id, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${e.message}`; }
     const channel = `confirmed by hb pump under the ledger setting pumpConfirm: adjudication run ${run.id} rejects all ${findings.length} findings and accepts or defers none (proposal sha256 ${out.proposal.digest}); READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
     try { await io.ready(id, proposal.taskVersion, channel); } catch (e) { return `the adjudication is confirmed, but READY was refused: ${e.message}`; }
@@ -1186,7 +1206,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const receipt = adjudicatedIn(t.id, adjudication.id);
       if (receipt) { need([t.id], `adjudication:${adjudication.id}`, `the adjudication of ${t.id} (run ${adjudication.id}) is already recorded in ${receipt}; ${again}`); continue; }
       const why = await confirmed(t.id, adjudication);
-      if (why !== true) need([t.id], `adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
+      if (why !== true && why !== NEXT_CYCLE) need([t.id], `adjudication:${adjudication.id}${typeof why === 'string' && why.startsWith(UNREAD) ? ':unread' : ''}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
     } else if (nothingToWeigh(t.id)) continue;
     else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) {
       if ([HELD, FULL, BLOCKED].includes(await started('adjudication', 'hornbook-adjudicate', t.id))) memo.tried.delete(`adjudicate:${groom.id}`);

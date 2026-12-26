@@ -188,9 +188,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first),
     the lane rechecks of --land included;
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
-    actor is the task's PO or a PO delegate and pumpConfirm is on, and lands the tasks at VERIFY through hb lane prep,
-    check and land, waiting for the suite; it never accepts a task; it approves and claims no task under
-    hb task start-hold, and approves a groom that left advice findings 3 minutes after its newest grill at the earliest;
+    actor is the task's PO or a PO delegate and pumpConfirm is on, unless the text has parts no independent reviewer
+    has read, and lands the tasks at VERIFY through hb lane prep, check and land, waiting for the suite; it never
+    accepts a task; it approves and claims no task under hb task start-hold, and approves a groom that left advice
+    findings 3 minutes after its newest grill at the earliest;
     hb guide start-hold
     --land gathers: ready tasks wait for one that is about to be ready, at most as long as the last landing check took,
     and land at once when the batch is full, nothing is close or an open task depends on one of them; with

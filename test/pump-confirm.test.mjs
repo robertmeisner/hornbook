@@ -324,7 +324,7 @@ test('the pump asks once about a text the PO rewrote after its review, and goes 
     assert.equal(pump.asked().length, 1, pump.lines.join('\n'));
     assert.match(pump.asked()[0], /not approved by the pump: no independent reviewer has read these parts of its text: Scope; .*hb task ready DH-1 .*hb task scope-change DH-1 --reason "<why>" --regrill/);
     if (way === 'ready') task(p, ['ready', 'DH-1', '--channel', 'chat: as it is'], { as: 'human:robert' });
-    else task(p, ['scope-change', 'DH-1', '--reason', 'a reviewer reads it', '--regrill', '--channel', 'chat: read it'], { as: 'human:robert' });
+    else task(p, pump.asked()[0].match(/hb task (scope-change .* --regrill)/)[1].split(' '), { as: 'human:robert' });
     await pump.cycle();
     assert.ok(pump.lines.includes('HANDLED: DH-1 no longer waits for READY approval'), pump.lines.join('\n'));
     assert.equal(pump.readied(), 0);

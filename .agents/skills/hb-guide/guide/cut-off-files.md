@@ -25,6 +25,8 @@ save these: copy out what you need before you run the command, because workflow 
 
 A folder Git ignores as a whole is one entry with the number of its files. The largest entries come first, ten are named and the rest are counted. In a very long message hb shortens the lists, never the folder's path or what the command does.
 
+Files inside a Git submodule (a project placed inside another one) are named with their path from the top of the run's folder, such as `module/clip.mp4`. hb looks into every checked-out submodule itself, also one inside another, so a submodule's `ignore` setting hides nothing. A file left in the folder of a submodule that is not checked out is listed with the ignored files.
+
 ## What to do
 
 1. Open the folder the message names and copy out what you still need. Do not commit it there by hand.
@@ -44,7 +46,11 @@ hb gives a run up by itself in five places. In each one it does so only when it 
 
 Otherwise the run stays as it is and the answer names the folder and the files.
 
-A folder that is already gone holds nothing. When the folder, or a part of it, cannot be read, hb names that part and holds the run back, because it cannot know what is there. hb counts at most 20,000 entries. Above that the message says `at least`, and the run is held back too.
+A run with an [operator stop](runs.md#operator-stops) is never given up by hb itself. Its recovery text names the same files, with their sizes, before the command that gives the run up. It names none when nothing would be lost, when the run worked in the project's own folder, when the run's folder is gone, or when another run took the folder over.
+
+A folder that is already gone holds nothing. When the folder, or a part of it such as a submodule, cannot be read, hb names that part and holds the run back, because it cannot know what is there.
+
+hb counts at most 20,000 entries in one look. When there are more, every ignored file or folder gets a part of that number, so one folder of very many small files does not hide a large render. The message then says `at least` for what was counted in part and `not counted` for what was not reached. When some of the unnamed rest was not counted in full, it says how many, for example `and 20 more (10 of them not fully counted)`. The run is held back too.
 
 ## Files that can be made again
 
@@ -78,5 +84,5 @@ The setting needs an hb newer than 0.12.825. An older one refuses it by name, so
 
 - **A run in the project's own folder** (`--no-worktree`). Giving it up deletes no folder, so the ignored files there are not listed.
 - **Links.** A link, or a junction on Windows, goes with the folder, but what it points at stays. hb neither follows nor counts it.
-- **Ignored files inside a Git submodule.** Git does not report them. Look there yourself.
+- **Commits made only inside a Git submodule.** hb looks for files there, not for commits that were never pushed. Check them yourself.
 - **Copies elsewhere.** hb does not check whether you already keep a listed file in another place.

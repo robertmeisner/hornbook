@@ -23,6 +23,7 @@ import { landingOrder, renumberMerge, sequencesAt } from './lane-numbers.mjs';
 import { reusedSelection, selectChecks, selectionLine, selectionLines, selectionOf } from './lane-selection.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { landedTasks } from './metrics-landings.mjs';
+import { earlyTasks, yesCommand, yesMissing } from './pump-gather.mjs';
 import { activeDrift } from './host.mjs';
 import { ownSetup } from './lfs-setup.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -469,14 +470,27 @@ export const ACTIVATION_NOT_COMMITTED = 'the activation is written but not commi
 // Builds or extends the lane. Nothing is pushed and nothing is written to the ledger. A lane prepared while the checkout
 // holds an activation HEAD does not would fail its check (hostRelease), so prep waits for that commit.
 // `byPump` marks a new lane as one hb pump prepared (hb lane prep --by-pump), so the pump may drop it after an
-// interrupted check (DH-1973); a lane prepared without it has no mark.
-export function lanePrep(project, tasks, { bootstrapSuffix = null, byPump = false } = {}) {
+// interrupted check (DH-1973); a lane prepared without it has no mark. `beforeYes` marks an early landing (DH-2999): one that
+// pump prepares while a coordinator's yes is missing. It is pushed only once each of its tasks has one, and makes room first.
+export function lanePrep(project, tasks, { bootstrapSuffix = null, byPump = false, beforeYes = false } = {}) {
+  makeRoom(readJson(stateFile(project), null), beforeYes); // before the lock, which a running check holds
   const upgrading = upgradeBuilding(project);
   if (upgrading) throw new Error(`an hb upgrade (process ${upgrading}) is running and will write an activation, treated as the same wait: ${ACTIVATION_NOT_COMMITTED}; run hb lane prep again once its activation is committed; nothing was prepared`);
   const drift = activeDrift(project);
   if (drift) throw new Error(`the checkout's active release (${drift.checkout}) differs from the one at HEAD (${drift.head}): ${ACTIVATION_NOT_COMMITTED}; commit and push it, then run hb lane prep again; nothing was prepared`);
-  return locked(project, () => prepare(project, tasks, [], null, bootstrapSuffix, byPump ? 'pump' : null));
+  return locked(project, () => prepare(project, tasks, [], null, bootstrapSuffix, { ...(byPump && { preparedBy: 'pump' }), ...(beforeYes && { beforeYes }) }));
 }
+// Refuses a prep beside an early landing that is still open, and an early landing beside any open lane.
+function makeRoom(lane, beforeYes) {
+  if (!lane || !(beforeYes || waitsForYes(lane))) return;
+  const what = `lane ${lane.id} (${[...lane.steps, ...containedOf(lane)].map((s) => s.task).join(' ') || 'no task'}) ${waitsForYes(lane) ? "is open: hb pump --land prepared it before its coordinator's yes" : 'is open'}`;
+  if (attemptOf(lane) === 'live') throw new Error(`${what}, and its check runs since ${lane.checking.at}; nothing was prepared. Wait for the end of that check, then make room with hb lane drop and run hb lane prep again`);
+  throw new Error(`${what}; nothing was prepared. Make room with hb lane drop, then run hb lane prep again`);
+}
+// An early landing (DH-2999) of which nothing is on origin yet.
+const waitsForYes = (lane) => !!lane.beforeYes && !lane.pushed && !lane.partial && !lane.recorded;
+// The marks of a lane that a rebuilt one keeps.
+const marksOf = (lane) => ({ ...(lane.preparedBy && { preparedBy: lane.preparedBy }), ...(lane.beforeYes && { beforeYes: true }) });
 // The tasks of one call in the order they join (DH-2869): by the numbers they add where the project lists its numbered
 // folders, and as given everywhere else. A rebuilt lane keeps its order, so prepare asks this only for a call's own list.
 function byNumber(project, lane, typed, lines) {
@@ -492,10 +506,11 @@ function byNumber(project, lane, typed, lines) {
 
 // `start`, from refresh, is the commit a new lane starts at in place of origin's tip read now. `bootstrap` is the merge
 // subject suffix of a new one-task lane whose start commit configures none (DH-1577); every refusal comes before any write.
-// `by` is the preparedBy mark of a new lane (DH-1973).
-function prepare(project, tasks, earlier = [], start = null, bootstrap = null, by = null) {
+// `marks` are a new lane's: preparedBy (DH-1973) and beforeYes (DH-2999).
+function prepare(project, tasks, earlier = [], start = null, bootstrap = null, marks = {}) {
   const lines = [];
   let lane = readJson(stateFile(project), null);
+  makeRoom(lane, marks.beforeYes);
   if (lane?.mergeSuffix?.source === 'bootstrap') throw new Error(`${BOOTSTRAPPED(lane)} and takes no other task; nothing is added. Land it with hb lane check and hb lane land, or remove it with hb lane drop`);
   if (lane && bootstrap !== null) throw new Error(`--bootstrap-merge-suffix starts a new lane only, and lane ${lane.id} exists; nothing is added. Land it, or remove it with hb lane drop`);
   if (!lane) {
@@ -518,7 +533,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
     outIn(runGitEnv(project, readActive(project).release), project, 'worktree', 'add', '-q', '--detach', worktree, base);
     // An invalid configured value is saved as no field, so addTask refuses it from the start commit as before DH-1577.
     const saved = !configured.ok ? null : configured.suffix ? { value: configured.suffix, source: 'target' } : bootstrap !== null ? { value: bootstrap, source: 'bootstrap' } : { value: '', source: 'none' };
-    lane = { v: 1, id, integration, route: routeId(route), remote: route.alias, base, worktree, steps: [], conflicts: [], result: null, pushed: null, at: now(), ...(saved && { mergeSuffix: saved }), ...(by && { preparedBy: by }) };
+    lane = { v: 1, id, integration, route: routeId(route), remote: route.alias, base, worktree, steps: [], conflicts: [], result: null, pushed: null, at: now(), ...(saved && { mergeSuffix: saved }), ...marks };
     fs.mkdirSync(folder(project, lane), { recursive: true });
     save(project, lane);
     lines.push(`lane ${id} starts at ${short(base)} for ${integration}; worktree ${worktree}`);
@@ -659,6 +674,9 @@ function lanePass(project, lane, candidate, release, execution) {
 }
 
 // Whether the lane's result stands for `candidate`, so no check runs again; `k` is how many lane commits origin holds.
+// What follows passed checks. These lines are kept with the lane, so an early landing's (DH-2999) name no yes that may come later.
+const landNext = (lane) => (waitsForYes(lane) ? "it lands once each of its tasks has its coordinator's yes; hb lane status names a missing one" : 'next: hb lane land --as <coordinator>');
+
 const reusable = (project, lane, candidate, release, execution, tip, k = 0) => lane.result?.head === candidate && lane.result.release === release
   && lanePass(project, lane, candidate, release, execution) && (!lane.result.reportBase || tip === lane.base || k > 0);
 
@@ -733,12 +751,12 @@ export function laneCheck(project, request = null) {
         lines.push(selectionLine(selectionOf(lane)));
         if (lane.result.reportBase) lines.push(reportLine(lane.result.reportBase, lane.result.records));
         const reusedSensitive = loadSensitiveOf(lane.result.records);
-        return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
+        return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; ${landNext(lane)}`] };
       }
       const built = buildChecks(project, lane, candidate, release);
       if (built) {
         lane.selection = reusedSelection(built[0], candidate, release);
-        lines.push(selectionLine(lane.selection), `the build's checks stand for the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`);
+        lines.push(selectionLine(lane.selection), `the build's checks stand for the lane head ${short(candidate)}; ${landNext(lane)}`);
         lane.result = { head: candidate, release, checks, checkSetup, setup: null, records: built, at: now(), onOrigin: k > 0, ...(tiers?.reportOnly && { tierDigest: tierDigest(tiers) }), lines: [...lines] };
         save(project, lane);
         return { ok: true, head: candidate, checks: built, reused: true, lines };
@@ -1059,7 +1077,7 @@ export function laneCheck(project, request = null) {
         const as = claimant ?? '<coordinator>';
         lines.push(`repair: ${id}: rejecting finished work is the owner's or the coordinator's decision; if they send it back, hb task reject ${id} --to IMPLEMENTING --reason "<the failure>" --channel "<where and when the owner said it>" --as <owner>, then ${claimant ? `its claimant ${claimant}` : 'no claimant is recorded, so its coordinator'} runs hb task claim ${id} --as ${as}, hb task refresh ${id} --as ${as} and hb run hornbook-task --task ${id} --as ${as} (printed only; nothing is started)`);
       }
-      lines.push(ok ? `the checks passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`
+      lines.push(ok ? `the checks passed on the lane head ${short(candidate)}; ${landNext(lane)}`
         : late ? `the checks failed on ${short(candidate)}: ${timeLimitNext(lane, lane.result)}`
         : !lane.steps.length ? `the checks failed on ${short(candidate)}, where ${on(lane)} was when the lane started: the lane holds contained tasks only, so ${on(lane)} itself fails its checks and no split removes the failure; nothing is pushed or recorded. Remove the lane with hb lane drop and file a repair task for ${lane.integration}`
         : k ? `the checks failed on ${short(candidate)}, which ${on(lane)} already holds, so the lane cannot be split; fix the cause and run hb lane check again, or give each task's receipt up with hb lane drop --give-up <task> --as <coordinator>`
@@ -1288,7 +1306,10 @@ export function laneLand(project, { actor }) {
         const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
           : integrationOf(show) !== lane.integration ? `${s.task} integrates into ${integrationOf(show)}, not ${lane.integration}`
             : d.reviewedHead !== s.reviewedHead ? `${s.task}: its reviewed head is now ${short(d.reviewedHead)}, the lane merged ${short(s.reviewedHead)}${pushed ? '' : '; remove the lane with hb lane drop and build it again'}`
-              : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${fastLaneWhy(d.fastLane)}` : null));
+              : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${fastLaneWhy(d.fastLane)}`
+                // DH-2999: the pump prepared this lane before its yes, so the push itself asks for one to exactly this commit.
+                : !waitsForYes(lane) ? null : d.condition === 'PAUSED' ? `${s.task} is paused`
+                  : d.landYes?.commit !== s.reviewedHead ? `${s.task} has no yes from its coordinator for the reviewed commit ${short(s.reviewedHead)}, nothing is pushed: ${yesCommand([{ id: s.task, reviewedHead: s.reviewedHead, coordinator: show.meta?.coordinator }])}` : null));
         if (!pushed && faults.some(Boolean)) throw new Error(faults.find(Boolean));
         owed.forEach(({ s, i }, k) => {
           if (again.includes(i)) ranges[i] = faults[k] ? null : readLedgerOf(['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
@@ -1409,8 +1430,8 @@ function recheckLine(project, lane, s) {
 }
 
 // What the lane holds, the next step and the stage hb brief names, since when: laneStatus's object without its lines.
-// It reads the state only and starts no process.
-function stateOf(lane, clock = Date.now()) {
+// It reads the state only and starts no process. `rows` are the project's task rows, for the yes an early landing (DH-2999) still lacks.
+function stateOf(lane, clock = Date.now(), rows = null) {
   const H = head(lane), r = lane.result;
   // The checks ran on the lane head, or on the last lane commit origin held when they ran (a pushed prefix).
   // A lane of contained tasks only is checked at its start commit, its head (DH-2199).
@@ -1419,7 +1440,7 @@ function stateOf(lane, clock = Date.now()) {
   const checking = c ? { head: c.head, pid: c.pid, at: c.at } : null;
   const checks = attempt === 'live' ? 'checking' : attempt ? 'interrupted' : !ran ? 'not run on this head' : r.records.length === Object.keys(r.checks).length && r.records.every((c) => c.exitCode === 0) ? 'passed' : 'failed';
   const conflicts = lane.conflicts ?? [], loadSensitive = ran ? loadSensitiveOf(r.records) : [];
-  const next = lane.recorded ? 'hb lane drop (the lane is landed and recorded; only its worktree and state are left)'
+  const next = (waitsForYes(lane) && ['checking', 'passed'].includes(checks) && earlyNext(lane, checks, c, rows)) || (lane.recorded ? 'hb lane drop (the lane is landed and recorded; only its worktree and state are left)'
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
         : !holdsTask(lane) ? (conflicts.length ? `nothing lands, as no task joined the lane: hb lane drop (it keeps each hand-off in the lane's record), then against the unchanged ${on(lane)}: ${conflicts.map((c) => `hb run hornbook-conflict --task ${c.task} --as <actor> (hand-off ${c.record})`).join('; ')}` : 'hb lane prep <task>...')
@@ -1428,16 +1449,24 @@ function stateOf(lane, clock = Date.now()) {
           : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' && r.timedOut ? timeLimitNext(lane, r)
           : checks === 'failed' && !lane.steps.length ? `${on(lane)} itself fails its checks at the lane start ${short(lane.base)}, as the lane holds contained tasks only: hb lane drop, and a repair task for ${lane.integration}`
-          : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : failedTaskOf(r.failedTest) ? `hb lane split ${r.failedTest.task} (the failed test points to it; it is excluded and waits for a later lane)` : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
+          : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : failedTaskOf(r.failedTest) ? `hb lane split ${r.failedTest.task} (the failed test points to it; it is excluded and waits for a later lane)` : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check');
   // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
   const [stage, since] = lane.recorded ? ['landed', r?.at] : lane.partial ? ['landed in part', lane.partial.at] : lane.pushed ? ['pushed', r?.at]
     : !holdsTask(lane) ? ['empty', lane.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
       : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', lane.at];
   return {
-    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, contained: containedOf(lane), conflicts, selection: selectionOf(lane), checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, next,
+    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, contained: containedOf(lane), conflicts, selection: selectionOf(lane), checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, ...(lane.beforeYes && { beforeYes: true, checkedRelease: ran ? r.release : null }), next,
     progress: checkProgress(checks, c || (ran ? r : null), clock),
     stage, since: since ?? null,
   };
+}
+
+// The next step of an early landing whose check runs or has passed; null once every task has its yes, as for any lane then.
+function earlyNext(lane, checks, c, rows) {
+  const { gone, missing } = rows ? earlyTasks([...lane.steps, ...containedOf(lane)], rows.filter((r) => r.stage === 'VERIFY')) : { gone: null, missing: null };
+  if (gone) return `hb lane drop (${gone}, so this landing cannot land; a running hb pump --land drops it itself)`;
+  if (missing && !missing.length) return null;
+  return `${checks === 'passed' ? 'its check has passed' : `its check runs since ${c.at} (pid ${c.pid})`} and ${missing ? yesMissing(missing) : "it still needs its coordinator's yes for each task; hb lane status names the missing ones"}; a running hb pump --land then lands it${checks === 'passed' ? '' : ' once the check has passed'}`;
 }
 
 // DH-1775: read only, without a fetch and starting no process: everything laneStatus returns except its lines, with the
@@ -1477,7 +1506,9 @@ export function laneStatus(project) {
     const last = l && { lane: l.id, outcome: l.outcome, closed: l.closed, selection: selectionOf(l), checkLines: checkLinesOf(l.result), ...(l.privacy?.lines?.length ? { privacy: l.privacy.lines } : {}) };
     return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...(last.privacy ?? []), ...selectionLines(l), ...checkBlock(l.result), ...reasonLines(l)] : [])], last };
   }
-  const { stage, since, ...state } = stateOf(lane);
+  let rows = null;
+  if (waitsForYes(lane)) try { rows = taskScript(project, ['list', '--status', 'VERIFY', '--json', '--no-fetch']).tasks; } catch { /* unread: the next step names no task */ }
+  const { stage, since, ...state } = stateOf(lane, undefined, rows);
   const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
   const prefix = !!r && lane.steps.some((s) => s.merge === r.head) && r.head !== H;
   const contained = containedOf(lane);
@@ -1580,19 +1611,21 @@ export function laneConflicts(project, { now = Date.now(), windowMs = 24 * 60 * 
   return [...newest.values()].map(({ t, ...c }) => c);
 }
 
-export function laneWaiting(project, all = journals(project)) {
+// `rows`: the project's task rows where the caller has read them, so an early landing names the yes it lacks.
+export function laneWaiting(project, all = journals(project), rows = null) {
   const state = readJson(stateFile(project), null);
   const done = new Set([...all.filter(({ j }) => j.phase === 'done').map(({ j }) => j.task), ...laneLanded(project, state)]);
   const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
     .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
   if (!state) return { lane: null, refused };
-  const { stage, since, next } = stateOf(state);
+  const { stage, since, next } = stateOf(state, undefined, rows);
   return { lane: { id: state.id, stage, since, next }, refused };
 }
 
 // Removes a lane none of whose commits origin holds, a lane whose every task with a merge on origin holds its receipt or
-// was given up, or what a landed and recorded lane left. Nothing outside this machine changes.
-function drop(project, lane, { giveUp = null, actor = null } = {}) {
+// was given up, or what a landed and recorded lane left. Nothing outside this machine changes. `droppedBy` stays in an early
+// landing's record (DH-2999): one a person dropped is not prepared again at once.
+function drop(project, lane, { giveUp = null, actor = null, droppedBy = null } = {}) {
   if (lane.recorded) {
     close(project, lane, 'landed');
     return { ok: true, lane: lane.id, lines: [`lane ${lane.id} was landed and recorded; its worktree and state are removed. Its record stays in ${folder(project, lane)}`] };
@@ -1606,11 +1639,11 @@ function drop(project, lane, { giveUp = null, actor = null } = {}) {
       close(project, lane, 'landed in part');
       return { ok: true, lane: lane.id, lines: [...lines, `lane ${lane.id} ends: every task whose merge ${remoteOf(lane)} holds has its receipt or was given up. Its record stays in ${folder(project, lane)}`] };
     }
-    close(project, lane, 'dropped');
+    close(project, { ...lane, ...(lane.beforeYes && droppedBy && { droppedBy }) }, 'dropped');
     return { ok: true, lane: lane.id, lines: [...lines, `lane ${lane.id} removed; no commit of it is on ${remoteOf(lane)}. Its record stays in ${folder(project, lane)}`] };
   });
 }
-export const laneDrop = (project, opts = {}) => locked(project, () => drop(project, load(project), opts));
+export const laneDrop = (project, { beforeYes = false, ...opts } = {}) => locked(project, () => drop(project, load(project), { ...opts, ...(beforeYes && { droppedBy: 'pump' }) }));
 
 // What the lane owes, always read from origin now (never from what an earlier landing noted): each of the first k
 // steps, those origin holds, that holds no receipt of this lane and was not given up.
@@ -1660,17 +1693,20 @@ export function laneSplit(project, without) {
     }
     if (!keep.length || keep.length === ids.length) throw new Error(`a split of ${ids.join(' ') || 'no task'} without ${without.join(' ') || 'a named task'} leaves ${keep.length ? 'every task' : 'no task'}; name other tasks, or remove the lane with hb lane drop`);
     const rest = ids.filter((t) => !keep.includes(t));
-    const dropped = drop(project, lane);
-    const prep = prepare(project, keep, lane.steps, null, null, lane.preparedBy ?? null);
-    // DH-1891: the conflicts the dropped lane recorded for tasks it never held move to the rebuilt lane as recorded, so the
-    // pump repairs them once it lands. Its own tasks had none there; the prep above records only those it keeps.
-    const carried = (lane.conflicts ?? []).filter((c) => !ids.includes(c.task));
-    if (carried.length) {
-      const rebuilt = load(project);
-      save(project, { ...rebuilt, conflicts: [...(rebuilt.conflicts ?? []), ...carried] });
-    }
+    const dropped = drop(project, lane, { droppedBy: 'split' });
+    const prep = prepare(project, keep, lane.steps, null, null, marksOf(lane));
+    carryConflicts(project, lane);
     return { ...prep, left: rest, lines: [...pre, ...dropped.lines, `the lane is built again with ${keep.join(' ')}; ${rest.join(' ')} wait${rest.length === 1 ? 's' : ''} for the next lane: hb lane prep ${rest.join(' ')} once this one has landed`, ...prep.lines] };
   });
+}
+
+// DH-1891: the conflicts the dropped lane recorded for tasks it never held move to the rebuilt lane as recorded, so the
+// pump repairs them once it lands. Its own tasks had none there; the rebuilt lane records only those it keeps.
+function carryConflicts(project, lane) {
+  const carried = (lane.conflicts ?? []).filter((c) => !lane.steps.some((s) => s.task === c.task));
+  if (!carried.length) return;
+  const rebuilt = load(project);
+  save(project, { ...rebuilt, conflicts: [...(rebuilt.conflicts ?? []), ...carried] });
 }
 
 // Rebuilds a lane none of whose commits origin holds on origin's tip, when no commit origin gained since the lane started
@@ -1702,9 +1738,10 @@ export function laneRefresh(project) {
     }).filter((c) => c.files.length);
     if (touching.length) throw new Error(`${on(lane)} moved from ${short(lane.base)} to ${short(tip)} by commits that change files of the lane's tasks: ${touching.map((c) => `${short(c.commit)} (${c.subject}) changes ${c.files.join(' ')}`).join('; ')}; nothing is changed. Remove the lane with hb lane drop and build it again`);
     const ids = lane.steps.map((s) => s.task);
-    const dropped = drop(project, lane);
+    const dropped = drop(project, lane, { droppedBy: 'refresh' });
     // The new lane starts at the tip checked above; a commit origin gains meanwhile makes land refuse again.
-    const prep = prepare(project, ids, lane.steps, tip, null, lane.preparedBy ?? null);
+    const prep = prepare(project, ids, lane.steps, tip, null, marksOf(lane));
+    if (lane.beforeYes) carryConflicts(project, lane); // the pump lands it from its state, cycles later
     return { ...prep, lines: [...pre, `${on(lane)} moved from ${short(lane.base)} to ${short(tip)} by commits that change no file of the lane's tasks; the lane is built again on it`, ...dropped.lines, ...prep.lines] };
   });
 }

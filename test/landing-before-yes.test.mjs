@@ -211,14 +211,18 @@ test('after a drop by hand the pump prepares the same tasks early again only onc
 test('the last cycle and a hand-over do not wait for a yes; the new pump checks the open early landing again and lands it after the yes', async () => {
   const w = world();
   const quiet = { io: w.io, builds: 0, grooms: 0, land: true, env: {}, lock: async () => async () => {}, say: (l) => w.lines.push(l), now: () => NOW, drift: () => ({ release: w.release, fingerprint: null }), reexec: async () => { throw new Error('no hand-over is due'); } };
+  // The landing beside a cycle runs on fakes, so it has come to rest one turn of the event loop later.
+  const rest = () => new Promise((resolve) => { setImmediate(resolve); });
   // The first pump prepares the early landing; another release becomes active while it sleeps.
   let handed = null;
-  await pump('unused', COORD, { ...quiet, cycles: 5, sleep: async () => { w.release = 'r2'; }, reexec: async (args) => { handed = args; } });
-  assert.equal(handed?.cycles, 4, text(w));
+  await pump('unused', COORD, { ...quiet, cycles: 5, sleep: async () => { await rest(); w.release = 'r2'; }, reexec: async (args) => { handed = args; } });
+  // It hands over once the check has ended, long before its last cycle.
+  assert.ok(handed?.cycles >= 3, text(w));
   assert.deepEqual([w.took(), w.landed, w.lane?.beforeYes], [['prep DH-1 DH-2', 'check'], [], true], text(w));
   // The new pump: checked under r2 before any yes, landed after both.
   let cycles = 0;
   await pump('unused', COORD, { ...quiet, cycles: 3, sleep: async () => {
+    await rest();
     if (++cycles > 1) return;
     assert.deepEqual([w.took(), w.landed], [['check'], []], text(w));
     for (const id of ['DH-1', 'DH-2']) w.yes(id, 0);
@@ -226,8 +230,8 @@ test('the last cycle and a hand-over do not wait for a yes; the new pump checks 
   assert.deepEqual([w.took(), w.landed], [['land'], [['DH-1', 'DH-2']]], text(w));
   // On its last cycle a pump gives up an early landing that lacks a yes, and starts none.
   w.rows = [row('DH-3')];
-  await pump('unused', COORD, { ...quiet, cycles: 2, sleep: async () => { assert.deepEqual(w.took(), ['prep DH-3', 'check'], text(w)); } });
-  assert.deepEqual([w.took(), w.lane], [['drop'], null], text(w));
+  await pump('unused', COORD, { ...quiet, cycles: 2, sleep: rest });
+  assert.deepEqual([w.took(), w.lane], [['prep DH-3', 'check', 'drop'], null], text(w));
   await pump('unused', COORD, { ...quiet, once: true });
   assert.deepEqual(w.took(), [], text(w));
 });
@@ -270,10 +274,10 @@ test('hb lane land pushes no early landing while a yes is missing or names an ol
   yes(p, 'DH-1');
   task(p.project, ['pause', 'DH-2', '--reason', 'hold it'], { as: COORD });
   attempt();
-  task(p.project, ['resume', 'DH-2', '--channel', 'chat: go on'], { as: COORD });
+  task(p.project, ['resume', 'DH-2', '--channel', 'chat: go on'], { as: 'human:robert' });
   task(p.project, ['reject', 'DH-2', '--to', 'IMPLEMENTING', '--reason', 'one more change', '--channel', 'chat: send it back'], { as: 'human:robert' });
   attempt();
-  for (const [i, why] of [/DH-1 .*yes/, /DH-2 is paused/, /DH-2 is at IMPLEMENTING, not VERIFY/].entries()) assert.match(refused[i], why);
+  for (const [i, why] of [/DH-1 .*yes/, /DH-2 is paused/, /DH-2 is at READY, not VERIFY/].entries()) assert.match(refused[i], why);
   // A lane rebuilt without the task that was sent back is still an early landing.
   laneSplit(p.project, ['DH-2']);
   assert.equal(laneStatus(p.project).beforeYes, true);

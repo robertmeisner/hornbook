@@ -13,6 +13,7 @@ import { brief, briefMonitor, briefText } from '../src/brief.mjs';
 import { askMonitor, monitorAddress, monitorLoop, monitorStatus, monitorStatusText, readStatusFile } from '../src/pump-monitor.mjs';
 import { monitorDir } from '../src/pump-status.mjs';
 import { fixtures } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
@@ -169,6 +170,6 @@ test('real monitor follows a moved hb', { skip: process.platform === 'win32' && 
   } finally {
     hb('monitor', 'stop', '--as', 'claude:test');
     for (const p of [pid, next].filter(Boolean)) { try { await until(`process ${p} to end`, () => !alive(p), 30000); } finally { if (alive(p)) process.kill(p); } }
-    fs.rmSync(copy, { recursive: true, force: true });
+    removeFolder(copy);
   }
 });

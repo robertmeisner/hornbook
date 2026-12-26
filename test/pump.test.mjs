@@ -11,6 +11,7 @@ import { recordRefusal } from '../src/retrospect.mjs';
 import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectIo, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, reexecPump, startArgs, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-11-11T12:00:00Z');
@@ -526,7 +527,7 @@ test('the pump starts again the build its earlier launch deferred', async () => 
     assert.deepEqual(places, { builds: 1, grooms: 0 });
     assert.ok(p.lines.includes('build of DH-10 started: run run-10'), p.lines.join('\n'));
     assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }]);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test('the pump says once why it does not retry the deferred build', async () => {
@@ -549,7 +550,7 @@ test('the pump says once why it does not retry the deferred build', async () => 
       [`deferred build of ${id} is not retried yet: no build place (0 of 0 running)`]);
     assert.deepEqual(p.lines.filter((l) => l.startsWith(`retrying the deferred build of ${id}`)), []);
     assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), []);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test("the pump starts a deferred build when hb's run records cannot be read", async () => {
@@ -573,7 +574,7 @@ test("the pump starts a deferred build when hb's run records cannot be read", as
     const retrying = p.lines.indexOf(`retrying the deferred build of ${id}: ${reason}`);
     assert.ok(retrying >= 0 && retrying < p.lines.indexOf(`build of ${id} started: run run-10`), p.lines.join('\n'));
     assert.deepEqual(p.needs(), []);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test("a deferred build whose run hb's records list waits and says so", async () => {
@@ -598,7 +599,7 @@ test("a deferred build whose run hb's records list waits and says so", async () 
     assert.deepEqual(p.lines.filter((l) => l.startsWith(`deferred build of ${id} is not retried yet: `)),
       [`deferred build of ${id} is not retried yet: hb's run records list a run of it`]);
     assert.deepEqual(p.calls.filter((c) => c.startsWith('start')), []);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test('a recorded launch refusal stops the deferred retry', async () => {
@@ -634,7 +635,7 @@ test('a recorded launch refusal stops the deferred retry', async () => {
     const named = p.lines.slice(before).filter((l) => l.startsWith('NEEDS COORDINATOR: ') && l.includes(id) && l.includes(refusal));
     assert.equal(named.length, 1, p.lines.join('\n'));
     assert.equal(p.calls.filter((c) => c === `start hornbook-task ${id}`).length, 2, 'the deferred retry is not repeated');
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test('a replacement claim is not starved by an earlier deferral record', async () => {
@@ -661,7 +662,7 @@ test('a replacement claim is not starved by an earlier deferral record', async (
     assert.equal(p.calls.length, before, 'the stale deferral starts nothing');
     assert.ok(p.needs().some((l) => l.includes(id)), p.lines.join('\n'));
     assert.deepEqual(await p.cycle(1, 0, NOW + 16 * 60000), { builds: 1, grooms: 0 });
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test('a groom deferred by the launcher is reconsidered in the next cycle', async () => {
@@ -1371,7 +1372,7 @@ test('the launch reader returns unbound build proofs and recent launch lines fro
     fs.mkdirSync(statePath(project), { recursive: true });
     fs.writeFileSync(statePath(project, 'runs.jsonl'), `${lines.join('\n')}\n{"run":"part`);
     assert.deepEqual(launchingTasks(project, NOW - 5 * 60000).sort(), ['A', 'C']);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test('a deferred or refused launch row does not count as a run of its task', () => {
@@ -1394,7 +1395,7 @@ test('a deferred or refused launch row does not count as a run of its task', () 
     assert.equal(launchOutcomes(project).get('DH-2')?.deferred, undefined);
     assert.deepEqual(runningTasks(project)?.running, running);
     assert.deepEqual(launchingTasks(project, NOW - 5 * 60000), launching);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test('a paused decision run names every item and the exact command, and the pump answers once each item is recorded', async () => {
@@ -1934,7 +1935,7 @@ test('repaired for a build, recorded first: a repair its supervisor recorded is 
     await clean.cycle();
     assert.equal(clean.rechecks().length, 1, clean.p.lines.join('\n'));
     assert.equal(clean.p.calls.filter((c) => c.startsWith('start hornbook-task')).length, 0, clean.p.lines.join('\n'));
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 test('restart: a recheck started after the repair ended keeps a fresh pump from starting another; one started before it does not', async () => {

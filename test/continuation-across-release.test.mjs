@@ -11,13 +11,14 @@ import { answerRun } from '../src/archon.mjs';
 import { withArchonHome } from '../src/archon-home.mjs';
 import { treeHash } from '../src/util.mjs';
 import { git, setup, task as ledgerTask } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // The ledger is changed and read at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-continuation-release-'));
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+after(() => removeFolder(root));
 const version = 'a'.repeat(64), run = '00000000-0000-4000-8000-000000000001';
 const claim = { actor: { id: 'codex:builder' }, receipt: 'claim.json', baseline: 'b'.repeat(40) };
 const questions = ['coordinator: interpret criterion 1', 'coordinator: perform the reserved action'];

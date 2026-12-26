@@ -8,6 +8,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
 import { armStallDump } from './stall-dump.mjs';
@@ -135,7 +136,7 @@ const cleanup = async () => {
   // A process an earlier case started may still be recording the same run id; the next hb run --check would wait 60 s
   // for its record lock and refuse (DH-1445), so wait here, and fail naming the holder if it never lets go.
   await clearRecordLocks(p);
-  fs.rmSync(path.join(root, 'arch'), { recursive: true, force: true });
+  removeFolder(path.join(root, 'arch'));
   resetStandInDirectory(fs, STATE);
   publishStandInState(fs, STATE, { runs: [] });
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });

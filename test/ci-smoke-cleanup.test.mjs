@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { syncBuiltins } from './runtime-fakes.cjs';
+import { removeFolder } from './remove-folder.mjs';
 
 for (const outcome of ['success', 'archive failure', 'failed step', 'failed step and cleanup']) {
   test(`smoke cleanup after ${outcome}`, async () => {
@@ -76,9 +77,9 @@ for (const outcome of ['success', 'archive failure', 'failed step', 'failed step
       process.exit = exit;
       console.error = error;
       if (snapshot && fs.existsSync(snapshot)) fs.chmodSync(snapshot, 0o755);
-      if (root) rmSync(root, { recursive: true, force: true });
+      if (root) removeFolder(root);
       fs.chmodSync(neighbor, 0o755);
-      rmSync(neighbor, { recursive: true });
+      removeFolder(neighbor);
     }
   });
 }

@@ -5,10 +5,11 @@ import path from 'node:path';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { nextStep } from '../components/backlog/lib/next-step.mjs';
 import { git } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'coordinator-continuation-'));
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+after(() => removeFolder(root));
 const worktree = path.join(root, 'worktree');
 fs.mkdirSync(worktree);
 git(worktree, 'init', '-q', '-b', 'task-run');

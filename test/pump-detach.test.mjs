@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { startPump } from '../src/pump-detach.mjs';
 import { probePump } from '../src/pump-monitor.mjs';
 import { pumpLockAddress } from '../src/pump-status.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,7 +70,7 @@ test('a detached pump outlives its launcher\'s process group, logs its start and
   } finally {
     try { process.kill(-launcher.pid, 'SIGKILL'); } catch { /* the group is gone */ }
     if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   }
 });
 
@@ -94,7 +95,7 @@ test('a pump already holding the lock: the launcher exits 1 naming its process a
     assert.equal(fs.existsSync(logOf(dir)), false);
   } finally {
     server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   }
 });
 
@@ -108,7 +109,7 @@ test('a pump that ends before it takes the lock: pump did not start with its las
     };
     const r = await startPump(dir, { as: 'claude:test', detach: true }, { start, probe: async () => null, waitMs: 10000 });
     assert.deepEqual(r, { code: 1, line: 'pump did not start: hb: the pump stopped at once' });
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 // DH-2279: the started pump is a stand-in pid that process.kill reports alive; every other signal to it is recorded.
@@ -127,7 +128,7 @@ async function waitEnds(probeAtDeadline) {
     return { r, signals, probes, log: logOf(fs.realpathSync(dir)) };
   } finally {
     process.kill = kill;
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   }
 }
 
@@ -166,7 +167,7 @@ test('a continuous detached pump carries the chat session; a finite one carries 
     assert.deepEqual(continuous.slice(-4), ['--project', fs.realpathSync(dir), '--carry-session', '4321:98765']);
     const finite = await run({ as: 'claude:test', cycles: '3', detach: true });
     assert.deepEqual(finite.slice(2), ['--as', 'claude:test', '--cycles', '3', '--project', fs.realpathSync(dir)]);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 test('hb pump --help names --detach', () => {

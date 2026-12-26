@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { initProject } from '../src/edit.mjs';
 import { manifestPath } from '../src/names.mjs';
@@ -107,5 +108,5 @@ test('when the bare init fails, what this attempt created is removed and a folde
   assert.throws(() => initProject(kept, { localRemote: true }));
   assert.equal(fs.readFileSync(sibling, 'utf8'), 'mine');
   assert.equal(fs.readFileSync(own, 'utf8'), 'mine');
-  fs.rmSync(remotes, { recursive: true });
+  removeFolder(remotes);
 });

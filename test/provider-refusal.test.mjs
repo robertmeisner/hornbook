@@ -7,6 +7,7 @@ import test, { after } from 'node:test';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { verifyRun } from '../src/archon.mjs';
 import { RUN, node, stage, useArchon } from './run-retrospective-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // Issue #180's error as Archon wrote it, cut where the run record's one-line text would keep it.
@@ -43,7 +44,7 @@ test('a refused implement step is a blocked run whose first problem quotes the p
 });
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'provider-refusal-'));
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+after(() => removeFolder(root));
 
 test('a source run that stopped on a refusal is blocked with the refusal and the retry command, not unavailable evidence', () => {
   const project = path.join(root, 'continuation'), artifacts = path.join(project, 'artifacts');

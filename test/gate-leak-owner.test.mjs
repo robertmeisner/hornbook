@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -24,7 +25,7 @@ const files = {
 
 function scratch(t) {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-leak-owner-'));
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  t.after(() => removeFolder(temp));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   const singles = path.join(temp, 'singles'), record = path.join(repo, '.hornbook/checks/fingerprints.json');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);

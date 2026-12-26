@@ -11,6 +11,7 @@ import { reexecContinuous } from '../src/pump-continuous.mjs';
 import { economyOptions, poolWaiting } from '../src/pump-economy.mjs';
 import { statePath } from '../src/names.mjs';
 import { makeReady, refine, setup, task } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
@@ -22,7 +23,7 @@ const run = (id, workflow, task) => ({ id, workflow: `hornbook-${workflow}`, tas
 
 // A fresh pool folder under the test folder, with one live waiting record per role given (this process is alive).
 const pools = fs.mkdtempSync(path.join(TEST_TMP, 'economy-pools-'));
-test.after(() => fs.rmSync(pools, { recursive: true, force: true }));
+test.after(() => removeFolder(pools));
 let folders = 0;
 function pool(...roles) {
   const dir = path.join(pools, `pool-${++folders}`);
@@ -141,7 +142,7 @@ test('work whose kind is unclear or uncapped never runs past the pool', async (t
     await room.cycle({ total: 3, roles: { build: 2 } });
     assert.deepEqual(room.actions(), ['start hornbook-groom G']);
   });
-  fs.rmSync(project, { recursive: true, force: true });
+  removeFolder(project);
 });
 
 // A child process double that emits spawn on the next turn.
@@ -167,7 +168,7 @@ test('the economy options', async () => {
   delete env.HB_READONLY;
   const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
   const out = spawnSync(process.execPath, [cli, 'pump', '--as', 'x:y', '--economy', '--project', project], { cwd: project, env, encoding: 'utf8', windowsHide: true });
-  fs.rmSync(project, { recursive: true, force: true });
+  removeFolder(project);
   assert.equal(out.status, 2, out.stderr);
   assert.match(out.stderr, /--economy needs agentPool in hornbook.json/);
 

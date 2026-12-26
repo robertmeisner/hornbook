@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { installTools } from '../src/archon.mjs';
 import { engineHome, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
@@ -40,7 +41,7 @@ function recorder(failOn) {
 
 test('a first registration announces the providers, the engine home and the wait, then each provider as it is registered', async (t) => {
   const { root, p } = setup();
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const { log, exec, announce } = recorder();
   await installTools(p, { exec, announce });
   assert.deepEqual(log, [
@@ -56,7 +57,7 @@ test('a first registration announces the providers, the engine home and the wait
 
 test('a provider whose registration fails gets no registered line and the error still rejects', async (t) => {
   const { root, p } = setup();
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const { log, exec, announce } = recorder('codex');
   await assert.rejects(installTools(p, { exec, announce }), /provider add codex failed/);
   assert.deepEqual(log.slice(1), ['exec: provider add claude', 'hb: registered provider claude (1 of 3)']);
@@ -64,7 +65,7 @@ test('a provider whose registration fails gets no registered line and the error 
 
 test('a machine with every provider registered prints no registration line', async (t) => {
   const { root, p } = setup();
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   for (const provider of PROVIDERS) {
     const dir = path.join(engineHome('test'), ...PROVIDER_RECEIPTS, `provider-${provider}`);
     fs.mkdirSync(dir, { recursive: true });

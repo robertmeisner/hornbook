@@ -5,12 +5,13 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { release } from '../src/release.mjs';
 
 const ACTOR = 'claude:test-coordinator';
 const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-release-downstream-'));
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => removeFolder(tmp));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 const put = (p, f, data) => { const file = path.join(p, f); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); };
 const writeJson = (p, f, data) => put(p, f, `${JSON.stringify(data, null, 2)}\n`);

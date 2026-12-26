@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
@@ -83,7 +84,7 @@ before(() => {
   process.env.HB_HOME = path.join(tmp, 'home');
   upstream(path.join(tmp, 'up'));
 });
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => removeFolder(tmp));
 
 test('skill warnings cover untracked and shadowed skills', () => {
   const p = userProject();

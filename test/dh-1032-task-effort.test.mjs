@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { rewriteEffort, preflightReport, prepareRun, runWorkflow } from '../src/archon.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
@@ -24,7 +25,7 @@ const PLATFORM = `${process.platform}-${process.arch}`;
 // A private os.tmpdir() for this file: a cleanup assertion must not see another suite's folders.
 const OS_TMP = fs.mkdtempSync(path.join(TEST_TMP, 'os-tmp-'));
 for (const v of ['TMPDIR', 'TMP', 'TEMP']) process.env[v] = OS_TMP;
-after(() => fs.rmSync(OS_TMP, { recursive: true, force: true, maxRetries: 10 }));
+after(() => removeFolder(OS_TMP));
 const leftoverSources = () => fs.readdirSync(OS_TMP).filter((f) => f.startsWith('hb-workflow-source-'));
 
 // A linked node binary under tools/archon/ is the stand-in Archon; a --require shim answers its run list.
@@ -242,7 +243,7 @@ for (const [effort, releaseEffort, review] of [['low', 'high', 'high'], ['high',
       assert.equal(prep.env.HB_RUN_EFFORT, `${effort} (task ${ID})`);
       const held = fs.readFileSync(path.join(prep.workflowSourceDir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
       assert.deepEqual([topEffort(held), ownEffort(held, 'review')], [effort, review]);
-    } finally { fs.rmSync(prep.workflowSourceDir, { recursive: true, force: true }); }
+    } finally { removeFolder(prep.workflowSourceDir); }
   });
 }
 
@@ -265,7 +266,7 @@ test('a card effort high launches from a temporary workflow source with the buil
   assert.equal(fs.readFileSync(path.join(project, '.harness/releases/rel-B/archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8'), workflow({ releaseEffort: 'max', mapped: 'medium' }));
   // The printed line names the applied level and its source, and the level the review keeps.
   assert.ok(errs.includes(`effort: high (task ${ID}); review at max`), errs.join('\n'));
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeFolder(dir);
 });
 
 test('a card without the field launches the installed workflow unchanged at the manifest level, with no temporary folder', () => {
@@ -306,7 +307,7 @@ for (const effort of [undefined, 'medium']) {
       // The run's provenance gate reads the same level and source from the run environment (DH-2274).
       assert.equal(prep.env.HB_RUN_EFFORT, expected.slice('effort: '.length));
     } finally {
-      if (prep.workflowSourceDir) fs.rmSync(prep.workflowSourceDir, { recursive: true, force: true });
+      if (prep.workflowSourceDir) removeFolder(prep.workflowSourceDir);
     }
   });
 }
@@ -377,7 +378,7 @@ function launched(project, { economy = true } = {}) {
     const { lines } = standIn(() => preflightReport(project, 'hornbook-task', { task: ID, actor: ACTOR, env: process.env, auth: () => ({ claude: true, codex: true }) }));
     const prep = standIn(() => prepareRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }), errs);
     const own = prep.workflowSourceDir && fs.readFileSync(path.join(prep.workflowSourceDir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
-    if (prep.workflowSourceDir) fs.rmSync(prep.workflowSourceDir, { recursive: true, force: true });
+    if (prep.workflowSourceDir) removeFolder(prep.workflowSourceDir);
     const about = (list) => list.filter((l) => /^(effort|economy):/.test(l));
     assert.deepEqual(about(lines), about(errs), 'the preflight says what the launch says');
     return { said: about(errs), stderr: errs.join('\n'), recorded: prep.env.HB_RUN_EFFORT, text: own };

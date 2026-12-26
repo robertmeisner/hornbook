@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, test } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { prepareRecovery, prepareRun } from '../src/archon.mjs';
@@ -180,7 +181,7 @@ describe('AC 4: the environment of a new and a resumed run', () => {
       assert.equal(merged.GIT_CONFIG_COUNT, String(n + 2));
       assert.deepEqual(workers(merged), [[`GIT_CONFIG_KEY_${n}`, '0']]);
       assert.match(merged[`GIT_CONFIG_KEY_${n + 1}`], /^includeIf\.gitdir:.*\.path$/);
-    } finally { fs.rmSync(view.dir, { recursive: true, force: true }); }
+    } finally { removeFolder(view.dir); }
   });
 });
 

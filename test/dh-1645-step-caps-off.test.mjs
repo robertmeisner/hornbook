@@ -12,6 +12,7 @@ import { parseNodes } from '../src/models.mjs';
 import { statePath } from '../src/names.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
 import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -193,7 +194,7 @@ function launchCaps(t, p) {
   let prep;
   try { prep = prepareRun(p, 'demo', 'x', { noWorktree: true }); } finally { t.mock.restoreAll(); }
   const source = prep.where.indexOf('--workflow-source');
-  if (source >= 0) fs.rmSync(prep.where[source + 1], { recursive: true, force: true });
+  if (source >= 0) removeFolder(prep.where[source + 1]);
   return errors.filter((e) => e.startsWith('caps:'));
 }
 

@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -38,5 +39,5 @@ test('a retired ledger is a note and exit 0 with the flag, and the plain refusal
     assert.equal(plain.status, 1);
     assert.match(plain.stderr, /retired.*legacyRetiredHead|legacyRetiredHead.*retired/);
     assert.doesNotMatch(`${plain.stdout}${plain.stderr}`, /comparison|plan:/, 'the refusal comes before any comparison');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });

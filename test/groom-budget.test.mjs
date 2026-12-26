@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkSessionRules } from '../src/build.mjs';
 import { verifyRun } from '../src/archon.mjs';
@@ -130,6 +131,6 @@ test('AC 2: a groom run records each model step\'s tool calls beside the budget 
     assert.deepEqual([under.stepUsage['grill-risk-r1'].toolCalls, under.stepUsage['grill-risk-r1'].overBudget], [6, false]);
   } finally {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    fs.rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   }
 });

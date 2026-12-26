@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
 import { placeStandIn, requireShim } from './stand-in-binary.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { lockProject } from '../src/build.mjs';
 import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
@@ -174,7 +175,7 @@ before(() => {
 });
 after(() => {
   globalThis.fetch = originalFetch;
-  fs.rmSync(tmp, { recursive: true, force: true });
+  removeFolder(tmp);
 });
 
 test('checkShippedPins passes the shipped profile and refuses each unpinned shape by name', () => {

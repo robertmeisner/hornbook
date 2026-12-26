@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const cli = path.resolve('bin/hb.mjs');
@@ -27,7 +28,7 @@ test('reports latest verdicts, missing values, rounds and bindings without writi
     assert.match(run().stdout, /no binding recorded/); assert.equal(fs.readFileSync(path.join(dir, '.harness/runs.jsonl'), 'utf8'), before);
     const badDays = run('--days', '0'); assert.equal(badDays.status, 1); assert.match(badDays.stderr, /0/);
     const badEnd = run('--end', 'bad'); assert.equal(badEnd.status, 1); assert.match(badEnd.stderr, /bad/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 test('UTC windows, coverage, first-time rules and malformed records', async () => {
@@ -309,7 +310,7 @@ test('hb runs report --json carries the release rows read from local records', (
     const [row] = JSON.parse(json.stdout).releases;
     assert.deepEqual([row.release, row.builds, row.blocked, row.causes.harness], ['hornbook-1.2.3', 1, 1, 1]);
     assert.match(run().stdout, /\nhornbook-1\.2\.3 \| 1 \| 0 \| 0 \| 0 \| 1 \| 0 \| 0 \| 0 \| 1 \| 0 \| 0 \| 0 \| 0 \| 0 \| 0 \| 0 \| 0(\n|$)/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 // DH-1174: the recorded-profile table, record identity and the two ends of a quota handoff.
@@ -407,7 +408,7 @@ test('runs by recorded profile: a journal alias of another run record on disk is
     assert.equal(data.notReported, 1);
     assert.deepEqual([data.rows[0].runs, data.rows[0].input.value, data.rows[0].usd.value], [1, 100, 3]);
     assert.deepEqual(data.profiles.map((p) => [p.profile, p.runs, p.input.value]), [['sub', 1, 100]]);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 // DH-1908: a run that waited days for a usage limit to reset counts only its working time.

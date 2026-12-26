@@ -12,6 +12,7 @@ import { makeReady, refine, setup, snapshot, task, taskPath } from './backlog-he
 import { boxFor, install, optionsFor, output, readAt, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { TASKS_VIEW } from '../src/ui-tasks.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const DESCRIPTION = 'Pane-Description-Marker uses `pane-code-marker` and <script>alert(1)</script> here.';
@@ -125,7 +126,7 @@ test('Workflow runs case: a passed run in the History is listed once, beside the
   // The journal records RUN (also named by the History) and an older run; the History alone names a newer one.
   const OLDER = '0a1b2c3d-1111-4222-8333-444455556666', NEWER = '9f8e7d6c-aaaa-4bbb-8ccc-ddddeeeeffff';
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-dh1735-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   fs.mkdirSync(path.join(dir, '.hornbook'));
   fs.writeFileSync(path.join(dir, '.hornbook', 'runs.jsonl'), [
     { run: OLDER, launch: true, task: 'DH-1' }, { run: OLDER, workflow: 'hornbook-task', verdict: 'failed', at: '2026-12-08T10:00:00.000Z' },

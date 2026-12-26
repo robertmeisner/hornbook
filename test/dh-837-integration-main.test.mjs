@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { permission } from '../src/integrate.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -36,7 +37,7 @@ test('permission accepts a coordinator for main and hb/task/DH-2 and refuses an 
       assert.ok(!COORDINATORS.includes(unlisted));
       assert.equal(permission(dir, 'HEAD', branch, unlisted).ok, false, branch);
     }
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 test('the rule procedures end with the retirement section stating the frozen branch and the helper', () => {

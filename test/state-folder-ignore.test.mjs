@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { HARNESS_GITIGNORE, writeFile } from '../src/util.mjs';
 
@@ -16,7 +17,7 @@ test('the state folder .gitignore ignores the cost lock a finishing run holds', 
     writeFile(path.join(repo, '.hornbook/costs.lock'), '');
     const out = spawnSync('git', ['check-ignore', '-q', '.hornbook/costs.lock'], { cwd: repo, windowsHide: true });
     assert.equal(out.status, 0, 'git check-ignore exits 0 for .hornbook/costs.lock');
-  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+  } finally { removeFolder(repo); }
 });
 
 // DH-2768: work hb clean --archive saved, and the mark a killed hb upgrade leaves, are private to the machine.
@@ -34,5 +35,5 @@ test('the state folder .gitignore hides archived work and the mark of a running 
       { 'active.json': 1, 'ledger.json': 1, 'bin/task.mjs': 1, 'rules/archive/rule.md': 1 }, 'files that belong into Git stay visible');
     assert.deepEqual(statuses(['archive/2026-01-02/task-1.diff', 'upgrade-building.json']),
       { 'archive/2026-01-02/task-1.diff': 0, 'upgrade-building.json': 0 });
-  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+  } finally { removeFolder(repo); }
 });

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, skillBody } from '../src/build.mjs';
 import { parseNodes } from '../src/models.mjs';
@@ -16,7 +17,7 @@ const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8').replace(/\r\n/g,
 const SKILL = 'components/delivery/skills/hb-project-shape/SKILL.md';
 const SKILLS = ['hb-engineering', 'ponytail', 'hb-testing', 'hb-project-shape'];
 const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'project-shape-'));
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => removeFolder(tmp));
 
 test('AC 1: the skill file has its name, at most 40 lines, a phrase of each rule, two automated-check rules and no task id', () => {
   const text = read(SKILL);

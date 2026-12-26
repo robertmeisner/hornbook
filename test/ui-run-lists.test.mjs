@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
@@ -23,7 +24,7 @@ const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padS
 // with a run record, a launch row unless `task` is null; `running` runs Archon lists as running, each with a launch row.
 function fixture(t, { recorded = [], running = [], done = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-run-lists-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   fs.mkdirSync(path.join(dir, '.hornbook'));
   const rows = [];
   for (const r of running) rows.push({ launch: `l-${r.run}`, run: r.run, workflow: r.workflow, task: r.task });

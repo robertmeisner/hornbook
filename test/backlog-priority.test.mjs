@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ledgerTip, makeProject, task, run } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 test('priority creation, status and grooming', () => {
   const { root, project } = makeProject();
@@ -29,7 +30,7 @@ test('priority creation, status and grooming', () => {
     const findings = task(project, ['groom', '--json']).findings.filter(f => f.rule === 'no-priority');
     assert.deepEqual(findings.map(f => f.id ?? f.task), ['DH-4']);
     assert.match(JSON.stringify(findings), /no priority: set high, medium or low/);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('legacy READY without criteria is passed over', () => {
@@ -46,7 +47,7 @@ test('legacy READY without criteria is passed over', () => {
     assert.match(task(project, ['claim', 'DH-1'], { as, fail: true }), new RegExp(reason));
     assert.match(JSON.stringify(task(project, ['next', '--parallel', '1', '--json']).skipped), new RegExp(reason));
     assert.match(task(project, ['next'], { as, fail: true }), new RegExp(reason));
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('batch entries keep a priority and a bad one refuses the whole batch', () => {
@@ -75,5 +76,5 @@ test('batch entries keep a priority and a bad one refuses the whole batch', () =
       if (value) assert.match(raw, new RegExp(`^priority: ${value}$`, 'm'));
       else assert.doesNotMatch(raw, /^priority:/m);
     }
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });

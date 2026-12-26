@@ -11,6 +11,7 @@ import { statePath } from '../src/names.mjs';
 import { projectIo } from '../src/pump.mjs';
 import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdLine, holdRefusal, holdsForWorkflow, recordedQuotaDomain, recordHolds, routeHolds } from '../src/route-hold.mjs';
 import { RUN as HELP_RUN, node as retroNode, stage, useArchon } from './run-retrospective-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -282,7 +283,7 @@ fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
   else if (sub === 'get') out(JSON.parse(fs.readFileSync(f('details.json'), 'utf8'))[id]);
   process.exit(0);
 }`);
-after(() => fs.rmSync(archonRoot, { recursive: true, force: true, maxRetries: 10 }));
+after(() => removeFolder(archonRoot));
 
 function setLog(project) {
   fs.writeFileSync(path.join(STATE, 'runs.json'), JSON.stringify({ runs: [], total: 0 }));

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightReport, prepareRun } from '../src/archon.mjs';
 import { modelClassOf } from '../src/model-classes.mjs';
@@ -294,5 +295,5 @@ test('shipped profiles: with the keys set all eight resolve, and their values re
   for (const dir of [root, ...scratch]) walk(dir);
   assert.ok(files.some((f) => f.endsWith('provider-profiles.json')));
   for (const f of files) for (const s of [SENTINEL, OPENAI_SENTINEL, DAVERO_SENTINEL]) assert.equal(fs.readFileSync(f, 'latin1').includes(s), false, f);
-  for (const dir of scratch) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch) removeFolder(dir);
 });

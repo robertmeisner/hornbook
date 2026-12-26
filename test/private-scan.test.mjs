@@ -4,12 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { scanText } from '../scripts/scan-private-material.mjs';
 
 const script = fileURLToPath(new URL('../scripts/scan-private-material.mjs', import.meta.url));
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'private-scan-'));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 const put = (dir, name, body) => {
   fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
   fs.writeFileSync(path.join(dir, name), body);

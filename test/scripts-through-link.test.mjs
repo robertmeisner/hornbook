@@ -5,13 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const dir = fs.mkdtempSync(path.join(TEST_TMP, 'scripts-through-link-'));
 const link = path.join(dir, 'linked');
 fs.symlinkSync(root, link, 'junction');
-test.after(() => { fs.unlinkSync(link); fs.rmSync(dir, { recursive: true }); });
+test.after(() => { fs.unlinkSync(link); removeFolder(dir); });
 
 const start = (args, env) => {
   const { status, stdout, stderr } = spawnSync(process.execPath, args, { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, ...env } });

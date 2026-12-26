@@ -14,6 +14,7 @@ import { withPage } from '../src/ui-inspect.mjs';
 import { statePath } from '../src/names.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { TASKS_VIEW, tasksView } from '../src/ui-tasks.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { closeServer } from './ui-server-cleanup.mjs';
@@ -123,7 +124,7 @@ test('Running now labels five distinct tasks across three runs and four landing 
 
 test('the board and list follow the launched step without a console', async t => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-live-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   launch(dir, 'build-run-1');
   for (const [step, effort] of [['implement', 'low'], ['review', 'high']]) {
     const ownRuns = async () => ({ runs: [run('build-run-1', 'hornbook-task', step)] });

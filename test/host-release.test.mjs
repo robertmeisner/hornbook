@@ -12,12 +12,13 @@ import { parseNodes } from '../src/models.mjs';
 import { sha256 } from '../src/util.mjs';
 import { PLATFORM, gateWorkflow, releaseContent, writeLock, writeWorkflow, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 const parser = { checkGateRules, checkSessionRules, parseNodes };
 const base = process.env.HB_TEST_TMP ?? path.join(os.tmpdir(), 'hb-test-tmp');
 fs.mkdirSync(base, { recursive: true });
 const root = fs.mkdtempSync(path.join(base, 'host-release-'));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 
 let n = 0;
 const node = (id, keys) => `  - id: ${id}\n${Object.entries(keys).map(([k, v]) => `    ${k}: ${v}\n`).join('')}`;

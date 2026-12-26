@@ -5,12 +5,13 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { resolveAccounts } from '../src/provider-profiles.mjs';
 import * as profileStatus from '../src/profile-status.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'codex-api-key-'));
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+after(() => removeFolder(root));
 
 const KEY = 'sk-dummy-0123456789abcdefghijklmnopqrstuvwxyz';
 const OTHER = 'sk-dummy-zyxwvutsrqponmlkjihgfedcba9876543210';

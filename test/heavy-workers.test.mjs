@@ -10,6 +10,7 @@ import { DEAD_PID } from './dead-pid.mjs';
 import { landingWorkers } from '../components/backlog/lib/landing-workers.mjs';
 import { ownTestsTogether } from '../src/own-tests.mjs';
 import { suiteArgs, testConcurrency } from './run-suite.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 test('the worker budget: the only taken slot gets max(floor(cores / limit), floor(cores * 0.6)), a slot beside another the equal share (DH-1990)', () => {
@@ -27,7 +28,7 @@ test('the worker budget: the only taken slot gets max(floor(cores / limit), floo
 
 test('the worker budget counts the slot files of the lock folder; a folder it cannot read gives the equal share (DH-1990)', (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-workers-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   fs.writeFileSync(path.join(dir, heavy.slotName(2)), '{}');
   fs.writeFileSync(path.join(dir, `${heavy.slotName(1)}.tmp-1`), '{}');
   assert.equal(heavy.heavyWorkers({ cores: 20, limit: 3, dir }), 12);
@@ -41,7 +42,7 @@ test('the worker budget counts the slot files of the lock folder; a folder it ca
 // DH-2695: a lone check in slot 1 beside one more slot file, within or above the project's own limit of 3.
 function workersBeside(t, n, record) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-left-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const slot = (number, owners) => fs.writeFileSync(path.join(dir, heavy.slotName(number)), JSON.stringify({ version: 1, slot: number, project: 'p', run: 'r', ...owners }));
   slot(1, heavy.processIdentity(process.pid));
   slot(n, record);
@@ -91,7 +92,7 @@ test('a landing gets max(floor(cores / limit), floor(cores * 0.9)), and three fi
 
 test('the own test files of a landing share the landing\'s number of workers (DH-2832)', (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-landing-workers-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   // With no file to run, the helper process only reads its job, which names the budget.
   const ran = ownTestsTogether(dir, 'lane', [], { dir, held: true, env: { ...process.env, HB_HEAVY_CHECKS: '3' } });
   assert.equal(ran.unconfirmed, null);

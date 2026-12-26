@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { statePath } from '../src/names.mjs';
 import { projectIo, pumpCycle } from '../src/pump.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-10T12:00:00Z');
@@ -44,7 +45,7 @@ async function cycle({ journal, runs }) {
     launches: () => ({ tasks: [], unnamed: [] }),
   };
   await pumpCycle({ actor: ACTOR, builds: 0, grooms: 1, io, now: NOW, say: (line) => lines.push(line) });
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeFolder(dir);
   return { calls, lines };
 }
 

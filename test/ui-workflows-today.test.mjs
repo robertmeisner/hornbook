@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { LIMITS, WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { duration } from '../src/ui-flow.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { MIN, writeJournal } from './ui-workflow-helpers.mjs';
 
@@ -19,7 +20,7 @@ const link = '<a href="/p/shop/workflows?workflow=hornbook-selftest">1 diagnosti
 
 async function strip(t, rows, list = LIMITS.list) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-today-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   writeJournal(dir, { root: dir }, rows);
   const ctx = { now: midnight + 3 * MIN, limits: { ...LIMITS, list }, ownRuns: async () => ({ runs: [] }) };
   // No matching list rows or installed definitions, so only the strip requests records.

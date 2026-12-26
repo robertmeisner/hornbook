@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { checkRun, observeQuotaStop, quotaStopsFor, quotaWatcher, withRecordLock } from '../src/archon.mjs';
@@ -247,7 +248,7 @@ for (const [ids, held] of [[['two-accounts'], false], [['two-accounts', 'second'
       }
     } finally {
       for (const [f, bytes] of Object.entries(saved)) fs.writeFileSync(f, bytes);
-      fs.rmSync(path.join(rel, 'provider-profiles'), { recursive: true, force: true });
+      removeFolder(path.join(rel, 'provider-profiles'));
       fs.rmSync(path.join(rel, 'provider-profiles.json'), { force: true });
     }
   });

@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
 import { writeJson } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { guideText } from './guide-text.mjs';
@@ -33,7 +34,7 @@ const own = git('rev-parse', 'HEAD');
 git('update-ref', 'refs/remotes/origin/hb/task/DH-2', base);
 git('update-ref', 'refs/remotes/origin/hb/task/T-2', own);
 git('update-ref', 'refs/remotes/origin/hb/task/T-3', base);
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 
 const taskOf = (id, derived = {}, meta = {}) => ({
   id,

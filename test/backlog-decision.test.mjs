@@ -5,6 +5,7 @@ import test from 'node:test';
 import { runSync } from '../components/backlog/task.mjs';
 import { resumeDecision, buildBatch } from '../src/archon.mjs';
 import { fixtures, git, importCommits, run, task, tmp, writeJsonFile, commitOnTaskBranch, refine } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 const version = 'a'.repeat(64);
 const question = 'coordinator: Which interpretation?';
@@ -143,7 +144,7 @@ test('malformed owner proof cannot record or confer an appointment', () => {
       push({ 'receipts/_global/bad-appointment.json': JSON.stringify(appointment) });
       assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, []);
     }
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { removeFolder(root); }
 });
 
 test('appointment counts later code adjudications but not earlier unauthorized decisions', () => {

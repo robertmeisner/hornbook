@@ -7,6 +7,7 @@ import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { readAbout } from '../src/workflow-about.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { OFFLINE_COMPONENTS } from './offline-components.mjs';
@@ -23,7 +24,7 @@ test('the example on the operational workflows page builds into a release as a p
   assert.doesNotMatch(example, /^\s+(prompt|loop|command):/m, 'the example is bash-only');
 
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-ops-workflow-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   writeFile(path.join(dir, 'harness/ops-workflows', name, `${name}.yaml`), `${example}\n`);
   // The skills the removed ponytail component would ship, as local stand-ins, for the rules the shipped workflows inline.
   const standIns = skillsComponent(path.join(dir, 'skill-stand-ins'), ['ponytail']);

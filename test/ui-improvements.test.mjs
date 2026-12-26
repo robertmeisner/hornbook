@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { git, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { boxFor, install, optionsFor, output, readyUrl, readAt, readPage, startUi } from './ui-page-helpers.mjs';
 import { statePath } from '../src/names.mjs';
@@ -269,7 +270,7 @@ function outsideDetails(html) {
 // In-process: an empty journal folder and a fake pinned read answering `entries` and no tasks.
 function viewOf(entries, t, { halfLifeDays, tasks = [] } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-improvements-view-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const read = (args) => (args[0] === 'optimise' ? { entries, halfLifeDays } : { tasks });
   return improvementsView({ key: 'shop', dir: path.join(root, 'project'), ledger: 'abc123' }, { read });
 }
@@ -404,7 +405,7 @@ test('open: a row opens to the full card with its option, id, facts and evidence
 // DH-1476: a throwaway project folder whose journal the test fills with recordRun.
 function journalDir(t) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-improvements-journal-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const dir = path.join(root, 'project');
   fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
   return { dir, box: { root } };
@@ -533,14 +534,14 @@ test('cards: at most 8 suggestions newest run first, at most 4 lessons, a failed
   assert.deepEqual(shows, ['DH-1', 'DH-2', 'DH-3', 'DH-4']);
   improvementsView(project, { read });
   assert.deepEqual(shows.slice(4), ['DH-2'], 'a reload at the same revision reads again only the lesson that failed');
-  fs.rmSync(root, { recursive: true, force: true });
+  removeFolder(root);
 });
 
 // DH-1504: the Lessons card reads and shows its first 4 open tasks; the rest are title and link only in one closed counted fold.
 test('lessons cap: with 40 open improvement tasks 4 items sit outside one closed fold of the other 36 task links, after only 4 show reads', (t) => {
   const tasks = Array.from({ length: 40 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Task ${i + 1}`, stage: 'IDEA', labels: ['improvement'] }));
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'ui-improvements-lessons-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const shows = [];
   const read = (args) => {
     if (args[0] === 'optimise') return { entries: [] };

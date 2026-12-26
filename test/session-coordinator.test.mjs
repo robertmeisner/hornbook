@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { coordinatorOf } from '../src/session.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 test('upgrade notices prefer the current coordinator within role_defaults only', (t) => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-coordinator-'));
-  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  t.after(() => removeFolder(project));
   const config = path.join(project, 'backlog/config.yml');
   const task = path.join(project, 'backlog/tasks/old.md');
   fs.mkdirSync(path.dirname(task), { recursive: true });

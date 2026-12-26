@@ -6,11 +6,12 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { objectReader } from '../scripts/export-public-history.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const script = fileURLToPath(new URL('../scripts/export-public-history.mjs', import.meta.url));
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'continue-history-'));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 
 // Private-looking values are joined at run time so this file itself scans clean.
 const NAME = 'qzjdoe';
@@ -258,7 +259,7 @@ test('it stops for a list or a commit map inside the private repository, read or
     stopped(go({ map: list(MAP, stray) }), reason);
     stopped(go({ out: path.join(stray, 'new.tsv') }), reason);
     for (const option of ['--leave-out', '--public-files', '--messages']) stopped(go({ extra: [option, list([], stray)] }), reason);
-  } finally { fs.rmSync(stray, { recursive: true }); }
+  } finally { removeFolder(stray); }
 });
 
 test('it stops for a list it cannot use and names the line, never the text', () => {

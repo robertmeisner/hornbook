@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
 import { parseArgs } from 'node:util';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { treeHash } from '../src/util.mjs';
 
@@ -40,7 +41,7 @@ before(async () => {
   install(p, (await buildRelease(p)).dir);
   run(p, 'add', '.'); run(p, 'commit', '-qm', 'first release');
 });
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => removeFolder(tmp));
 
 // The copy's own modules are loaded: hb takes the checkout its code runs from as the source it may release.
 async function fixture(name = `own-${++count}`) {

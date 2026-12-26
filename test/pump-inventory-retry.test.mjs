@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pumpCycle, pumpStartResult } from '../src/pump.mjs';
 import { inventoryRefusal, taskLaunchInventory } from '../src/task-launch.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-15T12:00:00Z');
@@ -113,7 +114,7 @@ test('the refusal with the register hint stops claiming at once', async () => {
 
 // taskLaunchInventory on a temporary Git project, as test/dh-1326-unregistered-inventory.test.mjs does.
 const project = fs.mkdtempSync(path.join(TEST_TMP, 'inventory-retry-'));
-test.after(() => fs.rmSync(project, { recursive: true, force: true }));
+test.after(() => removeFolder(project));
 assert.equal(spawnSync('git', ['init', '-q', project], { windowsHide: true }).status, 0);
 const row = { id: 'run-1', workflow_name: 'hornbook-task', status: 'completed', working_path: project };
 

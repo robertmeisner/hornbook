@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 // A namespace import, so the hold cases run (and show their defect) on a tree without pacedAccounts.
 import * as admission from '../src/launch-admission.mjs';
@@ -18,7 +19,7 @@ import { holdRefusal, holdsForWorkflow, recordHolds } from '../src/route-hold.mj
 import { hashFile, sha256, writeFile, writeJson } from '../src/util.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'codex-account-'));
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+after(() => removeFolder(root));
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const NOW = Date.parse('2026-12-14T09:00:00Z');

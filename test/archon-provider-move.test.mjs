@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { activeRelease, allRunsJson, archonEnv, archonJson, engineListings, homeDay, launchEnv, retireSettledRun, runHomeFor, runsReader, staleReport, updateCostRecord } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -333,7 +334,7 @@ test('hb run --wait settles a pre-cutover run found in the legacy home after a s
     assert.ok(lines.some((l) => l.run === run && l.verdict === 'passed' && l.release === legacy.id), lines.join('\n'));
   } finally {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    fs.rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   }
 });
 
@@ -416,7 +417,7 @@ test('real engines: a shared home fails workflow validation on the provider prot
   assert.ok(validate(sourceBin(PIN), newHome, project).ok);
   assert.equal(JSON.parse(fs.readFileSync(path.join(newHome, ...PROVIDER_RECEIPTS, 'provider-claude/receipt.json'), 'utf8')).descriptor.protocol, 8);
   assert.deepEqual(before, [sha256(sourceBin('0.14.0')), sha256(sourceBin(PIN))]);
-  fs.rmSync(root, { recursive: true, force: true });
+  removeFolder(root);
 });
 
 test('real engines: a pre-routing 0.14.0 run stays in the legacy home, and a post-cutover read finds it there by id', { skip: !REAL || !have('0.14.0') || !have(PIN) }, () => {
@@ -465,6 +466,6 @@ test('real engines: a pre-routing 0.14.0 run stays in the legacy home, and a pos
     console.error(`provider-move legacy run: ${JSON.stringify(evidence)}`);
   } finally {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    fs.rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   }
 });

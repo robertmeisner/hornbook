@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -10,7 +11,7 @@ import { transcriptFolder } from '../src/evidence.mjs';
 import { hashFile, sha256, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-coverage-'));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 const home = path.join(root, 'home');
 const env = { HOME: home, USERPROFILE: home, HB_HOME: home, ARCHON_HOME: path.join(home, 'archon'),
   CODEX_HOME: path.join(home, '.codex'), PATH: '/usr/bin:/bin', ...process.platform === 'win32' && { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } };

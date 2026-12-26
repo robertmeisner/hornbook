@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 import { git, makeProject, setup } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { cleanPlan } from '../src/clean.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -19,7 +20,7 @@ const RUNS = path.join(TEST_TMP, 'runs.json');
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 // Baseline checkouts count only under the system temporary folder.
 const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-clean-progress-test-'));
-after(() => fs.rmSync(TEMP, { recursive: true, force: true }));
+after(() => removeFolder(TEMP));
 
 // The fake Archon: a link to node under tools/archon that prints the run list of this test.
 placeStandIn(path.join(HOME, '.dev-harness/tools/archon/test', EXE));

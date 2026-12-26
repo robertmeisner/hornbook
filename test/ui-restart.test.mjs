@@ -12,6 +12,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, projectArg, spacedProject, install, openConsole, optionsFor, output, pageUrl, until } from './ui-workflow-helpers.mjs';
@@ -130,7 +131,7 @@ test('restart ends and collects a run-list child still running before execve', a
   const started = () => (fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : []);
   t.after(() => {
     for (const pid of started()) { try { process.kill(pid, 'SIGKILL'); } catch { /* already ended */ } }
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeFolder(scratch);
   });
   const seen = [];
   const execve = () => { for (const pid of started()) { try { process.kill(pid, 0); seen.push([pid, 'alive']); } catch (e) { seen.push([pid, e.code]); } } };

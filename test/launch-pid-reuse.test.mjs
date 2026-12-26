@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { launchesInProgress } from '../src/activation.mjs';
 import { statePath } from '../src/names.mjs';
@@ -29,7 +30,7 @@ test('an old log whose process number now names a newer program holds no place',
     const hourAgo = new Date(Date.now() - 3600000);
     fs.utimesSync(log, hourAgo, hourAgo);
     assert.deepEqual(launchesInProgress(dir), []);
-  } finally { proc.kill(); await exited; fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { proc.kill(); await exited; removeFolder(dir); }
 });
 
 test('a log written after its live process started still counts', async () => {
@@ -40,5 +41,5 @@ test('a log written after its live process started still counts', async () => {
     const name = `last-run-${proc.pid}.log`;
     fs.writeFileSync(path.join(statePath(dir), name), 'starting\n');
     assert.deepEqual(launchesInProgress(dir), [{ name, pid: proc.pid }]);
-  } finally { proc.kill(); await exited; fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { proc.kill(); await exited; removeFolder(dir); }
 });

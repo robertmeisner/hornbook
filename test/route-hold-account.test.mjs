@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { prepareRun } from '../src/archon.mjs';
 import { loadManifest } from '../src/manifest.mjs';
@@ -194,7 +195,7 @@ test('a launch through hb on the other login starts, and the limited login is re
     execution: { binding: { provider, model: { requested: model } } } }] });
   const prep = prepareRun(p, 'demo', '', { noWorktree: true, profile: 'claude-subscription' });
   assert.equal(prep.profile.id, 'claude-subscription');
-  fs.rmSync(prep.where[prep.where.indexOf('--workflow-source') + 1], { recursive: true, force: true });
+  removeFolder(prep.where[prep.where.indexOf('--workflow-source') + 1]);
   let refusal = '';
   assert.throws(() => prepareRun(p, 'demo', '', { noWorktree: true, profile: 'claude-personal' }), (e) => (refusal = e.message, true));
   assert.ok(refusal.startsWith(`nothing launched: ${route} is held`), refusal);

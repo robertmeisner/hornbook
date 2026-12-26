@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
 import { acquireHeavyCheckSync, lockDirectory, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { wayOut } from '../src/session.mjs';
@@ -67,7 +68,7 @@ before(async () => {
   git(work, 'fetch', '-q', 'origin');
   template = { work, bare };
 });
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+after(() => removeFolder(tmp));
 
 // A fresh copy of the template with its own bare origin (local clones: DH-1250).
 function checkout(name) {

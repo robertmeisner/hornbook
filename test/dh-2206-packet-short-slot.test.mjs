@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { acquireHeavyCheckSync, lockDirectory, slotName, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { packetResults } from '../src/packet-commands.mjs';
@@ -33,7 +34,7 @@ function fixture(t, files = {}, limit = '3') {
   t.after(() => {
     for (const h of held) h.releaseSync();
     process.env = previous;
-    fs.rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   });
   return { project, head: git(project, 'rev-parse', 'HEAD'), held, dir: lockDirectory() };
 }

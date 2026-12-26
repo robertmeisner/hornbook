@@ -3,6 +3,7 @@
 // test/fixtures/archon/engines.json so `node scripts/ci-prepare.mjs` can stage the same bytes a fresh runner lacks.
 // The prepared provider receipts live beside an engine in the source store (tools/archon/<version>/plugins), which the
 // test runner hands the test process as HB_TEST_SOURCE_STORE; a test copies only the same-tag receipt it needs.
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,7 +60,7 @@ export function recoveryRoot(t) {
   recoveryRoots.add(root);
   t.after(() => {
     recoveryRoots.delete(root);
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+    removeFolder(root);
   });
   return root;
 }

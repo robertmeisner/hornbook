@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { costStateTotals, fillResumedSteps, lastCostState, resumedStepUsage, usageDifference } from '../src/transcript-usage.mjs';
 
@@ -75,4 +76,4 @@ test('a missing row, a missing source, a skipped line or a negative difference l
   assert.equal(resumedStepUsage({ folder, sessionId: 's-fix', sourceSessionId: 's-impl' }).costUsd, 6.569658);
 });
 
-test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+test.after(() => removeFolder(folder));

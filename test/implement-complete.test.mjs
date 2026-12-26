@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonCommand } from './fixture-archon-command.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { readRunInput, runInputLine } from '../src/archon.mjs';
 import { buildRelease } from '../src/build.mjs';
@@ -488,7 +489,7 @@ test('the real final gate stops before checks on incomplete source', () => {
     assert.equal(fs.existsSync(marker), true);
   } finally {
     config('node -e "process.exit(0)"');
-    fs.rmSync(fixture, { recursive: true, force: true });
+    removeFolder(fixture);
   }
 });
 

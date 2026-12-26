@@ -2,10 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { lockDirectory, processStart, slotName } from '../components/backlog/lib/heavy-checks.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 export function placeFolder(t, home) {
   const dir = lockDirectory({ HB_HOME: home });
-  const clear = () => fs.rmSync(dir, { recursive: true, force: true });
+  const clear = () => removeFolder(dir);
   t.after(clear);
   fs.mkdirSync(dir, { recursive: true });
   const me = { pid: process.pid, start: processStart(process.pid) };

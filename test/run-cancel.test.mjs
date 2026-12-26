@@ -12,6 +12,7 @@ import { localSocket } from '../src/local-socket.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
 import { armStallDump } from './stall-dump.mjs';
@@ -663,7 +664,7 @@ test('cancellation refuses a stale supervisor identity without signalling its re
 test('cancelling a paused run started on another computer names check, its worktree, the abandon command for its home and retire', async (t) => {
   const engine = engineHome('test');
   fs.mkdirSync(engine, { recursive: true });
-  t.after(() => fs.rmSync(engine, { recursive: true, force: true }));
+  t.after(() => removeFolder(engine));
   const wt = path.join(root, 'paused-worktree');
   state([{ id: UUID, workflow_name: 'hornbook-task', status: 'paused', working_path: wt }]);
   fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ launch: 'gone', run: UUID, host: 'another-computer', token: randomBytes(12).toString('hex') }) + '\n');

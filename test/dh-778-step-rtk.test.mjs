@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { prepareRun } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -17,7 +18,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'step-rtk-'));
-after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
+after(() => removeFolder(root));
 const home = path.join(root, 'home');
 const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));

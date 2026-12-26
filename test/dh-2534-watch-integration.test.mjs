@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { recordLockHolder } from '../src/archon.mjs';
 import { readInFlight, watchAll } from '../src/waiting.mjs';
 import { git, tmp } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 
 const id = 'landing-1', ref = 'refs/hb/record/' + id;
 const terminal = { id, workflow_name: 'hornbook-integrate', user_message: 'DH-1', status: 'completed' };
@@ -14,7 +15,7 @@ const orphan = { ...terminal, status: 'running', metadata: { execution_owner: { 
 
 function fixture(t) {
   const project = tmp();
-  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  t.after(() => removeFolder(project));
   git(project, 'init', '-q');
   git(project, 'config', 'maintenance.auto', 'false');
   git(project, 'config', 'gc.auto', '0');

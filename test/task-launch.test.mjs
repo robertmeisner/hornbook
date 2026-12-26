@@ -7,11 +7,12 @@ import { git, task } from './backlog-helpers.mjs';
 import { admitBuild } from '../src/launch-reservations.mjs';
 import { appendRunsLine, checkBuildCapacity, resolveTaskLaunch } from '../src/archon.mjs';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture, removeLaunchRoot } from './launch-fixture.mjs';
 
-test('launch cleanup retries handle locks only and surfaces persistent errors', async () => {
+test('launch cleanup retries handle locks only and surfaces persistent errors', async t => {
   let waits = 0;
   const pause = ms => { assert.equal(ms, 50); waits++; };
   const remove = (root, options) => {
@@ -22,12 +23,23 @@ test('launch cleanup retries handle locks only and surfaces persistent errors', 
   };
   await removeLaunchRoot('fixture', remove, pause);
   assert.equal(waits, 3);
-  for (const code of ['EIO', 'EBUSY']) {
+  const system = process.platform;
+  const on = platform => Object.defineProperty(process, 'platform', { value: platform });
+  t.after(() => on(system));
+  for (const [platform, code] of [['linux', 'EIO'], ['win32', 'EIO'], ['linux', 'EBUSY']]) {
+    on(platform);
     waits = 0;
     const failure = Object.assign(new Error(code), { code });
     await assert.rejects(removeLaunchRoot('fixture', () => { throw failure; }, pause), error => error === failure);
     assert.equal(waits, code === 'EIO' ? 0 : 10);
   }
+  // Windows: a folder held to the end is named in one line, and the case keeps its own result (DH-2993).
+  on('win32');
+  waits = 0;
+  const { mock } = t.mock.method(process.stderr, 'write', () => true);
+  await removeLaunchRoot('fixture', () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); }, pause);
+  assert.equal(waits, 10);
+  assert.deepEqual(mock.calls.map(call => call.arguments[0]), ['cannot remove the temporary folder fixture: EBUSY\n']);
 });
 
 test('linked grooms overlap before listing and restore the public ref', async t => {
@@ -201,7 +213,7 @@ test('last place stays available when a build is named and confirmed during inve
 
 test('macOS waits for a live launch and takes its lock after exit without procfs', t => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'launch-ps-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const file = path.join(root, 'delivery.lock');
   let state = 'S+';
   const readProcess = pid => lockProcess(pid, { platform: 'darwin', ps(command, args) {
@@ -231,7 +243,7 @@ const winOptions = { platform: 'win32', systemRoot: 'D:\\Windows' };
 
 test('Windows waits for another launch until its owner releases the lock', t => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'launch-win-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const file = path.join(root, 'delivery.lock');
   const probe = () => ({ status: 0, stdout: process.pid + ' ' + creation + '\r\n' });
   const readProcess = pid => lockProcess(pid, { ...winOptions, probe });
@@ -273,7 +285,7 @@ test('Windows checks PID and full UTC precision, caching successful self reads o
 
 test('Windows preserves uncertain owners and takes over only absence or exact PID reuse', t => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'launch-win-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const file = path.join(root, 'delivery.lock');
   for (const identity of [null, '', 'bad', creation.replace('Z', '')])
     assert.ok(lockRecord(file, 'DH-2', 'codex:w2', () => ({ ...windows, identity })).blocked);
@@ -312,7 +324,7 @@ test('Windows holder probes share the launch wait budget', async t => {
     return { status: 0, stdout: process.ppid + ' ' + creation };
   };
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'launch-budget-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeFolder(root));
   const file = path.join(root, 'delivery.lock');
   const { current, body } = lockRecord(file, 'DH-2', 'codex:w2', () => windows);
   const held = { ...JSON.parse(body), task: 'DH-1', pid: process.ppid, kind: 'launch' };

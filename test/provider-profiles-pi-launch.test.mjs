@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { preflightReport, prepareRun } from '../src/archon.mjs';
@@ -95,7 +96,7 @@ function launch(vendor, values) {
   const source = run.result?.where?.[run.result.where.indexOf('--workflow-source') + 1];
   const written = [...filesUnder(fixture.root), ...(source ? filesUnder(source) : [])];
   const leaked = leaks(written);
-  if (source) fs.rmSync(source, { recursive: true, force: true });
+  if (source) removeFolder(source);
   return { ...fixture, ...run, written, leaked };
 }
 

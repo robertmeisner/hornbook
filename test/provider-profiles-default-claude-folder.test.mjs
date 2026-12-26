@@ -5,12 +5,13 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { resolveAccounts } from '../src/provider-profiles.mjs';
 import { sha256 } from '../src/util.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'default-claude-folder-'));
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+after(() => removeFolder(root));
 
 const PROFILE = { accounts: { claude: { claudeConfigDir: '~/.claude' } } };
 const digest = (uuid) => sha256(`claude-account\0${uuid}`);

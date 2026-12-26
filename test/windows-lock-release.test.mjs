@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { acquireDeliveryLock, lockRecord } from '../src/task-launch.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const windows = () => ({ platform: 'win32', state: 'live', identity: '2026-12-07T12:34:56.1234567Z' });
@@ -10,7 +11,7 @@ const unknown = { platform: 'win32', state: 'unknown' };
 
 function fixture(t, name) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-win-release-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const file = path.join(dir, name);
   const held = lockRecord(file, 'DH-1', 'codex:w1', windows, name === 'admission.lock' ? 'admission' : 'launch');
   const next = lockRecord(file, 'DH-2', 'codex:w2', windows);

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { manifestPath, statePath } from '../src/names.mjs';
 import { LIMITS, WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
@@ -21,7 +22,7 @@ let n = 0;
 function fixture(t, { lane = null, closed = [], journal = [], release, history } = {}) {
   const dir = path.join(TEST_TMP, `landing-${process.pid}-${++n}`);
   fs.mkdirSync(dir, { recursive: true });
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const write = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value)); };
   if (lane) write(statePath(dir, 'integration', 'lane', 'current.json'), lane);
   closed.forEach((l) => write(statePath(dir, 'integration', 'lane', l.id, 'lane.json'), l));

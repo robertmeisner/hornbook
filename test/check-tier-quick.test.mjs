@@ -430,7 +430,7 @@ for (const [input, reader, edit, pattern, diagnostic] of missedReaders) {
       readersFixture = fixture({ [QUICK_ONLY]: true });
       copyRunnerImports(readersFixture);
       for (const file of ['src', 'bin', 'components', 'docs', 'package.json', 'README.md',
-        ...['backlog-helpers', 'release-fixture', 'guide-text', 'path-tools', 'temp-root', 'test-root', 'run-suite', 'process-leaks', 'stand-in-binary',
+        ...['backlog-helpers', 'release-fixture', 'guide-text', 'path-tools', 'remove-folder', 'temp-root', 'test-root', 'run-suite', 'process-leaks', 'stand-in-binary',
           ...missedReaders.map(([, name]) => `${name}.test`)].map((name) => `test/${name}.mjs`)]) {
         fs.cpSync(path.join(repo, file), path.join(readersFixture, file), { recursive: true });
       }

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { parse } from './ui-live-dom.mjs';
 import { statePath } from '../src/names.mjs';
@@ -65,7 +66,7 @@ test('DH-2277 #3: Workflows pulses while a landing is open, counts its runs and 
 
 test('DH-1979 #2: the server reads the open landing\'s tasks from the lane state the landing page reads', (t) => {
   const dir = path.join(TEST_TMP, `ui-sidebar-cues-${process.pid}`);
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   assert.equal(landingOf({ dir }), null, 'no open landing: nothing');
   const file = statePath(dir, 'integration', 'lane', 'current.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });

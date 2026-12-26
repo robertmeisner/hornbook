@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -14,7 +15,7 @@ const HEADING = 'What hb does and what you decide';
 
 test('both shipped copies hold the table, the habits and the rule for scripts in one section, and the playbook leads there', async (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'coordinator-balance-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const component = (name) => ({ type: 'local', path: path.join(REPO, 'components', name) });
   const { codexSkills } = readJson(path.join(REPO, 'profiles/default/hornbook.json')).components.delivery;
   writeJson(path.join(dir, 'harness.json'), {

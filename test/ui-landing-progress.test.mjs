@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath } from '../src/names.mjs';
 import { pumpLock } from '../src/pump.mjs';
@@ -15,7 +16,7 @@ const result = { head, at: ago(10), timing, checks: { test: 'test' }, records: [
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'landing-progress-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   fs.mkdirSync(path.join(dir, '.git'));
   const write = (name, data) => {
     const file = statePath(dir, name);

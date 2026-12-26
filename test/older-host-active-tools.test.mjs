@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { importHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
@@ -18,7 +19,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 // (a wrapper-folder bin such as pi/pi) is recorded by the current hb through the historical-recovery route.
 // DH-2152: a failed or cancelled one is too, with a plain --wait or --check.
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'older-host-tools-'));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+test.after(() => removeFolder(root));
 
 const platform = `${process.platform}-${process.arch}`;
 const home = path.join(root, 'home');

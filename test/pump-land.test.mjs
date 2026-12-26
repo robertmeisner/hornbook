@@ -14,6 +14,7 @@ import * as laneApi from '../src/lane.mjs';
 import { git } from '../src/util.mjs';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { toolPath, hostPlatform } from '../src/tools.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
@@ -1156,7 +1157,7 @@ test('only a landing that finishes during the rest starts the next cycle before 
 test('three backlog wakes leave both scheduled cycles intact, including beside a landing', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'pump-rest-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   const init = git(dir, 'init', '-q');
   assert.ok(init.ok, init.stderr);
   const ref = path.join(dir, '.git/refs/remotes/origin/hb/backlog');

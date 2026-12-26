@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { git, makeProject } from './backlog-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { cleanPlan, cleanRemove, formatClean, leftovers } from '../src/clean.mjs';
 import { deliver } from '../src/deliver.mjs';
@@ -21,7 +22,7 @@ const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 // Folders named as an older release named them stand under the system temporary folder, where the gate makes its own.
 const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-clean-baseline-test-'));
 const made = [TEMP];
-after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
+after(() => { for (const dir of made) removeFolder(dir); });
 
 // The fake Archon: a link to node under tools/archon that prints the run list of this test.
 fs.mkdirSync(path.join(HOME, '.dev-harness/tools/archon/test'), { recursive: true });

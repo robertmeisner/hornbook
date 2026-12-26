@@ -6,11 +6,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as shared from '../src/ui-inspect.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // Chrome adds its own directory and SingletonSocket to TMPDIR on Linux.
 export const BROWSER_TMP = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP, 'b'));
-process.on('exit', () => fs.rmSync(BROWSER_TMP, { recursive: true, force: true, maxRetries: 10 }));
+process.on('exit', () => removeFolder(BROWSER_TMP));
 
 // The browser to draw with: HB_TEST_UI_BROWSER, a known name on PATH, else the newest Playwright headless shell under the
 // account's home. Returns { binary } or { binary: null, reason }; a HB_TEST_UI_BROWSER that names no file throws.
@@ -35,7 +36,7 @@ export function findFullBrowser(env = process.env) {
 export async function openBrowser(binary, { commandMs = 30000, software3d = false, isolateSites = false } = {}) {
   // The driver spawns synchronously. Restore the test environment before yielding.
   const tmp = fs.mkdtempSync(path.join(BROWSER_TMP, 'd-'));
-  const cleanup = () => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10 });
+  const cleanup = () => removeFolder(tmp);
   const previous = process.env.TMPDIR;
   let opening;
   try {

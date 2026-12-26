@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { install, readActive } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
@@ -195,7 +196,7 @@ test('fresh adoption and upgrade install the router and reachable references on 
         assert.ok(!existsSync(path.join(root, 'obsolete-layout.md')), 'obsolete owned guidance removed');
       }
     }
-  } finally { rmSync(scratch, { recursive: true, force: true }); }
+  } finally { removeFolder(scratch); }
 });
 
 test('AC2: the documented example parses whole and round-trips byte for byte', () => {
@@ -348,7 +349,7 @@ test('AC3: documented scratch snapshots refresh without retaining deleted tasks 
     assert.equal(readFileSync(sentinel, 'utf8'), 'project stays');
     assert.equal(readFileSync(path.join(first, 'backlog/tasks/stale.md'), 'utf8'), 'old task');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   }
 });
 

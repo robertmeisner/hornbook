@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { launchesInProgress } from '../src/activation.mjs';
 import { statePath } from '../src/names.mjs';
@@ -22,19 +23,19 @@ test('a launch whose log records that Archon exited is not in progress, though i
   const project = launch(`${head}archon exited 1\n`);
   try {
     assert.deepEqual(launchesInProgress(project), []);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test('the exit line is found after more than 256 KiB of output', () => {
   const project = launch(`${head}${'Archon output line\n'.repeat(20000)}archon exited 1\n`);
   try {
     assert.deepEqual(launchesInProgress(project), []);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });
 
 test('the same log without the exit line still holds', () => {
   const project = launch(head);
   try {
     assert.deepEqual(launchesInProgress(project), [{ name: NAME, pid: process.pid }]);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
 });

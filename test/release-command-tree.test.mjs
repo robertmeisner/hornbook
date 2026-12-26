@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as runner from '../src/release.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const actor = 'codex:release-test';
@@ -43,7 +44,7 @@ for (const stage of ['checks', 'after', 'success-after', 'failed-shell', 'draine
     // Only the helper with this private stop file responds. Never signal a recorded PID.
     fs.writeFileSync(ready + '.stop', '');
     if (fs.existsSync(ready)) await confirmExit(read(ready).pid);
-    fs.rmSync(tmp, { recursive: true, force: true });
+    removeFolder(tmp);
   });
   fs.writeFileSync(helper, `import fs from 'node:fs';
 import { fork } from 'node:child_process';

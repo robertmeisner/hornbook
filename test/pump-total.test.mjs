@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { launchingTasks, pumpCycle, reexecPump } from '../src/pump.mjs';
 import { reexecContinuous } from '../src/pump-continuous.mjs';
 import { statePath } from '../src/names.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-09T12:00:00Z');
@@ -112,7 +113,7 @@ test('a restarted pump waits for an ambiguous launch', async (t) => {
       await p.cycle({ total: 1, builds: 1, grooms: 1 });
       assert.deepEqual(p.actions(), []);
       assert.ok(p.lines.some((l) => l.includes('--total 1') && l.includes('launching L')), p.lines.join('\n'));
-    } finally { fs.rmSync(project, { recursive: true, force: true }); }
+    } finally { removeFolder(project); }
   });
   await t.test('an unattributed active run holds the place', async () => {
     const p = fake({ runs: Object.assign([], { unattributed: ['u1'] }), ready: ['B'], refining: ['R'] });
@@ -150,7 +151,7 @@ test('the total option', async () => {
     const land = hb('--total', '1', '--land');
     assert.notEqual(land.status, 0);
     assert.match(land.stderr, /--total cannot go with --land/);
-  } finally { fs.rmSync(project, { recursive: true, force: true }); }
+  } finally { removeFolder(project); }
   const argv = [];
   const spawn = (cmd, a) => { argv.push(a); return child(); };
   await reexecPump('/p', { actor: ACTOR, builds: 1, grooms: 1, total: 1, cycles: 2 }, spawn);

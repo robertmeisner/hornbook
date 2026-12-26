@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { expandRounds } from '../src/build.mjs';
 import * as archon from '../src/archon.mjs';
@@ -79,7 +80,7 @@ test('coverage accepts the separate fields and an exact joined reference, and re
       assert.match(refused.stderr, /malformed coverage/);
       assert.equal(fs.existsSync(path.join(dir, 'art/reviews/01.json')), false, 'nothing is saved');
     }
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 test('answers per criterion are saved, recorded and compared, and never stop a build', () => {
@@ -120,7 +121,7 @@ test('answers per criterion are saved, recorded and compared, and never stop a b
     const review = save(output);
     assert.deepEqual(reviewProblems([node], [review], events(output), run, output.policy), []);
     assert.equal('criteria' in receiptOf(review), false);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeFolder(dir); }
 });
 
 test('a gate routes advice-only forward and a blocker to repair', () => {

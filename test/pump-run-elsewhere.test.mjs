@@ -7,13 +7,14 @@ import test from 'node:test';
 import { inventoryRuns, pumpCycle } from '../src/pump.mjs';
 import { runsElsewhere } from '../src/run-elsewhere.mjs';
 import { statePath, storePath } from '../src/names.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-16T12:00:00Z');
 const at = (minutesAgo) => new Date(NOW - minutesAgo * 60000).toISOString();
 const ACTOR = 'claude:coordinator';
 const ROOT = path.join(TEST_TMP, 'pump-run-elsewhere');
-test.after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
+test.after(() => removeFolder(ROOT));
 
 // This project, another project whose run log holds `records`, and an hb home whose projects list names both
 // (`list` replaces the list file's text). Returns the inventory read with the reader bound to that hb home.

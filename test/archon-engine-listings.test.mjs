@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { allRunsListing, engineListings, forgetSavedListing, otherEngineTaskRows, runMarks, startRunsListing } from '../src/archon.mjs';
 import { engineHome } from '../src/archon-home.mjs';
@@ -80,7 +81,7 @@ function fixture({ aStatus = 'completed', third = false, aTotal = 1 } = {}) {
   const calls = (v) => { try { return fs.readFileSync(path.join(root, `calls-${v}`), 'utf8').length; } catch { return 0; } };
   const restore = () => {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    fs.rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   };
   return { project, base, runs, calls, pin, restore };
 }
@@ -314,7 +315,7 @@ test('on Windows a log that holds something leaves a home without marks, so no s
     put(path.join(home, 'archon.db-wal'), 'log');
     assert.equal(runMarks(home, 'win32'), null);
     assert.deepEqual(names('linux'), ['archon.db', 'archon.db-wal']);
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  } finally { removeFolder(home); }
 });
 
 test('a run that goes on in an older home shows as running at once, whichever way its database or log changed', () => {

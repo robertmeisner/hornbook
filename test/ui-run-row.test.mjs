@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { setEnv } from './archon-homes-fixture.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { RUN_HEADERS, runCells, settledRow, taskRunsTable } from '../src/ui-run-row.mjs';
 import { duration } from '../src/ui-flow.mjs';
@@ -25,7 +26,7 @@ const EXACT = '9 Dec 2026, 04:10 UTC';
 // DH-7 at AT after 9 min 35 s.
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-run-row-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeFolder(dir));
   fs.mkdirSync(path.join(dir, '.hornbook'));
   const artifacts = path.join(dir, 'artifacts', SETTLED);
   fs.mkdirSync(artifacts, { recursive: true });

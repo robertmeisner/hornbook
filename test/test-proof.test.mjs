@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { isTestPath, testChanges } from '../components/workflows/.shared/test-changes.mjs';
+import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -195,7 +196,7 @@ test('gate.mjs test-changes passes when every entry is named in the review advic
   const nothing = gate(none);
   assert.equal(nothing.status, 0, nothing.stderr);
   assert.match(nothing.stdout, /test changes: nothing to account for/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeFolder(dir);
 });
 
 // DH-1343 (GitHub issue #109): the review schema gives each advice item an `id`, and a reviewer may put the entry's id there.
@@ -223,7 +224,7 @@ test('gate.mjs test-changes counts an advice item whose id field names the entry
   assert.equal(unnamed.status, 1);
   assert.doesNotMatch(unnamed.stderr, /T1 removed-test/);
   assert.match(unnamed.stderr, /T2 removed-test test\/a\.test\.mjs:9/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeFolder(dir);
 });
 
 // DH-2378: a reviewer may name test changes as a range (T5–T9, T5-T9, T5 to T9); the gate reads it as naming every id in it.
@@ -247,5 +248,5 @@ test('gate.mjs test-changes counts an id inside a range of ids in the advice, an
   assert.match(outside.stderr, /not named in the last review's advice/);
   assert.match(outside.stderr, /T8 removed-test test\/a\.test\.mjs:8/);
   assert.doesNotMatch(outside.stderr, /T[567] removed-test/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeFolder(dir);
 });

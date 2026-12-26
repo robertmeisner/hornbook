@@ -10,10 +10,17 @@ import { TEST_TMP } from './temp-root.mjs';
 import { BRIEF_POINTER, checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { afterRun, recordSteps, underRecordLockSync } from '../src/retrospect.mjs';
+import { hostPath } from '../src/host.mjs';
 import { writeJson } from '../src/util.mjs';
-import { HB, MIN, RUN, archon, calls, checkRun, git, node, project, stage, useArchon } from './run-retrospective-helpers.mjs';
+import { hbHere } from './hb-here.mjs';
+import { BUILDER, HB, MIN, RUN, archon, calls, checkRun, git, node, project, stage, useArchon } from './run-retrospective-helpers.mjs';
 
-test('groom run summaries show red baseline checks without blocking', () => {
+// hb run --check in this process, from the retained host its release is bound to; checkRun of the helpers starts hb.
+const checkHere = ({ p, detail }, env = {}, opts = {}) => hbHere(hostPath(BUILDER, archon()), {
+  opts: { check: RUN, as: 'claude:tester', ...opts }, project: p, env: { ...archon(), HB_TEST_DETAIL: detail, HB_ACTOR: '', ...env },
+});
+
+test('groom run summaries show red baseline checks without blocking', async () => {
   for (const json of [false, true]) {
     const fixture = stage({ workflow: 'hornbook-groom', seed: false });
     const dir = path.join(fixture.artifacts, 'groom-baseline');
@@ -26,8 +33,7 @@ test('groom run summaries show red baseline checks without blocking', () => {
     const detail = JSON.parse(fs.readFileSync(fixture.detail));
     detail.nodes.push({ ...node('baseline-check', 'completed', 1, 0), outputPreview: `baseline evidence ${hash(manifest)}` });
     writeJson(fixture.detail, detail);
-    const args = [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', fixture.p, ...(json ? ['--json'] : [])];
-    const res = spawnSync(process.execPath, args, { cwd: fixture.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: fixture.detail, HB_ACTOR: '' }, windowsHide: true });
+    const res = await checkHere(fixture, {}, { json });
     const summary = JSON.parse(res.stdout);
     assert.equal(summary.verdict, 'passed', JSON.stringify(summary.problems));
     assert.deepEqual(summary.baselineFailures.map((x) => x.name), ['test']);
@@ -35,12 +41,12 @@ test('groom run summaries show red baseline checks without blocking', () => {
   }
 });
 
-test('a blocked run from the CLI keeps its blocked verdict and exit status when the task script exits 1, and the failure is printed', () => {
-  const failing = checkRun(stage({ improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'exit1' }, gate: 'failed' }));
+test('a blocked run from the CLI keeps its blocked verdict and exit status when the task script exits 1, and the failure is printed', async () => {
+  const failing = await checkHere(stage({ improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'exit1' }, gate: 'failed' }));
   const fixture = stage({ improvement: { retrospective: 'always', file_to: 'project' }, gate: 'failed', taskGates: ['verify', 'final-gate'], extraNodes: [node('verify', 'failed', 1, 0)] });
   writeJson(path.join(fixture.artifacts, 'failure-source.json'), { step: 'verify', file: 'checks.json' });
   writeJson(path.join(fixture.artifacts, 'checks.json'), [{ name: 'test', exitCode: 1, log: '/saved/check.log', failureDetail: 'failing test: a late failure' }]);
-  const working = checkRun(fixture, { CHANGED_CREDENTIAL: 'new environment' });
+  const working = await checkHere(fixture, { CHANGED_CREDENTIAL: 'new environment' });
   assert.deepEqual(JSON.parse(working.stdout).failedChecks, ['check test failed (log: /saved/check.log): failing test: a late failure']);
   assert.equal(JSON.parse(failing.stdout).verdict, 'blocked', failing.stderr);
   assert.equal(failing.status, working.status, failing.stderr);
@@ -50,12 +56,12 @@ test('a blocked run from the CLI keeps its blocked verdict and exit status when 
   assert.ok(!/retrospective: failed:/.test(working.stderr));
 });
 
-test('hb run --check writes retrospective.json and prints the summary field; a task script that exits 1 changes neither verdict nor exit code', () => {
+test('hb run --check writes retrospective.json and prints the summary field; a task script that exits 1 changes neither verdict nor exit code', async () => {
   // The fixture is not a git checkout, so this passed task run's delivery is refused and both runs exit 1 alike; the claim
   // is that a failing retrospective leaves that exit code as it is.
   const { p, artifacts, detail } = stage({ improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'exit1' } });
-  const res = checkRun({ p, detail });
-  const filed = checkRun(stage({ improvement: { retrospective: 'always', file_to: 'project' } }));
+  const res = await checkHere({ p, detail });
+  const filed = await checkHere(stage({ improvement: { retrospective: 'always', file_to: 'project' } }));
   assert.equal(filed.status, res.status, res.stderr);
   assert.match(JSON.parse(filed.stdout).retrospective.line, /^retrospective: 1 finding\(s\): slow-step:hornbook-task:implement; filed DH-9 for slow-step:hornbook-task:implement$/);
   const summary = JSON.parse(res.stdout);
@@ -72,11 +78,11 @@ test('hb run --check writes retrospective.json and prints the summary field; a t
   assert.equal(args[args.indexOf('--as') + 1], 'hb:retrospective');
 });
 
-test('a passed run exits 0 whether or not its task script exits 1, and the failure is printed (the exit-0 proof for AC 13)', () => {
+test('a passed run exits 0 whether or not its task script exits 1, and the failure is printed (the exit-0 proof for AC 13)', async () => {
   // A passed run of a workflow other than hornbook-task delivers no task branch, so the stand-in is the only thing that differs.
   const passed = (stub) => stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, stub });
-  const failing = checkRun(passed({ improvement: 'exit1' }));
-  const working = checkRun(passed({ improvement: { filed: true, task: 'DH-9' } }));
+  const failing = await checkHere(passed({ improvement: 'exit1' }));
+  const working = await checkHere(passed({ improvement: { filed: true, task: 'DH-9' } }));
   assert.equal(JSON.parse(working.stdout).verdict, 'passed', working.stderr);
   assert.equal(JSON.parse(failing.stdout).verdict, 'passed', failing.stderr);
   assert.equal(working.status, 0, working.stderr);
@@ -84,18 +90,18 @@ test('a passed run exits 0 whether or not its task script exits 1, and the failu
   assert.match(failing.stderr, /retrospective: failed: slow-step:harness-check:implement: task improvement: task: refused by the stub/);
 });
 
-test('upstream writes its draft from the check alone: upstream starts no task script, and both starts the one that files', () => {
+test('upstream writes its draft from the check alone: upstream starts no task script, and both starts the one that files', async () => {
   // The retrospective opens no connection itself; the task script's ledger write is the only step that can reach the network,
   // and it is started only for project or both. The stub logs every call, the run's own ledger writes included, so the filing
   // calls are those whose first argument is improvement.
   const filings = (p) => calls(p).filter((a) => a[0] === 'improvement');
   const up = stage({ improvement: { retrospective: 'always', file_to: 'upstream' } });
-  const res = JSON.parse(checkRun(up).stdout);
+  const res = JSON.parse((await checkHere(up)).stdout);
   assert.deepEqual(res.retrospective.upstream.map((f) => path.basename(f)), ['slow-step-hornbook-task-implement.md']);
   assert.ok(fs.existsSync(path.join(up.p, '.harness/upstream/slow-step-hornbook-task-implement.md')));
   assert.deepEqual(filings(up.p), []);
   const both = stage({ improvement: { retrospective: 'always', file_to: 'both' } });
-  assert.equal(JSON.parse(checkRun(both).stdout).retrospective.filed.length, 1);
+  assert.equal(JSON.parse((await checkHere(both)).stdout).retrospective.filed.length, 1);
   assert.ok(fs.existsSync(path.join(both.p, '.harness/upstream/slow-step-hornbook-task-implement.md')));
   assert.equal(filings(both.p).length, 1);
 });
@@ -327,11 +333,11 @@ test('the real check path writes step rows only under the record lock: a row wri
   assert.deepEqual(runRows(s.p), ['final-gate', 'implement']);
 });
 
-test('a step row that cannot be written is reported as the retrospective failure; the run keeps its verdict and exit status', () => {
+test('a step row that cannot be written is reported as the retrospective failure; the run keeps its verdict and exit status', async () => {
   const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false });
   // steps.jsonl is a folder, so reading it fails: the write can neither be read back nor appended.
   fs.mkdirSync(path.join(s.p, '.harness/steps.jsonl'));
-  const res = checkRun(s);
+  const res = await checkHere(s);
   assert.equal(res.status, 0, res.stderr);
   const summary = JSON.parse(res.stdout);
   assert.equal(summary.verdict, 'passed');

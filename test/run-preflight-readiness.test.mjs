@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
+import { parseArgs } from 'node:util';
 import { preflightReport, readRunInput, workflowSteps } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, estimateFromCosts } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { LIMITS_FILE } from '../src/limits.mjs';
 import { OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT } from '../src/names.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
+import { hbHere } from './hb-here.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, makeProject, makeReady, refine, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
@@ -148,13 +151,22 @@ cp.spawnSync = function spawnSync(file, args, options) {
 };
 require('node:module').syncBuiltinESMExports();
 `);
-const cli = (w, args, env = {}) => spawnSync(process.execPath, [CLI, 'run', ...args, '--project', w.project], {
-  cwd: TEST_TMP, encoding: 'utf8', windowsHide: true, env: {
-    // The fixture has neither the parent run's claim nor its integration branch.
-    ...process.env, HB_PUMP_CLAIM_RECEIPT: undefined, HB_INTEGRATION_BRANCH: undefined, HB_HOME: w.home, ...env,
-    NODE_OPTIONS: [env.NODE_OPTIONS ?? process.env.NODE_OPTIONS, `--require="${authStub.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
-  },
+// The stand-in answers in this process too, so no preflight that runs here asks the machine's real programs.
+createRequire(import.meta.url)(authStub);
+const caseEnv = (w, env) => ({
+  // The fixture has neither the parent run's claim nor its integration branch.
+  HB_PUMP_CLAIM_RECEIPT: undefined, HB_INTEGRATION_BRANCH: undefined, HB_HOME: w.home, ...env,
+  NODE_OPTIONS: [env.NODE_OPTIONS ?? process.env.NODE_OPTIONS, `--require="${authStub.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
 });
+const cli = (w, args, env = {}) => spawnSync(process.execPath, [CLI, 'run', ...args, '--project', w.project], {
+  cwd: TEST_TMP, encoding: 'utf8', windowsHide: true, env: { ...process.env, ...caseEnv(w, env) },
+});
+// The same words for a --preflight, answered by this checkout's hb in this process. Only a start shows a network call.
+const [flag, text] = [{ type: 'boolean' }, { type: 'string' }];
+const here = (w, args, env = {}) => {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { preflight: flag, 'no-worktree': flag, task: text, subject: text, head: text, as: text } });
+  return hbHere(REPO, { args: positionals, opts: values, project: w.project, cwd: TEST_TMP, env: caseEnv(w, env) });
+};
 
 test('workflowSteps reads a mapped release per node and falls back to the unmapped top level', () => {
   assert.deepEqual(workflowSteps(world({ yaml: MAPPED }).project, 'demo'), [
@@ -372,34 +384,34 @@ test('AC 12: a preflight, including one that reports a missing requirement, star
   assert.equal(fs.existsSync(path.join(w.project, '.harness/runs.jsonl')), false, 'no run record was written');
 });
 
-test('AC 9: the command exits 0 when the needed key is present and non-zero when it is absent', () => {
+test('AC 9: the command exits 0 when the needed key is present and non-zero when it is absent', async () => {
   const w = world({ yaml: DEEPSEEK });
-  const missing = cli(w, ['demo', '--preflight'], { DEEPSEEK_API_KEY: '' });
+  const missing = await here(w, ['demo', '--preflight'], { DEEPSEEK_API_KEY: '' });
   assert.equal(missing.status, 1);
   assert.ok(lines(missing).includes('step think: claude/deepseek-flash; DEEPSEEK_API_KEY missing'));
   assert.ok(lines(missing).includes('unmet: DEEPSEEK_API_KEY is missing; set DEEPSEEK_API_KEY in the environment, not in a file'));
   assert.equal(missing.stderr, '');
-  const present = cli(w, ['demo', '--preflight'], { DEEPSEEK_API_KEY: 'test-key' });
+  const present = await here(w, ['demo', '--preflight'], { DEEPSEEK_API_KEY: 'test-key' });
   assert.equal(present.status, 0, present.stdout + present.stderr);
   assert.ok(lines(present).includes('step think: claude/deepseek-flash; DEEPSEEK_API_KEY present'));
   assert.ok(lines(present).includes('launch checks: Archon run-state checks unknown without an Archon process'));
   assert.equal(present.stderr, '');
 });
 
-test('AC 11: the command names --no-worktree when it is requested', () => {
+test('AC 11: the command names --no-worktree when it is requested', async () => {
   const w = world({ yaml: NO_AI });
-  const result = cli(w, ['demo', '--preflight', '--no-worktree']);
+  const result = await here(w, ['demo', '--preflight', '--no-worktree']);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.ok(lines(result).includes('worktree: --no-worktree was requested; the run works in the current checkout, which it may change'));
 });
 
-test('a preflight without a workflow, or for one the release does not ship, is refused in one line', () => {
+test('a preflight without a workflow, or for one the release does not ship, is refused in one line', async () => {
   const w = world({ yaml: NO_AI });
-  const missing = cli(w, ['--preflight']);
+  const missing = await here(w, ['--preflight']);
   assert.equal(missing.status, 2);
   assert.equal(missing.stderr.trim().split(/\r?\n/).length, 1);
   assert.match(missing.stderr, /^hb: usage: hb run <workflow> --preflight/);
-  const unknown = cli(w, ['nope', '--preflight']);
+  const unknown = await here(w, ['nope', '--preflight']);
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /^hb: the active release has no workflow nope/);
 });
@@ -454,10 +466,10 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
 }
 `);
   w.marker = path.join(w.root, 'archon-invoked');
-  w.invoke = (args, env = {}) => cli(w, args, {
-    HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_ARCHON_MARKER: w.marker,
-    NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"`, ...env,
-  });
+  const launchEnv = (env) => ({ HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_ARCHON_MARKER: w.marker, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"`, ...env });
+  // start always starts hb; invoke answers a --preflight in this process and starts hb for a launch.
+  w.start = (args, env = {}) => cli(w, args, launchEnv(env));
+  w.invoke = (args, env = {}) => (args.includes('--preflight') ? here : cli)(w, args, launchEnv(env));
   return w;
 }
 
@@ -465,10 +477,10 @@ test('DH-1065: the CLI catches positional task IDs before launching or checking 
   const w = launchWorld([...taskWorkflows, 'hornbook-groom', 'hornbook-selftest', 'demo']);
   for (const mode of [[], ['--detach'], ['--preflight']]) {
     for (const workflow of mode[0] === '--detach' ? ['hornbook-task'] : taskWorkflows) {
-      await t.test(`${workflow} ${mode[0] ?? 'default launch'}`, () => {
+      await t.test(`${workflow} ${mode[0] ?? 'default launch'}`, async () => {
         fs.rmSync(w.marker, { force: true });
         const subject = workflow === 'hornbook-recheck' ? ['--subject', 'task'] : [];
-        const result = w.invoke([workflow, 'APP-7', ...subject, ...mode]);
+        const result = await w.invoke([workflow, 'APP-7', ...subject, ...mode]);
         const output = result.stdout + result.stderr;
         assert.equal(fs.existsSync(w.marker), false, `Archon was invoked: ${output}`);
         assert.equal(result.status, 1, output);
@@ -476,21 +488,21 @@ test('DH-1065: the CLI catches positional task IDs before launching or checking 
       });
     }
   }
-  await t.test('checks the first whitespace-delimited word, including in a quoted note', () => {
+  await t.test('checks the first whitespace-delimited word, including in a quoted note', async () => {
     for (const words of [['  APP2-7\tmore words'], ['APP2-7', 'more words']]) {
-      const result = w.invoke(['hornbook-task', ...words, '--preflight']);
+      const result = await w.invoke(['hornbook-task', ...words, '--preflight']);
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.match(result.stdout, /^unmet: .*--task APP2-7\b/m);
     }
   });
-  await t.test('a renamed alias gets the rename diagnostic on a current release', () => {
+  await t.test('a renamed alias gets the rename diagnostic on a current release', async () => {
     for (const mode of [[], ['--preflight']]) {
-      const result = w.invoke(['harness-task', 'APP-7', ...mode]);
+      const result = await w.invoke(['harness-task', 'APP-7', ...mode]);
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.match(result.stderr, /harness-task was renamed\. Run hb run hornbook-task/);
     }
   });
-  await t.test('positional groom, self-test, custom and message-file input can pass preflight', () => {
+  await t.test('positional groom, self-test, custom and message-file input can pass preflight', async () => {
     task(w.project, ['init', '--prefix', 'APP'], { as: 'claude:coord' });
     for (let n = 1; n <= 7; n++) task(w.project, ['new', `Task ${n}`], { as: 'claude:coord' });
     // A positional groom is the --task groom (DH-2251), which needs the task's product owner.
@@ -501,26 +513,26 @@ test('DH-1065: the CLI catches positional task IDs before launching or checking 
       ['hornbook-groom', 'APP-7', '--as', 'claude:coord'], ['hornbook-selftest', 'APP-7'], ['demo', 'APP-7'],
       ['hornbook-task', '--message-file', note], ['hornbook-task', 'Message mentioning APP-7'],
     ]) {
-      const result = w.invoke([...args, '--preflight']);
+      const result = await (args.includes('--message-file') ? w.start : w.invoke)([...args, '--preflight']);
       assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.match(result.stdout, /^launch checks:/m);
     }
     // DH-2251: a plain-word groom is the --task groom; the disk reading is pinned so both reports read the same space.
     const disk = { HB_TEST_DISK_FREE_BYTES: String(1e12) };
-    const plain = w.invoke(['hornbook-groom', 'APP-7', '--preflight', '--as', 'claude:coord'], disk);
-    const flagged = w.invoke(['hornbook-groom', '--task', 'APP-7', '--preflight', '--as', 'claude:coord'], disk);
+    const plain = await w.invoke(['hornbook-groom', 'APP-7', '--preflight', '--as', 'claude:coord'], disk);
+    const flagged = await w.invoke(['hornbook-groom', '--task', 'APP-7', '--preflight', '--as', 'claude:coord'], disk);
     assert.equal(plain.stdout.split('\n')[0], 'preflight hornbook-groom for APP-7', plain.stdout + plain.stderr);
     assert.deepEqual([plain.status, plain.stdout], [flagged.status, flagged.stdout]);
   });
-  await t.test('an explicit task keeps the positional note in the launch payload', () => {
+  await t.test('an explicit task keeps the positional note in the launch payload', async () => {
     makeReady(w.project, 'APP-7');
     task(w.project, ['claim', 'APP-7'], { as: 'codex:w1' });
     const args = ['hornbook-task', '--task', 'APP-7', '--as', 'codex:w1', 'APP-8 follow-up'];
-    const report = w.invoke([...args, '--preflight']);
+    const report = await w.invoke([...args, '--preflight']);
     assert.equal(report.status, 0, report.stdout + report.stderr);
     assert.match(report.stdout, /^preflight hornbook-task for APP-7\n[\s\S]*^launch checks:/m);
     const payload = path.join(w.root, 'payload.txt');
-    const launch = w.invoke([...args, '--no-worktree'], { HB_PAYLOAD: payload });
+    const launch = await w.invoke([...args, '--no-worktree'], { HB_PAYLOAD: payload });
     assert.ok(fs.existsSync(payload), launch.stdout + launch.stderr);
     const message = fs.readFileSync(payload, 'utf8');
     assert.match(message, /^Backlog task APP-7 /);
@@ -531,9 +543,9 @@ test('DH-1065: the CLI catches positional task IDs before launching or checking 
 test('DH-1456: a name the release has no workflow for is refused before any supervisor or Archon process', async (t) => {
   const w = launchWorld(['demo']);
   const runLogs = () => fs.readdirSync(path.join(w.project, '.harness')).filter((name) => name.startsWith('last-run-'));
-  await t.test('hb run status abc123 is refused with a hint', () => {
+  await t.test('hb run status abc123 is refused with a hint', async () => {
     fs.rmSync(w.marker, { force: true });
-    const result = w.invoke(['status', 'abc123'], { HB_PROC_ROOT: w.root, HB_PROC_START: '1' });
+    const result = await w.invoke(['status', 'abc123'], { HB_PROC_ROOT: w.root, HB_PROC_START: '1' });
     const output = result.stdout + result.stderr;
     assert.equal(fs.existsSync(w.marker), false, `Archon was invoked: ${output}`);
     assert.deepEqual(runLogs(), [], `a supervisor was started: ${output}`);
@@ -541,19 +553,19 @@ test('DH-1456: a name the release has no workflow for is refused before any supe
     assert.match(result.stderr.split(/\r?\n/)[0], /^hb: status is not a workflow of the active release\b/);
     for (const hint of ['hb runs recent', 'hb run --check', 'hb brief']) assert.ok(result.stderr.includes(hint), `${hint} missing: ${output}`);
   });
-  await t.test('a workflow the release installs is not refused and reaches Archon', () => {
+  await t.test('a workflow the release installs is not refused and reaches Archon', async () => {
     fs.rmSync(w.marker, { force: true });
     const payload = path.join(w.root, 'demo-payload.txt');
-    const result = w.invoke(['demo', 'a note', '--no-worktree'], { HB_PAYLOAD: payload });
+    const result = await w.invoke(['demo', 'a note', '--no-worktree'], { HB_PAYLOAD: payload });
     assert.doesNotMatch(result.stderr, /is not a workflow of the active release/);
     assert.ok(fs.existsSync(payload), result.stdout + result.stderr);
   });
 });
 
-test('DH-1065: an admitted legacy workflow name gets the positional task hint', () => {
+test('DH-1065: an admitted legacy workflow name gets the positional task hint', async () => {
   const w = launchWorld(['harness-task'], OLD_WORKFLOW_LAYOUT);
   for (const mode of [[], ['--preflight']]) {
-    const result = w.invoke(['harness-task', 'APP-7', ...mode]);
+    const result = await w.invoke(['harness-task', 'APP-7', ...mode]);
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(mode.length ? result.stdout : result.stderr, /--task APP-7\b/);
   }
@@ -561,7 +573,7 @@ test('DH-1065: an admitted legacy workflow name gets the positional task hint', 
 });
 
 
-test('recheck CLI preflight validates subjects and code heads without launching or recording a run', () => {
+test('recheck CLI preflight validates subjects and code heads without launching or recording a run', async () => {
   const fx = fixtures.claimed();
   const w = { ...fx, home: path.join(fx.root, 'home') };
   const rel = path.join(w.project, '.harness/releases', RELEASE);
@@ -582,13 +594,15 @@ test('recheck CLI preflight validates subjects and code heads without launching 
   }
   git(w.project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
   const head = git(w.project, 'rev-parse', 'HEAD');
-  const invoke = (...args) => cli(w, [...args, '--preflight'], { HB_ACTOR: '', HB_FETCH_WINDOW: '0', DEEPSEEK_API_KEY: 'fixture-key', NODE_OPTIONS: nodeOptions, HB_ARCHON_MARKER: marker, HB_FETCH_LOG: log });
-  for (const args of [
-    ['hornbook-recheck', '--task', 'DH-1', '--subject', 'task'],
-    ['hornbook-recheck', '--task', 'DH-1', '--subject', 'code'],
-    ['hornbook-recheck', '--task', 'DH-1', '--subject', 'code', '--head', head],
+  const preflight = (how) => (...args) => how(w, [...args, '--preflight'], { HB_ACTOR: '', HB_FETCH_WINDOW: '0', DEEPSEEK_API_KEY: 'fixture-key', NODE_OPTIONS: nodeOptions, HB_ARCHON_MARKER: marker, HB_FETCH_LOG: log });
+  const [invoke, start] = [preflight(here), preflight(cli)];
+  // The accepted --head starts hb: only its process logs a fetch for the last assertion but one.
+  for (const [call, ...args] of [
+    [invoke, 'hornbook-recheck', '--task', 'DH-1', '--subject', 'task'],
+    [invoke, 'hornbook-recheck', '--task', 'DH-1', '--subject', 'code'],
+    [start, 'hornbook-recheck', '--task', 'DH-1', '--subject', 'code', '--head', head],
   ]) {
-    const result = invoke(...args);
+    const result = await call(...args);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /launch checks:/);
   }
@@ -603,11 +617,11 @@ test('recheck CLI preflight validates subjects and code heads without launching 
     [['demo', '--head', head], /--head is only for/],
     [['hornbook-adjudicate', '--task', 'DH-1', '--head', head], /--head is only for/],
   ]) {
-    const result = invoke(...args);
+    const result = await invoke(...args);
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stdout, expected);
   }
-  const adjudication = invoke('hornbook-adjudicate', '--task', 'DH-1', '--subject', 'task');
+  const adjudication = await invoke('hornbook-adjudicate', '--task', 'DH-1', '--subject', 'task');
   assert.equal(adjudication.status, 0, adjudication.stdout + adjudication.stderr);
   assert.equal(fs.existsSync(marker), false, 'no Archon process or provider started');
   assert.equal(fs.existsSync(log), false, 'no network fetch');

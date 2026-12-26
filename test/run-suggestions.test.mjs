@@ -14,7 +14,8 @@ import { MAX_RECORD_CHARS, noteTaskRecord } from '../src/task-record.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
 import { writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
-import { importHost } from '../src/host.mjs';
+import { hostPath, importHost } from '../src/host.mjs';
+import { hbHere } from './hb-here.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -150,12 +151,12 @@ function stage({ status = 'completed', workflow = 'harness-check', stub, suggest
   return { p, artifacts, detail, wt };
 }
 
-const checkRun = (s, extra = {}) => spawnSync(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', s.p, ...(extra.args ?? [])], {
-  cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
-});
-// A plain `hb run` starts the workflow; a later check records it.
-const runNow = (s) => spawnSync(process.execPath, [HB, 'run', 'harness-check', 'check the release', '--as', 'claude:tester', '--project', s.p], {
-  cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
+const caseEnv = (s) => ({ ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' });
+// hb run --check in this process, from the retained host its release is bound to.
+const checkRun = (s, opts = {}) => hbHere(hostPath(BUILDER, archon()), { opts: { check: RUN, as: 'claude:tester', ...opts }, project: s.p, env: caseEnv(s) });
+// A real start of hb run with these words.
+const start = (s, ...words) => spawnSync(process.execPath, [HB, 'run', ...words, '--as', 'claude:tester', '--project', s.p], {
+  cwd: s.p, encoding: 'utf8', env: { ...process.env, ...caseEnv(s) }, windowsHide: true,
 });
 // stdout is the JSON summary followed by the one suggestions line, when there is one.
 function read(res) {
@@ -170,11 +171,11 @@ const TWO = [
   { kind: 'task', change: 'Tighten the final gate', evidence: 'final-gate' },
 ];
 
-test('a passed run files each item once, notes the task item and prints one summary line', () => {
+test('a passed run files each item once, notes the task item and prints one summary line', async () => {
   // Shell syntax that must stay text; every command in it only prints a word, should a broken program ever run it.
   const text = '"; echo one # $(echo two | cat) & echo `echo three`';
   const s = stage({ suggestions: { implement: TWO, 'final-gate': [{ kind: 'process', change: text, evidence: 'step implement' }] } });
-  const res = checkRun(s);
+  const res = await checkRun(s);
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
   assert.equal(out.summary.verdict, 'passed', res.stderr);
@@ -211,7 +212,7 @@ test('a passed run files each item once, notes the task item and prints one summ
   assert.equal(lessons[0][lessons[0].indexOf('--task') + 1], 'DH-1');
   // A second check of the same run adds no filing and no note.
   const before = calls(s.p).length;
-  const again = read(checkRun(s));
+  const again = read(await checkRun(s));
   assert.deepEqual(calls(s.p).slice(before).filter((a) => a[0] === 'improvement' || a[0] === 'lesson'), []);
   assert.equal(again.summary.suggestions.line, sug.line);
   assert.equal(stateOf(s).completed, true);
@@ -219,20 +220,18 @@ test('a passed run files each item once, notes the task item and prints one summ
 
 test('waiting with --json keeps the suggestion line off stdout', () => {
   const s = stage({ improvement: { retrospective: 'off', file_to: 'project' }, suggestions: { implement: [TWO[0]] } });
-  const res = spawnSync(process.execPath, [HB, 'run', '--wait', RUN, '--as', 'claude:tester', '--project', s.p, '--json'], {
-    cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
-  });
+  const res = start(s, '--wait', RUN, '--json');
   assert.equal(res.status, 0, res.stderr);
   const { suggestions } = JSON.parse(res.stdout);
   assert.equal(suggestions.line, '1 suggestion(s) from 1 step(s): 0 filed, 0 already open, 0 noted, 0 failed');
   assert.ok(res.stderr.split('\n').includes(`suggestions: ${suggestions.line}`), res.stderr);
 });
 
-test('a release that names no suggestions keeps each item and still notes the task item', () => {
+test('a release that names no suggestions keeps each item and still notes the task item', async () => {
   const s = stage({ improvement: { retrospective: 'off', file_to: 'project' }, suggestions: { implement: TWO } });
   const file = path.join(s.artifacts, 'suggestions/implement.json');
   const written = fs.readFileSync(file, 'utf8');
-  const res = checkRun(s);
+  const res = await checkRun(s);
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
   assert.equal(out.summary.verdict, 'passed');
@@ -258,14 +257,14 @@ test('a release that names no suggestions keeps each item and still notes the ta
   assert.match(lessons[0][1], /^Suggestion \(task\) from step implement at run 0a1b2c3d-0000-4000-8000-000000000111: /);
   assert.equal(fs.readFileSync(file, 'utf8'), written, 'the step file stays as the step wrote it');
   // A second check keeps the same state and prints the same line.
-  const again = read(checkRun(s));
+  const again = read(await checkRun(s));
   assert.equal(again.summary.suggestions.line, sug.line);
   assert.deepEqual(filings(s.p), []);
 });
 
-test('a final run whose steps left no suggestions prints no line and keeps its JSON alone', () => {
+test('a final run whose steps left no suggestions prints no line and keeps its JSON alone', async () => {
   const s = stage({});
-  const res = checkRun(s);
+  const res = await checkRun(s);
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
   assert.equal(out.summary.verdict, 'passed');
@@ -277,9 +276,9 @@ test('a final run whose steps left no suggestions prints no line and keeps its J
   assert.deepEqual(lessonsOf(s), []);
 });
 
-test('a failed run files its items but never writes completed, and notes its build record', () => {
+test('a failed run files its items but never writes completed, and notes its build record', async () => {
   const s = stage({ status: 'failed', suggestions: { implement: [TWO[0]] }, record: 'first attempt' });
-  const res = checkRun(s);
+  const res = await checkRun(s);
   const out = read(res);
   assert.equal(out.summary.verdict, 'blocked');
   assert.equal(out.summary.status, 'failed');
@@ -291,11 +290,11 @@ test('a failed run files its items but never writes completed, and notes its bui
   assert.ok(!('completed' in stateOf(s)));
 });
 
-test('a collection failure prints its reason on stderr and changes neither verdict nor exit status', () => {
+test('a collection failure prints its reason on stderr and changes neither verdict nor exit status', async () => {
   const s = stage({ suggestions: { implement: TWO } });
   fs.rmSync(path.join(s.artifacts, 'suggestions/implement.json'));
   fs.mkdirSync(path.join(s.artifacts, 'suggestions/implement.json'), { recursive: true });
-  const res = checkRun(s);
+  const res = await checkRun(s);
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
   assert.equal(out.summary.verdict, 'passed');
@@ -307,11 +306,11 @@ test('a collection failure prints its reason on stderr and changes neither verdi
   assert.deepEqual(filings(s.p), []);
 });
 
-test('a paused or cancelled run files nothing, and only a completed or failed record is final', () => {
+test('a paused or cancelled run files nothing, and only a completed or failed record is final', async () => {
   assert.deepEqual(['completed', 'failed', 'paused', 'cancelled', 'running'].map((status) => finalRun({ status })), [true, true, false, false, false]);
   for (const status of ['paused', 'cancelled']) {
     const s = stage({ status, suggestions: { implement: TWO }, record: 'a record' });
-    const res = checkRun(s);
+    const res = await checkRun(s);
     const out = read(res);
     assert.equal(out.summary.suggestions, null, status);
     assert.equal(out.summary.taskRecord, null, status);
@@ -322,9 +321,9 @@ test('a paused or cancelled run files nothing, and only a completed or failed re
   }
 });
 
-test('an adjudication inspection files nothing, and a confirmed adjudication files its items', () => {
+test('an adjudication inspection files nothing, and a confirmed adjudication files its items', async () => {
   const inspected = stage({ workflow: 'hornbook-adjudicate', suggestions: { propose: [TWO[0]] }, userMessage: 'DH-1 task' });
-  const inspection = checkRun(inspected);
+  const inspection = await checkRun(inspected);
   assert.equal(inspection.status, 0, inspection.stderr);
   const inspectedOut = read(inspection);
   assert.equal(inspectedOut.summary.verdict, 'passed');
@@ -335,7 +334,7 @@ test('an adjudication inspection files nothing, and a confirmed adjudication fil
   const confirmed = stage({ workflow: 'hornbook-adjudicate', suggestions: { propose: [TWO[0]] }, userMessage: 'DH-1 task' });
   const bytes = 'the proposal\n';
   fs.writeFileSync(path.join(confirmed.artifacts, 'proposal.json'), bytes);
-  const res = checkRun(confirmed, { args: ['--digest', sha256(bytes)] });
+  const res = await checkRun(confirmed, { digest: sha256(bytes) });
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
   assert.equal(out.summary.recorded.task, 'DH-1');
@@ -347,10 +346,10 @@ test('an adjudication inspection files nothing, and a confirmed adjudication fil
   assert.equal(filings(confirmed.p).length, 1);
 });
 
-test('one failing improvement among successes is counted alone and blocks completed', () => {
+test('one failing improvement among successes is counted alone and blocks completed', async () => {
   const items = [['task', 'Ship the lint rule'], ['harness', 'Run checks earlier'], ['harness', 'Tighten the docs']].map(([kind, change]) => ({ kind, change, evidence: 'e' }));
   const s = stage({ suggestions: { implement: items }, stub: { improvement: 'exit1-title', failTitle: suggestionTitle(items[0]), lesson: {} } });
-  const res = checkRun(s);
+  const res = await checkRun(s);
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
   assert.equal(out.summary.verdict, 'passed');
@@ -370,13 +369,13 @@ test('one failing improvement among successes is counted alone and blocks comple
 
 test('a plain hb run files its suggestions on a later check', () => {
   const s = stage({ suggestions: { implement: TWO, 'final-gate': [{ kind: 'process', change: 'Run checks earlier', evidence: 'step implement' }] } });
-  const launch = runNow(s);
+  const launch = start(s, 'harness-check', 'check the release');
   assert.equal(launch.status, 0, launch.stderr);
   assert.doesNotMatch(launch.stderr, /files git has not committed/);
   assert.equal(read(launch).summary.run, RUN);
   assert.equal(stateOf(s), null);
   assert.deepEqual(filings(s.p), []);
-  const res = checkRun(s);
+  const res = start(s, '--check', RUN);
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
   assert.equal(out.summary.verdict, 'passed');
@@ -441,26 +440,26 @@ test('concurrent checks file and note a suggestion once', async () => {
 });
 
 // DH-914: what a build writes to task-record.md reaches the run's task as one Implementation Notes line, since a step cannot write the notes.
-test('a final run with a task-record.md notes it once as one Build record line, and a second check adds none', () => {
+test('a final run with a task-record.md notes it once as one Build record line, and a second check adds none', async () => {
   const s = stage({ record: 'Reproduction attempts:\n\n1. ran it twice\n2. `npm test -- test/x.test.mjs` passed\n' });
   const text = 'Reproduction attempts: 1. ran it twice 2. `npm test -- test/x.test.mjs` passed';
-  const res = checkRun(s);
+  const res = await checkRun(s);
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
   assert.equal(out.summary.verdict, 'passed');
   assert.deepEqual(out.summary.taskRecord, { task: 'DH-1', status: 'noted' });
   assert.deepEqual(lessonsOf(s), [noteLine(text)]);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.artifacts, 'task-record.json'), 'utf8')), { [sha256(text)]: 'done' });
-  assert.deepEqual(read(checkRun(s)).summary.taskRecord, { task: 'DH-1', status: 'noted' });
+  assert.deepEqual(read(await checkRun(s)).summary.taskRecord, { task: 'DH-1', status: 'noted' });
   assert.equal(lessonsOf(s).length, 1, 'the same run checked again adds no second line');
 });
 
 // A passed run in this fixture keeps its worktree folder; deleting it first makes the check read the stored verdict, as hb run does after retiring the run.
 for (const [name, retired] of [['a failed note is reported, changes neither verdict nor exit code, and the next check notes it', false],
   ['a passed run whose worktree was given back retries a failed note on a plain check too', true]]) {
-  test(name, () => {
+  test(name, async () => {
     const s = stage({ record: 'the record', stub: { improvement: IMPROVEMENT, lesson: 'exit1' } });
-    const res = checkRun(s);
+    const res = await checkRun(s);
     assert.equal(res.status, 0, res.stderr);
     const out = read(res);
     assert.equal(out.summary.verdict, 'passed');
@@ -471,7 +470,7 @@ for (const [name, retired] of [['a failed note is reported, changes neither verd
     const recordFile = path.join(s.artifacts, 'run-record.json');
     const before = fs.readFileSync(recordFile);
     writeJson(path.join(s.p, '.harness/stub.json'), { improvement: IMPROVEMENT, lesson: {} });
-    const retry = checkRun(s);
+    const retry = await checkRun(s);
     assert.equal(retry.status, 0, retry.stderr);
     assert.equal(/recorded verdict shown as it stands/.test(retry.stderr), retired, 'whether this check read the stored verdict');
     if (retired) {
@@ -485,13 +484,13 @@ for (const [name, retired] of [['a failed note is reported, changes neither verd
     assert.doesNotMatch(retry.stderr, /task record: failed/);
     assert.deepEqual(lessonsOf(s), [noteLine('the record'), noteLine('the record')], 'one refused call, then the retry');
     if (retired) {
-      const again = checkRun(s);
+      const again = await checkRun(s);
       assert.equal(again.status, 0, again.stderr);
       assert.equal(read(again).summary.verdict, 'passed');
       assert.deepEqual(read(again).summary.taskRecord, { task: 'DH-1', status: 'noted' });
       assert.equal(lessonsOf(s).length, 2, 'unchanged text adds no line');
       fs.writeFileSync(path.join(s.artifacts, 'task-record.md'), 'changed record');
-      const changed = checkRun(s);
+      const changed = await checkRun(s);
       assert.equal(changed.status, 0, changed.stderr);
       assert.equal(read(changed).summary.verdict, 'passed');
       assert.deepEqual(read(changed).summary.taskRecord, { task: 'DH-1', status: 'noted' });

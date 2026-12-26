@@ -1,7 +1,7 @@
-// DH-1937: a step's open bubble on the Overview, drawn in a real headless browser with motion allowed, in Light, Dark and
-// Green at 1440 and 800 px; a phone draws one short line in place of the steps (DH-2876). The last step's bubble hangs below the Running now panel, and no later panel may paint over
+// DH-1937: a step's open bubble in the Workflows list, drawn in a real headless browser with motion allowed, in Light, Dark and
+// Green at 1440 and 800 px; a phone draws one short line in place of the steps (DH-2876). The last step's bubble hangs below the list, and no later panel may paint over
 // it: in Light and Dark every panel runs the shared reveal animation, so each is its own stacking context. The page is
-// the Overview over a fixture project with an installed definition and a fake run list; no network, console or Archon.
+// the list over a fixture project with an installed definition and a fake run list; no network, console or Archon.
 // Without a browser the drawn case is skipped with the lookup's reason.
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -13,31 +13,30 @@ import { findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { MIN, T0, runObject } from './ui-workflow-helpers.mjs';
-import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
+import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { shell } from '../src/ui-shell.mjs';
 
 const ABOUT = 'Reads the task, writes the change it asks for with its tests, and commits each step on the task branch.';
 const STEPS = ['prepare', 'implement', 'review', 'finish'];
 
-// The Overview page of one project whose one running run is read from its installed definition, written to a file.
-async function overviewFile() {
+// The Workflows list of one project whose one running run is read from its installed definition, written to a file.
+async function listFile() {
   const dir = path.join(TEST_TMP, 'project');
   const file = path.join(dir, '.archon', 'workflows', 'hornbook', 'hornbook-task', 'hornbook-task.yaml');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `name: hornbook-task\nnodes:\n${STEPS.map((id) => `  - id: ${id}\n    # hb:about ${ABOUT}\n    bash: |\n      true\n`).join('')}`);
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
   const run = { ...runObject({ id: '00000001-0000-4000-8000-000000000001', workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' }, startedAt: 0, message: 'Backlog task DH-1 (version x): Task 1' }), current_step_name: 'implement' };
-  const ctx = { now: T0 + 10 * MIN, ownRuns: async () => ({ runs: [run] }), stepStates: () => ({ prepare: 'completed', implement: 'running' }) };
-  const read = async (p, args) => (args?.[0] === 'history' ? { history: [] } : { tasks: [{ id: 'DH-1', title: 'Task 1' }] });
-  const body = await OVERVIEW_VIEW.route({ project, parts: ['overview'], query: new URLSearchParams(), ctx, projects: [project], read, metrics: async () => { throw new Error('no metrics read expected'); } });
-  const page = path.join(TEST_TMP, 'overview.html');
-  fs.writeFileSync(page, shell([project], project, 'overview', body, { views: [OVERVIEW_VIEW], pagePort: 0, running: 1 }));
+  const ctx = { now: T0 + 10 * MIN, ownRuns: async () => ({ runs: [run] }), stepStates: Object.assign(() => null, { known: () => ({ prepare: 'completed', implement: 'running' }) }) };
+  const body = await WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows'], query: new URLSearchParams(), ctx, projects: [project] });
+  const page = path.join(TEST_TMP, 'workflows.html');
+  fs.writeFileSync(page, shell([project], project, 'workflows', body, { views: [WORKFLOWS_VIEW], pagePort: 0, running: 1 }));
   return pathToFileURL(page).href;
 }
 
 // Runs in the drawn page: sets the theme, opens the last step's bubble, scrolls it to the window's middle and returns
-// whether it reaches below its panel, each point of it that another element covers, and whether the top bar stays over
-// that panel when it is scrolled under the bar.
+// whether it reaches below its list, each point of it that another element covers, and whether the top bar stays over
+// that list when it is scrolled under the bar.
 async function lastBubble(theme) {
   const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   document.documentElement.dataset.theme = theme;
@@ -64,16 +63,16 @@ async function lastBubble(theme) {
     if (points.length && !outside) break;
     if (attempt === 30) throw new Error(`${theme} bubble ${outside ? 'offscreen at ' + outside : 'has no samples'} in ${w}x${h} after 30 frames`);
   }
-  const panel = tip.closest('.panel').getBoundingClientRect();
+  const list = tip.closest('.panel, table'), panel = list.getBoundingClientRect();
   const covered = [];
   for (const [x, y] of points) {
     const at = document.elementFromPoint(x, y);
     if (!box.contains(at)) covered.push(`${Math.round(x)},${Math.round(y)} under ${at?.localName}.${[...(at?.classList ?? [])].join('.')} in ${at?.closest('.panel')?.className ?? 'no panel'}`);
   }
   const seen = { steps: tips.length, open: tip.open, below: Math.round(r.bottom - panel.bottom), covered };
-  // The open bubble's panel scrolled under the sticky top bar stays under it.
+  // The open bubble's list scrolled under the sticky top bar stays under it.
   const bar = document.querySelector('.topbar'), b = bar.getBoundingClientRect();
-  scrollBy(0, tip.closest('.panel').getBoundingClientRect().top + 40 - b.bottom);
+  scrollBy(0, list.getBoundingClientRect().top + 40 - b.bottom);
   return frame().then(() => ({ ...seen, barOnTop: bar.contains(document.elementFromPoint(b.left + 8, (b.top + b.bottom) / 2)) }));
 }
 
@@ -151,16 +150,16 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
   before(async () => { if (lookup.binary) browser = await openBrowser(lookup.binary); });
   after(async () => { await browser?.close(); });
 
-  test('an open bubble below the Running now panel is drawn over the panels after it in Light, Dark and Green', async () => {
+  test('an open bubble below the list is drawn over the panels after it in Light, Dark and Green', async () => {
     if (lookup.error) throw lookup.error;
-    const url = await overviewFile();
+    const url = await listFile();
     const failures = [];
     for (const width of [1440, 800]) for (const theme of ['light', 'dark', 'green']) {
       const seen = await inPage(browser, url, { width, scheme: theme === 'light' ? 'light' : 'dark', motion: 'no-preference' }, lastBubble, theme);
       assert.equal(seen.steps, STEPS.length, `${width} ${theme}: the track shows every step`);
       assert.ok(seen.open, `${width} ${theme}: the bubble opened`);
-      assert.ok(seen.below > 0, `${width} ${theme}: the bubble reaches ${seen.below} px below its panel, so a later panel could cover it`);
-      assert.ok(seen.barOnTop, `${width} ${theme}: the top bar stays over the panel scrolled under it`);
+      assert.ok(seen.below > 0, `${width} ${theme}: the bubble reaches ${seen.below} px below the list, so a later panel could cover it`);
+      assert.ok(seen.barOnTop, `${width} ${theme}: the top bar stays over the list scrolled under it`);
       if (seen.covered.length) failures.push(`${width} ${theme}: ${seen.covered.length} points covered, first ${seen.covered[0]}`);
     }
     assert.deepEqual(failures, [], 'no later panel paints over an open bubble');
@@ -168,7 +167,7 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
 
   test('a phone shows the track as one short line and no step sign, a wide window the signs alone', async () => {
     if (lookup.error) throw lookup.error;
-    const url = await overviewFile();
+    const url = await listFile();
     const seen = () => {
       const shown = (el) => Boolean(el?.checkVisibility()) && el.getBoundingClientRect().height > 0;
       const line = document.querySelector('.ov-steps-short');
@@ -180,7 +179,7 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
 
   test('a real overlay obstructs the bubble', async () => {
     if (lookup.error) throw lookup.error;
-    const url = await overviewFile();
+    const url = await listFile();
     const blocked = await withPage(browser, url, { width: 800 }, ({ evaluate }) => evaluate(`(() => {
       const cover = document.createElement('div');
       cover.className = 'obstruction';
@@ -193,7 +192,7 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
 
   test('resting the mouse on a step shows its bubble, leaving hides it, and after a click it stays open', async () => {
     if (lookup.error) throw lookup.error;
-    const url = await overviewFile();
+    const url = await listFile();
     const features = [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }];
     const seen = await withPage(browser, url, { width: 1440, features, preload: HELD_TIMERS }, async ({ sessionId, evaluate }) => {
       const at = await evaluate(`(${spots})()`);

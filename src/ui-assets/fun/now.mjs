@@ -11,6 +11,9 @@ const about = (event) => `${event.name ?? 'Work'}${event.task ? ` of ${event.tas
 // what waits and what stands in the backlog is told by the first.
 export const once = (state) => (state.projects.length < 2 ? state : { ...state, projects: state.projects.map((p) => (p.sameAs ? { ...p, waiting: 0, waits: [], tasks: [] } : p)) });
 
+// What stands in `unknown` for a project whose backlog cannot be read; its Tasks page names the reason.
+export const UNREADABLE = 'its backlog cannot be read';
+
 export const working = (project) => (project.runs ?? []).filter((r) => !r.stopped);
 const stopped = (project) => (project.runs ?? []).filter((r) => r.stopped);
 
@@ -47,7 +50,7 @@ export function first({ projects }) {
     ...each((p) => failedRuns(p).map((e) => ({ kind: 'failed', key: `failed:${e.id}`, run: e.id, text: `${about(e)} ${e.says}` }))),
     ...each((p) => stopped(p).map((r) => ({ kind: 'stopped', key: `run:${r.id}`, run: r.id, text: `${r.kind}${r.task ? ` of ${r.task}` : ''} has stopped. ${r.stopped}` }))),
     ...each((p) => p.waits.map((w) => ({ kind: 'waits', key: `waits:${p.key}:${w.task}:${w.what}`, task: w.task, check: Boolean(w.says), text: `${w.task} ${w.says ?? `waits for a person: ${w.what}`}`, media: w.media }))),
-    ...each((p) => p.unknown.map((text, i) => ({ kind: 'unknown', key: `unknown:${p.key}:${i}`, text: `${p.name}: ${text}` }))),
+    ...each((p) => p.unknown.map((text, i) => ({ kind: 'unknown', key: `unknown:${p.key}:${i}`, project: p.key, text: `${p.name}: ${text}`, ...(text === UNREADABLE && { page: 'tasks' }) }))),
   ];
 }
 

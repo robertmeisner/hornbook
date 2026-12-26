@@ -45,6 +45,8 @@ const words = (inner) => said(inner.slice(inner.indexOf('>') + 1));
 const card = (html, column, id) => words(part(part(html, '<section class="stage-col', `data-stage="${column}"`), '<li class="stage-card', `${column}:${id}`));
 const group = (html, stage) => part(html, '<details class="stage-group"', `data-stage="${stage}"`);
 const rowOf = (html, id) => words((html.split('<li class="task-row').slice(1).find((x) => x.includes(`>${id}<`)) ?? '').split('</li>')[0]);
+// The things Live names first that wait for a person, each in its words.
+const waiting = (html) => [...html.matchAll(/<(\w+)[^>]* data-key="waits:[\s\S]*?<\/\1>/g)].map((m) => words(m[0]));
 const counted = (html) => ({
   menu: Number(/ title="(\d+) tasks? waits? for your approval or acceptance"/.exec(html)?.[1] ?? 0),
   top: Number(/>(\d+) need you</.exec(html)?.[1]),
@@ -56,11 +58,10 @@ test('a delivered task in the panel shows what it waits for', { timeout: 120000 
   const url = await readyUrl(out), get = (address) => readAt(new URL(address, url).toString());
   const fact = async (id) => said(/<li class="fact-waits">([\s\S]*?)<\/li>/.exec(await get(`/p/shop/task/${id}`))?.[1] ?? '');
 
-  await t.test('the Overview: one card, for the check without a time that a person makes; both counts agree', async () => {
-    const html = await get('/p/shop/overview');
-    const cards = html.split('<li class="ov-card attention"').slice(1).map((c) => words(c.split('</li>')[0]));
+  await t.test('Live: one line, for the check without a time that a person makes; both counts agree', async () => {
+    const html = await get('/p/shop/live'), cards = waiting(html);
     assert.equal(cards.length, 1, cards.join('\n'));
-    assert.match(cards[0], /DH-2.*Check after landing \(#2\): walk the export page on staging$/);
+    assert.match(cards[0], /^DH-2 waits for its check after landing \(#2\): walk the export page on staging\b/);
     assert.deepEqual(counted(html), { menu: 1, top: 1 });
   });
 
@@ -106,8 +107,8 @@ test('a delivered task in the panel shows what it waits for', { timeout: 120000 
       assert.equal(await fact(id), DUE, `the page of ${id}`);
     }
     assert.deepEqual(counted(html), { menu: 2, top: 2 });
-    const cards = (await get('/p/shop/overview')).split('<li class="ov-card attention"').slice(1).map((c) => words(c.split('</li>')[0]));
-    assert.match(cards.find((c) => c.includes('DH-1')) ?? '', /Check after landing \(#2\): after seven days compare the numbers of the two weeks$/);
+    const cards = waiting(await get('/p/shop/live'));
+    assert.match(cards.find((c) => c.includes('DH-1')) ?? '', /^DH-1 waits for its check after landing \(#2\): after seven days compare the numbers of the two weeks\b/);
   });
 });
 

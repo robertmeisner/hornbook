@@ -43,7 +43,7 @@ export function doneReader(state) {
   }
 
   return async (asked, query) => {
-    // A second checkout of a backlog has the same finished tasks, so they are told once, as on the Overview.
+    // A second checkout of a backlog has the same finished tasks, so they are told once.
     const projects = asked.length > 1 ? asked.filter((p) => !repeatsBacklog(p, state.projects)) : asked;
     const [boot, mark] = String(query.get('since') ?? '').split(':'), since = boot === state.boot ? Number(mark) || 0 : 0;
     const all = await Promise.all(projects.map(look));

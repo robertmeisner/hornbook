@@ -280,7 +280,7 @@ test('on a phone the notice takes at most a tenth of the screen, and its command
   const command = 'hb ui --project /srv/work/projects/shop --project /srv/work/projects/spring-catalogue --port 3091';
   for (const owned of [true, false]) for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
     const file = path.join(TEST_TMP, `notice-${owned}.html`);
-    fs.writeFileSync(file, uiShell.shell([project], project, 'overview', '<h1>Overview</h1>', { views: [], pagePort: 3091, running: 2, boot: 'b', notice: { running: '0.12.757', active: '0.12.758', command, token: 'tok', owned } }));
+    fs.writeFileSync(file, uiShell.shell([project], project, 'tasks', '<h1>Tasks</h1>', { views: [], pagePort: 3091, running: 2, boot: 'b', notice: { running: '0.12.757', active: '0.12.758', command, token: 'tok', owned } }));
     const seen = await inPage(browser, pathToFileURL(file).href, { width, scheme }, async () => {
       const banner = document.getElementById('release-banner'), code = [...banner.querySelectorAll('code')].at(-1);
       const out = { height: banner.getBoundingClientRect().height, folded: !code.checkVisibility(), button: Boolean(document.getElementById('restart-button')?.checkVisibility()) };

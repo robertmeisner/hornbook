@@ -1,5 +1,5 @@
 // DH-1469: a project's runs in progress for hb ui, from Archon's run list read through its command line as `hb report`
-// reads it (src/report.mjs), so the page's running counter, Overview's Running now and the top of the Workflows list need
+// reads it (src/report.mjs), so the page's running counter, Live and the top of the Workflows list need
 // no console. A run counts when its status is in progress (paused included: it still waits on someone) and its workflow
 // source proves it is this checkout's (runOwner, with the project's run journal naming the runs hb launched). DH-1693: the
 // list reads every Archon home the journal records a launch under as well as the default one.
@@ -173,7 +173,7 @@ export function hasOpenLanding(project) {
 }
 
 export const runLabel = (count) => `${count} ${count === 1 ? 'run' : 'runs'}`;
-export const landingSuffix = (n) => n > 0 ? ` · ${n} ${n === 1 ? 'landing' : 'landings'}` : '';
+export const landingLabel = (n) => `${n} ${n === 1 ? 'landing' : 'landings'}`;
 
 // `unread` names the projects without any list. `old` names those whose list is past LAST_GOOD_MS, with its age: they add
 // their last known count and nothing else (DH-2877).

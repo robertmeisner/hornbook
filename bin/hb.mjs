@@ -140,7 +140,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     it is still in use; it never removes one, as deleting an engine home deletes that engine's run records;
     on a private workflow remote it takes only the folders of landings and no branch
   clean --completed-worktrees-only [--save-preview | --yes] [--json]
-    Compare successful and failed worktree estimates. Save the preview for this project's Overview with --save-preview.
+    Compare successful and failed worktree estimates. Save the preview for this project's Setup page with --save-preview.
     Only --yes removes successful worktrees and their run branches. Failed work stays.
   clean --records --older-than <days> [--yes] [--json]
     list each run of a DONE or CLOSED task whose passed, blocked or interrupted verdict is that old, with its size;

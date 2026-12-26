@@ -14,15 +14,17 @@ const byId = (id) => document.getElementById(id);
 const kept = () => { try { return localStorage.getItem(KEPT); } catch { return null; } };
 const keep = (id) => { try { localStorage.setItem(KEPT, id); } catch { /* see above */ } };
 
-/** Answers with the world of this page (world-page.mjs), or null for the plain page. */
-export async function worldMode({ stage, changed }) {
+/** Answers with the world of this page (world-page.mjs), or null for the plain page. `plain` says that the address names a part of the plain page. */
+export async function worldMode({ stage, changed, plain }) {
   const told = JSON.parse(byId('fun-worlds')?.textContent ?? '{"worlds":[]}'), asked = new URLSearchParams(location.search).get('world'), project = projectOf(location.pathname);
   const choice = byId('fun-choice'), said = byId('fun-world-said'), projects = byId('fun-project');
   const mark = (id) => { for (const a of choice.querySelectorAll('[data-world]')) if (a.dataset.world === id) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); };
   document.addEventListener('click', (e) => { const id = e.target.closest?.('.fun-top [data-world]')?.dataset.world; if (id) keep(id); if (!choice.contains(e.target)) choice.open = false; });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && choice.open) { e.preventDefault(); choice.open = false; choice.querySelector('summary').focus(); } });
 
-  const { world, to, elsewhere } = choiceOf({ asked, kept: kept(), told, project });
+  // DH-3004: the kept world opens by itself neither over a named part nor for somebody who asked for less motion.
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const { world, to, elsewhere } = choiceOf({ asked, kept: plain || still ? null : kept(), told, project });
   if (to) { location.replace(to); return null; }
   mark(PLAIN);
   if (elsewhere) { said.textContent = `The world “${elsewhere.name}” belongs to the project ${elsewhere.project}, so this project opens as the plain page.`; said.hidden = false; }
@@ -43,7 +45,7 @@ export async function worldMode({ stage, changed }) {
   const sound = soundSwitch({ background: world.sound, changed });
   const over = worldPage({
     world, project, makeDoor: door.makeDoor, finishedWork: finished.finishedWork, sound, changed, closed,
-    door: { address: told.frame, look: look(), still: matchMedia('(prefers-reduced-motion: reduce)').matches, walls: '.fun-top>*,.fun-lost,.fun-head,.fun-card,.fun-tabs,.fun-tabs>*,.fun-part,.fun-time' },
+    door: { address: told.frame, look: look(), still, walls: '.fun-top>*,.fun-lost,.fun-head,.fun-card,.fun-tabs,.fun-tabs>*,.fun-part,.fun-time' },
     frame() {
       const frame = document.createElement('iframe');
       for (const [name, value] of Object.entries({ id: 'fun-world', title: `The world ${world.name}`, tabindex: '-1', 'aria-hidden': 'true', referrerpolicy: 'no-referrer' })) frame.setAttribute(name, value);

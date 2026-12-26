@@ -1,13 +1,10 @@
-// DH-1779: the Overview's Running now shows all work in motion. Under each run's row one track of its steps in order,
+// DH-1779: the run lists show all work in motion. Under the row of a run in progress one track of its steps in order,
 // each the shared step-state sign: from the step graph the page drew (the newest active runs a console draws), else
 // from the workflow's installed definition with the step Archon's run list names and, for the newest runs, the states the
-// background reading shared with the Workflows list brought (DH-2876, src/ui-run-state.mjs). A run with no task
-// is titled by the first sentence of its workflow's about, and the open lane gets its own Landing row from laneState.
+// background reading brought (DH-2876, src/ui-run-state.mjs).
 import { runStep } from './run-step.mjs';
-import { SIGNS, chip, dash, escapeHtml as esc, signOf, taskLink } from './ui-components.mjs';
-import { duration, stateWord } from './ui-flow.mjs';
-import { laneState } from './lane.mjs';
-import { landingHref, landingStep } from './ui-landing.mjs';
+import { SIGNS, escapeHtml as esc, signOf } from './ui-components.mjs';
+import { stateWord } from './ui-flow.mjs';
 import { readDefinition } from './workflow-definitions.mjs';
 
 // DH-1937: an unread step's state in plain words, on its hover and in its bubble.
@@ -18,9 +15,6 @@ export function definitionsOf(dir) {
   const seen = new Map();
   return (name) => { if (!seen.has(name)) seen.set(name, readDefinition(dir, name).definition); return seen.get(name); };
 }
-
-// The first sentence of a workflow's about, or '' without one.
-export const aboutSentence = (definition) => definition?.about?.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? definition?.about ?? '';
 
 // The page drew this run's steps from a console, so no other reading is needed.
 export const drawnSteps = (drawn) => Boolean(drawn && !drawn.summary.unread && drawn.summary.graph.nodes.length);
@@ -124,19 +118,7 @@ export function trackRow(key, run, drawn, definition, columns, states = null) {
   return `<tr class="ov-track" data-key="${esc(`track:${key}:${run.id}`)}"><td colspan="${columns}"><ol class="ov-steps" aria-label="Steps of ${esc(run.workflow_name ?? 'the run')}">${steps.map(step).join('')}</ol>${shortLine(steps, drawnSteps(drawn) || states)}</td></tr>`;
 }
 
-// The open lane of a project as its Landing row: { row } (none without an open lane) or { note } when its state cannot be
-// read. DH-2275: it names its current step and links the landing page.
-export function laneRow(p, columns, all, now) {
-  let state;
-  try { state = laneState(p.dir); } catch (e) { return { row: '', note: `${p.name}: the open lane's state cannot be read (${String(e?.message ?? e).split('\n')[0]})` }; }
-  if (!state.lane) return { row: '' };
-  const since = Date.parse(state.since), step = landingStep(state);
-  const clock = Number.isFinite(since) ? `<time class="ticking" datetime="${new Date(since).toISOString()}">${esc(duration(Math.max(0, now - since)))}</time>` : dash('the lane records no time for this stage');
-  const tasks = state.steps.length ? `<ol class="ov-lane-tasks">${state.steps.map((s) => `<li>${taskLink(p.key, s.task)}</li>`).join('')}</ol>` : '<span class="ov-none">no task joined</span>';
-  return { row: `<tr class="ov-lane" data-key="${esc(`lane:${p.key}:${state.lane}`)}"><td colspan="${columns}"><div class="ov-lane-line"><a class="ov-lane-name" href="${landingHref(p, state.lane)}">Landing</a>${all ? chip(p.name, 'ov-tag') : ''}${tasks}<span class="ov-lane-stage">${esc(`${step.name} · ${step.label}`)}</span>${clock}</div></td></tr>` };
-}
-
-// The track hangs under its run row in any run list (DH-2917: the Overview's and Workflows'); the line into the running step flows, only when motion is welcome.
+// The track hangs under its run row in any run list (DH-2917); the line into the running step flows, only when motion is welcome.
 // DH-1937: a step's bubble is absolute with no offsets: it opens right under its dot, out of the row's flow so no dot
 // moves, and its containing block lies outside the table's sideways scroll box, which therefore never clips it. Outside
 // Green the reveal animation makes each panel its own stacking context, so the panel holding an open bubble rises above
@@ -163,8 +145,4 @@ table[class] tr.ov-track>td{padding-top:0}
 @keyframes ov-flow{from{background-position:100% 0}to{background-position:-100% 0}}
 @media (prefers-reduced-motion: no-preference){.ov-step.ov-flowing::before{background:linear-gradient(90deg,var(--glass-line),var(--chroma-2),var(--glass-line));background-size:200% 100%;animation:ov-flow 1.8s steps(14) infinite}}
 @media (prefers-reduced-motion: reduce){.ov-step.ov-flowing::before{animation:none}}
-table.ov-table tr.ov-lane>td:first-child{box-shadow:inset 3px 0 0 var(--chroma-2)}
-.ov-lane-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
-.ov-lane-tasks{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 8px}
-.ov-lane-name{font-weight:600}.ov-lane-stage{font-weight:600}
 `;

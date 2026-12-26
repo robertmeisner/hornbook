@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { projectFacts } from '../src/ui-fun-projects.mjs';
 import { tasksBoard, tasksView } from '../src/ui-tasks.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { ID } from './ui-run-detail-helpers.mjs';
@@ -58,4 +59,28 @@ test('lists share bounded reads with the pane and reveal only kinds for private 
   assert.doesNotMatch(html, /Recorded video|\/media\//);
   assert.deepEqual([...html.matchAll(/href="([^"]+#featured-results)"/g)].map(m => m[1]),
     Array(2).fill('/p/shop/workflows/run/' + ID(1) + '#featured-results'));
+});
+
+test('Live tells the kinds of results of the newest sixteen runs of a task, of its own project, and opens no list twice', t => {
+  const lab = (key, count) => {
+    const { root: dir } = box('media-live');
+    writeJournal(dir, { root: dir }, Array.from({ length: count }, (_, i) => ({ run: ID(i + 1), task: 'DH-1', verdict: 'failed', at: new Date(Date.UTC(2026, 11, 10) - i * 1000).toISOString(), record: false })));
+    const p = { dir, key, name: key };
+    return { p, facts: projectFacts({ limits: {} }, p, () => Date.UTC(2026, 11, 10)) };
+  };
+  const a = lab('a', 17), b = lab('b', 1);
+  const m = kept(a.p, 2, { 'private.wav': png, 'references/a.mp4': png, 'missing.mp4': png, 'bad.mp4': png });
+  m.items[0].preview = false;
+  m.items[2].status = 'missing';
+  m.items[3].source = 'project';
+  m.save();
+  kept(a.p, 16, { 'one.png': png });
+  kept(a.p, 17, { 'late.mp4': png });
+  kept(b.p, 1, { 'b.mp4': png });
+  assert.deepEqual(a.facts.media('DH-1').sort(), ['audio', 'image'], 'a missing file, one of the project and the seventeenth run are not told');
+  assert.deepEqual(b.facts.media('DH-1'), ['video'], 'the same task and run ids of another project are its own');
+  assert.deepEqual(a.facts.media('DH-2'), []);
+  const open = t.mock.method(fs, 'openSync');
+  assert.deepEqual(a.facts.media('DH-1').sort(), ['audio', 'image']);
+  assert.deepEqual(open.mock.calls.filter(c => String(c.arguments[0]).includes('hb-deliverables')), []);
 });

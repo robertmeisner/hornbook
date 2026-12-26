@@ -49,7 +49,7 @@ function went(state, way) {
   return `<div class="fun-went" data-key="went"><h3>${escape(way.from)} to ${escape(way.to)}</h3>${items.length ? folded('went', items, SHOWN, ul) : '<p class="fun-rest">No task went this way in the last day.</p>'}</div>`;
 }
 
-// Why work piles up at a station and how fast the tasks of a project go, in the sentences of the Overview.
+// Why work piles up at a station and how fast the tasks of a project go, in the sentences src/ui-flow-words.mjs makes.
 function pace({ tasks, facts }, pile) {
   if (!tasks || !facts?.flow) return '';
   const lines = facts.flow.length ? facts.flow : ['The pace of its tasks is not known yet.'];

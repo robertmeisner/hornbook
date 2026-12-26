@@ -165,7 +165,7 @@ describe('every view, drawn', { skip }, () => {
     const signals = new EventEmitter();
     const dir = install(fixture(), { name: 'shop' });
     startUi(t, [dir], optionsFor(boxFor('drawn-banner'), out, { signals, extra: { now: () => new Date(clock.at), metrics, setup: { doctor, env: {} } } }));
-    const url = new URL('/p/shop/overview', await readyUrl(out)).toString();
+    const url = new URL('/p/shop/workflows', await readyUrl(out)).toString();
     writeJson(statePath(dir, 'releases', 'rel-2', 'release.json'), { id: 'rel-2', tools: {} });
     writeJson(statePath(dir, 'active.json'), { release: 'rel-2', content: 'rel-2-content', history: [] });
     clock.at += 6000;

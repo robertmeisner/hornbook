@@ -178,7 +178,7 @@ const uiStyle = (label) => `
     .col-label { font-size: ${label}px; font-weight: 700; fill: ${INK} }
     .card { fill: ${GLASS}; stroke: ${EDGE}; stroke-width: 1 }
     .line { fill: ${LILAC} }`;
-const views = ['Overview', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'];
+const views = ['Live', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'];
 const columns = [['Needs you', 2], ['With agents', 1], ['READY', 3], ['IMPLEMENTING', 2], ['REVIEW', 1]];
 {
   const X = 16, TOP = 50, SIDE_W = 120, BAR_H = 34, COL_GAP = 8, CARD_H = 44, FRAME_H = 290;

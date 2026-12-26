@@ -7,7 +7,6 @@ import vm from 'node:vm';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { METRICS_VIEW } from '../src/ui-metrics.mjs';
-import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 
 const NOW = Date.parse('2026-12-01T15:00:00Z');
 const MIN = 60000;
@@ -49,8 +48,8 @@ function heldReader(answer = (args) => report(args)) {
 const project = (key) => ({ key, name: key, ledger: 'abc', needsYou: [], done: [], dir: path.join(TEST_TMP, 'ui-metrics-demand-none') });
 const ctxAt = (now) => ({ now, ownRuns: async () => ({ runs: [] }) });
 const metricsAt = (p, read, signal, now = NOW, tail = []) => METRICS_VIEW.route({ project: p, parts: ['p', p.key, 'metrics', ...tail], query: new URLSearchParams(), ctx: ctxAt(now), metrics: read, signal });
-// DH-1603: the Overview reads Metrics only for its open Quality and cost section.
-const overviewAt = (p, read, signal, ctx = ctxAt(NOW)) => OVERVIEW_VIEW.route({ project: p, parts: ['p', p.key, 'overview'], query: new URLSearchParams('quality=1'), ctx, projects: [p], read: async () => ({ tasks: [] }), metrics: read, signal });
+// DH-2959: the opened comparison of all projects, here of this project and one that cannot be read.
+const besideAt = (p, read, signal) => METRICS_VIEW.route({ project: p, projects: [p, { key: 'gone', name: 'gone', error: 'unreadable' }], parts: ['p', p.key, 'metrics'], query: new URLSearchParams('projects=1'), ctx: ctxAt(NOW), metrics: read, signal });
 // Lets every settled fake read and the queue's next start run; the fakes settle within a few turns of the event loop.
 const drain = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
 const tileValue = (body, label) => {
@@ -82,7 +81,7 @@ test('requests queue their reads: two at a time and never two of one project, ea
   await metricsAt(a, reader.read, signal);
   await metricsAt(b, reader.read, signal);
   await metricsAt(a, reader.read, signal);
-  await overviewAt(a, reader.read, signal);
+  await besideAt(a, reader.read, signal);
   await drain();
   assert.deepEqual(reader.calls, [['a', []], ['b', []]], 'the default report of each project runs, and the others wait');
   reader.release();
@@ -91,7 +90,7 @@ test('requests queue their reads: two at a time and never two of one project, ea
   assert.equal(reader.maxOfOne(), 1, 'and never two of one project');
   for (const key of ['a', 'b']) assert.deepEqual(reader.calls.filter(([k]) => k === key).map(([, args]) => args), FIVE, `${key}: each report read once, in demand order, the default report first`);
   await metricsAt(a, reader.read, signal);
-  await overviewAt(a, reader.read, signal);
+  await besideAt(a, reader.read, signal);
   await drain();
   assert.equal(reader.calls.length, 10, 'later requests answer from the kept reads');
 });
@@ -106,7 +105,7 @@ test('a queued read of a page that stopped is dropped', async () => {
   assert.deepEqual(reader.calls, [['a', []]], 'only the read already running was made');
 });
 
-test('while a read is held, the Metrics, ladder and Overview pages of the other project answer with their pending form before release, then the report', async () => {
+test('while a read is held, the Metrics page, its ladder and its comparison of all projects answer for the other project with their pending form before release, then the report', async () => {
   const reader = heldReader();
   const signal = new AbortController().signal;
   const [a, b] = [project('a'), project('b')];
@@ -124,23 +123,14 @@ test('while a read is held, the Metrics, ladder and Overview pages of the other 
   await whileHeld('initial Metrics', metricsAt(a, reader.read, signal));
   const page = await whileHeld('Metrics', metricsAt(b, reader.read, signal));
   const ladder = await whileHeld('ladder', metricsAt(b, reader.read, signal, NOW, ['class-ladder']));
-  // Let the unrelated run list finish after the old one-turn deadline.
-  let runsRead = false;
-  const ownRuns = async () => {
-    await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
-    runsRead = true;
-    return { runs: [] };
-  };
-  const overview = await whileHeld('Overview', overviewAt(b, reader.read, signal, { now: NOW, ownRuns }));
-  for (const [name, body] of [['Metrics', page], ['ladder', ladder], ['Overview', overview]]) assert.equal(typeof body, 'string', `the ${name} route answers HTML while the read is held`);
+  const beside = await whileHeld('comparison', besideAt(b, reader.read, signal));
+  for (const [name, body] of [['Metrics', page], ['ladder', ladder], ['comparison', beside]]) assert.equal(typeof body, 'string', `the ${name} route answers HTML while the read is held`);
   for (const [name, body] of [['Metrics', page], ['ladder', ladder]]) {
     assert.ok(body.includes(NOTICE), `the ${name} answer holds the pending notice`);
-    // DH-1748: the Metrics pages fill the part in place; only the Overview keeps the refresh tag.
+    // DH-1748: the Metrics pages fill the part in place.
     assert.ok(!body.includes(REFRESH) && body.includes('<div id="metrics-report" data-pending>'), `the ${name} answer marks its pending part and does not reload`);
   }
-  assert.ok(runsRead, 'Overview waited for the run list');
-  assert.match(overview, /<section class="panel ov-quality"[\s\S]*class="ov-value ov-wait"/, 'the Overview answer holds the Quality and cost placeholder');
-  assert.ok(overview.includes(REFRESH), 'and the refresh tag');
+  assert.match(beside, /<section class="panel ov-quality[^"]*"[\s\S]*class="ov-value ov-wait"/, 'the comparison holds the place of its figures');
   assert.deepEqual(reader.calls, [['a', []], ['b', []]], 'one read of each project ran');
   reader.release();
   await drain();

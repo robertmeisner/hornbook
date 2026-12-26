@@ -11,7 +11,7 @@ import { HOST_LOAD_STYLE, hostLoadHtml } from './host-load.mjs';
 import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
 import { figures } from './ui-numbers.mjs';
-import { landingSuffix, runLabel } from './ui-own-runs.mjs';
+import { landingLabel, runLabel } from './ui-own-runs.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { SCENES, viewPhoto } from './ui-photos.mjs';
 import { REST_SCRIPT, REST_STYLE } from './ui-rest.mjs';
@@ -292,7 +292,7 @@ ${HOST_LOAD_STYLE}
 /* A figure that changes moves no word beside it. The words of a counter stand at its right end, with room for two
    digits before them; a figure between words has a slot of its own. */
 .counter::before,.counter>.live-dot{margin-right:auto}
-.counter.running,.counter.paused,.counter-link[href$="#needs-you"] .counter{min-width:calc(var(--words) + var(--around))}
+.counter.running,.counter.paused,.counter-link:last-child .counter{min-width:calc(var(--words) + var(--around))}
 /* --around is the padding, the line and the dot of a counter; on a narrow window only a running one has a dot. */
 .counter{--words:10.2ch;--around:35px}.counter.running{--words:6.5ch}.counter.paused{--words:8.6ch}
 .topbar .fig{display:inline-block;min-width:2ch;text-align:right;font-variant-numeric:tabular-nums}
@@ -338,7 +338,7 @@ h3{font-size:var(--text-md)}
 .how-link{display:inline-flex;flex:none;align-items:center;justify-content:center;width:1.6em;height:1.6em;margin-left:var(--space-2);border:1px solid var(--glass-line);border-radius:var(--radius-pill);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-strong);line-height:1;letter-spacing:0;white-space:nowrap;text-decoration:none;vertical-align:middle}
 .how-link:hover{border-color:var(--accent);color:var(--accent)}
 /* DH-1915: such a heading leaves room on its line for the mark (19.2px), the margin before it (8px) and the widest flex
-   gap it sits in (Overview's 12px), so a heading that takes two lines on a phone keeps its mark beside it. */
+   gap it sits in (12px in a card's heading), so a heading that takes two lines on a phone keeps its mark beside it. */
 :is(h1,h2,h3):not(.pane-title):has(+.how-link){display:inline-block;max-width:calc(100% - 40px)}
 .panel:has(>h2:first-child+.how-link){flex-flow:row wrap;align-items:baseline}
 .panel:has(>h2:first-child+.how-link)>:not(h2:first-child,.how-link){flex-basis:100%;min-width:0}
@@ -496,17 +496,17 @@ ${REST_STYLE}
 
 // DH-1259, DH-1271: one project gets the labelled dropdown too, as in the mockups; options carry the name only.
 // DH-1440: a view that does not keep its place on a switch opens Tasks. DH-1284, DH-1737: All projects, first for any
-// number of projects, opens the Overview of all of them, and from Live the Live of all of them (DH-2947).
+// number of projects, opens Live of all of them (DH-2947).
 function switcher(projects, current, view, views, all) {
   const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'tasks'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${!all && p === current ? ' selected' : ''}>${escape(p.name)}</option>`).join('');
-  const every = `<option value="${view === 'live' ? '/live' : '/overview'}"${all ? ' selected' : ''}>All projects</option>`;
+  const every = `<option value="/live"${all ? ' selected' : ''}>All projects</option>`;
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${every}${options}</select></label>`;
 }
 
 // DH-1259: the nav reads in the mockup order (NAV_ORDER, src/ui-components.mjs); any other labelled view follows. Help and the Manual (DH-1462) sit in the footer.
 // DH-1262 registers Tasks; DH-1440 folds Board and Backlog into Tasks, DH-1442 Connections.
-// On All projects the Overview links `/overview`, Live `/live` and every other entry the first named project, which a line above them
+// On All projects Live links `/live` and every other entry the first named project, which a line above them
 // and each entry's title name (DH-2877).
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
@@ -515,7 +515,7 @@ function nav(views, view, key, all, name, cues = {}, reported = false) {
   const listed = views.filter((v) => v.label && !['help', 'manual'].includes(v.id));
   const byId = new Map(listed.map((v) => [v.id, v]));
   const entries = [...NAV_ORDER.map((id) => byId.get(id)).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
-  const ownPage = (v) => (all && ['overview', 'live'].includes(v.id) ? `/${v.id}` : all && reported && v.id === 'workflows' ? ALL_RUNS.href : null);
+  const ownPage = (v) => (all && v.id === 'live' ? '/live' : all && reported && v.id === 'workflows' ? ALL_RUNS.href : null);
   const first = all && entries.find((v) => !ownPage(v));
   return entries.map((v) => `${v === first ? `<p class="nav-scope">The views below open ${escape(name)}</p>\n` : ''}<a class="section-link${isOn(v, view) ? ' on' : ''}"${ownPage(v) ? '' : opens(all, name)} href="${ownPage(v) ?? `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
 }
@@ -580,15 +580,17 @@ const partly = (list) => `Not counted: ${list.map((u) => `${u.name}, whose Archo
 // DH-2877: `old` names the lists older than two minutes; the count is then the last known one, with the oldest list's age.
 const older = (list) => `Last known count. No newer run list from ${list.map((u) => `${u.name}, ${ageOf(u.ms)} old (${u.error})`).join('; ')}. The next page load asks again`;
 // DH-1604: `{ count, paused }` adds a paused counter when any run is paused; a bare number is a count with none paused.
-// DH-1737: each counter links `to`, the Overview's Running now panel, which lists the paused runs and names an unread list.
-function runningCounter(running, to) {
-  const link = (html) => `<a class="counter-link" href="${to}">${html}</a>`;
+// DH-1737: each counter links the part of Live (`live` is its address) that lists what it counts: agents at work, the
+// landing, and the paused runs with what waits for a person (DH-3004). `runs` is the list of the runs where a page has its own.
+function runningCounter(running, live, runs = `${live}#part-agents`) {
+  const link = (html, to = runs) => `<a class="counter-link" href="${to}">${html}</a>`;
   const { count, landings, old, paused = 0, unread: some, error, why } = typeof running === 'number' ? { count: running } : running ?? {};
-  if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(why ?? unread(error ?? 'no answer'))} runs${landingSuffix(landings)}</span>`);
-  const pausedToo = paused ? link(`<span class="counter paused">${paused} paused</span>`) : '';
+  const landing = landings > 0 ? link(`<span class="counter running">${landingLabel(landings)}</span>`, `${live}#part-landing`) : '';
+  if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(why ?? unread(error ?? 'no answer'))} runs</span>`) + landing;
+  const beside = landing + (paused ? link(`<span class="counter paused">${paused} paused</span>`, `${live}#part-first`) : '');
   const mark = Array.isArray(some) && some.length ? ` <span class="dash" title="${escape(partly(some))}">partial</span>` : '';
-  if (old) return link(`<span class="counter running unread aged" title="${escape(older(old))}"><span>${figures(runLabel(count))}${mark}${figures(`, list ${ageOf(Math.max(...old.map((u) => u.ms)))} old${landingSuffix(landings)}`)}</span></span>`) + pausedToo;
-  return link(`<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}${landingSuffix(landings)}</span>`) + pausedToo;
+  if (old) return link(`<span class="counter running unread aged" title="${escape(older(old))}"><span>${figures(runLabel(count))}${mark}${figures(`, list ${ageOf(Math.max(...old.map((u) => u.ms)))} old`)}</span></span>`) + beside;
+  return link(`<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}</span>`) + beside;
 }
 
 const ageOf = (ms) => {
@@ -645,7 +647,7 @@ const phonePlace = (name) => `<button type="button" class="phone-place" title="$
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
 // sidebar lays out as before. DH-1844: on a phone the button and the top bar share one header row and the brand, the
 // project switcher and the views open over the page; the button reads Close while the menu is open.
-// `name`: the page's name where no view gives it. `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
+// `name`: the page's name where no view gives it. `all`: the page is one of All projects, so the switcher, breadcrumb and title name All projects.
 // `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given. DH-1761: `stop`
 // ({ token, command }) renders the footer's Turn off button, its status line and script. DH-1979: `landing` (the open
 // landing's task ids, or null) puts the live dot beside Workflows (DH-2277). DH-1980: `hostLoad`, the last reading of how busy the
@@ -674,13 +676,13 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // DH-1604: the counters count the page's project, or every named one on All projects, and their title says which.
   // DH-1653: on All projects a backlog two checkouts read counts once.
   const needYou = (all ? projects.filter((p) => !repeatsBacklog(p, projects)) : [current]).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
-  // DH-1737: each counter links the Overview panel it counts; need you is amber only when something waits.
-  const overview = all ? '/overview' : `/p/${key}/overview`;
+  // DH-1737: each counter links the part of Live it counts; need you is amber only when something waits.
+  const start = all ? '/live' : `/p/${key}/live`;
   const load = hostLoadHtml(hostLoad);
   const upgrading = (all ? projects : [current]).some(p => p.dir && upgradeBuilding(p.dir));
   const upgrade = upgrading ? '<span class="counter upgrading">Upgrading</span>' : '';
   const aged = agedCounter(backlog);
-  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running, `${allRuns ? ALL_RUNS.href : overview}#running-now`)}${upgrade}${aged && !ownParts ? `<span data-live="backlog-${backlog.revision}">${aged}</span>` : aged}<a class="counter-link" href="${overview}#needs-you"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
+  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running, start, allRuns ? `${ALL_RUNS.href}#running-now` : undefined)}${upgrade}${aged && !ownParts ? `<span data-live="backlog-${backlog.revision}">${aged}</span>` : aged}<a class="counter-link" href="${start}#part-first"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
   // DH-1859: the view family names the scene: the backdrop's hue and the photo behind the title; All projects has its own.
   const family = all ? 'all' : views.find((v) => v.label && isOn(v, view))?.id ?? view;
   const scene = SCENES[family] ?? 'figure';
@@ -710,7 +712,7 @@ ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><scrip
 </div>
 </aside>
 <div class="content">
-<header class="topbar"><div class="bar-leading">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}</div>${counters}</header>
+<header class="topbar"><div class="bar-leading">${crumb === undefined ? `<p class="breadcrumb"><a href="${start}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}</div>${counters}</header>
 ${phonePlace(place)}
 ${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content.replace(REFRESH_TAG, '<noscript>$&</noscript>')}</main>
 </div>

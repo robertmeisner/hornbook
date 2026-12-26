@@ -1,5 +1,5 @@
-// What Live tells of a project beyond its runs and tasks (DH-2959), from the functions the Overview draws with
-// (src/ui-overview-facts.mjs): the usual time of a workflow, the open failed attempts, where work piles up and how fast it
+// What Live tells of a project beyond its runs and tasks (DH-2959), from the functions the other views draw with
+// (src/ui-work-facts.mjs): the usual time of a workflow, the open failed attempts, where work piles up and how fast it
 // goes, the pump, the runs on its other systems and which waiting work has pictures. Live looks every second, so each file is
 // opened again only once it has changed, and what depends on the time alone is worked out from what is at hand.
 import path from 'node:path';
@@ -8,15 +8,15 @@ import { statePath } from './names.mjs';
 import { checkoutOf } from './report.mjs';
 import { runRecordReader } from './runs.mjs';
 import { KEPT_MS, byStamp } from './ui-fun-watch.mjs';
-import { overviewMedia } from './ui-media.mjs';
-import { elsewhere, endedAttempts, keptPile, otherRuns, settle, sourceFigure } from './ui-overview-facts.mjs';
-import { flowSentences } from './ui-overview-flow.mjs';
+import { mediaKinds } from './ui-media.mjs';
+import { elsewhere, endedAttempts, keptPile, otherRuns, settle, sourceFigure } from './ui-work-facts.mjs';
+import { flowSentences } from './ui-flow-words.mjs';
 import { taskOfRun } from './ui-run-reason.mjs';
 import { SYSTEMS } from './ui-run-sources.mjs';
 import { readJournal, usualFigures } from './ui-workflows.mjs';
 
 const MINUTE = 60000;
-// A page looks at the results of this many runs of a task, as the Overview does.
+// A page looks at the results of this many runs of a task.
 const RUNS = 16;
 const NO_RUNS = { verdicts: [], launches: new Map() };
 
@@ -54,7 +54,7 @@ export function projectFacts(state, project, now) {
       const read = journal(), kinds = new Set();
       for (const run of read.tasks?.get(task)?.slice(0, RUNS) ?? []) {
         root ??= checkoutOf(dir);
-        for (const kind of manifests(path.join(root, 'hb-deliverables', task, run, 'manifest.json'), () => overviewMedia(project, read).run(run)) ?? []) kinds.add(kind);
+        for (const kind of manifests(path.join(root, 'hb-deliverables', task, run, 'manifest.json'), () => mediaKinds(project, read).run(run)) ?? []) kinds.add(kind);
       }
       return [...kinds];
     },

@@ -17,7 +17,7 @@ const project = { key: 'shop', name: 'shop', menu: [{ title: 'Wiki', url: 'https
 const render = () => shell([project], project, 'tasks', '<h1>Tasks</h1>', { views: REGISTERED, pagePort: 4000, running: 2, stop: { token: 'tok', command: 'hb ui' } });
 const styleOf = (html) => html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
 // The names every link of the menu should keep: the views in the nav and the footer links.
-const LINKS = ['Overview', 'Live', 'Tasks', 'Workflows', 'Help', 'Manual', 'Archon console', 'Backlog.md'];
+const LINKS = ['Live', 'Tasks', 'Workflows', 'Help', 'Manual', 'Archon console', 'Backlog.md'];
 
 test('the fold button sits by the logo, named Fold the menu, and the head applies a stored fold before the body', () => {
   const html = render();
@@ -225,16 +225,16 @@ document.addEventListener('DOMContentLoaded', () => { window.first = { width: do
 // DH-2877: under All projects the views belong to one project, so the menu names it; a project's own menu needs no line.
 test('under All projects the menu names the project its entries open, above the first of them and in every folded name', () => {
   const lab = { key: 'lab', name: 'lab & co', menu: [], needsYou: [] };
-  const menu = (all, extra = {}) => /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/.exec(shell([lab, project], lab, 'overview', '', { views: REGISTERED, pagePort: 4000, running: 0, all, ...extra }))[1];
+  const menu = (all, extra = {}) => /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/.exec(shell([lab, project], lab, 'live', '', { views: REGISTERED, pagePort: 4000, running: 0, all, ...extra }))[1];
   const says = 'The views below open lab &amp; co';
   const order = (html) => [...html.matchAll(/<p[^>]*>([^<]*)<\/p>|<a [^>]*href="([^"]*)"/g)].map((m) => m[1] ?? m[2]);
   const views = ['workflows', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements'].map((v) => `/p/lab/${v}`);
-  assert.deepEqual(order(menu(true)), ['/overview', '/live', says, ...views]);
-  assert.deepEqual(order(menu(true, { reported: true })), ['/overview', '/live', '/combined-runs', says, ...views.slice(1)], 'Workflows of all systems is no page of that project');
-  assert.deepEqual(order(menu(false)), ['/p/lab/overview', '/p/lab/live', ...views]);
+  assert.deepEqual(order(menu(true)), ['/live', says, ...views]);
+  assert.deepEqual(order(menu(true, { reported: true })), ['/live', '/combined-runs', says, ...views.slice(1)], 'Workflows of all systems is no page of that project');
+  assert.deepEqual(order(menu(false)), ['/p/lab/live', ...views]);
   // The folded menu hides the line; each entry's title carries the project instead.
-  const all = shell([lab, project], lab, 'overview', '', { views: REGISTERED, pagePort: 4000, running: 0, all: true });
+  const all = shell([lab, project], lab, 'live', '', { views: REGISTERED, pagePort: 4000, running: 0, all: true });
   for (const link of all.matchAll(/<a class="(?:section|foot)-link[^"]*"[^>]*href="\/p\/lab\/[^>]*>/g)) assert.match(link[0], / title="Opens lab &amp; co"/, link[0]);
-  assert.match(all, /<a class="section-link on" href="\/overview">/);
+  assert.match(all, /<a class="section-link on" href="\/live">/);
   assert.match(all, /<a class="console-link" title="Opens lab &amp; co\. Starts it if needed, opens a new tab"/);
 });

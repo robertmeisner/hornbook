@@ -76,13 +76,13 @@ test('of two projects only the one somebody looks at is read', async (t) => {
   p.minutes(3);
   assert.deepEqual(p.reports, ['lab'], 'the other project still rests');
   p.hold();
-  const all = await p.get('/overview');
+  const all = await p.get('/live');
   assert.deepEqual(p.reports, ['lab', 'shop'], 'All projects counts for every project');
   assert.equal(age(all), 'Backlog 4 min old', 'All projects names the age of the oldest backlog');
   assert.equal(age(await p.get('/p/lab/tasks')), null, 'the project that was read carries no mark');
   p.release();
   await p.swapped('shop');
-  assert.equal(age(await p.get('/overview')), null);
+  assert.equal(age(await p.get('/live')), null);
   await p.stop();
 });
 

@@ -102,11 +102,11 @@ test('a record page keeps its crumb line as its one breadcrumb and its tab names
   const view = render('workflows', '<h1>Workflows</h1>');
   const trail = /<p class="breadcrumb">([\s\S]*?)<\/p>/.exec(barOf(view))?.[1] ?? '';
   assert.equal(textOf(trail), 'shop', 'a view page trail names only the project');
-  assert.match(trail, /^<a href="\/p\/shop\/overview">shop<\/a>$/, 'and its project link opens the Overview');
+  assert.match(trail, /^<a href="\/p\/shop\/live">shop<\/a>$/, 'and its project link opens Live');
   assert.equal(titleOf(view), 'Workflows · shop — Hornbook');
-  const every = render('overview', '', { all: true });
+  const every = render('live', '', { all: true });
   assert.equal(textOf(/<p class="breadcrumb">([\s\S]*?)<\/p>/.exec(barOf(every))?.[1] ?? ''), 'All projects');
-  assert.equal(titleOf(every), 'Overview · All projects — Hornbook');
+  assert.equal(titleOf(every), 'Live · All projects — Hornbook');
 });
 
 // DH-1999: in a low window the whole menu fits: windows at most 760 px high and wider than 760 px get tighter entries,
@@ -146,7 +146,7 @@ describe('the frame, drawn', { skip: lookup.reason ?? false }, () => {
     for (const [name, all] of cases) for (const scheme of ['light', 'dark']) {
       const p = { key: 'shop', name, dir, needsYou };
       const file = path.join(TEST_TMP, 'phone-name.html');
-      fs.writeFileSync(file, shell([p, { key: 'lab', name: 'lab' }], p, 'overview', '<h1>Overview</h1>', { views: REGISTERED, pagePort: 4000, all, running: { count: 12, paused: 3, landings: 1 }, backlog: { ms: 3e6, revision: 'abc' } }));
+      fs.writeFileSync(file, shell([p, { key: 'lab', name: 'lab' }], p, 'tasks', '<h1>Tasks</h1>', { views: REGISTERED, pagePort: 4000, all, running: { count: 12, paused: 3, landings: 1 }, backlog: { ms: 3e6, revision: 'abc' } }));
       const shown = all ? 'All projects' : name;
       await withPage(browser, pathToFileURL(file).href, { width: 390, features: features(scheme) }, async ({ sessionId, evaluate }) => {
         const seen = await evaluate(`(() => {

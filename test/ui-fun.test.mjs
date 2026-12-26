@@ -1,10 +1,13 @@
-// Live over the page server (DH-2888): the main menu opens it right after Overview, for one project and for all, and its old
+// Live over the page server (DH-2888): hb ui opens on it and the main menu begins with it, for one project and for all, and its old
 // addresses lead to it (DH-2947); its first state stands in the page, what failed or waits for a person first; nothing is
 // loaded from outside, no name outside its fixed list is served, and what cannot be read is named and never guessed.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { draw } from '../src/ui-assets/fun/draw.mjs';
+import { statePath } from '../src/names.mjs';
 import { stateAt } from '../src/ui-assets/fun/past.mjs';
+import { readPump } from '../src/ui-pump.mjs';
 import { ID, clock, partOf, project, row, said, serve, thingIn } from './ui-fun-fixture.mjs';
 
 const text = (html) => html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
@@ -15,18 +18,23 @@ const inside = (html) => { const at = html.indexOf('<div class="fun-page">'); as
 const menuOf = (html) => [.../<nav class="sections"[\s\S]*?<\/nav>/.exec(html)[0].matchAll(/<a class="([^"]*)"[^>]* href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
   .map(([, cls, href, inner]) => ({ on: /\bon\b/.test(cls), href, icon: inner.includes('<svg'), name: text(inner.replace(/<span class="nav-cue[\s\S]*$/, '')) }));
 
-test('DH-2947: the main menu names Live right after Overview, marked while it is open, and the foot has no second link', async (t) => {
-  const time = clock(), page = await serve(t, time, [project('shop', time, { tasks: TASKS }), project('shelf', time)]);
-  for (const [base, title] of [['/p/shop', 'shop'], ['', 'All projects']]) for (const view of ['overview', 'live']) {
-    const at = `${base}/${view}`, { status, body } = await page.get(at);
-    assert.equal(status, 200, at);
-    const menu = menuOf(body);
-    assert.deepEqual(menu.slice(0, 2).map(({ name, href, on }) => [name, href, on]), [['Overview', `${base}/overview`, view === 'overview'], ['Live', `${base}/live`, view === 'live']], at);
-    assert.ok(menu[1].icon, `${at}: Live has its icon`);
-    assert.equal(menu.filter((entry) => entry.on).length, 1, `${at}: one entry is marked`);
-    const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(body)[1];
-    assert.doesNotMatch(foot, /\/live|\/fun|Fun mode/, `${at}: no second link at the foot`);
-    if (view === 'live') assert.match(body, new RegExp(`<title>Live · ${title} `), at);
+test('DH-3004: hb ui opens on Live, on all projects when there are several, and the menu begins with Live, marked while it is open', async (t) => {
+  const time = clock(), shop = project('shop', time, { tasks: TASKS }), shelf = project('shelf', time);
+  for (const projects of [[shop], [shop, shelf]]) {
+    const page = await serve(t, time, projects), many = projects.length > 1;
+    for (const [from, to] of [['/', many ? '/live' : '/p/shop/live'], ...projects.map((p) => [`/p/${p.name}`, `/p/${p.name}/live`])]) {
+      const { status, location } = await page.get(from);
+      assert.deepEqual([status, location], [302, to], `${from} of ${projects.length}`);
+      const body = (await page.get(to)).body, menu = menuOf(body), base = to.slice(0, -'/live'.length);
+      assert.match(body, new RegExp(`<title>Live · ${base ? base.slice(3) : 'All projects'} `), to);
+      assert.deepEqual([menu[0].name, menu[0].href, menu[0].on, menu[0].icon], ['Live', to, true, true], `${to}: Live comes first and has its icon`);
+      assert.equal(menu.filter((entry) => entry.on).length, 1, `${to}: one entry is marked`);
+      assert.ok(!menu.some((entry) => /overview/i.test(entry.name + entry.href)), `${to}: no entry leads to the old page`);
+      const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(body)[1];
+      assert.doesNotMatch(foot, /\/live|\/fun|Fun mode/, `${to}: no second link at the foot`);
+      const other = menuOf((await page.get(`/p/${projects[0].name}/tasks`)).body);
+      assert.deepEqual([other[0].name, other[0].href, other[0].on], ['Live', '/p/shop/live', false], 'beside another view it is first and not marked');
+    }
   }
 });
 
@@ -110,6 +118,19 @@ test('at first sight: how many agents work, the landing, then the failure and wh
   assert.match(text((await page.get('/p/shop/live')).body), /longer than the last one took/, 'past the time of the last landing the page promises no end');
 });
 
+test('what waits for a person says in plain words what to do, with the title of its task, and leads to it; its question stays there', async (t) => {
+  const asks = { 'DH-1': ['Decision', 'Answer groom question'], 'DH-2': ['Acceptance', 'Accept result'], 'DH-3': ['PO approval', 'Approve READY'] };
+  const time = clock(), shop = project('shop', time, { tasks: TASKS, needsYou: Object.entries(asks).map(([id, [outcome]]) => ({ id, outcome, question: 'Question-Text-Marker', waitsOn: 'human:pat' })) });
+  const { body } = await (await serve(t, time, [shop])).get('/p/shop/live');
+  for (const [id, [, words]] of Object.entries(asks)) {
+    const thing = thingIn(body, `waits:shop:${id}:${words}`);
+    for (const say of [id, TASKS.find((x) => x.id === id).title, words]) assert.ok(thing.says.includes(say), `${id} says ${say}: ${thing.says}`);
+    assert.equal(Object.values(asks).filter(([, other]) => thing.says.includes(other)).length, 1, `${id} asks for one thing`);
+    assert.equal(thing.href, `/p/shop/task/${id}`);
+  }
+  assert.ok(!body.includes('Question-Text-Marker'));
+});
+
 test('what cannot be read is named, and the rest is still shown', async (t) => {
   const time = clock();
   const dark = project('dark', time, { tasks: TASKS });
@@ -120,7 +141,10 @@ test('what cannot be read is named, and the rest is still shown', async (t) => {
   torn.work(2, 'DH-3', { listed: false, minutes: 0 });
   const bare = project('bare', time, { tasks: TASKS });
   bare.landing('lane-1', ['DH-2'], { minutes: 6, commands: [] });
-  const page = await serve(t, time, [dark, torn, bare]);
+  const lost = project('lost', time, { tasks: null });
+  lost.landing('lane-1', ['DH-2']);
+  fs.truncateSync(statePath(lost.dir, 'integration/lane/current.json'), 9);
+  const page = await serve(t, time, [dark, torn, bare, lost]);
   const { status, body } = await page.get('/live');
   assert.equal(status, 200);
   const answer = await page.now();
@@ -128,6 +152,8 @@ test('what cannot be read is named, and the rest is still shown', async (t) => {
   assert.equal(of('dark').runs, null);
   assert.ok(of('dark').unknown.some((x) => /runs are not known/.test(x)));
   assert.match(text(body), /dark.{0,40}runs are not known/i);
+  assert.match(partOf(body, 'first'), /<a href="\/p\/lost\/tasks">lost: its backlog cannot be read<\/a>/, 'and that line leads to the page that names the reason');
+  assert.ok(of('lost').unknown.some((x) => /landing is not known, as its record cannot be read/i.test(x)), 'a torn landing record is not "no landing"');
   assert.ok(!inside(body).includes('/a/secret') && !JSON.stringify(answer).includes('/a/secret'), 'no path is answered');
   assert.deepEqual(of('torn').runs.map((r) => r.id).sort(), [ID(1), ID(2)]);
   assert.deepEqual([of('torn').runs[0].model, of('torn').runs[0].effort], [null, null], 'no record names the model');
@@ -146,7 +172,7 @@ test('DH-2898: a record without words of its own is left out of the last ten min
   assert.doesNotMatch(text((await page.get('/live')).body), /a step was recorded|path change/);
 });
 
-test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, the pump and the late agent in the words of the Overview, and a replay none of them', async (t) => {
+test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, the pump and the late agent, and a replay none of them', async (t) => {
   const time = clock(), waiting = [11, 12, 13, 14].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY'));
   const shop = project('shop', time, {
     tasks: [...TASKS, ...waiting, row('DH-8', 'Two scales', 'VERIFY'), row('DH-5', 'Kept carts', 'DONE')], needsYou: [{ id: 'DH-4', outcome: 'PO approval', waitsOn: 'human:po' }], done: [{ id: 'DH-5', at: time.iso(30), outcome: 'accepted' }],
@@ -157,12 +183,9 @@ test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, 
   shop.work(2, 'DH-3', { minutes: 5 });
   const page = await serve(t, time, [shop], { pump: async () => 'Pump: running, up to 2 builds and 1 groom' });
   const wait = async (rel, holds) => { let body = ''; for (let i = 0; i < 400; i += 1) { ({ body } = await page.get(rel)); if (holds(body)) break; await new Promise((r) => { setImmediate(r); }); } return body; };
-  const overview = await wait('/p/shop/overview', (h) => h.includes('ov-pump') && h.includes('strip-note') && h.includes('ov-flow'));
   const live = inside(await wait('/p/shop/live', (h) => h.includes('Pump:') && h.includes('piles up here')));
-  const lines = [...(/<section class="panel ov-flow"[\s\S]*?<\/section>/.exec(overview)?.[0] ?? '').matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map((m) => said(m[1]));
-  assert.ok(lines.length >= 2 && lines.some((l) => /^Bottleneck: /.test(l)) && /take about 8 days/.test(lines[0]), `the Overview tells the pace: ${lines}`);
-  const why = /<span class="strip-why">([\s\S]*?)<\/span>/.exec(overview)[1], way = said(partOf(live, 'way'));
-  for (const line of [...lines, 'piles up here', said(why)]) assert.ok(way.includes(line), `The way of a task tells: ${line}\n${way}`);
+  const lines = ['Last 3 days: 1 task started and 1 landed per day. Last 24 hours: 1 started and 0 landed, so landing is behind. At 1 a day, the tasks from READY to VERIFY take about 8 days.', 'Bottleneck: landing. Fewer tasks landed than started 2 days running.', 'Ready: 4 waiting, about 6 days at this pace.'], way = said(partOf(live, 'way'));
+  for (const line of [...lines, 'piles up here']) assert.ok(way.includes(line), `The way of a task tells: ${line}\n${way}`);
   assert.match(thingIn(live, 'station:Ready').says, /piles up here/, 'the mark stands at its station');
   assert.match(said(live), /Pump: running, up to 2 builds and 1 groom/);
   assert.match(thingIn(live, `run:${ID(1)}`).says, /over usual by 30 min/);
@@ -172,6 +195,30 @@ test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, 
   const then = said(draw(stateAt(now, history, at), { at, history }));
   assert.match(then, /DH-1/, 'the replay shows that time');
   for (const only of [...lines, 'piles up here', 'Pump:', 'over usual', 'Approve']) assert.ok(!then.includes(only), `known for now only: ${only}`);
+});
+
+test('DH-2182: the pump line says how the pump runs, that it is stopped, or why it is not known, and one that never answers is asked once and holds no page', async (t) => {
+  const time = clock(), shop = project('shop', time), held = async () => ({ pid: 4242 });
+  const status = (more) => ({ schema: 1, pid: 4242, phase: 'cycle', startedAt: time.iso(60), lastCycleAt: time.iso(1), grooms: 1, builds: 2, ...more });
+  for (const [readStatus, probe, says] of [
+    [() => status({ land: true, economy: true, pool: { total: 5, roles: { build: 2, 'small-fix': 1, refine: 1 } } }), held, 'running, economy: agent pool total 5, build 2, small-fix 1, refine 1, landing'],
+    [() => status({ land: false }), held, 'running, builds 2, grooms 1, not landing (started without --land)'],
+    [() => null, async () => null, 'stopped'],
+    [() => status(), async () => new Error('the pump lock probe failed (EACCES)'), 'unknown (the pump lock probe failed (EACCES))'],
+    [() => { throw new Error('status read broke\nsecond line'); }, held, 'unknown (status read broke)'],
+  ]) assert.equal(await readPump({ dir: shop.dir, io: { readStatus, probe } }), `Pump: ${says}`);
+  let asked = 0;
+  const page = await serve(t, time, [shop, project('shelf', time)], { pump: ({ dir }) => { asked += dir === shop.dir ? 1 : 0; return new Promise(() => {}); } });
+  for (let i = 0; i < 20; i += 1, time.forward(2.5)) {
+    const { status: code, body } = await page.get('/p/shop/live');
+    assert.deepEqual([code, /Pump:/.test(inside(body))], [200, false], `opened ${i + 1} times`);
+  }
+  assert.equal(asked, 1);
+  const known = await serve(t, time, [shop, project('shelf', time)], { pump: async () => 'Pump: stopped' });
+  let own = '';
+  for (let i = 0; i < 400 && !own.includes('Pump: stopped'); i += 1) { own = inside((await known.get('/p/shop/live')).body); await new Promise((r) => { setImmediate(r); }); }
+  assert.match(own, /Pump: stopped/);
+  assert.doesNotMatch(inside((await known.get('/live')).body), /Pump:/, 'all projects together have no pump');
 });
 
 test('DH-2984: a delivered task shows the check it waits for and no holder; a task in work shows who holds it', async (t) => {

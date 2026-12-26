@@ -1,8 +1,8 @@
-// What the Overview tells, as facts (DH-2959): the Overview draws them, and Live, Workflows and Setup tell the same ones in
-// their own places, so a fact is worked out once and reads the same wherever a person finds it.
+// What the panel tells of a project's work, as facts (DH-2959): Live, Workflows and Setup draw them in their own places, so a
+// fact is worked out once and reads the same wherever a person finds it.
 import path from 'node:path';
 import { readPreview } from './clean-preview.mjs';
-import { flowFacts, ledgerHistory, pileUp } from './flow-pace.mjs';
+import { pileUp } from './flow-pace.mjs';
 import { sizeText } from './run-records.mjs';
 import { runRecordReader } from './runs.mjs';
 import { taskIdInRun } from './task-launch.mjs';
@@ -24,7 +24,6 @@ export const actionOf = ({ outcome, check }) => (check ? cut(`Check after landin
 // come from Archon's run list, so no console started (DH-1373) is no note; a console adds its live step detail.
 // DH-2876: nor is an older console this page does not read, once the list was read: the rows are all there, and Help says
 // what is missing.
-// DH-1603: a paused run is counted apart from the running, pending and queued ones.
 export async function running(p, ctx) {
   const journal = readJournal(p.dir);
   const { live, own, active, drawnById } = await readActive(p, ctx, journal);
@@ -33,12 +32,11 @@ export async function running(p, ctx) {
       : live.unavailable.filter((u) => !u.idle && u.reason !== NO_CODEBASE).map((u) => `${p.name}: ${u.source} is unavailable (${u.reason})`))];
   // DH-1683, DH-1766: each row carries its start and its workflow's usual time (activeRows), as the Workflows list draws it.
   const listed = activeRows(p, ctx, active, drawnById, journal);
-  const pausedCount = listed.filter((r) => r.verdict === 'paused').length;
-  return { listed, active, drawnById, journal, notes, unknown: Boolean(own.error), running: listed.length - pausedCount, paused: pausedCount };
+  return { listed, active, journal, notes };
 }
 
-// The page's kept task list (the Backlog's start read): its tasks, or the error of a failed read. Every page reads it, for
-// its stage strips (DH-1737, DH-2220: All projects draws one per project).
+// The page's kept task list (the Backlog's start read): its tasks, or the error of a failed read; the
+// whole one, finished tasks too, once an attempt has a task it can settle.
 export async function tasksOf(p, read, attempts) {
   try {
     const args = attempts.some(a => a.task) ? ['list', '--all', '--ref', p.ledger, '--no-fetch'] : listArgs(p);
@@ -59,20 +57,6 @@ export function keptPile(rows, tasks, now) {
   const pile = pileUp(rows, tasks, new Date(now).toISOString());
   piles.set(rows, { tasks, at: now, pile });
   return pile;
-}
-
-// DH-1760: a project's flow, hb brief's flow facts (DH-1757), from one kept history read of the page's ledger revision and
-// the kept task list, which holds every open stage; one line saying why when either cannot be read. `pile` is the stage
-// strip's pile-up from the same rows (DH-2196).
-export async function flowOf(p, read, list, now) {
-  try {
-    if (list.error) throw new Error(list.error);
-    const rows = (await read(p, ledgerHistory(p))).history ?? [];
-    const at = new Date(now).toISOString();
-    return { ...flowFacts(rows, list.tasks, at), pile: keptPile(rows, list.tasks, now) };
-  } catch (e) {
-    return { unavailable: String(e?.message ?? e ?? 'unknown error').split('\n')[0] };
-  }
 }
 
 const BUILD = 'hornbook-task';
@@ -168,7 +152,6 @@ export const otherRuns = (p, sources) => sources.filter((s) => !s.own && reports
   mine.filter((o) => o.system === s.system).length > 1 ? `${SYSTEMS[s.system]} (${s.machine})` : SYSTEMS[s.system]));
 // The connected projects that are not listed here.
 export const elsewhere = (projects, sources) => sources.filter((s) => !projects.some((p) => reports(s, p)));
-export const NO_REPORTS = 'Connected reports unavailable. Check HB_UI_SOURCES.';
 
 // The saved estimate of the space worktrees keep, in one sentence with its age, and the command that renews it.
 export const RENEW_SPACE = 'hb clean --completed-worktrees-only --save-preview';

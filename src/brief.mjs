@@ -244,9 +244,10 @@ function decisionOf(r, client) {
 // then hb is recording it and no command is owed. A failed read of the lock keeps the stale line. `why` says which.
 const retireNext = (r) => `hb run --retire ${r.id} --as <you> --reason "<why>"`;
 const holderOf = (recording, id) => { try { return recording?.(id) ?? null; } catch { return null; } };
+const GONE = 'its process is gone';
 const goneOf = (r, recording) => {
   const holder = holderOf(recording, r.id);
-  return holder ? { recording: holder } : { stale: true, why: 'its process is gone', next: goneNext(r.id, r.workflow_name) };
+  return holder ? { recording: holder } : { stale: true, why: GONE, next: goneNext(r.id, r.workflow_name) };
 };
 const staleRunOf = (r, finished, now, recording) => (r.status === 'running' && ownerGone(r)
   ? goneOf(r, recording)
@@ -813,9 +814,10 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const pumpSettings = part(() => readJson(manifestPath(project), null)?.pump);
   const landingOverhead = overheadLine(primaryOf(project) ?? project, { now: nowMs, lane: pumpSettings?.lane, byHand: Boolean(route.key) });
   const landYes = landYesOf(pumpSettings?.landAfterYes, tasks);
-  // DH-2980: what the pump asks for, without what this brief lists as a decision, a yes or a paused run's decision already.
+  // DH-2980: what the pump asks for, without what this brief lists as a decision, a yes, a paused run's
+  // decision or a run whose process is gone already.
   const requests = pumpRequests(project, [...(backlog.decisions ?? []), ...landYes.map((t) => ({ task: t.id, kind: 'land-yes' })),
-    ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision).map((r) => ({ task: r.task, kind: 'run-decision' })) : [])]);
+    ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision || r.why === GONE).map((r) => ({ task: r.task, kind: r.decision ? 'run-decision' : 'stopped' })) : [])]);
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,

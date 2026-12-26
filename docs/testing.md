@@ -146,7 +146,7 @@ To run chosen test files under Bun, see [Test files under Bun](testing-bun.md).
   - A folder refused with EPERM, EBUSY or ENOTEMPTY is tried again for about three seconds, on every system. A folder that is already gone counts as removed.
   - Still held after that, on Windows the folder stays there: one line on stderr names it with the error code, and the test file keeps its own result (DH-2918). On Linux and macOS, and for any other error everywhere, the error is shown and the test file fails.
   - It never throws, so a failed assertion stays visible when the removal in its `finally` block fails too. For the same reason a removal that is a step of a test, such as deleting a folder to see what hb then does, keeps plain `fs.rmSync`: the next step needs the folder gone.
-  - The tries block the process. `removeLaunchRoot` in `test/launch-fixture.mjs` waits without blocking, because its launches end in the same process, and ends the same way on Windows; on other systems it throws.
+  - The tries block the process. `removeLaunchRoot` in `test/launch-fixture.mjs` keeps waits of its own that do not block, and ends the same way on Windows; on other systems it throws.
 - **test/backlog-helpers.mjs** builds backlog projects with real git:
   - `git(cwd, ...args)` runs git and returns trimmed stdout.
   - `makeProject()` copies a shared snapshot of a bare remote and a clone `p` with one commit under a fresh folder in `TEST_TMP`, and returns `{ root, remote, project }`.

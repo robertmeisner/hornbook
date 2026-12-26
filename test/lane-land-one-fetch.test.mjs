@@ -88,11 +88,11 @@ test('a script that one case edits is the original again in the next, and the ot
   const p = fixture();
   prepared(p);
   const bin = path.join(p.project, '.harness/bin'), edited = path.join(bin, 'task.mjs'), other = path.join(bin, 'lib/format.mjs');
-  const original = fs.readFileSync(edited, 'utf8'), { ctimeMs } = fs.statSync(other);
+  const text = fs.readFileSync(edited, 'utf8'), { ctimeMs } = fs.statSync(other);
   startedOnly(p.project);
-  assert.notEqual(fs.readFileSync(edited, 'utf8'), original, 'the script already held the edit of an earlier case');
+  assert.notEqual(fs.readFileSync(edited, 'utf8'), text, 'the script already held the edit of an earlier case');
   prepared(p);
-  assert.equal(fs.readFileSync(edited, 'utf8'), original);
+  assert.equal(fs.readFileSync(edited, 'utf8'), text);
   assert.equal(fs.statSync(other).ctimeMs, ctimeMs);
 });
 

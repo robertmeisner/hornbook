@@ -22,8 +22,8 @@ const frame = (projects) => shell(projects, projects[0], 'overview', '', { views
 
 // The projects as resolveProjects gives them, before the page reads them.
 const named = () => [
-  { dir: path.join(TEST_TMP, 'a', 'novenuma'), name: 'novenuma', release: 'r', menu: [] },
-  { dir: path.join(TEST_TMP, 'b', 'novenuma-b'), name: 'novenuma', release: 'r', menu: [] },
+  { dir: path.join(TEST_TMP, 'a', 'notebook'), name: 'notebook', release: 'r', menu: [] },
+  { dir: path.join(TEST_TMP, 'b', 'notebook-b'), name: 'notebook', release: 'r', menu: [] },
   { dir: path.join(TEST_TMP, 'c', 'shop'), name: 'shop', release: 'r', menu: [] },
 ];
 
@@ -34,7 +34,7 @@ function overview(projects) {
   return OVERVIEW_VIEW.route({ project: projects[0], parts: ['overview'], query: new URLSearchParams(), ctx, projects, read, metrics: async () => { throw new Error('no metrics read expected'); } });
 }
 
-// Read projects: the two novenuma checkouts read one backlog with the same 10 waiting items and 1 done task.
+// Read projects: the two notebook checkouts read one backlog with the same 10 waiting items and 1 done task.
 function readProjects() {
   const projects = named();
   assignKeys(projects);
@@ -48,8 +48,8 @@ function readProjects() {
 test('#1 the Project options name a clashing manifest name with its folder and keep their keys', () => {
   const projects = named();
   assignKeys(projects);
-  assert.deepEqual(options(frame(projects)).slice(1), [['/p/novenuma/overview', 'novenuma (novenuma)'], ['/p/novenuma-2/overview', 'novenuma (novenuma-b)'], ['/p/shop/overview', 'shop']]);
-  assert.deepEqual(projects.map((p) => p.manifestName), ['novenuma', 'novenuma', 'shop']);
+  assert.deepEqual(options(frame(projects)).slice(1), [['/p/notebook/overview', 'notebook (notebook)'], ['/p/notebook-2/overview', 'notebook (notebook-b)'], ['/p/shop/overview', 'shop']]);
+  assert.deepEqual(projects.map((p) => p.manifestName), ['notebook', 'notebook', 'shop']);
 });
 
 test('#1 a clash of folder basenames too names the full folder; a fake with no manifest name keeps its name', () => {
@@ -60,12 +60,12 @@ test('#1 a clash of folder basenames too names the full folder; a fake with no m
   assert.equal(frame(fake).includes('>x</option>'), true);
 });
 
-test('#2 the /overview summary rows name both novenuma checkouts by folder', async () => {
+test('#2 the /overview summary rows name both notebook checkouts by folder', async () => {
   const projects = named();
   assignKeys(projects);
   const body = await overview(projects);
   const rows = [...body.matchAll(/<a class="ov-project" href="[^"]*">([^<]*)<\/a>/g)].map((m) => text(m[1]));
-  assert.deepEqual(rows, ['novenuma (novenuma)', 'novenuma (novenuma-b)', 'shop']);
+  assert.deepEqual(rows, ['notebook (notebook)', 'notebook (notebook-b)', 'shop']);
 });
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'init.defaultBranch=main', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).toString().trim();
@@ -90,14 +90,14 @@ test('#3 two clones of one bare repository share a non-empty identity; a clone p
   assert.equal(backlogIdentity(at('seed')), '', 'no remote: an empty identity');
 });
 
-test('#4 /overview counts a backlog two checkouts read once: 12 Needs you cards and 1 novenuma Done row', async () => {
+test('#4 /overview counts a backlog two checkouts read once: 12 Needs you cards and 1 notebook Done row', async () => {
   const body = await overview(readProjects());
   const cards = [...body.matchAll(/<li class="ov-card attention"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
   assert.equal(cards.length, 12);
-  assert.equal(cards.filter((c) => c.includes('href="/p/novenuma/task/')).length, 10, 'the first checkout links its own task pages');
-  assert.equal(cards.filter((c) => c.includes('href="/p/novenuma-2/task/')).length, 0);
+  assert.equal(cards.filter((c) => c.includes('href="/p/notebook/task/')).length, 10, 'the first checkout links its own task pages');
+  assert.equal(cards.filter((c) => c.includes('href="/p/notebook-2/task/')).length, 0);
   const done = body.slice(body.indexOf('id="done"'));
-  assert.equal((done.match(/href="\/p\/novenuma(-2)?\/task\/DH-50"/g) ?? []).length, 1, 'one novenuma Done row');
+  assert.equal((done.match(/href="\/p\/notebook(-2)?\/task\/DH-50"/g) ?? []).length, 1, 'one notebook Done row');
   assert.match(done, /<h2>Done, last 24 hours <span class="badge">1<\/span><\/h2>/);
 });
 

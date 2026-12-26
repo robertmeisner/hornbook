@@ -349,7 +349,7 @@ export default {
       // coordinator default or the coordinator the latest accepted `*` handover names (DH-1363); (b) the person is the project's human owner (as hb task resume reads it).
       if (said) {
         const handedOver = starHandoverCoordinator(model);
-        if (actor.kind !== 'agent' || (defaults.coordinator !== actor.id && handedOver !== actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for a role default; only the coordinator default (${defaults.coordinator || 'none'}) or the coordinator the latest \`*\` handover names (${handedOver || 'none'}) may; nothing was written`);
+        if (actor.kind !== 'agent' || (defaults.coordinator !== actor.id && handedOver !== actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s ${said.summary === undefined ? 'words' : 'decision'} for a role default; only the coordinator default (${defaults.coordinator || 'none'}) or the coordinator the latest \`*\` handover names (${handedOver || 'none'}) may; nothing was written`);
         const owner = projectOwner(model);
         if (said.person !== owner) throw refuse(`limit (b): ${said.person} may not move a role default; only the project's human owner (${owner || 'none named'}) may; nothing was written`);
         chatForm(model, said);

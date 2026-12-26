@@ -5,10 +5,10 @@ import { STATUSES, canonical } from '../lib/format.mjs';
 import { refuse } from '../lib/groom.mjs';
 import { buildSplits, splitWarning } from '../lib/build-split.mjs';
 import { gapText, landingGaps, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, ownerOf, ownerWide, quotesForm, quotesProblem, validateReceipt, withOwner } from '../lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, noOwner, ownerOf, ownerWide, quotesForm, quotesProblem, validateReceipt, withOwner } from '../lib/state.mjs';
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { CHANNEL_SUMMARY, wordsForm } from '../lib/next-step.mjs';
-import { call, chatForm, chatLimits, chatWords, commands, decides, EMPTY_PO, holderOf, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readJson, roleFor, roleReceipts, task, write } from '../task.mjs';
+import { call, chatForm, chatLimits, chatWords, commands, decides, EMPTY_PO, holderOf, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readJson, roleFor, roleReceipts, saidLimits, task, write } from '../task.mjs';
 
 // The refusal of a delegation that would count on no task (DH-2200): an agent appointing itself is sent to the handover,
 // anyone else to the holder's own delegation or the form that records it from the chat; never to acting as a person.
@@ -35,15 +35,16 @@ function poDecides(model, id, actor, verb) {
 
 // Judges one acceptance on the ledger one write attempt reads, for the single form and for each entry of a file (DH-2717):
 // throws when it does not hold, else returns the receipt to write, null when this decision is recorded already, and the
-// note about a direct record. `expected` holds the values of a bound decision; null for a plain one.
-function judgeAccept(model, actor, { id, expected, said, channel, scope = 'as reviewed', residuals = 'none' }) {
+// note about a direct record. `expected` holds the values of a bound decision; null for a plain one. `field` names a key of
+// the decision in a refusal, as the entry of a file; without it as the command's option.
+function judgeAccept(model, actor, { id, expected, said, channel, scope = 'as reviewed', residuals = 'none', field }) {
   // Who decides: the person whose decision is recorded, else the actor (lib/state.mjs, decider).
   const who = decider({ actor, said });
   task(model, id);
   // The owner field, or the project's owner default while the field is empty (lib/state.mjs, ownerOf).
   const t = withOwner(model, model.tasks.get(id));
-  if (!effectiveRoles(model, t).owner.holder) throw new Error(`${id} has no owner yet: ${NO_OWNER}`);
-  chatLimits(model, id, actor, said, 'owner', 'decide');
+  if (!effectiveRoles(model, t).owner.holder) throw new Error(`${id} has no owner yet: ${noOwner(model)}`);
+  saidLimits(model, id, actor, said, 'owner', 'decide');
   const globals = model.receipts.get('*') ?? [];
   const { valid } = countedReceipts(model, id);
   // A direct record (hb task direct) is accepted the way a verify receipt is.
@@ -69,6 +70,8 @@ function judgeAccept(model, actor, { id, expected, said, channel, scope = 'as re
     if (valid.some((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.actor.id === actor.id && JSON.stringify(r.said) === JSON.stringify(said ?? undefined) && r.verify === verify.file
       && r.taskVersion === expected.version && r.channel === channel && (r.scope ?? 'as reviewed') === scope && (r.residuals ?? 'none') === residuals)) return { receipt: null, note };
   }
+  // Only a new decision takes the project's form now; one recorded before the setting changed was found above (DH-2985).
+  chatForm(model, said, field);
   return { note, receipt: newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel, scope, residuals, ...ownerInForce(model, model.tasks.get(id)), ...(note && { note }), ...(said && { said }) }, actor, 'owner') };
 }
 
@@ -115,7 +118,7 @@ function acceptBatch(opts) {
     for (const { task: id, version, verify, integrated, channel, person, words, summary, source, scope, residuals } of entries) {
       const said = person === undefined ? null : { person, ...(summary === undefined ? { words } : { summary }), source };
       try {
-        const { receipt, note } = judgeAccept(model, actor, { id, expected: { version, verify, integrated }, said, channel: channel ?? source, scope, residuals });
+        const { receipt, note } = judgeAccept(model, actor, { id, expected: { version, verify, integrated }, said, channel: channel ?? source, scope, residuals, field: (key) => key });
         if (receipt) judged.receipts.set(id, receipt);
         if (note) judged.notes.push(note);
       } catch (e) { refusals.set(id, e.message); }

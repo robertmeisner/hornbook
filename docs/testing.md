@@ -87,11 +87,11 @@ The helper `test/ui-drawn-browser.mjs` drives the browser with the shared driver
 
 Run routine checks locally. Pushes, tags and pull requests never start hosted CI. Only the coordinator may dispatch the workflow. Both boolean inputs default to false, so leaving both off skips the job before runner allocation. Avoid overlapping runs.
 
-**Five parts per system.** Each system shares the suite among five jobs that run side by side, named like `test (windows-latest, 2/5)`. A full run (`full=true`) has 15 jobs, a Mac-only run (`macos=true`) has five. Each job prepares its own computer, runs its part with `npm test -- --part=<i>/5` and then the smoke step. Node sorts the test files and gives part i every fifth one, so together the parts run every file once, and a new file needs no list. The number of parts stands only in the `part` list of `.github/workflows/ci.yml`; keep it at five or fewer, because GitHub's free plan runs at most five macOS jobs at once.
+**Each system has its own number of parts.** A full run (`full=true`) has 18 jobs that run side by side: ten parts for Windows, which is the slowest, five for macOS and three for Linux. A Mac-only run (`macos=true`) has the five macOS jobs. The jobs are named like `test (windows-latest, 2/10)`. Each job prepares its own computer, runs its part with `npm test -- --part=<i>/<n>` and then the smoke step. Node sorts the test files and gives part i of n every n-th one, so together the parts of a system run every file once, and a new file needs no list. The jobs stand only in the two lists of `.github/workflows/ci.yml`, one for a full and one for a Mac-only run. Keep macOS at five jobs or less and a full run at 20 or less, because GitHub's free plan [runs at most that many at once](https://docs.github.com/en/actions/reference/limits). `test/ci-workflow.test.mjs` states the exact jobs, so change it together with the lists.
 
-**How long it takes.** The slowest job, on Windows, should end after about 40 minutes, against almost three hours with one job per system. Linux should take about 12 minutes and macOS about 21. These are estimates from the logs of run 51248206103, not yet measured on a run in parts.
+**How long it takes.** Full runs before this split took 43 to 56 minutes (measured). With 18 jobs a full run should take about 28 minutes. That number is calculated from two earlier attempts of one commit and not yet measured.
 
-**Repeat one part locally.** `npm test -- --part=2/5` runs the test files of that job on your computer. To repeat a single failed file, name it instead.
+**Repeat one part locally.** `npm test -- --part=2/10` runs the test files of the job `test (windows-latest, 2/10)` on your computer; take the part from the name of the job. To repeat a single failed file, name it instead.
 
 **Never repeat only the failed jobs for a release.** GitHub then lists the other jobs again under the new attempt number, although they ran in the earlier attempt. The release check compares each job's start time with the start of the attempt and refuses such a mix. Start a new run or repeat all jobs, under the same permission as any full run.
 
@@ -106,7 +106,7 @@ To publish a version of Hornbook, follow [Publishing a version](guide/maintainer
 One of its steps is the release check, `node scripts/verify-release.mjs --run <run-id> --commit <commit>`. It reads GitHub directly through `gh`, even without a GitHub origin, and changes nothing there. It accepts only:
 
 - a completed, successful full run, started by hand on `main` at exactly that commit, while `main` on GitHub still stands there;
-- every part of Linux, Windows and macOS, with successful `npm test` and `smoke` steps, all started in the run's current attempt;
+- exactly the jobs of a full run that `.github/workflows/ci.yml` lists at that commit, each once, with successful `npm test` and `smoke` steps, all started in the run's current attempt. The list itself must hold every part of Linux, Windows and macOS once;
 - a version that has neither of its two tags yet and has an entry in `CHANGELOG.md` at that commit.
 
 On any refusal it names the reason. Otherwise it writes the release notes to a temporary file and prints the two commands that publish the version. It runs neither.

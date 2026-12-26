@@ -2699,19 +2699,33 @@ function routedFetch(fail, id) {
 }
 
 const refLock = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/ref-lock.mjs'))).href);
+const NO_ANSWER = 'the remote does not answer';
 // A backlog fetch's result: git's own words, or how a git that printed nothing ended, as silentEnd in ledger.mjs says it.
+// The caller's own time limit is a silent remote too.
 const fetchResult = (r) => ({
   ok: r.status === 0,
-  err: (r.stderr ?? '').trim() || (r.error
-    ? `Git ${r.error.syscall === 'spawnSync git' && r.status === null && r.signal === null ? 'could not run' : 'did not complete'} (${r.error.code ?? 'no code'}: ${r.error.message})`
+  err: r.error?.code === 'ETIMEDOUT' ? NO_ANSWER : (r.stderr ?? '').trim() || (r.error
+    ? `Git ${r.error.syscall?.startsWith('spawnSync') && r.status === null && r.signal === null ? 'could not run' : 'did not complete'} (${r.error.code ?? 'no code'}: ${r.error.message})`
     : `Git printed nothing; ${r.signal ? `it was ended by signal ${r.signal}` : `exit status ${r.status}`}`),
 });
-// A fetch that loses a ref-lock race with another git process in this repository, or its connection, is tried again,
-// as hb task does.
-async function fetchRefs(fail, refspec, id) {
+// A fetch from origin with the limit hb's commands have for a remote that does not answer (DH-2992). One that loses a
+// ref-lock race with another git process in this repository, or its connection, is tried again, as hb task does.
+// hornbook-conflict can meet a task branch whose installed scripts are older than the limit: plain git fetches there.
+async function originFetch(refspec, timeout) {
+  const { lockRetry, netRetry, noAnswer } = await refLock();
+  const remotes = path.resolve(statePath('.', 'bin/lib/remotes.mjs'));
+  const { remoteGit } = fs.existsSync(remotes) ? await import(pathToFileURL(remotes).href) : {};
+  const args = ['fetch', '-q', 'origin', refspec];
+  const start = remoteGit?.(args) ?? { command: 'git', args };
+  const res = netRetry(() => lockRetry(() => fetchResult(spawnHidden(start.command, start.args, { encoding: 'utf8', env: start.env, timeout }))));
+  return !res.ok && noAnswer?.(res.err) ? { ok: false, err: NO_ANSWER } : res;
+}
+// `silent` names what was fetched when the remote does not answer, where `fail` does not.
+async function fetchRefs(fail, refspec, id, silent = fail) {
   if (routeRefs()) return routedFetch(fail, id);
-  const { isLockRace, lockRetry, LOCK_ATTEMPTS, netRetry } = await refLock();
-  const res = netRetry(() => lockRetry(() => fetchResult(git('fetch', '-q', 'origin', refspec))));
+  const { isLockRace, LOCK_ATTEMPTS } = await refLock();
+  const res = await originFetch(refspec);
+  if (res.err === NO_ANSWER) die(`${silent} from origin: ${NO_ANSWER}`);
   if (!res.ok) die(isLockRace(res.err) ? `${fail} after ${LOCK_ATTEMPTS} attempts: ${res.err}` : `${fail}: ${res.err}`);
 }
 
@@ -3172,7 +3186,7 @@ const adjudicate = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/l
 
 // The current open material findings for "<id> <subject>": a fresh ledger fetch, then the task script's own query.
 async function currentSelection(id, subject) {
-  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*', id);
+  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*', id, 'cannot fetch the project\'s branches');
   const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'findings', id, '--subject', subject, '--ref', ledgerRef(), '--json'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load findings for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
   try { return JSON.parse(res.stdout); } catch (e) { die(`cannot read findings for ${id}: ${e.message}`); }
@@ -3310,7 +3324,7 @@ async function currentRecheck(id, subject, target, covered, protectedRun) {
         || (covered && selection.covered?.receipt !== covered)) die('protected recheck selection does not match its launch');
     return selection;
   }
-  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*', id);
+  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*', id, 'cannot fetch the project\'s branches');
   const args = ['recheck-target', id, '--subject', subject, '--ref', ledgerRef(), '--json',
     ...(subject === 'task' ? ['--expect-version', target] : ['--head', target, ...(covered ? ['--covered', covered] : [])])];
   const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), ...args], { encoding: 'utf8' });
@@ -3848,10 +3862,8 @@ async function taskNotes(outDir) {
   if (!pinned?.id) return null;
   let text, task = null;
   try {
-    const { lockRetry, netRetry } = await refLock();
     // On a private route the task script's own read below fetches the ledger through the verified destination.
-    const fetched = routeRefs() ? { ok: true } : netRetry(() => lockRetry(() => fetchResult(
-      spawnHidden('git', ['fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { encoding: 'utf8', timeout: 60000 }))));
+    const fetched = routeRefs() ? { ok: true } : await originFetch('+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog', 60000);
     if (!fetched.ok) throw new Error(`cannot fetch the ledger: ${fetched.err}`);
     const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', pinned.id, ...(routeRefs() ? [] : ['--ref', 'origin/hb/backlog']), '--json'], { encoding: 'utf8', timeout: 60000, ...(routeRefs() && { env: { ...process.env, HB_FETCH_WINDOW: '0' } }) });
     if (res.status !== 0) throw new Error(`cannot load ${pinned.id}: ${(res.stderr ?? '').trim() || res.error?.message}`);

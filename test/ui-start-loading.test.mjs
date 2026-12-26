@@ -134,3 +134,24 @@ test('Metrics answers while the start report is held', async (t) => {
   assert.deepEqual(lines(body), [], 'no loading line');
   await p.stop();
 });
+
+// DH-3004: Live draws what it knows. It waits for the start reports and the first task lists together no longer than the
+// one limit of the page; each wait it sets for a project is noted here.
+test('Live waits for projects still being read no longer than the limit of the page, and names them', async (t) => {
+  const p = await page(t, 'held-live', ['shop', 'cafe'], ['shop', 'cafe']);
+  await until(() => p.held.length === 2, 'the held start reports');
+  const later = globalThis.setTimeout, waits = [];
+  globalThis.setTimeout = (fn, ms, ...more) => { if (/[\\/]src[\\/]ui-fun-/.test(new Error().stack)) waits.push(ms); return later(fn, ms, ...more); };
+  t.after(() => { globalThis.setTimeout = later; });
+  for (const address of ['/live', '/p/shop/live']) {
+    waits.length = 0;
+    const body = await p.get(address);
+    assert.equal(p.held.length, 2, `${address} answered while the start reports were held`);
+    assert.deepEqual(lines(body), [], `${address} is the page itself`);
+    assert.match(body, /shop: (?:its backlog|what waits for a person there) is still being read/, `${address} names what is still being read`);
+    assert.ok(waits.length > 0, `${address}: the waits are noted`);
+    assert.deepEqual(waits.filter((ms) => ms > 0), [], `${address} sets no wait above the limit`);
+  }
+  globalThis.setTimeout = later;
+  await p.stop();
+});

@@ -210,4 +210,25 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
       assert.deepEqual(await see(kept), { load: true, playing: true, day: true }, 'when the mark has gone and the counter has changed');
     });
   });
+
+  test('DH-3004: on the first screen what needs a person comes right after the headline, and the strip does not cover the first waiting task', async (t) => {
+    const time = clock(Date.now()), wait = (id, outcome) => ({ id, outcome, waitsOn: 'human:owner' });
+    const shop = project('shop', time, { tasks: TASKS(), needsYou: [wait('DH-2', 'Acceptance'), wait('DH-4', 'a decision about the colours of the night')] });
+    // A failure of five minutes ago stands there twice: as the run that just failed and as an open failed attempt.
+    shop.ran(30, 'DH-1', { verdict: 'failed', why: 'The price check broke.', from: 30, ago: 5 });
+    shop.work(1, 'DH-3', { minutes: 40 });
+    shop.runs[0].status = 'paused';
+    const page = await serve(t, time, [shop, project('shelf', time)]);
+    for (const width of [1440, 390]) await open(`${page.url}live`, { width }, async (see) => {
+      const seen = await see(() => {
+        const strip = document.querySelector('.fun-time'), first = document.querySelector('.part-first');
+        if (!strip || !first || !document.querySelector('.fun-days,.fun-done-lead')) return null;
+        const box = (el) => el.getBoundingClientRect(), items = [...first.querySelectorAll('.fun-item')];
+        return { kinds: items.map((el) => el.classList[1]), ends: Math.round(box(items.find((el) => el.matches('.waits'))).bottom), strip: Math.round(box(strip).top),
+          next: document.querySelector('.fun-parts').firstElementChild === first, under: document.querySelector('.fun-parts').previousElementSibling.localName, scrolled: scrollY };
+      });
+      assert.deepEqual({ ...seen, ends: 0, strip: 0 }, { kinds: ['failed', 'stopped', 'failed', 'waits', 'waits'], ends: 0, strip: 0, next: true, under: 'h1', scrolled: 0 }, `at ${width}`);
+      assert.ok(seen.ends <= seen.strip, `at ${width}: the first waiting task ends at ${seen.ends}, above the strip at ${seen.strip}`);
+    });
+  });
 });

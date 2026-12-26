@@ -73,7 +73,7 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
   // a busy computer is no hanging world, and it asks for the release sooner; the clock inside the frame is left alone.
   const PRELOAD = `if (window === top) { const now = performance.now.bind(performance), every = setInterval; performance.now = () => now() / 9; window.setInterval = (fn, ms, ...more) => every(fn, ms === 10000 ? 200 : ms, ...more); }`;
   // Opens an address and hands on `see(fn)`, which waits in the page until fn() gives something and answers it.
-  const open = (address, use, { at = browser, preload = PRELOAD } = {}) => withPage(at, address, { width: 1440, features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'dark' }], preload }, ({ evaluate }) =>
+  const open = (address, use, { at = browser, preload = PRELOAD, motion = 'reduce' } = {}) => withPage(at, address, { width: 1440, features: [{ name: 'prefers-reduced-motion', value: motion }, { name: 'prefers-color-scheme', value: 'dark' }], preload }, ({ evaluate }) =>
     use((fn) => evaluate(`(async () => { for (const end = Date.now() + 50000; Date.now() < end;) { const got = (${fn})(); if (got) return got; await new Promise((ok) => setTimeout(ok, 50)); } throw new Error('never seen in the page: ' + ${JSON.stringify(String(fn))}); })()`)));
   // The page after its world has gone: its sentence, and the parts and things that stand there.
   const left = () => { const said = document.getElementById('fun-world-said'); return !said.hidden && { said: said.textContent, frames: document.querySelectorAll('iframe').length, over: document.documentElement.className, menu: document.querySelector('nav.sections')?.checkVisibility() ?? false, keys: [...document.querySelectorAll('#fun-stage [data-key]')].map((e) => e.dataset.key) }; };
@@ -221,5 +221,22 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
     const said = await open(`${page.url}p/shop/live`, async (see) => { const { said } = await see(left); assert.deepEqual(await see(around), beside); return said; });
     assert.equal(said, 'The world “Broken” has a mistake and was closed. This page shows the same facts without it.');
     await open(`${page.url}p/shop/live`, async (see) => { await see(settled); assert.deepEqual({ ...await see(around), said: await see(() => [document.getElementById('fun-world-said').textContent]) }, { ...beside, said: [''] }); });
+  });
+
+  test('DH-3004: with less motion asked for, the world of an earlier visit does not open by itself, and choosing one opens it', async (t) => {
+    const { page } = await busy(t, 'still');
+    await remember(page, '_template');
+    await open(`${page.url}p/shop/live`, async (see) => {
+      await see(settled);
+      // The page has chosen once a mark stands there, and a world would then load these two files and name itself.
+      await see(() => document.querySelector('#fun-choice [aria-current]') && Promise.all(['door', 'finished'].map((name) => import(`/hb-ui/fun/stage/${name}.js`))).then(() => new Promise((ok) => { setTimeout(ok, 0, true); })));
+      assert.equal(await see(() => [document.getElementById('fun-shown').textContent].join() || 'none'), 'none', 'no world is chosen');
+      assert.deepEqual(await see(around), { ...beside, kept: '_template' }, 'the plain page with its menu, and the choice stays kept');
+      const moves = await see(() => [document.getAnimations().filter((a) => a.playState === 'running' && a.effect.getComputedTiming().endTime === Infinity).map((a) => a.animationName ?? 'a move')]);
+      assert.deepEqual(moves, [[]], 'nothing goes on moving');
+      await see(() => { document.querySelector('#fun-choice [data-world="_template"]').click(); return true; });
+      const chosen = await across(see, at('/p/shop/live?world=_template', () => document.querySelector('html.over-world') && document.querySelector('.fun-signs-of') && { frames: document.querySelectorAll('iframe').length }));
+      assert.deepEqual(chosen, { frames: 1 }, 'the world chosen now opens');
+    });
   });
 });

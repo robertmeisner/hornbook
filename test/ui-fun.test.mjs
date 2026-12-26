@@ -1,4 +1,4 @@
-// Live over the page server (DH-2888): the main menu opens it right after Overview, for one project and for all, and its old
+// Live over the page server (DH-2888): hb ui opens on it and the main menu begins with it, for one project and for all, and its old
 // addresses lead to it (DH-2947); its first state stands in the page, what failed or waits for a person first; nothing is
 // loaded from outside, no name outside its fixed list is served, and what cannot be read is named and never guessed.
 import assert from 'node:assert/strict';
@@ -15,18 +15,23 @@ const inside = (html) => { const at = html.indexOf('<div class="fun-page">'); as
 const menuOf = (html) => [.../<nav class="sections"[\s\S]*?<\/nav>/.exec(html)[0].matchAll(/<a class="([^"]*)"[^>]* href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
   .map(([, cls, href, inner]) => ({ on: /\bon\b/.test(cls), href, icon: inner.includes('<svg'), name: text(inner.replace(/<span class="nav-cue[\s\S]*$/, '')) }));
 
-test('DH-2947: the main menu names Live right after Overview, marked while it is open, and the foot has no second link', async (t) => {
-  const time = clock(), page = await serve(t, time, [project('shop', time, { tasks: TASKS }), project('shelf', time)]);
-  for (const [base, title] of [['/p/shop', 'shop'], ['', 'All projects']]) for (const view of ['overview', 'live']) {
-    const at = `${base}/${view}`, { status, body } = await page.get(at);
-    assert.equal(status, 200, at);
-    const menu = menuOf(body);
-    assert.deepEqual(menu.slice(0, 2).map(({ name, href, on }) => [name, href, on]), [['Overview', `${base}/overview`, view === 'overview'], ['Live', `${base}/live`, view === 'live']], at);
-    assert.ok(menu[1].icon, `${at}: Live has its icon`);
-    assert.equal(menu.filter((entry) => entry.on).length, 1, `${at}: one entry is marked`);
-    const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(body)[1];
-    assert.doesNotMatch(foot, /\/live|\/fun|Fun mode/, `${at}: no second link at the foot`);
-    if (view === 'live') assert.match(body, new RegExp(`<title>Live · ${title} `), at);
+test('DH-3004: hb ui opens on Live, on all projects when there are several, and the menu begins with Live, marked while it is open', async (t) => {
+  const time = clock(), shop = project('shop', time, { tasks: TASKS }), shelf = project('shelf', time);
+  for (const projects of [[shop], [shop, shelf]]) {
+    const page = await serve(t, time, projects), many = projects.length > 1;
+    for (const [from, to] of [['/', many ? '/live' : '/p/shop/live'], ...projects.map((p) => [`/p/${p.name}`, `/p/${p.name}/live`])]) {
+      const { status, location } = await page.get(from);
+      assert.deepEqual([status, location], [302, to], `${from} of ${projects.length}`);
+      const body = (await page.get(to)).body, menu = menuOf(body), base = to.slice(0, -'/live'.length);
+      assert.match(body, new RegExp(`<title>Live · ${base ? base.slice(3) : 'All projects'} `), to);
+      assert.deepEqual([menu[0].name, menu[0].href, menu[0].on, menu[0].icon], ['Live', to, true, true], `${to}: Live comes first and has its icon`);
+      assert.equal(menu.filter((entry) => entry.on).length, 1, `${to}: one entry is marked`);
+      assert.ok(!menu.some((entry) => /overview/i.test(entry.name + entry.href)), `${to}: no entry leads to the old page`);
+      const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(body)[1];
+      assert.doesNotMatch(foot, /\/live|\/fun|Fun mode/, `${to}: no second link at the foot`);
+      const other = menuOf((await page.get(`/p/${projects[0].name}/tasks`)).body);
+      assert.deepEqual([other[0].name, other[0].href, other[0].on], ['Live', '/p/shop/live', false], 'beside another view it is first and not marked');
+    }
   }
 });
 

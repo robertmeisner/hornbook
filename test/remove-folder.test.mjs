@@ -6,6 +6,8 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { clearIntegration, command, integrationDir, integrationJournal, journalFile } from './groom-baseline-fixture.mjs';
+import { placeFolder } from './place-folder.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -96,6 +98,68 @@ test('a failed assertion stays visible when the removal in its finally block fai
 
 test('a folder that is already gone counts as removed', () => {
   removeFolder(path.join(TEST_TMP, 'never-made')); // a failure would be printed and fail this file
+});
+
+// DH-2996: runs `step` in this process on the named system, while the first `refusals` removals of `folder` are refused with
+// `code` and the waits are skipped. Returns the error the step threw, if any, and the time it would have waited. The
+// system is set only here, after the fixtures were made, because they read it too.
+function whileHeld(t, { platform, folder, code = 'EPERM', refusals = Infinity }, step) {
+  const system = Object.getOwnPropertyDescriptor(process, 'platform'), remove = fs.rmSync;
+  let refused = 0, waited = 0, error = null;
+  const mocks = [t.mock.method(fs, 'rmSync', (dir, options) => {
+    assert.equal(dir, folder);
+    assert.deepEqual([options.recursive, options.force], [true, true]);
+    if (refused < refusals) { refused++; throw Object.assign(new Error(`${code}, cannot remove ${dir}`), { code }); }
+    remove(dir, options);
+  }), t.mock.method(Atomics, 'wait', (cell, index, value, ms) => { waited += ms; return 'timed-out'; })];
+  Object.defineProperty(process, 'platform', { ...system, value: platform });
+  try { step(); } catch (e) { error = e; } finally {
+    Object.defineProperty(process, 'platform', system);
+    for (const m of mocks) m.mock.restore();
+  }
+  return { error, waited };
+}
+const filled = () => {
+  const folder = fs.mkdtempSync(path.join(TEST_TMP, 'step-'));
+  fs.writeFileSync(path.join(folder, 'file'), '');
+  return folder;
+};
+const stopped = ({ error, waited }, folder) => {
+  assert.equal(error?.message, `EPERM, cannot remove ${folder}`, 'the step stops with the error that names the folder');
+  assert.ok(waited >= 2000 && waited <= 10000, `after a few seconds, not ${waited} ms`);
+};
+
+for (const platform of ['win32', 'linux']) {
+  test(`${platform}: a step whose folder stays held stops with the error that names it`, (t) => {
+    const folder = filled();
+    stopped(whileHeld(t, { platform, folder }, () => removeFolder(folder, { step: true })), folder);
+  });
+}
+
+test('a step goes on when its folder is held for a moment, and the folder is gone', (t) => {
+  const folder = filled();
+  const { error, waited } = whileHeld(t, { platform: 'win32', folder, refusals: 3 }, () => removeFolder(folder, { step: true }));
+  assert.equal(error, null);
+  assert.ok(waited > 0);
+  assert.equal(fs.existsSync(folder), false);
+});
+
+test('a step stops at once on any other error', (t) => {
+  const folder = filled();
+  const { error, waited } = whileHeld(t, { platform: 'win32', folder, code: 'EIO' }, () => removeFolder(folder, { step: true }));
+  assert.deepEqual([error?.code, waited], ['EIO', 0]);
+});
+
+test('Windows: a groom baseline test never goes on with the integration records it had to clear', (t) => {
+  const { run } = integrationJournal({ checks: { check: command } });
+  stopped(whileHeld(t, { platform: 'win32', folder: integrationDir }, () => clearIntegration()), integrationDir);
+  assert.ok(fs.existsSync(journalFile(run)), 'the records were really there');
+});
+
+test('Windows: a test of the places for long checks never goes on with places it had to clear', (t) => {
+  const places = placeFolder(t, path.join(TEST_TMP, 'places-home'));
+  places.hold(1, 'holder-run', '/work/other-project');
+  stopped(whileHeld(t, { platform: 'win32', folder: places.dir }, () => places.clear()), places.dir);
 });
 
 test('Windows: the working folder of a program that is just ending is removed', { skip: process.platform !== 'win32' && 'only Windows holds the working folder of a program' }, async (t) => {

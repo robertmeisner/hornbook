@@ -59,6 +59,7 @@ test('after a handover every refusal names the present holder', () => {
     [['lesson', 'The answer.', '--task', 'DH-1', '--answers', 'receipts/DH-1/x.json#F1'], po],
     [['evidence', 'DH-1', '--file', file], coordinator, po, `the owner (${next})`],
     [['start-hold', 'DH-1', '--reason', 'wait'], coordinator, po],
+    [['still-waits', 'DH-1', '--reason', 'wait'], coordinator, po],
     [['land-yes', `DH-1@${'a'.repeat(40)}`], `its coordinator (${next})`],
     [['landed', 'DH-1', '--on', 'main', '--commit', git(project, 'rev-parse', 'origin/main'), '--channel', 'chat: landed'], `its coordinator (${next})`, `its PO (${next})`],
   ]) {

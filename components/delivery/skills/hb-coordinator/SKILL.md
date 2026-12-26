@@ -87,6 +87,8 @@ Then, and whenever you write new tasks, merge tasks with the same outcome, or th
 
 Before a merged task is closed as a duplicate, its outcome must be in the survivor's acceptance criteria: from a lesson at its next groom, or from READY on by the product owner's scope change with a fresh grill (a note grants no scope); else both stay open with an ordering note. Also pause with `hb task pause <id> --reason` the work that waits on an owner decision, and read a groom's `Backlog overlap:` line as the proposal for its task.
 
+Check that a written reason to wait still holds before you repeat it to a person: a pause or hold can outlive its reason. Record that it holds with `hb task still-waits <id> --reason "<one sentence>" --as <you>`, or act on its end as `hb brief` says.
+
 ### Comparison
 
 First hold an existing task with `hb task groom-hold <id> --reason "<why>" --as <you>`, so the pump does not groom it meanwhile. Give each available, authorized subagent a fresh context, one bounded assignment and the same outcome, constraints and comparison criteria, and collect different approaches, in parallel, before anyone sees another's proposal. With one worker, take them in turn. With none, or without authorized delegation, draft the options yourself and say they are not independent. Challenge the assumptions and, where feasible, put the strongest through the same small, safe experiment, whose throwaway code never lands. Keep measured results apart from untested hypotheses.

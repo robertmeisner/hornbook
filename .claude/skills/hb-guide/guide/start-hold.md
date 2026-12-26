@@ -22,6 +22,8 @@ While a REFINING or READY task is held, `hb task status <id> --json` carries `st
 
 `hb brief` shows one line per held task under `held` (`<id> is held: <reason> (until <task> is DONE); clear with hb task start-hold <id> --clear ...`), and `hb brief --json` lists them in `held`, each with `task`, `reason`, `until`, `by` and `at`. Both are absent when nothing is held.
 
+After a week `hb brief` asks whether the reason still holds: [checking why a task still waits](waiting-reasons.md).
+
 ## What it skips
 
 - `hb task next` and `hb task next --parallel <n>` propose no held READY task. `--parallel` names it in `skipped` as `<id> is held: <reason>`, followed by ` (until <task> is DONE)` when `until` is set. The brief's claim plan (`plan.claim` and `plan.parallel`) leaves it out.

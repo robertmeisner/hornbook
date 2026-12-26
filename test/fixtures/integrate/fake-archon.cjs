@@ -3,6 +3,7 @@
 // gate.mjs merge and candidate commands in it, then applies the mode in $FAKE_ARCHON_STATE/mode.json:
 // merge (default), ff, noop, extra, tree, dirty, gate-fail, forged-checks, message, none, two, quiet, late.
 // late names the run while it is pending, as Archon 0.20 does, and cuts its worktree once the test writes late.go.
+// held does so too, fetches the base as Archon does, cuts exactly the branch hb named and runs on until the test writes end.go.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -57,7 +58,7 @@ else if (sub === 'run') {
     db.n += 1;
     const id = `00000000-0000-4000-8000-${String(db.n).padStart(12, '0')}`;
     const wt = at(`wt-${db.n}`);
-    const added = git(project, 'worktree', 'add', '-q', '-b', name === 'hornbook-task' ? flag('--branch') : `${flag('--branch')}-${db.n}`, wt, name === 'hornbook-task' && !rest.includes('--from') ? `origin/${flag('--base')}` : flag('--from'));
+    const added = git(project, 'worktree', 'add', '-q', '-b', name === 'hornbook-task' || mode === 'held' ? flag('--branch') : `${flag('--branch')}-${db.n}`, wt, name === 'hornbook-task' && !rest.includes('--from') ? `origin/${flag('--base')}` : flag('--from'));
     if (added.status !== 0) throw Object.assign(Error(JSON.stringify({ args, error: added.stderr })), { git: added.stderr.trim() });
     const [, target, reviewed] = message.match(/target=(\w+) reviewed=(\w+)/) ?? [];
     if (name === 'hornbook-task') {
@@ -123,7 +124,8 @@ else if (sub === 'run') {
     };
     return id;
   };
-  if (mode === 'late') {
+  if (mode === 'late' || mode === 'held') {
+    const until = (file) => { for (const deadline = Date.now() + 60_000; !fs.existsSync(at(file)) && Date.now() < deadline;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); };
     const id = `00000000-0000-4000-8000-${String(db.n + 1).padStart(12, '0')}`;
     const row = { id, workflow_name: name, status: 'pending', user_message: message };
     // The baseline is known from the start, so a reader that meets this row beside the new provenance.json accepts it.
@@ -132,9 +134,18 @@ else if (sub === 'run') {
     db.details[id] = detail;
     save();
     fs.writeSync(1, `log: ${STATE}/arch/logs/${id}.jsonl\n`);
-    for (const deadline = Date.now() + 60_000; !fs.existsSync(at('late.go')) && Date.now() < deadline;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    until('late.go');
+    if (mode === 'held') git(project, 'fetch', '-q', 'origin', flag('--base'));
+    // Read before the cut: from then on hb may put the tracking ref back.
+    const tracking = git(project, 'rev-parse', `refs/remotes/origin/${flag('--base')}`).stdout.trim();
     db.runs.pop();
-    try { make(); } catch (e) {
+    try {
+      make();
+      if (mode === 'held') {
+        fs.writeFileSync(at('cut.json'), JSON.stringify({ tracking, view: Object.values(env).find((v) => v?.endsWith('view.gitconfig')) }));
+        until('end.go');
+      }
+    } catch (e) {
       if (!e.git) throw e;
       db.runs.push({ ...row, status: 'failed' });
       db.details[id] = { ...detail, status: 'failed', metadata: { stop_reason: { reason: 'launch_failed' }, error: `**Error:** Could not create isolated workspace (${e.git}).` } };

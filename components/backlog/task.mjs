@@ -890,7 +890,7 @@ const ORDER = `docs init role-default new split improvement intake lesson answer
 record-batch findings jev-check adjudicate fast-lane fast-lane-diff interpret recheck-target
 confirm-recheck ready claim next brief start next-step set goals optimise decision heartbeat release
 refresh close reopen direct landed pause resume accept backfill-acceptance reject scope-change
-handover appoint-coordinator delegate redact groom-hold start-hold land-yes override list sizes report show
+handover appoint-coordinator delegate redact groom-hold start-hold still-waits land-yes override list sizes report show
 integration-fence integration-check path-ownership evidence paths status who history groom verify
 migrate`.split(/\s+/);
 export const commands = Object.fromEntries([...ORDER, ...COMMAND_GROUPS.flatMap(Object.keys)]
@@ -1129,6 +1129,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        the coordinator or PO holds a REFINING or READY task from the pump's READY approval
                                        and the automatic claim (hb pump, hb task next, the brief's claim plan) until
                                        --clear or until the --until task is DONE or CLOSED; it blocks no record written by hand
+  still-waits <id> --reason "<one sentence>"
+                                       the coordinator or PO records that they checked why a paused or held task waits and
+                                       that it still holds: hb brief names the task again after a week; nothing else changes
   land-yes <id>@<commit>...            the coordinator says that they read the reviewed change of each named task, so that
                                        hb pump --land may land it where pump.landAfterYes in hornbook.json is true; it counts
                                        for that commit only, accepts nothing and changes no gate
@@ -1310,7 +1313,7 @@ function prepare(args, sync) {
     setGitEnv({ ...call.env, ...quietRouteTrace });
   }
   guardWorkflowRemote(config.alias, `task ${cmd}`, cmd !== 'direct');
-  call.route = resolveWorkflowRoute(call.project, config, git);
+  call.route = resolveWorkflowRoute(call.project, config, git, call.env);
   if (config.alias !== 'origin') call.project = config.checkout;
   manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);

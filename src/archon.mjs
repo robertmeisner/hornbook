@@ -3785,6 +3785,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   let poller;
   let namingBound;
   let visibilityTimer;
+  let viewTimer;
   let visible = false;
   const handlers = {};
   let code;
@@ -3818,7 +3819,16 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
     // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
     writeFoundRunLine(runId);
-    restoreBaseView(project, prep.view, where[1]);
+    // Archon 0.20 names the run before it cuts the branch, so the view is tried again until then. A failed try, such as a
+    // file Windows still holds open, never ends the run: the next one or the forced removal at the end takes it.
+    const giveUpView = () => {
+      try { restoreBaseView(project, prep.view, where[1]); } catch { return; }
+      if (prep.view.restored) clearInterval(viewTimer);
+    };
+    if (prep.view) {
+      viewTimer = setInterval(giveUpView, 1000);
+      giveUpView();
+    }
     if (!attempt) named(runId);
     console.error(`hb: run ${runId} started`);
   };
@@ -3937,6 +3947,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   } finally {
     clearInterval(poller);
     clearInterval(visibilityTimer);
+    clearInterval(viewTimer);
     clearTimeout(namingBound);
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }

@@ -24,7 +24,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', SUMMARY_HANDOVER, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'land-yes', 'evidence', 'redaction']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', SUMMARY_HANDOVER, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'redaction']);
 // The receipts that hold a person's decision from the chat (`said`, DH-1114). One that holds the recorder's summary in place
 // of the person's words is stored under a type of its own, so an hb from before DH-2979 leaves it out as a newer hb's; in the
 // model it reads as the ordinary type (receiptEntry), so it counts wherever that one does.
@@ -57,7 +57,7 @@ const REQUIRED = {
   'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
   close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], fixes: ['repaired', 'found', 'what'], answer: ['receipt', 'finding'],
-  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'], 'groom-hold': ['reason'], 'start-hold': ['reason'], 'land-yes': ['head'], evidence: ['files'], redaction: ['replacedHead', 'rewrittenHead', 'replacements'],
+  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'], 'groom-hold': ['reason'], 'start-hold': ['reason'], 'still-waits': ['reason'], 'land-yes': ['head'], evidence: ['files'], redaction: ['replacedHead', 'rewrittenHead', 'replacements'],
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
 
@@ -131,6 +131,7 @@ export function validateReceipt(r) {
   }
   if (r.type === 'groom-hold' && (typeof r.reason !== 'string' || !r.reason.trim() || ![undefined, true].includes(r.cleared))) problems.push('a groom hold names its reason as text, and cleared is true when given');
   if (r.type === 'start-hold' && (typeof r.reason !== 'string' || !r.reason.trim() || ![undefined, true].includes(r.cleared) || (r.until !== undefined && (typeof r.until !== 'string' || !r.until.trim())))) problems.push('a start hold names its reason as text, until as a task id when given, and cleared is true when given');
+  if (r.type === 'still-waits' && (typeof r.reason !== 'string' || !r.reason.trim())) problems.push('a check of a waiting task names its reason as text');
   if (r.type === 'land-yes' && !/^[0-9a-f]{40}$/.test(r.head ?? '')) problems.push('head must be the full 40-character reviewed commit id');
   if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
   if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
@@ -695,8 +696,9 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       if (who.kind !== 'human' || !(who.id === meta.po || who.id === (r.owner || meta.owner) || holds('po', r)
         || who.id === handoverResumeOwner(valid, task, r.order) || who.id === r.projectOwner)) { skip(r, `${who.id} may not resume`); continue; }
       paused = false;
-    // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
-    } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
+    // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever; a
+    // check that the reason still holds is about the pause itself.
+    } else if (paused && !['checkpoint', 'delegation', 'release', 'still-waits'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
     if ((r.type === 'interpretation' || r.type === 'answer') && !holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
     // The goal fit and a repair link are the coordinator's, as the commands check; a task that names no coordinator takes them from anyone.
     if ((r.type === 'goal-fit' || r.type === 'fixes') && meta.coordinator && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
@@ -713,6 +715,8 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'groom-hold' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     // A start hold (DH-2146) decides when the pump approves or claims the task, so it is the coordinator's or PO's too.
     if (r.type === 'start-hold' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
+    // A check that a wait's reason still holds (DH-2978) hides the task from the brief's list for a week, so it is theirs too.
+    if (r.type === 'still-waits' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     // A landing yes (DH-2970) says that the coordinator read the reviewed change, so it is the coordinator's (or a delegate's) alone.
     if (r.type === 'land-yes' && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator`); continue; }
     // A role change keeps earlier evidence across a decision about approved work: the coordinator, the PO, the owner in
@@ -2052,9 +2056,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
-  // Changing role holders, or holding the groom, is administrative and does not start refinement of an idea; nor does
+  // Changing role holders, or holding the groom or checking its reason, is administrative and does not start refinement of an idea; nor does
   // the draft receipt that filing a complete card writes (`filed`), or hb pump would groom it before its goal fit.
-  const firstWork = list.find((r) => !['migrated', 'handover', 'role-change', 'groom-hold'].includes(r.type) && !(r.type === 'draft' && r.filed === true));
+  const firstWork = list.find((r) => !['migrated', 'handover', 'role-change', 'groom-hold', 'still-waits'].includes(r.type) && !(r.type === 'draft' && r.filed === true));
   const imported = !!legacy && legacy.legacyStage !== 'IDEA';
   const worked = !!firstWork || imported;
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';

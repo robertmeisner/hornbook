@@ -766,11 +766,13 @@ test('waiting: a check whose time still runs is named under Waiting and asks nob
   const { project } = snapshot('report-after-landing', buildAfterLandingFixture);
   const at = (days) => new Date(Date.parse(AT(6)) + days * 24 * HOUR).toISOString();
   const read = (days) => panel(project, { now: at(days), since: at(days - 1), runs: async () => ({ runs: [] }) });
-  const walk = { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2', waitsOn: 'human:robert', person: true, since: AT(6), check: { line: '#2', text: 'walk the export page on staging' } };
+  // `since` is left out: the shared fixture's first receipts carry the real clock.
+  const plain = (items) => items.map(({ since, ...item }) => { assert.ok(Date.parse(since)); return item; });
+  const walk = { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2', waitsOn: 'human:robert', person: true, check: { line: '#2', text: 'walk the export page on staging' } };
   const early = await read(1);
   assert.match(early.status, / · 1 need you · /, early.status);
-  assert.deepEqual(early.needsYou, [walk]);
-  assert.deepEqual(early.waiting, [{ id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', since: AT(6), line: '#2', until: at(7) }]);
+  assert.deepEqual(plain(early.needsYou), [walk]);
+  assert.deepEqual(plain(early.waiting), [{ id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', line: '#2', until: at(7) }]);
   assert.deepEqual(blocks(render(early)).slice(0, 2), ['Needs you', 'Waiting']);
   assert.ok(render(early).includes([
     '### Needs you', '- DH-2 — Acceptance: Task 2 (waits for its check after landing (#2): walk the export page on staging)',
@@ -778,7 +780,7 @@ test('waiting: a check whose time still runs is named under Waiting and asks nob
   ].join('\n')), render(early));
   const late = await read(8);
   assert.match(late.status, / · 2 need you · /, late.status);
-  assert.deepEqual(late.needsYou[0], { id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', waitsOn: 'human:robert', person: true, since: AT(6) });
+  assert.deepEqual(plain(late.needsYou)[0], { id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', waitsOn: 'human:robert', person: true });
   assert.equal(Object.hasOwn(late, 'waiting'), false, 'a report without a running wait reads as before');
   assert.ok(!blocks(render(late)).includes('Waiting'));
 });

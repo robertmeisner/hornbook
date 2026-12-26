@@ -1,6 +1,7 @@
 // DH-2212: the test files a task's acceptance criteria name and one command each, for its integrated commit. hb deliver's
 // acceptance packet lists them (DH-1348) and hb acceptance prints them without a delivery: it takes no lock, writes nothing
 // and runs no test.
+import { markedCheck } from '../components/backlog/lib/after-landing-wait.mjs';
 import { criterionTests } from '../components/backlog/lib/criterion-tests.mjs';
 import { taskScript } from './archon.mjs';
 import { singleTestOf } from './integrate.mjs';
@@ -41,7 +42,7 @@ export function reviewAnswers(criteria, receipts) {
   const given = new Map(rounds.flatMap((r) => (Array.isArray(r.criteria) ? r.criteria : []).filter((c) => ORDER.includes(c?.answer))
     .map((c) => [c.criterion, { answer: c.answer, place: c.place || null, commit: r.head }])));
   return (Array.isArray(criteria) ? criteria : []).map((c, i) => ({ criterion: i + 1, text: String(c?.text ?? '').trim() }))
-    .filter(({ text }) => !text.startsWith('after-landing:') && !criterionTests(text).length)
+    .filter(({ text }) => markedCheck(text) === null && !criterionTests(text).length)
     .map(({ criterion }) => ({ criterion, ...(given.get(criterion) ?? { answer: 'no answer', place: null, commit: rounds.at(-1).head }) }))
     .sort((a, b) => ORDER.indexOf(a.answer) - ORDER.indexOf(b.answer));
 }

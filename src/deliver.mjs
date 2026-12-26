@@ -1,6 +1,7 @@
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { markedCheck } from '../components/backlog/lib/after-landing-wait.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
@@ -1053,7 +1054,7 @@ export async function deliver(project, id, actor, {
     // DH-1406: criteria and Definition of Done lines marked after-landing: are checks only a person can do after the merge;
     // the packet lists them as open checks, not blockers.
     const openChecks = (...sections) => sections.flatMap((s) => (Array.isArray(s) ? s.map((c) => c?.text ?? '') : String(s ?? '').split('\n')))
-      .map((t) => t.trim()).filter((t) => t.startsWith('after-landing:'));
+      .map((t) => t.trim()).filter((t) => markedCheck(t) !== null);
     // The concrete packet the acting owner or delegate assesses. It names the evidence a bound decision must match.
     const packet = () => {
       const h = history();

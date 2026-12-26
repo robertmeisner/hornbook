@@ -7,8 +7,8 @@
 //
 // The report is rendered after maintain-guard.mjs, from kept proposals only, so its bytes never count a dropped one. Its
 // first three lines are free disk, hours until full and the bytes the kept proposals would free; then one section per
-// kind in tier order, a kind with more than FOLD rows folded into one line, the source-fix task proposals and the dropped
-// proposals with their reasons.
+// kind in tier order, a kind with more than FOLD rows folded into one line, the signs that Git's packing has stopped (from
+// evidence.json alone, whatever the model proposed), the source-fix task proposals and the dropped proposals with their reasons.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -54,7 +54,7 @@ export function render(evidence, proposals, sourceFixes = []) {
     '',
     '# Maintenance report',
     '',
-    'This run changed nothing. Every proposal below passed maintain-guard\'s proofs; the coordinator applies the ones it accepts. proposals.json holds each one with its proofs.',
+    'This run changed nothing. Every kept proposal passed maintain-guard\'s proofs; the coordinator applies the ones it accepts. proposals.json holds each one with its proofs.',
   ];
   const kinds = [...new Set(kept.map((e) => e.kind))]
     .sort((a, b) => TIERS.indexOf(tierOf(a)) - TIERS.indexOf(tierOf(b))
@@ -66,6 +66,8 @@ export function render(evidence, proposals, sourceFixes = []) {
     else lines.push(...rows.map(row));
   }
   if (!kinds.length) lines.push('', 'No proposal was kept.');
+  const signs = evidence?.gitPacking?.signs ?? [];
+  if (signs.length) lines.push('', '## Git packing', '', 'These lines and their commands come from the readings of the evidence step and were not proved by maintain-guard.', '', ...signs.map((s) => `- ${s.text}`));
   lines.push('', '## Source fixes', '');
   lines.push(...(sourceFixes.length
     ? sourceFixes.map((f) => `- ${f.title}${f.writer ? ` (writes into \`${f.writer}\`)` : ''}: ${f.description}`)

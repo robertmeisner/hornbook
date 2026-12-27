@@ -525,7 +525,7 @@ beforeEach(() => {
     const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
     assert.equal(r.verdict, 'stale');
     assert.equal(r.exitCode, 1);
-    assert.match(r.message, /is marked running but its owner, process \d+ on this machine, has gone; release it with: ".*" workflow abandon abcdef01-[0-9a-f-]+\. Archon 0\.14\.0 workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\.$/);
+    assert.match(r.message, /is marked running but its owner, process \d+ on this machine, has gone; release it with: ".*" workflow abandon abcdef01-[0-9a-f-]+\. Archon's workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\.$/);
   });
 
   test('check on a run still going reports running at once and records nothing', async () => {
@@ -807,7 +807,7 @@ beforeEach(() => {
       runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
       const r = cli(['--wait', UUID, '--as', 'claude:wait']);
       assert.equal(r.status, 1, r.stderr);
-      assert.match(r.stderr, new RegExp(`hb: run ${UUID} \\(hornbook-selftest\\) is marked running but its owner, process \\d+ on this machine, has gone; release it with: ".+" workflow abandon ${UUID}\\. Archon 0\\.14\\.0 workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\\.`));
+      assert.match(r.stderr, new RegExp(`hb: run ${UUID} \\(hornbook-selftest\\) is marked running but its owner, process \\d+ on this machine, has gone; release it with: ".+" workflow abandon ${UUID}\\. Archon's workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\\.`));
       assert.doesNotMatch(r.stderr, /still starting/, 'the stale report comes at the first full read');
       assert.ok(!fs.existsSync(path.join(artifacts, 'run-record.json')), 'nothing is recorded');
       assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 0);

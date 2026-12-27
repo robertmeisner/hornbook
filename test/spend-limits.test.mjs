@@ -831,7 +831,7 @@ nodes:
         assert.equal(lines.length, 1);
         assert.ok(lines[0].startsWith(`hb: could not stop run ${RUN}: Archon reports it running; check it with: `), lines[0]);
         assert.ok(lines[0].includes(`Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. hb does not save these: copy them out of that worktree, do not commit them by hand`), lines[0]);
-        assert.ok(lines[0].endsWith('Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.'), lines[0]);
+        assert.ok(lines[0].endsWith('Archon\'s workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.'), lines[0]);
         assert.deepEqual(calls().filter((c) => ['cancel', 'abandon'].includes(c[0])), [['cancel', RUN]]);
       });
 

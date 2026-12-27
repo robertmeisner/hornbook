@@ -1287,7 +1287,7 @@ test('expired confirmation preserves the actual task delivery launch proof', asy
 // both in the spend-stop line and in the answer of hb run --cancel. The run names no task here, so it is not checkpointed;
 // its one file is listed with the folder, and Archon's own abandon, which removes the folder, is never called.
 describe('a stop that leaves a hornbook-task run\'s files uncommitted', () => {
-  const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+  const EFFECT = 'Archon\'s workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
   const KEEP = 'hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.';
   const left = (dir) => `The run's message names no task, so hb could not tell which files its claim covers and saved nothing. Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. ${KEEP} ${EFFECT}`;
   // The launch is confirmed as a hornbook-selftest run, which the stand-in then records as a hornbook-task run in this folder.

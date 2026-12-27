@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, goneNext, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, recordedHere, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, cutOffLoss, goneNext, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, recordedHere, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, staleRuns, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { readHostLoad } from '../src/host-load.mjs';
@@ -451,6 +451,18 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     const before = costsFileState();
     process.exitCode = await runHost(snapshot);
     refreshProfileCosts(before);
+  }
+
+  // DH-3019: a kept copy without src/unsaved-files.mjs does not name every file a cut-off run would lose, so this hb does,
+  // on stderr: for one run after that copy has answered, else for every cut-off run before that copy takes over.
+  function tellCutOffLoss(snapshot, runId) {
+    if (exists(path.join(snapshot, 'src/unsaved-files.mjs'))) return;
+    let ids = [runId];
+    if (!runId) try { ids = staleRuns(project, { env: archonEnv(activeRelease(project)) }).map((r) => r.id); } catch { return; } // the older copy names a missing Archon
+    for (const id of ids) {
+      const text = cutOffLoss(project, id, { before: !runId, checked: opts.check !== undefined });
+      if (text) console.error(text);
+    }
   }
 
   // The state of docs/costs.md (whether it exists, its inode and its digest), to see whether a retained host rewrote it.
@@ -1889,11 +1901,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           // A release built before hb lane existed has a host without it; that host would only print the usage text.
           if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');
           if (cmd === 'lane' && opts.detach && !exists(path.join(snapshot, 'src/lane-check-detach.mjs'))) throw new Error('the active host lacks hb lane check --detach. Build and activate a current release with hb upgrade');
-          if (retainedDetail) await runRetainedCheck(snapshot, retainedDetail);
-          else {
+          if (retainedDetail) {
+            await runRetainedCheck(snapshot, retainedDetail);
+            if (!TERMINAL_RUN.includes(retainedDetail.status)) tellCutOffLoss(snapshot, opts.check ?? opts.wait);
+          } else {
             if (cmd === 'deliver' && opts.profile !== undefined && !hostForwardsProfile(snapshot)) throw new Error('the active release host cannot forward --profile to its deliveries; build and activate a release with a current builder (hb upgrade), or run hb deliver without --profile. Nothing was claimed or launched');
             if (cmd !== 'lane' || args[0] === 'land') requireWorkflowPushGuard(snapshot);
             else requireSplitHost(snapshot);
+            if (cmd !== 'lane') tellCutOffLoss(snapshot);
             process.exitCode = await runHost(snapshot);
           }
         } else await handler();

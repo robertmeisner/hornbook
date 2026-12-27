@@ -13,7 +13,8 @@ import { projectBrand } from './ui-brand.mjs';
 import { answerInChild } from './ui-own-runs.mjs';
 import { dropLessons } from './ui-improvements.mjs';
 import { adoptAside, aside, dropReads, readSync, verifyScript } from './ui-reads.mjs';
-import { readJson, userHome } from './util.mjs';
+import { transport } from './ui-remote-git.mjs';
+import { readJson, sha256, userHome } from './util.mjs';
 
 // DH-1024: a project's manifest may add entries to the page menu, each validated here before any server starts, so
 // every URL the page names keeps the loopback root shape.
@@ -67,20 +68,43 @@ export function resolveProjects(named, cwd) {
 // A project key is the manifest name made URL-safe and made unique when two projects share a name. DH-1653: the shown
 // `name` of a manifest name two projects share (case-insensitive, trimmed) adds the folder's basename, or its full path
 // when the basenames clash too; `manifestName` keeps the manifest's name.
-export function assignKeys(projects) {
+export function assignKeys(projects, remotes = []) {
   const fold = (text) => text.trim().toLowerCase();
   const clashes = (p, by) => projects.filter((q) => fold(q.name) === fold(p.name) && (!by || by(q) === by(p))).length > 1;
   const labels = projects.map((p) => (!clashes(p) ? p.name : `${p.name.trim()} (${clashes(p, (q) => path.basename(q.dir)) ? p.dir : path.basename(p.dir)})`));
   const used = new Set();
-  for (const [i, project] of projects.entries()) {
-    const base = project.name.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
+  const unique = base => {
     let key = base;
     let n = 2;
     while (used.has(key.toLowerCase())) key = `${base}-${n++}`;
     used.add(key.toLowerCase());
-    project.key = key;
+    return key;
+  };
+  for (const [i, project] of projects.entries()) {
+    project.key = unique(project.name.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'project');
     Object.assign(project, { manifestName: project.name, name: labels[i] });
   }
+  // Keep the address out of the switcher and every view. A remote's key is available before its first read.
+  const direct = remotes.map(address => {
+    transport(address);
+    const id = sha256(address).slice(0, 10);
+    const location = address.replace(/^(?:\w+:\/\/[^/]*\/|[^/]+:)/, '');
+    const base = path.posix.basename(location).replace(/\.git$/i, '');
+    const name = /^[a-z0-9][\w.-]{0,62}$/i.test(base) ? base : `Remote ${id}`;
+    return { remote: true, key: unique(`remote-${id}`), name };
+  });
+  const names = new Set(labels.map(fold));
+  const bases = direct.map(p => fold(p.name));
+  for (const p of direct) {
+    const base = p.name;
+    if (names.has(fold(base)) || bases.indexOf(fold(base)) !== bases.lastIndexOf(fold(base))) {
+      p.name = `${base} (${p.key.slice(7, 13)})`;
+    }
+    let n = 2;
+    while (names.has(fold(p.name))) p.name = `${base} (${n++})`;
+    names.add(fold(p.name));
+  }
+  return [...projects, ...direct];
 }
 
 // DH-1653: the identity of the backlog a checkout reads: the root commits of its ledger tip and the URL of the remote its

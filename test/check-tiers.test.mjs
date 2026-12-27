@@ -119,7 +119,7 @@ test('tiers isolate and cache baseline and classify full failures; a failure tha
   assert.equal(fs.readFileSync(path.join(out, 'classification/results.json'), 'utf8'), historicalClassification);
 });
 
-test('failure classifications use valid same-check baseline evidence and cap isolated reruns', (t) => {
+test('failure classifications use valid same-check baseline evidence', (t) => {
   const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-classify-'));
   t.after(() => removeFolder(temp));
   const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
@@ -128,7 +128,7 @@ test('failure classifications use valid same-check baseline evidence and cap iso
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   const write = (f, data) => fs.writeFileSync(f, data);
   git('init', '-q'); write(path.join(repo, '.git/info/exclude'), '.archon/\n');
-  const ids = ['00-baseline', '01-suite', '02-regression', '03-absent', ...Array.from({ length: 18 }, (_, i) => `z${String(i).padStart(2, '0')}`)];
+  const ids = ['00-baseline', '01-suite', '02-regression', '03-absent'];
   write(path.join(repo, 'state.json'), JSON.stringify(ids.filter((x) => x !== '03-absent').map((id) => ({ id, status: id === '00-baseline' ? 'failed' : 'passed' }))));
   write(path.join(repo, 'suite.cjs'), `const fs=require('fs'); const data=JSON.parse(fs.readFileSync('state.json')); fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify(data)); process.exit(1)`);
   // At the baseline a named run writes its own entry from state.json (none for 03-absent) and logs its id; the head rerun follows the id list.
@@ -141,13 +141,10 @@ test('failure classifications use valid same-check baseline evidence and cap iso
   const result = run(process.execPath, [gateFile, 'checks', out, 'verify']);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   const c = JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json')));
-  assert.deepEqual(c.evidence.slice(0, 4).map((x) => x.classification), ['baseline', 'suite-only', 'regression', 'unknown']);
+  assert.deepEqual(c.evidence.map((x) => x.classification), ['baseline', 'suite-only', 'regression', 'unknown']);
   assert.equal(c.evidence[2].touched, null);
-  assert.equal(c.limitReached, true);
-  assert.equal(c.evidence.filter((x) => x.isolated).length, 20);
-  assert.equal(c.evidence.at(-1).reason, '20 isolated rerun limit reached');
   assert.equal(c.baseline.reason, null);
-  assert.deepEqual(c.baseline.identities.map((x) => x.id), c.evidence.slice(0, 20).map((x) => x.id));
+  assert.deepEqual(c.baseline.identities.map((x) => x.id), ids);
   assert.equal(c.baseline.identities[3].status, null); assert.equal(c.baseline.identities[3].exitCode, 0);
   assert.equal(c.evidence[3].baseline, null);
   assert.deepEqual(fs.readFileSync(path.join(temp, 'singles'), 'utf8').trim().split('\n'), c.baseline.identities.map((x) => x.id));
@@ -358,7 +355,7 @@ test('a failed check whose only failing test passed at the baseline and passes a
   assert.equal(s.read('classification/results.json').evidence[0].classification, 'suite-only');
 });
 
-test('a recovered check never hides another failing check, a failure that does not pass alone, an exit 0 without a result or the rerun limit', (t) => {
+test('a recovered check never hides another failing check, a failure that does not pass alone or an exit 0 without a result', (t) => {
   const files = { ...suiteFiles, 'quiet.cjs': `process.exit(0)` };
   const s = scratch(t, 'hb-recover-guard-', { full: { a: 'node suite.cjs A', b: 'node suite.cjs B' }, singleTest: ['node', 'one.cjs', '{test}'] }, files);
   // The first check's only failing test passes alone; the second's fails alone: the gate fails and only the first record is recovered.
@@ -375,17 +372,6 @@ test('a recovered check never hides another failing check, a failure that does n
   result = s.gate('verify', { A: '', B: '' });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.deepEqual(s.read('checks.json').map((x) => x.exitCode), [1, 1]);
-  // 21 failing tests that all pass alone: the 20 rerun limit leaves the 21st unknown, so the check keeps failing.
-  const many = Array.from({ length: 21 }, (_, i) => `z${String(i).padStart(2, '0')}`).join(',');
-  result = s.gate('verify', { A: many, B: '' });
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  [a] = s.read('checks.json');
-  assert.equal(a.exitCode, 1); assert.equal('loadSensitive' in a, false);
-  const classes = s.read('classification/results.json');
-  assert.equal(classes.limitReached, true);
-  assert.deepEqual([...new Set(classes.evidence.filter((x) => x.isolated).map((x) => x.classification))], ['suite-only']);
-  assert.equal(classes.evidence.filter((x) => x.isolated).length, 20);
-  assert.equal(classes.evidence.at(-1).classification, 'unknown');
 });
 
 // DH-2676: `exec` leaves no shell to turn the signal into an exit code, so the gate itself must record it.
@@ -551,9 +537,9 @@ const fpFiles = {
 const report = ({ ansi = false, ms = 12, tmp = '/tmp/hb-aaa111', line = 'boom' } = {}) =>
   `${ansi ? '\u001b[31m' : ''}${ID}:3:1${ansi ? '\u001b[0m' : ''}\n✖ a flaky one (${ms}ms)\n  Error: ${line} after ${ms}ms in ${tmp}/lib.js\n      at foo (${tmp}/lib.js:1:1)\n`;
 const fpOf = (text, id = ID) => fingerprintOf('full', id, failureLine(text, id));
-function fpScratch(t, prefix) {
+function fpScratch(t, prefix, files = {}) {
   const full = { full: 'node suite.cjs' };
-  const s = scratch(t, prefix, { full, afterFix: full }, fpFiles);
+  const s = scratch(t, prefix, { full, afterFix: full }, { ...fpFiles, ...files });
   const singles = path.join(path.dirname(s.repo), 'singles'), record = path.join(s.repo, '.hornbook/checks/fingerprints.json');
   const reruns = () => (fs.existsSync(singles) ? fs.readFileSync(singles, 'utf8') : '');
   const seed = (entries) => { fs.mkdirSync(path.dirname(record), { recursive: true }); fs.writeFileSync(record, JSON.stringify({ version: 1, entries })); };
@@ -658,11 +644,10 @@ test('post-fix keeps a matching scanner failure that reproduces on a changed inp
   assert.deepEqual(JSON.parse(fs.readFileSync(item.isolated.results)), [{ id: ID, status: 'failed' }]);
 });
 
-for (const bad of ['missing', 'malformed', 'timeout', 'limit']) test(`a recorded match cannot recover with ${bad} evidence`, (t) => {
+for (const bad of ['missing', 'malformed', 'timeout']) test(`a recorded match cannot recover with ${bad} evidence`, (t) => {
   const s = fpScratch(t, 'hb-fp-invalid-');
   s.seed([s.entry(report())]);
   const env = { BAD: bad };
-  if (bad === 'limit') env.ID = [ID, ...Array.from({ length: 20 }, (_, i) => 'a' + i)].join(',');
   if (bad === 'timeout') {
     // Advance the gate's deadline timer only after the suite has run.
     fs.writeFileSync(path.join(s.repo, 'clock.cjs'), `
@@ -685,11 +670,27 @@ for (const bad of ['missing', 'malformed', 'timeout', 'limit']) test(`a recorded
   assert.equal(item.classification, 'unknown');
   assert.equal(s.read('checks.json')[0].exitCode, 1);
   if (bad === 'timeout') assert.equal(item.isolated.timedOut, true);
-  else if (bad === 'limit') {
-    assert.equal(c.limitReached, true);
-    assert.equal(item.isolated, null);
-    assert.equal(c.evidence.filter(x => x.isolated).length, 20);
-  } else assert.match(item.reason, /no passed entry/);
+  else assert.match(item.reason, /no passed entry/);
+});
+
+// The first 20 have a file on the old code and pass alone, so they need no run there: a `b` would come from the test beyond the limit.
+test('at most 20 failing tests run alone, and one beyond that limit keeps the check failed and is not asked on the old code', (t) => {
+  const first = Array.from({ length: 20 }, (_, i) => `a${String(i).padStart(2, '0')}`);
+  const s = fpScratch(t, 'hb-fp-limit-', Object.fromEntries(first.map((id) => [id, `${id}\n`])));
+  const round = (entries) => {
+    s.seed(entries);
+    const before = s.reruns().length, result = s.go(report(), { ID: [ID, ...first].join(',') });
+    const { evidence, limitReached } = s.read('classification/results.json'), [check] = s.read('checks.json'), beyond = evidence.at(-1);
+    return {
+      status: result.status, exitCode: check.exitCode, recovered: 'loadSensitive' in check, limitReached, runs: s.reruns().slice(before),
+      first: evidence.slice(0, -1).map((x) => [x.id, x.classification]), beyond: [beyond.id, beyond.classification, beyond.isolated, beyond.baseline, beyond.reason],
+    };
+  };
+  const kept = {
+    status: 1, exitCode: 1, recovered: false, limitReached: true, runs: 'h'.repeat(20),
+    first: first.map((id) => [id, 'suite-only']), beyond: [ID, 'unknown', null, null, '20 isolated rerun limit reached'],
+  };
+  assert.deepEqual({ recorded: round([s.entry(report())]), unrecorded: round([]) }, { recorded: kept, unrecorded: kept });
 });
 
 test('a recorded fingerprint is not reused for a touched test, an expired entry or another claim baseline', (t) => {

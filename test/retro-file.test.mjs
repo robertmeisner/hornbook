@@ -229,11 +229,12 @@ test('cost: filing again calls the task script as often with 30 tasks as with 3'
   const { project } = base();
   const { retroFile } = await retro();
   const { task: id } = retroFile(project, RUN, '2', { actor: AS, task: runner, env: {} });
-  // Last in the backlog's order, so a search that opens one task after another passes all the others first.
-  edit(project, id, (text) => setField(text, 'ordinal', 100000));
   const calls = (size) => {
     for (let n = ids(project).length; n < size; n++) task(project, ['new', `Other work ${n}`], { as: AS });
+    // Last in the backlog's order, so a search that opens one task after another passes all the others first.
+    edit(project, id, (text) => setField(text, 'ordinal', size * 100000));
     assert.equal(ids(project).length, size);
+    assert.equal(ids(project).at(-1), id);
     let count = 0;
     assert.throws(() => retroFile(project, RUN, '2', { actor: AS, env: {}, task: (...args) => { count++; return runner(...args); } }), new RegExp(`already filed as ${id};`));
     return count;

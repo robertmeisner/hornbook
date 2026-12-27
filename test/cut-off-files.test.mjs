@@ -10,7 +10,7 @@ import { UUID, RUNS_FILE, bin, interruptedLines, p, publish, reset, root, sh, st
 import { abandonAdvice, cancelRun, clearOldPausedRun, operatorStopResult, retireSettledRun } from '../src/archon.mjs';
 import { validate } from '../src/manifest.mjs';
 
-const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+const EFFECT = 'Archon\'s workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
 const GROOM = { workflow_name: 'hornbook-groom' };
 const advise = (wt, extra = GROOM, options = {}) => {
   publish(taskRun(wt, extra));

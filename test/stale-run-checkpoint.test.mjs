@@ -27,7 +27,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
-const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+const EFFECT = 'Archon\'s workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'stale-run-checkpoint-'));
 const home = path.join(root, 'home');
 const p = path.join(root, 'project');

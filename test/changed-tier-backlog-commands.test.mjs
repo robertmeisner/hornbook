@@ -16,10 +16,10 @@ const git = (cwd, ...args) => {
 };
 
 const READERS = ['backlog-invariants', 'backlog-landed', 'backlog-overlap', 'backlog-result-cache', 'backlog-run',
-  'backlog-settings-owner', 'next-step'].map((name) => `test/${name}.test.mjs`);
+  'backlog-settings-owner', 'brief-settings', 'next-step'].map((name) => `test/${name}.test.mjs`);
 
-// One repository for the file: the task script, one command module, placeholder tests with the seven reader names, and
-// padding tests that keep the selection under the two-thirds cap.
+// One repository for the file: the task script, one command module, placeholder tests with the reader names, and padding
+// tests that keep the selection under the two-thirds cap.
 const dir = fs.mkdtempSync(path.join(TEST_TMP, 'backlog-commands-'));
 const write = (name, text) => {
   fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
@@ -48,7 +48,7 @@ test('a change to the task script selects the two tests behind the DH-2291 and D
   assert.equal(selection.capped, false);
 });
 
-test('a change to a command module selects the same seven backlog tests', () => {
+test('a change to a command module selects the same eight tests', () => {
   const selection = changeOnly('components/backlog/commands/reading.mjs', 'export const reading = 2;\n');
   assert.deepEqual(selection.files, READERS);
   assert.equal(selection.capped, false);

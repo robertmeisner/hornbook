@@ -6,6 +6,34 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.835] - 2026-12-27
+
+What you will notice compared with 0.12.831, once you have run `hb upgrade` in your project:
+
+- **Finished work lands sooner after your yes.** This is for projects where `hb pump --land` waits for the coordinator's yes (`"pump": { "landAfterYes": true }`). While nothing else can land, the pump now prepares reviewed tasks and runs their checks before you have read them. If the checks have passed when you give your last yes, the tasks land at once, without a second check.
+  - The pump still lands no task without a yes to exactly its reviewed commit. As before, a landing that you prepare by hand does not ask for one.
+  - The checks run again by themselves when the main branch moved, when another hb release became active, or when the group of tasks changed, for example because you said yes to only some of them. So your computer may run more checks than before. There is no separate setting for this.
+  - A task that you have read waits only a short time for one that you have not: at most as long as the last landing check took.
+  - Some tasks are still checked only after your yes, for example one that conflicts with another task.
+  - While the checks run and after they have passed, the pump's log, `hb brief` and `hb lane status` say that only your yes is missing, and give the command.
+  - While such a landing is open, `hb release`, `hb lane prep` and `hb deliver --batch` are refused. To make room, wait until a running check has ended, then run `hb lane drop`.
+
+  More: [Checked before your yes](docs/guide/landing-together.md#checked-before-your-yes).
+- **`hb pump` no longer approves a task when parts of its text were not read by an independent reviewer.** This happens when the product owner changed the text after its last review. The pump now leaves that task to you and goes on with the others. It names the unread parts and gives the commands for both choices: approve the text as it is, or have it read first. [Keeping the places full](docs/guide/parallel.md#keeping-the-places-full).
+- **On Windows, you can more often continue a build whose check setup failed after the review.** Check setup is the command `checkSetup` that prepares the checks. Until now, an unrelated program that ran for a moment while it failed could block the retry. hb now looks again, for about 10 seconds, until such a program is gone. If it still refuses, it names the programs that stood in the way, or says that it could not find out. Closing them afterwards does not lift the refusal: then a person decides how to go on. [Interrupted post-fix checks](docs/guide/findings.md#interrupted-post-fix-checks).
+
+### Before you update
+
+- If you come from 0.12.825, first read "Before you update" of 0.12.831 below. If you come from an older version, read that section of every version below that is newer than yours, the oldest first: their warnings and settings still apply to you. Wherever they name a version to check out, take 0.12.835.
+- If you use `landAfterYes`, wait until `hb lane status` shows no open landing, then stop `hb pump` before you update hb. Start it again after `hb upgrade`. Otherwise the pump may say that `hb lane prep` was refused because of the unknown option `--before-yes`. Nothing is lost then, and it ends with `hb upgrade`.
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.835`.
+- Before you run `hb upgrade`, let a landing (putting finished work on the main branch) finish. Other builds may go on; they keep the old behaviour until they end. As before, only a build that waits at a usage limit, has failed or was cut off cannot go on after `hb upgrade`: until then you can still continue it or give it up, with the commands in the notes of 0.12.818.
+- Then run `hb upgrade --bump patch` once in the main folder of each project, on one computer, and commit and push what it changes (to your private remote, if you have one). On your other computers, pull and run `hb sync`. If `hb ui` is open, start it again.
+- To go back:
+  1. On every computer where `hb pump --land` runs, stop the pump and run `hb lane status`. If it shows an open landing that the pump prepared, wait until a running check has ended and remove the landing with `hb lane drop`. The older release does not know that it waits for your yes: `hb lane land` would land it without asking.
+  2. Run `hb rollback` on the computer where you ran `hb upgrade`, then the Git commands it prints, then commit and push. On your other computers, pull and run `hb sync` again. Then you can start the pump again.
+  3. hb itself can stay at 0.12.835 or go back to 0.12.831 as well: no setting has to change first. If it stays and you use `landAfterYes`, the pump may name the unknown option `--before-yes`. You can ignore that: tasks still land after your yes.
+
 ## [0.12.831] - 2026-12-26
 
 What you will notice compared with 0.12.825:

@@ -8,6 +8,8 @@ A run whose record lock is still held, because the process that ended it is stil
 
 A landing cut off by a restart is prepared again too: when the check of a lane the pump prepared itself died with the restart before anything was pushed, `hb pump --land` drops that lane once and prepares a new one from the tasks at VERIFY. A lane a person prepared, or one that already pushed something, stays as it is, with the pump's line that it never touches it.
 
+A landing [checked before the coordinator's yes](landing-together.md#checked-before-your-yes) stays open over a restart once its check has ended. The new pump goes on with it: it lands it after the yes, and checks it again first when the integration branch moved or another hb release is active.
+
 ## When no pump runs: go on with the build yourself
 
 Without a pump, or for a build the pump only reports, nothing is lost and nothing has to start over. Archon still shows the build as running although its process is gone, and `hb brief` marks it `stale: its process is gone` with two ways on. The first one goes on with it:

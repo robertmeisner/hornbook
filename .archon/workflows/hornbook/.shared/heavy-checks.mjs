@@ -385,6 +385,30 @@ function reclaim(file, slot, log, env, version) {
   });
 }
 
+// DH-2999: a pump that has just ended its own check with every process of it gives that run's place back, once the recorded
+// holder and supervisor are gone. Without a start time (Windows) the place would otherwise stay taken until withoutStart
+// allows it; a place with start times is taken back by the next check as always.
+export function giveBackStopped(run, env = process.env) {
+  const dir = lockDirectory(env), deadline = performance.now() + stopWaitOf(env);
+  let names;
+  try { names = fs.readdirSync(dir).filter((name) => /^slot-\d+\.lock$/.test(name)); } catch { return; }
+  for (const name of names) {
+    const file = path.join(dir, name), slot = Number(name.slice(5, -5));
+    const mine = () => {
+      try {
+        const meta = JSON.parse(retryRefused(() => fs.readFileSync(file, 'utf8')));
+        return complete(meta, slot) && meta.version === 1 && meta.start === null && meta.run === run ? meta : null;
+      } catch { return null; }
+    };
+    const over = (meta) => ended(identityOf(meta)) && (meta.supervisor == null || ended(meta.supervisor));
+    let meta = mine();
+    while (meta && !over(meta) && performance.now() < deadline) { sleepSync(POLL_MS); meta = mine(); }
+    if (!meta || !over(meta)) continue;
+    // A place that cannot be removed now waits as any killed check's does.
+    try { withGuard(`${file}.reclaim`, () => { const now = mine(); if (now && over(now)) remove(file); }); } catch {}
+  }
+}
+
 function create(file, slot, me) {
   try {
     retryRefused(() => fs.writeFileSync(file, JSON.stringify({ version: me.custody ? 2 : 1, slot, ...me }), { flag: 'wx' }));

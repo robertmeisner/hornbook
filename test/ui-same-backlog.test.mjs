@@ -52,6 +52,15 @@ test('#1 a clash of folder basenames too names the full folder; a fake with no m
   assert.deepEqual(projects.map((p) => p.name), [`App (${projects[0].dir})`, `app (${projects[1].dir})`]);
   const fake = [{ key: 'x', name: 'x' }];
   assert.equal(frame(fake).includes('>x</option>'), true);
+
+  const addresses = ['file:///C:/private/App.git', 'private-host:team/app.git', 'ssh://private-host/unsafe%20name.git'];
+  const choices = order => options(frame(assignKeys([{ dir: TEST_TMP, name: 'App' }], order) ?? fake)).slice(1);
+  const shown = choices(addresses);
+  assert.equal(new Set(shown.map(([path]) => path)).size, 4);
+  assert.equal(new Set(shown.map(([, label]) => label.toLowerCase())).size, 4);
+  assert.match(shown[1][1], /^App /);
+  assert.doesNotMatch(JSON.stringify(shown), /private|unsafe|team|C:/);
+  assert.deepEqual(choices([...addresses].reverse()).slice(1).reverse(), shown.slice(1));
 });
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'init.defaultBranch=main', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).toString().trim();

@@ -6,6 +6,48 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.841] - 2026-12-27
+
+What you will notice compared with 0.12.835:
+
+- **If a run was cut off in a project that still uses release 0.12.825 or older, hb now tells you which files you would lose.** Such a project keeps its old release until you run `hb upgrade` there, and that release did not name every file, for example none that Git ignores. Now it is enough to update hb itself: the new hb looks into the run's folder too.
+  - `hb run --wait` and `hb run --check` name the folder and the files after the old release has answered.
+  - `hb deliver` and a new `hb run` name them before they hand the work to the old release.
+
+  The message begins with `files at risk:`. Copy out what you still need before you give the run up: hb does not do this for you. [A run of an older release](docs/guide/cut-off-files.md#a-run-of-an-older-release).
+- **hb reminds you of proposals in a delivery report that nobody has decided on.** `hb brief` and `hb start` name each report of the last seven days in which a proposal still waits, and `hb pump` asks once for each report. `hb retro <run-id>` lists the proposals and shows what was decided.
+  - As before, `--file <n>` turns a proposal for a task or a bug into a task.
+  - New is `--decide <n>`. With it you record that a task already covers the proposal (`--covered-by <id>`) or that you do not want it (`--not-wanted`), each with a `--reason`. A proposal for the optimisation log you enter there yourself, and then name that entry with `--covered-by`.
+  - Proposals that you filed with an older hb show as waiting at first. For each one, name the task that you already have: `hb retro <run-id> --decide <n> --covered-by <id> --reason "filed earlier" --as <you>`. Do not use `--file` again: if the task has a new title since then, hb would create a second one.
+  - The decisions stay on the computer that holds the report.
+
+  [Which reports still wait](docs/guide/retro.md#which-reports-still-wait).
+- **`hb metrics` and the delivery report count interrupted runs better:**
+  - A run that failed because the provider or the Git host could not be reached now has a cause of its own, `unreachable`. hb recognises the messages of Claude and of Git; the cause of other failures of this kind may still be `unclassified`.
+  - Runs that paused are counted, at the time they began to wait. Until now their number was always zero or unknown.
+  - These figures no longer turn to unknown for good after `hb pump` had to stop starting work for a while and then went on.
+  - The delivery report says how many runs its cost and its number of repeated runs (a second or later run for the same task) are based on, and marks each count that covers only a part of the period.
+
+  [What the figures mean](docs/guide/measuring.md).
+- **When hb cannot measure whether an optimisation helped, it now says `not measured`, and why.** This is about the optimisation log, the list of things you tried to make deliveries faster or cheaper. Until now such an entry looked freshly checked. Those old reviews no longer count, so entries may be due for a review again after the update. Nothing in the log is deleted. [Reviewing the optimisation log](docs/guide/optimise-review.md).
+- **Agents are told to prove a change with less waiting.** Where a count shows the result, they count and do not measure time. In work that has automated tests, they also try faults that do not depend on each other side by side, and give each such trial a time limit, so that a test that hangs ends soon. While a task is refined, they run a test only to settle a fact the text depends on, and leave the measuring to the build. The build's own checks, the review and the check before landing stay as they are. [Proving a change in less time](docs/guide/change-proofs.md).
+- In Claude Code, hb's read guard refuses a slow `find` over the whole disk or your whole home folder. Not every session loads it. For example, it is missing in a folder that you have not told Claude Code to trust, because no plugins load there. The guide now shows a setting that you can add to your project, so that such a search is refused there too. The setting needs the read guard to be installed. [The same refusal without the plugin](docs/guide/checks.md#the-same-refusal-without-the-plugin).
+
+### Before you update
+
+- If you come from 0.12.831, first read "Before you update" of 0.12.835 below. If you come from an older version, read that section of every version below that is newer than yours, the oldest first: their warnings and settings still apply to you. Wherever they name a version to check out, take 0.12.841.
+- Stop `hb pump` on every computer where it runs, before you update hb there. Do it when `hb lane status` shows no running check. Start the pump again after `hb upgrade`, on your other computers after `hb sync`.
+- Then look at `hb lane status` once more on each of these computers, because each shows only its own landing. If a landing (putting finished work on the main branch) is still open, finish or remove it, because the stopped pump no longer does:
+  - If it waits for your yes, or its check stopped without a result, remove it with `hb lane drop`. Nothing is lost: the tasks stay reviewed and can land after the update.
+  - Otherwise run the command that `hb lane status` names, until no landing is open.
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.841`.
+- Before you run `hb upgrade`, deal with each build that waits at a usage limit, has failed or was cut off, because it cannot go on afterwards. Continue it or give it up, with the commands in the notes of 0.12.818. Before you give one up, copy out the files that hb names. Other builds may go on; they keep the old behaviour until they end.
+- Then run `hb upgrade --bump patch` once in the main folder of each project, on one computer, and commit and push what it changes (to your private remote, if you have one). On your other computers, pull and run `hb sync`. If `hb ui` is open, start it again.
+- To go back:
+  1. On every computer where `hb pump` runs, stop it, look at `hb lane status` there, and finish or remove an open landing as above. This matters most if you came from a version older than 0.12.835: that release would land it without asking for your yes.
+  2. Run `hb rollback` once, on the computer where you ran `hb upgrade`, then the Git commands it prints, then commit and push. On your other computers, pull and run `hb sync` again. Then you can start the pump again.
+  3. hb itself can stay at 0.12.841 or go back to 0.12.835 as well: no setting has to change first. An older hb ignores the decisions you recorded for proposals; they are there again when you return.
+
 ## [0.12.835] - 2026-12-27
 
 What you will notice compared with 0.12.831, once you have run `hb upgrade` in your project:

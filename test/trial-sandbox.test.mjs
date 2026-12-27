@@ -9,7 +9,7 @@ import { setupSandbox, cleanupSandbox, releaseDifferences } from '../src/trial-s
 import { statePath } from '../src/names.mjs';
 
 // A complete offline project: local policy and backlog components and no remote pins, so a build never reaches the network.
-async function offlineProject(dir, { checks, version = '1.0.0', manifestName = 'harness.json' } = {}) {
+async function offlineProject(dir, { checks, version = '1.0.0', manifestName = 'harness.json', components } = {}) {
   await fs.mkdir(dir, { recursive: true });
   await fs.cp(path.resolve('components/policy'), path.join(dir, 'policy'), { recursive: true });
   await fs.cp(path.resolve('components/backlog'), path.join(dir, 'backlog-component'), { recursive: true });
@@ -19,12 +19,13 @@ async function offlineProject(dir, { checks, version = '1.0.0', manifestName = '
       ...OFFLINE_COMPONENTS, core: null, 'read-guard': null, 'shell-guard': null, 'fun-worlds': null, authoring: null, delivery: null, workflows: null,
       policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
       backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
+      ...components,
     },
   }));
 }
 
 // An external candidate: a checkout with an offline manifest, built and copied out of .hornbook/build.
-async function externalCandidate(inputs, { checks } = {}) {
+async function externalCandidate(inputs, { checks, components } = {}) {
   const source = path.join(inputs, 'source');
   // Only what a build reads from the builder checkout; a full checkout of this repository takes seconds.
   execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', path.resolve('.'), source], { stdio: 'pipe', windowsHide: true });
@@ -37,13 +38,13 @@ async function externalCandidate(inputs, { checks } = {}) {
   // The clone is a source checkout, so its own build records the release version in its package.json, which the builder identity covers.
   // Releasing at the builder's version leaves that file as the running builder has it.
   const version = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8')).version;
-  await offlineProject(source, { checks, version, manifestName: 'hornbook.json' });
+  await offlineProject(source, { checks, version, manifestName: 'hornbook.json', components });
   await fs.rm(path.join(source, 'workflow-models.yaml'), { force: true });
   const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe', windowsHide: true });
   const candidate = path.join(inputs, 'external-release');
   await fs.cp(statePath(source, `build/shop-${version}`), candidate, { recursive: true });
-  return { source, candidate, version };
+  return { source, candidate };
 }
 
 function taskJson(project, env, ...args) {
@@ -137,12 +138,13 @@ test('setup refuses a candidate without its original project manifest', async ()
 
 test('external candidate uses the matching source manifest and lock', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'external-'));
-  const { source, candidate, version } = await externalCandidate(inputs, { checks: { first: 'one', second: 'two' } });
-  // The fixture brings its own workflow models, which must not reach the trial project.
-  const fixture = path.join(inputs, 'fixture');
-  await fs.cp(path.resolve('fixtures/shop-api'), fixture, { recursive: true });
-  await fs.writeFile(path.join(fixture, 'workflow-models.yaml'), 'default: codex/fixture high\n');
-  const args = { candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs };
+  // The trial's own component name stops the set-up right after a rebuild it accepted. A policy component carries it: an
+  // installed workflow would name the checks in the manifest's order, which this case changes.
+  const { source, candidate } = await externalCandidate(inputs, { checks: { first: 'one', second: 'two' },
+    components: { 'trial-workflows': { kind: 'policy', source: { type: 'local', path: 'policy' } } } });
+  const args = { candidate, source, fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs };
+  // Another trial's folder beside these: a refused set-up removes only its own.
+  await fs.mkdir(path.join(inputs, 'hb-trial-other'));
 
   // Equivalent manifest keys in another order still permit setup.
   const manifestFile = path.join(source, 'hornbook.json');
@@ -151,32 +153,13 @@ test('external candidate uses the matching source manifest and lock', async () =
     .map(([key, value]) => [key, key === 'checks' ? { second: value.second, first: value.first } : value]));
   await fs.writeFile(manifestFile, JSON.stringify(reordered));
 
-  const guideFile = path.join(candidate, 'skills/hb-guide/guide.md');
-  const sandbox = await setupSandbox(args);
-  try {
-    assert.notEqual(sandbox.parent.id, sandbox.derived.id);
-    assert.equal(sandbox.parent.id, `shop-${version}`);
-    assert.equal(sandbox.derived.id, `shop-trial-${version}`);
-    assert.ok(sandbox.parent.content && sandbox.parent.builder?.version);
-    assert.ok(sandbox.derived.content && sandbox.derived.builder?.version);
-    assert.equal((await fs.stat(sandbox.project)).isDirectory(), true);
-    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: codex$/m);
-    assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-1').stage, 'READY');
-    for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));
-    await assert.rejects(fs.access(path.join(sandbox.project, 'workflow-models.yaml')), { code: 'ENOENT' });
-    const derived = JSON.parse(await fs.readFile(path.join(sandbox.project, '.hornbook/releases', sandbox.derived.id, 'release.json'), 'utf8'));
-    assert.notEqual(derived.archon.modelSource, 'workflow-models.yaml');
+  await assert.rejects(setupSandbox(args), /trial-workflows component already exists/, 'the reordered keys are accepted');
 
-    // A second trial beside the first, refused after its rebuild: it had a folder of its own and removed only that one.
-    const guide = await fs.readFile(guideFile);
-    await fs.writeFile(guideFile, 'changed guide content');
-    await assert.rejects(setupSandbox(args), /scratch rebuild metadata or lock mismatch: guide$/);
-    await fs.writeFile(guideFile, guide);
-    const left = (await fs.readdir(inputs)).filter((name) => name.startsWith('hb-trial-'));
-    assert.deepEqual(left, [path.basename(sandbox.root)], 'the first trial stands alone');
-    for (const dir of [sandbox.project, sandbox.origin, sandbox.env.HOME, sandbox.env.HB_HOME, sandbox.env.ARCHON_HOME]) await fs.access(dir);
-  } finally { await cleanupSandbox(sandbox); }
-  await assert.rejects(fs.access(sandbox.root), { code: 'ENOENT' });
+  const guideFile = path.join(candidate, 'skills/hb-guide/guide.md');
+  const guide = await fs.readFile(guideFile);
+  await fs.writeFile(guideFile, 'changed guide content');
+  await assert.rejects(setupSandbox(args), /scratch rebuild metadata or lock mismatch: guide$/);
+  await fs.writeFile(guideFile, guide);
 
   // The comparison every set-up asks after its rebuild, on a copy of the candidate: one difference at a time.
   const release = JSON.parse(await fs.readFile(path.join(candidate, 'release.json'), 'utf8'));
@@ -207,7 +190,7 @@ test('external candidate uses the matching source manifest and lock', async () =
   await fs.writeFile(manifestFile, JSON.stringify(reordered));
   await fs.writeFile(lockFile, JSON.stringify({ ...lock, name: 'different' }));
   await assert.rejects(setupSandbox(args), /source checkout lock mismatch/);
-  assert.deepEqual((await fs.readdir(inputs)).sort(), ['external-release', 'fixture', 'rebuilt', 'source']);
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['external-release', 'hb-trial-other', 'rebuilt', 'source']);
 });
 
 test('setup rejects a changed inherited local component', async () => {
@@ -383,36 +366,45 @@ test('setup refuses an inherited remote base without a release tag', async () =>
   assert.deepEqual(await fs.readdir(inputs), ['project']);
 });
 
-test('absolute inherited manifest is rebuilt within the isolated sandbox', async () => {
+// One full set-up for every place a candidate's parts may lie in, with the scenario that migrates its tasks.
+test('setup takes an absolute base and a relative component into the trial and leaves the fixture models out', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'absolute-layer-'));
   const base = path.join(inputs, 'base');
   const project = path.join(inputs, 'project');
-  await offlineProject(base);
+  const fixture = path.join(inputs, 'fixture');
+  await offlineProject(base, { components: { backlog: { kind: 'backlog', source: { type: 'local', path: path.resolve('components/backlog') } } } });
   await fs.mkdir(project);
-  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ extends: base }));
+  await fs.writeFile(path.join(project, 'hornbook.json'), JSON.stringify({ extends: base }));
+  await fs.cp(path.resolve('fixtures/shop-api'), fixture, { recursive: true });
+  await fs.writeFile(path.join(fixture, 'workflow-models.yaml'), 'default: codex/fixture high\n');
   const { buildRelease } = await import('../src/build.mjs');
   const candidate = (await buildRelease(project)).dir;
-  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'workflow', arm: 'claude', tempRoot: inputs });
+  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture, scenario: 'gap', arm: 'claude', tempRoot: inputs });
   try {
-    assert.notEqual(sandbox.parent.id, sandbox.derived.id);
-    // The derived project's manifest chain, including the inherited layer, resolves inside the isolated root.
+    const inside = (file, what) => assert.ok(file.startsWith(sandbox.root + path.sep), `${what} lies inside the trial: ${file}`);
     const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'hornbook.json'), 'utf8'));
-    assert.ok(derivedManifest.extends.startsWith(sandbox.root + path.sep));
+    inside(derivedManifest.extends, "the candidate's manifest");
     const parentManifest = JSON.parse(await fs.readFile(derivedManifest.extends, 'utf8'));
-    assert.ok(!path.isAbsolute(parentManifest.extends));
+    assert.ok(!path.isAbsolute(parentManifest.extends), `the absolute extends became a relative one: ${parentManifest.extends}`);
     const inherited = path.resolve(path.dirname(derivedManifest.extends), parentManifest.extends);
-    assert.ok(inherited.startsWith(sandbox.root + path.sep));
-    assert.equal(JSON.parse(await fs.readFile(inherited, 'utf8')).name, 'shop');
+    inside(inherited, 'the inherited manifest');
+    assert.equal(JSON.parse(await fs.readFile(inherited, 'utf8')).name, 'shop', 'the inherited manifest is the base project\'s');
     const { loadManifest } = await import('../src/manifest.mjs');
-    const policy = loadManifest(sandbox.project).components.policy.source;
-    assert.ok(path.resolve(policy.baseDir, policy.path).startsWith(sandbox.root + path.sep));
-    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: claude$/m);
-    assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-4').stage, 'READY');
-    assert.equal(delegations(sandbox, 'SHOP-4'), 1);
-    assert.equal(delegations(sandbox, 'SHOP-1'), 0);
+    const { policy, backlog } = loadManifest(sandbox.project).components;
+    inside(path.resolve(policy.source.baseDir, policy.source.path), 'the relative component');
+    assert.equal(path.resolve(backlog.source.baseDir, backlog.source.path), path.resolve('components/backlog'), 'the component inside the builder checkout stays there');
+    await assert.rejects(fs.access(path.join(sandbox.project, 'workflow-models.yaml')), { code: 'ENOENT' }, "the fixture's workflow models do not reach the project");
+    const release = JSON.parse(await fs.readFile(path.join(sandbox.project, '.hornbook/releases', sandbox.derived.id, 'release.json'), 'utf8'));
+    assert.notEqual(release.archon.modelSource, 'workflow-models.yaml', "the fixture's workflow models do not reach the release record");
+    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: claude$/m, 'the planted gate runs for the chosen arm');
+    // The gap scenario seeds SHOP-1 to SHOP-3 and SHOP-5 (src/trial-sandbox.mjs); SHOP-4 is not a task there.
+    assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-5').stage, 'READY', 'the selected task is READY');
+    assert.throws(() => delegations(sandbox, 'SHOP-4'), /no task SHOP-4/, 'the gap in the task numbers stays');
+    assert.equal(delegations(sandbox, 'SHOP-5'), 1, 'the selected task is delegated once');
+    assert.equal(delegations(sandbox, 'SHOP-1'), 0, 'another task is not delegated');
   } finally { await cleanupSandbox(sandbox); }
-  await assert.rejects(fs.access(sandbox.root), { code: 'ENOENT' });
-  assert.deepEqual((await fs.readdir(inputs)).sort(), ['base', 'project']);
+  await assert.rejects(fs.access(sandbox.root), { code: 'ENOENT' }, 'the cleanup removes the trial');
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['base', 'fixture', 'project'], 'the inputs stay');
 });
 
 // DH-2866: the scratch copy reaches the shipped harness as a folder of its own, which must not change the recorded layers.
@@ -462,33 +454,6 @@ test('a project whose rules do not all fit is rebuilt with the places of its can
   await assert.rejects(setupSandbox({ candidate: built.dir, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /trial-workflows component already exists/);
 });
 
-test('setup rebuilds a candidate whose local component is an absolute path inside the builder checkout', async () => {
-  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'trial-in-builder-'));
-  const project = path.join(inputs, 'candidate-project');
-  await fs.mkdir(project);
-  await fs.mkdir(path.join(project, 'flows', 'sample'), { recursive: true });
-  await fs.writeFile(path.join(project, 'flows', 'sample', 'sample.yaml'), 'name: sample\nprovider: {{provider}}\nnodes:\n  - id: gate # hb:gate\n    bash: true\n');
-  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
-    extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
-    components: {
-      ...OFFLINE_COMPONENTS, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
-      policy: { kind: 'policy', source: { type: 'local', path: path.resolve('components/policy') } },
-      backlog: { kind: 'backlog', source: { type: 'local', path: path.resolve('components/backlog') } },
-    },
-  }));
-  const { buildRelease } = await import('../src/build.mjs');
-  const candidate = (await buildRelease(project)).dir;
-  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'gap', arm: 'codex', tempRoot: inputs });
-  try {
-    assert.notEqual(sandbox.parent.id, sandbox.derived.id);
-    assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-5').stage, 'READY');
-    // The gap scenario seeds SHOP-1 to SHOP-3 and SHOP-5 (src/trial-sandbox.mjs); SHOP-4 is not a task there.
-    assert.throws(() => delegations(sandbox, 'SHOP-4'), /no task SHOP-4/);
-    assert.equal(delegations(sandbox, 'SHOP-5'), 1);
-  } finally { await cleanupSandbox(sandbox); }
-});
-
 test('setup creates and seeds a disposable trial project', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'trial-success-'));
   const project = path.join(inputs, 'candidate-project');
@@ -509,14 +474,19 @@ test('setup creates and seeds a disposable trial project', async () => {
   }));
   const { buildRelease } = await import('../src/build.mjs');
   const candidate = (await buildRelease(project)).dir;
-  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs });
+  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'workflow', arm: 'codex', tempRoot: inputs });
   try {
-    assert.notEqual(sandbox.parent.id, sandbox.derived.id);
+    const identity = ({ id, content, builder }) => ({ id, content, builder });
     const flow = await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/sample/sample.yaml'), 'utf8');
     assert.match(flow, /^    provider: codex$/m);
     assert.match(flow, /^    model: "terra"$/m);
     assert.match(flow, /^    effort: high$/m);
     const release = JSON.parse(await fs.readFile(path.join(sandbox.project, '.hornbook', 'releases', sandbox.derived.id, 'release.json'), 'utf8'));
+    assert.equal(sandbox.parent.id, 'shop-1.0.0');
+    assert.deepEqual(sandbox.parent, identity(JSON.parse(await fs.readFile(path.join(candidate, 'release.json'), 'utf8'))));
+    assert.equal(sandbox.derived.id, 'shop-trial-1.0.0');
+    assert.deepEqual(sandbox.derived, identity(release));
+    assert.ok(release.content && release.builder?.version);
     assert.deepEqual(release.archon.models.sample.review, { provider: 'codex', model: 'terra', effort: 'high' });
     const { loadManifest } = await import('../src/manifest.mjs');
     const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'hornbook.json'), 'utf8'));
@@ -532,18 +502,20 @@ test('setup creates and seeds a disposable trial project', async () => {
     assert.equal(git('log', '--reverse', '--format=%s', 'main').split('\n')[0], 'Initial trial fixture');
     assert.equal(git('rev-parse', 'main'), git('rev-parse', 'refs/remotes/origin/main'));
     const task = (...args) => JSON.parse(execFileSync(process.execPath, [statePath(sandbox.project, 'bin/task.mjs'), ...args, '--json'], { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8', windowsHide: true }));
+    assert.equal(task('status', 'SHOP-4').stage, 'READY');
     assert.equal(task('status', 'SHOP-1').stage, 'READY');
     assert.notEqual(task('status', 'SHOP-2').stage, 'READY');
     assert.notEqual(task('status', 'SHOP-3').stage, 'READY');
     assert.equal(git('rev-parse', 'refs/heads/hb/backlog'), git('ls-remote', 'origin', 'refs/heads/hb/backlog').split('\t')[0]);
-    const show = task('show', 'SHOP-1');
+    const show = task('show', 'SHOP-4');
     assert.match(JSON.stringify(show), /human:shop-po/);
     assert.match(JSON.stringify(show), /pool:agents/);
-    assert.match(JSON.stringify(task('history', '--task', 'SHOP-1')), /codex:shop-arm/);
-    assert.doesNotMatch(JSON.stringify(task('history', '--task', 'SHOP-2')), /codex:shop-arm/);
-    assert.doesNotMatch(JSON.stringify(task('history', '--task', 'SHOP-3')), /codex:shop-arm/);
-    for (const id of ['SHOP-2', 'SHOP-3']) {
-      assert.equal(task('history', '--task', id).history.filter(row => row.type === 'delegation').length, 0);
+    assert.match(JSON.stringify(task('history', '--task', 'SHOP-4')), /codex:shop-arm/);
+    assert.equal(delegations(sandbox, 'SHOP-4'), 1);
+    for (const id of ['SHOP-1', 'SHOP-2', 'SHOP-3']) {
+      const { history } = task('history', '--task', id);
+      assert.doesNotMatch(JSON.stringify(history), /codex:shop-arm/, id);
+      assert.equal(history.filter(row => row.type === 'delegation').length, 0, id);
     }
     assert.equal(task('next', '--parallel', '1', '--as', 'codex:shop-arm').tasks[0].id, 'SHOP-1');
     for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));

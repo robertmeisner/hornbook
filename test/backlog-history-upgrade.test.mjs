@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { readActive, releasePath } from '../src/project.mjs';
-import { upgrade } from '../src/upgrade.mjs';
+import { checkLedger, upgrade } from '../src/upgrade.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { advance, makeReady, refine, task, tmp } from './backlog-helpers.mjs';
@@ -37,17 +37,26 @@ function project() {
   return p;
 }
 
-// A copy of the backlog component whose ledger.mjs appends the commit of every readLedger call to `log`; `edit` changes
-// lib/state.mjs or lib/ledger.mjs further. Returns the folder.
-// base is the project that declares the reader, which must hold it: a local component stays inside its manifest's layer.
-function reader(log, { ledger = (s) => s, state = (s) => s } = {}, base = tmp()) {
-  const dir = fs.mkdtempSync(path.join(base, 'reader-'));
-  fs.cpSync(components('backlog'), dir, { recursive: true });
-  const edit = (file, change) => fs.writeFileSync(path.join(dir, file), change(fs.readFileSync(path.join(dir, file), 'utf8')));
-  edit('lib/ledger.mjs', (s) => `${ledger(s).replace('export function readLedger(', 'function readLedgerOnce(')}\nexport function readLedger(repo, commit, cache) { fs.appendFileSync(${JSON.stringify(log)}, \`\${commit}\\n\`); return readLedgerOnce(repo, commit, cache); }\n`);
-  edit('lib/state.mjs', state);
+// Copies the backlog component (or the reader folder `from`) to dir and changes the files `edits` names.
+function copyReader(dir, edits = {}, from = components('backlog')) {
+  fs.cpSync(from, dir, { recursive: true });
+  for (const [name, change] of Object.entries(edits)) fs.writeFileSync(path.join(dir, name), change(fs.readFileSync(path.join(dir, name), 'utf8')));
   return dir;
 }
+// The edits with which a reader also appends the commit of every readLedger call to `log`.
+const logged = (log, edits = {}) => ({ ...edits,
+  'lib/ledger.mjs': (s) => `${(edits['lib/ledger.mjs'] ?? String)(s).replace('export function readLedger(', 'function readLedgerOnce(')}\nexport function readLedger(repo, commit, cache) { fs.appendFileSync(${JSON.stringify(log)}, \`\${commit}\\n\`); return readLedgerOnce(repo, commit, cache); }\n` });
+// A reader the project declares lies in the project: a local component stays inside its manifest's layer.
+const reader = (p, edits) => copyReader(fs.mkdtempSync(path.join(p, 'reader-')), edits);
+// A candidate release as the check reads it: its bin folder. Each has a folder of its own, because Node keeps an imported
+// module by its path.
+function candidate(edits, from) {
+  const dir = tmp();
+  copyReader(path.join(dir, 'bin'), edits, from);
+  return dir;
+}
+// The check hb upgrade makes before it activates a candidate; it throws the refusal.
+const check = (p, dir) => checkLedger(p, readActive(p), dir);
 const use = (p, dir) => {
   const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
   manifest.components.backlog.source.path = dir;
@@ -58,7 +67,7 @@ const calls = (log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split(
 test('a reader with a point reader gets it and builds no past snapshot; an older reader gets the snapshot lookup; a pair that differs is refused', async () => {
   const p = project();
   const [activeLog, candidateLog] = [path.join(tmp(), 'active.log'), path.join(tmp(), 'candidate.log')];
-  use(p, reader(activeLog, {}, p));
+  use(p, reader(p, logged(activeLog)));
   const first = await upgrade(p, { validate });
   assert.equal(first.activated, true);
   // A ledger in which the appointee's adjudication needs the owner at an old commit.
@@ -76,17 +85,14 @@ test('a reader with a point reader gets it and builds no past snapshot; an older
   const stage = task(p, ['status', 'DH-1', '--json']).stage;
   fs.rmSync(activeLog, { force: true });
   // Candidate: no point reader, so it is given the snapshot lookup; the pair agrees.
-  const old = reader(candidateLog, { ledger: (s) => s.replace('export function pointReader(', 'function pointReader(') }, p);
-  use(p, old);
-  assert.equal((await upgrade(p, { validate })).activated, true);
+  const older = { 'lib/ledger.mjs': swap('export function pointReader(', 'function pointReader(') };
+  await check(p, candidate(logged(candidateLog, older)));
   assert.deepEqual(calls(activeLog), [], 'the active reader has a point reader and builds no snapshot');
   assert.ok(calls(candidateLog).length > 0, 'the older reader reads past commits as snapshots');
   assert.equal(task(p, ['status', 'DH-1', '--json']).stage, stage);
   // The same pair with a candidate that derives another stage for DH-1 is refused.
-  const differs = reader(candidateLog, { ledger: (s) => s.replace('export function pointReader(', 'function pointReader('),
-    state: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n" }, p);
-  use(p, differs);
-  await assert.rejects(upgrade(p, { validate }), /backlog task DH-1: active stage \w+, candidate stage DONE/);
+  const differs = { ...older, 'lib/state.mjs': (s) => `${swap('export function deriveTask(', 'function originalDeriveTask(')(s)}\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n` };
+  await assert.rejects(check(p, candidate(logged(candidateLog, differs))), /backlog task DH-1: active stage \w+, candidate stage DONE/);
 });
 
 // DH-1986: when both releases hold the same bin/lib files, the check reads the list and builds the model once and derives
@@ -102,23 +108,17 @@ const touchPolicy = (p, line) => {
 test('a candidate with the same reader files derives no stage; one changed byte makes both readers derive every task', async () => {
   const p = project();
   const derived = path.join(tmp(), 'derive.log');
-  const dir = reader(path.join(tmp(), 'ledger.log'), { state: logDerive(derived) }, p);
+  const dir = reader(p, { 'lib/state.mjs': logDerive(derived) });
   use(p, dir);
   assert.equal((await upgrade(p, { validate })).activated, true);
   task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   task(p, ['new', 'A task'], { as: 'claude:coord' });
   task(p, ['new', 'Another task'], { as: 'claude:coord' });
-  touchPolicy(p, 'A changed policy.');
   fs.rmSync(derived, { force: true });
-  assert.equal((await upgrade(p, { validate })).activated, true);
+  await check(p, candidate({}, dir));
   assert.deepEqual(calls(derived), [], 'the same reader files derive no stage');
   // One changed byte in one lib file: both readers derive every task.
-  const changed = fs.mkdtempSync(path.join(p, 'reader-'));
-  fs.cpSync(dir, changed, { recursive: true });
-  fs.appendFileSync(path.join(changed, 'lib/names.mjs'), '\n');
-  use(p, changed);
-  fs.rmSync(derived, { force: true });
-  assert.equal((await upgrade(p, { validate })).activated, true);
+  await check(p, candidate({ 'lib/names.mjs': touched }, dir));
   const byReader = new Map();
   for (const [url, id] of calls(derived).map((line) => line.split(' '))) byReader.set(url, new Set([...(byReader.get(url) ?? []), id]));
   assert.equal(byReader.size, 2, 'both readers derive');
@@ -129,7 +129,7 @@ test('a task list that cannot be read stops a candidate with the same reader fil
   const { readActive } = await import('../src/project.mjs');
   const { lockPath, manifestPath, statePath } = await import('../src/names.mjs');
   const p = project();
-  use(p, reader(path.join(tmp(), 'ledger.log'), {}, p));
+  use(p, reader(p, logged(path.join(tmp(), 'ledger.log'))));
   const first = await upgrade(p, { validate });
   task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   task(p, ['new', 'A task'], { as: 'claude:coord' });
@@ -162,7 +162,7 @@ async function copyOf(build) {
 const finished = () => copyOf(finishedProject);
 async function finishedProject() {
   const p = project();
-  use(p, reader(path.join(tmp(), 'ledger.log'), {}, p));
+  use(p, reader(p, logged(path.join(tmp(), 'ledger.log'))));
   assert.equal((await upgrade(p, { validate })).activated, true);
   task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   task(p, ['new', 'A task'], { as: 'claude:coord' });
@@ -189,30 +189,21 @@ async function gitAsks(p, fn, kinds = ['patch-id', 'merge-base']) {
 
 test('a candidate that changes another function of lib/state.mjs starts no patch-id or merge-base for a kept answer', async () => {
   const p = await finished();
-  use(p, reader(path.join(tmp(), 'ledger.log'), { state: swap('  const s = hb ?? {};\n', '  const s = hb || {};\n') }, p));
-  const { result, asked } = await gitAsks(p, () => upgrade(p, { validate }));
-  assert.equal(result.activated, true);
+  const { asked } = await gitAsks(p, () => check(p, candidate({ 'lib/state.mjs': swap('  const s = hb ?? {};\n', '  const s = hb || {};\n') })));
   assert.deepEqual(asked, [], 'every patch-id and merge-base answer is kept');
   assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'DONE');
 });
 
-// Each wrong candidate has a project of its own: a refused candidate's build folder is reused by the next build, and this
-// process would import that folder's modules from its module cache.
 const refused = /backlog task DH-1: active stage DONE, candidate stage (?!DONE)\w+/;
 
 test('a candidate whose asker answers wrong is refused although the right answers are kept', async () => {
   const p = await finished();
-  use(p, reader(path.join(tmp(), 'ledger.log'), { state: swap('return { value: res.ok, keep: res.status', 'return { value: !res.ok, keep: res.status') }, p));
-  await assert.rejects(upgrade(p, { validate }), refused);
+  await assert.rejects(check(p, candidate({ 'lib/state.mjs': swap('return { value: res.ok, keep: res.status', 'return { value: !res.ok, keep: res.status') })), refused);
 });
 
 test('a candidate whose lib/patch-id.mjs answers wrong is refused although the right answers are kept', async () => {
   const p = await finished();
-  const dir = reader(path.join(tmp(), 'ledger.log'), {}, p);
-  const file = path.join(dir, 'lib/patch-id.mjs');
-  fs.writeFileSync(file, swap("value: res.stdout.split(' ')[0] || 'empty'", 'value: b')(fs.readFileSync(file, 'utf8')));
-  use(p, dir);
-  await assert.rejects(upgrade(p, { validate }), refused);
+  await assert.rejects(check(p, candidate({ 'lib/patch-id.mjs': swap("value: res.stdout.split(' ')[0] || 'empty'", 'value: b') })), refused);
 });
 
 // DH-2630: each reader takes the owner and version answers kept by the same deciding code, and the list comes from the
@@ -231,15 +222,8 @@ async function releasedProject() {
   assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'REFINING');
   return p;
 }
-// A copy of it after that status read kept the list and the answers, with a candidate whose lib/`file` is changed.
-async function lent(file, change, build = releasedProject) {
-  const p = await copyOf(build);
-  const dir = fs.mkdtempSync(path.join(p, 'reader-'));
-  fs.cpSync(components('backlog'), dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'lib', file), change(fs.readFileSync(path.join(dir, 'lib', file), 'utf8')));
-  use(p, dir);
-  return p;
-}
+// A copy of it after that status read kept the list and the answers.
+const lent = () => copyOf(releasedProject);
 const kept = (p) => path.join(commonDir(p), 'hb');
 const keptFiles = (p) => fs.readdirSync(kept(p), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort();
 const answerFiles = (p) => keptFiles(p).filter((f) => path.basename(f) === 'answers.json');
@@ -260,31 +244,29 @@ async function reads(p, fn) {
 const touched = (s) => `${s}\n`;
 
 test('both readers take the kept owner answers and the kept list, and the check writes none of them', async () => {
-  const p = await lent('names.mjs', touched);
+  const p = await lent();
   const state = () => keptFiles(p).map((f) => [f, fs.statSync(f).mtimeMs, fs.readFileSync(f, 'base64')]);
   const before = state();
-  const { result, seen } = await reads(p, () => upgrade(p, { validate }));
-  assert.equal(result.activated, true);
+  const { seen } = await reads(p, () => check(p, candidate({ 'lib/names.mjs': touched })));
   assert.deepEqual(seen, { list: 0, owners: 0 });
   assert.deepEqual(state(), before);
 });
 
 test('a candidate whose deciding code reads another owner is refused although the right owner is kept', async () => {
-  const p = await lent('state.mjs', swap("res.task ? ownerOf({ defaults }, res.task) : ''", "''"));
+  const p = await lent();
   assert.ok(answerFiles(p).some((f) => Object.keys(JSON.parse(fs.readFileSync(f, 'utf8'))).some((k) => k.startsWith('o:'))), 'an owner answer is kept');
-  await assert.rejects(upgrade(p, { validate }), /backlog task DH-1: active stage REFINING, candidate stage IMPLEMENTING/);
+  await assert.rejects(check(p, candidate({ 'lib/state.mjs': swap("res.task ? ownerOf({ defaults }, res.task) : ''", "''") })), /backlog task DH-1: active stage REFINING, candidate stage IMPLEMENTING/);
 });
 
 test('a list kept by other list code than this hb has is not used; the list is read from git', async () => {
-  const p = await lent('names.mjs', touched);
+  const p = await lent();
   // The active release gets another ledger reader, and the kept folder becomes that release's own.
   const bin = path.join(releasePath(p, readActive(p).release), 'bin');
   const folder = (hash) => path.join(kept(p), 'cache', hash);
   const before = folder(treeHash(bin));
   fs.appendFileSync(path.join(bin, 'lib/ledger.mjs'), '\n');
   fs.renameSync(before, folder(treeHash(bin)));
-  const { result, seen } = await reads(p, () => upgrade(p, { validate }));
-  assert.equal(result.activated, true);
+  const { seen } = await reads(p, () => check(p, candidate({ 'lib/names.mjs': touched })));
   assert.equal(seen.list, 1);
 });
 
@@ -293,10 +275,9 @@ test('a missing and a damaged store give the same verdict, read from git', async
     ['missing', (p) => fs.rmSync(kept(p), { recursive: true })],
     ['damaged', (p) => { for (const f of keptFiles(p)) fs.writeFileSync(f, 'damaged'); }],
   ]) {
-    const p = await lent('names.mjs', touched);
+    const p = await lent();
     spoil(p);
-    const { result, seen } = await reads(p, () => upgrade(p, { validate }));
-    assert.equal(result.activated, true, name);
+    const { seen } = await reads(p, () => check(p, candidate({ 'lib/names.mjs': touched })));
     assert.deepEqual(seen, { list: 1, owners: 2 }, name);
   }
 });
@@ -327,10 +308,9 @@ async function smallProject() {
 }
 
 test('a candidate with the same diff code asks no diff of a delivered small task again; one with other diff code does', async () => {
+  const p = await smallProject();
   for (const [file, kept] of [['names.mjs', true], ['fast-lane.mjs', false]]) {
-    const p = await lent(file, touched, smallProject);
-    const { result, asked } = await gitAsks(p, () => upgrade(p, { validate }), ['diff']);
-    assert.equal(result.activated, true, file);
+    const { asked } = await gitAsks(p, () => check(p, candidate({ [`lib/${file}`]: touched })), ['diff']);
     if (kept) assert.deepEqual(asked, [], 'every delivered diff is kept');
     else assert.ok(asked.length > 0, 'another lib/fast-lane.mjs works the diffs out itself');
   }

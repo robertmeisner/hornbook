@@ -809,13 +809,17 @@ describe("hb clean locks origin's backlog from the snapshot to the last deletion
     });
   }
 
-  test("(o) a lock held by another process fails the CLI before any removal", () => {
+  test("(o) a lock held by another process fails the CLI before any removal", async (t) => {
     const f = runBranchFixture({ backlog: true });
     const lock = path.join(f.remote, 'refs/heads/hb/backlog.lock');
     fs.mkdirSync(path.dirname(lock), { recursive: true });
     fs.writeFileSync(lock, '');
-    const r = hb(f, ['--yes']);
+    // hb clean runs in this process, so its waits are recorded instead of slept; the first try waits 0 ms.
+    const waits = [];
+    t.mock.method(Atomics, 'wait', (_cell, _index, _value, ms) => { waits.push(ms); return 'timed-out'; });
+    const r = await here(f, { yes: true });
     fs.rmSync(lock);
+    assert.deepEqual(waits.filter((ms) => ms !== 0), [1000, 2000, 4000], 'three more tries, each after a longer wait');
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stdout, /^failed branch hb\/hornbook-task-1001: cannot lock origin's hb\/backlog ref: another process holds it; if no hb clean, hb run --check or ledger write is running and \S+backlog\.lock stays, a stopped one left it: delete that file$/m);
     assert.match(r.stdout, /^failed origin-branch hb\/hornbook-task-1001: /m);

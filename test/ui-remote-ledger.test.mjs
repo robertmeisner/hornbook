@@ -1,14 +1,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { readSync } from '../src/ui-reads.mjs';
+import { readRemoteLedger } from '../src/ui-remote-ledger.mjs';
 import { gitRun, makeLedgerFixture } from './ledger-history-fixture.mjs';
-
-// The existing UI reads at a pinned revision.
-function readRemoteLedger(dir, ledger) {
-  const read = (...args) => readSync({ dir }, [...args, '--ref', ledger, '--no-fetch']);
-  return { ...read('list', '--all'), show: (id) => read('show', id) };
-}
 
 test('a bare ledger supplies one historical list and pane without project scripts or code', (t) => {
   const { root, project, ledger, ledgerRef, baseCommit, makeCodeCommit } = makeLedgerFixture('remote-ui');

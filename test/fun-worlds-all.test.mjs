@@ -47,7 +47,8 @@ for (const world of WORLDS) test(`the world ${world} plays several projects with
   const code = await new Promise((ok, no) => { child.on('error', no).on('close', ok); });
   assert.equal(code, 0, out);
   assert.match(out, new RegExp(`shown ${Object.keys(moments).length * 3} moments`), 'every moment of the sample in the three pictures, several projects among them');
-  assert.doesNotMatch(out, /must be changed|would be better/);
+  // The time is measured with the real clock, so on a busy computer it says nothing about the world. Every other point counts.
+  assert.doesNotMatch(out, /^ {2}- (?!Making the world took )/m);
 });
 
 let lookup;

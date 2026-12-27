@@ -81,7 +81,8 @@ const FAULTS = [
 test('the example to copy keeps the rules: the check ends with 0 and says where to look at it', async () => {
   const { code, out } = await check(); assert.equal(code, 0, out);
   assert.match(out, /keeps the rules\. Now look at it in the closed frame: hb world look /);
-  assert.match(out, /It was shown 24 moments/); assert.doesNotMatch(out, /must be changed|would be better/);
+  assert.match(out, /It was shown 24 moments/);
+  assert.doesNotMatch(out, /^ {2}- (?!Making the world took )/m);  // the real clock: on a busy computer it says nothing about the world
 });
 test('a world may take three.js and the scene from the kit and ask Cast.moving without a cast', async () => {
   const uses = [['const GOLDEN', "import { Cast } from '../../stage/kit/cast.js';\nconst GOLDEN"], ['constructor({ THREE, scene, kit,', 'constructor({ kit,'],
@@ -106,6 +107,12 @@ for (const [fault, how, sentence] of FAULTS) {
 test('what could be better is said too, and does not hold anybody up', async () => {
   const { code, out } = await check({ change: ["'idea>refine', ", ''] }); assert.equal(code, 0, out);
   assert.match(out, /This would be better:\n {2}- Work went along way:idea>refine, and nothing shows it/);
+});
+test('a world that takes long to make is told so, and that does not hold anybody up', async () => {
+  // The world moves its clock an hour on while it is made: no computer is that slow, so the hour can only come from here.
+  const own = 'Object.assign(this, { THREE, kit, book: finished });';
+  const { code, out } = await check({ change: [own, `const now = performance.now() + 3.6e6; performance.now = () => now; ${own}`] }); assert.equal(code, 0, out);
+  assert.match(out, /This would be better:\n {2}- Making the world took 36\d\d\.\d seconds\. One second is the most a person waits gladly\./);
 });
 test('without a folder the check says how it is used', async () => {
   const { code, out } = await run(path.join(TEST_TMP, 'nowhere')); assert.equal(code, 2);

@@ -308,7 +308,8 @@ beforeEach(() => {
     const run = await s.peer('run');
     const grandchild = await peer('grandchild');
     t.after(() => end(grandchild));
-    await within(run.closed, 'the stand-in to exit');
+    // Its connection closes a moment before its process ends, and until then hb rightly ends the descendant too.
+    await gone(run.pid);
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.equal(r.message, message('cancelled'));
@@ -640,7 +641,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
   const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 120000 });
   assert.equal(cancelled.status, 0, String(cancelled.stderr));
   assert.equal(JSON.parse(cancelled.stdout).status, 'cancelled');
-  await within(run.closed, 'the cancelled run to end');
+  await gone(run.pid);
   await within(grandchild.closed, 'the descendant to end');
   assert.ok(!alive(run.pid));
   assert.deepEqual(calls('cancel'), [['cancel', UUID]]);

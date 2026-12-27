@@ -43,6 +43,7 @@ export const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 // on the board's or diagram's box (an anchor, else the view's top), and the board gets end room to scroll each column clear of it.
 const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .tasks-view{display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px;align-items:start}
+.task-pane:has(>[data-live=remote-pane]:empty),.task-list:has(>[data-live=rows]:empty){display:none}
 .board-col{min-width:0}
 .tasks-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px}
 .tasks-bar>.tabs{margin:0}
@@ -297,7 +298,7 @@ export function taskDetail(project, show, href, tasks, { live, now, history, cod
     code && ['Code-review advice', 'code-review advice', folded(code.advice ?? [], 'advice', ['advice item', 'advice items'], adviceLine), 'review-advice'],
   ].filter(Boolean);
   const empty = optional.filter(([, , html]) => !html).map(([, name]) => name);
-  const emptyLine = empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';
+  const emptyLine = !project.remote && empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';
   // shortcut: a description whose first block opens an unclosed code fence is not split; it shows whole.
   const whole = (first.match(/```/g) ?? []).length % 2 === 1;
   const description = whole || !rest.length ? text(show.sections?.description ?? '') : `${text(first)}${details('Show full description', text(rest.join('\n\n')))}`;
@@ -404,7 +405,7 @@ export function taskList(project, { tasks, id, selected, allDone, href, media, n
   const groups = byStage(tasks);
   const row = (t) => {
     const on = t.id === id;
-    const reason = next?.(t)?.short;
+    const reason = project.remote && t.historicalGaps.length && !on ? 'Branch evidence unavailable' : next?.(t)?.short;
     return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`row:${t.id}`)}">${idLink(href, t.id, media)}<span class="row-title">${esc(t.title ?? '')}</span>${conditionChip(t.condition, project.remote)}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
   // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
@@ -423,7 +424,7 @@ export function taskList(project, { tasks, id, selected, allDone, href, media, n
   // the page opened by itself is an auto-pane, which follows the list on a narrow screen.
   return `<h1>Tasks</h1>${status}
 <div class="tasks-view">
-<nav class="task-list" aria-label="Tasks of ${esc(project.name)}"><div data-live="rows">${list || `<p class="empty">${esc(empty)}</p>`}</div></nav>
+<nav class="task-list" aria-label="Tasks of ${esc(project.name)}"><div data-live="rows">${list || (empty && `<p class="empty">${esc(empty)}</p>`)}</div></nav>
 <article class="task-pane${selected ? '' : ' auto-pane'}">${pane}</article>
 </div>`;
 }

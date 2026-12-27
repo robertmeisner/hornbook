@@ -21,7 +21,7 @@ test('an empty folder serves a remote List from the first look, retries, and clo
   const run = startUi(t, [], optionsFor(box, out, { signals: new EventEmitter(), extra: {
     ...options, now: time.now, taskRead: forbidden, reportRead: forbidden, runList: forbidden, metrics: forbidden,
     health: forbidden, boardSpawn: forbidden, consoleSpawn: forbidden, hostLoad: forbidden, pump: forbidden,
-    updateCheck: { origin: forbidden },
+    updateCheck: { origin: () => { calls.push('origin'); return ''; } },
   } }));
   const url = await pageUrl(out);
   const response = await fetch(url);
@@ -94,7 +94,7 @@ test('All projects and the switcher distinguish three shops, with Live and its c
   assert.doesNotMatch(all, /private-host|secret-team|second-team/);
   assert.match(said(all), /Local projects only/i);
   assert.match(said(main(all)), /1 agent is at work/);
-  assert.match(said(main(all)), /Current.*incomplete/);
+  assert.match(said(main(all)), /Current.*incomplete.*not counted.*branch evidence unavailable/);
   const tasks = [...main(all).matchAll(/href="(\/p\/[^/"]+\/tasks)"/g)].map(m => m[1]);
   assert.equal(new Set(tasks).size, 3);
   for (const [i, { path, name }] of initial.entries()) {

@@ -561,6 +561,9 @@ test('hb upgrade sees harness.json edits and restores the files after a failed v
   assert.equal((await upgrade(p, { validate: () => { throw new Error('must not validate'); } })).upToDate, true);
 });
 
+// A backlog reader for which every task is DONE.
+const allDone = (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n";
+
 test('upgrade checks an existing ledger with both release readers and restores files on refusal', async () => {
   const { upgrade } = await import('../src/upgrade.mjs');
   const { readActive } = await import('../src/project.mjs');
@@ -582,11 +585,21 @@ test('upgrade checks an existing ledger with both release readers and restores f
   assert.equal(second.previous, first.release);
   const changed = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
   changed.policy.append.push('Another change.');
+  // The next candidate reads the tasks differently, so each upgrade below meets a refusal of its own.
+  const reader = path.join(p, 'reader-stage');
+  fs.cpSync(components('backlog'), reader, { recursive: true });
+  const readerState = path.join(reader, 'lib/state.mjs');
+  fs.writeFileSync(readerState, allDone(fs.readFileSync(readerState, 'utf8')));
+  changed.components.backlog.source.path = reader;
   writeJson(path.join(p, 'harness.json'), changed);
   const before = fs.readFileSync(path.join(p, 'harness.json'));
   const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
   const activeFile = statePath(p, 'active.json');
   const active = readActive(p);
+  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /^Error: backlog task DH-1: active stage REVIEW, candidate stage DONE$/);
+  assert.equal(readActive(p).release, second.release, 'the active release stays');
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before, 'the manifest is restored');
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock, 'the lock is restored');
   writeJson(activeFile, { ...active, release: null });
   await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /existing backlog has no active reader/);
   assert.equal(readActive(p).release, null);
@@ -601,33 +614,26 @@ test('upgrade checks an existing ledger with both release readers and restores f
 });
 
 test('upgrade refuses candidate readers that lose tasks, cannot parse, change stages, or are unavailable', async () => {
-  const { upgrade } = await import('../src/upgrade.mjs');
+  const { checkLedger, upgrade } = await import('../src/upgrade.mjs');
   const { readActive } = await import('../src/project.mjs');
   const variants = {
-    dropped: (s) => s.replace('return { tasks, receipts, ', 'tasks.clear(); return { tasks, receipts, '),
-    unparseable: (s) => s.replace('const task = parseTask(text);', "throw new Error('cannot parse task'); const task = parseTask(text);"),
-    stage: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n",
-    unavailable: (s) => s.replace('export function buildModel(', 'function buildModel('),
+    dropped: [(s) => s.replace('return { tasks, receipts, ', 'tasks.clear(); return { tasks, receipts, '), 'candidate backlog reader: missing or duplicate task files'],
+    unparseable: [(s) => s.replace('const task = parseTask(text);', "throw new Error('cannot parse task'); const task = parseTask(text);"), 'candidate backlog reader: tasks/dh-1 - A-task.md: cannot parse task'],
+    stage: [allDone, 'backlog task DH-1: active stage IDEA, candidate stage DONE'],
+    unavailable: [(s) => s.replace('export function buildModel(', 'function buildModel('), 'candidate backlog reader unavailable or incompatible: incompatible reader API'],
   };
-  for (const [variant, modify] of Object.entries(variants)) {
-    const p = gitProject();
-    fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
-    const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
-    task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    task(p, ['new', 'A task'], { as: 'claude:coord' });
-    const dir = path.join(p, `reader-${variant}`);
-    fs.cpSync(components('backlog'), dir, { recursive: true });
-    const state = path.join(dir, 'lib/state.mjs');
+  const p = gitProject();
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  for (const [variant, [modify, message]] of Object.entries(variants)) {
+    // A folder of its own per variant: Node keeps an imported module by its path.
+    const candidate = path.join(p, `candidate-${variant}`);
+    fs.cpSync(components('backlog'), path.join(candidate, 'bin'), { recursive: true });
+    const state = path.join(candidate, 'bin/lib/state.mjs');
     fs.writeFileSync(state, modify(fs.readFileSync(state, 'utf8')));
-    const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
-    manifest.components.backlog.source.path = dir;
-    writeJson(path.join(p, 'harness.json'), manifest);
-    const before = fs.readFileSync(path.join(p, 'harness.json'));
-    const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
-    await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /candidate backlog reader|backlog task DH-1/, variant);
-    assert.equal(readActive(p).release, first.release, variant);
-    assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before, variant);
-    assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock, variant);
+    await assert.rejects(checkLedger(p, readActive(p), candidate), { message }, variant);
   }
 });
 

@@ -35,7 +35,7 @@ function sameFiles(a, b) {
   return names.join('\0') === list(b).join('\0') && names.every((f) => fs.readFileSync(path.join(a, f)).equals(fs.readFileSync(path.join(b, f))));
 }
 
-async function checkLedger(project, active, candidate) {
+export async function checkLedger(project, active, candidate) {
   // On a private workflow route the ledger is the one the route tracks, never origin's (DH-1076).
   const route = runRoute(project);
   const listed = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin', ...(route.prefix ? [route.prefix] : []));

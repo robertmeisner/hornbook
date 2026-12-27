@@ -703,6 +703,15 @@ function startupRanges(project, steps) {
   return proof.results;
 }
 
+// DH-3022: what a quick or afterFix command left out of the whole suite, as the end of the lane's line: only a first line `left out: <reason>`
+// in its HB_CHANGED_WHOLE_SUITE file counts, without control characters and at most 300 characters long.
+function leftOutText(file) {
+  let first;
+  try { [first] = fs.readFileSync(file, 'utf8').split('\n', 1); } catch { return ''; }
+  const reason = /^left out: (.+)/s.exec(first)?.[1].replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim();
+  return reason ? `; left out: ${reason.length > 300 ? `${reason.slice(0, 297)}...` : reason}` : '';
+}
+
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
 // waits for a shared full-check slot once and runs every check under it (DH-1797), and keeps the raw output, as an
 // integration run does. A failed check that listed
@@ -872,6 +881,7 @@ export function laneCheck(project, request = null) {
           } catch (e) { bisectSkipped = { file, reason: e.message }; }
         };
         let coverageAsked = false;
+        const leftOut = new Map(); // by check name, what the last command that ran it left out; printed only, never in its record
         const check = (name, command, tier, extra = {}) => {
           fs.mkdirSync(hostFolder, { recursive: true });
           // DH-2328: the first afterFix or full command that runs may take the day's coverage; reruns alone and bisects never do.
@@ -925,6 +935,7 @@ export function laneCheck(project, request = null) {
             if (reason) withheld = `quick tier ${name}: ${reason}`;
           }
           if (list) lists[tier]?.set(name, list);
+          leftOut.set(name, whole ? leftOutText(whole) : '');
           // A failed afterFix record keeps the mark too, for the verdict's line; reuse and landing take no failed record (DH-2891).
           return (list || (tier === 'afterFix' && r.exitCode !== 0)) && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
         };
@@ -1020,7 +1031,7 @@ export function laneCheck(project, request = null) {
         }
         for (const [name, command] of !report && failure === null ? list : []) {
           const ran = quickWhole.get(name) ?? changed.find((c) => c.name === name && c.timing?.wholeSuite);
-          if (ran) lines.push(`${name}: the ${ran.timing.tier === 'quick' ? 'quick' : 'changed'} tier ran the whole suite; not run again`);
+          if (ran) lines.push(`${name}: the ${ran.timing.tier === 'quick' ? 'quick' : 'changed'} tier ran the whole suite; not run again${leftOut.get(name)}`);
           records.push(ran ?? check(name, command, 'full'));
           if (failure !== null) break;
         }

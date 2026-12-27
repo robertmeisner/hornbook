@@ -10,6 +10,7 @@ import { changedNames, usesNames } from './changed-names.mjs';
 import { collectLeaks } from './process-leaks.mjs';
 import { overBudget, readSeconds } from './test-seconds.mjs';
 import { diskRoot, fixturesFolder, prepareTestRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
+import { RUNNER, worldTests } from './world-tests.mjs';
 import { isMain, storeDir } from '../src/util.mjs';
 
 export { testRoot };
@@ -288,10 +289,10 @@ const TEXT_READERS = [
   // DH-2882: it starts a program that imports src/build.mjs by its path, and the build reads the project's setup with src/manifest.mjs.
   [/^src\/(?:build|manifest)\.mjs$/, 'trial-driver'],
   // The runner and what it or its tests load; then the modules test/runner-copy.mjs copies, which the copies must hold (DH-1754).
-  [/^test\/(?:(?:run-suite|runner-copy|test-root|temp-root|changed-names|test-seconds|ps-stat|process-leaks|stall-dump|stand-in-binary|test-results-reporter|test-durations-reporter|case-count-reporter)\.mjs|test-seconds\.json)$/,
+  [RUNNER,
     'changed-tier-budget changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +
-    'stall-dump stand-in-binary suite-agent-guard suite-case test-compile-cache test-concurrency test-durations-reporter test-timeout'],
-  [/^(?:package\.json|src\/(?:util|committed-state|names)\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
+    'stall-dump stand-in-binary suite-agent-guard suite-case test-compile-cache test-concurrency test-durations-reporter test-timeout world-tests'],
+  [/^(?:package\.json|src\/(?:util|committed-state|names|ui-inspect)\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
     'isolation npm-test-script'],
   [/^test\/scan\//, 'changed-tier-send-backs'],
   ['test/fixtures/integrate/fake-archon.cjs', 'integrate-fixture-publication'],
@@ -325,14 +326,16 @@ function mjsFiles(cwd, from = '') {
 }
 
 // The static import graph: each imported repository-relative `.mjs` path maps to the files that name it in a relative
-// `import` or `export ... from` specifier. A text read, not a parser: dynamic imports and bare or `node:` specifiers are skipped.
+// `import` or `export ... from` specifier. A text read, not a parser: bare and `node:` specifiers are skipped, and so are
+// dynamic imports unless `dynamic` asks for those with a literal path (DH-3022).
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*)['"]([^'"]+)['"]/g;
-export function importersOf(cwd) {
+const WITH_DYNAMIC = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)['"]([^'"]+)['"]/g;
+export function importersOf(cwd, { dynamic = false } = {}) {
   const graph = new Map();
   for (const file of mjsFiles(cwd)) {
     let text;
     try { text = fs.readFileSync(path.join(cwd, file), 'utf8'); } catch { continue; }
-    for (const [, spec] of text.matchAll(SPECIFIER)) {
+    for (const [, spec] of text.matchAll(dynamic ? WITH_DYNAMIC : SPECIFIER)) {
       if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
       const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
       if (target.startsWith('../') || !target.endsWith('.mjs')) continue;
@@ -754,6 +757,10 @@ if (isMain(import.meta.url)) {
   const registry = path.join(runDir, 'processes');
   fs.mkdirSync(registry);
   const env = isolatedEnv(process.env, runDir);
+  // Only a lane check may leave out the 3D world tests, and it tells the lane so in the same file (DH-3022).
+  const worlds = laneWhole ? worldTests({ cwd: process.cwd(), env, importersOf, whole: Boolean(coverage) }) : null;
+  for (const line of worlds?.lines ?? []) console.log(`${CHANGED_OPTION}: ${line}`);
+  if (worlds?.reason) fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, `left out: ${worlds.reason}\n`);
   // The results and durations files are the reporters' destinations; the tests, and the nested runs they start, must not write them too.
   const durations = durationsFile({ env, args, root, now: new Date(), pid: process.pid });
   const results = env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS);
@@ -790,7 +797,7 @@ if (isMain(import.meta.url)) {
   env.NODE_OPTIONS = [env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' ');
   // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
   if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
-  const child = spawn(process.execPath, suiteArgs({ cores, limit, workers, files: files.length ? files : [PATTERN], reporters, part, caseText }), { stdio: 'inherit', env, windowsHide: true });
+  const child = spawn(process.execPath, suiteArgs({ cores, limit, workers, files: files.length ? files : worlds?.patterns ?? [PATTERN], reporters, part, caseText }), { stdio: 'inherit', env, windowsHide: true });
   // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
   const result = await new Promise((resolve) => {
     child.once('error', (error) => resolve({ error }));
@@ -816,5 +823,6 @@ if (isMain(import.meta.url)) {
   // Released once the test process and what it left are ended; a tree that cannot be confirmed stopped keeps the slot.
   try { await slot?.release(); } catch (e) { console.error(`heavy checks: slot ${slot.slot ?? '?'} could not be released: ${e.message}`); }
   process.exitCode = interrupted || leaks.length ? 1 : exitCodeOf(result) || (verdict && !verdict.ok ? 1 : 0);
+  if (process.exitCode === 0) worlds?.passed();
   if (verdict) (verdict.ok ? console.log : console.error)(verdict.line);
 }

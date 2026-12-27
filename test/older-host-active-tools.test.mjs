@@ -281,6 +281,7 @@ test('cut off: after the older copy answered --wait or --check, hb names the fol
     assert.ok(result.stderr.startsWith(OLDER), result.stderr);
     const added = result.stderr.slice(OLDER.length);
     for (const part of [`run ${id} (harness-groom)`, folder, 'notes-by-hand.txt', 'takes/demo.wav (2.0 kB)']) assert.equal(times(added, part), 1, `${args[0]}: ${part} in: ${added}`);
+    assert.doesNotMatch(added, /may still save/);
     // hb pump and hb lane read the last line that begins so as the older copy's reason.
     assert.doesNotMatch(added, /^hb: /m);
   }
@@ -302,10 +303,14 @@ test('cut off: hb adds nothing where nothing would go, nothing was cut off or th
 test('cut off: a file the older copy saves while it answers is not called lost', (t) => {
   const { id, folder } = runningRun(t, { 'src/built.txt': 'built\n', 'takes/demo.wav': 'x' }, { kind: 'harness-task' });
   git(folder, 'add', 'src/built.txt');
+  // The older copy's --check commits nothing, but the --wait it names does.
+  const maySave = 'hb run --wait may still save files inside the task\'s claimed paths.';
+  const checked = hbRun(['--check', id], WARNS).stderr;
+  assert.ok(checked.indexOf(maySave) > 0 && checked.indexOf(maySave) < checked.indexOf('src/built.txt'), checked);
   const { stderr } = hbRun(['--wait', id], { ...WARNS, HB_TEST_RETAINED_SAVES: folder });
   assert.equal(git(folder, 'log', '-1', '--format=%s'), 'hb checkpoint: saved');
   assert.match(stderr, /takes\/demo\.wav/);
-  assert.doesNotMatch(stderr, /built\.txt/);
+  assert.doesNotMatch(stderr, /built\.txt|may still save/);
 });
 
 test('cut off: a folder whose git status cannot be read is called unknown', (t) => {

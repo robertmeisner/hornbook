@@ -460,7 +460,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     let ids = [runId];
     if (!runId) try { ids = staleRuns(project, { env: archonEnv(activeRelease(project)) }).map((r) => r.id); } catch { return; } // the older copy names a missing Archon
     for (const id of ids) {
-      const text = cutOffLoss(project, id, { before: !runId });
+      const text = cutOffLoss(project, id, { before: !runId, checked: opts.check !== undefined });
       if (text) console.error(text);
     }
   }

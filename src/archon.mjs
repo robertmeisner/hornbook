@@ -4593,10 +4593,11 @@ export function abandonAdvice(bin, project, id, env, timeout, { entryLimit } = {
 }
 
 // DH-3019: what giving up a cut-off run would lose, said by this hb where the kept copy of an older release answers, which
-// names no ignored file and uncommitted ones only for a build. before is a look ahead of that copy's work, which may still
-// save a build's files. It only reads. '' for a run that is not cut off or loses nothing. Never throws. The text does not
-// begin with `hb: `, because hb pump and hb lane read the last such line as the older copy's reason.
-export function cutOffLoss(project, id, { before = false } = {}) {
+// names no ignored file and uncommitted ones only for a build. before is a look ahead of that copy's work, checked one
+// after its --check, which commits nothing: in both a build's files may still be saved. It only reads. '' for a run that
+// is not cut off or loses nothing. Never throws. The text does not begin with `hb: `, because hb pump and hb lane read the
+// last such line as the older copy's reason.
+export function cutOffLoss(project, id, { before = false, checked = false } = {}) {
   let wt = '';
   try {
     let found;
@@ -4615,7 +4616,8 @@ export function cutOffLoss(project, id, { before = false } = {}) {
       ? `release it with: ${releaseCommand(found.bin, id, { ...archonEnv(found.version), ARCHON_HOME: found.home })}`
       : `give it up with the command ${waitCommand(id)} prints`;
     const build = currentWorkflow(workflow) === 'hornbook-task' && /^\s*Backlog task \S+ /.test(message ?? '');
-    const lead = before && build ? ['The older hb that goes on from here may still save files inside the task\'s claimed paths.'] : [];
+    const saver = before ? 'The older hb that goes on from here' : checked && 'hb run --wait';
+    const lead = saver && build ? [`${saver} may still save files inside the task's claimed paths.`] : [];
     return appendAdvice(`files at risk: run ${id} (${workflow}) is marked running but its owner, process ${metadata.execution_owner.pid} on this machine, has gone; ${resumeFirst(id, workflow)}${command}`, adviceText(lead, look, wt));
   } catch (e) {
     return `files at risk: hb could not tell what giving up run ${id} would lose: ${String(e.message).replace(/\s+/g, ' ').slice(0, 300)}. Look into its worktree${wt && ` ${wt}`} yourself before you give it up.`;

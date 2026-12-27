@@ -31,7 +31,7 @@ Files inside a Git submodule (a project placed inside another one) are named wit
 
 A run is answered by the hb version of the release it started on. Versions up to 0.12.825 do not name every file: they list uncommitted files only for a build, and never the files Git ignores. So update hb first. An hb newer than 0.12.840 looks into the folder itself and names the files, whichever release started the run:
 
-- `hb run --wait` and `hb run --check` name them after the older hb has answered, so a file it has just saved is not listed;
+- `hb run --wait` and `hb run --check` name them after the older hb has answered, so a file it has just saved is not listed. `--check` saves nothing, so for a build its message adds that `hb run --wait` may still save files inside the task's claimed paths;
 - `hb deliver` and a new `hb run <workflow>`, while your project is still on such an older release, name them for each cut-off run before the older hb takes over. For a build the message adds that the older hb may still save files inside the task's claimed paths.
 
 This message begins with `files at risk:`. It goes to stderr and changes neither the older hb's answer nor its exit code. When hb cannot look into the folder, it says so. hb adds nothing when it finds nothing at risk, when the run worked in the project's own folder, when the run's process is still alive or belongs to another computer, and when the older hb names every file itself.

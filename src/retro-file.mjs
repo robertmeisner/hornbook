@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { appendNote } from '../components/backlog/lib/format.mjs';
 import { journalLines, taskScript } from './archon.mjs';
-import { writeJsonAtomic } from './util.mjs';
+import { git, writeJsonAtomic } from './util.mjs';
 
 // The fields a filed proposal needs, as hornbook-retro's evidence check (components/workflows/.shared/retro-evidence.mjs
 // KINDS) requires them; kept here because an hb host carries only bin, src and components/backlog/lib.
@@ -115,10 +115,20 @@ function description(p, run, n) {
   ].join('\n'));
 }
 
-// The task that already holds this proposal's marker note, found among the tasks with its title, or undefined.
-function filedAs(project, task, title, line) {
-  const same = task(project, ['list', '--all', '--json']).tasks.filter((t) => t.title === title);
-  return same.find((t) => String(task(project, ['show', t.id, '--no-fetch', '--json']).sections.notes ?? '').split('\n').some((l) => l.endsWith(line)))?.id;
+// The id of the first task whose Implementation Notes hold proposal n's marker line, whatever its title and stage, or
+// undefined. One git grep at the ledger commit of the task list finds the few files to open; a search that fails throws.
+export function filedAs(project, run, n, task = taskScript) {
+  const line = marker(run, n);
+  const { ledger, tasks } = task(project, ['list', '--all', '--json']);
+  const res = git(project, 'grep', '-l', '-z', '--no-color', '-F', '-e', line, ledger, '--', 'tasks');
+  if (!res.ok && (res.status !== 1 || res.stderr.trim())) {
+    throw new Error(`retro: cannot search the backlog for proposal ${n} of run ${run} (git grep: ${res.error?.message ?? (res.stderr.trim().split('\n')[0] || `exited ${res.status}`)}); no task was written`);
+  }
+  // Each hit is <commit>:tasks/<id in lower case> - <title>.md.
+  const hits = new Set(res.stdout.split('\0').map((f) => f.slice(f.indexOf('/') + 1).split(' - ')[0].toLowerCase()));
+  const holds = (l) => /^- \d{4}-\d\d-\d\d: /.test(l) && l.slice('- 2026-12-27: '.length) === line;
+  return tasks.find((t) => hits.has(t.id.toLowerCase())
+    && String(task(project, ['show', t.id, '--no-fetch', '--json']).sections.notes ?? '').split(/\r?\n/).some(holds))?.id;
 }
 
 // Files proposal n as one idea task: hb task new, then the marker note (and the hb-bug label) saved with hb task save.
@@ -135,10 +145,14 @@ export function retroFile(project, run, n, { actor, env = process.env, task = ta
   if (missing.length) throw new Error(`retro: proposal ${n} (${p.kind}) has no ${missing.join(', ')}; nothing was written`);
   const title = oneLine(p.title);
   const line = marker(run, Number(n));
-  const existing = filedAs(project, task, title, line);
-  const filed = (id) => record(project, run, n, { outcome: 'filed', by: id, reason: null, actor });
+  const existing = filedAs(project, run, Number(n), task);
+  const filed = (id, what) => {
+    try { record(project, run, n, { outcome: 'filed', by: id, reason: null, actor }); } catch (e) {
+      throw new Error(`retro: ${what} ${id}, but its decision could not be recorded (${e.message.replace(/^retro: /, '')}); once that is repaired, run the same command again to record it`);
+    }
+  };
   if (existing) {
-    filed(existing);
+    filed(existing, `proposal ${n} of run ${run} is already filed as`);
     throw new Error(`retro: proposal ${n} of run ${run} is already filed as ${existing}; no task was written`);
   }
   const { id } = task(project, ['new', title, '--description', description(p, run, n), '--json', '--as', actor]);
@@ -154,6 +168,6 @@ export function retroFile(project, run, n, { actor, env = process.env, task = ta
     fs.writeFileSync(file, raw);
     throw new Error(`retro: created ${id}, but saving its note${labels.length ? ' and hb-bug label' : ''} failed (${e.message}); add them with hb task save ${id} before filing again`);
   }
-  filed(id);
+  filed(id, 'created');
   return { run, proposal: Number(n), kind: p.kind, task: id, title, labels };
 }

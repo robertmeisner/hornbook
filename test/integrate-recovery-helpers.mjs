@@ -17,9 +17,9 @@ export const cli = (p, args) => new Promise((resolve) => {
   child.on('close', (status) => resolve({ status, stderr }));
 });
 
-// hb run in a child process, killed at `point`; returns the run and its journal.
+// hb run in a child process, killed at `point`; returns the run, its journal and the stand-in Archon.
 export function killed(p, point) {
-  useArchon(p);
+  const st = useArchon(p);
   const launch = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD]);
   assert.equal(launch.status, 0, launch.stderr);
   const run = JSON.parse(launch.stdout).run;
@@ -29,7 +29,7 @@ export function killed(p, point) {
   assert.equal(j.phase, 'intent');
   assert.equal(j.pushProof, null);
   assert.ok(fs.existsSync(lockFile(p)), 'the killed process left its lock');
-  return { run, j };
+  return { run, j, st };
 }
 
 // The run's worktree path, as the stand-in Archon recorded it.

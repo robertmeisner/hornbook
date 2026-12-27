@@ -360,13 +360,25 @@ test('a check that passes while the pump stops it for a moved branch leaves its 
   // The second check runs until the test ends it, so a cycle that waits for it has not ended one turn of the event loop later.
   let ended = false;
   const cycle = w.begin(1).then((r) => { ended = true; return r; });
-  await running;
+  await Promise.race([running, cycle]);
   await new Promise((resolve) => { setImmediate(resolve); });
   const free = ended, runs = w.took();
   w.finish();
   await (await cycle).landing;
   assert.equal(free, true, `the cycle waits for the second check\n${text(w)}`);
   assert.deepEqual([runs, w.took(), w.stopped, w.lane.checks], [['refresh', 'check'], [], 1, 'passed'], text(w));
+
+  // One that fails instead, stopped because its tasks left VERIFY: the landing is dropped once, and nobody is asked about it.
+  const gone = world();
+  Object.assign(gone, { hold: true, passesStopped: true, fails: true });
+  running = new Promise((resolve) => { gone.running = resolve; });
+  await gone.begin(0);
+  await running;
+  gone.took();
+  gone.rows = [];
+  await gone.cycle(1);
+  assert.deepEqual([gone.took(), gone.stopped, gone.lane], [['drop'], 1, null], text(gone));
+  assert.doesNotMatch(text(gone), /the checks of the lane .* failed/);
 });
 
 test('an agreed task starts to land alone in the first cycle after its ordinary short wait, wherever the early landing stands', async () => {
@@ -583,7 +595,7 @@ test('a process is ended only while its recorded identity and a fresh reading ar
   } finally { other.kill('SIGKILL'); }
 });
 
-test('a task sent back while its early check runs ends every process of that check, frees its place and drops the landing', async () => {
+test('a task sent back while its early check runs ends every process of that check, frees its place and drops the landing', { timeout: 60_000 }, async () => {
   const p = oneTask({ second: true, hostCheck: 'node -e "require(process.env.EARLY_CHECK)"' });
   const pids = path.join(p.root, 'pids'), passes = path.join(p.root, 'passes');
   fs.mkdirSync(pids);

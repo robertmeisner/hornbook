@@ -618,7 +618,8 @@ setInterval(() => {}, 1e6);
       lane: (sub, ...rest) => { used.push(sub); return real.lane(sub, ...rest); } });
     return w;
   };
-  const w = onReal();
+  // `killed`: a pump whose place `next` takes while the check of its early landing runs, as after a hard kill.
+  const w = onReal(), killed = onReal(), next = onReal();
   const started = () => fs.readdirSync(pids).map(Number);
   const landings = [];
   // The place as Windows records it, without start times or custody.
@@ -627,8 +628,6 @@ setInterval(() => {}, 1e6);
     writeJsonFile(path.dirname(place), path.basename(place), { ...held, version: 1, start: null, supervisor: { ...held.supervisor, start: null } });
   };
   try {
-    // A pump whose place another one takes while the check of its early landing of both tasks runs, as after a hard kill.
-    const killed = onReal(), next = onReal();
     landings.push((await killed.begin(0)).landing);
     await Promise.race([until(pids, () => started().length === 2), landings[0]]);
     const orphans = started();
@@ -639,7 +638,9 @@ setInterval(() => {}, 1e6);
     git(p.project, 'checkout', '-qb', 'side');
     git(p.project, 'commit', '-q', '--allow-empty', '-m', 'other work');
     git(p.project, 'push', '-q', 'origin', 'side');
-    await next.cycle(0);
+    // A check it started by mistake would not end either, so a third process of a check ends the wait too.
+    landings.push((await next.begin(0)).landing);
+    await Promise.race([until(pids, () => started().length > 2), landings[1]]);
     assert.deepEqual([started().filter(alive), laneStatus(p.project).checks], [orphans, 'checking'], text(next));
     git(p.project, 'checkout', '-q', 'main');
     yes(p, 'DH-2');
@@ -648,7 +649,7 @@ setInterval(() => {}, 1e6);
     assert.deepEqual([orphans.filter(alive), takenSlots()], [[], 0], text(next));
     const last = closedLanes(p.project).reduce((a, b) => (b.closed > a.closed ? b : a));
     assert.deepEqual([last.outcome, last.steps.map((s) => s.task)], ['landed', ['DH-2']], text(next));
-    await landings.shift();
+    await Promise.all(landings.splice(0));
     fs.rmSync(passes);
     for (const pid of orphans) fs.rmSync(path.join(pids, String(pid)));
 
@@ -667,7 +668,7 @@ setInterval(() => {}, 1e6);
     assert.doesNotMatch(text(w), /hb lane check .* was refused|the checks of the lane .* failed/);
   } finally {
     // No further lane command starts; a check that was started again may not have written its pids yet.
-    w.io.lane = () => { throw new Error('the test is over'); };
+    for (const pump of [killed, next, w]) pump.io.lane = () => { throw new Error('the test is over'); };
     const end = setInterval(() => { for (const pid of started()) if (alive(pid)) process.kill(pid, 'SIGKILL'); }, 100);
     try { await Promise.all(landings); } finally { clearInterval(end); }
   }

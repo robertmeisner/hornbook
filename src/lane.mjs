@@ -551,7 +551,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, m
   const left = added.filter((c) => c?.record);
   const waiting = added.flatMap((c) => c?.waiting ?? []);
   const carrying = added.filter((c) => c?.carries).map((c) => ({ task: c.task, from: c.carries }));
-  const otherBranch = added.filter((c) => c && 'otherBranch' in c).map((c) => ({ task: c.task, integration: c.otherBranch }));
+  const otherBranch = added.filter((c) => c?.otherBranch !== undefined).map((c) => ({ task: c.task, integration: c.otherBranch }));
   // DH-1619: with no task on the lane nothing lands, so the conflicts this prep recorded take the empty-lane route.
   if (!holdsTask(lane)) for (const c of left) {
     handOff(project, lane, { ...c, empty: true });

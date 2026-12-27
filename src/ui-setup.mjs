@@ -35,7 +35,7 @@ import { errorView } from './ui-backlog.mjs';
 import { badge, chip, dateText, escapeHtml as esc, howLink } from './ui-components.mjs';
 import { addressOf, firstSentence, headingIds, slug } from './ui-documents.mjs';
 import { spawnScript, verifyScript } from './ui-reads.mjs';
-import { RENEW_SPACE, worktreeSpace } from './ui-overview-facts.mjs';
+import { RENEW_SPACE, worktreeSpace } from './ui-work-facts.mjs';
 import { howWorkRuns, needOf, pickOf, readiness, routeNeed } from './ui-setup-jobs.mjs';
 import { faultsOf, repairsOf, verdictOf } from './ui-setup-repairs.mjs';
 import { skillDescription } from './skill-condition.mjs';
@@ -257,7 +257,7 @@ const GUIDE = {
   models: [['docs/guide/models.md', 'Choosing the model for each step']],
   profiles: [['docs/guide/runs.md', 'Continuing a quota-stopped run on another account']],
   settings: [['docs/guide/models.md', 'Spend limits'], ['docs/guide/models.md', 'Jev mode']],
-  space: [['docs/guide/clean-success.md', 'Save a snapshot for Overview']],
+  space: [['docs/guide/clean-success.md', 'Save a snapshot for the Setup page']],
   roles: [['docs/guide/roles.md', 'Roles and the skill of each role']],
 };
 
@@ -705,7 +705,7 @@ function settingsPart(project, { release, manifest, settings, brief }) {
   return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body });
 }
 
-// DH-2959: the space the worktrees of ended runs keep, as Overview tells it: the saved estimate, never a scan of its own.
+// DH-2959: the space the worktrees of ended runs keep, the saved estimate, never a scan of its own.
 const spacePart = (project, { space }) => part(project, { id: 'space', title: 'Worktree space', sources: [{ label: 'the saved estimate of hb clean' }],
   body: `<p>${space}</p><p class="note">Refresh the estimate in a terminal with <code>${RENEW_SPACE}</code>.</p>` });
 

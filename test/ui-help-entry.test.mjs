@@ -15,7 +15,6 @@ import { HELP_VIEW } from '../src/ui-help.mjs';
 import { improvementsView } from '../src/ui-improvements.mjs';
 import { MANUAL_DIR, MANUAL_VIEW } from '../src/ui-manual.mjs';
 import { METRICS_VIEW } from '../src/ui-metrics.mjs';
-import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { SETUP_VIEW } from '../src/ui-setup.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { TASKS_VIEW } from '../src/ui-tasks.mjs';
@@ -60,7 +59,6 @@ async function pages() {
   const query = new URLSearchParams();
   const unread = async () => { throw new Error('not read in this test'); };
   rendered = {
-    overview: await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query, ctx, projects: [project], read, metrics: noMetrics }),
     tasks: await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query, ctx, read }),
     metrics: await settled(() => METRICS_VIEW.route({ project, parts: ['p', 'shop', 'metrics'], query, ctx, metrics: unread })),
     setup: await settled(() => SETUP_VIEW.route({ project, parts: ['p', 'shop', 'setup'], ctx, setup: { doctor: unread, task: unread, settings: unread, release: unread, manifest: unread, profiles: unread, journal: unread, env: {} } })),
@@ -78,7 +76,7 @@ const anchors = (html) => html.match(/<a class="how-link"[^>]*>[\s\S]*?<\/a>/g) 
 
 test('criterion 1: every manual link shows a quiet "?" and says How this works and what it explains', async () => {
   const all = await pages();
-  for (const id of ['overview', 'tasks', 'metrics', 'setup', 'run']) {
+  for (const id of ['tasks', 'metrics', 'setup', 'run']) {
     const html = all[id];
     const links = anchors(html);
     assert.ok(links.length >= 1, `${id} has a manual link`);
@@ -93,7 +91,6 @@ test('criterion 1: every manual link shows a quiet "?" and says How this works a
 
 // Each removed sentence: the view whose page showed it, its fixed words, and the manual page that now says them.
 const MOVED = [
-  ['overview', 'active runs and work done in the last 24 hours', 'overview'],
   ['tasks', 'in a column for its stage, newest Done first; decisions happen in chat', 'tasks'],
   ['tasks', 'Scroll sideways for more stages', 'tasks'],
   ['decisions', 'What waits for a decision, then what the project has decided; decisions are made in chat, not on this page.', 'decisions'],
@@ -129,12 +126,12 @@ test('criterion 2: pages open with their content, and each sentence that only ex
 // The sidebar's links in order, read from the page the shell draws.
 const SIDEBAR = (() => {
   const p = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], agentQueue: [] };
-  const html = shell([p], p, 'overview', '', { views: REGISTERED, pagePort: 1, running: 0 });
+  const html = shell([p], p, 'live', '', { views: REGISTERED, pagePort: 1, running: 0 });
   return [...html.matchAll(/<a class="section-link[^"]*" href="\/p\/shop\/([^"]+)"/g)].map((m) => m[1]);
 })();
 
 test('criterion 3: Help lists its view cards in the sidebar order, then the Manual, with no card about Help', () => {
-  assert.deepEqual(SIDEBAR, ['overview', 'live', 'workflows', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements']);
+  assert.deepEqual(SIDEBAR, ['live', 'workflows', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements']);
   const help = HELP_VIEW.route({ project: { key: 'shop' }, parts: ['p', 'shop', 'help'], named: [], views: REGISTERED });
   const cards = [...help.matchAll(/<article class="help-card"><h3><a href="\/p\/shop\/([^"]+)">/g)].map((m) => m[1]);
   assert.deepEqual(cards, [...SIDEBAR, 'manual'], 'one card per sidebar view in its order, then the Manual');
@@ -142,7 +139,7 @@ test('criterion 3: Help lists its view cards in the sidebar order, then the Manu
 });
 
 const sideList = (html) => [...html.match(/<nav class="doc-nav" aria-label="Manual">([\s\S]*?)<\/nav>/)[1].matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => m[1]);
-const ORDER = ['The hb ui manual', 'Overview', 'Live', 'Workflows', 'Tasks', 'Links', 'Documents', 'Decisions', 'Metrics', 'Setup', 'Improvements', 'Help', 'Glossary'];
+const ORDER = ['The hb ui manual', 'Live', 'Workflows', 'Tasks', 'Links', 'Documents', 'Decisions', 'Metrics', 'Setup', 'Improvements', 'Help', 'Glossary'];
 
 test('criterion 3: the Manual side list reads the index, the views in sidebar order with Links after Tasks, then Help and the Glossary', () => {
   const html = MANUAL_VIEW.route({ project: { key: 'shop' }, parts: ['p', 'shop', 'manual'] });
@@ -161,10 +158,10 @@ test('criterion 4: the Links layout has one name, Links, at its old address', ()
 
 // DH-1915: on a phone a heading that takes two lines kept the whole width of its wrapping flex line, so its "?" dropped
 // to a line of its own. The shell style caps such a heading's width below the line's by at least the mark (1.6em of
-// 12px text), the margin before it (8px) and the widest flex gap it sits in (Overview's 12px).
+// 12px text), the margin before it (8px) and the widest flex gap it sits in (12px).
 const PAGE = (() => {
   const p = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], agentQueue: [] };
-  return shell([p], p, 'overview', '', { views: REGISTERED, pagePort: 1, running: 0 });
+  return shell([p], p, 'live', '', { views: REGISTERED, pagePort: 1, running: 0 });
 })();
 // A rule's declarations by its exact selector, comments left out.
 const rule = (css, selector) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector).map((m) => m[2]).join(';');
@@ -222,7 +219,7 @@ test('DH-2880: every Help card opens with one sentence on what its view is for, 
     return first;
   });
   assert.equal(new Set(openings).size, openings.length, 'each its own');
-  for (const [id, old] of [['overview', 'Overview links to the last 24 hours of open failed attempts'], ['tasks', 'Tasks opens on Links, which draws each task']]) {
+  for (const [id, old] of [['tasks', 'Tasks opens on Links, which draws each task']]) {
     const more = cards[id].indexOf('<details class="more"><summary>More</summary>');
     assert.ok(more > 0 && !words(cards[id].slice(0, more)).includes(old), `${id}: the old opening no longer leads`);
     assert.ok(words(cards[id].slice(more)).includes(old), `${id}: it stays under More`);

@@ -18,9 +18,9 @@ function fixture(t) {
   const bar = async (shop, lab) => {
     const all = Boolean(lab);
     const running = await runningCount(all ? projects : [projects[0]], p => p === projects[0] ? shop : lab);
-    const html = shell(projects, projects[0], 'overview', '', { views: [], pagePort: 1, all, running });
+    const html = shell(projects, projects[0], 'live', '', { views: [], pagePort: 1, all, running });
     const bar = /<header class="topbar">(.*?)<\/header>/s.exec(html)[1];
-    assert.ok(bar.includes(`href="${all ? '' : '/p/shop'}/overview#running-now"`));
+    assert.ok(bar.includes(`href="${all ? '' : '/p/shop'}/live#part-agents"`));
     assert.ok(!bar.includes(root));
     return bar.replace(/<[^>]+>/g, '');
   };
@@ -67,7 +67,7 @@ test('a list of 20 seconds shows only its count, one of 5 minutes its last known
   const page = async () => {
     await read(shop);
     await new Promise(setImmediate);
-    const html = shell([shop], shop, 'overview', '', { views: REGISTERED, pagePort: 1, running: await runningCount([shop], read) });
+    const html = shell([shop], shop, 'live', '', { views: REGISTERED, pagePort: 1, running: await runningCount([shop], read) });
     return { bar: /<div class="counters"[^>]*>(.*?)<\/div>/s.exec(html)[1], cue: /<a class="section-link" href="\/p\/shop\/workflows">.*?<\/a>/s.exec(html)[0] };
   };
   const words = (html) => html.replace(/<[^>]+>/g, '');
@@ -86,7 +86,7 @@ test('a list of 20 seconds shows only its count, one of 5 minutes its last known
   assert.doesNotMatch(old.cue, /nav-cue/, 'the menu shows no cue from an old list');
   // Under All projects the oldest list gives the age, and the projects that answered still count.
   const both = await runningCount([shop, lab], async (p) => (p === shop ? read(shop) : { runs: [run(4, 'running'), run(5, 'paused')] }));
-  const all = shell([shop, lab], shop, 'overview', '', { views: REGISTERED, pagePort: 1, all: true, running: both });
+  const all = shell([shop, lab], shop, 'live', '', { views: REGISTERED, pagePort: 1, all: true, running: both });
   assert.equal(words(/<div class="counters"[^>]*>(.*?)<\/div>/s.exec(all)[1]), '3 runs, list 5 min old1 paused0 need you');
   assert.doesNotMatch(all, /<span class="counter running[^>]*><span class="live-dot"/);
 });

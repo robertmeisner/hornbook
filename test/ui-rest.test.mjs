@@ -8,7 +8,7 @@ import { REGISTERED } from '../src/ui-views.mjs';
 import { rules } from './ui-palette.mjs';
 
 const project = { key: 'shop', name: 'Shop' };
-const page = shell([project], project, 'overview', '<p>body</p>', { views: REGISTERED, pagePort: 4000, running: 0 });
+const page = shell([project], project, 'tasks', '<p>body</p>', { views: REGISTERED, pagePort: 4000, running: 0 });
 const MINUTE = 60_000;
 const INPUTS = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'];
 

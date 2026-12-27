@@ -1104,7 +1104,7 @@ test('trend direction and releases: the first-to-last change in one word with it
 });
 
 // DH-2884: what the marks of activated releases are is said in words, once per place, and only where there are marks.
-test('release marks: the word stands once at the six small lines, once in the build-time chart and once in the Overview trend', async (t) => {
+test('release marks: the word stands once at the six small lines, once in the build-time chart and once in the trend of all projects side by side', async (t) => {
   const WORD = 'Release activated';
   const weeks = Array.from({ length: 6 }, (_, i) => full(i));
   // The text a person sees: no tag, no hover title.
@@ -1127,7 +1127,7 @@ test('release marks: the word stands once at the six small lines, once in the bu
     assert.equal(times(line), 1, 'once in the build-time chart');
     assert.equal(times(top.replace(line, '')), 1, 'once at the six small lines');
   }, FIXED);
-  assert.equal(times(await trendAnswer(marked())), 1, "once under the Overview's trend");
+  assert.equal(times(await trendAnswer(marked())), 1, "once under the trend of all projects");
   const unmarked = () => {
     const { read } = trendReader(weeks);
     return fakeReader(async (args) => { const report = await read(null, args); if (!args.length) report.projects[0].releases = []; return report; });
@@ -1135,10 +1135,10 @@ test('release marks: the word stands once at the six small lines, once in the bu
   await withPage(t, unmarked(), async ({ at }) => {
     assert.doesNotMatch(seen(dash((await trended(at('/p/shop/metrics'))).body).split('<h1>Metrics</h1>')[1]), /release/i, 'no mark, no word');
   }, FIXED);
-  assert.ok(!/release/i.test(seen(await trendAnswer(unmarked()))), 'nor under the Overview trend');
+  assert.ok(!/release/i.test(seen(await trendAnswer(unmarked()))), 'nor under the trend of all projects');
 });
 
-test('Overview headline: a project whose runs all have an unknown setup gets its rate and its cost', async () => {
+test('The rate and cost of all projects side by side: a project whose runs all have an unknown setup gets its rate and its cost', async () => {
   const report = groupsReport([['none', 9], ['unknown', 4]], [row('quality.first_pass_builds', 'unknown', 0.75)]);
   report.projects[0].current.headline = { unknown: { leadTime: { value: null }, usdPerTask: { value: 2.5, sampleSize: 4 }, buildDays: [] } };
   const project = { key: 'shop', dir: '/nowhere' };

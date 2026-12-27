@@ -1,5 +1,5 @@
 // How fast work starts and lands, from the ledger's receipts and the tasks' stages (DH-1757): hb brief's `flow` part.
-// Pure counting in flowFacts and flowLines, so the pump, the next moves and the overview reuse them (DH-1758-1760).
+// Pure counting in flowFacts and flowLines, so the pump, the next moves and hb ui reuse them (DH-1758-1760).
 
 export const HISTORY = ['history', '--json', '--no-fetch'];
 const LIST_ALL = ['list', '--all', '--json', '--no-fetch'];
@@ -85,7 +85,7 @@ export function pileUp(historyRows, tasks, now) {
   return { stage: top.stage, note: `${top.waiting} waiting, ${top.left ? `about ${Math.ceil(top.days)} days at this pace` : `none moved on in ${DAYS} days`}` };
 }
 
-// The project's ledger history at the page's revision, the read hb ui's Overview makes.
+// The project's ledger history at the page's revision, the read hb ui makes.
 export const ledgerHistory = (p) => ['history', '--ref', p.ledger, '--no-fetch'];
 
 export function flowLines(f) {

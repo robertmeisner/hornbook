@@ -124,10 +124,10 @@ const sentence = (html) => visible(html.replace(/<details\b[\s\S]*?<\/details>/g
 const next = (body) => (body.match(/<dt>What next<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '').replace(/<[^>]*>/g, '');
 const why = (body) => body.match(/<dt>Why it stopped<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] ?? '';
 
-test('a stopped run says in one sentence why it stopped, and the Overview says the same', async () => {
-  const overview = await page(f.url, '/p/shop/overview');
+test('a stopped run says in one sentence why it stopped, and the list of failed attempts says the same', async () => {
+  const failed = await page(f.url, '/p/shop/workflows?ended=failed');
   const reason = (n) => {
-    const row = overview.slice(overview.lastIndexOf('<tr', overview.indexOf(`/workflows/run/${ID(n)}"`))).split('</tr>')[0];
+    const row = failed.slice(failed.lastIndexOf('<tr', failed.indexOf(`/workflows/run/${ID(n)}"`))).split('</tr>')[0];
     const cell = row.slice(row.indexOf('<td class="ov-reason">'));
     return visible(cell.match(/<summary>([\s\S]*?)<\/summary>/)?.[1] ?? cell).trim();
   };
@@ -140,7 +140,7 @@ test('a stopped run says in one sentence why it stopped, and the Overview says t
   for (const [n, want] of Object.entries(said)) {
     const html = why(await runPage(n));
     assert.equal(sentence(html), want, `the page of run ${n}`);
-    assert.equal(reason(n), want, `the Overview on run ${n}`);
+    assert.equal(reason(n), want, `the list on run ${n}`);
   }
   const folded = why(await runPage(22));
   assert.ok(folded.indexOf('<details') > folded.indexOf('last item of an order.'), 'the whole message is folded below the sentence');

@@ -12,7 +12,7 @@ import { shell } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 
 const project = (waiting = [], more = {}) => ({ key: 'shop', name: 'Shop', needsYou: waiting.filter((i) => i.person !== false), agentQueue: waiting.filter((i) => i.person === false), ...more });
-const page = (p, running = 0, { all = false, content = '', landing = null } = {}) => shell([p], p, 'overview', content, { views: REGISTERED, pagePort: 4000, running, all, landing });
+const page = (p, running = 0, { all = false, content = '', landing = null } = {}) => shell([p], p, 'tasks', content, { views: REGISTERED, pagePort: 4000, running, all, landing });
 const navOf = (html) => /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/.exec(html)[1];
 // The nav entry linking `/p/shop/<id>`.
 const entry = (html, id) => new RegExp(`<a class="section-link[^"]*" href="/p/shop/${id}">([\\s\\S]*?)</a>`).exec(navOf(html))?.[1] ?? '';
@@ -97,14 +97,14 @@ test('criterion 4: no cue where nothing waits or runs, none on All projects, and
   ]) assert.ok(!navOf(html).includes('nav-cue'), `${name}: no cue in the nav`);
   // DH-1737's counters for one person's wait and one run.
   assert.equal(/<div class="counters"[\s\S]*?<\/div>/.exec(page(busy, 1))[0],
-    '<div class="counters" title="in Shop"><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 run</span></a><a class="counter-link" href="/p/shop/overview#needs-you"><span class="counter amber">1 need you</span></a></div>');
+    '<div class="counters" title="in Shop"><a class="counter-link" href="/p/shop/live#part-agents"><span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 run</span></a><a class="counter-link" href="/p/shop/live#part-first"><span class="counter amber">1 need you</span></a></div>');
 });
 
 // The stub parses markup only: the page's scripts, styles and comments are dropped first.
 const markup = (html) => parse(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').replace(/<!--[\s\S]*?-->/g, ''));
 
 test('criterion 5: a cue appears with the live update, and the focused menu link keeps its focus', async () => {
-  const content = '<div data-live="overview"><h1>Overview</h1></div>';
+  const content = '<div data-live="board"><h1>Tasks</h1></div>';
   const html = page(project(), 0, { content });
   const doc = markup(html);
   const timers = [];
@@ -112,7 +112,7 @@ test('criterion 5: a cue appears with the live update, and the focused menu link
   let next = page(busy, 1, { content, landing: ['DH-1'] });
   const win = {
     document: doc, scrollX: 0, scrollY: 0,
-    location: { href: 'http://127.0.0.1:4000/p/shop/overview', reload: () => assert.fail('the page is not reloaded') },
+    location: { href: 'http://127.0.0.1:4000/p/shop/tasks', reload: () => assert.fail('the page is not reloaded') },
     fetch: async () => ({ ok: true, status: 200, text: async () => next }),
     DOMParser: class { parseFromString(h) { return markup(h); } },
     setInterval: (fn, ms) => timers.push({ fn, ms }), clearInterval: () => {},

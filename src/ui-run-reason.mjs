@@ -1,6 +1,6 @@
 // DH-2878: what hb ui says of how a run ended, in one place for every page that says it: the task the run was for, whether
-// someone cancelled it, the step it stopped at, its newest review, and why it stopped in one plain sentence. The Overview
-// and a run's page show the same sentence and fold the whole message below it. Everything is read from the run journal's
+// someone cancelled it, the step it stopped at, its newest review, and why it stopped in one plain sentence. The list of
+// failed runs and a run's page show the same sentence and fold the whole message below it. Everything is read from the run journal's
 // rows, the run record and the run's own artifacts folder; an older release may lack any field, so each one is optional.
 import fs from 'node:fs';
 import path from 'node:path';

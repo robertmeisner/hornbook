@@ -6,16 +6,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { groomCheckLine } from '../src/archon.mjs';
-import { importHost } from '../src/host.mjs';
+import { hostPath, importHost } from '../src/host.mjs';
 import { recentRuns } from '../src/brief.mjs';
 import { report } from '../src/runs.mjs';
 import { treeHash, walk, writeJson } from '../src/util.mjs';
-import { HB, ROOT, RUN, archon, git, node, stage } from './run-retrospective-helpers.mjs';
+import { hbHere } from './hb-here.mjs';
+import { BUILDER, HB, ROOT, RUN, archon, git, node, stage } from './run-retrospective-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
+const caseEnv = (s) => ({ ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' });
 const hb = (s, ...args) => spawnSync(process.execPath, [HB, 'run', ...args, '--as', 'claude:tester', '--project', s.p], {
-  cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
+  cwd: s.p, encoding: 'utf8', env: { ...process.env, ...caseEnv(s) }, windowsHide: true,
 });
+// hb run in this process, from the retained host its release is bound to.
+const here = (s, opts) => hbHere(hostPath(BUILDER, archon()), { opts: { as: 'claude:tester', ...opts }, project: s.p, env: caseEnv(s) });
 const read = (...f) => fs.readFileSync(path.join(...f));
 // .git is left out: hb's own release check may add a git object, which is not a record of the run.
 const list = (dir) => fs.readdirSync(dir, { recursive: true }).filter((f) => !/^\.git([\\/]|$)/.test(f)).sort();
@@ -31,23 +35,23 @@ test('run comparisons exclude only root Git metadata with either separator', (t)
 });
 
 // A passed run whose worktree hb gave back: recorded by wait, then the folder removed as retire does.
-function retired(options = {}) {
+async function retired(options = {}) {
   const s = stage({ workflow: 'hornbook-selftest', improvement: { retrospective: 'off' }, seed: false, ...options });
   const detail = JSON.parse(read(s.detail));
   detail.user_message = 'selftest';
   writeJson(s.detail, detail);
-  const waited = hb(s, '--wait', RUN);
+  const waited = await here(s, { wait: RUN });
   assert.equal(waited.status, options.gate === 'failed' ? 1 : 0, waited.stderr);
   fs.rmSync(detail.working_path, { recursive: true, force: true });
   return { s, detail, record: path.join(s.artifacts, 'run-record.json'), lines: path.join(s.p, '.harness/runs.jsonl') };
 }
 
-test('a plain check without a build record leaves the passed verdict intact; --reverify verifies it again', () => {
-  const { s, record, lines } = retired();
+test('a plain check without a build record leaves the passed verdict intact; --reverify verifies it again', async () => {
+  const { s, record, lines } = await retired();
   const before = { record: read(record), lines: read(lines), files: list(s.p), artifacts: list(s.artifacts) };
   assert.equal(JSON.parse(before.record).verdict, 'passed');
 
-  const check = hb(s, '--check', RUN);
+  const check = await here(s, { check: RUN });
   assert.equal(check.status, 0, check.stderr);
   assert.equal(JSON.parse(check.stdout).verdict, 'passed');
   assert.match(check.stderr, /recorded verdict shown as it stands/);
@@ -59,7 +63,7 @@ test('a plain check without a build record leaves the passed verdict intact; --r
   assert.deepEqual(read(lines), before.lines);
   assert.deepEqual(list(s.artifacts), before.artifacts);
   assert.deepEqual(list(s.p), before.files);
-  const json = hb(s, '--check', RUN, '--json');
+  const json = await here(s, { check: RUN, json: true });
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(read(lines), before.lines);
 
@@ -170,25 +174,25 @@ else execFileSync('git', ['update-ref', 'refs/heads/hb/backlog', 'HEAD'], { wind
   assert.equal(git(s.p, 'for-each-ref', 'refs/heads/hb/backlog'), '');
 });
 
-test('a run that was not recorded as passed still gets the gone-worktree problem; --reverify needs --check', () => {
-  const { s, record } = retired({ gate: 'failed' });
+test('a run that was not recorded as passed still gets the gone-worktree problem; --reverify needs --check', async () => {
+  const { s, record } = await retired({ gate: 'failed' });
   assert.equal(JSON.parse(read(record)).verdict, 'blocked');
-  for (const extra of [[], ['--reverify']]) {
-    const check = hb(s, '--check', RUN, ...extra);
+  for (const extra of [{}, { reverify: true }]) {
+    const check = await here(s, { check: RUN, ...extra });
     assert.equal(check.status, 1, check.stderr);
     const summary = JSON.parse(check.stdout);
     assert.equal(summary.verdict, 'blocked');
     assert.ok(summary.problems.some((p) => /is gone; surfaces not verified/.test(p)), summary.problems.join('\n'));
   }
-  const bare = hb(s, '--reverify');
+  const bare = await here(s, { reverify: true });
   assert.notEqual(bare.status, 0);
   assert.match(bare.stderr, /--reverify goes with --check <run-id>/);
 });
 
-test('a passed record marked unfinished is checked as before, so a refused delivery can be retried', () => {
-  const { s, record, lines } = retired();
+test('a passed record marked unfinished is checked as before, so a refused delivery can be retried', async () => {
+  const { s, record, lines } = await retired();
   writeJson(record, { ...JSON.parse(read(record)), unfinished: 'delivery or receipts refused' });
-  const check = hb(s, '--check', RUN);
+  const check = await here(s, { check: RUN });
   assert.equal(check.status, 0, check.stderr);
   assert.doesNotMatch(check.stderr, /recorded verdict shown as it stands/);
   const rewritten = JSON.parse(read(record));
@@ -197,15 +201,15 @@ test('a passed record marked unfinished is checked as before, so a refused deliv
   assert.equal(read(lines).toString().trim().split('\n').length, 2);
 });
 
-test('after a recorded groom the next: lines name the stored-verdict check and the final round folder', () => {
-  const { s, detail, record } = retired();
+test('after a recorded groom the next: lines name the stored-verdict check and the final round folder', async () => {
+  const { s, detail, record } = await retired();
   detail.workflow_name = 'hornbook-groom';
   writeJson(s.detail, detail);
   for (const n of [1, 2]) writeJson(path.join(s.artifacts, 'rounds', String(n), 'round.json'), { n });
   fs.mkdirSync(path.join(s.artifacts, 'rounds', '3'));
   writeJson(record, { ...JSON.parse(read(record)), workflow: 'hornbook-groom' });
   const before = read(record);
-  const check = hb(s, '--check', RUN);
+  const check = await here(s, { check: RUN });
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stderr, new RegExp(`next: .*hb run --check ${RUN} --as claude:tester`));
   assert.match(check.stderr, /next: to see this groom again \(may show the stored verdict or verify and record again; a build record may be noted\): hb run --check/);
@@ -218,24 +222,24 @@ test('after a recorded groom the next: lines name the stored-verdict check and t
 const NOTES = ['outcome', 'archonStatus', 'refusals'];
 const REFUSALS = [{ round: 1, reason: 'GATE FAILED: split/suggestions: drafts are files' }];
 
-test('the summary of --check, --check --json and --wait shows outcome, archonStatus and refusals for a repaired groom, and none of them for an ordinary pass', () => {
-  const { s, detail, record } = retired();
+test('the summary of --check, --check --json and --wait shows outcome, archonStatus and refusals for a repaired groom, and none of them for an ordinary pass', async () => {
+  const { s, detail, record } = await retired();
   detail.workflow_name = 'hornbook-groom';
   writeJson(s.detail, detail);
   const plain = JSON.parse(read(record));
   writeJson(record, { ...plain, workflow: 'hornbook-groom' });
-  const ordinary = hb(s, '--check', RUN);
+  const ordinary = await here(s, { check: RUN });
   assert.equal(ordinary.status, 0, ordinary.stderr);
   assert.deepEqual(NOTES.filter((k) => k in JSON.parse(ordinary.stdout)), []);
 
   writeJson(record, { ...plain, workflow: 'hornbook-groom', outcome: 'refusal-repaired', archonStatus: 'failed', refusals: REFUSALS });
   const before = read(record);
-  for (const args of [['--check', RUN], ['--check', RUN, '--json'], ['--wait', RUN]]) {
-    const r = hb(s, ...args);
+  for (const form of [{ check: RUN }, { check: RUN, json: true }, { wait: RUN }]) {
+    const r = await here(s, form);
     assert.equal(r.status, 0, r.stderr);
     const summary = JSON.parse(r.stdout);
     assert.equal(summary.verdict, 'passed');
-    assert.deepEqual([summary.outcome, summary.archonStatus, summary.refusals], ['refusal-repaired', 'failed', REFUSALS], `${args.join(' ')} of a repaired groom`);
+    assert.deepEqual([summary.outcome, summary.archonStatus, summary.refusals], ['refusal-repaired', 'failed', REFUSALS], `${JSON.stringify(form)} of a repaired groom`);
   }
   assert.deepEqual(read(record), before);
 });
@@ -257,13 +261,13 @@ test('the next: line after a passed groom distinguishes a gone worktree from one
 });
 
 // DH-1004, DH-2897: the record keeps the error text of each failed node, on one line of at most 1,000 characters.
-test('run-record.json keeps nodeErrors: one line of at most 1,000 characters per failed node that has an error, else {}', () => {
+test('run-record.json keeps nodeErrors: one line of at most 1,000 characters per failed node that has an error, else {}', async () => {
   const failed = (id, error) => ({ ...node(id, 'failed', 1, 0), ...(error !== undefined && { error }) });
-  const quiet = retired({ extraNodes: [failed('no-text'), failed('blank', ' \n\t '), { ...node('fine', 'completed', 1, 0), error: 'not a failure' }] });
+  const quiet = await retired({ extraNodes: [failed('no-text'), failed('blank', ' \n\t '), { ...node('fine', 'completed', 1, 0), error: 'not a failure' }] });
   assert.deepEqual(JSON.parse(read(quiet.record)).nodeErrors, {});
 
   const long = `Agent node 'x' failed: provider reported unknown: ${'y'.repeat(1200)}`;
-  const { record } = retired({ extraNodes: [failed('multi', "Bash node 'multi' failed [exit 1]:\n\tline one\r\n   line   two\n"), failed('long', long), failed('gone'), { ...node('fine', 'completed', 1, 0), error: 'not a failure' }] });
+  const { record } = await retired({ extraNodes: [failed('multi', "Bash node 'multi' failed [exit 1]:\n\tline one\r\n   line   two\n"), failed('long', long), failed('gone'), { ...node('fine', 'completed', 1, 0), error: 'not a failure' }] });
   const { nodeErrors } = JSON.parse(read(record));
   assert.deepEqual(Object.keys(nodeErrors).sort(), ['long', 'multi']);
   assert.equal(nodeErrors.multi, "Bash node 'multi' failed [exit 1]: line one line two");

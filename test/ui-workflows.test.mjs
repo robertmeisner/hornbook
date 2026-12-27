@@ -1488,7 +1488,7 @@ test('descriptions on three pages', async (t) => {
   assert.match(stepAbout(tidy, 'sweep'), /<span class="muted">no description<\/span>/);
 });
 
-// DH-1692: a project's own workflows in every layout Archon runs: in its own folder (Cori's diary-acceptance, described by
+// DH-1692: a project's own workflows in every layout Archon runs: in its own folder (here diary-acceptance, described by
 // its `description:` key), at the root, in a pack, and from the project's own workflows component inside Hornbook's pack.
 const DIARY_YAML = `name: diary-acceptance
 description: Independent assessment of one integrated Diary task.

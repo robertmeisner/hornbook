@@ -11,6 +11,9 @@ import { versionNotes } from '../src/version-notes.mjs';
 const repo = 'robertmeisner/hornbook';
 const site = `https://github.com/${repo}`;
 const sha = /^[a-f0-9]{40}$/;
+const workflow = '.github/workflows/ci.yml';
+const platforms = ['ubuntu-latest', 'windows-latest', 'macos-latest'];
+const parts = n => Array.from({ length: n }, (_, i) => `${i + 1}/${n}`);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 
 function inputs(args) {
@@ -25,6 +28,20 @@ function inputs(args) {
 
 function successful(item, label) {
   if (item?.status !== 'completed' || item.conclusion !== 'success') throw Error(`${label} did not complete successfully`);
+}
+
+// How many parts each platform has in a full run, from the list of its jobs in ci.yml.
+function fullRun(yml, commit) {
+  let list;
+  try { list = JSON.parse(/^ {8}include: >-\n {10}\$\{\{ fromJSON\(inputs\.full && '([^']*)' \|\|/m.exec(yml)[1]); } catch { /* Refused below. */ }
+  if (!Array.isArray(list)) throw Error(`cannot read the jobs of a full run in ${workflow} at ${commit}`);
+  const totals = new Map(platforms.map(os => {
+    const listed = list.filter(job => job?.os === os).map(job => job.part);
+    if (!listed.length || parts(listed.length).some(part => !listed.includes(part))) throw Error(`${workflow} at ${commit} does not list parts 1 to n of n once for ${os}`);
+    return [os, listed.length];
+  }));
+  if (list.some(job => !totals.has(job?.os))) throw Error(`${workflow} at ${commit} lists a job of another system`);
+  return totals;
 }
 
 export function verify(args, execute = execFileSync) {
@@ -52,7 +69,7 @@ export function verify(args, execute = execFileSync) {
     const r = read(endpoint);
     if (r?.id !== Number(run)) throw Error('wrong run ID');
     if (r.repository?.full_name !== repo) throw Error('wrong repository');
-    if (r.path !== '.github/workflows/ci.yml') throw Error('wrong workflow');
+    if (r.path !== workflow) throw Error('wrong workflow');
     if (r.event !== 'workflow_dispatch') throw Error('expected workflow_dispatch');
     if (r.head_branch !== 'main') throw Error('wrong branch: expected a run of main');
     if (r.head_sha !== commit) throw Error('wrong run SHA');
@@ -66,20 +83,24 @@ export function verify(args, execute = execFileSync) {
   const started = Date.parse(startedAt);
   if (Number.isNaN(started)) throw Error('invalid run start time');
   const pages = read(`${endpoint}/attempts/${attempt}/jobs`, '--paginate', '--slurp');
-  // Only full=true in ci.yml schedules all three platforms.
-  const platforms = ['ubuntu-latest', 'windows-latest', 'macos-latest'];
   if (!Array.isArray(pages) || pages.some(p => !Array.isArray(p?.jobs) || !p.jobs.length)) throw Error('invalid jobs page');
   const jobs = pages.flatMap(p => p.jobs);
-  // The workflow alone sets the number of parts: every platform needs parts 1 to n of the n the first job names.
-  const totals = jobs.map(j => Number(/^test \([a-z]+-latest, [1-9]\d*\/([1-9]\d*)\)$/.exec(j?.name)?.[1]));
-  if (totals.some(Number.isNaN)) throw Error('job name without a platform and part');
-  if (jobs.length !== platforms.length * totals[0] || pages.some(p => p.total_count !== jobs.length)) throw Error('incomplete or inconsistent job coverage');
-  const expected = new Set(platforms.flatMap(os => Array.from({ length: totals[0] }, (_, i) => `test (${os}, ${i + 1}/${totals[0]})`)));
+  const named = jobs.map(j => /^test \(([a-z]+-latest), [1-9]\d*\/([1-9]\d*)\)$/.exec(j?.name));
+  if (named.includes(null)) throw Error('job name without a platform and part');
+  if (pages.some(p => p.total_count !== jobs.length)) throw Error('incomplete or inconsistent job coverage');
+  // The workflow alone sets the jobs: a full run has exactly those that ci.yml lists at the tested commit.
+  const totals = fullRun(text(workflow), commit);
+  for (const [os, total] of totals) {
+    const found = new Set(named.filter(([, system]) => system === os).map(([, , n]) => Number(n)));
+    if (found.size === 1 && !found.has(total)) throw Error(`wrong number of parts for ${os}: expected ${total}, found ${[...found][0]}`);
+  }
+  const required = [...totals].flatMap(([os, total]) => parts(total).map(part => `test (${os}, ${part})`));
+  const expected = new Set(required);
   const ids = new Set();
   for (const job of jobs) {
     if (!positive(job?.id) || ids.has(job.id)) throw Error('invalid or duplicate job ID');
     ids.add(job.id);
-    if (!expected.delete(job.name)) throw Error('unexpected or duplicate platform part');
+    if (!expected.delete(job.name)) throw Error(`${required.includes(job.name) ? 'duplicate' : 'unexpected'} platform part: ${job.name}`);
     if (job.run_id !== Number(run) || job.run_attempt !== attempt) throw Error('wrong job run or attempt');
     if (job.head_sha !== commit) throw Error('wrong job SHA');
     // Repeating only the failed jobs lists the others again under the new attempt number; their start time stays older.
@@ -93,6 +114,7 @@ export function verify(args, execute = execFileSync) {
       successful(steps[0], `${job.name} ${name}`);
     }
   }
+  if (expected.size) throw Error(`incomplete or inconsistent job coverage: ${[...expected].join(', ')} ${expected.size === 1 ? 'is' : 'are'} missing`);
 
   const { version } = JSON.parse(text('package.json'));
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error(`package.json at ${commit} has no usable version`);

@@ -4,7 +4,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { activeRow } from '../src/brief.mjs';
 import { report } from '../src/report.mjs';
 import { liveLine } from '../src/ui-board.mjs';
-import { trackRow } from '../src/ui-overview-tracks.mjs';
+import { trackRow } from '../src/ui-run-tracks.mjs';
 import { activeRows } from '../src/ui-workflows.mjs';
 import { neverStarted } from '../src/archon.mjs';
 

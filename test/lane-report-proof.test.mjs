@@ -4,8 +4,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { reportAdditions, reportProof } from '../src/lane-report-proof.mjs';
 import { closedLanes, laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
-import { COORD, fixture, originMain, receipts } from './lane-fixture.mjs';
+import { COORD, LANE_ENV, fixture, originMain, receipts } from './lane-fixture.mjs';
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { setAside } from './rewind.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -14,7 +15,7 @@ const readers = { guide: 'npm test -- test/guide-links.test.mjs', bun: 'npm test
 const reportOnly = { directory: 'docs/investigations', checks: readers };
 const pass = r => assert.equal(r.ok, true, r.lines.join('\n'));
 
-function prepared(whole = false) {
+function prepare(whole) {
   const p = fixture({ base: {
     'package.json': JSON.stringify({ scripts: { test: 'node trace.cjs', 'test:quick': 'node trace.cjs quick', 'test:changed': 'node trace.cjs changed' } }),
     'trace.cjs': `const fs = require('fs');
@@ -63,6 +64,17 @@ fs.appendFileSync(process.env.LANE_CHECK_COUNTER, (process.argv[2] || 'full') + 
   pass(lanePrep(project, ['DH-2']));
   const current = path.join(project, '.harness/integration/lane/current.json');
   return { p, project, current, shared, trace, verified, base, lane, tiers };
+}
+// The state after a full pass is prepared once and put back for each case (DH-3005); the whole-pass state has one case.
+let full, putBack;
+function prepared(whole = false) {
+  if (whole) return prepare(true);
+  if (full) putBack();
+  else {
+    full = prepare(false);
+    putBack = setAside(full.p, { env: LANE_ENV });
+  }
+  return full;
 }
 
 test('a landed full pass covers the base, only quick and report checks run fresh', () => {

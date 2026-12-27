@@ -3,17 +3,18 @@
 // real harness projects; the button's script runs in node:vm with stub document, fetch and confirm; a stand-in Metrics
 // read is a real child process; one case stops a real `hb ui` child.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, projectArg, spacedProject, install, openConsole, optionsFor, output, pageUrl, until } from './ui-workflow-helpers.mjs';
+import { runScript as readScript, spawnScript } from '../src/ui-reads.mjs';
 import { pageRecordPath } from '../src/ui-state.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -47,7 +48,7 @@ async function start(t, dir, extra = {}) {
   const ended = [];
   const endImpl = (child) => { ended.push(child); child.emit('exit', null); child.emit('close', 0); return Promise.resolve(); };
   const run = startUi(t, [dir], optionsFor(box('stop'), out, { signals, port: CONSOLE_PORT, extra: { endImpl, ...extra } }));
-  return { url: await pageUrl(out), run, out, ended };
+  return { url: await pageUrl(out), run, out, ended, signals };
 }
 
 test('stop route refuses: GET answers 405 and the page Origin with a wrong token 403, and the page keeps serving', async (t) => {
@@ -55,7 +56,7 @@ test('stop route refuses: GET answers 405 and the page Origin with a wrong token
   const page = await start(t, dir);
   assert.equal((await request(page.url)).status, 405, 'GET /hb-ui/stop answers 405');
   assert.equal((await stopPost(page.url, 'not-the-token')).status, 403, 'a wrong token is refused');
-  assert.equal((await request(page.url, { path: '/p/shop/overview' })).status, 200, 'the Overview still answers');
+  assert.equal((await request(page.url, { path: '/p/shop/live' })).status, 200, 'Live still answers');
 });
 
 test('a valid stop ends the page reads and records, leaves the console it started running and releases it', async (t) => {
@@ -81,7 +82,7 @@ test('a valid stop ends the page reads and records, leaves the console it starte
   assert.equal((await request(page.url, { path: '/p/shop/metrics' })).status, 200);
   await until(() => reads.length > 0, 'the stand-in Metrics read');
   assert.ok(fs.existsSync(pageRecordPath(dir)), 'the page wrote its record');
-  const token = tokenOf((await request(page.url, { path: '/p/shop/overview' })).body);
+  const token = tokenOf((await request(page.url, { path: '/p/shop/live' })).body);
   const res = await stopPost(page.url, token);
   assert.equal(res.status, 202, res.body);
   assert.deepEqual(JSON.parse(res.body), { state: 'off', command: `hb ui --project ${projectArg(dir)} --port ${new URL(page.url).port}` });
@@ -118,7 +119,7 @@ function runScript(source, { confirmed, post }) {
 test('the footer Turn off button: a cancelled confirm sends nothing; a confirmed one POSTs once and shows hb ui is off', async (t) => {
   const dir = spacedProject(install(shop()));
   const page = await start(t, dir);
-  const body = (await request(page.url, { path: '/p/shop/overview' })).body;
+  const body = (await request(page.url, { path: '/p/shop/live' })).body;
   const footer = footerOf(body);
   assert.match(footer, /<button type="button" class="stop-button" id="stop-button" data-stop-token="[^"]+">Turn off<\/button>/, footer);
   const token = tokenOf(body);
@@ -164,3 +165,50 @@ test('real stop: a valid POST answers 202 with the start command and the hb ui p
   assert.equal(JSON.parse(res.body).command, `hb ui --project ${projectArg(dir)} --port ${new URL(url).port}`);
   assert.deepEqual(await exited, { code: 0, signal: null }, stderr);
 });
+
+// The page's real reader and report processes, which end by themselves when it stops: the report once it has answered,
+// the reader once it has answered every read it holds and its channel closes (closed earlier, it fails on its answer).
+// The page waits for both, and a process that is not killed takes back its leak record.
+const forkEnding = (file, args, options) => {
+  const child = fork(file, args, { ...options, windowsHide: true });
+  const { send } = child;
+  let held = 0, ending = false;
+  const end = () => { if (ending && !held && child.connected) child.disconnect(); };
+  child.send = (message, done) => { held += 1; return send.call(child, message, done); };
+  child.on('message', () => { held -= 1; end(); });
+  child.kill = () => { ending = true; end(); return true; };
+  return child;
+};
+const IN_PROCESSES = {
+  taskRead: (project, args, opts) => readScript(project, args, { ...opts, fork: forkEnding }),
+  reportRead: (project, args) => spawnScript(project, args),
+};
+
+// DH-2611: a process that is killed leaves its record with the leak guard (test/process-leaks.mjs), which off Linux then
+// has to tell it from the next program given that pid. The page's processes get a registry of their own here.
+for (const [when, reach, extra] of [
+  ['after its reads', async (page, records) => {
+    assert.match((await request(page.url, { path: '/p/shop/tasks' })).body, /data-id="DH-1"/);
+    assert.ok(records().length > 0, 'its reader still runs, registered');
+  }],
+  ['while its processes still work', (page, records) => until(() => records().length > 0, 'a process of the page')],
+  ['when its start fails', null, { say: () => { throw new Error('start-failure-marker'); } }],
+]) {
+  test(`a page stopped ${when} has ended its own processes, so none leaves a record for the leak guard`, async (t) => {
+    const dir = install(shop()), registry = fs.mkdtempSync(path.join(TEST_TMP, 'ui-stop-registry-'));
+    const records = () => fs.readdirSync(registry);
+    const guard = `--import=${pathToFileURL(path.resolve(import.meta.dirname, 'process-leaks.mjs')).href}`;
+    const set = { HB_TEST_PROCESS_REGISTRY: registry, HB_TEST_PROCESS_OWNER: import.meta.filename, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} ${guard}`.trim() };
+    const before = Object.keys(set).map((k) => [k, process.env[k]]);
+    t.after(() => { for (const [k, v] of before) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+    Object.assign(process.env, set);
+    const started = start(t, dir, { ...IN_PROCESSES, ...extra });
+    if (reach) {
+      const page = await started;
+      await reach(page, records);
+      page.signals.emit('SIGTERM');
+      await page.run;
+    } else await assert.rejects(started, /start-failure-marker/);
+    assert.deepEqual(records(), [], 'every process of the page ended by itself');
+  });
+}

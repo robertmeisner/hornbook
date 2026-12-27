@@ -1,4 +1,4 @@
-// DH-1837: the run lists of hb ui (the Overview's Running now, Done and Failed attempts, the Workflows list and a task
+// DH-1837: the run lists of hb ui (the Workflows list, its list of what failed or was cancelled, and a task
 // page's Workflow runs) read as two lines per run on a phone, keep short columns on one line on a wide window, name
 // workflows without `hornbook-`, fold in the same table and count the rows they show. In-process over a bare project folder
 // holding a run journal and run records; Archon's run list is a stub function and the page clock is injected. The page
@@ -9,8 +9,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
+import { endedList } from '../src/ui-workflows-failed.mjs';
 import { runsCard } from '../src/ui-tasks.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
@@ -22,7 +22,7 @@ const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padS
 
 // A project folder: `recorded` settled runs ({ run, task, workflow, verdict, minutesAgo, provenance }) newest first, each
 // with a run record, a launch row unless `task` is null; `running` runs Archon lists as running, each with a launch row.
-function fixture(t, { recorded = [], running = [], done = [] } = {}) {
+function fixture(t, { recorded = [], running = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-run-lists-'));
   t.after(() => removeFolder(dir));
   fs.mkdirSync(path.join(dir, '.hornbook'));
@@ -37,20 +37,19 @@ function fixture(t, { recorded = [], running = [], done = [] } = {}) {
     rows.push({ run: r.run, workflow: r.workflow, verdict: r.verdict, at: iso(end), artifacts, usd: 1, tokens: 10 });
   }
   fs.writeFileSync(path.join(dir, '.hornbook', 'runs.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir };
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
   const listed = running.map((r) => ({ id: r.run, status: 'running', workflow_name: r.workflow, started_at: iso(NOW - 3 * MIN), current_step_name: 'implement' }));
   return { project, ctx: { now: NOW, ownRuns: async () => ({ runs: listed }) } };
 }
 const titles = (ids) => async () => ({ tasks: ids.map((id) => ({ id, title: `Title ${id}` })) });
-const overview = ({ project, ctx }, read = titles([])) => OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams(), ctx, projects: [project], read });
+const failed = ({ project, ctx }, read = titles([])) => endedList(project, ctx, 'failed', read);
 const workflows = ({ project, ctx }, q = '') => WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows'], query: new URLSearchParams(q), ctx });
-const section = (body, cls) => body.slice(body.indexOf(`<section class="panel ${cls}"`)).split('</section>')[0];
 const tablesOf = (html) => html.match(/<table\b[\s\S]*?<\/table>/g) ?? [];
 const rowsOf = (html) => html.match(/<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?<td[\s\S]*?<\/tr>/g) ?? [];
 const text = (html) => html.replace(/<[^>]+>/g, '');
 
 // The served page style and the bodies of its `@media <query>{...}` blocks.
-const STYLE = (() => { const html = shell([{ key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], agentQueue: [] }], { key: 'shop', name: 'shop', ledger: 'abc' }, 'overview', '', { views: REGISTERED, pagePort: 4000, running: 0 }); return html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>')); })();
+const STYLE = (() => { const html = shell([{ key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], agentQueue: [] }], { key: 'shop', name: 'shop', ledger: 'abc' }, 'workflows', '', { views: REGISTERED, pagePort: 4000, running: 0 }); return html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>')); })();
 function media(query) {
   const out = [];
   for (let at = STYLE.indexOf(`@media ${query}{`); at >= 0; at = STYLE.indexOf(`@media ${query}{`, at + 1)) {
@@ -66,18 +65,16 @@ function media(query) {
 // The declarations of the rules whose selector list holds `selector` exactly.
 const declarations = (css, selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel]) => sel.split(',').map((s) => s.trim()).includes(selector)).map((m) => m[2]).join(';');
 
-const FIVE = async (t) => {
+const LISTS = async (t) => {
   const f = fixture(t, {
     running: [{ run: ID(1), workflow: 'hornbook-task', task: 'DH-7' }, { run: ID(9), workflow: 'hornbook-land' }],
     recorded: [{ run: ID(2), task: 'DH-7', workflow: 'hornbook-task', verdict: 'passed', minutesAgo: 30 }, { run: ID(3), task: 'DH-8', workflow: 'hornbook-groom', verdict: 'failed', minutesAgo: 40 }],
-    done: [{ id: 'DH-7', outcome: 'accepted', at: iso(NOW - 10 * MIN) }],
   });
-  const body = await overview(f, titles(['DH-7', 'DH-8']));
-  return { 'Running now': section(body, 'ov-running'), Done: section(body, 'ov-done').split('<h3>Failed attempts</h3>')[0], 'Failed attempts': section(body, 'ov-done').split('<h3>Failed attempts</h3>')[1] ?? '', Workflows: await workflows(f), 'task page': runsCard(f.project, 'DH-7', [], f.ctx) };
+  return { 'Failed attempts': await failed(f, titles(['DH-7', 'DH-8'])), Workflows: await workflows(f), 'task page': runsCard(f.project, 'DH-7', [], f.ctx) };
 };
 
 test('every run list is a run-list table whose Task and Title cells lead, and on a phone its rows are two lines with no header', async (t) => {
-  const lists = await FIVE(t);
+  const lists = await LISTS(t);
   for (const [name, html] of Object.entries(lists)) {
     const found = tablesOf(html);
     assert.equal(found.length, 1, `${name}: one table`);
@@ -88,13 +85,10 @@ test('every run list is a run-list table whose Task and Title cells lead, and on
       assert.equal(row.includes('class="run-pick"'), name === 'Workflows');
       const cells = row.match(/<td\b[^>]*>/g);
       assert.match(cells[0], /\brun-lead\b/, `${name}: the first cell leads`);
-      // DH-2876: Done leads with when the task was finished.
-      const from = name === 'Done' ? 1 : 0;
-      assert.equal(/\bov-finished\b/.test(cells[0]), name === 'Done', `${name}: only Done leads with Finished`);
-      assert.match(cells[from], /\brun-lead\b/, `${name}: the Task cell leads`);
-      const titled = /\bov-title\b/.test(cells[from + 1]);
-      assert.equal(/\brun-lead\b/.test(cells[from + 1]), titled, `${name}: the Title cell, where there is one, leads too`);
-      assert.ok(cells.slice(from + (titled ? 2 : 1)).every((c) => !/\brun-lead\b/.test(c)), `${name}: no other cell leads`);
+      const titled = /\bov-title\b/.test(cells[1]);
+      assert.equal(titled, name === 'Failed attempts', `${name}: only the failed attempts have a Title cell`);
+      assert.equal(/\brun-lead\b/.test(cells[1]), titled, `${name}: the Title cell, where there is one, leads too`);
+      assert.ok(cells.slice(titled ? 2 : 1).every((c) => !/\brun-lead\b/.test(c)), `${name}: no other cell leads`);
     }
   }
   const phone = media('(max-width:760px)');
@@ -110,9 +104,9 @@ test('every run list is a run-list table whose Task and Title cells lead, and on
 test('on a wide window every run-list cell but Title, Step and Reason stays on one line', async (t) => {
   const wide = media('(min-width:761px)');
   assert.match(declarations(wide, 'table.run-list td:where(:not(.ov-title):not(.ov-reason):not(.run-step))'), /white-space:nowrap/);
-  const lists = await FIVE(t);
+  const lists = await LISTS(t);
   assert.match(lists['Failed attempts'], /<td class="ov-reason">/, 'the Reason cell is the one Failed attempts wraps');
-  assert.match(lists.Done, /<td class="ov-title run-lead">Title DH-7<\/td>/, 'the Title cell is the one Done wraps');
+  assert.match(lists['Failed attempts'], /<td class="ov-title run-lead">Title DH-8<\/td>/, 'and so is its Title cell');
 });
 
 test('a workflow reads without "hornbook-" in run rows and filter chips, its full name first on hover', async (t) => {
@@ -125,8 +119,8 @@ test('a workflow reads without "hornbook-" in run rows and filter chips, its ful
   const chips = body.slice(body.indexOf('aria-label="Workflow"')).split('</div>')[0];
   assert.deepEqual([...chips.matchAll(/<a class="fchip"[^>]*>([^<]*)<\/a>/g)].map((m) => m[1]), ['All', 'deploy', 'task']);
   assert.match(chips, /<a class="fchip" href="[^"]*workflow=hornbook-task"[^>]* title="hornbook-task"/, 'the chip names the full workflow on hover');
-  const done = await overview(fixture(t, { recorded: [{ run: ID(12), task: 'DH-3', workflow: 'hornbook-task', verdict: 'failed', minutesAgo: 5 }], done: [{ id: 'DH-3', outcome: 'accepted', at: iso(NOW) }] }));
-  assert.equal((done.match(/<a class="run-link" href="[^"]*" title="hornbook-task · Run [^"]*">task<\/a>/g) ?? []).length, 2, 'Done and Failed attempts name it alike');
+  const ended = await failed(fixture(t, { recorded: [{ run: ID(12), task: 'DH-3', workflow: 'hornbook-task', verdict: 'failed', minutesAgo: 5 }] }));
+  assert.equal((ended.match(/<a class="run-link" href="[^"]*" title="hornbook-task · Run [^"]*">task<\/a>/g) ?? []).length, 1, 'the failed attempts name it alike');
 });
 
 test('"Show N more" hides the rows past the first 8 in the same table', async (t) => {
@@ -140,11 +134,10 @@ test('"Show N more" hides the rows past the first 8 in the same table', async (t
   assert.match(body, /<\/table><\/div><details class="fold run-more" data-key="fold:runs"><summary>Show 17 more<\/summary><\/details><\/div>/, 'a closed toggle after the table, with a stable key');
   assert.match(declarations(STYLE, '.run-fold:has(>details.run-more:not([open])) tbody.run-rest'), /display:none/, 'the hidden rows show when it opens');
 
-  const done = Array.from({ length: 12 }, (_, i) => ({ id: `DH-${i + 1}`, outcome: 'accepted', at: iso(NOW - i * MIN) }));
-  const landed = section(await overview(fixture(t, { done }), titles(done.map((d) => d.id))), 'ov-done');
-  assert.equal(tablesOf(landed).length, 1, 'one Done table');
-  assert.equal(rowsOf(/<tbody class="run-rest">([\s\S]*?)<\/tbody>/.exec(landed)[1]).length, 4, '4 rows are hidden');
-  assert.match(landed, /<summary>Show 4 more<\/summary>/);
+  const ended = await failed(fixture(t, { recorded: Array.from({ length: 12 }, (_, i) => ({ run: ID(200 + i), task: `DH-${i + 1}`, workflow: 'hornbook-task', verdict: 'failed', minutesAgo: 10 + i })) }));
+  assert.equal(tablesOf(ended).length, 1, 'one table of failed attempts');
+  assert.equal(rowsOf(/<tbody class="run-rest">([\s\S]*?)<\/tbody>/.exec(ended)[1]).length, 4, '4 rows are hidden');
+  assert.match(ended, /<summary>Show 4 more<\/summary>/);
 });
 
 test('the Workflows range line counts runs in progress, and a filter nothing matches shows one line', async (t) => {

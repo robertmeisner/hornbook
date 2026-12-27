@@ -140,7 +140,7 @@ function filterControl({ chosen, filtering }, rows) {
 ${group('State', 'state', (v) => STATES[v])}${group('Project', 'project')}${group('System', 'system', (v) => SYSTEMS[v])}${group('Machine', 'machine')}</div></details>`;
 }
 
-// Answers the page Runs on all systems for the panel's `projects`. DH-2637: its `inProgress(now)` answers the overview from
+// Answers the page Runs on all systems for the panel's `projects`. DH-2637: its `inProgress(now)` answers Live from
 // the same reading and history. DH-2881: `count(now)` is the top bar's count of the reading the last page drew.
 export function runSources(manifest, read = readJson, host = hostSystem()) {
   const head = (projects) => `<h1>${ALL_RUNS.title}</h1>${projects.length ? howLink(projects[0].key, 'workflows', 'runs-on-all-systems') : ''}`;

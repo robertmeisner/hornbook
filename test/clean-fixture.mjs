@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, makeProject, task } from './backlog-helpers.mjs';
+import { hbHere } from './hb-here.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 const ROOT = path.resolve(import.meta.dirname, '..');
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -117,12 +118,19 @@ function testEnv(f, extra = {}) {
   return { ...env, ...extra };
 }
 
+// What --json printed, or null for other output.
+const parsed = (text) => { try { return JSON.parse(text); } catch { return null; } };
+
 // The CLI, for the end-to-end cases: exit codes, the printed listing and --json.
 function hb(f, args, extra) {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'clean', ...args, '--project', f.project], { encoding: 'utf8', env: testEnv(f, extra), windowsHide: true });
-  let out = null;
-  try { out = JSON.parse(r.stdout); } catch { /* not JSON */ }
-  return { ...r, out };
+  return { ...r, out: parsed(r.stdout) };
+}
+
+// The same command in this process, with the environment and folder the start above gets: here(f, { yes: true }).
+async function here(f, opts = {}) {
+  const r = await hbHere(ROOT, { cmd: 'clean', opts, project: f.project, cwd: process.cwd(), env: { HB_READONLY: undefined, HB_INTEGRATION_BRANCH: undefined, ...testEnv(f) } });
+  return { ...r, out: parsed(r.stdout) };
 }
 
 // The module in this process, with the environment the CLI gets; results pass through JSON as --json prints them.
@@ -137,7 +145,7 @@ function inProcess(f, fn) {
   }
 }
 
-export { project, runId, writeRuns, hb, inProcess };
+export { project, runId, writeRuns, hb, here, inProcess };
 
 export function outcomeFixture() {
   const f = project();

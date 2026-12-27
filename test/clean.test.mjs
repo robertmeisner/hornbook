@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { project, runId, writeRuns, hb, inProcess } from './clean-fixture.mjs';
+import { project, runId, writeRuns, hb, here, inProcess } from './clean-fixture.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -298,7 +298,7 @@ describe('hb clean lists what is safe to remove', () => {
     assert.ok(!byPath(out.remove, f, 'W2'));
   });
 
-  test('(c) without --yes nothing changes but the fetch; the listing has one line per item and a total', () => {
+  test('(c) without --yes nothing changes but the fetch; the listing has one line per item and a total', async () => {
     // listing() ran the CLI without --yes on both fixtures: branches, origin's refs, worktrees and files are unchanged.
     for (const fixture of [branchesFixture, worktreesFixture]) {
       const { before, after, out } = listing(fixture);
@@ -307,6 +307,9 @@ describe('hb clean lists what is safe to remove', () => {
       assert.deepEqual([out.removed, out.failed], [[], []]);
     }
     const text = formatClean(listing(worktreesFixture).out);
+    const plain = await here(listing(worktreesFixture).f);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.equal(plain.stdout, `${text}\n`);
     for (const verb of ['remove', 'keep']) {
       const expected = listing(worktreesFixture).out[verb].map(i => verb + ' ' + i.kind + ' ' + i.name + ': ' + i.reason);
       assert.deepEqual(text.split('\n').filter(l => l.startsWith(verb + ' ')).sort(), expected.sort());
@@ -362,12 +365,12 @@ describe('hb clean lists what is safe to remove', () => {
     }
   });
 
-  test('(i) an incomplete or unscoped Archon run list stops hb clean', () => {
+  test('(i) an incomplete or unscoped Archon run list stops hb clean', async () => {
     const f = mergedFixture();
     const before = state(f);
     for (const [list, reason] of [[{ runs: [], total: 2, scopeFallback: false }, 'Archon returned 0 of 2 runs'], [{ runs: [], total: 2, scopeFallback: true }, "Archon listed every project's runs and returned 0 of 2 runs"]]) {
       fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify(list));
-      const r = hb(f, ['--yes']);
+      const r = await here(f, { yes: true });
       assert.equal(r.status, 1);
       assert.match(r.stderr, new RegExp(reason));
     }
@@ -445,10 +448,10 @@ describe('hb clean retires failed runs and finished integrations', () => {
     assert.match(byPath(plan(g).keep, g, 'W8').reason, new RegExp(`^hb has not checked run ${runId(8)}; run hb run --check ${runId(8)}$`));
   });
 
-  test('(x) a refused or unconfirmed abandon is reported failed and keeps the worktree and its branch', () => {
+  test('(x) a refused or unconfirmed abandon is reported failed and keeps the worktree and its branch', async () => {
     const f = worktreesFixture();
     fs.writeFileSync(path.join(f.root, 'abandon-refuses'), '');
-    const r = hb(f, ['--yes', '--json']);
+    const r = await here(f, { yes: true, json: true });
     assert.equal(r.status, 1, r.stderr);
     const w8 = r.out.failed.find((i) => i.kind === 'worktree' && i.path === f.wt('W8'));
     assert.equal(w8.reason, 'abandon refused by the fake');
@@ -461,7 +464,7 @@ describe('hb clean retires failed runs and finished integrations', () => {
     // Archon exiting 0 without confirming the checkout's release is a failure too.
     fs.rmSync(path.join(f.root, 'abandon-refuses'));
     fs.writeFileSync(path.join(f.root, 'abandon-retains'), '');
-    const c = hb(f, ['--yes']);
+    const c = await here(f, { yes: true });
     assert.equal(c.status, 1, c.stderr);
     assert.match(c.stdout, new RegExp(`^failed worktree .*W8: archon workflow abandon ${runId(18)} did not confirm retiring the worktree$`, 'm'));
     assert.ok(fs.existsSync(f.wt('W8')) && branchNames(f.project).has('hb/hornbook-task-2008'));
@@ -645,7 +648,7 @@ describe('hb clean --yes removes exactly what it listed', () => {
     assert.match(writes[3], /fs\.writeFileSync\(diff, d\.stdout, \{ flag: 'wx' \}\)/);
   });
 
-  test('(e) an item that moved or changed checkout after the listing is reported failed and kept', () => {
+  test('(e) an item that moved or changed checkout after the listing is reported failed and kept', async () => {
     const f = mergedFixture();
     const p = f.project;
     setBranches(p, [['hb/hornbook-task-1004', 'main'], ['hb/hornbook-task-1005', 'main']]);
@@ -682,7 +685,7 @@ describe('hb clean --yes removes exactly what it listed', () => {
     // on hb/hornbook-task-1005 at main's tip, so it is removable through archon complete.
     git(p, 'branch', 'hb/hornbook-task-1006', 'main');
     fs.writeFileSync(path.join(f.root, 'complete-refuses'), '');
-    const c = hb(f, ['--yes']);
+    const c = await here(f, { yes: true });
     assert.equal(c.status, 1, c.stderr);
     assert.match(c.stdout, /^total: remove 1 worktrees \([\d.]+ MB\), 1 branches, 0 origin branches; keep \d+ items$/m);
     assert.match(c.stdout, /^failed worktree .*W9: refused by the fake$/m);
@@ -702,7 +705,7 @@ describe('hb clean --yes removes exactly what it listed', () => {
 });
 
 describe('hb clean keeps the refs the fetched ledger reads', () => {
-  test('(j) a derived DONE task keeps its merged task branch and every receipt-named branch on both sides', () => {
+  test('(j) a derived DONE task keeps its merged task branch and every receipt-named branch on both sides', async () => {
     const f = derivedFixture();
     const p = f.project;
     assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'DONE');
@@ -724,7 +727,7 @@ describe('hb clean keeps the refs the fetched ledger reads', () => {
     for (const i of out.keep) assert.doesNotMatch(i.reason, /receipts\/DH-(94|95)\//, i.reason);
     assert.deepEqual(pairs(out.remove), ['branch hb/hornbook-task-1001', 'origin-branch hb/hornbook-task-1001']);
 
-    const r = hb(f, ['--yes']);
+    const r = await here(f, { yes: true });
     assert.equal(r.status, 0, r.stderr);
     const local = branchNames(p);
     const origin = branchNames(f.remote);
@@ -740,11 +743,11 @@ describe('hb clean keeps the refs the fetched ledger reads', () => {
 });
 
 describe('hb clean refuses when the fetched ledger cannot be read', () => {
-  test('(k) a fetched backlog without the task script fails before any removal', () => {
+  test('(k) a fetched backlog without the task script fails before any removal', async () => {
     const f = runBranchFixture({ backlog: true });
     fs.rmSync(path.join(f.project, '.harness/bin/task.mjs'));
     const before = state(f);
-    const r = hb(f, ['--yes']);
+    const r = await here(f, { yes: true });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /hb\/backlog is fetched but \.harness\/bin\/task\.mjs is missing/);
     assert.deepEqual(state(f), before);
@@ -752,13 +755,13 @@ describe('hb clean refuses when the fetched ledger cannot be read', () => {
     assert.ok(branchNames(f.remote).has('hb/hornbook-task-1001'));
   });
 
-  test('(l) a malformed receipt fails before any removal', () => {
+  test('(l) a malformed receipt fails before any removal', async () => {
     const f = runBranchFixture({ backlog: true });
     const file = 'receipts/DH-77/20260101T000000000Z-claim-aaaaaaaa.json';
     const bad = pushLedger(f, { [file]: '{not json\n' });
     assert.equal(bad.status, 0, bad.stderr);
     const before = state(f);
-    const r = hb(f, ['--yes']);
+    const r = await here(f, { yes: true });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /receipt receipts\/DH-77\/.* is not valid JSON/);
     assert.deepEqual(state(f), before);
@@ -768,7 +771,7 @@ describe('hb clean refuses when the fetched ledger cannot be read', () => {
     // A relevant field that is neither a branch name nor an allowed attestation stops the plan the same way.
     const field = pushLedger(f, { [file]: JSON.stringify({ type: 'claim', task: 'DH-77', branch: 42 }) });
     assert.equal(field.status, 0, field.stderr);
-    const again = hb(f, ['--yes']);
+    const again = await here(f, { yes: true });
     assert.equal(again.status, 1);
     assert.match(again.stderr, /has a malformed branch/);
     assert.ok(branchNames(f.project).has('hb/hornbook-task-1001'));
@@ -820,7 +823,7 @@ describe("hb clean locks origin's backlog from the snapshot to the last deletion
     assert.ok(branchNames(f.remote).has('hb/hornbook-task-1001'));
   });
 
-  test('(u) a reftable local origin still refuses before any removal', () => {
+  test('(u) a reftable local origin still refuses before any removal', async () => {
     const f = project();
     git(f.project, 'branch', 'hb/hornbook-task-1001', 'main');
     const reftable = path.join(f.root, 'reftable.git');
@@ -828,7 +831,7 @@ describe("hb clean locks origin's backlog from the snapshot to the last deletion
     git(f.project, 'remote', 'set-url', 'origin', reftable);
     git(f.project, 'push', '-q', 'origin', 'main', 'hb/hornbook-task-1001');
     const before = state(f);
-    const r = hb(f, ['--yes']);
+    const r = await here(f, { yes: true });
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stdout, /^failed branch hb\/hornbook-task-1001: origin stores refs as reftable, so its hb\/backlog ref cannot be locked$/m);
     assert.deepEqual(state(f), before);
@@ -840,16 +843,16 @@ describe("hb clean locks origin's backlog from the snapshot to the last deletion
 describe('hb clean re-reads a URL origin from the listing to the first removal', () => {
   for (const backlog of [false, true]) {
     const label = backlog ? 'with a backlog' : 'without a backlog';
-    test(`(q) --yes removes the listed run branches and worktrees, ${label}`, () => {
+    test(`(q) --yes removes the listed run branches and worktrees, ${label}`, async () => {
       const f = urlFixture({ backlog });
       const rec = records(f);
-      const listed = hb(f, ['--json']);
+      const listed = await here(f, { json: true });
       assert.equal(listed.status, 0, listed.stderr);
       assert.deepEqual(pairs(listed.out.remove), ['branch hb/hornbook-task-1001', `worktree ${f.wt('W1')}`].sort());
       const kept = listed.out.keep.find((i) => i.kind === 'origin-branch');
       assert.deepEqual([kept.name, kept.reason], ['hb/hornbook-task-1001', 'origin is not the local remote']);
       assert.deepEqual([listed.out.removed, listed.out.failed], [[], []]);
-      const r = hb(f, ['--yes', '--json']);
+      const r = await here(f, { yes: true, json: true });
       assert.equal(r.status, 0, r.stderr);
       assert.deepEqual(r.out, { ...listed.out, removed: listed.out.remove, failed: [] });
       assert.doesNotMatch(r.stderr, /lock/i);
@@ -886,16 +889,16 @@ describe('hb clean re-reads a URL origin from the listing to the first removal',
 });
 
 describe('hb clean accepts a receipt head of null', () => {
-  test('(t) a null head names no branch; another non-string head still stops the plan', () => {
+  test('(t) a null head names no branch; another non-string head still stops the plan', async () => {
     const f = runBranchFixture({ backlog: true });
     const file = 'receipts/DH-77/20260101T000000000Z-run-aaaaaaaa.json';
     const pushed = pushLedger(f, { [file]: JSON.stringify({ type: 'run', task: 'DH-77', head: null, verdict: 'pass' }) });
     assert.equal(pushed.status, 0, pushed.stderr);
-    const listed = hb(f, ['--json']);
+    const listed = await here(f, { json: true });
     assert.equal(listed.status, 0, listed.stderr);
     assert.deepEqual(pairs(listed.out.remove), ['branch hb/hornbook-task-1001', 'origin-branch hb/hornbook-task-1001']);
     assert.ok(!listed.out.keep.some((i) => i.reason.includes(file)));
-    const r = hb(f, ['--yes']);
+    const r = await here(f, { yes: true });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!branchNames(f.project).has('hb/hornbook-task-1001'));
 
@@ -904,7 +907,7 @@ describe('hb clean accepts a receipt head of null', () => {
     const badFile = 'receipts/DH-78/20260101T000000000Z-run-bbbbbbbb.json';
     const badPush = pushLedger(bad, { [badFile]: JSON.stringify({ type: 'run', task: 'DH-78', head: 42, verdict: 'pass' }) });
     assert.equal(badPush.status, 0, badPush.stderr);
-    const refused = hb(bad, ['--yes']);
+    const refused = await here(bad, { yes: true });
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /has a malformed head/);
     assert.ok(branchNames(bad.project).has('hb/hornbook-task-1001'));
@@ -913,7 +916,7 @@ describe('hb clean accepts a receipt head of null', () => {
 });
 
 describe('hb clean without a fetched backlog keeps its conservative behavior', () => {
-  test('(p) task branches stay with the no-backlog reason and merged run branches still go', () => {
+  test('(p) task branches stay with the no-backlog reason and merged run branches still go', async () => {
     const f = runBranchFixture();
     git(f.project, 'branch', 'hb/task/DH-1001', 'main');
     git(f.project, 'push', '-q', 'origin', 'hb/task/DH-1001');
@@ -921,7 +924,7 @@ describe('hb clean without a fetched backlog keeps its conservative behavior', (
     const taskKept = out.keep.filter((i) => i.name === 'hb/task/DH-1001');
     assert.deepEqual(taskKept.map((i) => `${i.kind} ${i.reason}`).sort(), ['branch no backlog', 'origin-branch no backlog']);
     assert.deepEqual(pairs(out.remove), ['branch hb/hornbook-task-1001', 'origin-branch hb/hornbook-task-1001']);
-    const r = hb(f, ['--yes']);
+    const r = await here(f, { yes: true });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(branchNames(f.project).has('hb/task/DH-1001'));
     assert.ok(branchNames(f.remote).has('hb/task/DH-1001'));

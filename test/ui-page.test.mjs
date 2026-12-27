@@ -101,7 +101,7 @@ const backlogFixture = () => snapshot('ui-backlog', () => {
   return p;
 });
 
-test('one project opens on its Overview with its Project switcher, on 127.0.0.1, and reads it without changing anything', async (t) => {
+test('one project opens on Live with its Project switcher, on 127.0.0.1, and reads it without changing anything', async (t) => {
   const box = boxFor('one');
   const p = shopFixture();
   const dir = install(p, { name: 'shop' });
@@ -122,9 +122,9 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   assert.equal(record.host, os.hostname());
   assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT/);
   assert.match(HARNESS_GITIGNORE, /^ui-page\.json$/m, 'a project state folder ignores the page start record');
-  // DH-1284: the page opens on the Overview; Tasks has its own address (DH-1440). DH-1271: one project has its switcher.
+  // DH-1284: the page opens on Live (DH-3004); Tasks has its own address (DH-1440). DH-1271: one project has its switcher.
   const landing = await readPage(url);
-  assert.match(landing, /<h1>Overview<\/h1>/, 'the page opens on the project Overview');
+  assert.match(landing, /<title>Live · shop /, 'the page opens on the Live of the project');
   const body = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   assert.match(body, /<h1>Tasks<\/h1><a class="how-link" href="\/p\/shop\/manual\/tasks#stage-columns" aria-label="How this works: stage columns" title="How this works: stage columns">\?<\/a>\n<details class="ledger-more">/, 'the project Tasks board has its address, with no lead (DH-1846)');
   assert.equal((body.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project has its Project switcher');
@@ -210,14 +210,14 @@ test('two projects show one switcher that moves every view to the chosen project
   const signals = new EventEmitter();
   const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  // DH-1284: two projects open on the All projects Overview, and the switcher keeps the Overview for each project.
+  // DH-1284: two projects open on the Live of all projects, and the switcher keeps Live for each project.
   const landing = await readPage(url);
-  assert.match(landing, /<option value="\/overview" selected>All projects<\/option><option value="\/p\/shop-b\/overview">shop &amp; &lt;b&gt;<\/option><option value="\/p\/lab\/overview">lab<\/option>/);
+  assert.match(landing, /<option value="\/live" selected>All projects<\/option><option value="\/p\/shop-b\/live">shop &amp; &lt;b&gt;<\/option><option value="\/p\/lab\/live">lab<\/option>/);
   const first = await readAt(new URL('/p/shop-b/tasks', url).toString());
   assert.equal((first.match(/id="project-switcher"/g) ?? []).length, 1, 'two projects show exactly one switcher');
   assert.match(first, /<option value="\/p\/shop-b\/tasks" selected>shop &amp; &lt;b&gt;<\/option>/);
   assert.ok(first.includes('<option value="/p/lab/tasks">lab</option>'));
-  assert.ok(!first.includes('<b>') && !landing.includes('<b>'), 'a manifest name is escaped');
+  assert.ok(!first.includes('<b>') && !/shop (?:&|&amp;) <b>/.test(landing), 'a manifest name is escaped');
   const help = await readAt(new URL('/p/lab/help', url).toString());
   assert.equal((help.match(/id="project-switcher"/g) ?? []).length, 1, 'the Help view keeps the switcher');
   assert.match(help, /<option value="\/p\/lab\/help" selected>lab<\/option>/, 'the switcher moves Help to its project');
@@ -463,7 +463,7 @@ test('Needs you and the counter hold only what waits on a person; With agents li
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(oldest + 2 * 86400000 + 3600000) } }));
-  // The page opens on the Overview (DH-1284), so Tasks is read at its own address.
+  // The page opens on Live (DH-3004), so Tasks is read at its own address.
   const body = await readAt(new URL('/p/shop/tasks?layout=board', await readyUrl(out)).toString());
   const items = (html) => [...html.matchAll(/<li class="stage-card"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/<span class="age">[^<]*<\/span>/, '').replace(/<[^>]+>/g, ' ').replace(/ +/g, ' ').trim());
   assert.deepEqual(items(column(body, 'needs-you')), ['DH-1 Task 1 waits on human:robert for a decision: Person-Question-Marker', 'DH-4 Task 4 waits on human:robert for PO approval'], 'Needs you lists the person items, each its title, then who it waits on (DH-1840)');
@@ -489,7 +489,7 @@ test('a Tasks stage column of 40 tasks shows 8 cards and folds 32 behind a toggl
   const out = output();
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
-  // The page opens on the Overview (DH-1284), so Tasks is read at its own address.
+  // The page opens on Live (DH-3004), so Tasks is read at its own address.
   const body = await readAt(new URL('/p/shop/tasks?layout=board', await pageUrl(out)).toString());
   const group = column(body, 'IDEA');
   const cards = (html) => (html.match(/<li class="stage-card"/g) ?? []).length;
@@ -555,7 +555,7 @@ test('the page serves when the console never answers, reports an unreadable ledg
   const landing = await readPage(url);
   assert.ok(!/unavailable/i.test(/<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(landing)?.[1] ?? ''), 'the footer names nothing unavailable');
   assert.ok(landing.includes('href="/p/shop/open/console" target="_blank" rel="noopener noreferrer">'), 'the console link is the open route, opened in a new tab');
-  assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
+  assert.ok(landing.includes('lab: its backlog cannot be read'), 'the Live of all projects names the unreadable project');
   const body = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the healthy project is served');
   const unreadable = await readAt(new URL('/p/lab/tasks', url).toString());
@@ -644,7 +644,7 @@ test('no --project carries the current folder', async (t) => {
   const signals = new EventEmitter();
   const run = startUi(t, [], optionsFor(box, out, { signals, extra: { cwd: dir } }));
   const url = await pageUrl(out);
-  assert.equal((await fetch(url, { redirect: 'manual' })).headers.get('location'), '/p/cwd-project/overview', 'the page opens on the current folder');
+  assert.equal((await fetch(url, { redirect: 'manual' })).headers.get('location'), '/p/cwd-project/live', 'the page opens on the current folder');
   const body = await readAt(new URL('/p/cwd-project/tasks?layout=board', url).toString());
   assert.ok(body.includes('<h1>Tasks</h1><a class="how-link" href="/p/cwd-project/manual/tasks#stage-columns" aria-label="How this works: stage columns" title="How this works: stage columns">?</a>\n<details class="ledger-more">') && body.includes('<title>Tasks · cwd-project '), 'the current folder is the project');
   assert.ok(body.includes('/p/cwd-project/tasks?task=DH-1'));
@@ -907,7 +907,7 @@ test('the navigation names the Improvements view last, with Help in the footer, 
 const textOf = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const section = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
 
-test('the sidebar nav puts Workflows after Overview and before Tasks, with Tasks current, no Board or Backlog, Overview a link, and Help in the footer', async (t) => {
+test('the sidebar nav puts Workflows after Live and before Tasks, with Tasks current, no Board or Backlog, Live a link, and Help in the footer', async (t) => {
   const box = boxFor('nav-order');
   const dir = install(shopFixture(), { name: 'shop' });
   const out = output();
@@ -918,15 +918,15 @@ test('the sidebar nav puts Workflows after Overview and before Tasks, with Tasks
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
   // DH-1440: Board and Backlog folded into Tasks; DH-1442 folds Connections into it too.
-  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Live', 'Workflows', 'Tasks', 'Documents', 'Decisions', 'Metrics', 'Setup', 'Improvements'], 'the nav shows the live views first after Overview');
+  assert.deepEqual(entries.map((e) => e.label), ['Live', 'Workflows', 'Tasks', 'Documents', 'Decisions', 'Metrics', 'Setup', 'Improvements'], 'the nav shows the live views first');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Tasks'], 'Tasks is the current entry');
   assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), [], 'every entry is a link');
-  assert.match(nav, /<a class="section-link" href="\/p\/shop\/overview">/, 'Overview links its own view (DH-1284)');
+  assert.match(nav, /<a class="section-link" href="\/p\/shop\/live">/, 'Live links its own view');
   assert.match(nav, /<a class="section-link on" href="\/p\/shop\/tasks">/, 'Tasks links its own view');
   assert.ok(!/href="\/p\/shop\/(?:board|backlog)"/.test(nav), 'no Board or Backlog link');
-  // DH-1844: the trail names only the project, as the page title names the view, and opens the project's Overview.
+  // DH-1844: the trail names only the project, as the page title names the view, and opens the project's Live.
   assert.equal(textOf(section(body, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop', 'the breadcrumb names the project');
-  assert.match(body, /<p class="breadcrumb"><a href="\/p\/shop\/overview">shop<\/a>/, 'and its project link opens the Overview');
+  assert.match(body, /<p class="breadcrumb"><a href="\/p\/shop\/live">shop<\/a>/, 'and its project link opens Live');
   // DH-1440: the old Board and Backlog addresses answer 302 to Tasks, keeping ?done=all and the Backlog's ?task=.
   for (const [from, to] of [['/p/shop/board?done=all', '/p/shop/tasks?layout=board&done=all'], ['/p/shop/backlog?task=DH-4', '/p/shop/tasks?task=DH-4'],
     ['/p/shop/board', '/p/shop/tasks?layout=board'], ['/p/shop/board?task=DH-4', '/p/shop/tasks?layout=board'], ['/p/shop/backlog?done=all&task=a%20b%26c', '/p/shop/tasks?done=all&task=a%20b%26c']]) {
@@ -953,12 +953,12 @@ test('the sidebar nav puts Workflows after Overview and before Tasks, with Tasks
 });
 
 // DH-1737: the shell is called in-process; no server is started.
-test('with one project the switcher lists All projects first, selected only on /overview, and the console and board links say what they start and where they open', () => {
+test('with one project the switcher lists All projects first, selected only on /live, and the console and board links say what they start and where they open', () => {
   const p = { key: 'shop', name: 'shop', menu: [] };
   const page = (view, all) => shell([p], p, view, '', { views: REGISTERED, pagePort: 1, running: 0, all });
   const options = (html) => [.../<select id="project-switcher"[^>]*>([\s\S]*?)<\/select>/.exec(html)[1].matchAll(/<option value="([^"]*)"( selected)?>([^<]*)<\/option>/g)].map((m) => [m[3], m[1], Boolean(m[2])]);
-  assert.deepEqual(options(page('overview', true)), [['All projects', '/overview', true], ['shop', '/p/shop/overview', false]], 'on /overview All projects is first and selected');
-  assert.deepEqual(options(page('tasks', false)), [['All projects', '/overview', false], ['shop', '/p/shop/tasks', true]], 'on /p/shop/tasks the project is selected');
+  assert.deepEqual(options(page('live', true)), [['All projects', '/live', true], ['shop', '/p/shop/live', false]], 'on /live All projects is first and selected');
+  assert.deepEqual(options(page('tasks', false)), [['All projects', '/live', false], ['shop', '/p/shop/tasks', true]], 'on /p/shop/tasks the project is selected');
   const html = page('tasks', false);
   const visible = (href) => [...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].find((m) => m[1] === href)?.[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() ?? '';
   const cons = visible('/p/shop/open/console');
@@ -978,8 +978,8 @@ test('the sidebar brand reads Hornbook with the embedded logo, and the labelled 
   const run1 = startUi(t, [a], optionsFor(box, out1, { signals: signals1 }));
   const one = await readPage(await pageUrl(out1));
   assert.match(one, /<span class="brand"><img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+/]+=*" alt=""[^>]*>Hornbook<\/span>/, 'the brand reads Hornbook beside its embedded logo');
-  // DH-1859: beside the logo the only images are the view's own photo, in its two grades, from hb ui itself.
-  const srcs = [...withoutBrand(one).matchAll(/\ssrc="([^"]*)"/g)].map((m) => m[1]);
+  // DH-1859: beside the logo and Live's own script the only sources are the view's own photo, in its two grades, from hb ui itself.
+  const srcs = [...withoutBrand(one).matchAll(/\ssrc="([^"]*)"/g)].map((m) => m[1]).filter((src) => src !== '/hb-ui/fun/page.mjs');
   assert.ok(srcs.length > 0 && srcs.every(credited), `the logo is no outside asset and every other image is a photo credits.json names: ${srcs}`);
   // DH-1271: one project has the mockup's labelled dropdown too, with its name only; DH-1737: All projects leads it.
   assert.equal((one.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project gives one switcher');
@@ -999,7 +999,7 @@ test('the sidebar brand reads Hornbook with the embedded logo, and the labelled 
   assert.match(two, /<label class="project-switcher"><span>Project<\/span><select id="project-switcher"/, 'the switcher sits in a label reading Project');
   assert.deepEqual(options.map((o) => o.label), ['All projects', 'shop', 'lab'], 'the switcher lists All projects and each project by name, with no release');
   assert.deepEqual(options.filter((o) => o.inactive).map((o) => o.label), [], 'every option is active');
-  assert.equal(options[0].value, '/overview', 'All projects opens the All projects Overview (DH-1284)');
+  assert.equal(options[0].value, '/live', 'All projects opens the Live of them all');
   signals2.emit('SIGINT');
   assert.equal(await run2, 0);
 });
@@ -1046,7 +1046,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters of 
   const workflows = await readAt(new URL('/p/lab/workflows', url).toString());
   assert.equal(textOf(section(workflows, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'lab');
   assert.ok(workflows.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 run</span>'), 'the counter is the same on every view of the project');
-  const every = await readAt(new URL('/overview', url).toString());
+  const every = await readAt(new URL('/live', url).toString());
   assert.ok(every.includes(`<span class="counter amber">${needYou} need you</span>`), 'All projects counts every named project');
   assert.ok(every.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span>'), 'and the active runs of every named project');
   assert.equal(lists.length, 2, 'the counter reads are reused by the next page loads');

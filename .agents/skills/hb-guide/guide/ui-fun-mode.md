@@ -1,8 +1,8 @@
 # Hornbook guide: hb ui Live
 
-Live is the view for watching your agents work, or for showing somebody what they do. Choose **Live** in the menu, right under Overview. It says in one sentence what is going on, and follows the work while it is open.
+Live is the first page of `hb ui`, and the view for watching your agents work or for showing somebody what they do. It says in one sentence what is going on and what needs you, and follows the work while it is open.
 
-It shows one project at `/p/<project>/live` and every project together at `/live`. Choose another project, or All projects, in the menu and you stay on Live. The page was called Fun mode before; its old addresses `/fun` and `/p/<project>/fun` still work and lead here.
+`hb ui` opens on it: at `/p/<project>/live` when you started it with one project, and at `/live`, every project together, with several. **Live** stands first in the menu. Choose another project, or All projects, in the menu and you stay on Live. Right after `hb ui` starts, the page comes at once with what is known and names what is still being read, and fills in by itself. The page was called Fun mode before; its old addresses `/fun` and `/p/<project>/fun` still work and lead here, as do those of [the former first page](ui-overview.md).
 
 ## What it shows
 
@@ -25,14 +25,19 @@ Point at anything with the mouse, touch it, or reach it with Tab to read what it
 
 ## Compare your projects
 
-**Projects**, on `/live`, has one row for each project: how many of its tasks wait for a person, its runs and its open landing, its paused runs, and what was finished in the last 24 hours. Below them stand its tasks at each open stage. A stage where work piles up is marked **piles up here**, with the reason. Each number opens the list behind it, and the name opens that project alone in Live.
+**Projects**, on `/live`, has one row for each project: how many of its tasks wait for a person, its runs and its open landing, its paused runs, and what was finished in the last 24 hours. Below them stand its tasks at each open stage. Each number opens the list behind it, and the name opens that project alone in Live.
 
+- **piles up here** marks the stage where work gathers, with the reason, such as `8 waiting, about 12 days at this pace` or `4 waiting, none moved on in 3 days`. A stage is marked when at least three tasks wait there, paused tasks and parents left out, and they would take more than a day at the pace of the last three days. Only one stage is marked: VERIFY when landing is the bottleneck, else the one with the most days of waiting work. The mark follows a little after the page, since the history behind it is read in the background.
 - **Open failures:** a project with failed runs that nothing has settled says how many, and a click lists exactly these in [Workflows](ui-workflows.md#what-failed-in-the-last-24-hours).
 - **Other systems:** with the [reports of your other systems](ui-run-sources.md) connected, the row says what runs there and how old the report is. A connected project that this panel does not list has a row of its own. When the list of reports cannot be used, one line says so.
-- **Two checkouts of one backlog** each keep their runs, but the tasks are told once, in the row of the first.
+- **Two checkouts of one backlog** each keep their runs, but the tasks are told once, in the row of the first. Checkouts whose remote addresses are spelled differently, such as SSH and HTTPS, count as two backlogs.
 - **What cannot be read** says so and is never shown as 0.
 
-With one project shown, the same facts stand where they belong. Under the stations, a few sentences say how many tasks started and landed on a day of the last three, how long the work from READY to VERIFY takes at that pace, and when landing is the bottleneck. What runs on its other systems stands under the agents.
+With one project shown, the same facts stand where they belong. Under the stations, a few sentences say how many tasks started and landed on a day of the last three, how long the work from READY to VERIFY takes at that pace, and when landing is [the bottleneck](flow.md). What runs on its other systems stands under the agents.
+
+## The counters in the top bar
+
+On every page the top bar counts what waits for a person, the runs, the open landings and the paused runs, for the project you look at or for all of them. The last two show only when there are any. Each counter leads to its part of Live: `N need you` and `N paused` to what needs a look first, `N runs` to the agents, `N landings` to the landing. For example, three runs work on A, B and C, and one landing includes B, C, D and E: the top bar shows `3 runs · 1 landing`. How old the list of runs can be stands under [Workflows](ui-workflows.md#how-fresh-the-list-of-runs-is).
 
 ## The flow and the last day
 
@@ -56,7 +61,7 @@ An open page asks about once a second, and not at all while its tab is hidden. A
 
 ## Watch it as a 3D world
 
-A project can switch on the six worlds that come with hb, with `hb component enable fun-worlds` and then `hb upgrade`, or [add a world of its own or of somebody else](ui-fun-worlds.md). **3D worlds** beside the headline of Live lists the plain page and each world with a small picture, its name and one sentence; an added world also says where it comes from. The list ends with two texts for your agent, each with a **Copy** button: one adds a world from an address, the other makes a new one from a wish. Fill in the marked part after you paste it. These commands are folded under them, under **Type the commands yourself**. The list is there in a project without any world too. Once one project has switched the worlds of hb on, `hb ui` offers them for all its projects. Over a world the button also names the one that is shown. This browser remembers your choice, and `/p/<project>/live?world=<name>` opens one world directly, `/live?world=<name>` a world of hb for all projects. `hb component disable fun-worlds` and `hb upgrade` take the worlds of hb away again; added ones stay.
+A project can switch on the six worlds that come with hb, with `hb component enable fun-worlds` and then `hb upgrade`, or [add a world of its own or of somebody else](ui-fun-worlds.md). **3D worlds** beside the headline of Live lists the plain page and each world with a small picture, its name and one sentence; an added world also says where it comes from. The list ends with two texts for your agent, each with a **Copy** button: one adds a world from an address, the other makes a new one from a wish. Fill in the marked part after you paste it. These commands are folded under them, under **Type the commands yourself**. The list is there in a project without any world too. Once one project has switched the worlds of hb on, `hb ui` offers them for all its projects. Over a world the button also names the one that is shown. This browser remembers your choice, so `hb ui` opens in that world the next time. `/p/<project>/live?world=<name>` opens one world directly, `/live?world=<name>` a world of hb for all projects, and `?world=plain` the plain page. A link to a part of Live, such as the counters in the top bar, opens the plain page at that part for this visit; your world stays remembered. `hb component disable fun-worlds` and `hb upgrade` take the worlds of hb away again; added ones stay.
 
 - **What you need:** a browser that can draw 3D, on a computer with a graphics card for smooth movement. Nothing of the worlds that come with hb is copied into your project. An added world is, with up to 1 MB.
 - **What you see:** the same facts as on the plain page. The world fills the window, menu and all; **Back to Live** at the top leads back to the page with the menu. Over the world stand the sentence, what needs a look, the last day with its replay, and **Finished work** with the search. Choose a thing in the world to read about it and open its page. **Everything here** lists agents, stations and the landing for the keyboard and for screen readers. **Hide the words** leaves only the world.
@@ -96,7 +101,7 @@ In the pop-up book you also hear a page that turns. Agents that start or stop ma
 - **What it loads and keeps:** the sounds come from `hb ui` on your computer, and only once sound is on. This browser remembers your choice.
 - **A world that a project added** has the same short sounds, and a background when it [names one of the six](ui-fun-worlds.md#from-nothing-to-a-shared-world).
 
-With reduced motion switched on in your system, worlds are told to keep still. The replay of the last day then goes in steps of an hour, so only the background is heard while it plays. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/live?world=_template` opens it. [Write your own world](ui-fun-worlds.md) leads from an empty folder to a world others can add.
+With reduced motion switched on in your system, a remembered world does not open by itself: Live opens as the plain page. A world that you choose, or that the address names, still opens, and worlds are told to keep still. The replay of the last day then goes in steps of an hour, so only the background is heard while it plays. A hidden tab draws nothing. The example world, a start for a world of your own, is not in the list; `/live?world=_template` opens it. [Write your own world](ui-fun-worlds.md) leads from an empty folder to a world others can add.
 
 ## What it does not do
 

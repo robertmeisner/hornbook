@@ -3,19 +3,36 @@
 // fails on FILE and prints paths DH-1 and DH-3 changed; singleTest fails FILE where DH-2's file exists (or always, with
 // BISECT_ALWAYS), prints DH-2's file when it fails, and logs each run. DH-2376: before a merge is named, the file runs at
 // the base twice more. DH-2416: a named task with no link to the failure runs at its merge up to twice more; it is marked
-// possibly flaky only when a rerun there passes.
+// possibly flaky only when a rerun there passes. The prepared three-task lane is made once and put back for each case
+// (DH-3005), without the result, the logs and the hook of the case before; `lfs` and `imports` change its base, so each has its own.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { laneCheck, laneDrop, lanePrep } from '../src/lane.mjs';
 import { git } from './backlog-helpers.mjs';
-import { fixture } from './lane-fixture.mjs';
+import { LANE_ENV, fixture } from './lane-fixture.mjs';
+import { setAside } from './rewind.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
 // A file every commit of the lane holds; the fake singleTest takes it as its test file.
 const FILE = 'app.mjs';
+
+function prepare(p) {
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  return prep;
+}
+let lane3;
+function preparedLane() {
+  if (lane3) lane3.putBack();
+  else {
+    const p = fixture({ third: true }), prep = prepare(p);
+    lane3 = { p, prep, putBack: setAside(p, { env: LANE_ENV }) };
+  }
+  return lane3;
+}
 
 // With `lfs`, the release runs lfs as pointers and the lane's base makes every task's src/dh-N/DH-N.txt LFS-filtered;
 // after the prep merges, the repository's required smudge filter fails unless GIT_LFS_SKIP_SMUDGE=1, as git-lfs with no
@@ -23,9 +40,11 @@ const FILE = 'app.mjs';
 // it fails there; 0 never fails it there. `failOnce`: only the first run alone, the rerun at the lane head, fails.
 // `name`: the name the suite reports as failed, FILE unless a case needs one that is no file. `runner`: every run prints a runner line naming DH-2's file, and a failure prints nothing more. `imports`: the
 // failing file imports DH-2's file by a relative path. `flakyMerge`: at DH-2's merge (DH-2's file present, DH-3's absent)
-// the file fails only on its first run there, counted with a marker file of its own.
-function lane({ single = true, lfs = false, flakyBase = 0, failOnce = false, name = FILE, runner = false, imports = false, flakyMerge = false } = {}) {
-  const p = fixture({ third: true, ...(imports && { base: { [FILE]: "import './src/dh-2/DH-2.txt';\n" } }) });
+// the file fails only on its first run there, counted with a marker file of its own. `silent`: the run at the base exits 1
+// and lists no failure.
+function lane({ single = true, lfs = false, flakyBase = 0, failOnce = false, name = FILE, runner = false, imports = false, flakyMerge = false, silent = false } = {}) {
+  const own = lfs || imports;
+  const { p, prep } = own ? { p: fixture({ third: true, ...(imports && { base: { [FILE]: "import './src/dh-2/DH-2.txt';\n" } }) }) } : preparedLane();
   const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
   fs.writeFileSync(path.join(rel, 'suite.cjs'), `const fs = require('fs');
 fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: ${JSON.stringify(name)}, status: 'failed' }]));
@@ -44,6 +63,7 @@ const fail = !!process.env.BISECT_ALWAYS || (fs.existsSync('src/dh-2/DH-2.txt') 
 fs.appendFileSync(process.env.BISECT_LOG, (atBase ? 'base' : id) + '\\n');
 if (${runner}) console.log('> node test/run.mjs src/dh-2/DH-2.txt ' + id);
 else if (fail) console.log('not ok 1 - src/dh-2/DH-2.txt');
+if (${silent} && atBase) process.exit(1);
 fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id, status: fail ? 'failed' : 'passed' }]));
 process.exit(fail ? 1 : 0);
 `);
@@ -61,8 +81,8 @@ process.exit(fail ? 1 : 0);
     git(p.project, 'commit', '-qm', 'LFS-filtered task files');
     git(p.project, 'push', '-q', 'origin', 'main');
   }
-  const prep = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']);
-  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  if (!own) return { p, prep };
+  const ownPrep = prepare(p);
   if (lfs) {
     const filter = path.join(p.root, 'lfs-filter.cjs'), cmd = (mode) => `"${process.execPath.replaceAll('\\', '/')}" "${filter.replaceAll('\\', '/')}" ${mode}`;
     fs.writeFileSync(filter, `const input = require('fs').readFileSync(0);
@@ -73,7 +93,7 @@ process.stdout.write(input);
     git(p.project, 'config', 'filter.lfs.clean', cmd('clean'));
     git(p.project, 'config', 'filter.lfs.required', 'true');
   }
-  return { p, prep };
+  return { p, prep: ownPrep };
 }
 const runs = () => (fs.existsSync(process.env.BISECT_LOG) ? fs.readFileSync(process.env.BISECT_LOG, 'utf8').trim().split('\n') : []);
 const bisected = (checked) => checked.lines.filter((l) => l.startsWith('bisected:'));
@@ -106,11 +126,7 @@ test('the first failing merge is the suspect', () => {
   assert.deepEqual(runs(), [FILE, 'base', FILE, FILE, 'base', 'base']);
   assert.equal(checked.bisect.possiblyFlaky, undefined);
   assert.equal(checked.lines.filter((l) => l.startsWith('repair: DH-2:') && l.includes('hb task reject DH-2')).length, 1, checked.lines.join('\n'));
-  // The file and the task stay with the lane, also once it is closed.
-  const failedTest = { file: FILE, task: 'DH-2', uncertain: false };
-  assert.deepEqual(kept(p), failedTest);
-  assert.equal(laneDrop(p.project).ok, true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane', prep.lane, 'lane.json'), 'utf8')).result.failedTest, failedTest);
+  assert.deepEqual(kept(p), { file: FILE, task: 'DH-2', uncertain: false });
 });
 
 test('the bisect checks out each commit with the release lfs environment', () => {
@@ -162,6 +178,18 @@ if [ "$2" = "${base}" ]; then echo "checkout refused at the base" >&2; exit 1; f
   assert.deepEqual(kept(p), { file: FILE, task: null, uncertain: false });
   assert.equal(checked.bisect, undefined);
   assert.deepEqual(checked.suspects, ['DH-1', 'DH-3'], checked.lines.join('\n'));
+});
+
+// DH-2350: a run that ends with an error and lists no failure proves nothing about the base, so it is said and not believed.
+test('a run at the base that fails without listing a failure is not taken for a failure there', () => {
+  const { p, prep } = lane({ silent: true });
+  const checked = laneCheck(p.project);
+  const text = checked.lines.join('\n'), base = prep.steps[0].base;
+  assert.equal(checked.ok, false, text);
+  assert.deepEqual([checked.bisect, bisected(checked)], [undefined, []], text);
+  assert.ok(checked.bisectSkipped?.reason.startsWith(`the run of ${FILE} alone at ${base.slice(0, 12)} exited 1 and listed no failure; output `), text);
+  assert.deepEqual(checked.suspects, ['DH-1', 'DH-3'], text);
+  assert.deepEqual(runs(), [FILE, 'base']);
 });
 
 // DH-2376: a file that fails at the base only on a later run names no task. DH-2802: it passed there too, so it is
@@ -270,4 +298,13 @@ test('no singleTest', () => {
   assert.deepEqual(checked.suspects, ['DH-1', 'DH-3'], checked.lines.join('\n'));
   assert.deepEqual([bisected(checked), runs()], [[], []]);
   assert.deepEqual(kept(p), { file: null, task: null, uncertain: false });
+});
+
+test('the failed file and its task stay with the lane once it is dropped', () => {
+  const { p, prep } = lane();
+  assert.equal(laneCheck(p.project).ok, false);
+  const failedTest = { file: FILE, task: 'DH-2', uncertain: false };
+  assert.deepEqual(kept(p), failedTest);
+  assert.equal(laneDrop(p.project).ok, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane', prep.lane, 'lane.json'), 'utf8')).result.failedTest, failedTest);
 });

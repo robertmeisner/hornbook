@@ -17,7 +17,7 @@
 // tile also carries a trend line of six weekly values of the shown cohort, read from three 7-day reports (each giving two
 // weeks), with its first-to-last change as a direction word and a percent of the first value, and a tick per release.
 // DH-2884: one line above the tiles names the group whose runs the numbers cover and its share of all runs; ranCohorts and
-// dashCohort are the one place that says which groups ran and which one is shown, here and on the Overview.
+// dashCohort are the one place that says which groups ran and which one is shown.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,7 @@ import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
 import { ago, chip, details, escapeHtml as esc, howLink, label, panel, problems, table, tabs } from './ui-components.mjs';
 import { duration, money, percent, tokenText, tokens as tokenCount, unitsJoined } from './ui-numbers.mjs';
-import { sideBySide } from './ui-metrics-projects.mjs';
+import { SIDE_STYLE, sideBySide } from './ui-metrics-projects.mjs';
 import { missedBuilds, runRecorded } from './ui-metrics-reasons.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { NOUN } from './ui-workflows.mjs';
@@ -560,7 +560,7 @@ const TILES = [
 ];
 
 // DH-2884: what the marks of activated releases are, with the mark itself, drawn once beside the marks and only with them.
-// Its style is its own, so it looks the same on the Overview.
+// Its style is its own, so it looks the same beside each project of All projects side by side.
 const releaseKey = (marks) => (marks.length ? '<span class="release-key"><svg style="width:2px;height:10px;margin-right:6px;background:var(--warn)" aria-hidden="true"></svg>Release activated</span>' : '');
 
 // how: the manual link for an anchor. DH-2897: above the tiles stands only what their trend's marks are, with its "?".
@@ -651,11 +651,11 @@ function trendLine(t, trend, key, caption = true) {
   return `<figure class="trend"><svg class="trend-line" width="100%" height="${H}" overflow="visible" role="img" aria-label="${esc(t.label)} per week, six weeks">${ticks}${line}${dots}</svg>${caption ? `<figcaption class="trend-finding">${trendFinding(values, t.better)}</figcaption>` : ''}</figure>`;
 }
 
-// DH-1438: one project's six-week trend for the Overview, from the reads the Metrics view keeps. The cohort is the one the
+// DH-1438: one project's six-week trend for All projects side by side, from the reads the Metrics view keeps. The cohort is the one the
 // dashboard opens on in the default report; the three weekly reads are demanded once it is read (DH-1571). Answers `{ title, figures: [{ label, html }], note }`, or `{ line }` when no figure can be drawn.
-// DH-1470: `pending` marks a 7-day report or a weekly read still running; the Overview then draws a placeholder, so the
+// DH-1470: `pending` marks a 7-day report or a weekly read still running; that table then draws a placeholder, so the
 // answer carries only the refresh tag and no sentence (the Metrics view keeps its own note).
-const OVERVIEW_TILES = TILES.filter((t) => t.label === 'Median lead time' || t.label === 'First-pass build rate');
+const SIDE_TILES = TILES.filter((t) => t.label === 'Median lead time' || t.label === 'First-pass build rate');
 export const overviewTrend = (project, read, now, signal) => drawn(project, () => trendOf(project, read, now, signal));
 function trendOf(project, read, now, signal) {
   const entry = cached(project, read, [], signal, now);
@@ -670,12 +670,12 @@ function trendOf(project, read, now, signal) {
   const aged = age.ms >= STALE_MS ? `<p class="trend-note">${age.html}</p>` : '';
   const title = cohortLabel(key, p.cohorts?.find((c) => c.key === key), p.cohorts ?? []).title;
   if (trend.pending) return { pending: true, title, figures: [], note: REFRESH + trend.failed + aged };
-  const figures = trend.read ? OVERVIEW_TILES.map((t) => ({ label: t.label, html: trendLine(t, trend, key) })) : [];
+  const figures = trend.read ? SIDE_TILES.map((t) => ({ label: t.label, html: trendLine(t, trend, key) })) : [];
   const marksKey = figures.length && trend.marks.length ? `<p class="trend-note">${releaseKey(trend.marks)}</p>` : '';
   return { title, figures, note: marksKey + trend.note + aged };
 }
 
-// DH-1470: the Overview's first-pass build rate and cost per task for the last 7 days, from the default report the trend
+// DH-1470: the first-pass build rate and cost per task of the same table for the last 7 days, from the default report the trend
 // reads, for the cohort the dashboard opens on. Leave failed reads cached for the trend to explain.
 const HEADLINE_TILES = ['First-pass build rate', 'Cost per task'].map((label) => TILES.find((t) => t.label === label));
 export const overviewHeadline = (project, read, now, signal) => drawn(project, () => headlineOf(project, read, now, signal));
@@ -792,7 +792,7 @@ function cohortChart(p, how = '') {
 
 // The `provider` view of the build's implement step in the frontier class, one table per effort, at most five rows each.
 const COMPARE = ['--view', 'provider', '--step', 'hornbook-task.implement', '--class', 'frontier'];
-// The Overview's pending Metrics places still reload the page (DH-1748 leaves them as they are).
+// The pending places of All projects side by side still reload the page (DH-1748 leaves them as they are).
 const REFRESH = '<meta http-equiv="refresh" content="5">';
 // DH-1748: the usual time of a read, from the project's newest good read; none before one finished.
 const usual = (project) => (took.has(project) ? ` (usually about ${Math.max(1, Math.round(took.get(project) / 60000))} min)` : '');
@@ -875,7 +875,7 @@ function dashboard(project, p, when, asked, compare, trend, picker) {
   return `<div class="picker dash-cohort">${label('Cohort')}${how('the-model-cohort')}${link(entryOf(key))}${share}${more}</div>${tiles(p, key, trend, how)}${part('metrics-misses', missed.pending, missed.html)}${picker}<div class="dash-charts">${lineChart(p, key, how('the-build-time-chart'))}${barChart(p, key, how('the-build-time-chart'))}</div>${cohortChart(p, how('the-model-cohort'))}${compare}`;
 }
 
-// DH-2959: every project of the panel side by side, as Overview shows it. Another project is read only once somebody opens it.
+// DH-2959: every project of the panel side by side. Another project is read only once somebody opens it.
 function allProjects(project, projects, query, when, read, signal, now) {
   if (projects.length < 2) return '';
   const how = howLink(project.key, 'metrics', 'all-projects-side-by-side'), asked = [...when.params, ['cohort', query.get('cohort')]];
@@ -1090,7 +1090,7 @@ export const METRICS_VIEW = {
   manual: 'metrics',
   icon: ICON,
   help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. It is read-only and computes nothing. The line above the numbers says how old they are and whether a new report is being made. The Cohort line says which runs they cover and how many of all runs of the period; runs without a readable record are not counted. A model setup is unknown when a run names no release, when its release is no longer kept or does not show its models, when the profile it ran with is not recorded, or when a step ran another model or effort than its release sets. All projects side by side, at the end, compares the first-pass rate, the cost per task and the six-week trend of every project; it is read only when you open it.',
-  style: STYLE,
+  style: SIDE_STYLE + STYLE,
   keepOnSwitch: true,
   route({ project, projects = [project], parts, query, ctx, metrics = readMetrics, signal }) {
     if (parts[2] !== 'metrics') return null;

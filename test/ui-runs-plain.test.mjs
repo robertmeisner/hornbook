@@ -1,4 +1,4 @@
-// DH-2932: the Workflows list, a run's page and the Overview say plainly how a run ended, from run journals and run
+// DH-2932: the Workflows list, a run's page and the list of failed attempts say plainly how a run ended, from run journals and run
 // records as `hb run --cancel` and a usage limit leave them; the picture of a silent check opens from the page of its run
 // or landing; and the list gives a title its room. The first cases call the views in this process on fixture folders with
 // a fixed clock, the others ask one page server (ui-runs-plain-shop.mjs), two of them in a headless browser, which are
@@ -8,10 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before, describe } from 'node:test';
 import { statePath } from '../src/names.mjs';
-import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
+import { endedList } from '../src/ui-workflows-failed.mjs';
 import { drawn, findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
-import { noMetrics, noRuns } from './ui-page-helpers.mjs';
+import { noRuns } from './ui-page-helpers.mjs';
 import { LINE_TITLE, LONG_TITLE, NOW_MS, PICTURE, shop } from './ui-runs-plain-shop.mjs';
 import { MIN, T0, box, get, iso, page as read, writeJournal } from './ui-workflow-helpers.mjs';
 
@@ -44,9 +44,9 @@ const route = (project, rest = [], query = '') => WORKFLOWS_VIEW.route({ project
 const listed = (html) => new Map([...html.matchAll(/<tr data-run="([^"]+)"[\s\S]*?<\/tr>/g)].map(([row, run]) => [run, text(/<td class="run-state">([\s\S]*?)<\/td>/.exec(row)?.[1] ?? row)]));
 const badge = (html) => text(/<h1>([\s\S]*?)<\/h1>/.exec(html)[1]);
 const why = (html) => text(/<dt>Why it stopped<\/dt><dd>([\s\S]*?)(?:<details|<\/dd>)/.exec(html)?.[1] ?? '');
-const overview = (project) => OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns }, projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+const ended = (project) => endedList(project, { now: T0, ownRuns: noRuns }, 'failed', async () => ({ tasks: [] }));
 
-test('a run given up while it was paused reads Cancelled in the list, on its page and in the Overview', async () => {
+test('a run given up while it was paused reads Cancelled in the list, on its page and beside the failed attempts', async () => {
   const project = projectOf('given-up', [{ n: 1, ...PAUSED }, { n: 2, ...PAUSED }, { n: 3, ...PAUSED }], [cancelLine(1, 'human:pat', 20), cancelLine(2, 'name not supplied', 30)]);
   const states = listed(await route(project));
   assert.match(states.get(RUN(1)), /Cancelled/, 'given up by a person with a name');
@@ -60,7 +60,7 @@ test('a run given up while it was paused reads Cancelled in the list, on its pag
   assert.match(badge(nameless), /Cancelled$/);
   assert.equal(why(nameless), 'Cancelled; who did it was not recorded.');
   assert.match(badge(waiting), /Paused$/);
-  const page = text(await overview(project));
+  const page = text(await ended(project));
   assert.match(page, /2 cancelled/);
   assert.match(page, /Cancelled · human:pat/);
 });
@@ -87,7 +87,7 @@ test('a run stopped at a usage limit without a name says it was stopped, and one
   assert.match(badge(page), /Cancelled$/);
   assert.match(why(page), /^Cancelled after the step implement had failed: /);
   assert.match(badge(await route(project, ['run', RUN(2)])), /Blocked$/);
-  assert.match(text(await overview(project)), /1 cancelled/);
+  assert.match(text(await ended(project)), /1 cancelled/);
 });
 
 // ---- the served pages ----

@@ -15,7 +15,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 
 const project = { key: 'shop', name: 'Shop' };
-const page = (running, content = '') => shell([project], project, 'overview', content, { views: [], pagePort: 4000, running });
+const page = (running, content = '') => shell([project], project, 'live', content, { views: [], pagePort: 4000, running });
 const CLOCK = '<time class="ticking" datetime="2026-12-09T10:00:00.000Z">1 min 05 s</time>';
 const clockScript = (html) => /<script id="live-clocks">([\s\S]*?)<\/script>/.exec(html)?.[1];
 const style = /<style>([\s\S]*?)<\/style>/.exec(page(0))[1];
@@ -125,7 +125,7 @@ test('the first keyboard stop is Skip to content, and it moves the keyboard past
   if (lookup.error) throw lookup.error;
   const browser = await openBrowser(lookup.binary);
   t.after(() => browser.close());
-  const url = drawnPage('skip.html', '<h1>Overview</h1><p><a id="first" href="#x">first link</a></p>');
+  const url = drawnPage('skip.html', '<h1>Tasks</h1><p><a id="first" href="#x">first link</a></p>');
   for (const width of [1440, 390]) await withPage(browser, url, { width, features }, async ({ sessionId, evaluate }) => {
     const press = async (key, windowsVirtualKeyCode, text) => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode, ...(text && type === 'keyDown' && { text }) }, sessionId); };
     const focus = () => evaluate(`(() => { const e = document.activeElement, b = e.getBoundingClientRect(); return { says: e.textContent.trim(), id: e.id, shown: b.top >= 0 && b.left >= 0 && b.height > 10 && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === e }; })()`);
@@ -144,7 +144,7 @@ test('on a phone a question mark answers a touch in an area of at least 32 by 32
   if (lookup.error) throw lookup.error;
   const browser = await openBrowser(lookup.binary);
   t.after(() => browser.close());
-  const url = drawnPage('mark.html', `<h1>Overview</h1>${howLink('shop', 'overview', 'overview')}<section class="panel"><h2>Running now</h2>${howLink('shop', 'overview', 'running-now')}<p>text</p></section>`);
+  const url = drawnPage('mark.html', `<h1>Tasks</h1>${howLink('shop', 'tasks', 'tasks')}<section class="panel"><h2>Running now</h2>${howLink('shop', 'tasks', 'running-now')}<p>text</p></section>`);
   const area = (width) => withPage(browser, url, { width, features }, ({ evaluate }) => evaluate(`[...document.querySelectorAll('.how-link')].map((e) => {
     const b = e.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
     return { mark: Math.round(b.width), corners: [[-15.5, -15.5], [15.5, -15.5], [-15.5, 15.5], [15.5, 15.5]].filter(([dx, dy]) => document.elementFromPoint(x + dx, y + dy) === e).length };
@@ -172,7 +172,7 @@ test('DH-2966: a figure of the top line that changes moves no word', { skip: loo
   const clear = `Math.min(...[...document.querySelectorAll('.counter')].map((e) => e.getBoundingClientRect().left)) - document.querySelector('.menu-button').getBoundingClientRect().right`;
   const seen = (width, { needsYou, ...more }, later = 0, read = words) => {
     const p = { ...project, needsYou };
-    fs.writeFileSync(file, shell([p], p, 'overview', '<div data-live="x"></div>', { views: [], pagePort: 4000, ...more }));
+    fs.writeFileSync(file, shell([p], p, 'live', '<div data-live="x"></div>', { views: [], pagePort: 4000, ...more }));
     return withPage(browser, pathToFileURL(file).href, { width, features, preload }, ({ evaluate }) => evaluate(`(async () => { ahead = ${later * 1000}; for (const end = Date.now() + 9000; Date.now() < end && !(parseInt(/\\d+/.exec(document.getElementById('live-status').textContent)) >= ${later});) await new Promise((ok) => setTimeout(ok, 20)); return ${read}; })()`));
   };
   // The browser lays out in 1/64 px, so half a pixel is the same place.
@@ -193,7 +193,7 @@ test('DH-2966: a figure of the top line that changes moves no word', { skip: loo
 });
 
 test('DH-2966: the figures of the top line have equal digits and a fixed smallest width', () => {
-  for (const [selector, room] of [['.topbar .fig', /min-width:2ch/], ['.topbar .load-values .fig', /min-width:3ch/], ['.counter', /tabular-nums/], ['.counter.running', /min-width:/], ['.counter.paused', /min-width:/], ['.counter-link[href$="#needs-you"] .counter', /min-width:/]]) {
+  for (const [selector, room] of [['.topbar .fig', /min-width:2ch/], ['.topbar .load-values .fig', /min-width:3ch/], ['.counter', /tabular-nums/], ['.counter.running', /min-width:/], ['.counter.paused', /min-width:/], ['.counter-link:last-child .counter', /min-width:/]]) {
     const body = style.split('}').findLast((r) => r.slice(0, r.indexOf('{')).trim().split(',').includes(selector) && room.test(r));
     assert.ok(body, `${selector} has ${room}`);
   }

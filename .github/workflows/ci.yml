@@ -13,14 +13,42 @@ on:
         default: false
 jobs:
   test:
+    name: test (${{ matrix.os }}, ${{ matrix.part }})
     if: inputs.macos || inputs.full
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ !inputs.full }}
+    # Each system has its own parts, first the jobs of a full run, then those of a Mac-only run. GitHub's free plan runs at
+    # most five macOS jobs and 20 jobs in all at once. scripts/verify-release.mjs reads the first list in exactly this form.
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.full && '["ubuntu-latest","windows-latest","macos-latest"]' || '["macos-latest"]') }}
-        part: [1/5, 2/5, 3/5, 4/5, 5/5]
+        include: >-
+          ${{ fromJSON(inputs.full && '[
+          {"os":"windows-latest","part":"1/10"},
+          {"os":"windows-latest","part":"2/10"},
+          {"os":"windows-latest","part":"3/10"},
+          {"os":"windows-latest","part":"4/10"},
+          {"os":"windows-latest","part":"5/10"},
+          {"os":"windows-latest","part":"6/10"},
+          {"os":"windows-latest","part":"7/10"},
+          {"os":"windows-latest","part":"8/10"},
+          {"os":"windows-latest","part":"9/10"},
+          {"os":"windows-latest","part":"10/10"},
+          {"os":"macos-latest","part":"1/5"},
+          {"os":"macos-latest","part":"2/5"},
+          {"os":"macos-latest","part":"3/5"},
+          {"os":"macos-latest","part":"4/5"},
+          {"os":"macos-latest","part":"5/5"},
+          {"os":"ubuntu-latest","part":"1/3"},
+          {"os":"ubuntu-latest","part":"2/3"},
+          {"os":"ubuntu-latest","part":"3/3"}
+          ]' || '[
+          {"os":"macos-latest","part":"1/5"},
+          {"os":"macos-latest","part":"2/5"},
+          {"os":"macos-latest","part":"3/5"},
+          {"os":"macos-latest","part":"4/5"},
+          {"os":"macos-latest","part":"5/5"}
+          ]') }}
     defaults:
       run:
         shell: bash

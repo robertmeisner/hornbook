@@ -1,4 +1,4 @@
-// DH-2182: the pump line of a project's Overview, from the same read as `hb monitor status` and the brief's pump line,
+// DH-2182: the pump line of a project's Live page, from the same read as `hb monitor status` and the brief's pump line,
 // without the Archon run read (the line names only running, stopped or unknown, so it needs no runs in flight).
 import { readJson } from './util.mjs';
 import { statePath } from './names.mjs';

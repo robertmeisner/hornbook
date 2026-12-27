@@ -1,5 +1,5 @@
 // DH-2917: a click on a run in Workflows opens its step graph in a row of its own right under the run's row, a second
-// click closes it, and every run in progress shows the Overview's strip of its steps. One page server on synthetic runs in
+// click closes it, and every run in progress shows a strip of its steps. One page server on synthetic runs in
 // scratch folders; the drawn cases use a headless browser and real clicks and keys. No model call and no real Archon.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -90,21 +90,19 @@ test('a run whose steps cannot be read says why in its opened row and links its 
   assert.ok(row.includes(`href="${LIST}/run/${id(21)}"`), 'the link to its page');
 });
 
-test('every run in progress has the strip of the Overview under its row once its steps are read, and the list shares that reading', async (t) => {
+test('every run in progress has a strip of its steps under its row once they are read, and the next look shares that reading', async (t) => {
   const f = await shop(t, 'open-strip');
   let html = await page(f.url, LIST);
   assert.deepEqual([1, 2, 3].map((n) => Boolean(strip(html, id(n)))), [true, false, false], 'only the run in the details panel is known at once');
   assert.deepEqual([...f.reads].sort(), [1, 2, 3].map(id), 'the list starts the reading of the others');
-  await eventually(async () => { html = await page(f.url, '/p/shop/overview'); return [1, 2, 3].every((n) => strip(html, id(n))?.includes('2 of 24 steps done')); }, 'the strips of the Overview');
+  await eventually(async () => { html = await page(f.url, LIST); return [1, 2, 3].every((n) => strip(html, id(n))?.includes('2 of 24 steps done')); }, 'the strips of the list');
+  for (const n of [1, 2, 3]) assert.ok(under(html, `run:${id(n)}:0`).startsWith('<tr class="ov-track"'), `run ${n}: right under its row`);
   f.reads.length = 0;
-  const list = await page(f.url, LIST);
-  for (const n of [1, 2, 3]) {
-    assert.equal(strip(list, id(n)), strip(html, id(n)), `run ${n}: the strip of the Overview`);
-    assert.ok(under(list, `run:${id(n)}:0`).startsWith('<tr class="ov-track"'), `run ${n}: right under its row`);
-  }
-  assert.deepEqual(f.reads, [id(1)], 'the list shares the reading of the Overview');
-  const opened = await f.open(`run:${id(2)}:0`);
-  assert.deepEqual([1, 2, 3].map((n) => Boolean(strip(opened, id(n)))), [true, false, true], 'the open row shows its graph in place of the strip');
+  await page(f.url, LIST);
+  assert.deepEqual(f.reads, [id(1)], 'the next look reads only the run of the details panel');
+  let shown;
+  await eventually(async () => { const opened = await f.open(`run:${id(2)}:0`); shown = [1, 2, 3].map((n) => Boolean(strip(opened, id(n)))); return shown[0]; }, 'the strip of the run the details panel no longer shows');
+  assert.deepEqual(shown, [true, false, true], 'the open row shows its graph in place of the strip');
 });
 
 // The page's own refresh runs only when the test calls tick().

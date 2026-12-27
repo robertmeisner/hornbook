@@ -30,14 +30,14 @@ const backOf = (body) => /<main class="main">[\s\S]*?<a href="([^"]*)">Back to [
 
 const STALE = {
   '/nope': { what: 'this page', back: '/' },
-  '/p/nope/overview': { what: 'project nope', back: '/' },
-  '/p/shop/nope': { what: 'this page', back: '/p/shop/overview' },
+  '/p/nope/live': { what: 'project nope', back: '/' },
+  '/p/shop/nope': { what: 'this page', back: '/p/shop/live' },
   '/p/shop/task/DH-999999': { what: 'task DH-999999', back: '/p/shop/tasks' },
   '/p/shop/decision/nope': { what: 'decision nope', back: '/p/shop/decisions' },
   '/p/shop/workflows/def/nope': { what: 'workflow nope', back: '/p/shop/workflows' },
   '/p/shop/workflows/run/not-a-run-id': { what: 'run not-a-run-id', back: '/p/shop/workflows' },
   '/p/shop/workflows/landing/no-lane': { what: 'landing no-lane', back: '/p/shop/workflows' },
-  '/p/shop/open/nope': { what: 'this page', back: '/p/shop/overview' },
+  '/p/shop/open/nope': { what: 'this page', back: '/p/shop/live' },
   '/p/shop/improvements/run/old-run': { what: 'run old-run', back: '/p/shop/improvements' },
 };
 
@@ -58,7 +58,7 @@ test('a stale link answers 404 inside the frame, says what is missing in one wor
       assert.ok(!body.includes(internal), `${address} shows no internal message ${internal}`);
     }
   }
-  const escaped = await get('/p/%3Cb%3Ex/overview');
+  const escaped = await get('/p/%3Cb%3Ex/live');
   assert.equal(escaped.status, 404);
   assert.ok(escaped.body.includes('hb ui cannot find project &lt;b&gt;x.'), 'a name from the address is escaped');
   assert.ok(!escaped.body.includes('<b>x'), 'the raw name never reaches the page');
@@ -68,6 +68,6 @@ test('an address outside every project counts the runs of all projects and links
   const lab = install(shopFixture(), { name: 'lab' });
   const get = await start(t, [lab], { runList: async (dir) => ({ runs: [runObject({ id: '00000001-0000-4000-8000-000000000001', status: 'running', origin: dir, codebase: { id: 'cb1' }, startedAt: 0 })] }) });
   const counter = (body) => /<div class="counters" title="([^"]*)"><a class="counter-link" href="([^"]*)">(.*?)<\/a>/.exec(body)?.slice(1).map((s) => s.replace(/<[^>]*>/g, ''));
-  for (const address of ['/nope', '/p/nope/overview']) assert.deepEqual(counter((await get(address)).body), ['across all projects', '/overview#running-now', '2 runs'], address);
-  assert.deepEqual(counter((await get('/p/lab/nope')).body), ['in lab', '/p/lab/overview#running-now', '1 run'], 'a wrong address in a project keeps that project');
+  for (const address of ['/nope', '/p/nope/live']) assert.deepEqual(counter((await get(address)).body), ['across all projects', '/live#part-agents', '2 runs'], address);
+  assert.deepEqual(counter((await get('/p/lab/nope')).body), ['in lab', '/p/lab/live#part-agents', '1 run'], 'a wrong address in a project keeps that project');
 });

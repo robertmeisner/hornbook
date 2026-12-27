@@ -8,10 +8,12 @@ import { clockOf } from './flow.mjs';
 const SHOWN = 8;
 const STAGE = { idea: 'IDEA', refine: 'REFINING', ready: 'READY', build: 'IMPLEMENTING', review: 'REVIEW', waiting: 'VERIFY', landing: 'VERIFY', accept: 'ACCEPTANCE', done: 'DONE' };
 const count = (n, one) => `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
-const board = (key, station) => (key === null ? '/overview#tasks-per-stage' : page(key, `tasks?layout=board#stage-${STAGE[station]}`));
+// A part of the plain page, as a world draws none; told of all projects, a thing without a page of its own leads there.
+const live = (key, part = '') => `${key === null ? '/live' : page(key, 'live')}?world=plain${part && `#part-${part}`}`;
+const board = (key, station) => (key === null ? live(key, station === 'done' ? 'done' : 'projects') : page(key, `tasks?layout=board#stage-${STAGE[station]}`));
 const own = (project, id) => (project === null ? [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)] : [project, id]);
 const runPage = (key, run) => page(key, `workflows/run/${encodeURIComponent(run)}`);
-const home = (key, name) => (key === null ? '/overview' : page(key, name));
+const setup = (key) => (key === null ? live(key) : page(key, 'setup'));
 const nameOf = (state, station) => state.stations.find((s) => s.key === station)?.name;
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const when = (time) => `${day.format(time)}, ${clockOf(time)}`;
@@ -45,7 +47,7 @@ const ABOUT = {
     if (!s) return null;
     const went = (from) => flows.filter((f) => f[from ? 'to' : 'from'] === id).map((f) => `${f.count} ${from ? 'from' : 'to'} ${nameOf(state, from ? f.from : f.to)}`).join(', '), here = state.agents.filter((a) => a.station === id);
     return {
-      name: s.name, title: s.about, href: id === 'version' ? home(project, 'setup') : id === 'landing' && state.landing ? landingPage(...own(project, state.landing.key)) : board(project, id), tone: '',
+      name: s.name, title: s.about, href: id === 'version' ? setup(project) : id === 'landing' && state.landing ? landingPage(...own(project, state.landing.key)) : board(project, id), tone: '',
       status: id === 'version' ? state.project.release ?? (project === null ? 'No version that all projects use' : 'No version known') : s.known ? count(s.count, 'task') : 'Not on record for this hour',
       lines: [['Came in the last hour', went(true)], ['Went on', went(false)]],
       links: [...here.sort((a, b) => Boolean(b.stopped) - Boolean(a.stopped)).map((a) => ({ id: a.id, words: `${a.stopped ? 'Stopped agent' : 'Agent'}${a.task ? ` on ${a.task}` : ''}` })), ...taskLinks(s.tasks)],
@@ -65,10 +67,10 @@ const ABOUT = {
       lines: [['Test files', l.tests && `${l.tests.done} of ${l.tests.total} passed`], ['Under way', forLong(l.minutes)], ['Left', l.minutesLeft && `about ${minutes(l.minutesLeft)}`]], links: taskLinks(l.tasks),
     };
   },
-  needs: (_, { state, project }) => (state.project.needsYou ? { name: count(state.project.needsYou, 'open question'), title: 'Something waits until a person has answered', href: home(project, 'overview'), status: 'Waits for a person', tone: 'warn' } : null),
+  needs: (_, { state, project }) => (state.project.needsYou ? { name: count(state.project.needsYou, 'open question'), title: 'Something waits until a person has answered', href: live(project, 'first'), status: 'Waits for a person', tone: 'warn' } : null),
   version(id, { state, project, parts }) {
     const users = parts?.map((x) => x.state.project).filter((p) => p.release === id).map((p) => p.name);
-    return { name: id, title: 'A version of hb', href: home(project, 'setup'), status: users?.length ? `In use: ${users.join(', ')}` : id === state.project.release ? 'In use' : 'An earlier one', tone: 'good' };
+    return { name: id, title: 'A version of hb', href: setup(project), status: users?.length ? `In use: ${users.join(', ')}` : id === state.project.release ? 'In use' : 'An earlier one', tone: 'good' };
   },
   day(id, { finished, state, project }) {
     const items = finished.days.find((d) => (d.day ?? '') === id)?.items.filter((x) => !state.past || x.time <= state.time);

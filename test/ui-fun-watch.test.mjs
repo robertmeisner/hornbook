@@ -1,4 +1,4 @@
-// Fun mode tells a change at once and costs the panel no more than its Overview (DH-2888): over the page server with an
+// Fun mode tells a change at once and costs the panel little (DH-2888): over the page server with an
 // injected clock, two seconds after a line, a file or a receipt is on record the next answer holds it, while the kept run
 // list and task list are not read again; a look that finds nothing new starts no process and reads no file.
 import assert from 'node:assert/strict';
@@ -94,7 +94,7 @@ function more(t, time, shop) {
   shop.work(2, 'DH-3', { minutes: 50 });
   connect(t, time, { shop: 1 });
 }
-for (const full of [false, true]) test(`twenty looks within fifteen seconds read no more than one look at the Overview, and a quiet look reads nothing${full ? ', also with the parts of the Overview' : ''}`, async (t) => {
+for (const full of [false, true]) test(`twenty looks within fifteen seconds read each run and the backlog once, and a quiet look reads nothing${full ? ', also with a failed run, a pile-up and a late agent' : ''}`, async (t) => {
   const time = clock(), shop = project('shop', time, { tasks: full ? FULL : TASKS });
   if (full) more(t, time, shop);
   shop.landed('lane-0', ['DH-9'], { tests: 4 });
@@ -104,14 +104,8 @@ for (const full of [false, true]) test(`twenty looks within fifteen seconds read
   const git = [];
   setGitSpawn({ spawn: (cmd, args, opts) => { git.push(args.join(' ')); return childProcess.spawnSync(cmd, args, { ...opts, windowsHide: true }); } });
   t.after(() => setGitSpawn());
-  const other = clock(), shelf = project('shelf', other, { tasks: full ? FULL : TASKS });
-  if (full) more(t, other, shelf);
-  shelf.work(1, 'DH-1');
-  const overview = await serve(t, other, [shelf]);
-  const start = { ...overview.counts };
-  assert.equal((await overview.get('/p/shelf/overview')).status, 200);
-  const cost = Object.fromEntries(Object.keys(start).map((k) => [k, overview.counts[k] - start[k]]));
-
+  // What one opening of the view that was the first page before Live read here.
+  const cost = { runList: 0, runRead: full ? 2 : 1, taskRead: 1 };
   const page = await serve(t, time, [shop]);
   const mine = { ...page.counts };
   if (full) {
@@ -149,7 +143,7 @@ for (const full of [false, true]) test(`twenty looks within fifteen seconds read
     syncBuiltins();
   }
   assert.deepEqual(seen, { spawned: 0, read: [] }, 'a look that finds nothing new');
-  for (const what of ['runList', 'runRead', 'taskRead']) assert.ok(page.counts[what] - mine[what] <= cost[what], `${what}: ${page.counts[what] - mine[what]} for twenty looks, ${cost[what]} for one Overview`);
+  for (const what of ['runList', 'runRead', 'taskRead']) assert.ok(page.counts[what] - mine[what] <= cost[what], `${what}: ${page.counts[what] - mine[what]} for twenty looks, ${cost[what]} allowed`);
   assert.deepEqual(git.filter((line) => /receipts\/\S+\.json|cat-file/.test(line)), [], 'no receipt file is opened');
 });
 

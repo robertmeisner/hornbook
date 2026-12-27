@@ -63,6 +63,7 @@ These rules cover this project only, grant no permission and call for no externa
 
 ## Files and worktrees
 
+- Tell every helper agent you start to borrow this repository's objects (`git clone --shared`) or to use a worktree, never to copy the repository, and to start no disk-heavy trial while a landing check runs. A borrowing copy works only while the repository it borrows from stays: use it for a short trial, never as a copy to keep.
 - A file a run makes for the project, such as a report, and a reference file a task needs are kept in the project, never only in Archon's run records, and never lost ([how](guide/runs.md#workflow-deliverables)).
 - When a task reads DONE or CLOSED, remove its finished runs' worktrees in the same pass as the batch's other closeout. Procedure: Removing finished worktrees. Never remove one by hand (no `git worktree remove --force` or `git worktree prune`), force a removal hb reports as failed, or run a `--yes` form while its listing shows a failed run's worktree you still mean to resume or adopt.
 - The legacy branch `hb/task/DH-2` is frozen once `legacyRetiredHead` is recorded. Before you touch it, Procedure: Legacy integration retirement.

@@ -9,7 +9,9 @@ import { git, stageOf } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
 
-import { COORD, fixture, originMain, checksRun, receipts, message, prepared, pushedWithoutRecord } from './lane-fixture.mjs';
+import { COORD, fixture, originMain, checksRun, receipts, message, reusedLane } from './lane-fixture.mjs';
+
+const { prepared, pushedWithoutRecord } = reusedLane(); // one lane for the file, put back for each case (DH-3005)
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';

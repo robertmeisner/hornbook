@@ -11,11 +11,14 @@ import test from 'node:test';
 import { importCommits, setup, snapshot, task } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi, until } from './ui-page-helpers.mjs';
 import { said } from './ui-fun-fixture.mjs';
+import { hb as clean, outcomeFixture } from './clean-fixture.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { savePreview } from '../src/clean-preview.mjs';
 import { lockPath, statePath } from '../src/names.mjs';
 import * as guideFile from '../src/guide-index.mjs';
 import { dateText } from '../src/ui-components.mjs';
 import { readOrigin, SETUP_VIEW } from '../src/ui-setup.mjs';
+import { worktreeSpace } from '../src/ui-work-facts.mjs';
 import { HARNESS_GITIGNORE, readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const SENTINEL = 'sk-SENTINEL-5f2c9e1a7d';
@@ -425,7 +428,7 @@ test('one help link case: each part holds one How this works link and no guide l
 // DH-1834: the rules of the view's own style, each as its selectors and declarations; nested @container rules are read as rules.
 const styleRules = () => [...SETUP_VIEW.style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, decl]) => ({ sel: sel.split(',').map((x) => x.trim()), decl }));
 
-test('table header case: Setup table headers and card labels use the Overview and Workflows header look, with no upper case, letter spacing or grey band', () => {
+test('table header case: Setup table headers and card labels use the header look of the Workflows list, with no upper case, letter spacing or grey band', () => {
   const rules = styleRules();
   const headers = rules.filter((r) => r.sel.some((x) => /^table\.setup-table (thead )?th$/.test(x) || /td\[data-label\]::before$/.test(x)));
   assert.ok(headers.some((r) => r.sel.includes('table.setup-table thead th')), 'a header rule exists');
@@ -512,7 +515,7 @@ const PROVIDER_PROFILES = { runtime: 'profile-selection', profiles: [
   { id: 'claude-subscription', models: { 'hornbook-task': { implement: SUBSCRIPTION, review: SUBSCRIPTION, fix: SUBSCRIPTION }, 'hornbook-groom': { draft: SUBSCRIPTION }, 'hornbook-adjudicate': { propose: SUBSCRIPTION } } },
 ] };
 const subscriptionDoctor = (name) => ({ ...doctorOf(name), profiles: { status: 'ok', release: 'rel-shop-7', selectable: true, default: 'claude-api', allowed: ['claude-api', 'claude-subscription'], profiles: [
-  { id: 'claude-api', default: true, routes: [{ provider: 'claude', mode: 'api-key', reference: 'CORI_CLAUDE_API_KEY', state: 'unavailable', detail: 'CORI_CLAUDE_API_KEY is not set', reset: null }] },
+  { id: 'claude-api', default: true, routes: [{ provider: 'claude', mode: 'api-key', reference: 'HARBOR_CLAUDE_API_KEY', state: 'unavailable', detail: 'HARBOR_CLAUDE_API_KEY is not set', reset: null }] },
   { id: 'claude-subscription', default: false, routes: [{ provider: 'claude', mode: 'config-dir', reference: '/home/x/.claude-work', state: 'ready', detail: 'signed in', reset: null }] },
 ] } });
 
@@ -525,7 +528,7 @@ test('problems case: the list at the top names the default that cannot run with 
     const body = main((await settled(at('/p/shop/setup'))).body);
     const work = partOf(body, 'work');
     assert.deepEqual(topOf(body), { line: '1 thing needs repair hb doctor gave 1 warning; the command prints it.', entries: [
-      'The default profile claude-api cannot run: its key CORI_CLAUDE_API_KEY is not set. Runs use claude-subscription. A person: to run on claude-api, set CORI_CLAUDE_API_KEY where hb runs.'] });
+      'The default profile claude-api cannot run: its key HARBOR_CLAUDE_API_KEY is not set. Runs use claude-subscription. A person: to run on claude-api, set HARBOR_CLAUDE_API_KEY where hb runs.'] });
     assert.ok(!work.includes('cannot run'), 'the part does not say it again');
     assert.match(text(work), /Runs use the profile claude-subscription, named by the newest run in the run journal\./);
     assert.equal(text(rowOf(work, '<strong>Building</strong>')), 'Building claude opus high claude account /home/x/.claude-work ready');
@@ -533,7 +536,7 @@ test('problems case: the list at the top names the default that cannot run with 
     assert.match(text(partOf(body, 'models')), /Every step, from the profile claude-subscription/);
     const profiles = partOf(body, 'profiles');
     assert.match(text(rowOf(profiles, '/home/x/.claude-work')), /^claude-subscription Used by recent runs CLI sign-in/);
-    assert.match(text(rowOf(profiles, 'CORI_CLAUDE_API_KEY')), /^claude-api Default API key/);
+    assert.match(text(rowOf(profiles, 'HARBOR_CLAUDE_API_KEY')), /^claude-api Default API key/);
   }, { doctor: async (p) => subscriptionDoctor(p.name) });
 });
 
@@ -1140,4 +1143,39 @@ test('DH-2959: Setup says how much space worktrees keep, how old that estimate i
     assert.match(none, /Estimate unavailable\./);
     for (const part of [own, none]) assert.match(part, /hb clean --completed-worktrees-only --save-preview/);
   }, {}, { now: () => new Date(at + 2 * 3600000 + 60000) });
+});
+
+test('the space of worktrees is told from the saved estimate alone, and one that is damaged or of another project is none', async (t) => {
+  const f = outcomeFixture(), file = statePath(f.project, 'retrospective/clean-preview.json');
+  assert.equal(await worktreeSpace(f.project, 0), 'Estimate unavailable.');
+  assert.equal(clean(f, ['--completed-worktrees-only', '--save-preview', '--json']).status, 0);
+  const raw = fs.readFileSync(file, 'utf8'), data = JSON.parse(raw);
+  assert.equal(clean(f, ['--json']).status, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), raw, 'a look at what can be removed saves nothing');
+  const [open, write, scan] = ['open', 'writeFile', 'readdir'].map((name) => t.mock.method(fs.promises, name));
+  assert.match(await worktreeSpace(f.project, data.capturedAt + 120000), /^Successful runs keep 1 worktree, .*2 min ago/);
+  for (const bad of ['{', 'x'.repeat(5000), JSON.stringify({ ...data, project: 'foreign' }), raw.replace('"count": 1', '"count": "<script>unsafe"')]) {
+    fs.writeFileSync(file, bad);
+    assert.equal(await worktreeSpace(f.project, data.capturedAt), 'Estimate unavailable.', bad.slice(0, 60));
+  }
+  assert.ok(open.mock.callCount() > 0);
+  for (const { arguments: [target, flags] } of open.mock.calls) {
+    assert.equal(target, file);
+    assert.equal(flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC), 0);
+  }
+  assert.deepEqual([write.mock.callCount(), scan.mock.callCount()], [0, 0], 'nothing is written and no folder is looked through');
+});
+
+test('saving an estimate through a linked parent folder cannot replace the one of another project', () => {
+  const estimates = { successful: { count: 1, bytes: 42 }, failed: { count: 0, bytes: 0 } }, folder = (name) => fs.mkdtempSync(path.join(TEST_TMP, name));
+  const owner = folder('owner-'), target = statePath(owner, 'retrospective/clean-preview.json');
+  savePreview(owner, estimates);
+  const original = fs.readFileSync(target, 'utf8');
+  for (const parent of ['retrospective', '']) {
+    const other = folder('other-'), link = statePath(other, parent);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(statePath(owner, parent), link, 'junction');
+    assert.throws(() => savePreview(other, estimates), /linked directory/);
+    assert.equal(fs.readFileSync(target, 'utf8'), original);
+  }
 });

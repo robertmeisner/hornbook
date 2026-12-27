@@ -64,8 +64,8 @@ test('criterion 2: with the start report held, the page listens and Tasks answer
   const p = await page(t, 'start-held', { hold: true });
   assert.equal(p.held.length, 1, 'the page listens while its start report read is held');
   // Every other view waits for the start report.
-  let overview = null;
-  fetch(new URL('/p/shop/overview', (await pageUrl(p.out))).toString()).then((r) => r.text()).then((b) => { overview = b; }, (e) => { overview = e; });
+  let other = null;
+  fetch(new URL('/p/shop/workflows', (await pageUrl(p.out))).toString()).then((r) => r.text()).then((b) => { other = b; }, (e) => { other = e; });
   const board = await p.get('/p/shop/tasks?layout=board');
   assert.equal(p.held.length, 1, 'Tasks answered before the start report was released');
   const want = task(p.dir, ['list', '--ref', p.ledger, '--no-fetch', '--json']).tasks.map((x) => x.id).sort();
@@ -77,13 +77,13 @@ test('criterion 2: with the start report held, the page listens and Tasks answer
   assert.ok(board.includes('<meta http-equiv="refresh" content="5">'), 'the page reloads itself');
   const list = await p.get('/p/shop/tasks?layout=list');
   assert.ok(!list.includes('task-row selected'), 'the List selects no task');
-  assert.equal(overview, null, 'the Overview still waits for the start report');
+  assert.equal(other, null, 'Workflows still waits for the start report');
   // DH-2344: the default address draws Links, which also answers while the start report is held.
   assert.match(await p.get('/p/shop/tasks'), /<svg class="conn-graph"/, 'the plain address draws the Links diagram before the release');
   assert.equal(p.held.length, 1, 'and the start report is still held');
   await p.release();
-  await until(() => overview !== null, 'the Overview after the release');
-  assert.ok(typeof overview === 'string' && overview.includes('<main class="main">'), 'the Overview answers after the release');
+  await until(() => other !== null, 'Workflows after the release');
+  assert.ok(typeof other === 'string' && other.includes('<main class="main">'), 'Workflows answers after the release');
   await p.stop();
 });
 

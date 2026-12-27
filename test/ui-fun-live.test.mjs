@@ -33,7 +33,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     return shop;
   }
 
-  // DH-2959: the folder with all that Live took over from the Overview.
+  // DH-2959: a folder with something for every part of Live to tell.
   function whole(shop, time) {
     shop.tasks.push(row('DH-5', 'Kept carts', 'DONE'), ...[11, 12, 13, 14].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY')));
     Object.assign(shop, { needsYou: [{ id: 'DH-2', outcome: 'Acceptance', waitsOn: 'human:robert' }], done: [{ id: 'DH-3', at: time.iso(1), outcome: 'accepted' }],
@@ -55,7 +55,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
       const told = at === 'live' ? ['Projects', 'piles up here', '1 open failed attempt', 'Runs on all systems', 'over usual'] : ['Bottleneck: ', 'piles up here', 'Pump: running', '1 open failed attempt', 'over usual'];
       for (const width of [1440, 390]) await open(page.url + at, { width }, async (see) => {
         const parts = await see(`() => { const text = document.querySelector('.fun-page')?.textContent; if (!text) return null; const day = [...document.querySelectorAll('[data-day]')].at(-1); if (!day) return null; if (!document.querySelector('.fun-opened')) day.click(); if (!/took \\d/.test(document.querySelector('.fun-opened')?.textContent)) return null; const cut = [...document.querySelectorAll('.part-projects *,.fun-opened *')].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline' && !el.closest('.sr')).map((el) => el.outerHTML.slice(0, 120)); return { lost: ${JSON.stringify(told)}.filter((x) => !text.includes(x)), cut }; }`);
-        assert.deepEqual(parts, { lost: [], cut: [] }, `${at} at ${width}: the parts that came from the Overview are there and whole`);
+        assert.deepEqual(parts, { lost: [], cut: [] }, `${at} at ${width}: the parts are there and whole`);
         const seen = await see(() => {
           const strip = document.querySelector('.fun-time'), side = document.querySelector('.sidebar');
           if (!strip) return null;
@@ -86,7 +86,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     }
   });
 
-  test('DH-2966: the ground of Live stands still and still follows scrolling, the Overview keeps its drift, and the marks of the strip stand on whole pixels', async (t) => {
+  test('DH-2966: the ground of Live stands still and still follows scrolling, another view keeps its drift, and the marks of the strip stand on whole pixels', async (t) => {
     const time = clock(Date.now()), page = await serve(t, time, [busy(time)]);
     // What moves each colour field and the streaks: with time (auto) or with scrolling.
     const ground = () => { const parts = [...document.querySelectorAll('.backdrop>:is(.aura,.streaks)')]; return parts.length === 4 && parts.map((el) => { const { animationName, animationTimeline } = getComputedStyle(el), by = animationTimeline.split(', '); return animationName.split(', ').map((name, i) => (name === 'none' ? name : `${name} ${by[i % by.length] === 'auto' ? 'time' : 'scroll'}`)).join(' + '); }); };
@@ -95,7 +95,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
       const lefts = await see(() => { const marks = [...document.querySelectorAll('.fun-marks i')]; return marks.length && marks.map((el) => getComputedStyle(el).left); });
       for (const left of lefts) assert.match(left, /^\d+px$/, `${at}: a mark on a whole pixel`);
     });
-    await open(`${page.url}p/shop/overview`, { width: 1440 }, async (see) => {
+    await open(`${page.url}p/shop/workflows`, { width: 1440 }, async (see) => {
       assert.deepEqual(await see(ground), ['hb-drift time + hb-rise-1 scroll', 'hb-drift time', 'hb-drift time + hb-rise-3 scroll', 'hb-streak time + hb-stretch scroll']);
     });
   });
@@ -208,6 +208,27 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
       release();
       await see(() => { const said = document.querySelector('.counters')?.textContent ?? ''; return /1 need you/.test(said) && !/old/.test(said); });
       assert.deepEqual(await see(kept), { load: true, playing: true, day: true }, 'when the mark has gone and the counter has changed');
+    });
+  });
+
+  test('DH-3004: on the first screen what needs a person comes right after the headline, and the strip does not cover the first waiting task', async (t) => {
+    const time = clock(Date.now()), wait = (id, outcome) => ({ id, outcome, waitsOn: 'human:owner' });
+    const shop = project('shop', time, { tasks: TASKS(), needsYou: [wait('DH-2', 'Acceptance'), wait('DH-4', 'a decision about the colours of the night')] });
+    // A failure of five minutes ago stands there twice: as the run that just failed and as an open failed attempt.
+    shop.ran(30, 'DH-1', { verdict: 'failed', why: 'The price check broke.', from: 30, ago: 5 });
+    shop.work(1, 'DH-3', { minutes: 40 });
+    shop.runs[0].status = 'paused';
+    const page = await serve(t, time, [shop, project('shelf', time)]);
+    for (const width of [1440, 390]) await open(`${page.url}live`, { width }, async (see) => {
+      const seen = await see(() => {
+        const strip = document.querySelector('.fun-time'), first = document.querySelector('.part-first');
+        if (!strip || !first || !document.querySelector('.fun-days,.fun-done-lead')) return null;
+        const box = (el) => el.getBoundingClientRect(), items = [...first.querySelectorAll('.fun-item')];
+        return { kinds: items.map((el) => el.classList[1]), ends: Math.round(box(items.find((el) => el.matches('.waits'))).bottom), strip: Math.round(box(strip).top),
+          next: document.querySelector('.fun-parts').firstElementChild === first, under: document.querySelector('.fun-parts').previousElementSibling.localName, scrolled: scrollY };
+      });
+      assert.deepEqual({ ...seen, ends: 0, strip: 0 }, { kinds: ['failed', 'stopped', 'failed', 'waits', 'waits'], ends: 0, strip: 0, next: true, under: 'h1', scrolled: 0 }, `at ${width}`);
+      assert.ok(seen.ends <= seen.strip, `at ${width}: the first waiting task ends at ${seen.ends}, above the strip at ${seen.strip}`);
     });
   });
 });

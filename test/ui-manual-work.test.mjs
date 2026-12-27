@@ -1,4 +1,4 @@
-// DH-1463: the hb ui manual's pages for Overview, Tasks, Decisions, Documents and Help, and the "How this works" links
+// DH-1463: the hb ui manual's pages for Tasks, Decisions, Documents and Help, and the "How this works" links
 // those views carry. The pages test reads the Markdown shipped under docs/guide/manual/; the links test serves one real
 // fixture project (a task with criteria, an open question, an open finding and review advice, one decision and one
 // committed document) through the page, with a fake console, and follows every link to the manual page it names.
@@ -12,7 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
 import { MANUAL_DIR } from '../src/ui-manual.mjs';
 
-const PAGES = ['overview', 'tasks', 'decisions', 'documents', 'help'];
+const PAGES = ['tasks', 'decisions', 'documents', 'help'];
 const PARTS = ['What it shows', 'The rule', 'How to use it'];
 
 test('each view page has a section per panel, each with what it shows, the rule and how to use it', () => {
@@ -88,7 +88,7 @@ const after = (html, close) => {
   return m && `${m[1]}#${m[2] ?? ''}`;
 };
 
-test('Overview, Tasks, a task, Decisions, a decision, Documents and Help link their title and panels to existing manual sections', async (t) => {
+test('Tasks, a task, Decisions, a decision, Documents and Help link their title and panels to existing manual sections', async (t) => {
   const shop = install(fixture(), { name: 'shop' });
   const out = output();
   startUi(t, [shop], optionsFor(boxFor('manual-work'), out, { signals: new EventEmitter() }));
@@ -98,7 +98,6 @@ test('Overview, Tasks, a task, Decisions, a decision, Documents and Help link th
   assert.ok(decision, 'the fixture decision is listed');
   // [address, the title's closing tag, the title link, the panels' [heading, link]]
   const views = [
-    ['/p/shop/overview', '<h1>Overview</h1>', 'overview#overview', [['Needs you', 'overview#needs-you'], ['Running now', 'overview#running-now'], ['Done, last 24 hours <span class="badge">0</span>', 'overview#done-last-24-hours'], ['Quality and cost', 'overview#quality-and-cost']]],
     ['/p/shop/tasks?layout=board', '<h1>Tasks</h1>', 'tasks#stage-columns', []],
     ['/p/shop/tasks', '<h1>Tasks</h1>', 'connections#the-links-diagram', []],
     ['/p/shop/task/DH-1', '<h2 class="pane-title"[^>]*>DH-1 Task 1</h2>', 'tasks#a-tasks-page', [['Description', 'tasks#description'], ['Open questions', 'tasks#open-questions'], ['Acceptance criteria', 'tasks#acceptance-criteria'], ['Open findings', 'tasks#open-findings'], ['Review advice', 'tasks#review-advice'], ['History', 'tasks#history']]],

@@ -1177,7 +1177,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        first and gives one that comes too late the next number (hb guide numbered-files);
                                        who may: as parallel.additive
   set pumpConfirm true|false           on when unset: hb pump run by a task's PO or a PO delegate confirms an adjudication that
-                                       rejects every finding and records READY; opt out with hb task set pumpConfirm false;
+                                       rejects every finding and records READY, unless the text has parts no independent
+                                       reviewer has read; opt out with hb task set pumpConfirm false;
                                        who may: as the set line above, or a ledger-wide PO delegate; hb brief shows whether
                                        the value is defaulted or stored
   set keepQuotes true|false            on when unset: handover and every command with --person record the person's exact words; false:

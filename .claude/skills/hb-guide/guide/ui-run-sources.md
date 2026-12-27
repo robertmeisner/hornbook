@@ -49,11 +49,19 @@ Use the usual `--project` options for local projects only. Restart the
 dashboard after changing the manifest. Leave both variables unset for
 ordinary local use.
 
-## See them on the overview
+<a id="see-them-on-the-overview"></a>
 
-The project table on **All projects** also says how many runs each connected project has in progress and links to them here ([details](ui-overview.md#projects-on-your-other-system)).
+## See them in Live
 
-When a project is open on this dashboard and also reports from its other system, use its key from the dashboard address (`shop` in `/p/shop/overview`) as the report's project key, with a hyphen for any dot. Its runs then join that project's row. Upper and lower case do not matter. Under any other key it gets a row of its own.
+**Projects** on [Live](ui-fun-mode.md#compare-your-projects) with all projects also says how many runs each connected project has in progress and links to them here.
+
+- **In the row of a project shown here** stand the runs of its other system and the age of the report, such as `1 on Windows 12 s ago`. When two machines report the same system, their nicknames tell them apart, as in `1 on Windows (Studio)`. A report of the system the dashboard itself runs on adds nothing there.
+- **A connected project that is not shown here** has a row of its own, with only its report, since a report holds nothing but runs.
+- **With one project shown**, the same words stand under **Agents at work**.
+- **Which runs count:** running, pending and queued ones. Paused runs stand only on the page described below.
+- **An old or missing report** never gives a number: it reads `Windows report outdated` after three minutes, or `Windows report missing`. If the list of sources itself cannot be used, one line says so.
+
+When a project is open on this dashboard and also reports from its other system, use its key from the dashboard address (`shop` in `/p/shop/live`) as the report's project key, with a hyphen for any dot. Its runs then join that project's row. Upper and lower case do not matter. Under any other key it gets a row of its own.
 
 ## Read the page
 

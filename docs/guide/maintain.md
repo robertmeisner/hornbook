@@ -2,7 +2,7 @@
 
 The read-only `hornbook-maintain` workflow, started by hand with `hb run hornbook-maintain --as <you>`, proposes fixes for what fills the disk and for overdue upkeep, keeps those whose proofs pass and writes `maintenance-report.md`; it changes nothing.
 
-The `hornbook-maintain` workflow finds what fills the disk and which upkeep is overdue, and proposes a fix for each item. Every proposal is measured again by a guard and kept only when its proofs pass, so the report lists only fixes that are safe to apply as written. The run changes nothing: the coordinator reads the report and applies the proposals it accepts. [Workflows explained](../workflows.md#hornbook-maintain-propose-disk-and-upkeep-maintenance) shows its steps.
+The `hornbook-maintain` workflow finds what fills the disk and which upkeep is overdue, and proposes a fix for each item. Every proposal is measured again by a guard and kept only when its proofs pass, so every proposal in the report is safe to apply as written. One section, [Git packing](#when-git-stops-packing), is no proposal: its commands come straight from the readings, and the guard does not prove them. The run changes nothing: the coordinator reads the report and applies the proposals it accepts. [Workflows explained](../workflows.md#hornbook-maintain-propose-disk-and-upkeep-maintenance) shows its steps.
 
 ## Running it
 
@@ -25,7 +25,8 @@ The `evidence` step writes `evidence.json` from read-only reads of the file syst
 | `topWriters` | the ten folders whose files grew most in the last 24 hours |
 | `worktrees` | the linked worktrees, with size, branch and whether git can prune them |
 | `checkTemp`, `agentTemp`, `gitTemp` | Temporary folders of `hb lane check`, of the merge of a single task and of acceptance; Claude Code session folders of this project; git temporary pack files older than an hour |
-| `gitLoose` | loose git objects, for context |
+| `gitLoose` | the number and size of loose git objects, the small files Git normally packs together by itself |
+| `gitPacking` | the two signs that Git's own packing has stopped: an abandoned lock and a pile-up of loose objects ([below](#when-git-stops-packing)) |
 | `releases` | releases that are neither active, previous nor used by a run in progress |
 | `runRecords` | the Archon run artifacts and logs, and the run journal |
 | `processes` | processes of this project left to init, with start time, memory and ports |
@@ -60,7 +61,28 @@ Put an empty file named `.hb-keep` in a folder to keep it and everything below i
 
 ## The report
 
-`maintenance-report.md` is written after the guard, from the kept proposals only. Its first three lines give free disk, hours until full and the bytes the kept proposals would free, with the share in the batch tiers. Then it has one section per kind in tier order, lossless first and judgment last, each row with its target, size, reason and apply command; a kind with more than five rows is folded into one line with its count and total size, and `proposals.json` lists every row with its proofs. After the kinds come the source-fix task proposals, the dropped proposals with their reasons, and any kind of evidence that could not be read.
+`maintenance-report.md` is written after the guard, from the kept proposals only. Its first three lines give free disk, hours until full and the bytes the kept proposals would free, with the share in the batch tiers. Then it has one section per kind in tier order, lossless first and judgment last, each row with its target, size, reason and apply command; a kind with more than five rows is folded into one line with its count and total size, and `proposals.json` lists every row with its proofs. After the kinds comes a `Git packing` section when Git has stopped packing: the script writes it from the evidence, whatever the model proposed, and the guard does not prove its commands. Then come the source-fix task proposals, the dropped proposals with their reasons, and any kind of evidence that could not be read.
+
+## When Git stops packing
+
+Git keeps new work as many small files, its loose objects, and normally packs them together by itself. When that stops, nothing tells you: the files pile up, and everything that copies the project, such as tests and landings, waits longer for the disk. `hb doctor` warns about two signs in any project, and the maintenance report shows the same two in its `Git packing` section. hb only reads: it removes no lock, packs nothing and changes no Git setting.
+
+**An abandoned lock.** A Git program that is cut off, for example by a restart, can leave the file `objects/maintenance.lock` in the repository's Git folder. While it lies there, Git skips its packing and still reports success. hb calls the lock abandoned when it is older than the computer's last start or older than a day, and no running program is seen holding it. The warning says since when it lies there and gives the one command that removes it. On Linux hb looks at the open files of your own programs and says when those of other users could not be checked. On Windows and macOS it cannot look, and says that too. In both cases make sure that no Git program is running before you remove the file.
+
+**A pile-up.** 20,000 loose objects or more count as a pile-up, about three times the number at which Git packs by itself. The warning gives the number and this command for your repository:
+
+```bash
+git -C <project> maintenance run --task=loose-objects
+```
+
+- Remove an abandoned lock first, as the warning says; otherwise the command does nothing and reports success.
+- Run it in a quiet moment, with no build or landing running: it reads and writes a lot.
+- Run it again until the number falls. One run packs at most 50,000 objects, and the small files go only in the run after the one that packed them.
+- It loses nothing, not even work no branch points to. Do not use `git gc` for this: it also removes entries of worktrees and old history.
+
+When hb cannot read the lock or the objects, `hb doctor` says so in a warning of its own, and the report lists `gitPacking` under `Evidence not read`. A folder that is no Git repository gets no line.
+
+To keep the load small, let a trial or a test that needs a copy of the project borrow its objects with `git clone --shared <project> <copy>`, or use a worktree. A borrowing copy works only while the repository it borrows from stays, so never use it for a copy you want to keep.
 
 ## What it never does
 

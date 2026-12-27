@@ -155,7 +155,7 @@ export async function serve(t, time, projects, extra = {}) {
       now: time.now, countMs: 60000,
       runList: async (dir) => { counts.runList += 1; const p = own(dir); if (p.error) throw new Error(p.error); return { runs: structuredClone(p.runs) }; },
       runRead: async () => { counts.runRead += 1; throw new Error('no run state in this test'); },
-      taskRead: async ({ dir }, args) => { counts.taskRead += 1; const p = own(dir); if (args[0] === 'history' && p.history.length) return { history: p.history }; if (args[0] !== 'list' || !p.tasks) throw new Error('not read in this test'); return { tasks: p.tasks }; },
+      taskRead: async ({ dir }, args) => { counts.taskRead += 1; const p = own(dir); if (args[0] === 'history' && p.history.length) return { history: p.history }; if (args[0] !== 'list' || !p.tasks) throw new Error(args[0] === 'show' ? `no task ${args[1]}` : 'not read in this test'); return { tasks: p.tasks }; },
       reportRead: async (p) => ({ ledger: p.ledger, needsYou: own(p.dir).needsYou, waiting: own(p.dir).waiting, done: own(p.dir).done, history: own(p.dir).history }),
       ...extra,
     },

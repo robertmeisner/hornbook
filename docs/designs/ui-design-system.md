@@ -48,7 +48,7 @@ Each palette has one working colour, and a status colour marks only its status.
 
   | Scene | Photos (Light, Dark) | Views | Hue |
   | --- | --- | --- | --- |
-  | figure | `figure-light.webp`, `figure-dark.webp` | Overview | 0deg |
+  | figure | `figure-light.webp`, `figure-dark.webp` | Live | 0deg |
   | trails | `trails-dark.webp` turned, `trails-dark.webp` | Tasks and task pages, Decisions | 30deg |
   | tunnel | `tunnel-dark.webp` turned and tinted, `tunnel-dark.webp` | Workflows and run pages | -50deg |
   | dancer | `dancer-dark.webp` turned, `dancer-dark.webp` | Documents, the Manual, Help | -25deg |

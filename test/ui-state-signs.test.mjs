@@ -68,14 +68,14 @@ test('a paused run shows the paused sign and a running run the running sign in t
   assert.ok(!/class="verdict|\bv-paused\b|\bv-running\b/.test(runs), 'task page: no other verdict style');
 });
 
-test("the Overview's Running now marks a paused run with the paused sign", async (t) => {
+test("the Workflows list marks a paused run with the paused sign", async (t) => {
   const s0 = { checkout: null };
   const listed = () => ({ runs: [{ ...runObject({ id: ID(5), workflow: 'hornbook-task', status: 'paused', startedAt: 4 * MIN, codebase: { id: 'cb1' }, origin: s0.checkout, message: 'Backlog task DH-1 (version x): Task 1' }), current_step_name: 'approve' }] });
   const s = await start(t, { list: async () => listed() });
   s0.checkout = s.checkout;
-  const body = await page(s.url, '/p/shop/overview');
-  const running = body.slice(body.indexOf('id="running-now"')).split('</section>')[0];
-  assert.ok(running.includes(SIGN('paused', 'Paused')), 'Running now: the paused sign');
+  const body = await page(s.url, '/p/shop/workflows');
+  const running = body.slice(body.indexOf(`data-run="${ID(5)}"`)).split('</tr>')[0];
+  assert.ok(running.includes(SIGN('paused', 'Paused')), 'its row: the paused sign');
   assert.ok(!running.includes('v-paused'), 'no other paused style');
 });
 

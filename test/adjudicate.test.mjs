@@ -8,7 +8,8 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { builderIdentity } from '../src/build.mjs';
-import { importHost } from '../src/host.mjs';
+import { hostPath, importHost } from '../src/host.mjs';
+import { hbHere } from './hb-here.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { commitOnTaskBranch, fixtures, gate, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { placeStandIn, standInBytes } from './stand-in-binary.mjs';
@@ -224,21 +225,23 @@ function fakeArchon(p, root, run, prop, subject) {
   const shim = path.join(root, 'archon-shim.cjs');
   const argv = path.join(root, 'archon-argv.jsonl');
   fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } const fs = require('fs'); fs.appendFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)) + '\\n'); process.stdout.write(fs.readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
-  const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
-  const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'buffer', env, windowsHide: true });
+  const caseEnv = { HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+  const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'buffer', env: { ...process.env, ...caseEnv }, windowsHide: true });
+  // The same command in this process, by the retained host that a real start hands the check to.
+  const here = (opts) => hbHere(hostPath(builder, { HB_HOME: home }), { opts, project: p, cwd: process.cwd(), env: caseEnv, encoding: 'buffer' });
   detail();
   const started = () => fs.readFileSync(argv, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((a) => a[0] === 'run'); // argv[1] is the resolved 'workflow' path under node
-  return { hb, detail, started };
+  return { hb, here, detail, started };
 }
 const err = (r) => r.stderr.toString();
 
 describe('hb run with hornbook-adjudicate', () => {
-  test('inspection prints the exact bytes and records nothing; only a matching digest from the coordinator confirms', () => {
+  test('inspection prints the exact bytes and records nothing; only a matching digest from the coordinator confirms', async () => {
     const { project: p, root } = fixtures.tasks(1);
     grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const run = '11111111-2222-3333-4444-555555555555';
     const prop = propose(p, 'task', run);
-    const { hb, detail } = fakeArchon(p, root, run, prop, 'task');
+    const { hb, here, detail } = fakeArchon(p, root, run, prop, 'task');
     const before = tip(p);
     const inspect = hb('--check', run, '--as', 'claude:coord');
     assert.equal(inspect.status, 0, err(inspect));
@@ -258,26 +261,34 @@ describe('hb run with hornbook-adjudicate', () => {
     const later = hb('--check', run, '--as', 'claude:coord');
     assert.ok(later.stdout.equals(prop.bytes));
     assert.equal(tip(p), before, 'the end of a run records nothing');
-    assert.match(err(hb('--check', run, '--as', 'claude:coord', '--digest', 'xyz')), /64-character/);
     const badJson = hb('--check', run, '--as', 'claude:coord', '--digest', 'xyz', '--json');
     assert.equal(badJson.status, 1);
     assert.deepEqual(JSON.parse(badJson.stdout).actionable.references, []);
 
-    assert.match(err(hb('--check', run, '--as', 'claude:coord', '--digest', sha('x'))), /no longer has sha256/);
-    // Both the proposal and a digest stored next to it are replaced after inspection.
+    // Each refused confirmation: what changed after the inspection, the digest or actor given, and the reason.
     const forged = Buffer.from(prop.bytes.toString().replace('the finding is right', 'forged'));
-    fs.writeFileSync(prop.file, forged);
-    fs.writeFileSync(path.join(prop.art, 'proposal.sha256'), sha(forged));
-    assert.match(err(hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest)), /no longer has sha256/);
-    fs.writeFileSync(prop.file, prop.bytes);
-    for (const [over, why] of [[{ status: 'failed' }, /failed/], [{ status: 'paused' }, /paused/], [{ nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'failed' }] }, /gate final-gate is failed/], [{ workflow_name: 'hornbook-groom' }, /confirms only hornbook-adjudicate/], [{ user_message: 'DH-1' }, /no "<task> <subject>" message/]]) {
-      detail(over);
-      const r = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
-      assert.equal(r.status, 1);
-      assert.match(err(r), why);
+    const refused = [
+      ['a malformed digest', {}, { digest: 'xyz' }, /64-character/],
+      ['another digest', {}, { digest: sha('x') }, /no longer has sha256/],
+      // Both the proposal and a digest stored next to it are replaced after inspection.
+      ['a replaced proposal', { proposal: forged }, {}, /no longer has sha256/],
+      ['a failed run', { detail: { status: 'failed' } }, {}, /failed/],
+      ['a paused run', { detail: { status: 'paused' } }, {}, /paused/],
+      ['a failed final gate', { detail: { nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'failed' }] } }, {}, /gate final-gate is failed/],
+      ['another workflow', { detail: { workflow_name: 'hornbook-groom' } }, {}, /confirms only hornbook-adjudicate/],
+      ['a message without a subject', { detail: { user_message: 'DH-1' } }, {}, /no "<task> <subject>" message/],
+      ['another actor', {}, { as: 'codex:w1' }, /codex:w1 is not the coordinator/],
+    ];
+    for (const [name, changed, given, why] of refused) {
+      fs.writeFileSync(prop.file, changed.proposal ?? prop.bytes);
+      if (changed.proposal) fs.writeFileSync(path.join(prop.art, 'proposal.sha256'), sha(changed.proposal));
+      detail(changed.detail);
+      const r = await here({ check: run, as: 'claude:coord', digest: prop.digest, ...given });
+      assert.equal(r.status, 1, name);
+      assert.match(err(r), why, name);
     }
+    fs.writeFileSync(prop.file, prop.bytes);
     detail();
-    assert.match(err(hb('--check', run, '--as', 'codex:w1', '--digest', prop.digest)), /codex:w1 is not the coordinator/);
     assert.equal(tip(p), before, 'no refusal wrote anything');
     const ok = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
     const confirmed = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest, '--json');

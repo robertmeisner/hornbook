@@ -22,8 +22,6 @@ const GUIDE = path.join(DOCS, 'guide.md');
 const index = () => guideFile.guideIndex(read(GUIDE), readTopics(ROOT));
 // DH-1462: the hb ui manual's own pages, served by the page from the package and not part of the guide skill.
 const MANUAL = 'manual';
-// Anchors that dangled before the guide was split; fixing them is another task.
-const DANGLING = new Set(['#no-tests', '#what-guards-a-codex-step']);
 
 // The lines outside code fences with their 1-based numbers; `noCode` also blanks inline code, where a link is only text.
 function prose(text, noCode = false) {
@@ -72,7 +70,7 @@ test('every relative link in the README and the docs reaches an existing file an
         const to = rel ? path.resolve(path.dirname(file), rel) : file;
         const where = `${path.relative(ROOT, file)}:${no} ${target}`;
         if (!fs.existsSync(to)) problems.push(`${where}: no such file`);
-        else if (anchor !== undefined && to.endsWith('.md') && !DANGLING.has(`#${anchor}`) && !anchorsOf(to).has(anchor)) problems.push(`${where}: no such heading in ${path.relative(ROOT, to)}`);
+        else if (anchor !== undefined && to.endsWith('.md') && !anchorsOf(to).has(anchor)) problems.push(`${where}: no such heading in ${path.relative(ROOT, to)}`);
       }
     }
   }

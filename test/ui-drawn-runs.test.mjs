@@ -2,7 +2,7 @@
 // with the rules of test/ui-drawn.test.mjs (hb ui inspect's and the helper's own four). The page serves the run fixture of
 // test/ui-run-detail-helpers.mjs, whose failed run logs a long one-line command and whose cancelled run's problem opens
 // with an unbreakable checks key (the DH-1739 fault), against a stub console: no network, no real Archon and no model call.
-// Without a browser the drawn cases are skipped with the lookup's reason. DH-2760: "the failed attempts of the Overview fit
+// Without a browser the drawn cases are skipped with the lookup's reason. DH-2760: "the failed runs of Workflows fit
 // their panel in a window 1280 px wide, so no reason is cut off" measures that list with a long outcome. DH-2743: a step
 // name in the lists of running work stays in whole words, on a page of its own project, and the tables of a run page show
 // each fact on a narrow window without a sideways scroll.
@@ -31,7 +31,7 @@ const PAGES = [
   ['Paused run page', `/p/shop/workflows/run/${ID(8)}`],
   ['Finished run page', `/p/shop/workflows/run/${ID(9)}`],
   ['fixture-build definition page', '/p/shop/workflows/def/fixture-build'],
-  ['Overview', '/p/shop/overview'],
+  ['Workflows, its failed runs', '/p/shop/workflows?ended=failed'],
 ];
 
 // One browser and one page for the file. A missing browser skips the drawn cases with its reason; a HB_TEST_UI_BROWSER
@@ -62,14 +62,14 @@ describe('the pages that show runs, drawn', { skip }, () => {
     });
   }
 
-  test('the failed attempts of the Overview fit their panel in a window 1280 px wide, so no reason is cut off', async () => {
+  test('the failed runs of Workflows fit their panel in a window 1280 px wide, so no reason is cut off', async () => {
     // It shares the failed run's record, which fills its Step and Started cells.
     const run = ID(10), cause = 'the acceptance criteria changed while the run was building, so its result would not have counted for the task';
     fs.appendFileSync(statePath(f.dir, 'runs.jsonl'), [
       { launch: 'l10', run, workflow: 'hornbook-task', task: 'DH-1' },
       { run, workflow: 'hornbook-task', task: 'DH-1', verdict: 'failed', cause, cancelledBy: 'claude:shop-coordinator', at: iso(600000), artifacts: f.failed.art },
     ].map((row) => `${JSON.stringify(row)}\n`).join(''));
-    const list = await inPage(browser, new URL('/p/shop/overview', f.url).toString(), { width: 1280, scheme: 'light' }, () => {
+    const list = await inPage(browser, new URL('/p/shop/workflows?ended=failed', f.url).toString(), { width: 1280, scheme: 'light' }, () => {
       const table = document.querySelector('tr.ov-failed').closest('table'), panel = table.parentElement;
       const hides = (el) => getComputedStyle(el).overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1;
       return { columns: table.querySelectorAll('th').length, needs: panel.scrollWidth, has: panel.clientWidth, text: table.innerText.replace(/\s+/g, ' '),
@@ -81,7 +81,7 @@ describe('the pages that show runs, drawn', { skip }, () => {
     assert.deepEqual(list.cut, [], 'every cell shows its whole text');
   });
 
-  test('a step name breaks only after its hyphens in both lists of running work, and the lists fit their panels', async (t) => {
+  test('a step name breaks only after its hyphens in the list of running work, and the list fits its panel', async (t) => {
     const b = box('names'), p = setup(2);
     const titles = ['Every page of the shop shows its prices in the currency of the visitor', 'The nightly stock report names each article that runs short'];
     titles.forEach((title, i) => refine(p.project, `DH-${i + 1}`, 'claude:coord', { title }));
@@ -97,7 +97,7 @@ describe('the pages that show runs, drawn', { skip }, () => {
       runList: async () => ({ runs: [running(21, 'hornbook-task', 'implement-iteration-1'), running(22, 'nightly-stock-report', 'independent-review')] }) } }));
     const url = await readyUrl(out);
     const problems = [];
-    for (const view of ['overview', 'workflows']) for (const width of [1280, 1366, 1440]) {
+    for (const view of ['workflows']) for (const width of [1280, 1366, 1440]) {
       const found = await inPage(browser, new URL(`/p/shop/${view}`, url).toString(), { width, scheme: 'light' }, () => {
         const steps = ['implement-iteration-1', 'independent-review'], bad = [];
         for (const step of steps) {

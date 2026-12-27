@@ -1,6 +1,6 @@
 # Live
 
-Live shows all work as it happens: what every agent is doing now, what needs you and how tasks move on. It stands right under Overview in the menu and opens at `/p/<project>/live` for one project and at `/live` for all of them; choose another project in the menu and you stay on Live. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+Live shows all work as it happens: what every agent is doing now, what needs you and how tasks move on. It is the page `hb ui` opens on and the first in the menu, at `/p/<project>/live` for one project and at `/live` for all of them; choose another project in the menu and you stay on Live. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## The sentence and what to look at first
 
@@ -10,11 +10,19 @@ One sentence says how many agents are at work, whether something is landing, and
 
 ### The rule
 
-The number of tasks ready to be built is the number at the station Ready. Agents that somebody talks to outside a workflow do not show on this page. A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. It stays among the open ones for 24 hours, until its task passes later, runs again, is done or is closed; a run somebody cancelled is never one of them. What waits for a person is the same list as Needs you on the [Overview](overview.md). A task there that waits for its check after the landing says so: `DH-2 waits for its check after landing (#2): walk the export page on staging`. While such a check waits for its time, the task is not on the list. What cannot be read is named here, and nothing is guessed in its place.
+The number of tasks ready to be built is the number at the station Ready. Agents that somebody talks to outside a workflow do not show on this page. A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. It stays among the open ones for 24 hours, until its task passes later, runs again, is done or is closed; a run somebody cancelled is never one of them. What cannot be read is named here, and nothing is guessed in its place.
+
+What waits for a person comes from the project's backlog. A finished or closed task never waits. An open task stands here once for each of these, when a person, or nobody yet, holds the role it waits on:
+
+- **Answer groom question:** a question that must be answered before the task can go on. It waits for the task's owner.
+- **Approve READY:** a task in refinement that misses only the product owner's approval to pass the [gate](glossary.md#gate) into [READY](glossary.md#ready).
+- **Accept result:** a task at [ACCEPTANCE](glossary.md#acceptance), which waits for its owner, or its check after the landing.
+
+A task that waits for its check after the landing says so: `DH-2 waits for its check after landing (#2): walk the export page on staging`. While such a check waits for its time, the task is not on the list; its card on Tasks says until when. What waits for an agent is not here but on the [Tasks board](tasks.md), under With agents. The sign for pictures, sound or video looks at the last 16 runs of the task; it does not promise that the file is still there.
 
 ### How to use it
 
-Start with the first item. A click opens the run, the landing or the task it is about. The number of open failures opens the list of exactly these runs, each with its reason, in [Workflows](workflows.md#what-failed-or-was-cancelled).
+Start with the first item. A click opens the run, the landing or the task it is about. Read there what is asked, then give your answer in the chat with the coordinator, who records it; the page itself changes nothing. `hb report` prints the same list in a terminal. The number of open failures opens the list of exactly these runs, each with its reason, in [Workflows](workflows.md#what-failed-or-was-cancelled).
 
 ## Agents at work
 
@@ -60,7 +68,7 @@ With all projects shown, one row for each: the tasks that wait for a person, the
 
 ### The rule
 
-The numbers are those of the [Overview](overview.md). Two checkouts of one backlog each tell their runs, and the first one tells the tasks for both. What cannot be read reads `not known` or says so in words, never 0. A report that is missing or more than three minutes old gives no number. In a replay of the last day this part is one line, since no record keeps how the projects compared then.
+The tasks come from each project's backlog, the runs from Archon's run list, and the open landing from hb's own record of it. What was finished in the last 24 hours counts the tasks whose latest decision by their owner is an acceptance in that time. Two checkouts of one backlog each tell their runs, and the first one tells the tasks for both. What cannot be read reads `not known` or says so in words, never 0. A report that is missing or more than three minutes old gives no number. In a replay of the last day this part is one line, since no record keeps how the projects compared then.
 
 ### How to use it
 

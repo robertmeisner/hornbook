@@ -226,7 +226,7 @@ export function runsCard(project, taskId, history, ctx, journal = readJournal(pr
   const known = new Set(rows.map((r) => r.run));
   const all = [...rows, ...historyRuns(history).filter((r) => !known.has(r.run))]
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
-  // DH-1766: the same six-cell row as the Workflows list and the Overview's Running now (src/ui-run-row.mjs).
+  // DH-1766: the same six-cell row as the Workflows list (src/ui-run-row.mjs).
   return `<section><h2>Workflow runs</h2>${taskRunsTable(project, all.map((r) => settledRow(r)), ctx?.now ?? Date.now())}<p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
@@ -542,7 +542,7 @@ export const ESC_SCRIPT = `document.addEventListener('keydown', (e) => {
   if (close) { e.preventDefault(); close.click(); }
 });`;
 
-// DH-1982: the open landing's recorded state; shortcut: an unreadable state shows no landing cards, as the Overview
+// DH-1982: the open landing's recorded state; shortcut: an unreadable state shows no landing cards, as Live
 // already names why.
 function openLane(project) {
   try { return project.dir ? laneState(project.dir) : null; } catch { return null; }
@@ -595,7 +595,7 @@ export const TASKS_VIEW = {
     // cards without them, as the top bar's counter already names it. While the start report runs (the start's warm reads
     // of every project, DH-1285) none is read: the page reloads itself and reads them then.
     // DH-1982: the list reads them too for its Running now group, with or without a pane, and both layouts read the open
-    // landing's recorded state, as the Overview and the landing page do.
+    // landing's recorded state, as Live and the landing page do.
     // DH-2371: the Links layout reads its cards' run states from the same list, with no console.
     const own = !loading && ctx?.ownRuns ? ctx.ownRuns(project) : null;
     const journal = readJournal(project.dir);

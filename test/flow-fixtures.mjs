@@ -1,4 +1,4 @@
-// DH-1757's in-memory flow fixture, shared by hb brief's flow test and the Overview's Flow row test (DH-1760): receipt
+// DH-1757's in-memory flow fixture, shared by hb brief's flow test and the flow tests of hb ui (DH-1760): receipt
 // rows at fixed hours before an injected NOW, and task lists per stage.
 export const NOW = '2026-12-09T12:00:00.000Z';
 const HOUR = 3600 * 1000;

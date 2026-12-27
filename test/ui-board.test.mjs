@@ -83,7 +83,7 @@ test('the nav links Tasks and no Board or Backlog, Help describes the board, and
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
   const first = await fetch(url, { redirect: 'manual' });
-  assert.equal(first.headers.get('location'), '/p/shop/overview', 'the page opens on the Overview (DH-1284)');
+  assert.equal(first.headers.get('location'), '/p/shop/live', 'the page opens on Live (DH-3004)');
   const board = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   const nav = /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/.exec(board)[1];
   assert.match(nav, /<a class="section-link on" href="\/p\/shop\/tasks"><svg[\s\S]*?<\/svg> Tasks<\/a>/, 'the nav links Tasks, current');

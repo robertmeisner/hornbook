@@ -36,6 +36,7 @@ Until December 2026 these origins stood beside each rule. DH-2971 moved them her
 - **Shipped guidance serves every kind of project.** Writing, research, design, planning and data work are kept in git too. The policy's Lean code line, the hb-engineering and hb-testing skills and the Kind-of-work paragraph of the hornbook-task prompts show how a rule says that it holds only for code or tests. Set by `human:robert` in the Claude Code desktop coordinator session on 2026-12-03. Tracked by DH-1436.
 - **Every role knows the rules that make hb work best.** Set by `human:robert` in the Claude Code desktop coordinator session on 2026-12-18: product owners, implementers and reviewers should know the rules on splitting code and structuring tests. Tracked by DH-2365.
 - **Apply `hb-testing` here and in the shipped skills.** Set by `human:robert` in the Hornbook Codex coordination chat on 2026-12-20, as delivery speeds up. Tracked by DH-2485.
+- **Each behaviour is tested once, and tests are joined only with proof.** Set by `human:robert` in the coordinator's chat on 2026-12-26: tests are designed so that they cover the behaviour without many runs of the same thing, and every failure caught before is still caught. Almost every change added tests and almost none joined any, about 240 new test files a week. The rule took the place of an example and a few sentences that DH-2485 had put into hb-testing. Tracked by DH-3003.
 
 ### Judgement
 
@@ -113,6 +114,7 @@ The hb-coordinator skill states these duties with their steps and limits:
 
 ### Files and worktrees
 
+- **Helper agents borrow the repository.** Set by the coordinator on 2026-12-26 after the speed study the owner asked for: an abandoned lock file had stopped Git's own packing for a week, 82,058 loose objects (2.4 GB) had piled up, and every copy of the repository made landings wait for the disk. Tracked by DH-3000.
 - **Project deliverables are kept in the project.** Set by `human:robert` in the Hornbook Codex coordinator chat on 2026-12-05. Tracked by DH-1586.
 - **Finished worktrees are removed.** Set by `human:robert` in the Hornbook Codex project chat on 2026-12-05. Tracked by DH-1568.
 - **The retirement of the legacy integration branch.** Tracked by DH-185; the helper came with DH-888 and its `--unless-retired` behaviour with DH-890.

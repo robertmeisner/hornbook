@@ -412,13 +412,28 @@ test('deferred setup retry requires a controlled failure when the owner start is
   assert.equal(r.run(['approved', r.out], 'approved').status, 0);
 });
 
-// Model a Windows setup that has exited with both pipes closed. The worker's helper has already exited too.
-for (const orphan of [true, false]) test('Windows deferred setup with ' + (orphan ? 'an orphan worker' : 'an empty corrected argument'), { skip: process.platform !== 'linux' }, (t) => {
+// Model a failed Windows setup and what each look at the computer's processes shows after it: `looks` holds the rows
+// [pid, parent, start, name] beside the gate and its query; the last entry answers every later look too, null is a failed
+// query. The clock stands still except for the pauses between two looks, and no pause waits for real.
+const children = Array.from({ length: 12 }, (_, i) => [900011 + i, 900002, 130 + i, `child-${i + 1}.exe`]);
+for (const { name, looks, refusal, times, open = false, corrected = ['node', 'check.cjs', 'setup'] } of [
+  { name: 'an empty corrected argument', looks: [[]], times: [0], corrected: ['node', '-e', ''] },
+  { name: 'a stray that ends before the next look', looks: [[[900002, 900003, 110, 'stray.exe']], []], times: [0, 1000] },
+  { name: 'an orphan worker whose children stay', looks: [[[900002, 900003, 110, 'worker.exe']], children],
+    times: Array.from({ length: 11 }, (_, i) => i * 1000), refusal: new RegExp(`: ${children.slice(0, 10).map(([pid, , , n]) => `${n} \\(pid ${pid}\\)`).join(', ')} and 2 more$`, 'm') },
+  { name: 'a look without an answer', looks: [null, []], times: [0], refusal: /hb could not find out what still runs/ },
+  { name: 'a program that holds its output open', looks: [[[900002, 900003, 110, 'holder.exe']], []], times: [0], open: true,
+    refusal: /output was still open.*holder\.exe \(pid 900002\)/ },
+]) test('Windows deferred setup with ' + name, { skip: process.platform !== 'linux' }, (t) => {
   const preload = `import cp from 'node:child_process';
     import { syncBuiltinESMExports } from 'node:module';
     import fs from 'node:fs';
     Object.defineProperty(process, 'platform', { value: 'win32' });
     process.env.SystemRoot = 'C:\\\\Windows';
+    let clock = 0;
+    performance.now = () => clock;
+    Atomics.wait = (array, index, value, ms) => { clock += ms; return 'timed-out'; };
+    const looks = ${JSON.stringify(looks)};
     const original = cp.spawnSync;
     cp.spawnSync = function spawnSync(cmd, args, opts) {
       if (!cmd.endsWith('powershell.exe')) {
@@ -427,36 +442,44 @@ for (const orphan of [true, false]) test('Windows deferred setup with ' + (orpha
       }
       const script = args.at(-1);
       if (!cmd.endsWith('System32/WindowsPowerShell/v1.0/powershell.exe') ||
-        !opts.timeout || !opts.maxBuffer || !script.includes('Win32_Process')) throw new Error('unexpected probe');
-      const rows = [[process.pid, 1, 100], [900001, process.pid, 120]];
-      if (${orphan}) rows.push([900002, 900003, 110]);
-      fs.writeFileSync('art/probed', 'yes');
-      return { pid: 900001, status: 0, stderr: '', stdout: script.includes('WHERE ParentProcessId=') ? 'ended' : JSON.stringify(rows) };
+        opts.timeout !== 5000 || !opts.maxBuffer || !script.includes('Win32_Process')) throw new Error('unexpected probe');
+      fs.appendFileSync('art/probed', clock + '\\n');
+      const extra = looks.length > 1 ? looks.shift() : looks[0];
+      if (!extra) return { pid: 900001, status: 1, stderr: 'no answer', stdout: '' };
+      // The names come only when the query asks for them, and in base64 as it writes them.
+      const rows = [[process.pid, 1, 100, 'node.exe'], [900001, process.pid, 120, 'powershell.exe'], ...extra]
+        .map(([pid, parent, start, name]) => /SELECT [^"]*\\bName\\b/.test(script) ? [pid, parent, start, Buffer.from(name).toString('base64')] : [pid, parent, start]);
+      return { pid: 900001, status: 0, stderr: '', stdout: JSON.stringify(rows) };
     };
     syncBuiltinESMExports();`;
   const r = retryFixture(t, ['--import', 'data:text/javascript,' + encodeURIComponent(preload)]);
   json(path.join(r.shared, 'checks.json'), { first: ['node', 'check.cjs', 'first'], second: ['node', 'check.cjs', 'second'] });
   r.prepare('deferred');
   fs.writeFileSync(r.resume, '');
-  const config = path.join(r.shared, 'check-setup.json');
-  json(config, ['node', '-e', "process.argv[2]='setup';require('./check.cjs');process.exit(3)"]);
+  const config = path.join(r.shared, 'check-setup.json'), holder = path.join(r.dir, 'holder');
+  // A real program that keeps the setup's output past the time the gate reads on; the test ends it before the retry.
+  const leave = `const held=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:['ignore','inherit','inherit'],detached:true,windowsHide:true});require('fs').writeFileSync(${JSON.stringify(holder)},String(held.pid));`;
+  json(config, ['node', '-e', `${open ? leave : ''}process.argv[2]='setup';require('./check.cjs');process.exit(3)`]);
   const failed = r.body('deferred');
+  if (open) process.kill(Number(fs.readFileSync(holder, 'utf8')), 'SIGKILL');
   assert.match(failed.stderr, /FAIL setup/);
-  assert.equal(fs.readFileSync(path.join(r.out, 'probed'), 'utf8'), 'yes');
   const snapshot = () => fs.readdirSync(r.post).map(name => [name, fs.readFileSync(path.join(r.post, name))]);
   const before = snapshot();
-  json(config, orphan ? ['node', 'check.cjs', 'setup'] : ['node', '-e', '']);
+  json(config, corrected);
   const retry = r.body('deferred');
-  if (orphan) {
+  if (refusal) {
     assert.equal(retry.status, 1, retry.stdout);
     assert.deepEqual(snapshot(), before);
     assert.equal(fs.readFileSync(r.order, 'utf8'), 'setup\n');
+    assert.match(retry.stderr, /cannot retry: attempt owner or check tree is live or unknown/);
+    assert.match(retry.stderr, refusal);
   } else {
     assert.equal(retry.status, 0, retry.stderr);
     assert.equal(retry.stdout, 'skip\n');
-    assert.equal(fs.readFileSync(r.order, 'utf8'), 'setup\nfirst\nsecond\n');
+    assert.equal(fs.readFileSync(r.order, 'utf8'), corrected.includes('setup') ? 'setup\nsetup\nfirst\nsecond\n' : 'setup\nfirst\nsecond\n');
     assert.equal(r.run(['approved', r.out], 'approved').status, 0);
   }
+  assert.deepEqual(fs.readFileSync(path.join(r.out, 'probed'), 'utf8').trim().split('\n').map(Number), times);
 });
 
 test('interrupted post-fix refuses unsafe replay without rewriting evidence or running checks', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {

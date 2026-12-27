@@ -11,7 +11,7 @@ const values = (style) => [...style.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]).
 
 test('no view style holds a raw hex, rgb or hsl colour', () => {
   const styled = REGISTERED.filter((v) => v.style);
-  assert.ok(styled.length >= 9, 'the views carry their styles');
+  assert.ok(styled.length >= 8, 'the views carry their styles');
   for (const v of styled) {
     const raw = values(v.style).match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi) ?? [];
     assert.deepEqual(raw, [], `${v.id}: raw colours in its style`);
@@ -114,15 +114,13 @@ function reportAll(views) {
 // holds them. This list may only shrink: a new rule is scoped with a class or id of its own view instead of added here,
 // and a rule cleaned up later leaves its entry.
 const KNOWN = {
-  overview: ['.ov-nowrap', '.ov-usual'],
   tasks: ['.timeline .tl-stage', '.timeline .tl-stage::before', '.timeline .tl-heading', '.tl-entry.mark',
     'details.question>summary'],
   workflows: ['.sub', 'details.fold', '.when time[title]', '.dash', '.bar'],
   docs: ['.doc', '.doc::before', '.doc>:first-child', '.doc h1', '.doc h2', '.doc h3', '.doc h4', '.doc h5', '.doc h6', '.doc h2::after',
     '.doc p', '.doc ul', '.doc ol', '.doc blockquote', '.doc pre', '.doc code', '.doc pre code', '.doc table', '.doc th', '.doc td',
     '.doc hr', '.doc-unlinked'],
-  metrics: ['p.more', '.panel', '.panel .question', '.finding', '.panel .finding', '.trend-line', '.trend-series',
-    '.trend-point', '.trend-release', '.trend-finding', '.trend-note'],
+  metrics: ['p.more', '.panel', '.panel .question', '.finding', '.panel .finding'],
   help: ['.help-inner>h2::after'],
 };
 

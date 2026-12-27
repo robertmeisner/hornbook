@@ -10,7 +10,7 @@ import { hostLoadHtml } from '../src/host-load.mjs';
 import { parse } from './ui-live-dom.mjs';
 
 const project = { key: 'shop', name: 'Shop', needsYou: [{ id: 'DH-1' }] };
-const page = (content, running = 1, hostLoad = null) => shell([project], project, 'overview', content, { views: [], pagePort: 4000, running, hostLoad });
+const page = (content, running = 1, hostLoad = null) => shell([project], project, 'tasks', content, { views: [], pagePort: 4000, running, hostLoad });
 const scriptOf = (html) => /<script id="live-update">([\s\S]*?)<\/script>/.exec(html)?.[1];
 const style = /<style>([\s\S]*?)<\/style>/.exec(page('<div data-live="x"></div>'))[1];
 // The stub parses markup only: the page's scripts, styles and comments are dropped first.
@@ -20,7 +20,7 @@ const markup = (html) => parse(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, 
 // HTTP status, `fail` makes it reject and `hostLoad` is the page's own reading. Returns the document, the captured timers
 // and calls, `reply` (whose `answer` a test may change between updates) and `tick`, which fires the 15-second timer and
 // waits for its update.
-function live(content, { answer = '', status = 200, fail = false, href = 'http://127.0.0.1:4000/p/shop/overview', hostLoad = null } = {}) {
+function live(content, { answer = '', status = 200, fail = false, href = 'http://127.0.0.1:4000/p/shop/tasks', hostLoad = null } = {}) {
   const html = page(content, 1, hostLoad);
   const reply = { answer };
   const doc = markup(html);
@@ -52,14 +52,14 @@ function live(content, { answer = '', status = 200, fail = false, href = 'http:/
   return { doc, win, timers, calls, clock, every, tick, click, reply, status: line, counters };
 }
 
-const OVERVIEW = (cards) => `<div data-live="overview"><h1>Overview</h1><ul class="ov-cards">${cards}</ul></div>`;
-const card = (id, text, extra = '') => `<li class="ov-card attention" data-key="need:shop:${id}">${id} ${text}${extra}</li>`;
+const NEEDS = (cards) => `<div data-live="board"><h1>Tasks</h1><ul>${cards}</ul></div>`;
+const card = (id, text, extra = '') => `<li class="stage-card attention" data-key="need:shop:${id}">${id} ${text}${extra}</li>`;
 // A whole answer page: the frame around `content`, `running` builds counted in its top bar and `hostLoad` its reading.
 const answer = (content, running, hostLoad) => page(content, running, hostLoad);
 const keyed = (doc, key) => doc.querySelectorAll('[data-key]').find((e) => e.getAttribute('data-key') === key);
 
 test('criterion 1: 15 seconds after load the page asks for its current address, the one the pane pushed included, and shows the answer and its counters', async () => {
-  const p = live(OVERVIEW(card('DH-1', 'Accept result')), { answer: answer(OVERVIEW(card('DH-1', 'Accept result') + card('DH-2', 'Approve READY')), 3) });
+  const p = live(NEEDS(card('DH-1', 'Accept result')), { answer: answer(NEEDS(card('DH-1', 'Accept result') + card('DH-2', 'Approve READY')), 3) });
   assert.deepEqual(p.calls.fetched, [], 'nothing is asked at load');
   assert.deepEqual(p.timers.map((t) => t.ms).filter((ms) => ms > 1000), [15000], 'one update every 15 seconds');
   assert.match(p.counters(), /1 run/);
@@ -125,8 +125,8 @@ test('criterion 2: a focused link or summary in the live part does not hold the 
 
 test('criterion 3: a changed and a new item are highlighted, an unchanged one is not and does not pulse again', async () => {
   const clockA = (text) => ` <time class="ticking" datetime="2026-12-10T09:00:00.000Z">${text}</time>`;
-  const before = OVERVIEW(card('DH-1', 'Accept result', clockA('1h 00m')) + card('DH-2', 'Approve READY'));
-  const after = OVERVIEW(`${card('DH-1', 'Accept result', clockA('1h 01m'))}${card('DH-2', 'Answer groom question')}${card('DH-3', 'Approve READY')}<script>ran = true</script>`);
+  const before = NEEDS(card('DH-1', 'Accept result', clockA('1h 00m')) + card('DH-2', 'Approve READY'));
+  const after = NEEDS(`${card('DH-1', 'Accept result', clockA('1h 01m'))}${card('DH-2', 'Answer groom question')}${card('DH-3', 'Approve READY')}<script>ran = true</script>`);
   const p = live(before, { answer: answer(after) });
   await p.tick();
   const changed = (id) => keyed(p.doc, `need:shop:${id}`).classList.contains('live-changed');
@@ -140,14 +140,14 @@ test('criterion 3: a changed and a new item are highlighted, an unchanged one is
   // and reduced motion leaves a static outline.
   assert.match(style, /\.live-changed\{[^}]*animation:hb-live 2s ease-out 1\}/);
   assert.match(style, /@keyframes hb-live\{from\{[^}]*\}to\{[^}]*\}\}/);
-  assert.match(style, /\.live-updated \.attention:not\(\.live-changed\),\.live-updated \.stage-card:not\(\.live-changed\)\{animation:none\}/, 'an unchanged Needs you card, on the Overview or the board, does not pulse again');
+  assert.match(style, /\.live-updated \.attention:not\(\.live-changed\),\.live-updated \.stage-card:not\(\.live-changed\)\{animation:none\}/, 'an unchanged Needs you card does not pulse again');
   assert.match(style, /@media \(prefers-reduced-motion: reduce\)\{\.live-changed\{animation:none;outline-color:var\(--accent\)\}\}/, 'reduced motion: a static outline');
 });
 
 // DH-1941: while the page rests its animations stand still, so a highlight lit during the rest must outlast the next
 // update in which the item does not change, and fade only once the page is awake.
 test('a highlight added while the page rests stays through a later unchanged update until the page wakes', async () => {
-  const p = live(OVERVIEW(card('DH-2', 'Approve READY')), { answer: answer(OVERVIEW(card('DH-2', 'Answer groom question'))) });
+  const p = live(NEEDS(card('DH-2', 'Approve READY')), { answer: answer(NEEDS(card('DH-2', 'Answer groom question'))) });
   const lit = () => keyed(p.doc, 'need:shop:DH-2').classList.contains('live-changed');
   p.doc.documentElement.setAttribute('data-rest', '');
   await p.tick();
@@ -160,7 +160,7 @@ test('a highlight added while the page rests stays through a later unchanged upd
 });
 
 test('criterion 4: the status line says Paused with nothing asked while hidden, and Not updated after a failed answer, keeping the page', async () => {
-  const p = live(OVERVIEW(card('DH-1', 'Accept result')), { status: 503, answer: 'down' });
+  const p = live(NEEDS(card('DH-1', 'Accept result')), { status: 503, answer: 'down' });
   p.doc.hidden = true;
   await p.tick();
   assert.deepEqual(p.calls.fetched, [], 'nothing is asked while the tab is hidden');
@@ -169,13 +169,13 @@ test('criterion 4: the status line says Paused with nothing asked while hidden, 
   await p.tick();
   assert.equal(p.status(), 'Not updated: 503');
   assert.ok(keyed(p.doc, 'need:shop:DH-1'), 'the content is kept');
-  const gone = live(OVERVIEW(''), { fail: true });
+  const gone = live(NEEDS(''), { fail: true });
   await gone.tick();
   assert.equal(gone.status(), 'Not updated: no answer');
 });
 
 test('an answer without the live part reloads the page once and stops updating', async () => {
-  const p = live(OVERVIEW(''), { answer: answer('<h1>Something else</h1>') });
+  const p = live(NEEDS(''), { answer: answer('<h1>Something else</h1>') });
   await p.tick();
   assert.equal(p.calls.reloads, 1);
   assert.equal(p.calls.cleared.length, 1, 'the update timer is stopped');
@@ -285,7 +285,7 @@ const nextElement = (el) => { const kids = el.parentNode.children; return kids[k
 
 test('DH-1989 criterion 1: an open page shows the newest reading in the top bar and the menu, gets a first one and loses a gone one', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-12T18:19:30Z') });
-  const p = live(OVERVIEW(''), { hostLoad: reading(73, '2026-12-12T18:18:00.000Z'), answer: answer(OVERVIEW(''), 1, reading(98, '2026-12-12T18:19:00.000Z')) });
+  const p = live(NEEDS(''), { hostLoad: reading(73, '2026-12-12T18:18:00.000Z'), answer: answer(NEEDS(''), 1, reading(98, '2026-12-12T18:19:00.000Z')) });
   const want = readout(reading(98, '2026-12-12T18:19:00.000Z'));
   p.doc.querySelector('.side-body .host-load').open = true;
   await p.tick();
@@ -299,7 +299,7 @@ test('DH-1989 criterion 1: an open page shows the newest reading in the top bar 
     assert.match(shown[0].textContent, /30 s ago/, 'the new sample age survives a page update');
   }
 
-  const q = live(OVERVIEW(''), { answer: answer(OVERVIEW(''), 1, reading(5, '2026-12-12T18:20:00.000Z')) });
+  const q = live(NEEDS(''), { answer: answer(NEEDS(''), 1, reading(5, '2026-12-12T18:20:00.000Z')) });
   assert.equal(q.doc.querySelector('.host-load'), null, 'a page opened before the first reading has no readout');
   await q.tick();
   const bar = q.doc.querySelector('.topbar .host-load'), side = q.doc.querySelector('.side-body .host-load');
@@ -309,7 +309,7 @@ test('DH-1989 criterion 1: an open page shows the newest reading in the top bar 
   assert.ok(nextElement(bar.parentNode).classList.contains('counters'), 'beside the counters');
   assert.equal(side?.querySelector('.load-values').textContent, 'CPU 5% · 364 GB free', 'and in the menu');
   assert.ok(nextElement(side).classList.contains('side-foot'), 'above Help');
-  q.reply.answer = answer(OVERVIEW(''), 1, null);
+  q.reply.answer = answer(NEEDS(''), 1, null);
   await q.tick();
   assert.equal(q.doc.querySelector('.host-load'), null, 'an answer without a reading takes it away');
   assert.ok(q.doc.querySelector('.counters') && q.doc.querySelector('.side-foot'), 'and leaves the counters and the footer');

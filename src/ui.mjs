@@ -34,7 +34,8 @@ import { arg, ownsRestart, restartAllowed, restartArgs, restartCommand } from '.
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
 import { runSources } from './ui-run-sources.mjs';
 import { runLogs, runStateReader, stepStatesReader } from './ui-run-state.mjs';
-import { historyReader } from './ui-overview-history.mjs';
+import { newAddress } from './ui-old-addresses.mjs';
+import { historyReader } from './ui-backlog-history.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
 import { releaseBanner, shell } from './ui-shell.mjs';
@@ -190,34 +191,28 @@ async function idle(state) {
 // reports (DH-2885).
 const AT_ONCE = new Set(['tasks', 'task', 'metrics']);
 
-// The projects whose start reads a path waits for: none for those, else its project (every project, for the Overview of
-// All projects), while their start report runs.
-const startsFor = (state, project, parts) => (AT_ONCE.has(parts[2]) ? [] : parts[0] === 'overview' ? state.projects : [project])
-  .filter((p) => state.starting.has(p));
-
-// DH-1578: every request but those of AT_ONCE waits for its start reports (startsFor); it is not in flight meanwhile, so the report's
+// DH-1578: every request but those of AT_ONCE waits for its project's start report; it is not in flight meanwhile, so the report's
 // move to a newer revision, which waits for no request in flight, does not wait for it. The warm reads do not wait.
-// DH-1641: with `state.startWaitMs` set it waits at most that long; returns the projects still being read.
+// DH-1641: with `state.startWaitMs` set it waits at most that long; returns whether the project was read.
 async function started(state, project, parts) {
-  const pending = startsFor(state, project, parts);
-  if (!pending.length) return [];
+  if (AT_ONCE.has(parts[2]) || !state.starting.has(project)) return true;
   state.requests -= 1;
   if (!state.requests) for (const resolve of state.idlers.splice(0)) resolve();
   let timer;
   try {
-    const reads = Promise.all(pending.map((p) => state.starting.get(p)));
+    const reads = state.starting.get(project);
     await (state.startWaitMs === undefined ? reads : Promise.race([reads, new Promise((resolve) => { timer = setTimeout(resolve, state.startWaitMs); })]));
   } finally { clearTimeout(timer); state.requests += 1; }
-  return pending.filter((p) => state.starting.has(p));
+  return !state.starting.has(project);
 }
 
 // The first view whose route returns a body for the path: { view, body }, or null. `ctx.loading`: the project's start
-// report still runs (DH-1578). `projects`: those the Overview of All projects shows.
-async function answer(state, project, parts, query, projects = state.projects) {
+// report still runs (DH-1578).
+async function answer(state, project, parts, query) {
   const own = state.consoleOf?.(project);
-  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, history: state.history, loading: state.starting.has(project), pump: () => state.pumps.get(project)?.latest() ?? null, sources: state.sources };
+  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, loading: state.starting.has(project) };
   for (const view of state.views) {
-    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
+    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
   }
   return null;
@@ -240,27 +235,28 @@ function missing(parts, message = '') {
 }
 
 // DH-1829: a stale address answers 404 inside the page frame: one sentence names what is missing and one link leads back
-// to the view that owns the address (Tasks for a task page), else the project's Overview, else `/` for an unknown
+// to the view that owns the address (Tasks for a task page), else the project's Live, else `/` for an unknown
 // project or an address outside `/p/`. `counting` is the frame's running count when the caller already started it.
 async function notFound(state, res, method, project, parts, what, counting = null) {
   if (project) state.look([project]);
   const owner = project ? state.views.find((v) => (v.on ?? [v.id]).includes(parts[2] === 'task' ? 'tasks' : parts[2])) : null;
-  const overview = state.views.find((v) => v.id === 'overview');
+  const live = state.views.find((v) => v.id === 'live');
   const key = project && encodeURIComponent(project.key);
-  const back = owner ? [`/p/${key}/${encodeURIComponent(owner.id)}`, owner.label] : [project ? `/p/${key}/overview` : '/', overview.label];
+  const back = owner ? [`/p/${key}/${encodeURIComponent(owner.id)}`, owner.label] : [project ? `/p/${key}/live` : '/', live.label];
   const body = `<h1>Not found</h1><p>hb ui cannot find ${escapeHtml(what)}.</p><p><a href="${escapeHtml(back[0])}">Back to ${escapeHtml(back[1])}</a></p>`;
   // DH-2877: an address outside every project chooses none, so its frame is that of All projects.
   const running = await (counting ?? runningCount(project ? [project] : state.projects, state.ownRuns)).catch(() => null);
-  return send(res, 404, shell(state.projects, project ?? state.projects[0], owner?.id ?? 'overview', body, { ...frameOf(state, running, !project, project), name: 'Not found', ...(!project && { backlog: null }) }), method);
+  return send(res, 404, shell(state.projects, project ?? state.projects[0], owner?.id ?? 'live', body, { ...frameOf(state, running, !project, project), name: 'Not found', ...(!project && { backlog: null }) }), method);
 }
 
-// The page's routes: `/` opens the Overview of All projects (of the project, when one is named) and `/p/<key>` the
-// project's Overview; `/overview` and `/p/<key>/<view>...` are answered by the first view whose route returns a body.
+// The page's routes: `/` opens Live of All projects (of the project, when one is named) and `/p/<key>` the project's Live
+// (DH-3004); `/live` and `/p/<key>/live` are answered by funAnswers and any other `/p/<key>/<view>...` by the first view
+// whose route returns a body.
 // No request path is read from disk: a photo is answered from the files read at start (src/ui-photos.mjs).
 function handler(state) {
   const { projects, byKey } = state;
   const combined = process.env.HB_UI_SOURCES === undefined ? null : runSources(process.env.HB_UI_SOURCES);
-  // DH-2637: read when the overview draws its table, so a figure's age is its age on the page.
+  // DH-2637: read at each look of Live, so a figure's age is its age on the page.
   state.sources = combined ? (() => combined.inProgress(state.now().getTime())) : undefined;
   const live = funAnswers(state);
   return async (req, res) => {
@@ -292,7 +288,7 @@ function handler(state) {
       }
       parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
       const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
-      if (!parts.length) return redirect(projects.length > 1 ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`);
+      if (!parts.length) return redirect(projects.length > 1 ? '/live' : `/p/${encodeURIComponent(projects[0].key)}/live`);
       if (combined && url.pathname === ALL_RUNS.href) {
         const now = state.now().getTime();
         const titles = new Map(await Promise.all(projects.map(async (p) => [p, await taskTitles(p, state.read)])));
@@ -310,12 +306,14 @@ function handler(state) {
         if (key !== null && !byKey.has(key)) return notFound(state, res, method, null, parts, `project ${key}`);
         return redirect(addressOf(key, url.searchParams.get('world')));
       }
-      const all = parts.length === 1 && ['overview', 'live'].includes(parts[0]);
+      const newer = parts[0] !== 'p' || byKey.has(parts[1]) ? newAddress(parts, url.searchParams, projects[0].key) : null;
+      if (newer) return redirect(newer);
+      const all = parts.length === 1 && parts[0] === 'live';
       if (!all && (parts[0] !== 'p' || parts.length < 2)) return notFound(state, res, method, null, parts, 'this page');
       project = all ? projects[0] : byKey.get(parts[1]);
       if (parts[2] === 'media') return await serveMedia(project, readJournal, parts, req, res, HEADERS);
       if (!project) return notFound(state, res, method, null, parts, `project ${parts[1]}`);
-      if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/overview`);
+      if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/live`);
       if (parts[2] === 'open') {
         const answer = await answerOpen(state.open, { parts, method, headers: req.headers });
         if (answer.status === 404) return notFound(state, res, method, project, parts, 'this page');
@@ -345,33 +343,21 @@ function handler(state) {
         const { body, headers } = await live.page(all ? null : project, origin);
         return send(res, 200, shell(projects, project, 'live', body, frameOf(state, await running, all, project)), method, HEADERS['content-type'], headers);
       }
-      const loading = await started(state, project, parts);
-      const ready = projects.filter((p) => !loading.includes(p));
-      let waiting = '';
-      // DH-1641: a page whose projects are still being read answers at once with a page naming them that reloads itself.
-      // DH-2636: All projects shows the projects already read under one line naming the others.
-      if (loading.length) {
-        const refresh = '<meta http-equiv="refresh" content="5">';
-        const names = loading.map((p) => escapeHtml(p.name)).join(', ');
-        const one = loading.length === 1;
-        const line = (then) => `<p class="muted start-loading">hb ui is still reading ${names}. This page reloads itself and ${then} read.</p>`;
-        if (!all || ready.every((p) => p.error)) {
-          const body = `${refresh}<h1>Reading your project${one ? '' : 's'}</h1>${line(`shows the page once ${one ? 'it is' : 'they are'}`)}`;
-          const running = await runningCount(all ? state.projects : [project], state.ownRuns).catch(() => null);
-          return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], body, frameOf(state, running, all, project)), method);
-        }
-        waiting = refresh + line(`adds ${one ? 'it once it is' : 'them once they are'}`);
+      // DH-1641: a page whose project is still being read answers at once with a page naming it that reloads itself.
+      if (!await started(state, project, parts)) {
+        const body = `<meta http-equiv="refresh" content="5"><h1>Reading your project</h1><p class="muted start-loading">hb ui is still reading ${escapeHtml(project.name)}. This page reloads itself and shows the page once it is read.</p>`;
+        const running = await runningCount([project], state.ownRuns).catch(() => null);
+        return send(res, 200, shell(projects, project, parts[2], body, frameOf(state, running, false, project)), method);
       }
-      // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console;
-      // it counts the page's project, or every named one on All projects (DH-1604).
-      const running = runningCount(all ? state.projects : [project], state.ownRuns);
-      const found = await answer(state, project, parts, url.searchParams, ready);
+      // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console.
+      const running = runningCount([project], state.ownRuns);
+      const found = await answer(state, project, parts, url.searchParams);
       // DH-1736: a file a view serves (a committed image) is sent as itself; opened alone it may load nothing and run nothing.
       if (found?.body.bytes) {
         res.writeHead(200, { ...HEADERS, 'content-type': found.body.type, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'content-length': found.body.bytes.length });
         return res.end(method === 'HEAD' ? undefined : found.body.bytes);
       }
-      if (found) return send(res, 200, shell(projects, project, found.view.id, waiting + found.body, frameOf(state, await running, all, project)), method);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, frameOf(state, await running, false, project)), method);
       return notFound(state, res, method, project, parts, missing(parts), running);
     } catch (e) {
       const message = String(e.message);
@@ -456,7 +442,7 @@ export async function openUi(named = [], options = {}) {
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
   state.hostLoad = hostLoad && hostLoadReader({ read: ({ signal }) => hostLoad({ dir: projects[0].dir, signal }), now: () => now().getTime(), signal: reads.signal });
   // DH-2182: `pump` reads a project's pump line (src/ui-pump.mjs's readPump, which hb ui passes) in the background, as
-  // the load is read; a project's Overview asks its reader (`ctx.pump()`) for the last line, null before the first.
+  // the load is read; a project's Live asks its reader for the last line, null before the first.
   state.pumps = new Map(pump ? projects.map((p) => [p, hostLoadReader({ read: ({ signal }) => pump({ dir: p.dir, signal }), now: () => now().getTime(), signal: reads.signal })]) : []);
   // Setup already has each startup release. Recheck only the requested project, sharing the first project's banner read.
   const activations = new Map(projects.map(p => [p, { at: release.at, id: p.release }]));

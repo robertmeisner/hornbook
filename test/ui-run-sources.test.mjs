@@ -53,10 +53,10 @@ test('one dashboard keeps local navigation and filters identical attempts by sou
     assert.equal(response.status, 200);
     return response.text();
   };
-  const overview = await get('/overview');
+  const live = await get('/live');
   const entry = html => /<a class="(section-link[^"]*)" href="([^"]*)"><svg class="icon workflows"/.exec(html).slice(1);
-  assert.deepEqual(entry(overview), ['section-link', '/combined-runs'], 'Workflows of All projects leads to the page');
-  assert.match(overview, /<\/table>[\s\S]*<a href="\/combined-runs">Runs on all systems<\/a>/, 'the Overview names it under its project table');
+  assert.deepEqual(entry(live), ['section-link', '/combined-runs'], 'Workflows of All projects leads to the page');
+  assert.match(live, /<a [^>]*href="\/combined-runs">Runs on all systems<\/a>/, 'Live names it beside its projects');
   const combined = await get('/combined-runs');
   assert.match(combined, /<title>Runs on all systems · All projects — Hornbook<\/title>/);
   assert.match(combined, /<h1>Runs on all systems<\/h1>/);
@@ -71,18 +71,18 @@ test('one dashboard keeps local navigation and filters identical attempts by sou
     ['project=shop-wsl', [1]], ['machine=Caf%C3%A9+Nord&system=windows&project=shop-win', [2]],
     ['machine=Studio&system=wsl&project=shop-win', []], ['machine=%3Cprivate-decoy%3E', []]]) {
     const page = await get('/combined-runs?' + query);
-    assert.ok(page.includes('href="/overview">All projects</a>'));
+    assert.ok(page.includes('href="/live">All projects</a>'));
     assert.ok(!page.includes('private-decoy'));
     // A row's key starts with the place of its source in the list.
     const matches = [...page.matchAll(/<tr data-key="(\d+)-[^"]+">/g)].map(m => Number(m[1]));
     assert.deepEqual(matches.sort(), expected, query);
   }
   for (const view of ['tasks', 'workflows']) {
-    const route = overview.match(new RegExp('href="(/p/[^/]+/' + view + ')"'))[1];
+    const route = live.match(new RegExp('href="(/p/[^/]+/' + view + ')"'))[1];
     assert.ok((await get(route)).includes('<main'));
   }
   assert.deepEqual(sources.map(({ file }) => fs.readFileSync(path.join(root, file))), originals);
-  const token = overview.match(/data-stop-token="([^"]+)"/)[1];
+  const token = live.match(/data-stop-token="([^"]+)"/)[1];
   const stop = await fetch(new URL('/hb-ui/stop', base), { method: 'POST',
     headers: { origin: base.origin, 'x-hb-restart-token': token } });
   assert.equal(stop.status, 202);
@@ -224,9 +224,9 @@ test('without connected reports the page does not exist and Workflows opens the 
   const missing = await fetch(new URL('/combined-runs', url));
   assert.equal(missing.status, 404);
   assert.match(await missing.text(), /<h1>Not found<\/h1>/);
-  const overview = await (await fetch(new URL('/overview', url))).text();
-  assert.match(overview, /href="\/p\/shop\/workflows"><svg class="icon workflows"/);
-  assert.doesNotMatch(overview, /combined-runs/);
+  const live = await (await fetch(new URL('/live', url))).text();
+  assert.match(live, /href="\/p\/shop\/workflows"><svg class="icon workflows"/);
+  assert.doesNotMatch(live, /combined-runs/);
   signals.emit('SIGINT');
   assert.equal(await done, 0);
 });

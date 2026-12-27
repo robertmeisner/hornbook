@@ -53,7 +53,7 @@ test('switching projects changes only the selected sidebar brand', async t => {
   startUi(t, [project('Shop', shop), project('Lab', lab)], optionsFor(boxFor('brand'), out, { signals: new EventEmitter() }));
   const base = await readyUrl(out);
   const responses = [];
-  for (const route of ['/p/shop/tasks', '/p/lab/help', '/overview']) {
+  for (const route of ['/p/shop/tasks', '/p/lab/help', '/live']) {
     const res = await fetch(new URL(route, base), { redirect: 'error' });
     responses.push([route, res.status, ...sidebar(await res.text())]);
   }
@@ -61,7 +61,7 @@ test('switching projects changes only the selected sidebar brand', async t => {
   assert.deepEqual(responses, [
     ['/p/shop/tasks', 200, 'Shop', digest(shop)],
     ['/p/lab/help', 200, 'Lab', digest(lab)],
-    ['/overview', 200, 'Hornbook', builtin],
+    ['/live', 200, 'Hornbook', builtin],
   ]);
 });
 

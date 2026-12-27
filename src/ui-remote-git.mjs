@@ -10,7 +10,7 @@ import { quietHostedTrace, remoteGit } from '../components/backlog/lib/remotes.m
 import { sha256 } from './util.mjs';
 
 const ref = `refs/heads/${BRANCH}`;
-const invalid = () => new Error('Use an HTTPS, SSH or local file repository address without credentials or query parameters.');
+const invalid = () => new Error('Use an HTTPS, SSH or local file repository address without passwords, tokens or query parameters.');
 
 // Check the original spelling too. URL normalisation can hide userinfo, control characters or option-like SSH hosts.
 function transport(address) {
@@ -43,7 +43,10 @@ function transport(address) {
 function environment(base, protocol, dir) {
   const env = { ...base };
   for (const key of Object.keys(env)) {
-    if (/^GIT_(TRACE.*|CURL_VERBOSE|DIR|COMMON_DIR|WORK_TREE|IMPLICIT_WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|SHALLOW_FILE|GRAFT_FILE|NAMESPACE|REPLACE_REF_BASE|PREFIX|QUARANTINE_PATH|CONFIG|CONFIG_PARAMETERS|CONFIG_(KEY|VALUE)_\d+)$/i.test(key)) delete env[key];
+    if (/^(GIT_TRACE|GIT_REDIRECT_|GCM_TRACE)/i.test(key)
+      || /^GIT_(CURL_VERBOSE|DIR|COMMON_DIR|WORK_TREE|IMPLICIT_WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i.test(key)
+      || /^GIT_(SHALLOW_FILE|GRAFT_FILE|NAMESPACE|REPLACE_REF_BASE|PREFIX|QUARANTINE_PATH)$/i.test(key)
+      || /^GIT_CONFIG(_PARAMETERS|_COUNT|_(KEY|VALUE)_\d+)?$/i.test(key)) delete env[key];
   }
   const settings = [
     ['core.hooksPath', path.join(dir, 'no-hooks')], ['core.logAllRefUpdates', 'false'],
@@ -90,13 +93,16 @@ export async function openRemoteBacklog(address, { signal, env = process.env, ru
   let dir;
   async function dispose() {
     if (!dir) return;
-    try { await rm(dir, { recursive: true, force: true, maxRetries: 3 }); }
+    try {
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+      dir = undefined;
+    }
     catch { throw new Error('Could not remove the temporary backlog store.'); }
   }
   let failure = 'Could not prepare a temporary Git repository for the backlog.';
   try {
     stop.throwIfAborted();
-    dir = await mkdtemp(path.join(os.tmpdir(), 'hb-ui-backlog-'));
+    dir = await mkdtemp(path.resolve(os.tmpdir(), 'hb-ui-backlog-'));
     const options = { cwd: dir, env: environment(env, protocol, dir), signal: stop };
     const invoke = async (...args) => {
       stop.throwIfAborted();

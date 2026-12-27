@@ -22,7 +22,10 @@ test('one intact address reaches the restricted fetch and only an opaque identit
     ['file', `file:///C:/project files/${marker}.git`],
   ]) {
     const calls = [];
-    const env = { ...process.env, GIT_TRACE: '1', GIT_TRACE_PACKET: '1', GIT_CURL_VERBOSE: '1', GIT_ASKPASS: marker };
+    const env = {
+      ...process.env, GIT_TRACE: '1', GIT_TRACE_PACKET: '1', GIT_CURL_VERBOSE: '1', GIT_ASKPASS: marker,
+      GIT_REDIRECT_STDERR: marker, GCM_TRACE: marker, GIT_CONFIG_PARAMETERS: marker,
+    };
     const read = await openRemoteBacklog(address, { env, run(args, options) {
       calls.push({ args, ...options });
       return args[0] === 'rev-parse' ? pin + '\n' : '';
@@ -38,6 +41,7 @@ test('one intact address reaches the restricted fetch and only an opaque identit
       assert.equal(e.GIT_TERMINAL_PROMPT, '0');
       assert.equal(e.HB_NO_QUESTIONS, '1');
       assert.ok(!e.GIT_ASKPASS && !e.GIT_CURL_VERBOSE);
+      assert.ok(!e.GIT_REDIRECT_STDERR && !e.GCM_TRACE && !e.GIT_CONFIG_PARAMETERS);
       assert.ok(Object.entries(e).every(([k, v]) => !k.startsWith('GIT_TRACE') || v === '0'));
       assert.equal(read.commit, pin);
       assert.match(read.source.id, /^[a-f0-9]{64}$/);
@@ -79,7 +83,9 @@ test('a configured rewrite cannot start a forbidden helper', async () => {
   // Even a user who allows ext must not launch it. The stand-in would create a second bare repository.
   const target = flag.split(path.sep).join('/').replaceAll('%', '%%').replaceAll(' ', '% ');
   git(dir, 'config', '--file', config, 'protocol.ext.allow', 'always');
-  git(dir, 'config', '--file', config, `url.ext::git init --bare ${target}.insteadOf`, address);
+  const helper = `ext::git init --bare ${target}`;
+  git(dir, 'config', '--file', config, `url.${helper}.insteadOf`, address);
+  assert.equal(git(dir, '-c', `include.path=${config}`, 'ls-remote', '--get-url', address), helper);
   const env = { ...process.env, GIT_CONFIG_GLOBAL: config };
   await assert.rejects(openRemoteBacklog(address, { env }), safeFailure(/fetch/i));
   assert.ok(!fs.existsSync(flag));

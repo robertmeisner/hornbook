@@ -78,16 +78,21 @@ test('an empty folder serves a remote List from the first look, retries, and clo
 });
 
 test('All projects and the switcher distinguish three shops, with Live and its counts confined to the checkout', async t => {
-  const time = clock(), local = project('shop', time, { tasks: [row('DH-1', 'Local prices', 'IMPLEMENTING')] });
+  const time = clock(), local = project('shop', time, { tasks: null });
   local.work(1, 'DH-1');
   const { workers, options } = remoteSources(address, 'private-host:second-team/shop.git');
   const page = await serve(t, time, [local], options);
   assert.equal((await page.get('/')).location, '/live');
-  const initial = choices((await page.get('/live')).body);
+  const first = (await page.get('/live')).body;
+  const initial = choices(first);
+  const localRow = html => said(/<li data-key="shop">.*?<\/li>/.exec(main(html))[0]);
+  assert.equal(localRow(first), 'shop Local Unavailable');
+  local.tasks = [row('DH-1', 'Local prices', 'IMPLEMENTING')];
   workers[0].publish('West prices', 'READY', true);
   workers[1].publish('East prices');
   time.forward(301);
   const all = (await page.get('/live')).body;
+  assert.equal(localRow(all), 'shop Local Current');
   assert.ok(workers.every(w => w.requests.length === 2), 'All projects wakes both watches');
   assert.deepEqual(choices(all), initial);
   assert.equal(new Set(initial.map(p => p.name)).size, 3);

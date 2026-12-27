@@ -1,5 +1,5 @@
 // DH-1576: under checkSetup, integration reuses the reviewed run's final-gate full-tier pass only when every record carries
-// the same intact successful setup proof; otherwise it runs host setup and checks fresh.
+// the same intact successful setup proof. A real build with an altered setup log is a row of integrate-source-checks.test.mjs.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -54,16 +54,4 @@ test('missing, changed or failed setup proof is not reused', () => {
     ['another execution contract', record(), { ...options, execution: { ...execution, limitSeconds: 1 } }],
   ];
   for (const [label, value, opts] of cases) assert.equal(integrationReuse(value, opts ?? options), null, label);
-});
-
-test('an altered source setup log runs host setup and checks', () => {
-  const ctx = ordinaryReuse(({ entry, setupLog }) => {
-    fs.writeFileSync(setupLog, 'altered\n');
-    return { preview: `checks key ${entry.key}`, checks: [entry] };
-  }, { checkSetup: SETUP });
-  assert.equal(ctx.result.outcome, 'acceptance-required', JSON.stringify(ctx.result));
-  assert.equal(fs.readFileSync(marker(), 'utf8'), 's', 'the host setup did not run once');
-  assert.equal(ctx.archon.checksRun(), ctx.before + 1, 'the host check did not run once');
-  const hostChecks = journal(ctx.p, ctx.result.integration.run).hostChecks;
-  assert.ok(hostChecks.length > 0 && hostChecks.every((c) => c.reused !== true && !c.sourceSetup), JSON.stringify(hostChecks));
 });

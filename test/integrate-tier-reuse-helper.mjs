@@ -18,7 +18,7 @@ export function supervisorsEnded(archon, { limitMs = 60000 } = {}) {
   }
 }
 
-export function tierReuse(tier) {
+export function tierReuse() {
 const p = fixture({ fastLane: true, delivery: true, tiers: true });
 const archon = useArchon(p);
 process.env.ARCHON_HOME = path.join(archon.state, 'archon-home');
@@ -36,7 +36,7 @@ const art = path.join(archon.state, 'arch/artifacts/runs', review.run);
 const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
 const tiers = JSON.parse(fs.readFileSync(path.join(shared, 'check-tiers.json'), 'utf8'));
 const tree = git(p.project, 'rev-parse', `${review.head}^{tree}`);
-const key = checksKey(tree, { tier, contract: tiers }, 'test');
+const key = checksKey(tree, { tier: 'full', contract: tiers }, 'test');
 const log = path.join(art, 'check-test.log');
 fs.writeFileSync(log, 'pass');
 fs.writeFileSync(path.join(art, 'checks.json'), JSON.stringify([{ name: 'test', command: tiers.full.test, exitCode: 0, reused: true, head: review.head, tree, key, log, execution: { node: GATE_NODE, platform: process.platform, arch: process.arch, limitSeconds: CHECK_LIMIT_SECONDS } }]));
@@ -49,8 +49,8 @@ task(p.project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', d
 const before = archon.checksRun();
 const result = deliver();
 assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
-assert.equal(archon.checksRun(), before + (tier === 'quick' ? 1 : 0));
-assert.equal(!!journal(p, result.integration.run).hostChecks[0].reused, tier === 'full');
+assert.equal(archon.checksRun(), before);
+assert.equal(journal(p, result.integration.run).hostChecks[0].reused, true);
 }
 
 // The same reviewed run for an ordinary task with no fast-lane attestation: `evidence` returns the final-gate preview and

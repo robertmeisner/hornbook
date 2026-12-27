@@ -21,7 +21,7 @@ test('integration reuse requires the full tier key even when quick commands matc
 });
 
 
-test('tiered fast lane reuses full checks', () => tierReuse('full'));
+test('tiered fast lane reuses full checks', () => tierReuse());
 
 test("the wait for hb's supervisor ends with it, and names its pid at the limit", () => {
   const looks = [[{ pid: 4242 }], []];

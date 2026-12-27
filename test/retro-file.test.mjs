@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { ledgerTip, makeProject, snapshot, task, tmp } from './backlog-helpers.mjs';
+import { ledgerTip, makeProject, snapshot, task, taskPath, tmp } from './backlog-helpers.mjs';
+import { appendNote, setField } from '../components/backlog/lib/format.mjs';
 import { statePath } from '../src/names.mjs';
 import { fixtureEnv } from './fixture-program.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -25,7 +26,7 @@ const retro = () => import('../src/retro-file.mjs');
 const runner = (project, args) => task(project, args);
 
 // An empty ledger with role defaults, and a passed hornbook-retro run in the project's journal with its proposals.
-const base = () => {
+const base = (proposals = PROPOSALS) => {
   const p = snapshot('retro-file ledger', () => {
     const made = makeProject();
     task(made.project, ['init', '--prefix', 'DH'], { as: AS });
@@ -34,7 +35,7 @@ const base = () => {
   });
   const artifacts = path.join(p.root, 'artifacts', 'runs', RUN);
   fs.mkdirSync(artifacts, { recursive: true });
-  fs.writeFileSync(path.join(artifacts, 'proposals.json'), JSON.stringify(PROPOSALS));
+  fs.writeFileSync(path.join(artifacts, 'proposals.json'), JSON.stringify(proposals));
   const rows = [{ run: RUN, workflow: 'hornbook-retro', at: '2026-12-01T00:00:00.000Z' }, { run: RUN, workflow: 'hornbook-retro', verdict: 'passed', artifacts }];
   fs.writeFileSync(statePath(p.project, 'runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
   return p;
@@ -47,6 +48,16 @@ const states = async (project) => {
   return retroText(retroList(project, RUN)).split('\n').filter((l) => /^ {2}\d/.test(l)).map((l) => l.match(/ \[(.*)\]$/)?.[1]);
 };
 const show = (project, id) => task(project, ['show', id, '--no-fetch', '--json']);
+// Changes a task's file in the backlog checkout and saves it, as a person does.
+const edit = (project, id, change) => {
+  const file = taskPath(project, id);
+  fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8')));
+  task(project, ['save', id, '--json'], { as: AS });
+};
+const rename = (project, id, title) => {
+  edit(project, id, (text) => setField(text, 'title', title));
+  assert.equal(show(project, id).meta.title, title);
+};
 
 test('list: hb retro is a command, and it prints the numbered proposals without writing', async () => {
   const help = spawnSync(process.execPath, [HB, 'retro', '--help'], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
@@ -91,6 +102,12 @@ test('task: --file files one idea task, and a second --file names it', async () 
   fs.rmSync(decisions(project));
   assert.throws(() => retroFile(project, RUN, '2', { actor: AS, task: runner, env: {} }), /already filed as/);
   assert.deepEqual(await states(project), ['waits for a decision', `filed as ${r.task}`, 'waits for a decision']);
+  // DH-3020: refinement often changes the title; the task is still the proposal's.
+  rename(project, r.task, 'The groom reads its policy once');
+  fs.rmSync(decisions(project));
+  assert.throws(() => retroFile(project, RUN, '2', { actor: AS, task: runner, env: {} }), new RegExp(`already filed as ${r.task};`));
+  assert.deepEqual(ids(project), [...before, r.task]);
+  assert.equal((await states(project))[1], `filed as ${r.task}`);
 });
 
 test('decide: a proposal is covered by a task or an optimisation entry, or not wanted, and a later decision replaces it', async () => {
@@ -184,6 +201,63 @@ exit 1
   assert.deepEqual(t.meta.labels, ['hb-bug']);
   for (const part of [bug.title, bug.rootCause, bug.reproduction, ...bug.evidence, bug.release]) assert.ok(t.sections.description.includes(part), part);
   assert.match(t.sections.notes, new RegExp(`Filed by hb retro from run ${RUN}, proposal 3\\.`));
+  // DH-3020: a renamed task that was closed is still the proposal's.
+  rename(project, r.task, 'A paused run is shown');
+  task(project, ['close', r.task, '--kind', 'obsolete', '--reason', 'Not needed now.'], { as: PO });
+  assert.throws(() => retroFile(project, RUN, '3', { actor: AS, task: runner, env: {} }), new RegExp(`already filed as ${r.task};`));
+  assert.deepEqual(ids(project), [...before, r.task]);
+});
+
+test('match: only the whole note line of this proposal counts, and the first task that holds it is named', async () => {
+  const { project } = base(Array.from({ length: 12 }, (_, i) => ({ kind: 'task', title: `Change ${i + 1}`, description: `Do ${i + 1}.` })));
+  const { retroFile } = await retro();
+  const file = (n) => retroFile(project, RUN, n, { actor: AS, task: runner, env: {} }).task;
+  const line = (n) => `Filed by hb retro from run ${RUN}, proposal ${n}.`;
+  const twelfth = file('12');
+  const first = file('1');
+  assert.notEqual(first, twelfth);
+  // Quoted in a Description, and at the end of a note that says something else.
+  const quoting = task(project, ['new', 'Read the filed line', '--description', `- 2026-12-27: ${line(3)}`, '--json'], { as: AS }).id;
+  edit(project, quoting, (text) => appendNote(text, `- 2026-12-27: It quotes this. ${line(3)}`));
+  const third = file('3');
+  assert.deepEqual(ids(project), [twelfth, first, quoting, third]);
+  edit(project, first, (text) => appendNote(text, `- 2026-12-27: ${line(12)}`));
+  assert.throws(() => file('12'), new RegExp(`already filed as ${twelfth};`));
+});
+
+test('cost: filing again calls the task script as often with 30 tasks as with 3', async () => {
+  const { project } = base();
+  const { retroFile } = await retro();
+  const { task: id } = retroFile(project, RUN, '2', { actor: AS, task: runner, env: {} });
+  const calls = (size) => {
+    for (let n = ids(project).length; n < size; n++) task(project, ['new', `Other work ${n}`], { as: AS });
+    assert.equal(ids(project).length, size);
+    let count = 0;
+    assert.throws(() => retroFile(project, RUN, '2', { actor: AS, env: {}, task: (...args) => { count++; return runner(...args); } }), new RegExp(`already filed as ${id};`));
+    return count;
+  };
+  assert.equal(calls(3), calls(30));
+});
+
+test('a decision that cannot be recorded names the new task, and the same command records it later', async () => {
+  const { project } = base();
+  const { retroFile } = await retro();
+  const before = ids(project);
+  // A folder in the place of the decisions file, from the save of the new task on.
+  const blocked = (p, args) => {
+    const answer = runner(p, args);
+    if (args[0] === 'save') fs.mkdirSync(decisions(project));
+    return answer;
+  };
+  let said;
+  assert.throws(() => retroFile(project, RUN, '2', { actor: AS, task: blocked, env: {} }), (e) => { said = e.message; return true; });
+  const [id, ...more] = ids(project).filter((x) => !before.includes(x));
+  assert.deepEqual(more, []);
+  assert.match(said, new RegExp(`created ${id}\\b.*proposal-decisions\\.json.*same command again`));
+  fs.rmdirSync(decisions(project));
+  assert.throws(() => retroFile(project, RUN, '2', { actor: AS, task: runner, env: {} }), new RegExp(`already filed as ${id};`));
+  assert.deepEqual(ids(project), [...before, id]);
+  assert.equal((await states(project))[1], `filed as ${id}`);
 });
 
 test('refusals: an optimisation proposal names hb task optimise, and HB_READONLY refuses every --file', async () => {
@@ -214,6 +288,11 @@ test('refusals: an optimisation proposal names hb task optimise, and HB_READONLY
   refused('2', {}, /--covered-by.*--not-wanted/);
   refused('2', { coveredBy: 'DH-1', notWanted: true }, /--covered-by.*--not-wanted/);
   refused('2', { notWanted: true, env: { HB_READONLY: '1' } }, /HB_READONLY/);
+  assert.equal(fs.existsSync(decisions(project)), false);
+  // DH-3020: a backlog that cannot be searched is not one without the task.
+  const lost = (p, args) => (args[0] === 'list' ? { ...runner(p, args), ledger: 'f'.repeat(40) } : runner(p, args));
+  assert.throws(() => retroFile(project, RUN, '2', { actor: AS, task: lost, env: {} }), /cannot search the backlog.*f{40}.*no task was written/);
+  assert.deepEqual(ids(project), tasks);
   assert.equal(fs.existsSync(decisions(project)), false);
   // A decisions file that cannot be read is neither replaced nor read as nothing decided.
   fs.writeFileSync(decisions(project), '{"1":');

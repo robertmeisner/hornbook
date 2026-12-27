@@ -70,7 +70,7 @@ The checks take minutes, and so does your reading. The pump lets both run at the
 - **A task for another branch lands on its own.** One landing goes to one integration branch. A task for another one is left out, and lands in a landing of its own after its yes.
 - **An older active release checks after the yes.** When the project's active hb release cannot prepare a landing before the yes, the pump says so. `hb upgrade` installs a release that can; until then tasks are checked after their yes.
 
-While it is open, the pump's log, `hb brief` and `hb lane status` say that the check runs or has passed and that only the yes is missing, with the tasks and the command:
+While it is open, the pump's log, `hb brief`, `hb lane status`, `hb report` and `hb watch` say that the check runs or has passed and that only the yes is missing, with the tasks and the command:
 
 ```
 its check has passed and only the yes is missing for APP-3: hb task land-yes APP-3@<commit> --as <coordinator>; a running hb pump --land then lands it

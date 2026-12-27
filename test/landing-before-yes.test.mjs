@@ -390,7 +390,7 @@ test('an agreed task starts to land alone in the first cycle after its ordinary 
     'left out over a conflict': { w: world({ ...close, clash: { 'DH-2': 'DH-1' } }), agree: () => {} },
   };
   for (const [name, { w, hold, agree }] of Object.entries(positions)) {
-    if (hold) w.hold = true;
+    if (hold) Object.assign(w, { hold: true, folder: 'another pushed branch' }); // which stops no check of a landing for main
     const running = hold && new Promise((resolve) => { w.running = resolve; });
     const first = await w.begin(-10);
     await (hold ? Promise.race([running, first.landing]) : first.landing);
@@ -595,7 +595,7 @@ test('a process is ended only while its recorded identity and a fresh reading ar
   } finally { other.kill('SIGKILL'); }
 });
 
-test('a task sent back while its early check runs ends every process of that check, frees its place and drops the landing', { timeout: 60_000 }, async () => {
+test('a task sent back while its early check runs ends every process of that check, frees its place and drops the landing', { timeout: 300_000 }, async () => { // only a safety net: 100 s on Windows
   const p = oneTask({ second: true, hostCheck: 'node -e "require(process.env.EARLY_CHECK)"' });
   const pids = path.join(p.root, 'pids'), passes = path.join(p.root, 'passes');
   fs.mkdirSync(pids);
@@ -634,9 +634,14 @@ setInterval(() => {}, 1e6);
     const orphans = started();
     assert.deepEqual([orphans.filter(alive).length, laneStatus(p.project).steps.map((s) => s.task)], [2, ['DH-1', 'DH-2']], text(killed));
     asOnWindows();
-    // Without a reason the next pump leaves the check alone.
+    // Without a reason the next pump leaves the check alone. Another pushed branch in the main folder is none: only the branch
+    // the landing goes to counts.
+    git(p.project, 'checkout', '-qb', 'side');
+    git(p.project, 'commit', '-q', '--allow-empty', '-m', 'other work');
+    git(p.project, 'push', '-q', 'origin', 'side');
     await next.cycle(0);
     assert.deepEqual([started().filter(alive), laneStatus(p.project).checks], [orphans, 'checking'], text(next));
+    git(p.project, 'checkout', '-q', 'main');
     yes(p, 'DH-2');
     fs.writeFileSync(passes, '');
     await next.cycle(1);
@@ -651,14 +656,6 @@ setInterval(() => {}, 1e6);
     await Promise.race([until(pids, () => started().length === 2), landings[0]]);
     assert.equal(started().length, 2, `the early check never ran: ${used.join(' ')}\n${text(w)}`);
     assert.equal(takenSlots(), 1);
-    // Another pushed branch in the main folder says nothing about the landing's own branch, so the check goes on.
-    git(p.project, 'checkout', '-qb', 'side');
-    git(p.project, 'commit', '-q', '--allow-empty', '-m', 'other work');
-    git(p.project, 'push', '-q', 'origin', 'side');
-    const running = started();
-    landings.push((await w.begin(0.5)).landing);
-    assert.deepEqual(started().filter(alive), running, text(w));
-    git(p.project, 'checkout', '-q', 'main');
     asOnWindows();
     // By hand, a person waits for the end of this check before making room.
     const { checking } = laneStatus(p.project);

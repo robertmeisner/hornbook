@@ -8,7 +8,7 @@ A run whose record lock is still held, because the process that ended it is stil
 
 A landing cut off by a restart is prepared again too: when the check of a lane the pump prepared itself died with the restart before anything was pushed, `hb pump --land` drops that lane once and prepares a new one from the tasks at VERIFY. A lane a person prepared, or one that already pushed something, stays as it is, with the pump's line that it never touches it.
 
-A landing [checked before the coordinator's yes](landing-together.md#checked-before-your-yes) stays open over a restart once its check has ended. The new pump goes on with it: it lands it after the yes, and checks it again first when the integration branch moved or another hb release is active.
+A landing [checked before the coordinator's yes](landing-together.md#checked-before-your-yes) stays open over a restart once its check has ended. The new pump goes on with it: it lands it after the yes, and checks it again first when the integration branch moved or another hb release is active. A check that still runs goes on and counts, unless the new pump has [a reason to stop it](landing-together.md#checked-before-your-yes).
 
 ## When no pump runs: go on with the build yourself
 

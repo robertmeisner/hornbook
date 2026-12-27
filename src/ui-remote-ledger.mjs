@@ -56,16 +56,20 @@ function snapshot(store, ledger) {
     const d = deriveTask(model, id, { repo: store, memo, historical: true });
     const roles = d.roles ?? effectiveRoles(model, task);
     const { stage, condition, parent, children, claim, historicalGaps = [] } = d;
-    tasks.push({
-      id, title: meta.title, stage, condition, historicalGaps, stageSince: d.stageSince ?? null,
-      ordinal: meta.ordinal ?? null, priority: priorityOf(task), labels: [].concat(meta.labels ?? []),
-      parent, parent_task_id: String(meta.parent_task_id ?? '').trim() || null, children: children.map((c) => c.id),
-      dependencies: [].concat(meta.dependencies ?? []), references: [].concat(meta.references ?? []),
-      claimant: claim?.actor.id ?? null, coordinator: roles.coordinator.holder || null,
+    const facts = {
+      id, stage, condition, parent, historicalGaps, stageSince: d.stageSince ?? null,
       paused: d.paused ?? null, regrill: d.regrill ?? null, declined: d.declined ?? null,
       groomHold: d.groomHold ?? null, startHold: d.startHold ?? null,
+    };
+    tasks.push({
+      ...facts, title: meta.title, children: children.map((c) => c.id),
+      ordinal: meta.ordinal ?? null, priority: priorityOf(task), labels: [].concat(meta.labels ?? []),
+      parent_task_id: String(meta.parent_task_id ?? '').trim() || null,
+      dependencies: [].concat(meta.dependencies ?? []), references: [].concat(meta.references ?? []),
+      claimant: claim?.actor.id ?? null, coordinator: roles.coordinator.holder || null,
     });
-    details.set(id, { ...common, id, meta, sections, owner: roles.owner.holder || null, derived: d });
+    const derived = { ...facts, children, claim, roles, open: d.open, advice: d.advice, ignored: d.ignored };
+    details.set(id, { ...common, id, meta, sections, owner: roles.owner.holder || null, derived });
     for (const child of children) visit(model.tasks.get(child.id));
   }
   for (const task of byOrdinal(model)) if (!model.parents.has(task.id)) visit(task);

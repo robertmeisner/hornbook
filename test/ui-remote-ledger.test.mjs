@@ -17,6 +17,11 @@ test('a bare ledger supplies one historical list and pane without project script
   const task = ledger.taskSpec('APP-3', { title: 'Earlier title', parent_task_id: parent.id, dependencies: [older.id] });
   const { id, version: taskVersion } = task;
   const head = makeCodeCommit();
+  // The resume sorts before the checkpoint by timestamp. Ledger order must still leave the parent active.
+  ledger.commit('2026-11-02T02:00:00Z', [
+    [parent.file, parent.raw],
+    ledger.receipt(parent.id, 'checkpoint', 'claude:coord', 'coordinator', at, { condition: 'PAUSED', reason: 'initial hold' }),
+  ]);
   const verify = ledger.receipt(id, 'verify', 'claude:coord', 'coordinator', at, {
     integrated: head, integration: 'main', range: { base: baseCommit, head }, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }],
   });
@@ -24,7 +29,8 @@ test('a bare ledger supplies one historical list and pane without project script
     ['.hornbook/bin/task.mjs', 'throw new Error("decoy script ran");'],
     ['tasks/.keep', ''],
     ['hb.json', null], // Older ledgers have no settings file.
-    [parent.file, parent.raw], [older.file, older.raw], [task.file, task.raw],
+    [older.file, older.raw], [task.file, task.raw],
+    ledger.receipt(parent.id, 'resume', 'human:alice', 'owner', '2026-11-02T01:00:00Z', { channel: 'continue' }),
     ledger.receipt(older.id, 'migrated', 'claude:coord', 'coordinator', at, { legacyStage: 'DONE', history: 'old.md', taskVersion: older.version }),
     ledger.receipt(id, 'draft', 'claude:drafter', 'coordinator', at, { taskVersion }),
     ledger.receipt(id, 'grill', 'codex:rev', 'coordinator', at, { taskVersion, findings: [] }),
@@ -57,6 +63,7 @@ test('a bare ledger supplies one historical list and pane without project script
   const row = snapshot.tasks.find((r) => r.id === id);
   const detail = snapshot.show(id);
   assert.equal(snapshot.ledger, pinned);
+  assert.equal(snapshot.incompleteHistory, false);
   assert.equal(detail.ledger, pinned);
   assert.equal(row.title, 'Earlier title');
   assert.equal(detail.meta.title, row.title);
@@ -74,6 +81,7 @@ test('a bare ledger supplies one historical list and pane without project script
   assert.deepEqual(row.dependencies, [older.id]);
   assert.deepEqual(snapshot.show(parent.id).derived.children, [{ id, stage: row.stage }]);
   assert.equal(snapshot.show(parent.id).derived.stage, row.stage);
+  assert.equal(snapshot.show(parent.id).derived.condition, null);
   assert.equal(snapshot.show(older.id).derived.stage, 'DONE');
   assert.throws(() => snapshot.show('APP-404'), /APP-404/);
   t.diagnostic(`Pinned ${pinned} returned ${id} at ${row.stage} with ${row.historicalGaps}`);
@@ -89,12 +97,25 @@ test('a bare ledger supplies one historical list and pane without project script
   assert.throws(() => readRemoteLedger(store, gitRun(store, ['rev-parse', pinned + '^{tree}'])), /commit/);
   assert.equal(gitEnv(), previous);
 
+  fs.writeFileSync(path.join(store, 'shallow'), later + '\n');
+  const truncated = readRemoteLedger(store, later);
+  assert.equal(truncated.incompleteHistory, true);
+  assert.equal(truncated.show(id).owner, 'human:alice', 'the frozen selection is beyond the available history');
+  fs.rmSync(path.join(store, 'shallow'));
+
   // A partial store must neither silently lose its role defaults nor retrieve them from the fixture project.
   const config = gitRun(store, ['rev-parse', pinned + ':config.yml']);
   const loose = path.join(store, 'objects', config.slice(0, 2), config.slice(2));
   gitRun(store, ['config', 'remote.origin.url', project]);
   gitRun(store, ['config', 'remote.origin.promisor', 'true']);
   fs.rmSync(loose);
-  assert.throws(() => readRemoteLedger(store, pinned), /config.yml/);
+  const inherited = process.env.GIT_OBJECT_DIRECTORY;
+  process.env.GIT_OBJECT_DIRECTORY = path.join(project, '.git', 'objects');
+  try {
+    assert.throws(() => readRemoteLedger(store, pinned), /config.yml/);
+  } finally {
+    if (inherited === undefined) delete process.env.GIT_OBJECT_DIRECTORY;
+    else process.env.GIT_OBJECT_DIRECTORY = inherited;
+  }
   assert.equal(fs.existsSync(loose), false);
 });

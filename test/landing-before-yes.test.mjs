@@ -3,6 +3,7 @@
 // table; the pump's cycles run on fakes with an injected clock; the landing step's hard stop, the texts a person reads and
 // the end of a running check use real throwaway repositories.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,6 +11,9 @@ import { brief, briefText } from '../src/brief.mjs';
 import { closedLanes, laneCheck, laneLand, lanePrep, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import * as gather from '../src/pump-gather.mjs';
 import { projectIo, pump, pumpCycle } from '../src/pump.mjs';
+import { report } from '../src/report.mjs';
+import { processStart } from '../src/retrospect.mjs';
+import { readWaiting } from '../src/waiting.mjs';
 import { lockDirectory, slotName, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { commitOnTaskBranch, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { fixture as oneTask, useArchon } from './integrate-helpers.mjs';
@@ -61,32 +65,38 @@ const OLD = { id: 'lane-old', steps: [{ task: 'DH-90' }], landedSteps: 1, outcom
 // A project whose lane keeps its state between commands as hb lane does. `apart`: tasks whose merge needs a recheck;
 // `clash`: a task that conflicts with another one of its lane; `stuck`: tasks that conflict with main itself; `inMain`: tasks whose
 // commit main already holds; `w.hold`: an early check runs until it is stopped; `w.refuseDrops`: how many drops are refused;
-// `w.folder`: the branch checked out in the main folder, whose head on origin is not main's.
+// `w.folder`: the branch checked out in the main folder, whose head on origin is not main's; a row's `integration`: its own
+// branch where that is not main; `w.ended`: the checks of another process that the pump had ended, which `w.endless` refuses.
 function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuck = [], inMain = [], runs = [], open = [] } = {}) {
-  const w = { rows, runs, open, main: 'c1'.padEnd(40, '0'), release: 'r1', closed: [OLD], lane: null, calls: [], lines: [], landed: [], started: [], hold: false, stopped: 0, fails: false, refuseDrops: 0, folder: 'main', n: 0, minute: 0 };
+  const w = { rows, runs, open, main: 'c1'.padEnd(40, '0'), release: 'r1', closed: [OLD], lane: null, calls: [], lines: [], landed: [], started: [], hold: false, stopped: 0, fails: false, refuseDrops: 0, folder: 'main', ended: [], endless: false, n: 0, minute: 0 };
   const memo = { said: new Set(), tried: new Set() };
-  const build = (tasks, marks) => {
+  const branchOf = (id) => w.rows.find((r) => r.id === id)?.integration ?? 'main', tip = (branch) => (branch === 'main' ? w.main : 'e'.repeat(40));
+  const build = (all, marks) => {
+    const integration = branchOf(all[0]), tasks = all.filter((id) => branchOf(id) === integration), others = all.filter((id) => !tasks.includes(id));
     const joined = tasks.filter((id) => !stuck.includes(id) && !(clash[id] && tasks.indexOf(clash[id]) >= 0 && tasks.indexOf(clash[id]) < tasks.indexOf(id)));
-    const step = (id) => ({ task: id, base: w.main, merge: `${id}-merge`, reviewedHead: w.rows.find((r) => r.id === id).reviewedHead, samePatch: !apart.includes(id) });
-    w.lane = { id: `lane-${++w.n}`, integration: 'main', base: w.main, ...marks, checks: 'not run on this head', release: null, conflicts: tasks.filter((id) => !joined.includes(id)).map((id) => ({ task: id, files: ['a.txt'], record: 'r.json', at: at(w.minute), ...(stuck.includes(id) && { withIntegration: true }) })),
+    const step = (id) => ({ task: id, base: tip(integration), merge: `${id}-merge`, reviewedHead: w.rows.find((r) => r.id === id).reviewedHead, samePatch: !apart.includes(id) });
+    w.lane = { id: `lane-${++w.n}`, integration, base: tip(integration), ...marks, checks: 'not run on this head', release: null, conflicts: tasks.filter((id) => !joined.includes(id)).map((id) => ({ task: id, files: ['a.txt'], record: 'r.json', at: at(w.minute), ...(marks.beforeYes && { reviewedHead: w.rows.find((r) => r.id === id).reviewedHead }), ...(stuck.includes(id) && { withIntegration: true }) })),
       steps: joined.filter((id) => !inMain.includes(id)).map(step), contained: joined.filter((id) => inMain.includes(id)).map(step) };
-    return { ok: true, lane: w.lane.id, integration: 'main', steps: w.lane.steps, contained: w.lane.contained, conflicts: w.lane.conflicts, waiting: [], carrying: [], lines: w.lane.conflicts.map((c) => `${c.task}: left out`) };
+    return { ok: true, lane: w.lane.id, integration, steps: w.lane.steps, contained: w.lane.contained, conflicts: w.lane.conflicts, otherBranch: others.map((id) => ({ task: id, integration: branchOf(id) })), waiting: [], carrying: [],
+      lines: [...w.lane.conflicts.map((c) => `${c.task}: left out`), ...others.map((id) => `${id}: left out: it integrates into ${branchOf(id)}, not ${integration}`)] };
   };
   const close = (extra) => { w.closed = [...w.closed, { ...w.lane, closed: at(w.minute), ...(w.lane.release && { result: { records: [] } }), ...extra }]; w.lane = null; };
   const lane = {
     status: () => (w.lane ? { ...w.lane, lane: w.lane.id, pushed: null, partial: null, recorded: null, checkedRelease: w.lane.release } : { lane: null, steps: [] }),
     prep(tasks, { beforeYes } = {}) {
       if (w.lane) throw new Error('a lane is open');
+      if (w.refusesPrep) throw new Error(w.refusesPrep);
       return build(tasks, { preparedBy: 'pump', beforeYes: beforeYes === true });
     },
     async check(_, { signal } = {}) {
       const mine = w.lane;
+      if (w.refusesCheck) throw new Error(w.refusesCheck);
       if (w.hold && mine.beforeYes) {
         mine.checks = 'checking';
         w.running?.();
         await new Promise((resolve, reject) => {
           w.finish = resolve;
-          signal.addEventListener('abort', () => { w.stopped++; mine.checks = 'interrupted'; reject(new Error('hb lane check ended by SIGTERM')); }, { once: true });
+          signal.addEventListener('abort', () => { w.stopped++; if (w.passesStopped) { resolve(); return; } mine.checks = 'interrupted'; reject(new Error('hb lane check ended by SIGTERM')); }, { once: true });
         });
       }
       Object.assign(mine, { checks: w.fails ? 'failed' : 'passed', release: w.release });
@@ -94,8 +104,8 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
     },
     refresh() {
       if (w.cannotRebuild) throw new Error("main moved by commits that change files of the lane's tasks");
-      const { id, base, steps, contained, preparedBy, beforeYes } = w.lane;
-      if (base === w.main) return { ok: true, lane: id, integration: 'main', steps, contained, lines: ['nothing is refreshed'] };
+      const { id, integration, base, steps, contained, preparedBy, beforeYes } = w.lane;
+      if (base === tip(integration)) return { ok: true, lane: id, integration, steps, contained, lines: ['nothing is refreshed'] };
       close({ outcome: 'dropped' });
       return build(steps.map((s) => s.task), { preparedBy, beforeYes });
     },
@@ -105,13 +115,14 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
       return { ok: true, lines: [] };
     },
     land() {
-      if (w.refusesPush || w.lane.base !== w.main) throw new Error(`origin's main is at ${w.main.slice(0, 12)}, the lane starts at ${w.lane.base.slice(0, 12)}; nothing is pushed or recorded.`);
+      const { integration } = w.lane;
+      if (w.refusesPush || w.lane.base !== tip(integration)) throw new Error(`origin's main is at ${w.main.slice(0, 12)}, the lane starts at ${w.lane.base.slice(0, 12)}; nothing is pushed or recorded.`);
       const ids = [...w.lane.steps, ...w.lane.contained].map((s) => s.task);
       w.landed.push(ids);
       w.rows = w.rows.filter((r) => !ids.includes(r.id));
       close({ outcome: 'landed', landedSteps: ids.length });
-      w.main = `${w.main.slice(0, 2)}${w.n}`.padEnd(40, 'f');
-      return { ok: true, tasks: ids, integration: 'main', integrated: w.main, lines: [] };
+      if (integration === 'main') w.main = `${w.main.slice(0, 2)}${w.n}`.padEnd(40, 'f');
+      return { ok: true, tasks: ids, integration, integrated: tip(integration), lines: [] };
     },
   };
   w.io = {
@@ -127,7 +138,8 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
     conflicts: () => w.closed.filter((l) => l.outcome === 'landed' || !l.steps.length).flatMap((l) => l.conflicts ?? []), openConflicts: () => w.lane?.conflicts ?? [],
     landings: () => w.closed, landAfterYes: () => true, activeRelease: () => w.release,
     // As the real one: without a branch it answers for the one checked out in the main folder.
-    integrationHead: (branch = w.folder) => (branch === 'main' ? w.misread ?? w.main : 'e'.repeat(40)),
+    integrationHead: (branch = w.folder) => (branch === 'main' ? w.misread ?? w.main : tip(branch)),
+    endCheck: async ({ pid }) => { if (w.endless) return false; w.ended.push(pid); w.lane.checks = 'interrupted'; return true; },
     async lane(sub, tasks = [], opts = {}) { if (sub !== 'status' && w.calls.push([sub, ...tasks].join(' ')) > 20) throw new Error('the pump repeats itself without end'); return lane[sub](tasks, opts); },
   };
   // One cycle at `minutes`; its landing may still run when it answers.
@@ -138,6 +150,15 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
   return w;
 }
 const text = (w) => w.lines.join('\n');
+// A project whose early landing of DH-1 and DH-2 another pump prepared; `checking` is the record of its check, which runs.
+const left = async (checking) => {
+  const w = world();
+  await w.io.lane('prep', ['DH-1', 'DH-2'], { beforeYes: true });
+  Object.assign(w.lane, { checks: 'checking', checking: { head: 'DH-2-merge', pid: 77, at: at(-1), ...checking } });
+  w.took();
+  return w;
+};
+const MARKED = { early: true, release: 'r1', identity: 'linux:one' };
 
 test('two reviewed tasks are checked before their yes, land once both have it, and are checked again only where main moved', async () => {
   for (const [folder, moved] of [['main', false], ['main', true], ['another pushed branch', false], ['another pushed branch', true]]) {
@@ -217,6 +238,135 @@ test('an early landing that cannot be rebuilt on the new main is prepared again,
   assert.match(text(w), /NEEDS COORDINATOR: the checks of the lane DH-1 DH-2 failed and the lane was dropped/);
   await w.cycle(2);
   assert.deepEqual(w.took(), []);
+
+  // The same commits are not checked again where the first drop is refused, and the log still says what frees the tasks.
+  const again = world();
+  Object.assign(again, { fails: true, refuseDrops: 1 });
+  for (const minute of [0, 1, 2, 3]) await again.cycle(minute);
+  assert.deepEqual([again.took(), again.lane], [['prep DH-1 DH-2', 'check', 'drop', 'drop'], null], text(again));
+  assert.match(text(again), /NEEDS COORDINATOR: the checks of the lane DH-1 DH-2 failed; nothing was pushed\. DH-1 DH-2 wait until .*reviewed head changes/);
+  // So does a pump that finds the failed check of the pump before it.
+  const found = await left(MARKED);
+  Object.assign(found.lane, { checks: 'failed', failure: { suspects: ['DH-2'] }, checkLines: ['repair: DH-2 breaks a.test.mjs'] });
+  await found.cycle(0);
+  assert.deepEqual(found.took(), ['drop', 'prep DH-1', 'check'], text(found));
+  assert.match(text(found), /failed; nothing was pushed\. DH-2 waits until its reviewed head changes; repair: DH-2 breaks/);
+});
+
+test('an early landing says that a refused check is tried again, and what an active release that knows no early landing needs', async () => {
+  const table = [
+    ['a refused check', { refusesCheck: 'no free place' }, /hb lane check of DH-1 DH-2 was refused: .*no free place.*this pump tries again in its next cycles/, /the lane stays for you/],
+    ['a release without the option', { refusesPrep: "unknown option '--before-yes'" }, /hb upgrade installs a release that does; until then .* checked after their yes/, /unknown option/],
+  ];
+  for (const [name, over, says, not] of table) {
+    const w = Object.assign(world(), over);
+    await w.cycle(0);
+    assert.match(text(w), says, name);
+    assert.doesNotMatch(text(w), not, name);
+  }
+});
+
+test('a reviewed task for another branch lands after its own yes, whatever happened to the early landing it could not join', async () => {
+  const side = (id) => row(id, { integration: 'side' });
+  const table = [
+    ['the early landing is still open', [row('DH-1'), side('DH-2')], [['DH-2', 1]], [20], [['DH-2']]],
+    ['the early landing has just landed', [row('DH-1'), side('DH-2')], [['DH-1', 1], ['DH-2', 2]], [1, 22], [['DH-1'], ['DH-2']]],
+    ['it gave way to an ordinary landing of both branches', [row('DH-1'), side('DH-2'), row('DH-3')], [['DH-1', 1], ['DH-2', 1]], [20, 40, 60], [['DH-1'], ['DH-2']]],
+  ];
+  for (const [name, rows, yeses, minutes, landed] of table) {
+    const w = world({ rows });
+    await w.cycle(0);
+    for (const [id, minute] of yeses) if (minute <= minutes[0]) w.yes(id, minute);
+    for (const minute of minutes) {
+      for (const [id, given] of yeses) if (given <= minute && w.rows.some((r) => r.id === id)) w.yes(id, given);
+      await w.cycle(minute);
+    }
+    assert.deepEqual(w.landed, landed, `${name}\n${text(w)}`);
+    assert.doesNotMatch(text(w), /NEEDS COORDINATOR: DH-2 could not join/, name);
+  }
+});
+
+test('a task reviewed again after a conflict in an early landing is prepared at its new commit and gets no repair for the old one', async () => {
+  // It conflicted with another task of the landing, or with main itself; the same conflict without a new review gets its repair.
+  for (const [name, over] of [['with another task', { clash: { 'DH-2': 'DH-1' } }], ['with main', { stuck: ['DH-2'] }]]) {
+    for (const reviewed of [true, false]) {
+      const w = world(over), other = `${name}, ${reviewed ? 'reviewed again' : 'still at its commit'}`;
+      w.hold = true;
+      const running = new Promise((resolve) => { w.running = resolve; });
+      const { landing } = await w.begin(0);
+      await Promise.race([running, landing]);
+      if (reviewed) {
+        Object.assign(w.rows[1], { reviewedHead: head('DH-2', 1) });
+        for (const list of Object.values(over)) if (Array.isArray(list)) list.length = 0;
+      }
+      w.yes('DH-1', 0);
+      w.finish();
+      await landing;
+      w.hold = false;
+      for (const minute of [1, 2]) await w.cycle(minute);
+      if (reviewed) {
+        w.rows[0].landYes = { commit: head('DH-2', 1), by: COORD, at: at(2) };
+        await w.cycle(30);
+      }
+      assert.deepEqual([w.landed, w.started], [reviewed ? [['DH-1'], ['DH-2']] : [['DH-1']], reviewed ? [] : ['hornbook-conflict DH-2']], `${other}\n${text(w)}`);
+    }
+  }
+});
+
+test('the check a killed pump left running is ended for the reasons a pump stops its own, and is waited for without one', async () => {
+  const agree = (w) => w.yes('DH-2', -30), both = (w) => { agree(w); w.yes('DH-1', -30); };
+  const ended = [
+    ['an agreed task can land without the other', agree, {}, ['drop', 'prep DH-2', 'check', 'land']],
+    ['a task was sent back', (w) => { w.rows[1].stage = 'READY'; }, {}, ['drop', 'prep DH-1', 'check']],
+    ['main moved', (w) => { w.main = 'c9'.padEnd(40, '0'); }, {}, ['refresh', 'check']],
+    ['another release is active', (w) => { w.release = 'r2'; }, {}, ['check']],
+    ['the last cycle with a yes missing', () => {}, { lastCycle: true }, ['drop']],
+  ];
+  const waited = [
+    ['no reason', () => {}, MARKED],
+    ['every task has its yes', both, MARKED],
+    ['a person started it', agree, { identity: 'linux:one' }],
+    ['the record has no mark', agree, {}],
+    ['its process is not proven to be the recorded one', (w) => { agree(w); w.endless = true; }, MARKED],
+  ];
+  for (const [name, change, over, calls] of ended) {
+    const w = await left(MARKED);
+    change(w);
+    await w.cycle(0, over);
+    assert.deepEqual([w.ended, w.took()], [[77], calls], `${name}\n${text(w)}`);
+  }
+  for (const [name, change, checking] of waited) {
+    const w = await left(checking);
+    change(w);
+    await w.cycle(0);
+    assert.deepEqual([w.ended, w.took(), w.lane.checks], [[], [], 'checking'], `${name}\n${text(w)}`);
+    // What it found counts: nothing is checked a second time.
+    both(w);
+    Object.assign(w.lane, { checks: 'passed', release: 'r1' });
+    await w.cycle(1);
+    assert.deepEqual([w.took(), w.landed], [['land'], [['DH-1', 'DH-2']]], `${name}\n${text(w)}`);
+  }
+});
+
+test('a check that passes while the pump stops it for a moved branch leaves its cycle free, and one check of the new branch runs beside it', async () => {
+  const w = world();
+  Object.assign(w, { hold: true, passesStopped: true });
+  let running = new Promise((resolve) => { w.running = resolve; });
+  const first = await w.begin(0);
+  await Promise.race([running, first.landing]);
+  w.took();
+  w.main = 'c9'.padEnd(40, '0');
+  running = new Promise((resolve) => { w.running = resolve; });
+  // The second check runs until the test ends it, so a cycle that waits for it has not ended one turn of the event loop later.
+  let ended = false;
+  const cycle = w.begin(1).then((r) => { ended = true; return r; });
+  await running;
+  await new Promise((resolve) => { setImmediate(resolve); });
+  const free = ended, runs = w.took();
+  w.finish();
+  await (await cycle).landing;
+  assert.equal(free, true, `the cycle waits for the second check\n${text(w)}`);
+  assert.deepEqual([runs, w.took(), w.stopped, w.lane.checks], [['refresh', 'check'], [], 1, 'passed'], text(w));
 });
 
 test('an agreed task starts to land alone in the first cycle after its ordinary short wait, wherever the early landing stands', async () => {
@@ -358,7 +508,7 @@ test('hb lane land pushes no early landing while a yes is missing or names an ol
   assert.equal(laneStatus(p.project).beforeYes, true);
 });
 
-test('hb brief and hb lane status say that only the yes is missing, a landing by hand is refused beside it, and hb lane land pushes it after the yes', () => {
+test('hb brief and hb lane status say that only the yes is missing, a landing by hand is refused beside it, and hb lane land pushes it after the yes', async () => {
   const p = fixture();
   early(p, ['DH-1', 'DH-2']);
   // Rebuilt on a main that moved, it is still an early landing.
@@ -377,16 +527,26 @@ test('hb brief and hb lane status say that only the yes is missing, a landing by
     assert.match(said, both);
     assert.doesNotMatch(said, /hb lane land/);
   }
+  // hb report and the waiting list, which hb watch reads too, name the same tasks, and ask for no yes that is there.
+  const elsewhere = async () => {
+    const { needsYou } = await report(p.project, { runs: async () => ({ runs: [] }), balance: async () => null, ui: async () => null });
+    return [needsYou.find((i) => i.outcome === 'Lane').result, readWaiting(p.project, { client: { runs: () => ({ runs: [] }), get: () => ({}) } }).items.find((i) => i.kind === 'lane').action];
+  };
   const refusal = message(() => lanePrep(p.project, ['DH-1']));
   assert.match(refusal, /hb lane drop/);
   assert.equal(laneStatus(p.project).steps.length, 2);
   yes(p, 'DH-1');
   assert.match(status(), new RegExp(`only the yes is missing for DH-2: ${command('DH-2')}`));
+  for (const said of await elsewhere()) assert.match(said, new RegExp(`only the yes is missing for DH-2: ${command('DH-2')}`));
   assert.match(message(() => land(p)), /DH-2 .*yes/);
   assert.equal(originMain(p), main);
   const spent = checksRun(p);
   yes(p, 'DH-2');
   assert.match(status(), /next: hb lane land --as/);
+  for (const said of await elsewhere()) {
+    assert.match(said, /hb lane land --as/);
+    assert.doesNotMatch(said, /yes/);
+  }
   assert.equal(land(p).ok, true);
   assert.notEqual(originMain(p), main);
   assert.equal(checksRun(p), spent);
@@ -402,28 +562,79 @@ const until = (dir, ready) => new Promise((resolve) => {
   look();
 });
 
+test('a process is ended only while its recorded identity and a fresh reading are both there and equal', async () => {
+  const { endLeftCheck } = await import('../src/left-check.mjs').catch(() => ({}));
+  assert.equal(typeof endLeftCheck, 'function');
+  // Alive and the leader of its own group, as the check of a killed pump is.
+  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { detached: true, stdio: 'ignore' });
+  try {
+    const own = processStart(other.pid);
+    const table = [
+      ['another identity', `${own}0`],
+      ['no recorded identity', undefined],
+      ['an empty one', ''],
+      ['one that cannot be read now', own, () => null],
+      ['neither can be read', null, () => null],
+    ];
+    for (const [name, identity, read] of table) {
+      assert.equal(await endLeftCheck({ pid: other.pid, identity }, read), false, name);
+      assert.deepEqual([other.exitCode, other.signalCode, alive(other.pid)], [null, null, true], name);
+    }
+  } finally { other.kill('SIGKILL'); }
+});
+
 test('a task sent back while its early check runs ends every process of that check, frees its place and drops the landing', async () => {
-  const p = oneTask({ hostCheck: 'node -e "require(process.env.EARLY_CHECK)"' });
-  const pids = path.join(p.root, 'pids');
+  const p = oneTask({ second: true, hostCheck: 'node -e "require(process.env.EARLY_CHECK)"' });
+  const pids = path.join(p.root, 'pids'), passes = path.join(p.root, 'passes');
   fs.mkdirSync(pids);
   useArchon(p);
   Object.assign(process.env, { HB_HEAVY_CHECKS: '1', EARLY_CHECK: path.join(p.root, 'check.cjs') });
-  // The check and a server it starts in a group of its own; both run until something ends them.
+  // The check and a server it starts in a group of its own; both run until something ends them, or it passes at once.
   fs.writeFileSync(process.env.EARLY_CHECK, `const fs = require('fs'), path = require('path');
+if (fs.existsSync(${JSON.stringify(passes)})) process.exit(0);
 const dir = ${JSON.stringify(pids)};
 const child = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { detached: true, stdio: 'ignore' });
 fs.writeFileSync(path.join(dir, String(child.pid)), '');
 fs.writeFileSync(path.join(dir, String(process.pid)), '');
 setInterval(() => {}, 1e6);
 `);
-  const w = world({ rows: [] });
   const real = projectIo(p.project, COORD);
   const used = [];
-  Object.assign(w.io, { landAfterYes: () => true, landings: real.landings, integrationHead: real.integrationHead, activeRelease: real.activeRelease, landingTasks: real.landingTasks, status: real.status,
-    lane: (sub, ...rest) => { used.push(sub); return real.lane(sub, ...rest); } });
+  const onReal = () => {
+    const w = world({ rows: [] });
+    Object.assign(w.io, { landAfterYes: () => true, landings: real.landings, integrationHead: real.integrationHead, activeRelease: real.activeRelease, landingTasks: real.landingTasks, status: real.status, endCheck: real.endCheck,
+      lane: (sub, ...rest) => { used.push(sub); return real.lane(sub, ...rest); } });
+    return w;
+  };
+  const w = onReal();
   const started = () => fs.readdirSync(pids).map(Number);
   const landings = [];
+  // The place as Windows records it, without start times or custody.
+  const asOnWindows = () => {
+    const place = path.join(lockDirectory(), slotName(1)), { custody, ...held } = JSON.parse(fs.readFileSync(place, 'utf8'));
+    writeJsonFile(path.dirname(place), path.basename(place), { ...held, version: 1, start: null, supervisor: { ...held.supervisor, start: null } });
+  };
   try {
+    // A pump whose place another one takes while the check of its early landing of both tasks runs, as after a hard kill.
+    const killed = onReal(), next = onReal();
+    landings.push((await killed.begin(0)).landing);
+    await Promise.race([until(pids, () => started().length === 2), landings[0]]);
+    const orphans = started();
+    assert.deepEqual([orphans.filter(alive).length, laneStatus(p.project).steps.map((s) => s.task)], [2, ['DH-1', 'DH-2']], text(killed));
+    asOnWindows();
+    // Without a reason the next pump leaves the check alone.
+    await next.cycle(0);
+    assert.deepEqual([started().filter(alive), laneStatus(p.project).checks], [orphans, 'checking'], text(next));
+    yes(p, 'DH-2');
+    fs.writeFileSync(passes, '');
+    await next.cycle(1);
+    assert.deepEqual([orphans.filter(alive), takenSlots()], [[], 0], text(next));
+    const last = closedLanes(p.project).reduce((a, b) => (b.closed > a.closed ? b : a));
+    assert.deepEqual([last.outcome, last.steps.map((s) => s.task)], ['landed', ['DH-2']], text(next));
+    await landings.shift();
+    fs.rmSync(passes);
+    for (const pid of orphans) fs.rmSync(path.join(pids, String(pid)));
+
     landings.push((await w.begin(0)).landing);
     await Promise.race([until(pids, () => started().length === 2), landings[0]]);
     assert.equal(started().length, 2, `the early check never ran: ${used.join(' ')}\n${text(w)}`);
@@ -436,9 +647,7 @@ setInterval(() => {}, 1e6);
     landings.push((await w.begin(0.5)).landing);
     assert.deepEqual(started().filter(alive), running, text(w));
     git(p.project, 'checkout', '-q', 'main');
-    // The place as Windows records it, without start times or custody.
-    const place = path.join(lockDirectory(), slotName(1)), { custody, ...held } = JSON.parse(fs.readFileSync(place, 'utf8'));
-    writeJsonFile(path.dirname(place), path.basename(place), { ...held, version: 1, start: null, supervisor: { ...held.supervisor, start: null } });
+    asOnWindows();
     // By hand, a person waits for the end of this check before making room.
     const { checking } = laneStatus(p.project);
     assert.match(message(() => lanePrep(p.project, ['DH-1'])), new RegExp(`${checking.at}.*hb lane drop`));

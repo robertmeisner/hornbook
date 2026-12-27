@@ -15,11 +15,12 @@ const BOTH = PARAGRAPH.replace('one long line', 'one very long line').replace('n
 // DH-2's change bring a conflict marker into the line. `adds` maps a task to files ({ path: text }) its branch adds
 // in place of its src/dh-N/DH-N.txt, so the fixture check passes there only with FAKE_CHECK_PASS. `lock` is the text of a
 // harness.lock.json the fixture commit holds, so every task branch is cut from it (DH-1901). `base` maps more files the
-// fixture commit holds ({ path: text }), so a task's `adds` can change one (DH-2184).
-function build({ file = null, second = COORD, third = false, mark = false, adds = {}, lock = null, base = {} } = {}) {
+// fixture commit holds ({ path: text }), so a task's `adds` can change one (DH-2184). `side`: DH-2 integrates into that branch.
+function build({ file = null, second = COORD, third = false, mark = false, adds = {}, lock = null, base = {}, side = null } = {}) {
   const p = setup(third ? 3 : 2);
   const { project } = p;
   if (second !== COORD) refine(project, 'DH-2', COORD, { coordinator: second });
+  if (side) refine(project, 'DH-2', COORD, { integration: side });
   const rel = path.join(project, '.harness/releases/test');
   fs.mkdirSync(path.join(rel, 'archon/hornbook/.shared'), { recursive: true });
   // The check passes only where both tasks' changes exist, so it proves it ran on the head of the batch.
@@ -45,6 +46,7 @@ process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
   git(project, 'add', 'harness.json', ...files, ...Object.keys(base), ...(lock === null ? [] : ['harness.lock.json']));
   git(project, 'commit', '-qm', 'fixture');
   git(project, 'push', '-q', 'origin', 'main');
+  if (side) git(project, 'push', '-q', 'origin', `main:refs/heads/${side}`);
   const edits = { 'DH-1': ['one long line', 'one very long line'], 'DH-2': ['never touch', mark ? 'do not touch <<<<<<< ours' : 'do not touch'], ...(third === 'edits' ? { 'DH-3': ['the way the guide', 'as the guide'] } : {}) };
   for (const [id, actor, coordinator] of [['DH-1', 'codex:w1', COORD], ['DH-2', 'codex:w2', second], ...(third ? [['DH-3', 'codex:w3', COORD]] : [])]) {
     if (coordinator === COORD) makeReady(project, id);

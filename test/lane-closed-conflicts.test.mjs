@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { closedLaneConflicts, laneCheck, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
+import { closedLaneConflicts, laneCheck, laneLand, lanePrep, laneSplit, laneStatus, openLaneConflicts } from '../src/lane.mjs';
+import { git, run } from './backlog-helpers.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
 import { statePath } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -97,4 +98,16 @@ test('split: a task the rebuilt lane\'s prep records again appears once, with th
   assert.deepEqual(laneStatus(p.project).conflicts, again);
   land(p);
   assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: again[0].at, landed: closedAt(p, split.lane), files: ['app.mjs'] }]);
+});
+
+// DH-3013: a landing prepared before the yes also names the reviewed commit that conflicted, so the pump sees a later review.
+test('a conflict of a landing prepared before the yes names the commit that conflicted, in the open lane and once landed', () => {
+  const p = fixture({ file: 'app.mjs' });
+  const reviewed = git(p.remote, 'rev-parse', 'refs/heads/hb/task/DH-2');
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2'], { byPump: true, beforeYes: true });
+  const { at: time } = prep.conflicts[0];
+  assert.deepEqual(openLaneConflicts(p.project), [{ task: 'DH-2', at: time, withIntegration: false, reviewedHead: reviewed }]);
+  assert.equal(run(p.project, ['land-yes', `DH-1@${git(p.remote, 'rev-parse', 'refs/heads/hb/task/DH-1')}`], { as: COORD }).status, 0);
+  land(p);
+  assert.deepEqual(closedLaneConflicts(p.project), [{ task: 'DH-2', at: time, landed: closedAt(p, prep.lane), files: ['app.mjs'], reviewedHead: reviewed }]);
 });

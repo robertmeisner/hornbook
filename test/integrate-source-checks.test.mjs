@@ -22,8 +22,8 @@ test("a build's checks are taken over only on a true proof, whatever part of it 
   const readDb = () => JSON.parse(fs.readFileSync(dbFile, 'utf8'));
   const wt = readDb().details[review.run].working_path, branch = git(wt, 'branch', '--show-current');
 
-  // The stand-in Archon keeps its records and the build's worktree outside the project, so test/rewind.mjs does not reach them:
-  // the bytes of every file a row or the rule changes are kept here and written back before each row.
+  // The stand-in Archon keeps its records and the build's worktree outside the project. A row changes only a few small files
+  // there, so their bytes are kept here and written back before each row, and test/rewind.mjs need not copy the whole folder.
   const kept = [dbFile, checksFile, path.join(art, 'run-record.json'), entry.log, setupLog, runsFile].map((file) => [file, fs.readFileSync(file)]);
   function putBack() {
     for (const [file, bytes] of kept) fs.writeFileSync(file, bytes);

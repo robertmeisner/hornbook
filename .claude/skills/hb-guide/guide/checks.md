@@ -67,7 +67,7 @@ hb slot --short -- npx vitest run test/cart.test.js   # a few named test files
 hb slot -- npx vitest run                             # a longer run
 ```
 
-- **Which form.** Use `--short` for a few named test files: it takes a small place and does not wait for long checks. Use the plain form for anything longer: it takes a slot as a long check does. A test command that waits by itself, as this repository's does, needs neither.
+- **Which form.** Use `--short` for a few named test files: it takes a small place and does not wait for long checks. Use the plain form for anything longer: it takes a slot as a long check does. A test command that waits by itself, as this repository's does, needs neither, with one exception: a trial with a time limit is run as `hb slot --short -- timeout <seconds> <command>`, so that the limit starts after the wait ([a time limit for every trial](change-proofs.md#a-time-limit-for-every-trial)).
 - **Waiting.** It may wait first, with the same messages as a check that waits for a slot, so an agent does better to start it in the background.
 - **What the command sees.** It gets exactly the arguments you wrote, and its output appears while it runs. `HB_HEAVY_WORKERS` holds the number of test workers it should use, 1 in a small place. It also carries the marks of an admitted check, so nothing it starts takes a second place.
 - **Exit code.** `hb slot` ends with the command's own exit code, or 128 plus the signal's number when a signal ended the command (130 after an interrupt, 143 after a stop). It exits 2 for a wrong call, 127 when there is no such program and 126 when the program cannot be started.
@@ -280,4 +280,27 @@ In Claude steps and sessions that load the read guard, a Bash `find` that would 
 - a `find` that starts at `/`, with or without `-xdev` or `-mount`, which reads the whole home folder and, without `-xdev`, every mounted drive too (under WSL the whole Windows disk at `/mnt/c`); the refusal names the project folder or a system folder such as `/usr` as the place to search;
 - a `find` that starts at the home folder (`~`, `$HOME` or its absolute path) or at a folder above it such as `/home`, with or without `-xdev`, which reads every project, build folder and run record on the machine; the refusal names the project folder as the place to search.
 
-A `find` inside the project, inside a folder below the home folder, or in a system folder such as `/usr` or `/etc` runs as before, and so does any other search tool. [Guards in workflow steps](customising.md#guards-in-workflow-steps) says where the guard runs.
+A `find` inside the project, inside a folder below the home folder, or in a system folder such as `/usr` or `/etc` runs as before, and so does any other search tool. [Guards in workflow steps](customising.md#guards-in-workflow-steps) says where the guard's plugin runs.
+
+### The same refusal without the plugin
+
+An installed read guard is not loaded in every session. In a folder that Claude Code has not been told to trust, it loads the project's skills but none of its plugins, so the read guard is missing there and nothing says so. If people or their helper agents work in such sessions, switch the refusal of these searches on in the project's own settings too. Add this hook to `.claude/settings.json`, beside what the file already holds, and commit it:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "if": "Bash(*find *)", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/.claude/skills/hb-read-guard/hooks/disk-search.mjs"] }
+        ]
+      }
+    ]
+  }
+}
+```
+
+It starts the program the read guard installs, so both give the same answer, and where the plugin is loaded too the check simply runs twice. It covers only these searches, not the guard's limits on reading large files. A session that is already running may need a restart to use it.
+
+The file is yours: hb neither writes nor changes it. Remove the hook yourself when you turn the read guard off or uninstall hb, because the program it names is then gone.

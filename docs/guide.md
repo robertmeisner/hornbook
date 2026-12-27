@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.836.
+Applies to builder 0.12.837.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -79,6 +79,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [A link check for texts](guide/checks.md#a-link-check-for-texts)
   - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
   - [Searches the read guard refuses](guide/checks.md#searches-the-read-guard-refuses)
+    - [The same refusal without the plugin](guide/checks.md#the-same-refusal-without-the-plugin)
 - [`guide/tasks.md`](guide/tasks.md): This page covers the fields of a task, its stages from idea to done, and closing and splitting tasks.
   - [Everyday use](guide/tasks.md#everyday-use)
     - [Private workflow remote](guide/tasks.md#private-workflow-remote)
@@ -596,6 +597,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/change-proofs.md`](guide/change-proofs.md): A build shows that its change works, and the refinement before it shows that the task's checks can work. This page says how the agents get the same proof with less waiting. No check is dropped, and the review and the check before landing stay as they are.
   - [When a task asks for a time](guide/change-proofs.md#when-a-task-asks-for-a-time)
   - [Trying faults side by side](guide/change-proofs.md#trying-faults-side-by-side)
+    - [A time limit for every trial](guide/change-proofs.md#a-time-limit-for-every-trial)
     - [Faults on the old code](guide/change-proofs.md#faults-on-the-old-code)
   - [What a refinement leaves to the build](guide/change-proofs.md#what-a-refinement-leaves-to-the-build)
 

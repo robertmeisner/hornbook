@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "if": "Bash(*find *)", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/.claude/skills/hb-read-guard/hooks/disk-search.mjs"] }
+        ]
+      }
+    ]
+  }
+}

@@ -266,7 +266,7 @@ const TEXT_READERS = [
   [/^(?:components\/backlog\/(?:task|(?:commands|lib)\/[^/]+)|test\/backlog-helpers)\.mjs$/, 'adjudicate-task-file-citation backlog-additive ' +
     'backlog-authority-claimed backlog-candidate-recheck backlog-fetch-window backlog-guard backlog-guard-checkout backlog-history-upgrade ' +
     'backlog-improvement backlog-manifest backlog-newer-receipt backlog-next-order backlog-optimisation-race backlog-overlap backlog-priority ' +
-    'backlog-ready backlog-record-example backlog-split-parent fast-lane-auto run-answer-criteria'],
+    'backlog-ready backlog-record-example backlog-split-parent brief-settings fast-lane-auto run-answer-criteria'],
   ['components/workflows/.shared/gate.mjs', 'adjudicate-task-file-citation dh-358-status-failure-not-clean gate-leak-owner ' +
     'gate-machine-snapshot groom-split-state review-contract split-drafts-reach-steps test-proof'],
   // DH-2803: the refusal cases start the check supervisor by path; the queue file they import selects them itself.

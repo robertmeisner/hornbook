@@ -83,6 +83,15 @@ test('prep refuses while the checkout holds an activation HEAD does not and writ
   assert.equal(laneDrop(p.project).ok, true);
 });
 
+// DH-3013: the pump holds no task that a lane left out only because it integrates into another branch.
+test('prep names a task left out for its integration branch apart from the others, with that branch', () => {
+  const p = fixture({ side: 'side' });
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2'], { byPump: true, beforeYes: true });
+  assert.equal(laneDrop(p.project).ok, true);
+  assert.deepEqual([prep.integration, prep.steps.map((s) => s.task), prep.missing, prep.otherBranch], ['main', ['DH-1'], ['DH-2'], [{ task: 'DH-2', integration: 'side' }]]);
+  assert.match(prep.lines.join('\n'), /DH-2: left out: it integrates into side, not main/);
+});
+
 // DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no
 // proof of its own on the lane head it runs the release's full checks, once. DH-1357: the afterFix command runs once before them, as a
 // quick stop, and never stands in for them. DH-1819: the quick command runs once before it.

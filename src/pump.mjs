@@ -10,7 +10,7 @@
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
 import { pumpStarts } from './pump-starts.mjs';
-import { LANE, closeTasks, earlyStep, earlyTasks, gatherWait, landingTasks, unreadTasks, waitLine, yesMissing } from './pump-gather.mjs';
+import { LANE, closeTasks, earlyStep, earlyTasks, gatherWait, landingTasks, stopReason, unreadTasks, waitLine, yesMissing } from './pump-gather.mjs';
 import { runStep } from './run-step.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
 import { spawn } from 'node:child_process';
@@ -45,6 +45,7 @@ import { readActive, releasePath } from './project.mjs';
 import { readProjectManifest } from './manifest.mjs';
 import { integrationBranch } from './session.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
+import { endLeftCheck } from './left-check.mjs';
 import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, laneState, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
@@ -219,9 +220,9 @@ export function launchOutcomes(project) {
 //   under land only: splitDrafts(id, version) -> { run, count } or null; verifying() -> [{ id, condition }] at VERIFY in the ledger's
 //   order, each with its priority; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub, profile?) -> a promise
-//   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at, landed?, files? }] the closed lanes recorded
+//   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at, landed?, files?, reviewedHead? }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; activated?(sha) -> the named commit time or the time of the newest activation commit on origin's
-//   integration branch, null when none (DH-1856), optional, and without it only this pump's own release or the 20-minute limit ends a repair's wait; openConflicts?() -> [{ task, at, withIntegration }] the open lane
+//   integration branch, null when none (DH-1856), optional, and without it only this pump's own release or the 20-minute limit ends a repair's wait; openConflicts?() -> [{ task, at, withIntegration, reviewedHead? }] the open lane
 //   recorded (openLaneConflicts), optional and none without it; integrationHead?(branch) -> the commit that branch is at on origin, or the project's integration branch without one, read
 //   from origin itself, or null when unread (DH-2350), optional, and without it a lane held for a broken base waits for a new reviewed head; verifying() is also read, outside land, when either finds one; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
@@ -229,7 +230,8 @@ export function launchOutcomes(project) {
 //   without them no landing waits for a task that is about to be ready (DH-2970); gathering?(wait) is told that wait, or null when
 //   there is none; landAfterYes?() -> pump.landAfterYes unchecked, optional and off without it, and with it activeRelease() ->
 //   the id of hb's active release. An early landing (DH-2999) calls lane(sub, tasks, { beforeYes, signal }): beforeYes marks a prep
-//   and a drop as its own, and a check whose signal aborts ends with every process it started before its promise settles
+//   and a drop as its own, and a check whose signal aborts ends with every process it started before its promise settles;
+//   endCheck?(checking, lane) -> true once it ended the check that another pump left (DH-3013), optional, and without it that check is waited for
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
@@ -1545,7 +1547,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         const t = Date.parse(c.at) || now;
         if ((verify.has(c.task) || repaired(c.task, t)) && !(memo.conflicts?.get(c.task) >= t)) {
           (memo.conflicts ??= new Map()).set(c.task, t);
-          landedAt(c.task, releaseWrites(c.files) && Date.parse(c.landed));
+          landedAt(c, releaseWrites(c.files) && Date.parse(c.landed));
         }
       }
     } catch (e) { tell(`conflicts:read:${e.message}`, `the conflicts the lanes recorded could not be read (${String(e.message).slice(0, 300)}); this pump starts no repair for them until a later cycle reads them`); }
@@ -1562,7 +1564,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         }
         continue;
       }
-      if (busy(task) || memo.tried.has(key) || !mine(task, 'its conflict repair') || waitsForRelease(task) || held(task, 'conflict repair')) continue;
+      if (busy(task) || memo.tried.has(key) || reviewedAgain(task) || !mine(task, 'its conflict repair') || waitsForRelease(task) || held(task, 'conflict repair')) continue;
       once(key);
       const result = await started('conflict repair', CONFLICT_RUN, task);
       if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
@@ -1576,9 +1578,15 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   // repair started before it conflicts again. A landed lane's conflict in a file a release writes, or recorded without files
   // (releaseWrites, DH-1897), waits until origin's integration branch holds an activation made after the landing, this
   // pump's own release after it ended without failing, or RELEASE_WAIT_MS passed.
-  function landedAt(task, landing) {
+  function landedAt({ task, reviewedHead }, landing) {
+    (memo.conflictHeads ??= new Map()).set(task, reviewedHead);
     if (landing) (memo.landed ??= new Map()).set(task, landing);
     else memo.landed?.delete(task);
+  }
+  // DH-3013: an early landing records the commit that conflicted; a task reviewed again since then, or unread now, gets no repair for it.
+  function reviewedAgain(task) {
+    const head = memo.conflictHeads?.get(task);
+    return !!head && readStatus(task)?.reviewedHead !== head;
   }
   function waitsForRelease(task) {
     const landing = memo.landed?.get(task);
@@ -1824,10 +1832,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let facts;
     try { facts = weigh({ ...landingTasksNow(), ...settings, early: steps, movedFrom }); } catch { return false; }
     if (!facts) return false;
-    const stale = base && movedFrom(base, integration) ? 'the integration branch moved' : io.activeRelease?.() !== release ? "hb's active release changed" : null;
-    if (facts.step.do === 'drop') controller.abort({ drop: true, why: facts.step.why });
-    else if (stale) controller.abort({ drop: false, why: stale });
-    else return false;
+    const reason = stopReason({ step: facts.step, moved: base && movedFrom(base, integration), otherRelease: io.activeRelease?.() !== release });
+    if (!reason) return false;
+    controller.abort(reason);
     await memo.landing;
     return true;
   }
@@ -1851,7 +1858,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // The tasks a lane left out with a conflict get their repair once origin holds what they conflict with: after the
     // lane landed, or at once when no task joined it (the conflict is with origin itself).
     const conflicted = (landing, ...results) => {
-      for (const c of results.flatMap((x) => x?.conflicts ?? [])) { (memo.conflicts ??= new Map()).set(c.task, Date.parse(c.at) || now); landedAt(c.task, landing); }
+      for (const c of results.flatMap((x) => x?.conflicts ?? [])) { (memo.conflicts ??= new Map()).set(c.task, Date.parse(c.at) || now); landedAt(c, landing); }
     };
     // A merge whose patch differs from the reviewed one needs its independent recheck before land: after a prep (or a
     // refresh) that made one, hb lane recheck runs as a process of its own while the check runs, and land
@@ -1910,13 +1917,36 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       say(`${what} was dropped: ${why}`);
       return true;
     };
+    // A contained task (DH-2199), whose reviewed head origin's branch already holds, joins the lane as a merged one does.
+    const headsOf = (l) => new Map(stepsOf(l).map((s) => [s.task, s.reviewedHead]));
+    // An early landing's conflict names the commit that conflicted: a task reviewed again since then is not held for it (DH-3013).
+    const hold = (ids, base) => {
+      const l = prep ?? lane, at = new Map([...(l.conflicts ?? []).map((c) => [c.task, c.reviewedHead]), ...headsOf(l)]);
+      for (const id of ids) holds.set(id, { head: at.get(id) ?? readStatus(id)?.reviewedHead ?? null, ...(base && { base, integration: l.integration }) });
+    };
+    // The check of an early landing was stopped and starts again: memo.stoppedCheck keeps the landing from being dropped as interrupted.
+    const checkAgain = ({ lane: id }, named, why) => { memo.stoppedCheck = id; say(`${why}; the check of the early landing of ${named} was stopped and starts again`); };
     const release = io.activeRelease?.();
     let checkedNow = false, same = false; // `same`: the refresh of this round rebuilt nothing
     if (early) {
       const named = laneTasks(lane).join(' ');
-      if (lane.checks === 'checking') { tell(`land:early:checking:${lane.lane}`, `a check of the early landing of ${named} that this pump did not start still runs${step.missing ? ` and ${yesMissing(step.missing)}` : ''}; this pump goes on once it has ended`); return; }
+      if (lane.checks === 'checking') {
+        // DH-3013: this pump has no check in flight here, so a marked one was left by a pump that was killed. It is ended for the
+        // reasons a pump stops its own; one that cannot be proven to be that check is waited for, as a person's is.
+        const reason = lane.checking?.early ? stopReason({ step, moved: movedFrom(lane.base, lane.integration), otherRelease: lane.checking.release !== release }) : null;
+        if (reason && await io.endCheck?.(lane.checking, lane.lane)) {
+          if (reason.drop) return dropEarly(reason.why);
+          checkAgain(lane, named, reason.why);
+          return true;
+        }
+        tell(`land:early:checking:${lane.lane}`, `a check of the early landing of ${named} that this pump did not start still runs${step.missing ? ` and ${yesMissing(step.missing)}` : ''}; this pump goes on once it has ended`);
+        return;
+      }
       if (step.do === 'drop') return dropEarly(step.why);
-      if (lane.checks === 'failed') return dropEarly('its check failed');
+      if (lane.checks === 'failed') {
+        if (lane.failure) failed({ ...lane.failure, lines: lane.checkLines }, lane, false);
+        return dropEarly('its check failed');
+      }
       set = laneTasks(lane);
       if (seen.moved || movedFrom(lane.base, lane.integration)) {
         try { prep = await io.lane('refresh'); } catch (e) { return dropEarly(`it could not be rebuilt after the integration branch moved: ${quote(e)}`); }
@@ -1943,13 +1973,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (!prep) try { prep = await (early ? io.lane('prep', set, { beforeYes: true }) : io.lane('prep', set)); } catch (e) {
       // An activation that hb upgrade wrote is committed by the coordinator within minutes: wait for it, hold nothing.
       if (String(e.message).includes(ACTIVATION_NOT_COMMITTED)) { tell(`land:activation:${e.message}`, `hb lane prep ${set.join(' ')} waits: ${quote(e)}; this pump tries again each cycle`); return; }
-      const key = `land:prep:${set.join(' ')}:${e.message}`;
+      const older = early && String(e.message).includes("unknown option '--before-yes'");
+      const key = older ? `land:prep:older:${release}` : `land:prep:${set.join(' ')}:${e.message}`;
       requests.settle(['land:prep:'], { except: [key] });
-      needOnce([...set], key, `hb lane prep ${set.join(' ')} was refused: ${quote(e)}; nothing was pushed`); return; }
+      needOnce([...set], key, older ? `hb's active release does not check a landing before its yes. hb upgrade installs a release that does; until then ${set.join(' ')} and every later task are checked after their yes`
+        : `hb lane prep ${set.join(' ')} was refused: ${quote(e)}; nothing was pushed`); return; }
     requests.settle(['land:prep:']);
-    // A contained task (DH-2199), whose reviewed head origin's branch already holds, joins the lane as a merged one does.
-    const heads = new Map([...(prep.steps ?? []), ...(prep.contained ?? [])].map((s) => [s.task, s.reviewedHead]));
-    const hold = (ids, base) => { for (const id of ids) holds.set(id, { head: heads.get(id) ?? readStatus(id)?.reviewedHead ?? null, ...(base && { base, integration: prep.integration }) }); };
+    const heads = headsOf(prep);
     const waiting = Map.groupBy(prep.waiting ?? [], (w) => w.task);
     for (const [id, tools] of waiting) {
       const s = readStatus(id);
@@ -1965,9 +1995,12 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // DH-2999: a task that clashes with another one of an early landing waits only for its own yes or for that landing's end.
     const clashing = early && heads.size ? (prep.conflicts ?? []).filter((c) => !c.withIntegration).map((c) => c.task) : [];
     if (clashing.length) tell(`land:early:clash:${prep.lane}`, `${clashing.join(' ')} ${clashing.length === 1 ? 'conflicts' : 'conflict'} with another task of the early landing of ${[...heads.keys()].join(' ')} and ${clashing.length === 1 ? 'stays' : 'stay'} out of it`);
-    const left = set.filter((id) => !heads.has(id) && !waiting.has(id) && !carrying.has(id) && !clashing.includes(id));
+    // DH-3013: a task for another branch is held for nothing; it gets a landing of its own. Without the setting it waits as before.
+    const elsewhere = new Map((needsYes ? prep.otherBranch ?? [] : []).map((o) => [o.task, o.integration]));
+    for (const [id, branch] of elsewhere) tell(`land:branch:${prep.lane}:${id}`, `${id} integrates into ${branch ?? 'no branch'}, not ${prep.integration}, so it lands in a landing of its own`);
+    const left = set.filter((id) => !heads.has(id) && !elsewhere.has(id) && !waiting.has(id) && !carrying.has(id) && !clashing.includes(id));
     if (left.length) {
-      for (const id of left) { const s = readStatus(id); holds.set(id, { head: s?.reviewedHead ?? null, fast: fastState(s) }); }
+      for (const id of left) { hold([id]); holds.get(id).fast = fastState(readStatus(id)); }
       needOnce([...left], `land:left:${left.join(' ')}:${left.map((id) => `${holds.get(id).head}${holds.get(id).fast}`).join(' ')}`, `${left.join(' ')} could not join the lane and wait until their reviewed head or fast-lane state changes: ${(prep.lines ?? []).filter((l) => left.some((id) => l.startsWith(`${id}: `))).join('; ') || 'hb lane prep gave no reason'}`);
     }
     const ids = [...heads.keys()];
@@ -2024,13 +2057,21 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // whether rechecks run beside the check (DH-1304).
     const checked = async (result, signal) => {
       let check, rechecked;
-      try { ({ check, rechecked } = await checkWithRecheck(result, signal)); } catch (e) { if (!signal?.aborted) needOnce([...ids], `land:check:${e.message}`, `hb lane check of ${ids.join(' ')} was refused: ${quote(e)}; the lane stays for you`); return false; }
+      try { ({ check, rechecked } = await checkWithRecheck(result, signal)); } catch (e) { if (!signal?.aborted) needOnce([...ids], `land:check:${e.message}`, `hb lane check of ${ids.join(' ')} was refused: ${quote(e)}; ${signal ? 'this pump tries again in its next cycles' : 'the lane stays for you'}`); return false; }
       prepared = true;
+      if (signal?.aborted) return false; // it ended by itself while it was stopped: the reason of the stop decides (DH-3013)
       if (check.ok) return signal ? true : confirmRechecks(rechecked);
       for (const l of check.lines ?? []) say(l);
+      const dropped = await drop(`the checks of the lane ${ids.join(' ')} failed`);
+      if (dropped || early) failed(check, result, dropped);
+      return false;
+    };
+    // Holds the tasks of a failed check and says what frees them. `result` is the landing it checked. An early one's are held
+    // also while its drop is refused, so the same commits are not checked again (DH-3013).
+    function failed(check, result, dropped) {
+      const heads = headsOf(prep ?? lane), ids = [...heads.keys()];
       const suspects = (check.suspects ?? []).filter((id) => heads.has(id));
       const held = suspects.length ? suspects : ids;
-      if (!(await drop(`the checks of the lane ${ids.join(' ')} failed`))) return false;
       // DH-2350: a bisect that found the failure at the lane's base, or an unsteady file (DH-2802), names no task.
       const base = !suspects.length && check.bisect?.base && !check.bisect.task ? check.bisect.base : null;
       // DH-2351: a failure that names no task holds the lane against its start, its first step's base; a contained
@@ -2040,21 +2081,20 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const start = (!suspects.length && !base) || flaky ? result.steps?.[0]?.base ?? null : null;
       hold(held, base ?? start);
       const rebuild = `hb lane prep ${held.join(' ')}, hb lane check and hb lane land --as ${actor}`;
-      const done = `the checks of the lane ${ids.join(' ')} failed and the lane was dropped; nothing was pushed.`;
+      const done = `the checks of the lane ${ids.join(' ')} failed${dropped ? ' and the lane was dropped' : ''}; nothing was pushed.`;
       if (base) {
         // DH-2802: an unsteady file is no sign of a broken branch; the tasks are held all the same, and a person may retry at once.
         const why = check.bisect.unsteady ? `${unsteadyLine(check.bisect)}; nothing shows that the integration branch or a task needs a repair. To try the same tasks again at once, best when the computer is less busy, run ${rebuild}; if the test stays unsteady, give it a task of its own. Otherwise`
           : `${check.bisect.file} already fails alone at the lane's base ${base.slice(0, 12)}, so the integration branch itself fails its checks and needs a repair task; no task of the lane is named.`;
         needOnce([...held], `land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}:base:${base}`, `${done} ${why} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until the integration branch moves from ${base.slice(0, 12)} or ${held.length === 1 ? 'its' : 'a'} reviewed head changes`);
-        return false;
+        return;
       }
       // A possibly flaky task gets the lane's `possibly flaky:` line in place of a reject route.
       const repairs = (check.lines ?? []).filter((l) => l.startsWith(flaky ? 'possibly flaky: ' : 'repair: '));
       const unnamed = check.bisectSkipped ? `the bisect of ${check.bisectSkipped.file} did not run: ${check.bisectSkipped.reason}; run ${check.bisectSkipped.file} alone at the lane's base to tell a broken integration branch from a lane task; ` : 'no single task is named by the failing output; ';
       const late = check.timedOut ? `${timeLimitLine(check.timedOut)}. To try the same tasks again, run ${rebuild}. Otherwise ` : '';
       needOnce([...held], `land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}${start ? `:base:${start}` : ''}`, `${done} ${late}${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${start ? `the integration branch moves from ${start.slice(0, 12)} or ` : ''}${held.length === 1 ? 'its' : 'their'} reviewed head changes${late ? '' : repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane`);
-      return false;
-    };
+    }
     if (early && !checkedNow) {
       // A merge that needs an independent recheck waits for its yes, so no model works on a task nobody agreed to.
       const apart = stepsOf(prep).filter((s) => s.samePatch === false).map((s) => s.task);
@@ -2068,10 +2108,11 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       let passed;
       try { passed = await checked(prep, controller.signal); } finally { memo.early = null; }
       seen.checked = true;
-      if (passed || !controller.signal.aborted) return passed;
+      if (!controller.signal.aborted) return passed;
+      // Also after a pass: the cycle that stopped it waits for this landing to end, not for the next check.
       const { drop: gone, why } = controller.signal.reason;
       if (gone) await dropEarly(why);
-      else { memo.stoppedCheck = prep.lane; say(`${why}; the check of the early landing of ${ids.join(' ')} was stopped and starts again`); }
+      else checkAgain(prep, ids.join(' '), why);
       return;
     }
     if (!early && !(await checked(prep))) return;
@@ -2543,11 +2584,18 @@ export function projectIo(project, actor, economy) {
     // the pump's cycles go on beside it, and a refusal rejects with its reason.
     async lane(sub, tasks = [], { beforeYes, signal } = {}) {
       let stopped;
+      // Only an early landing's check has a signal; the mark lets a later pump end it. A variable, as an older release refuses an unknown option.
+      const env = signal ? { ...process.env, HB_EARLY_CHECK: '1' } : process.env;
       const onSpawn = (_, child) => signal?.addEventListener('abort', () => { stopped = endTree(child); }, { once: true });
-      const r = await runAsync(process.execPath, [HB, ...laneArgs(sub, tasks, actor, project, { beforeYes })], { cwd: project, onSpawn, ...startEnv(process.env) });
+      const r = await runAsync(process.execPath, [HB, ...laneArgs(sub, tasks, actor, project, { beforeYes })], { cwd: project, onSpawn, env, ...startEnv(env) });
       await stopped; // a stopped check has ended with every process it started
       if (stopped) giveBackStopped(laneState(project).lane);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+    },
+    async endCheck(checking, lane) {
+      const ended = await endLeftCheck(checking);
+      if (ended) giveBackStopped(lane);
+      return ended;
     },
     async laneAsync(sub, profile) {
       const r = await runAsync(process.execPath, [HB, 'lane', sub, '--as', actor, ...(profile === undefined ? [] : ['--profile', profile]), '--json', '--project', project], { cwd: project, ...startEnv(process.env) });

@@ -92,6 +92,13 @@ export function earlyStep({ early, verifying, ready, wait, unread, last }) {
   return { do: 'keep', missing };
 }
 
+// Why the running check of an early landing is ended, also one that a killed pump left (DH-3013): { drop, why }, with `drop` where
+// the landing goes too and without it where the check starts again; null while it goes on. `moved`: its integration branch did.
+export function stopReason({ step, moved, otherRelease }) {
+  if (step.do === 'drop') return { drop: true, why: step.why };
+  return moved ? { drop: false, why: 'the integration branch moved' } : otherRelease ? { drop: false, why: "hb's active release changed" } : null;
+}
+
 // The reviewed tasks a new early landing may hold, in the order given: those that lack only their yes, without the tasks an
 // earlier one says to leave out. Until origin's branch or a reviewed commit of it changes, one that a person dropped is not
 // prepared again, and a task whose merge needs an independent recheck stays out; `apart` are those of this very landing.

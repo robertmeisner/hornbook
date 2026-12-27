@@ -355,7 +355,10 @@ function addTask(project, lane, task, lines, earlier = []) {
   const lfs = runGitEnv(project, readActive(project).release);
   const gitLfs = (...args) => run('git', args, { cwd: wt, allowFail: true, env: lfs });
   if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
-  if (integrationOf(show) !== lane.integration) return skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
+  if (integrationOf(show) !== lane.integration) {
+    skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
+    return { task, otherBranch: integrationOf(show) ?? null };
+  }
   if (d.fastLane && !d.fastLane.eligible) return skip(fastLaneWhy(d.fastLane));
   if (!rh || (rh !== d.inputs?.taskBranch && d.inputs?.refreshMerges?.[0] !== d.inputs?.taskBranch)) return skip(`the reviewed head ${short(rh)} is not the task branch head ${short(d.inputs?.taskBranch)}`);
   // The branch head is merged: the reviewed head itself, or a refresh merge that already resolved the integration branch.
@@ -412,7 +415,7 @@ function addTask(project, lane, task, lines, earlier = []) {
       const withIntegration = git(project, 'diff', '--quiet', lane.base, base, '--', ...files).ok;
       const record = handOff(project, lane, { task, base, reviewedHead: rh, files, withIntegration });
       // `at` is the pump's retry key: one hornbook-conflict run per recorded conflict (DH-1361).
-      lane.conflicts = [...(lane.conflicts ?? []).filter((c) => c.task !== task), { task, files, record, at: now(), ...(withIntegration && { withIntegration }) }];
+      lane.conflicts = [...(lane.conflicts ?? []).filter((c) => c.task !== task), { task, files, record, at: now(), ...(withIntegration && { withIntegration }), ...(lane.beforeYes && { reviewedHead: rh }) }];
       save(project, lane);
       lines.push(withIntegration
         ? `${leftOut(task, left)}, in files the lane has not changed since it started, so the conflict is with ${on(lane)} itself: hb run hornbook-conflict --task ${task} resolves it and can start now, without waiting for this lane to land (hb pump starts it), as ${record} says`
@@ -548,6 +551,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, m
   const left = added.filter((c) => c?.record);
   const waiting = added.flatMap((c) => c?.waiting ?? []);
   const carrying = added.filter((c) => c?.carries).map((c) => ({ task: c.task, from: c.carries }));
+  const otherBranch = added.filter((c) => c?.otherBranch !== undefined).map((c) => ({ task: c.task, integration: c.otherBranch }));
   // DH-1619: with no task on the lane nothing lands, so the conflicts this prep recorded take the empty-lane route.
   if (!holdsTask(lane)) for (const c of left) {
     handOff(project, lane, { ...c, empty: true });
@@ -559,7 +563,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, m
   const merged = lane.steps.map((s) => s.task).join(' ');
   if (holdsTask(lane)) lines.push(forecast(project, lane, read.tip));
   lines.push(`lane head ${short(head(lane))}: ${merged || (contained.length ? 'no merge' : 'no task')}${contained.length ? `; contained ${contained.map((c) => c.task).join(' ')}` : ''}${holdsTask(lane) ? '; next: hb lane check' : ''}`);
-  return { ok: !missing.length, lane: lane.id, integration: lane.integration, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, lines };
+  return { ok: !missing.length, lane: lane.id, integration: lane.integration, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, otherBranch, lines };
 }
 
 // The line saying which checks hb lane check will run on the lane head and why (DH-2615), decided at the integration tip prep
@@ -742,7 +746,9 @@ export function laneCheck(project, request = null) {
       const execution = checkExecution(project, release);
       if (!execution) throw new Error(`release ${release} has no valid check limit`);
       const env = runGitEnv(project, release);
-      for (const key of ['HB_QUICK_PASS_TREE', 'HB_CHANGED_BASE', 'HB_FULL_PASS_HEAD', 'HB_CHANGED_WHOLE_SUITE', 'HB_TEST_COVERAGE']) delete env[key];
+      // DH-3013: only the pump sets it, for the check of an early landing; no check inherits it.
+      const early = waitsForYes(lane) && env.HB_EARLY_CHECK === '1';
+      for (const key of ['HB_EARLY_CHECK', 'HB_QUICK_PASS_TREE', 'HB_CHANGED_BASE', 'HB_FULL_PASS_HEAD', 'HB_CHANGED_WHOLE_SUITE', 'HB_TEST_COVERAGE']) delete env[key];
       const singleTest = singleTestOf(project, release);
       const tiersFile = sharedWorkflowFile(releasePath(project, release), 'check-tiers.json');
       let tiers;
@@ -777,7 +783,7 @@ export function laneCheck(project, request = null) {
       lines.push(selectionLine(selection));
       // The attempt is recorded before the setup and the checks run, so hb lane status shows it as checking (DH-1546).
       const timing = { setupAt: now() };
-      lane.checking = { head: candidate, pid: process.pid, identity: processStart(process.pid), at: timing.setupAt, timing };
+      lane.checking = { head: candidate, pid: process.pid, identity: processStart(process.pid), at: timing.setupAt, timing, ...(early && { early, release }) };
       if (request) delete lane.result;
       save(project, lane);
       request?.started();
@@ -1112,6 +1118,8 @@ export function laneCheck(project, request = null) {
         if (output && output !== failureLog) try { log = fs.readFileSync(path.join(project, output), 'utf8'); } catch { /* the check's own output stands in */ }
         const reason = output && failureReason(log, { file, tail: !!late });
         if (reason) lane.result.failedReason = { ...reason, output };
+        // DH-3013: what the pump holds the tasks by, for one that finds this result later.
+        if (lane.beforeYes) lane.result.failure = { suspects, ...(late && { timedOut: lane.result.timedOut }), ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }) };
       }
       save(project, lane);
       return { ok, head: candidate, checks: records, suspects, ...(late && { timedOut: lane.result.timedOut }), ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }), lines };
@@ -1448,7 +1456,7 @@ function stateOf(lane, clock = Date.now(), rows = null) {
   // A lane of contained tasks only is checked at its start commit, its head (DH-2199).
   const ran = !!r && (lane.steps.some((s) => s.merge === r.head) || r.head === H), prefix = ran && r.head !== H;
   const attempt = attemptOf(lane), c = attempt && lane.checking;
-  const checking = c ? { head: c.head, pid: c.pid, at: c.at } : null;
+  const checking = c ? { head: c.head, pid: c.pid, at: c.at, ...(c.early && { early: true, release: c.release, identity: c.identity }) } : null;
   const checks = attempt === 'live' ? 'checking' : attempt ? 'interrupted' : !ran ? 'not run on this head' : r.records.length === Object.keys(r.checks).length && r.records.every((c) => c.exitCode === 0) ? 'passed' : 'failed';
   const conflicts = lane.conflicts ?? [], loadSensitive = ran ? loadSensitiveOf(r.records) : [];
   const next = (waitsForYes(lane) && ['checking', 'passed'].includes(checks) && earlyNext(lane, checks, c, rows)) || (lane.recorded ? 'hb lane drop (the lane is landed and recorded; only its worktree and state are left)'
@@ -1466,7 +1474,7 @@ function stateOf(lane, clock = Date.now(), rows = null) {
     : !holdsTask(lane) ? ['empty', lane.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
       : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', lane.at];
   return {
-    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, contained: containedOf(lane), conflicts, selection: selectionOf(lane), checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, ...(lane.beforeYes && { beforeYes: true, checkedRelease: ran ? r.release : null }), next,
+    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, contained: containedOf(lane), conflicts, selection: selectionOf(lane), checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, ...(lane.beforeYes && { beforeYes: true, checkedRelease: ran ? r.release : null, ...(ran && r.failure && { failure: r.failure }) }), next,
     progress: checkProgress(checks, c || (ran ? r : null), clock),
     stage, since: since ?? null,
   };
@@ -1508,6 +1516,11 @@ function reasonLines(lane) {
     ...shortReason({ ...reason, message: reason.message.replace(/\n\s*(?=\n)/g, '') }, 3, 500).split('\n').filter(Boolean).map((l) => `  ${l}`), `  full output: ${reason.output}`];
 }
 
+// The rows that name the yes an early landing lacks; null for another lane, and where they cannot be read, so the next step names no task.
+function yesRows(project, lane) {
+  try { return waitsForYes(lane) ? taskScript(project, ['list', '--status', 'VERIFY', '--json', '--no-fetch']).tasks : null; } catch { return null; }
+}
+
 // Read only, and without a fetch: what the lane holds and the next step. With no open lane, the most recently closed
 // lane and what its check said.
 export function laneStatus(project) {
@@ -1517,9 +1530,7 @@ export function laneStatus(project) {
     const last = l && { lane: l.id, outcome: l.outcome, closed: l.closed, selection: selectionOf(l), checkLines: checkLinesOf(l.result), ...(l.privacy?.lines?.length ? { privacy: l.privacy.lines } : {}) };
     return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...(last.privacy ?? []), ...selectionLines(l), ...checkBlock(l.result), ...reasonLines(l)] : [])], last };
   }
-  let rows = null;
-  if (waitsForYes(lane)) try { rows = taskScript(project, ['list', '--status', 'VERIFY', '--json', '--no-fetch']).tasks; } catch { /* unread: the next step names no task */ }
-  const { stage, since, ...state } = stateOf(lane, undefined, rows);
+  const { stage, since, ...state } = stateOf(lane, undefined, yesRows(project, lane));
   const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
   const prefix = !!r && lane.steps.some((s) => s.merge === r.head) && r.head !== H;
   const contained = containedOf(lane);
@@ -1572,7 +1583,7 @@ function laneLanded(project, state) {
   return new Set([...closedLanes(project).filter((l) => l?.outcome === 'landed'), ...(state?.recorded ? [state] : [])].flatMap(landedTasks));
 }
 
-// The conflicts hb pump repairs, read in every cycle (DH-1365, DH-1849): [{ task, at, landed?, files? }], the newest per task no older than windowMs,
+// The conflicts hb pump repairs, read in every cycle (DH-1365, DH-1849): [{ task, at, landed?, files?, reviewedHead? }], the newest per task no older than windowMs,
 // from the closed lanes whose conflicts the live pump acts on: landed ones, and dropped ones no task joined.
 export function closedLaneConflicts(project, { now = Date.now(), windowMs = 24 * 60 * 60 * 1000 } = {}) {
   const newest = new Map();
@@ -1587,6 +1598,7 @@ export function closedLaneConflicts(project, { now = Date.now(), windowMs = 24 *
           task: c.task, at: c.at,
           ...(l.outcome === 'landed' && typeof l.closed === 'string' && { landed: l.closed }),
           ...(Array.isArray(c.files) && { files: c.files.map(String) }),
+          ...(c.reviewedHead && { reviewedHead: c.reviewedHead }), // of an early landing only (DH-3013)
         });
       }
     }
@@ -1594,13 +1606,13 @@ export function closedLaneConflicts(project, { now = Date.now(), windowMs = 24 *
   return [...newest.values()];
 }
 
-// The open lane's conflicts the pump repairs at once when marked withIntegration (DH-1849): [{ task, at, withIntegration }].
+// The open lane's conflicts the pump repairs at once when marked withIntegration (DH-1849): [{ task, at, withIntegration, reviewedHead? }].
 // An unreadable state counts as none.
 export function openLaneConflicts(project) {
   let open = null;
   try { open = readJson(stateFile(project), null); } catch { /* an unreadable state counts as none */ }
   return (Array.isArray(open?.conflicts) ? open.conflicts : []).filter((c) => typeof c?.task === 'string')
-    .map((c) => ({ task: c.task, at: c.at ?? null, withIntegration: c.withIntegration === true }));
+    .map((c) => ({ task: c.task, at: c.at ?? null, withIntegration: c.withIntegration === true, ...(c.reviewedHead && { reviewedHead: c.reviewedHead }) }));
 }
 
 // DH-1775: the recorded conflicts hb ui's Tasks board marks on VERIFY cards (DH-2276): [{ task, files, at }], newest per task, from the open
@@ -1622,14 +1634,14 @@ export function laneConflicts(project, { now = Date.now(), windowMs = 24 * 60 * 
   return [...newest.values()].map(({ t, ...c }) => c);
 }
 
-// `rows`: the project's task rows where the caller has read them, so an early landing names the yes it lacks.
+// `rows`: the project's task rows where the caller has read them, for the yes an early landing lacks.
 export function laneWaiting(project, all = journals(project), rows = null) {
   const state = readJson(stateFile(project), null);
   const done = new Set([...all.filter(({ j }) => j.phase === 'done').map(({ j }) => j.task), ...laneLanded(project, state)]);
   const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
     .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
   if (!state) return { lane: null, refused };
-  const { stage, since, next } = stateOf(state, undefined, rows);
+  const { stage, since, next } = stateOf(state, undefined, rows ?? yesRows(project, state));
   return { lane: { id: state.id, stage, since, next }, refused };
 }
 

@@ -52,6 +52,13 @@ test('one intact address reaches the restricted fetch and only an opaque identit
       assert.ok(read.source.label && !ids.has(read.source.id));
       ids.add(read.source.id);
       assert.ok(!JSON.stringify(read).includes(marker));
+      calls.length = 0;
+      assert.equal(typeof read.refresh, 'function', 'the open store can fetch again');
+      assert.equal(await read.refresh(), pin);
+      assert.deepEqual(calls.map(c => c.args[0]), ['config', 'fetch', 'rev-parse']);
+      assert.ok(calls.every(c => c.cwd === read.dir && !c.signal.aborted));
+      assert.equal(calls[1].env.GIT_ALLOW_PROTOCOL, protocol);
+      assert.deepEqual(calls[1].args.slice(-3), ['--', address, `+${ref}:${ref}`]);
     } finally { await read.dispose(); }
     assert.ok(!fs.existsSync(read.dir));
   }

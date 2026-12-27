@@ -79,13 +79,23 @@ function photoCredits() {
 const rank = (v) => (v.id === 'manual' ? NAV_ORDER.length + 1 : NAV_ORDER.includes(v.id) ? NAV_ORDER.indexOf(v.id) : NAV_ORDER.length);
 const cardOrder = (views) => views.filter((v) => v.id !== 'help').sort((a, b) => rank(a) - rank(b) || String(a.label).localeCompare(String(b.label)));
 
-function helpPane({ project, named, views }) {
-  const command = ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
+const remoteGuide = `<p>A single remote opens on the Tasks List. With several sources, choose a backlog under All projects or use the Project menu. Open a row to read the recorded task and use Stable link to return to it.</p>
+<p>Unavailable means the first read failed. Stale keeps the last successful read visible. The page retries every minute while you look and pauses after five minutes away. Check repository access and the hb/backlog branch if the warning persists.</p>
+<p>Stages follow the available records. A short history, missing branch evidence or records from a newer release can leave gaps. Live activity and counters cover local projects only.</p>
+<p>Turn off stops the dashboard and its reads. To start again, replace each <code>&lt;URL&gt;</code> with the original repository address.</p>`;
+
+export function remoteHelp(command) {
+  return `<div class="help help-inner"><h1>Help</h1>${panel('Remote backlogs', remoteGuide + `<p><code>${escape(command)}</code></p>`, 'help-box')}</div>`;
+}
+
+function helpPane({ project, named, views, mixedCommand }) {
+  const command = mixedCommand ?? ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
   const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
   return `<div class="help help-inner">
 <h1>Help</h1>${howLink(project.key, 'help', 'the-help-view')}
 <p>New to this page? The <a href="/p/${encodeURIComponent(project.key)}/manual">manual</a> explains each part of it and defines the words it uses in a glossary.</p>
-<h2>What each view shows</h2>
+${mixedCommand ? panel('Remote backlogs', remoteGuide, 'help-box') : ''}
+<h2>${mixedCommand ? 'Views and commands for local projects' : 'What each view shows'}</h2>
 <section class="help-grid">
 ${cardOrder(views).map((view) => viewCard(project.key, view)).join('\n')}
 <p class="help-wide">The <strong>Archon console</strong> link starts the console if needed and opens it in a new tab. The <strong>Backlog.md</strong> link starts the board if needed and opens it in a new tab. The board uses a copy of the project ledger. Neither tool is embedded. In the top bar, <strong>need you</strong> and the paused runs open Look here first on Live, the active runs open Agents at work, and an open landing opens Landing. Three runs for A, B and C and one landing for B, C, D and E cover five tasks on Tasks. In the menu, <strong>Tasks</strong> and <strong>Decisions</strong> show a small count of the tasks that wait there for approval, acceptance or a decision, and <strong>Workflows</strong> a pulsing dot while runs are in progress; a cue shows only when something waits or runs. The theme switch's <strong>Auto</strong>, the default, follows the computer's setting; in Green, links in the page are underlined.</p>
@@ -133,5 +143,5 @@ export const HELP_VIEW = {
     + '.help-points{margin:0;padding-left:18px;font-size:var(--text-md)}.help-points li{margin:4px 0}.help-grid code{overflow-wrap:anywhere}'
     + '.photo-credits{margin:18px 0 0}.photo-credits ul{margin:6px 0 0;padding-left:18px;columns:2 300px;column-gap:28px;font-size:var(--text-sm)}.photo-credits li{margin:0 0 4px;break-inside:avoid}'
     + '@media (max-width:760px){.help-grid{grid-template-columns:1fr}}',
-  route: ({ project, parts, named, views }) => (parts[2] === 'help' && parts.length === 3 ? helpPane({ project, named, views }) : null),
+  route: ({ project, parts, named, views, mixedCommand }) => (parts[2] === 'help' && parts.length === 3 ? helpPane({ project, named, views, mixedCommand }) : null),
 };

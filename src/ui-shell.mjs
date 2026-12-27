@@ -498,7 +498,7 @@ ${REST_STYLE}
 // DH-1440: a view that does not keep its place on a switch opens Tasks. DH-1284, DH-1737: All projects, first for any
 // number of projects, opens Live of all of them (DH-2947).
 function switcher(projects, current, view, views, all) {
-  const target = (p) => `/p/${encodeURIComponent(p.key)}/${views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'tasks'}`;
+  const target = (p) => `/p/${encodeURIComponent(p.key)}/${!p.remote && views.some((v) => v.keepOnSwitch && v.id === view) ? view : 'tasks'}`;
   const options = projects.map((p) => `<option value="${escape(target(p))}"${!all && p === current ? ' selected' : ''}>${escape(p.name)}</option>`).join('');
   const every = `<option value="/live"${all ? ' selected' : ''}>All projects</option>`;
   return `<label class="project-switcher"><span>Project</span><select id="project-switcher" aria-label="Project" onchange="if(this.value)location.assign(this.value)">${every}${options}</select></label>`;
@@ -654,6 +654,7 @@ const phonePlace = (name) => `<button type="button" class="phone-place" title="$
 // computer is (src/host-load.mjs), shows in the top bar from 1200 px, and narrower in the left menu (DH-1989).
 export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null, backlog = null, reported = false, name = null }) {
   const key = encodeURIComponent(current.key);
+  if (current.remote) views = views.filter(v => v.id === 'tasks' || v.id === 'help');
   // DH-1687: a page holding a live part updates itself; its clocks tick, including those an update brings.
   // DH-2798: the old-backlog mark makes a page without live parts one, named by the shown revision, so it loads itself again.
   const ownParts = isLive(content);
@@ -675,14 +676,17 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const place = all ? 'All projects' : escape(current.name);
   // DH-1604: the counters count the page's project, or every named one on All projects, and their title says which.
   // DH-1653: on All projects a backlog two checkouts read counts once.
-  const needYou = (all ? projects.filter((p) => !repeatsBacklog(p, projects)) : [current]).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
+  const locals = all ? projects.filter(p => !p.remote) : [current];
+  const mixed = all && locals.length && locals.length < projects.length;
+  const needYou = locals.filter(p => !repeatsBacklog(p, locals)).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
   // DH-1737: each counter links the part of Live it counts; need you is amber only when something waits.
-  const start = all ? '/live' : `/p/${key}/live`;
+  const start = all ? '/live' : `/p/${key}/${current.remote ? 'tasks' : 'live'}`;
   const load = hostLoadHtml(hostLoad);
-  const upgrading = (all ? projects : [current]).some(p => p.dir && upgradeBuilding(p.dir));
+  const upgrading = locals.some(p => p.dir && upgradeBuilding(p.dir));
   const upgrade = upgrading ? '<span class="counter upgrading">Upgrading</span>' : '';
   const aged = agedCounter(backlog);
-  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running, start, allRuns ? `${ALL_RUNS.href}#running-now` : undefined)}${upgrade}${aged && !ownParts ? `<span data-live="backlog-${backlog.revision}">${aged}</span>` : aged}<a class="counter-link" href="${start}#part-first"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
+  const scope = mixed ? 'Local projects only' : all ? 'across all projects' : `in ${escape(current.name)}`;
+  const counters = current.remote ? '' : `<div class="counters" title="${scope}">${mixed ? '<span class="counter dash">Local</span>' : ''}${runningCounter(running, start, allRuns ? `${ALL_RUNS.href}#running-now` : undefined)}${upgrade}${aged && !ownParts ? `<span data-live="backlog-${backlog.revision}">${aged}</span>` : aged}<a class="counter-link" href="${start}#part-first"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
   // DH-1859: the view family names the scene: the backdrop's hue and the photo behind the title; All projects has its own.
   const family = all ? 'all' : views.find((v) => v.label && isOn(v, view))?.id ?? view;
   const scene = SCENES[family] ?? 'figure';
@@ -701,10 +705,10 @@ ${nav(views, view, key, all, current.name, all ? {} : navCues(current, running, 
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 ${load}<footer class="side-foot">
 <a class="foot-link${view === 'help' ? ' on' : ''}"${opens(all, current.name)} href="/p/${key}/help">${HELP_VIEW.icon} Help</a>
-<a class="foot-link${view === 'manual' ? ' on' : ''}"${opens(all, current.name)} href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
+${current.remote ? '' : `<a class="foot-link${view === 'manual' ? ' on' : ''}"${opens(all, current.name)} href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
 ${outwardLink('console', 'Archon console')}
 ${outwardLink('board', 'Backlog.md')}
-${starLink(REPOSITORY)}
+${starLink(REPOSITORY)}`}
 ${THEME_SWITCH}
 <div class="foot-row"><span class="address">127.0.0.1:${pagePort}</span>${stop ? `<button type="button" class="stop-button" id="stop-button" data-stop-token="${escape(stop.token)}">Turn off</button>` : ''}</div>
 ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><script id="stop-page">${stopScript(stop.token, stop.command)}</script>` : ''}

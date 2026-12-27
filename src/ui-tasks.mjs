@@ -34,7 +34,7 @@ const FIND_SHOWN = 20;
 const FIND_MAX = 200;
 
 // A task id is a plain token, never an option or a path.
-const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 // DH-1857: Chromatic Motion: the bar, the list and the pane are glass; the pane is one sheet whose sections part on a
 // hairline, the history line trails each stage's colour down from its glowing dot, and its stage groups slide into focus.
@@ -189,7 +189,7 @@ function factsRow(project, show, href, tasks, now, rows) {
   const link = (id) => `<a href="${esc(href({ task: id }))}">${esc(id)}</a>`;
   const deps = show.meta?.dependencies ?? [];
   const children = show.derived?.children ?? [];
-  const line = nextStep(showRow(show), { waiting: waitingItems(project), stages: new Map(tasks.map((t) => [t.id, t.stage])), now })?.line ?? '';
+  const line = project.remote ? '' : nextStep(showRow(show), { waiting: waitingItems(project), stages: new Map(tasks.map((t) => [t.id, t.stage])), now })?.line ?? '';
   const claimant = show.derived?.claim?.actor?.id;
   const stage = show.derived?.stage;
   const settled = FINISHED.has(stage) ? settledLine(rows, now) : '';
@@ -242,7 +242,7 @@ function cancelledBuild(project, journal) {
 }
 
 // A condition's chip; none for a pause, which the line on what comes next says with its time and reason (DH-2879).
-const conditionChip = (condition) => (condition && String(condition).toUpperCase() !== 'PAUSED' ? chip(condition, 'cond-chip') : '');
+const conditionChip = (condition, remote) => (condition && (remote || String(condition).toUpperCase() !== 'PAUSED') ? chip(condition, 'cond-chip') : '');
 
 // One task's detail: a header with the id and title, stage and condition chips, a facts row and the Copy link and Links
 // actions; then the description folded after its first paragraph and, each only when not empty, the criteria, open
@@ -256,10 +256,20 @@ function taskPane(project, id, read, ctx, href, { live, journal = readJournal(pr
   const [show, code, history] = args.map(read);
   const now = ctx?.now ?? Date.now();
   const [codeSince, historySince] = [[code, args[1]], [history, args[2]]].map(([got, what]) => startOf(project, what, now, !got));
+  const loading = !code || !history;
+  const footer = `${loading || ctx?.loading ? '' : featured(project, journal, show.id, null, media)}
+${history && !code ? waitingFor('Loading the code-review advice', { since: codeSince, now, cls: 'muted pane-loading' }) : ''}
+<section id="task-history"><h2>History</h2>${howLink(project.key, 'tasks', 'history')}${history ? historyCard(history.history, now, project.key, cancelledBuild(project, journal)) : waitingFor('Loading the history', { since: historySince, now, cls: 'muted pane-loading' })}</section>
+${runsCard(project, show.id, history?.history, ctx, journal)}`;
+  return taskDetail(project, show, href, tasks, { live, now, history, code, close, loading, footer });
+}
+
+// Render recorded facts alone when the caller has no checkout.
+export function taskDetail(project, show, href, tasks, { live, now, history, code, close, loading, footer } = {}) {
   const key = project.key;
   const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
   const advice = show.derived?.advice ?? [];
-  const condition = conditionChip(show.derived?.condition);
+  const condition = conditionChip(show.derived?.condition, project.remote);
   const text = (value) => `<div class="task-text">${markdown(key, value)}</div>`;
   const title = `${show.id} ${show.meta?.title ?? ''}`;
   const stable = `/p/${encodeURIComponent(key)}/task/${encodeURIComponent(show.id)}`;
@@ -270,7 +280,7 @@ function taskPane(project, id, read, ctx, href, { live, journal = readJournal(pr
   const criteriaList = (items) => `<ul class="criteria">${items.map((item) => criterionLine(key, item, itemText(item.text, (t) => unwrap(markdown(key, t)), CRITERION_LEAD))).join('')}</ul>`;
   const criteria = acceptance.length && criteriaList(acceptance.slice(0, 5))
     + (acceptance.length > 5 ? details(`Show ${acceptance.length - 5} more ${acceptance.length === 6 ? 'criterion' : 'criteria'}`, criteriaList(acceptance.slice(5))) : '');
-  const how = (anchor) => howLink(key, 'tasks', anchor);
+  const how = (anchor) => project.remote ? '' : howLink(key, 'tasks', anchor);
   // DH-1512: a findings or advice list shows its first 3 items and folds the rest, so the section fits a phone screen.
   const folded = (items, cls, [one, many], line) => {
     const list = (part) => `<ul class="${cls}">${part.map(line).join('')}</ul>`;
@@ -291,19 +301,17 @@ function taskPane(project, id, read, ctx, href, { live, journal = readJournal(pr
   // shortcut: a description whose first block opens an unclosed code fence is not split; it shows whole.
   const whole = (first.match(/```/g) ?? []).length % 2 === 1;
   const description = whole || !rest.length ? text(show.sections?.description ?? '') : `${text(first)}${details('Show full description', text(rest.join('\n\n')))}`;
-  const loading = !code || !history;
+  const actions = project.remote ? `<a href="${esc(stable)}">Stable link</a>` :
+    `<a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(href({ task: show.id, layout: 'links' }))}#links-diagram">Links</a>`;
   return `${loading ? RELOAD : ''}<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>${how('a-tasks-page')}
 <div class="pane-chips">${stageChip(show.derived?.stage ?? '')}${condition}</div>
 ${live ? `<div data-live="pane-run"><span data-key="pane-run" style="display:contents">${liveLine(project, live.get(show.id), now)}</span></div>` : ''}${factsRow(project, show, href, tasks, now, history?.history)}
-<p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(href({ task: show.id, layout: 'links' }))}#links-diagram">Links</a>${close ? `<a class="pane-close" href="${esc(href({ task: null }))}">Close</a>` : ''}</p></header>
+<p class="pane-actions">${actions}${close ? `<a class="pane-close" href="${esc(href({ task: null }))}">Close</a>` : ''}</p></header>
 <div class="detail">
 <section><h2>Description</h2>${how('description')}${description}</section>
 ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
 ${emptyLine}
-${loading || ctx?.loading ? '' : featured(project, journal, show.id, null, media)}
-${history && !code ? waitingFor('Loading the code-review advice', { since: codeSince, now, cls: 'muted pane-loading' }) : ''}
-<section id="task-history"><h2>History</h2>${how('history')}${history ? historyCard(history.history, now, key, cancelledBuild(project, journal)) : waitingFor('Loading the history', { since: historySince, now, cls: 'muted pane-loading' })}</section>
-${runsCard(project, show.id, history?.history, ctx, journal)}
+${footer}
 </div>`;
 }
 
@@ -323,7 +331,7 @@ export function tasksHref(key, { task = null, layout = 'links', allDone = false,
 }
 
 // A task id linking the address `href` builds for it.
-const idLink = (href, id, media) => `<a class="task-link" href="${esc(href({ task: id }))}">${esc(id)}${mediaIcons(media.get(id)?.kinds)}</a>`;
+const idLink = (href, id, media) => `<a class="task-link" href="${esc(href({ task: id }))}">${esc(id)}${mediaIcons(media?.get(id)?.kinds)}</a>`;
 
 // The Board, List and Links switch: plain links to this page's address in each layout, the current one marked (DH-1442).
 // DH-1881: the shared tab row.
@@ -375,18 +383,6 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
   const tasks = read(listArgs(project)).tasks ?? [];
   const next = nextSteps(project, tasks, ctx?.now ?? Date.now());
   const id = selected ?? defaultTask(project, loading);
-  const groups = byStage(tasks);
-  const row = (t) => {
-    const on = t.id === id;
-    const reason = next(t)?.short;
-    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`row:${t.id}`)}">${idLink(href, t.id, media)}<span class="row-title">${esc(t.title ?? '')}</span>${conditionChip(t.condition)}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
-  };
-  // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
-  const rowsOf = (stage, items) => {
-    if (allDone || !FINISHED.has(stage) || items.length <= FOLD_AT) return fold(items.map(row), (html) => `<ul class="task-rows">${html}</ul>`, items.findIndex((t) => t.id === id) >= FOLD_AT);
-    const shown = items.filter((t, i) => i < FOLD_AT || t.id === id);
-    return `<ul class="task-rows">${shown.map(row).join('')}${allDoneLink(href({ allDone: true }), items.length)}</ul>`;
-  };
   // DH-1750: the list leads with a Needs you and a With agents group, a row per waiting item naming whom it waits on;
   // like the board's Needs you copy, a waiting row is never marked selected.
   const titles = new Map(tasks.map((t) => [t.id, t.title]));
@@ -398,20 +394,36 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
   const running = loading ? [] : runningNow(project, live, lane, ctx?.now);
   const waits = loading ? '' : [['needs-you', 'Needs you', needs.map(waitRow(cut))], ['running-now', 'Running now', running.map(runRow)], ['with-agents', 'With agents', agentItems(project).map(waitRow(String))]].filter(([, , items]) => items.length)
     .map(([key, label, items]) => `<details class="stage-group" data-stage="${key}" open><summary>${label} ${badge(stageCount(key, items.length))}</summary>${fold(items, (html) => `<ul class="task-rows">${html}</ul>`)}</details>`).join('');
+  const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href, { live, journal, media, tasks, close: find && selected })
+    : loading ? `<p class="empty">${LOADING_WAITING}</p>`
+      : '<p class="empty">Nothing waits on anyone. Choose a task in the list to see its detail.</p>';
+  return taskList(project, { tasks, id, selected, allDone, href, media, next, waits, pane });
+}
+
+export function taskList(project, { tasks, id, selected, allDone, href, media, next, waits = '', pane, status = '', empty = 'No tasks on the ledger.' }) {
+  const groups = byStage(tasks);
+  const row = (t) => {
+    const on = t.id === id;
+    const reason = next?.(t)?.short;
+    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`row:${t.id}`)}">${idLink(href, t.id, media)}<span class="row-title">${esc(t.title ?? '')}</span>${conditionChip(t.condition, project.remote)}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
+  };
+  // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
+  const rowsOf = (stage, items) => {
+    if (allDone || !FINISHED.has(stage) || items.length <= FOLD_AT) return fold(items.map(row), (html) => `<ul class="task-rows">${html}</ul>`, items.findIndex((t) => t.id === id) >= FOLD_AT);
+    const shown = items.filter((t, i) => i < FOLD_AT || t.id === id);
+    return `<ul class="task-rows">${shown.map(row).join('')}${allDoneLink(href({ allDone: true }), items.length)}</ul>`;
+  };
   // Done is folded unless it holds the selected task, so a long history does not push the open work away; inside a
   // group the rows past the first FOLD_AT fold too, open when they hold the selected task.
   const list = waits + [...groups].filter(([, items]) => items.length).map(([stage, all]) => {
     const items = FINISHED.has(stage) ? [...all].sort(byOrdinalDesc) : all;
     return `<details class="stage-group" data-stage="${esc(stage)}" data-key="${esc(`group:${stage}`)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');
-  const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href, { live, journal, media, tasks, close: find && selected })
-    : loading ? `<p class="empty">${LOADING_WAITING}</p>`
-      : '<p class="empty">Nothing waits on anyone. Choose a task in the list to see its detail.</p>';
   // DH-1840: the page title sits before the list, where the board has it, with or without a chosen task. DH-1890: a pane
   // the page opened by itself is an auto-pane, which follows the list on a narrow screen.
-  return `<h1>Tasks</h1>
+  return `<h1>Tasks</h1>${status}
 <div class="tasks-view">
-<nav class="task-list" aria-label="Tasks of ${esc(project.name)}"><div data-live="rows">${list || '<p class="empty">No tasks on the ledger.</p>'}</div></nav>
+<nav class="task-list" aria-label="Tasks of ${esc(project.name)}"><div data-live="rows">${list || `<p class="empty">${esc(empty)}</p>`}</div></nav>
 <article class="task-pane${selected ? '' : ' auto-pane'}">${pane}</article>
 </div>`;
 }

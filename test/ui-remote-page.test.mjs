@@ -9,7 +9,8 @@ import { remoteSources } from './ui-remote-fixture.mjs';
 
 const address = 'ssh://private-host/secret-team/shop.git';
 const main = html => /<main [^>]+>([\s\S]*?)<\/main>/.exec(html)[1];
-const choices = html => [...html.matchAll(/<option value="(\/p\/[^"]+)"[^>]*>([^<]+)<\/option>/g)].map(([, path, name]) => ({ path, name }));
+const choices = html => [.../<select id="project-switcher"[\s\S]*?<\/select>/.exec(html)[0]
+  .matchAll(/<option value="(\/p\/[^"]+)"[^>]*>([^<]+)<\/option>/g)].map(([, path, name]) => ({ path, name }));
 
 test('an empty folder serves a remote List from the first look, retries, and closes its reader even on a failed bind', async t => {
   const box = boxFor('remote'), out = output(), time = clock();
@@ -99,8 +100,8 @@ test('All projects and the switcher distinguish three shops, with Live and its c
   for (const [i, { path, name }] of initial.entries()) {
     assert.match(name, /^shop/i);
     assert.ok(tasks.includes(path.replace(/\/live$/, '/tasks')));
-    const html = (await page.get(i ? path : '/p/shop/tasks?layout=list')).body;
-    assert.ok(main(html).includes(['Local prices', 'West prices', 'East prices'][i]));
+    const html = (await page.get(i ? path : tasks[0] + '?layout=list')).body;
+    assert.ok(main(html).includes(['Local prices', 'West prices', 'East prices'][i]), name + ' ' + said(main(html)).slice(0, 180));
     if (!i) continue;
     const key = path.split('/')[2];
     assert.equal((await page.get('/hb-ui/fun/now.json?project=' + key)).status, 404);

@@ -18,6 +18,8 @@ import { placeFolder } from './place-folder.mjs';
 import { checkRun, lineWait, runArtifactsOf, untilStarted, waitRun, withRecordLock } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
+import { countWindow, readMetricSources, timestamp } from '../src/metrics.mjs';
+import { periodEvidence } from '../components/workflows/.shared/retro-evidence.mjs';
 import { treeHash, walk } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -461,8 +463,9 @@ beforeEach(() => {
   test('a paused decision run records the artifacts line and run record its interpretation reads (DH-1175)', async () => {
     const items = ['coordinator: choose the recorded path'];
     fs.writeFileSync(path.join(artifacts, 'implement-stop.json'), JSON.stringify({ coordinatorItems: items, remaining: items }));
-    runs([run('paused', { workflow_name: 'hornbook-task', metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1' } } })]);
+    runs([run('paused', { workflow_name: 'hornbook-task', completed_at: null, metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1', waitingSince: '2026-01-02T03:04:05.000Z' } } })]);
     const r = await checkRun(p, UUID, 'claude:coord');
+    await checkRun(p, UUID, 'claude:coord');
     assert.equal(r.status, 'paused');
     assert.equal(r.verdict, 'paused');
     assert.equal(r.recorded, null, 'a paused run records no receipt');
@@ -473,10 +476,35 @@ beforeEach(() => {
     assert.equal(record.run, UUID);
     assert.equal(record.status, 'paused');
     assert.deepEqual(record.decisionWait.items, items);
+    // DH-3016: both checks saw one pause, which began when the run started to wait; the row's own time stays null.
+    assert.equal(line.at, null);
+    const { incidents } = readMetricSources(p).reliability;
+    assert.deepEqual(incidents.map((i) => [i.outcome, i.at, i.end]), [['paused', timestamp('2026-01-02T03:04:05.000Z'), null]]);
     // The file keeps its artifacts across tests; leave neither the record nor the stop behind for a later case.
     fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
     fs.rmSync(path.join(artifacts, 'implement-stop.json'), { force: true });
   });
+
+  // DH-3016: hb writes the cause into the verdict line, because a resume overwrites the run record that shows it.
+  for (const [what, error] of [
+    ['provider', "Loop 'x' iteration 1 failed: provider reported transient: API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)"],
+    ['Git host', "Bash node 'x' failed [exit 1] running 'bash': GATE FAILED: git fetch exited 128: fatal: unable to access 'https://git.example.invalid/o/r/': Could not resolve host: git.example.invalid"],
+  ]) {
+    test(`a run that could not reach its ${what} keeps that cause after a resume that passed`, async () => {
+      const unreachable = () => {
+        const { rows } = countWindow(readMetricSources(p), [timestamp('2026-01-02'), timestamp('2026-01-03')]);
+        return [rows.find((r) => r.dimensions.cause === 'unreachable')?.value, periodEvidence({}, rows, null).runs.unreachable];
+      };
+      const ended = (status, at, node) => runs([run(status, { working_path: p, started_at: '2026-01-02T01:00:00.000Z', completed_at: at, nodes: [{ nodeId: 'x', ...node }] })]);
+      ended('failed', '2026-01-02T02:00:00.000Z', { state: 'failed', error });
+      assert.equal((await checkRun(p, UUID, 'claude:coord')).verdict, 'blocked');
+      assert.deepEqual(unreachable(), [1, 1]);
+      ended('completed', '2026-01-02T04:00:00.000Z', { state: 'completed' });
+      assert.equal((await checkRun(p, UUID, 'claude:coord')).verdict, 'passed');
+      assert.deepEqual(unreachable(), [1, 1]);
+      fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
+    });
+  }
 
   test('wait returns the completed result when the owner exits during the first read', async (t) => {
     runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } } })]);

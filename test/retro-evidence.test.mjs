@@ -330,4 +330,34 @@ test('a period without a run here but with builds on the ledger has unknown runs
   assert.deepEqual(stops(nothing), [0, 0, 0, 0, 'complete', 'complete']);
   // An interruption the journal does hold is still told.
   assert.equal(of(472, [row('reliability.incidents', 2, { outcome: 'paused' })]).tasks.paused, 2);
+
+  // DH-3016: one run read here beside 441 builds known only from receipts is a part of the week, and unread receipts leave open whether it is the whole.
+  const marks = (receipts, measured = [...rows, row('task.usd', 2, {}, { sampleSize: 1, sourceCoverage: 'complete' })]) => {
+    const p = periodEvidence(CUR, measured, { rows: [{ day: '2026-11-09', workflow: 'hornbook-task', runs: 1, passed: 1 }], releases: [], conflictsByRelease: [], receipts }, null, activations);
+    assert.equal(p.runs.total, 1);
+    return ['runs', 'paused', 'stalled', 'coordinatorStops', 'timeLostMs', 'usd', 'accepted'].map((name) => p.coverage[name]);
+  };
+  assert.deepEqual(marks({ builds: 441 }), [...Array(6).fill('partial'), 'complete'], 'what the ledger counts stays complete');
+  assert.deepEqual(marks({ builds: 441 }, []), ['partial', ...Array(6).fill('unavailable')], 'an unknown count does not become a partial one');
+  assert.deepEqual(marks({ builds: 0 }), Array(7).fill('complete'));
+  for (const unread of [{ builds: 0, unavailable: 'ledger not read' }, undefined]) assert.deepEqual(marks(unread), ['partial', ...Array(6).fill('complete')]);
+  assert.equal(elsewhere.coverage.runs, 'unavailable');
+});
+
+// DH-3016: a cost and a number of repeats stand beside the runs they cover and the ones they leave out.
+test('the cost and the repeated runs say how many runs they cover and leave out, or that nobody knows', () => {
+  const priced = [row('task.usd', 6, {}, { sampleSize: 3, eligibleCount: null, sourceCoverage: 'partial' }), row('task.usd', 1, {}, { cohort: 'b', sampleSize: 1 }),
+    row('task.usd', 5, { task: 'DH-1' }, { sampleSize: 2, eligibleCount: null }), row('task.usd', 1, { task: 'DH-2' }, { cohort: 'b', sampleSize: 1 }), row('task.usd', 1, { task: null }, { sampleSize: 1 })];
+  const of = (receipts, measured = priced, days = [['hornbook-task', 5], ['hornbook-groom', 2]]) => {
+    const report = receipts && { rows: days.map(([workflow, runs]) => ({ day: '2026-11-09', workflow, runs, passed: runs, usd: { value: 4, count: runs - 1 } })), receipts };
+    const { cost, runs } = periodEvidence(CUR, measured, report);
+    return [cost.usd, cost.runsCovered, cost.runsLeftOut, runs.repeated, runs.repeatedRunsCovered, runs.repeatedRunsLeftOut];
+  };
+  // Seven runs are read here: four have a price, three of them a task; ten more builds are known only from receipts.
+  assert.deepEqual(of({ builds: 10 }), [7, 4, 13, 1, 3, 14]);
+  assert.deepEqual(of({ builds: 0 }), [7, 4, 3, 1, 3, 4]);
+  assert.deepEqual(of({ builds: 0, unavailable: 'ledger not read' }), [7, 4, null, 1, 3, null], 'unread receipts');
+  assert.deepEqual(of(null), [7, 4, null, 1, 3, null], 'an unread runs report');
+  assert.deepEqual(of({ builds: 10 }, []), [8, 5, 12, null, null, null], 'without hb metrics the cost is the one of the runs report');
+  assert.deepEqual(of({ builds: 10 }, priced, []), [7, 4, null, null, null, null], 'no run of the period is recorded here');
 });

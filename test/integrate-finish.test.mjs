@@ -8,7 +8,6 @@ import { preloadEnv } from './runtime-fakes.cjs';
 import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { finishIntegrate } from '../src/integrate.mjs';
 import { CHECK_LIMIT_SECONDS, COORD, check, fixture, GATE_NODE, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
 test('a repeat finish reuses its kept pass; once a retained log is gone it runs fresh checks and keeps the original verify evidence', async () => {
@@ -160,97 +159,6 @@ test('a malformed merge suffix refuses the launch before Archon starts, with no 
   assert.deepEqual(journalFiles(p), []);
   assert.equal(git(p.project, 'branch', '--list', 'hb/integrate-base/*'), '');
   assert.equal(st.argv().some((args) => args[0] === 'run'), false);
-});
-
-test('a failing host check blocks the update; forged run checks are ignored; the retry passes once it is fixed', async () => {
-  const p = fixture();
-  const st = useArchon(p, 'forged-checks');
-  const before = originMain(p);
-  process.env.FAKE_CHECK_FAIL = '1';
-  assert.equal(await refusal(integrate(p)), 'check-failed');
-  const [name] = journalFiles(p);
-  const j = journal(p, name.replace('.json', ''));
-  assert.equal(j.phase, 'refused');
-  assert.deepEqual([j.refusal.code, j.refusal.kind, j.refusal.from], ['check-failed', 'retry', 'checked']);
-  assert.equal(j.hostChecks[0].exitCode, 4);
-  assert.equal(originMain(p), before);
-  assert.equal(verifies(p).length, 0);
-  delete process.env.FAKE_CHECK_FAIL;
-  const r = await check(p, j.run);
-  assert.equal(r.recorded.status, 'ACCEPTANCE');
-  assert.equal(st.checksRun(), 2);
-});
-
-test('checks changed in the release after launch refuse the update for good', async () => {
-  const p = fixture();
-  useArchon(p);
-  process.env.FAKE_CHECK_FAIL = '1';
-  assert.equal(await refusal(integrate(p)), 'check-failed');
-  const [name] = journalFiles(p);
-  const run = name.replace('.json', '');
-  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/checks.json'), JSON.stringify({ test: 'node -e ""' }));
-  assert.equal(await refusal(check(p, run)), 'checks-altered');
-  assert.equal(journal(p, run).refusal.kind, 'final');
-  assert.equal(await refusal(check(p, run)), 'checks-altered');
-  assert.equal(verifies(p).length, 0);
-});
-
-test('empty and whitespace-only host checks refuse before updating', async () => {
-  for (const command of ['', '   ']) {
-    const p = fixture();
-    useArchon(p);
-    const before = originMain(p);
-    process.env.FAKE_CHECK_FAIL = '1';
-    assert.equal(await refusal(integrate(p)), 'check-failed');
-    delete process.env.FAKE_CHECK_FAIL;
-    const run = journalFiles(p)[0].replace('.json', '');
-    const file = path.join(p.project, '.harness/integration', `${run}.json`);
-    const j = journal(p, run);
-    j.checks = { test: command };
-    fs.writeFileSync(file, JSON.stringify(j));
-    fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/checks.json'), JSON.stringify(j.checks));
-    assert.equal(await refusal(check(p, run)), 'no-checks');
-    assert.equal(journal(p, run).refusal.code, 'no-checks');
-    assert.equal(originMain(p), before);
-    assert.equal(verifies(p).length, 0);
-  }
-});
-
-test('a run whose journal is gone is refused as no-journal; a candidate moved off its pinned ref is candidate-changed', async () => {
-  const p = fixture();
-  useArchon(p);
-  const r = await integrate(p);
-  const file = path.join(p.project, '.harness/integration', `${r.run}.json`);
-  const saved = fs.readFileSync(file, 'utf8');
-  fs.rmSync(file);
-  assert.equal(await refusal(check(p, r.run)), 'no-journal');
-  fs.writeFileSync(file, saved);
-  git(p.project, 'update-ref', `refs/hb/integrate/${r.run}`, journal(p, r.run).reviewedHead);
-  assert.equal(await refusal(check(p, r.run)), 'candidate-changed');
-  assert.equal(journal(p, r.run).refusal.kind, 'final');
-  assert.equal(verifies(p).length, 1);
-});
-
-test('a run still going is refused as run-active, retryably and without a verdict; the finish once it has ended records once', async () => {
-  const p = fixture();
-  const st = useArchon(p);
-  process.env.FAKE_CHECK_FAIL = '1';
-  assert.equal(await refusal(integrate(p)), 'check-failed');
-  delete process.env.FAKE_CHECK_FAIL;
-  const run = journalFiles(p)[0].replace('.json', '');
-  // Archon still reports the run as running. finishIntegrate is called directly, so the test does not wait out settle().
-  const dbFile = path.join(st.state, 'db.json');
-  const setStatus = (status) => { const db = JSON.parse(fs.readFileSync(dbFile, 'utf8')); db.details[run].status = status; fs.writeFileSync(`${dbFile}.${process.pid}.tmp`, JSON.stringify(db)); fs.renameSync(`${dbFile}.${process.pid}.tmp`, dbFile); };
-  setStatus('running');
-  const finishNow = () => Promise.resolve().then(() => finishIntegrate(p.project, run, COORD));
-  assert.equal(await refusal(finishNow()), 'run-active');
-  assert.deepEqual([journal(p, run).refusal.kind, journal(p, run).refusal.from], ['retry', 'checked']);
-  assert.equal(st.checksRun(), 1);
-  assert.equal(verifies(p).length, 0);
-  setStatus('completed');
-  const r = await check(p, run);
-  assert.equal(r.recorded.status, 'ACCEPTANCE');
-  assert.equal(verifies(p).length, 1);
 });
 
 test('an attested small documentation change integrates and waits for owner acceptance', async () => {

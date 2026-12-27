@@ -1,20 +1,11 @@
 // Before it updates the target the host re-reads every pin: permission, task facts, target, release and the patch rules.
-// Each case stops a run at a retryable refusal, changes one fact, then finishes with hb run --check (fixture evidence only).
+// The cases that change one fact of a stopped run are in integrate-finish-states.test.mjs (fixture evidence only).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { check, COORD, fixture, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
-
-// Runs until the host check fails on demand, so the run waits at a retryable refusal before any intent.
-async function stopped(p, opts) {
-  useArchon(p);
-  process.env.FAKE_CHECK_FAIL = '1';
-  assert.equal(await refusal(integrate(p, undefined, opts)), 'check-failed');
-  delete process.env.FAKE_CHECK_FAIL;
-  return journalFiles(p)[0].replace('.json', '');
-}
 
 function moveMain(p, file, edit) {
   git(p.project, 'checkout', '-q', 'main');
@@ -41,59 +32,6 @@ test('without an integration.allow entry the checks run but the update is refuse
   assert.equal(j.intent, null);
   assert.equal(originMain(p), before);
   assert.equal(verifies(p).length, 0);
-});
-
-test('an unrelated ledger advance does not block; a changed reviewed head refuses with task-changed', async () => {
-  const p = fixture();
-  const run = await stopped(p);
-  task(p.project, ['new', 'Unrelated'], { as: 'claude:coord' });
-  const r = await check(p, run);
-  assert.equal(r.recorded.status, 'ACCEPTANCE');
-  const q = fixture();
-  const run2 = await stopped(q);
-  // A new commit on the task branch, rechecked by a reviewer: the task stays at VERIFY with another reviewed head.
-  const head = commitOnTaskBranch(q.project, 'DH-1', 'src/dh-1/DH-1.txt');
-  task(q.project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
-  assert.equal(task(q.project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
-  const before = originMain(q);
-  assert.equal(await refusal(check(q, run2)), 'task-changed');
-  assert.match(journal(q, run2).refusal.message, /reviewedHead/);
-  assert.equal(originMain(q), before);
-  assert.equal(verifies(q).length, 0);
-});
-
-test('a moved target and a changed release each refuse for good', async () => {
-  const p = fixture();
-  const run = await stopped(p);
-  moveMain(p, 'other.txt', () => 'other\n');
-  const moved = originMain(p);
-  assert.equal(await refusal(check(p, run)), 'target-moved');
-  assert.equal(journal(p, run).refusal.kind, 'final');
-  assert.equal(originMain(p), moved);
-  const q = fixture();
-  const run2 = await stopped(q);
-  // Another installed release becomes active; the run stays pinned to the first one.
-  const releases = path.join(q.project, '.harness/releases');
-  fs.cpSync(path.join(releases, 'test'), path.join(releases, 'test-2'), { recursive: true });
-  const rel = JSON.parse(fs.readFileSync(path.join(releases, 'test-2/release.json'), 'utf8'));
-  fs.writeFileSync(path.join(releases, 'test-2/release.json'), JSON.stringify({ ...rel, id: 'test-2' }));
-  fs.writeFileSync(path.join(q.project, '.harness/active.json'), JSON.stringify({ release: 'test-2' }));
-  assert.equal(await refusal(check(q, run2)), 'release-changed');
-  assert.equal(verifies(p).length + verifies(q).length, 0);
-});
-
-test('a repaired main ends the old attempt without another check', async () => {
-  const p = fixture();
-  const run = await stopped(p);
-  const checksRun = () => fs.readFileSync(process.env.FAKE_CHECK_COUNTER, 'utf8').length;
-  const before = checksRun();
-  moveMain(p, 'repair.txt', () => 'repaired\n');
-  assert.equal(await refusal(check(p, run)), 'target-moved');
-  assert.equal(checksRun(), before, 'the old attempt ran a check');
-  assert.deepEqual([journal(p, run).refusal.kind, verifies(p).length], ['final', 0]);
-  // Refused for good, the old attempt leaves the way free for a landing on the repaired main.
-  assert.equal((await integrate(p)).recorded.status, 'ACCEPTANCE');
-  assert.equal(checksRun(), before + 1);
 });
 
 test('a DH-2-like batch whose merged patch differs needs a covering recheck and its adjudication before the update', async () => {
@@ -126,20 +64,6 @@ test('a DH-2-like batch whose merged patch differs needs a covering recheck and 
   assert.equal(originMain(p), candidate);
   assert.equal(st.checksRun(), 1);
   assert.equal(verifies(p).length, 1);
-});
-
-test('Archon\'s record names the launch actor: another authorized actor is refused, even after the journal is edited', async () => {
-  const p = fixture();
-  const run = await stopped(p);
-  const before = originMain(p);
-  assert.equal(await refusal(check(p, run, 'human:robert')), 'wrong-actor');
-  assert.deepEqual([journal(p, run).refusal.code, journal(p, run).refusal.kind], ['wrong-actor', 'retry']);
-  // The journal is an index: rewriting its actor does not change the message Archon recorded for the run.
-  const file = path.join(p.project, '.harness/integration', `${run}.json`);
-  fs.writeFileSync(file, JSON.stringify({ ...journal(p, run), actor: 'human:robert' }, null, 2));
-  assert.equal(await refusal(check(p, run, 'human:robert')), 'run-mismatch');
-  assert.equal(originMain(p), before);
-  assert.equal(verifies(p).length, 0);
 });
 
 test('a release that configures no checks refuses the launch before anything is pinned or updated', async () => {

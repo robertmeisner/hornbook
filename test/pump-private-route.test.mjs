@@ -192,6 +192,7 @@ describe('hb pump on a private workflow route', { concurrency: true }, () => {
 
   test('detached start', async () => {
     const s = copy('detached');
+    // WSL can reparent the detached pump under a relay that looks like an agent session.
     s.hold();
     const r = await pump(s, '--cycles', '1', '--builds', '1', '--grooms', '1', '--profile', 'work', '--detach');
     ok(r);

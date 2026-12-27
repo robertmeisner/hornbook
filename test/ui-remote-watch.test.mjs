@@ -30,7 +30,8 @@ test('only a complete pushed revision replaces the last readable list and detail
     const change = once(events, 'update', { signal: AbortSignal.timeout(60000) });
     // Both the transport (including its config probe) and the bundled interpreter start Git.
     // Deny those starts on this thread while the worker runs.
-    const { spawn, spawnSync } = cp;
+    const spawn = cp.spawn;
+    const spawnSync = cp.spawnSync;
     let starts = 0;
     cp.spawn = cp.spawnSync = () => { starts++; throw new Error('Git on the server thread'); };
     syncBuiltins();
@@ -88,7 +89,11 @@ test('only a complete pushed revision replaces the last readable list and detail
   fs.renameSync(remote + '.offline', remote);
   assert.equal(await update('current', fixed), current, 'recovery at the same pin reuses the snapshot');
   assert.deepEqual(stores(), store);
+  const last = watch.state;
+  time += minute;
+  watch.tick();
   await watch.stop();
+  assert.equal(watch.state, last);
   assert.deepEqual(stores(), []);
 });
 

@@ -112,7 +112,7 @@ test('a world that takes long to make is told so, and that does not hold anybody
   // The world moves its clock an hour on while it is made: no computer is that slow, so the hour can only come from here.
   const own = 'Object.assign(this, { THREE, kit, book: finished });';
   const { code, out } = await check({ change: [own, `const now = performance.now() + 3.6e6; performance.now = () => now; ${own}`] }); assert.equal(code, 0, out);
-  assert.match(out, /This would be better:\n {2}- Making the world took 36\d\d\.\d seconds\. One second is the most a person waits gladly\./);
+  assert.match(out, /^ {2}- Making the world took 36\d\d\.\d seconds\. One second is the most a person waits gladly\.$/m);
 });
 test('without a folder the check says how it is used', async () => {
   const { code, out } = await run(path.join(TEST_TMP, 'nowhere')); assert.equal(code, 2);

@@ -39,10 +39,11 @@ test('only a complete pushed revision replaces the last readable list and detail
         watch = watchRemoteBacklog(address, { now: () => time, onUpdate: state => events.emit('update', state) });
         assert.equal(watch.state.status, 'loading');
       } else {
+        watch.look();
         time += minute;
         watch.tick();
       }
-      const [state] = await change;
+      const [state] = await change.catch(() => assert.fail(`missing ${status} update at minute ${time / minute}`));
       assert.equal(starts, 0);
       assert.equal(state, watch.state);
       assert.equal(state.status, status);

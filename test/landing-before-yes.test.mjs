@@ -578,7 +578,7 @@ test('a process is ended only while its recorded identity and a fresh reading ar
   const { endLeftCheck } = await import('../src/left-check.mjs').catch(() => ({}));
   assert.equal(typeof endLeftCheck, 'function');
   // Alive and the leader of its own group, as the check of a killed pump is.
-  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { detached: true, stdio: 'ignore' });
+  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { detached: true, stdio: 'ignore', windowsHide: true });
   try {
     const own = processStart(other.pid);
     const table = [

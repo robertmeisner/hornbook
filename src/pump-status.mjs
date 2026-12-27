@@ -215,6 +215,7 @@ export function observePump(project, actor, options = {}) {
     wrapped.lane = (sub, ...rest) => {
       if (sub === 'status') clear();
       if (sub === 'prep') landing(now());
+      else if (sub === 'check' && !status?.landingSince) landing(now()); // an early landing checked again (DH-2999)
       const [ok, fail] = {
         prep: [() => {}, clear],
         drop: [clear, clear],

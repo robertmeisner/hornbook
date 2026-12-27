@@ -131,7 +131,7 @@ export const runAsync = (cmd, args, opts = {}) => new Promise((resolve) => {
   // Match runTimed's hard deadline for the whole command tree.
   if (timeout) options.detached = DETACHED;
   const child = spawn(cmd, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  if (child.pid) onSpawn?.(child.pid);
+  if (child.pid) onSpawn?.(child.pid, child);
   if (timeout) {
     const timer = setTimeout(() => {
       out.timedOut = true;

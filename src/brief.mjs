@@ -32,7 +32,7 @@ import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
 import { movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine, pumpUp } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
-import { waitLine } from './pump-gather.mjs';
+import { waitLine, yesCommand } from './pump-gather.mjs';
 import { overheadLine } from './landing-overhead.mjs';
 import { primaryOf } from './changes.mjs';
 import { loweredClause } from './pump-priority.mjs';
@@ -113,9 +113,8 @@ const landYesOf = (setting, tasks) => (setting === true && Array.isArray(tasks) 
 
 // One command for each coordinator, as a yes is refused whole when one named task has another.
 function landYesRows(waiting) {
-  const by = Map.groupBy(waiting, (t) => t.coordinator ?? '<coordinator>');
-  return [...by].flatMap(([coordinator, tasks]) => [...tasks.map((t) => `  ${t.id} ${t.title}`),
-    `    once you have read ${tasks.length > 1 ? 'them' : 'it'}: hb task land-yes ${tasks.map((t) => `${t.id}@${t.commit}`).join(' ')} --as ${coordinator}`]);
+  return [...Map.groupBy(waiting, (t) => t.coordinator).values()].flatMap((tasks) => [...tasks.map((t) => `  ${t.id} ${t.title}`),
+    `    once you have read ${tasks.length > 1 ? 'them' : 'it'}: ${yesCommand(tasks.map((t) => ({ ...t, reviewedHead: t.commit })))}`]);
 }
 
 // The ids of DONE and CLOSED tasks, from list --all (a plain list leaves CLOSED out).
@@ -783,11 +782,11 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
         .map((r) => ({ ...activeRow(r, now, client, finished, (id) => recordLockHolder(project, id)), ...waitsOf(r), ...(r.status === 'paused' && parks.has(r.id) && { park: parks.get(r.id) }) })),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished })),
   };
-  const lane = part(() => laneWaiting(project));
-  if (finished && !lane.unavailable) lane.refused = lane.refused.filter((r) => !finished.has(r.task));
   let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active, route));
   if (fetchErr && Array.isArray(staleBranches)) staleBranches = { entries: staleBranches, unavailable: fetchErr };
   const tasks = part(() => tasksOf(read));
+  const lane = part(() => laneWaiting(project, undefined, tasks.unavailable ? null : tasks));
+  if (finished && !lane.unavailable) lane.refused = lane.refused.filter((r) => !finished.has(r.task));
   const stages = tasks.unavailable ? tasks : Object.fromEntries(tasks.map((t) => [t.id, t.stage]));
   const changed = part(() => changedOf(project, {
     at: now, ledger: backlog.unavailable ? null : backlog.ledger, stages: stages.unavailable ? null : stages,

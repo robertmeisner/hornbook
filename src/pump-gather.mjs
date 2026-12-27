@@ -47,7 +47,8 @@ export function gatherWait({ ready, size, close, unfinished, landings, last, now
   if (!length) return null;
   const awaited = close.filter((c) => !('reviewed' in c) || now < ms(c.reviewed) + length);
   if (!awaited.length) return null;
-  const ended = landings.filter((l) => l.outcome === 'landed' || l.result).map((l) => ms(l.closed));
+  // An early landing (DH-2999) that was dropped after its check starts no wait again.
+  const ended = landings.filter((l) => l.outcome === 'landed' || (l.result && !l.beforeYes)).map((l) => ms(l.closed));
   const since = Math.max(...ended, Math.min(...ready.map((r) => ms(r.at))));
   const until = Math.min(since + length, Math.max(...awaited.map((c) => ('reviewed' in c ? ms(c.reviewed) + length : Infinity))));
   return now < until ? { tasks: ids, for: awaited.map((c) => c.id), since: new Date(since).toISOString(), until: new Date(until).toISOString() } : null;
@@ -55,3 +56,53 @@ export function gatherWait({ ready, size, close, unfinished, landings, last, now
 
 // The wait as the pump's log and its status lines say it.
 export const waitLine = (w) => `landing waits until ${w.until.slice(0, 16).replace('T', ' ')} UTC for ${w.for.join(' ')}: ${w.tasks.join(' ')} ${w.tasks.length === 1 ? 'is' : 'are'} ready`;
+
+// ---- DH-2999: a landing prepared and checked before the coordinator's yes, under pump.landAfterYes -------------------
+
+// The command that gives the yes to these task rows, one for each coordinator: a yes is refused whole when one named task has
+// another. A row without a coordinator leaves the name to the reader.
+export const yesCommand = (rows) => [...Map.groupBy(rows, (r) => r.coordinator ?? '<coordinator>')]
+  .map(([who, own]) => `hb task land-yes ${own.map((r) => `${r.id}@${r.reviewedHead}`).join(' ')} --as ${who}`).join('; ');
+export const yesMissing = (rows) => `only the yes is missing for ${rows.map((r) => r.id).join(' ')}: ${yesCommand(rows)}`;
+
+// The tasks an early landing holds, [{ task, reviewedHead }], against the rows of the tasks at VERIFY: `gone` says why the
+// landing cannot go on as it is, else null; `missing` holds the rows without a yes to exactly the commit it checks.
+export function earlyTasks(steps, verifying) {
+  const missing = [];
+  for (const { task, reviewedHead } of steps) {
+    const row = verifying.find((r) => r.id === task);
+    const gone = !row ? `${task} is no longer at VERIFY` : row.condition === 'PAUSED' ? `${task} is paused` : row.reviewedHead !== reviewedHead ? `${task} has a new reviewed commit` : null;
+    if (gone) return { gone, missing: [] };
+    if (row.landYes?.commit !== reviewedHead) missing.push(row);
+  }
+  return { gone: steps.length ? null : 'it holds no task', missing };
+}
+
+// What the pump does about its early landing now: `start` one, or none; with one open, `land` it, `drop` it (why) or `keep`
+// it (missing: the rows that still lack a yes). ready and wait: the agreed tasks and their short wait (gatherWait); unread:
+// the reviewed tasks that lack only their yes; last: the pump's last cycle. Whether the check still counts is asked elsewhere.
+export function earlyStep({ early, verifying, ready, wait, unread, last }) {
+  if (!early) return { do: !ready.length && unread.length && !last ? 'start' : 'none' };
+  const { gone, missing } = earlyTasks(early, verifying);
+  if (gone) return { do: 'drop', why: gone };
+  if (!missing.length) return { do: 'land' };
+  const lacking = `${missing.map((r) => r.id).join(' ')} still ${missing.length === 1 ? 'lacks its' : 'lack their'} yes`;
+  if (last) return { do: 'drop', why: `${lacking} on this pump's last cycle` };
+  if (ready.length && !wait) return { do: 'drop', why: `${ready.map((r) => r.id).join(' ')} can land now and ${lacking}` };
+  return { do: 'keep', missing };
+}
+
+// The reviewed tasks a new early landing may hold, in the order given: those that lack only their yes, without the tasks an
+// earlier one says to leave out. Until origin's branch or a reviewed commit of it changes, one that a person dropped is not
+// prepared again, and a task whose merge needs an independent recheck stays out; `apart` are those of this very landing.
+export function unreadTasks({ awaitingYes, verifying, landings, movedFrom, apart }) {
+  const heads = new Map(verifying.map((r) => [r.id, r.reviewedHead])), out = new Set(apart);
+  const same = (s) => heads.get(s.task) === s.reviewedHead;
+  for (const l of landings) {
+    if (!l.beforeYes || l.outcome !== 'dropped') continue;
+    const held = [...(l.steps ?? []), ...(l.contained ?? [])];
+    const left = l.droppedBy ? held.filter((s) => s.samePatch === false && same(s)) : held.every(same) ? [...held, ...(l.conflicts ?? [])] : [];
+    if (left.length && !movedFrom(l.base, l.integration)) for (const s of left) out.add(s.task);
+  }
+  return awaitingYes.map((t) => t.id).filter((id) => !out.has(id));
+}

@@ -1095,7 +1095,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
     async lane(host = null) {
       const [sub, ...tasks] = args;
-      if ((opts.detach && sub !== 'check') || !['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop') || (opts['bootstrap-merge-suffix'] !== undefined && sub !== 'prep') || (opts['by-pump'] !== undefined && sub !== 'prep')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
+      if ((opts.detach && sub !== 'check') || !['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop') || (opts['bootstrap-merge-suffix'] !== undefined && sub !== 'prep') || (opts['by-pump'] !== undefined && sub !== 'prep') || (opts['before-yes'] !== undefined && !(sub === 'drop' || (sub === 'prep' && opts['by-pump'])))) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
       // A recheck changes no lane state, so it needs no release recovery: it only starts hb run hornbook-recheck.
       if (!['status', 'recheck'].includes(sub)) {
         await (host ? host.recoverRelease : recoverRelease)(project);
@@ -1104,7 +1104,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       if (host) await host.revalidate();
       const r = opts.detach ? await (await import('../src/lane-check-detach.mjs')).startLaneCheck(project)
-        : sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR, profile: opts.profile }) : sub === 'prep' ? lanePrep(project, tasks, { bootstrapSuffix: opts['bootstrap-merge-suffix'] ?? null, byPump: opts['by-pump'] === true }) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
+        : sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR, profile: opts.profile }) : sub === 'prep' ? lanePrep(project, tasks, { bootstrapSuffix: opts['bootstrap-merge-suffix'] ?? null, byPump: opts['by-pump'] === true, beforeYes: opts['before-yes'] === true }) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { beforeYes: opts['before-yes'] === true, giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
         : sub === 'split' ? laneSplit(project, tasks) : sub === 'refresh' ? laneRefresh(project) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
       // The JSON keeps the lines, so hb pump --land can show what a lane command said.
       if (opts.json) show(r); else for (const line of r.lines) console.log(line);

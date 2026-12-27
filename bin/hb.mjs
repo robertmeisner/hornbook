@@ -196,7 +196,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     --land gathers: ready tasks wait for one that is about to be ready, at most as long as the last landing check took,
     and land at once when the batch is full, nothing is close or an open task depends on one of them; with
     "pump": { "landAfterYes": true } in hornbook.json a task lands only after its coordinator read the change and said
-    so with hb task land-yes <task>@<commit>... --as <coordinator>; hb guide landing-together
+    so with hb task land-yes <task>@<commit>... --as <coordinator>; while nothing else can land, reviewed tasks are
+    prepared and checked before that yes and land as soon as each has it; hb guide landing-together
     --lane N (1 to 30, only with --land) lands at most N tasks in one batch, over hornbook.json's pump.lane (default 5);
     --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
     release or hb change; hb guide pump-continuous
@@ -288,10 +289,13 @@ const USAGE = `hb <command> [--project dir] [--help]
     start a one-task lane whose merge subject ends with <text>, only where the
     manifest at its start sets no integration.mergeMessageSuffix; a set value
     wins. The lane takes no other task and refresh refuses it: hb lane drop
-  lane prep <task>... --by-pump
+  lane prep <task>... --by-pump [--before-yes]
     mark the new lane as one hb pump prepared (preparedBy: pump in hb lane status
     --json); the pump drops such a lane once when its check was interrupted and
-    nothing was pushed, then prepares a new one. hb pump --land passes it itself
+    nothing was pushed, then prepares a new one. hb pump --land passes it itself;
+    with --before-yes, also on lane drop, for a landing it checks before the
+    coordinator's yes: hb lane land pushes that one only once each task has its yes,
+    and a prep by hand is refused until hb lane drop has made room
   lane recheck --as host:name [--profile <id>]
     start hb run hornbook-recheck --head <merge> for every lane merge that has no
     recheck on the ledger, at most 4 at once, while hb lane check runs; waits and
@@ -431,7 +435,7 @@ try {
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' }, economy: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     startup: { type: 'string' }, 'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
-    'work-fault': { type: 'string' }, urgent: { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, 'by-pump': { type: 'boolean' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
+    'work-fault': { type: 'string' }, urgent: { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, 'by-pump': { type: 'boolean' }, 'before-yes': { type: 'boolean' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     'completed-worktrees-only': { type: 'boolean' }, 'save-preview': { type: 'boolean' },
     limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' }, records: { type: 'boolean' }, 'older-than': { type: 'string' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
@@ -456,6 +460,7 @@ try {
   if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");
   if (opts['bootstrap-merge-suffix'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--bootstrap-merge-suffix'");
   if (opts['by-pump'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--by-pump'");
+  if (opts['before-yes'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--before-yes'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
   if (opts['work-fault'] !== undefined && positionals[0] !== 'soak' && positionals[0] !== 'cut') throw new Error("unknown option '--work-fault'");

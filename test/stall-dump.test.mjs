@@ -66,7 +66,7 @@ test('#1 a case still running at its limit leaves one dump, with the test main t
   const held = fs.openSync(path.join(work, 'held-open.txt'), 'w');
   const socket = socketAddress(work, 's');
   const server = await listenOn(net.createServer(), socket);
-  const watch = stallWatch({ file: import.meta.filename, dir: out, folders: [work], quietMs: 200 });
+  const watch = stallWatch({ file: import.meta.filename, dir: out, folders: [work], quietMs: 200, maxDumps: 1 });
   t.after(() => { watch.stop(); server.close(); fs.closeSync(held); });
   watch.start('the blocked case');
   blockUntil(out, 1);
@@ -74,7 +74,7 @@ test('#1 a case still running at its limit leaves one dump, with the test main t
   assert.equal(files.length, 1);
   assert.match(files[0], new RegExp(`^stall-dump\\.test-${process.pid}-1\\.txt$`), 'named by the test file, the pid and the number');
   const text = read(out, files[0]);
-  assert.match(text, /^stall dump 1 of 3$/m);
+  assert.match(text, /^stall dump 1 of 1$/m);
   assert.match(text, new RegExp(`^pid: ${process.pid}$`, 'm'));
   assert.match(text, /^case: the blocked case$/m);
   assert.match(text, /^limit: 200 ms/m);
@@ -89,19 +89,20 @@ test('#1 a case still running at its limit leaves one dump, with the test main t
 });
 
 // A generated test file per case, run together by node --test: a stall in a body, in a t.after hook of a case whose body
-// ended, and after the last case while the process stays alive (an open handle), then two cases that end at once.
+// ended, and after the last case while the process stays alive (an open handle), then two cases that end at once. That last
+// file has the real limit: a slow computer reaches the short one in a case that ends at once, and its dump would be right.
 const HELPER = pathToFileURL(path.join(here, 'stall-dump.mjs')).href;
 const generated = (base, body) => `import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { armStallDump } from ${JSON.stringify(HELPER)};
-armStallDump(import.meta.url, { quietMs: 1000 });
+armStallDump(import.meta.url, { quietMs: ${base === 'quick.test' ? QUIET_MS : 1000} });
 const dir = process.env.HB_TEST_STALL_DIR;
 const dumped = (name) => fs.existsSync(dir) && fs.readdirSync(dir).some((f) => f.startsWith(${JSON.stringify(base)}) && f.endsWith('.txt') && fs.readFileSync(path.join(dir, f), 'utf8').includes('case: ' + name + '\\n'));
 const until = async (name) => { for (const end = Date.now() + 60000; !dumped(name);) { if (Date.now() > end) throw new Error('no dump for ' + name); await new Promise((r) => setTimeout(r, 50)); } };
 ${body}`;
 const FILES = {
-  'body.test': "test('ends at once', () => {});\ntest('stalls in its body', async () => { await until('stalls in its body'); });",
+  'body.test': "test('stalls in its body', async () => { await until('stalls in its body'); });",
   'cleanup.test': "test('stalls in its cleanup', (t) => { t.after(() => until('stalls in its cleanup')); });",
   'tail.test': "test('the last case', () => {});\nconst timer = setInterval(() => { if (dumped('the last case')) clearInterval(timer); }, 50);\nsetTimeout(() => clearInterval(timer), 60000).unref();",
   'quick.test': "test('first', () => {});\ntest('second', () => {});",
@@ -168,7 +169,6 @@ describe('cases that wait for a stall limit', { concurrency: true }, () => {
     assert.match(of('body.test').join('\n'), /^case: stalls in its body$/m);
     assert.match(of('cleanup.test').join('\n'), /^case: stalls in its cleanup$/m);
     assert.match(of('tail.test').join('\n'), /^case: the last case$/m);
-    assert.doesNotMatch(of('body.test').join('\n'), /^case: ends at once$/m, 'the case that ended at once left no dump');
     assert.deepEqual(of('quick.test'), [], 'a file whose cases end at once leaves no dump');
   });
 

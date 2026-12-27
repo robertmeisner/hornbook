@@ -9,7 +9,7 @@ import { readHostLoad } from '../src/host-load.mjs';
 import { readPump } from '../src/ui-pump.mjs';
 import { inspectCommand } from '../src/ui-inspect.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
-import { LANE_MAX, laneSizeOk, listRuns } from '../src/pump.mjs';
+import { LANE_MAX, laneSizeOk, listRuns, NOT_MEASURED_LINE, REVIEW_SKIP } from '../src/pump.mjs';
 import { observePump } from '../src/pump-status.mjs';
 import { continuousPump } from '../src/pump-continuous.mjs';
 import { parseSession } from '../src/pump-handoff.mjs';
@@ -72,7 +72,8 @@ import { storeGet, storePrune, storePut, storeVerify } from '../src/store.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
-import { retroFile, retroList, retroText } from '../src/retro-file.mjs';
+import { waitingLines, waitingReports } from '../src/retro-due.mjs';
+import { decisionText, retroDecide, retroFile, retroList, retroText } from '../src/retro-file.mjs';
 import { acceptanceLookup, acceptanceOutput } from '../src/acceptance-checks.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
@@ -997,14 +998,22 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       for (const i of r.invalid) console.log(`invalid event ${i.index}: ${i.reason}`);
       console.log(`read ${r.read} issues; ${r.left} left for the next call`);
     },
-    // A retrospective's proposals (DH-1460): listed, or one filed as an idea task; nothing is published.
+    // A retrospective's proposals (DH-1460): listed, one filed as an idea task, or one decided without a task (DH-3017); nothing
+    // is published.
     retro() {
       if (args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.retro}`), { exitCode: 2 });
+      const actor = opts.as ?? process.env.HB_ACTOR;
+      if (opts.file !== undefined && opts.decide !== undefined) throw new Error('retro: give --file or --decide, not both');
+      if (opts.decide === undefined && ['covered-by', 'not-wanted', 'reason'].some((k) => opts[k] !== undefined)) throw new Error('retro: --covered-by, --not-wanted and --reason go with --decide <n>');
+      if (opts.decide !== undefined) {
+        const d = retroDecide(project, args[0], opts.decide, { coveredBy: opts['covered-by'], notWanted: opts['not-wanted'], reason: opts.reason, actor });
+        return opts.json ? show(d) : console.log(`decided proposal ${d.proposal} (${d.kind}): ${decisionText(d)}`);
+      }
       if (opts.file === undefined) {
         const list = retroList(project, args[0]);
         return opts.json ? show(list) : console.log(retroText(list));
       }
-      const r = retroFile(project, args[0], opts.file, { actor: opts.as ?? process.env.HB_ACTOR });
+      const r = retroFile(project, args[0], opts.file, { actor });
       if (opts.json) return show(r);
       console.log(`filed proposal ${r.proposal} (${r.kind}) as ${r.task}${r.labels.length ? `, labelled ${r.labels.join(', ')}` : ''}: ${r.title}`);
       if (r.kind === 'bug') toStderr(`next: offer ${r.task} to a person in chat; file the GitHub issue only on their approval and record the link and their words in ${r.task}`);
@@ -1013,7 +1022,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     async optimise() {
       const { optimiseReview, reviewText } = await import('../src/optimise-review.mjs');
       if (args.length !== 1 || args[0] !== 'review') throw Object.assign(new Error(`usage: ${HELP.optimise}`), { exitCode: 2 });
-      const r = optimiseReview(project, { actor: opts.as ?? process.env.HB_ACTOR });
+      // The pump's own review (DH-3017): the entries it leaves out, and each one found not measured told on stderr at once.
+      const skip = process.env[REVIEW_SKIP];
+      const pumped = skip === undefined ? {} : { skip: skip.split(','), found: (id) => fs.writeSync(2, `${NOT_MEASURED_LINE}${id}\n`) };
+      const r = optimiseReview(project, { actor: opts.as ?? process.env.HB_ACTOR, ...pumped });
       if (opts.json) show(r); else console.log(reviewText(r));
     },
     // The judge's agreement trial (DH-1975): judge runs on accepted tasks of known outcome; never a gate, no ledger write.
@@ -1670,7 +1682,13 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       process.stdout.write(res.stdout ?? '');
       printed += `${res.stdout ?? ''}${res.stderr ?? ''}`.length;
-      if (!opts.json && res.status === 0) for (const line of noteLines(project)) say(line);
+      if (!opts.json && res.status === 0) {
+        for (const line of noteLines(project)) say(line);
+        // DH-3017: the delivery reports whose proposals wait for a decision, as hb brief says them.
+        let waiting;
+        try { waiting = waitingReports(project, Date.now()); } catch (e) { waiting = { unavailable: e.message.split('\n')[0] }; }
+        for (const line of waitingLines(waiting)) say(line);
+      }
       // A script older than this hb does not check which role skills its release installed: say so, with the update.
       // Since DH-2298 the start command sits in commands/reading.mjs, which the script imports.
       const source = fs.readFileSync(script, 'utf8'), reading = path.join(path.dirname(script), 'commands', 'reading.mjs');

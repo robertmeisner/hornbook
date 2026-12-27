@@ -2,7 +2,7 @@
 
 The read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, writes a delivery retrospective and a list of proposals; `hb pump` also starts it at the `deliveryRetro` cadence in `hornbook.json`.
 
-The `hornbook-retro` workflow looks back over the delivery of the last seven UTC days, today included, against the seven days before them. It writes a short report and a list of proposals for the coordinator, who decides what to do with each. It only reads: it changes no file, task or remote, and it never contacts GitHub or publishes anything. [Workflows explained](../workflows.md#hornbook-retro-write-a-delivery-retrospective) shows its steps.
+The `hornbook-retro` workflow looks back over the delivery of the last seven UTC days, today included, against the seven days before them. It writes a short report and a list of proposals for the coordinator, who decides what to do with each. Every proposal waits until that decision is recorded, and hb names the reports that still wait. The workflow only reads: it changes no file, task or remote, and it never contacts GitHub or publishes anything. [Workflows explained](../workflows.md#hornbook-retro-write-a-delivery-retrospective) shows its steps.
 
 ## Running it
 
@@ -31,6 +31,18 @@ Each threshold is a positive integer, or `null` to leave it out; a key you leave
 The last retrospective is read from the run journal (`.hornbook/runs.jsonl`): the newest passed `hornbook-retro` verdict. With none, the period starts at the journal's first recorded run. The pump reads the setting from `hornbook.json` when it looks, at most every 15 minutes, so a change applies without a new release. It takes no build or groom place, starts none while one runs, records the run's verdict when it ends as it does for builds, and starts one run per period: a run that fails is not started again by that pump, and its `recorded` line shows it to you.
 
 When twice one of these thresholds has passed and no retrospective is running, for example because the project has no pump, `hb brief` says in one line that the delivery report is overdue, with the date of the last one and the command that writes it.
+
+## Which reports still wait
+
+A proposal waits until it is filed or decided (see [Deciding each proposal](#deciding-each-proposal)). `hb brief` and `hb start` show one line for each report of the last seven times 24 hours in which a proposal waits:
+
+```text
+delivery report <run-id> of 2026-12-26: 2 of 3 proposals wait for a decision; list them with hb retro <run-id>
+```
+
+The line goes away once each proposal is filed or decided, or when the report is older than that. A report whose proposals or decisions cannot be read is named too, with the reason, because how many wait is then unknown. `hb brief --json` carries the same list as `retroWaiting`: `{ run, at, waiting, total }` for each report, or `{ run, at, reason }` for an unreadable one.
+
+`hb pump` prints the line once per report as a `NEEDS COORDINATOR` line, not in every cycle and not again after a restart. It looks at most every 15 minutes. Waiting reports are named also when `deliveryRetro.off` is `true`, since that setting only stops new reports.
 
 ## What it reads
 
@@ -76,18 +88,36 @@ A command that fails is named in the file's `sources` with its error, and the co
 
 The final gate refuses a run whose report lacks one of the three sections or whose proposal lacks a field its kind needs, and names the missing part, for example `retro: proposals.json item 2 (bug) has no reproduction`.
 
+## Deciding each proposal
+
+Deciding is the coordinator's own step, after a `hornbook-retro` run has passed its check. `hb retro <run-id>` lists the run's proposals, numbered from 1, with each one's kind and title (an optimisation's option stands for its title), and whether it waits or how it was decided; it only reads. Decide each one in one of three ways:
+
+```bash
+hb retro <run-id> --file 1 --as claude:me
+hb retro <run-id> --decide 2 --covered-by APP-7 --reason "the same change" --as claude:me
+hb retro <run-id> --decide 3 --not-wanted --reason "too small to matter" --as claude:me
+```
+
+- **Filed:** `--file` writes the proposal to the backlog (see [Filing](#filing)).
+- **Covered by a task:** `--covered-by` names a task that already brings what the proposal asks for. For an `optimisation` proposal it also takes the active entry of [the optimisation log](roles.md#the-optimisation-log) that you wrote for it, for example `--covered-by O12`.
+- **Not wanted:** `--not-wanted` says that nothing follows.
+
+The last two need one short `--reason`. The list then shows `[filed as APP-9]`, `[covered by APP-7: the same change]` or `[not wanted: too small to matter]`, and `[waits for a decision]` for the rest. A later decision replaces an earlier one. An unknown proposal number, task or entry, a missing reason and a missing `--as` are refused, and nothing is written.
+
+The decisions are kept in `proposal-decisions.json` beside the run's `proposals.json`, on this computer only: nothing goes to Git, the ledger or GitHub. A proposal filed with an older hb has no decision there, so it waits: run its `--file` command again, which records the task it was filed as and writes no second one.
+
 ## Filing
 
-Filing a proposal is the coordinator's own step, after a `hornbook-retro` run has passed its check. `hb retro <run-id>` lists the run's proposals, numbered from 1, with each one's kind and title (an optimisation's option stands for its title); it only reads. `hb retro <run-id> --file <n> --as <you>` files one of them on the backlog:
+`hb retro <run-id> --file <n> --as <you>` files one proposal on the backlog:
 
 - a `task` proposal becomes an idea task with the proposal's title and description;
 - a `bug` proposal becomes an idea task labelled `hb-bug` holding the title, root cause, reproduction, evidence and hb release;
-- an `optimisation` proposal is refused: the coordinator records it in the optimisation log with `hb task optimise`.
+- an `optimisation` proposal is refused: the coordinator records it in the optimisation log with `hb task optimise`, then decides it with `--covered-by` and that entry.
 
-Each filed task gets one dated line in its Implementation Notes, `Filed by hb retro from run <run-id>, proposal <n>.`, and filing the same proposal again is refused, naming that task. A workflow step cannot file: `--file` refuses while `HB_READONLY` is set. The run must be in the project's run journal as a passed `hornbook-retro` run.
+Each filed task gets one dated line in its Implementation Notes, `Filed by hb retro from run <run-id>, proposal <n>.`, and filing the same proposal again is refused, naming that task. A workflow step can neither file nor decide: `--file` and `--decide` refuse while `HB_READONLY` is set. The run must be in the project's run journal as a passed `hornbook-retro` run.
 
 `hb retro` never publishes. A bug in hb reaches hb's GitHub repository only when a person approves it in the chat: the coordinator offers the bug, files the issue by hand on approval and records the link and the person's words in the task, as the hb-coordinator skill says. Without approval the idea task stays; in the hb repository itself a bug stays a task.
 
 ## What it never does
 
-The workflow writes no task, receipt or note on the ledger, files nothing upstream and pushes nothing; filing a proposal is the coordinator's own step, with `hb retro` (see Filing). It does not replay tasks or start other runs.
+The workflow writes no task, receipt or note on the ledger, files nothing upstream and pushes nothing; deciding and filing a proposal are the coordinator's own steps, with `hb retro` (see [Deciding each proposal](#deciding-each-proposal)). It does not replay tasks or start other runs.

@@ -777,7 +777,7 @@ Nothing on the ledger and nothing on a remote. The result is the three files in 
 
 | Outcome | What you see | Next action |
 |---|---|---|
-| Passed | `retro-report.md` and `proposals.json` in the artifacts. | Read the report and decide each proposal; file the ones you keep as tasks yourself. |
+| Passed | `retro-report.md` and `proposals.json` in the artifacts. | Read the report and decide each proposal with `hb retro <run-id>`: file it, or record that a task covers it or that it is not wanted. `hb brief`, `hb start` and the pump name the report until each is decided. |
 | Refused: shape | `final-gate` failed with `retro: retro-report.md has no "<heading>" heading` or `retro: proposals.json item <n> (<kind>) has no <field>`. | Run it again; if it repeats, read the `report` step's output in hb ui. |
 | Failed Archon run | Status `failed` for another reason, such as a provider error. | Read the failed node's log in hb ui, fix the cause, and run again. |
 

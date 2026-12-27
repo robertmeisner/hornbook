@@ -5,6 +5,7 @@ import { journalLines, taskScript } from './archon.mjs';
 import { landedLaneTimes } from './lane.mjs';
 import { deliveryRetroSetting, readProjectManifest } from './manifest.mjs';
 import { manifestName, manifestPath } from './names.mjs';
+import { retroList, waitingCount } from './retro-file.mjs';
 import { exists } from './util.mjs';
 
 export const RETRO = 'hornbook-retro';
@@ -61,3 +62,23 @@ export function retroOverdue(project, { now, accepted }) {
   const { due, since } = retroDue(twice, { ...facts, now: Date.parse(now) });
   return due ? { since, first: !facts.lastRetro } : null;
 }
+
+// DH-3017: the passed reports of the last seven times 24 hours before now (ms) with proposals nobody has decided on, newest
+// first: { run, at, waiting, total }, or { run, at, reason } for one that cannot be read, which is never taken for nothing
+// waiting. From the run journal and the run's own files, not the ledger, and whether the cadence is on or off.
+export function waitingReports(project, now) {
+  const rows = journalLines(project);
+  const passed = new Map(rows.filter((r) => r.workflow === RETRO && r.verdict === 'passed' && typeof r.run === 'string' && now - Date.parse(r.at) <= 7 * 24 * HOUR).map((r) => [r.run, r.at]));
+  return [...passed].sort(([, a], [, b]) => Date.parse(b) - Date.parse(a)).flatMap(([run, at]) => {
+    try {
+      const list = retroList(project, run, rows), waiting = waitingCount(list);
+      return waiting ? [{ run, at, waiting, total: list.proposals.length }] : [];
+    } catch (e) { return [{ run, at, reason: e.message.replace(/^retro: /, '').replace(/\s+/g, ' ') }]; }
+  });
+}
+export const waitingLine = (r) => `delivery report ${r.run} of ${r.at.slice(0, 10)}: ${r.reason
+  ? `how many proposals wait is unknown (${r.reason}); look at it with hb retro ${r.run}`
+  : `${r.waiting} of ${r.total} proposals wait for a decision; list them with hb retro ${r.run}`}`;
+export const unreadLine = (reason) => `the delivery reports of the last seven days could not be read: ${reason}; whether their proposals wait is unknown until they can`;
+// The lines of hb brief and hb start for waitingReports' answer, or for { unavailable } when the reports could not be read at all.
+export const waitingLines = (reports) => (reports.unavailable ? [unreadLine(reports.unavailable)] : reports.map(waitingLine));

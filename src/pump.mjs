@@ -50,7 +50,7 @@ import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { pluginListTimedOut, refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
 import { shellFolder } from './claude-config.mjs';
-import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
+import { readRetroFacts, RETRO, retroDue, unreadLine, waitingLine, waitingReports } from './retro-due.mjs';
 import { flowLines, flowPart } from './flow-pace.mjs';
 import { buildRoles, ECONOMY_ROLES, economyFull, economyHolders, economyOptions, economyStartWords, poolDir, poolWaiting } from './pump-economy.mjs';
 import { economyLines } from './economy-savings.mjs';
@@ -63,6 +63,10 @@ const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
 const RECORDED = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', 'hornbook-conflict', RETRO];
 // The delivery retrospective's cadence is read at most this often: its ledger read takes seconds, and its thresholds are hours.
 const RETRO_LOOK_MS = 15 * 60000;
+// DH-3017: the pump's own hb optimise review takes the ids to leave out in this environment value and begins a stderr line
+// with these words for each entry it finds not measured. Internal: a person's call sets neither and looks at every due entry.
+export const REVIEW_SKIP = 'HB_REVIEW_SKIP';
+export const NOT_MEASURED_LINE = 'hb-review-not-measured ';
 // DH-1758: the landing-bottleneck warning is said at most once a day, and its flow facts are read at most once an hour.
 const FLOW_WARN_MS = 24 * 3600000;
 const FLOW_LOOK_MS = 3600000;
@@ -229,9 +233,12 @@ export function launchOutcomes(project) {
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
-//   optimiseReview?(signal) -> { counts, needsCoordinator } of hb optimise review (DH-1742), or a promise of it, or throws; the
-//   real one is a promise of hb optimise review run as a process of its own (DH-1869); optional, and without it the pump
-//   reviews nothing
+//   waitingReports?(now) -> the delivery reports whose proposals wait for a decision (retro-due.mjs), or throws; optional, none
+//   without it. askedReports?() -> the run ids asked about already, and reportsAsked?(ids) keeps them, in the status file (DH-3017)
+//   optimiseReview?(signal, { skip, found }) -> { counts, needsCoordinator } of hb optimise review (DH-1742), or a promise of it,
+//   or throws; the real one is a promise of hb optimise review run as a process of its own (DH-1869); optional, and without it
+//   the pump reviews nothing. skip holds the entry ids found not measured earlier that UTC day, and found(id) tells each new one
+//   at once. unmeasured?() -> { day, ids } of those, and foundUnmeasured?(it) keeps it, in the status file (DH-3017)
 //   adjudicated?(id, run) -> { receipt, counted } of the adjudication receipt naming the run, or null; optional, none without it
 //   history?(id) -> the task's receipt rows in the ledger's order (hb task history); optional, and without it no code
 //   adjudication is started or confirmed, and a restarted pump asks about a failed repair or recheck that was decided on
@@ -1436,18 +1443,39 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
   }
 
+  // DH-3017: each delivery report whose proposals wait for a decision, asked about once, whether the cadence is on or off and
+  // while a new report is written. The ids asked about are kept in the status file, so a restarted pump stays quiet; only
+  // reports that still wait stay in it.
+  if (io.waitingReports && !(now - (memo.waitingLooked ?? -Infinity) < RETRO_LOOK_MS)) {
+    memo.waitingLooked = now;
+    try {
+      const reports = io.waitingReports(now), asked = memo.askedReports ?? io.askedReports?.() ?? [];
+      for (const r of reports) if (!asked.includes(r.run)) need(NO_TASK, `retro-waiting:${r.run}`, waitingLine(r));
+      memo.askedReports = reports.map((r) => r.run);
+      if (memo.askedReports.join() !== asked.join()) io.reportsAsked?.(memo.askedReports);
+    } catch (e) { need(NO_TASK, `retro-waiting:${e.message}`, unreadLine(String(e.message).slice(0, 300))); }
+  }
+
   // (g) The optimisation review (DH-1743): on the first cycle of each UTC day, and on the first cycle after a landing
   // that landed tasks, while no landing or its release is in flight. It is marked done before it runs, so a review that
   // fails is said once per message and tried again the next day or after the next landing, not every cycle. It runs
-  // beside the cycles (DH-1869): memo.review is the review in flight, and no second one starts until it settles.
+  // beside the cycles (DH-1869): memo.review is the review in flight, and no second one starts until it settles. An entry
+  // it finds not measured is kept at once, so a later review that UTC day leaves it out, also after a review that was cut
+  // off and in a restarted pump (DH-3017).
   const day = new Date(now).toISOString().slice(0, 10);
   if (io.optimiseReview && !memo.landing && !memo.review && !memo.handover && (memo.reviewDay !== day || memo.landedSinceReview)) {
     memo.reviewDay = day;
     memo.landedSinceReview = false;
     const controller = new AbortController();
     memo.reviewController = controller;
-    memo.review = new Promise((resolve) => resolve(io.optimiseReview(controller.signal))).then(({ counts: c, needsCoordinator = [] }) => {
-      say(`optimisation review: ${c.measured} measured, ${c.kept} kept, ${c.dropped} dropped, ${c.stillMeasuring} still measuring, ${c.improvementsFiled} improvements filed, ${c.draftsWritten} hb drafts`);
+    const kept = memo.unmeasured ?? io.unmeasured?.();
+    const skip = kept?.day === day ? kept.ids : [];
+    const found = (id) => {
+      memo.unmeasured = { day, ids: [...new Set([...(memo.unmeasured?.day === day ? memo.unmeasured.ids : skip), id])] };
+      io.foundUnmeasured?.(memo.unmeasured);
+    };
+    memo.review = new Promise((resolve) => resolve(io.optimiseReview(controller.signal, { skip, found }))).then(({ counts: c, needsCoordinator = [] }) => {
+      say(`optimisation review: ${c.measured} measured, ${c.kept} kept, ${c.dropped} dropped, ${c.stillMeasuring} still measuring, ${c.notMeasured} not measured, ${c.improvementsFiled} improvements filed, ${c.draftsWritten} hb drafts`);
       for (const line of needsCoordinator) say(line);
     }).catch((e) => {
       if (controller.signal.aborted) return;
@@ -2577,19 +2605,27 @@ export function projectIo(project, actor, economy) {
     recordOutcome: (row) => appendRunsLine(project, row),
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
     retro: () => readRetroFacts(project),
+    waitingReports: (now) => waitingReports(project, now),
     // hb optimise review as a process of its own, so cycles go on beside it (DH-1869); its result, or its last stderr line.
-    async optimiseReview(signal) {
+    // The ids it leaves out go in an environment value that only this call sets, and it names each entry it finds not measured
+    // on a stderr line of its own as it goes, so a review that is cut off has told what it found (DH-3017).
+    async optimiseReview(signal, { skip = [], found = () => {} } = {}) {
+      const env = { ...process.env, [REVIEW_SKIP]: skip.join(',') };
       const args = [HB, 'optimise', 'review', '--as', actor, '--json', '--project', project];
       const child = spawn(process.execPath, args, {
-        cwd: project, ...startEnv(process.env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+        cwd: project, env, ...startEnv(env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
       });
-      let stdout = '', stderr = '';
+      let stdout = '', stderr = '', partial = '';
       child.stdout.setEncoding('utf8').on('data', (data) => { stdout += data; });
-      child.stderr.setEncoding('utf8').on('data', (data) => { stderr += data; });
+      child.stderr.setEncoding('utf8').on('data', (data) => {
+        const lines = (partial + data).split('\n');
+        partial = lines.pop();
+        for (const line of lines) if (line.startsWith(NOT_MEASURED_LINE)) found(line.slice(NOT_MEASURED_LINE.length).trim()); else stderr += `${line}\n`;
+      });
       // Passing signal to spawn would reject on abort before the child closes.
       signal?.addEventListener('abort', () => child.kill(), { once: true });
       const [status] = await once(child, 'close');
-      if (status !== 0) throw new Error(stderr.trim().split('\n').pop() || `exited ${status}`);
+      if (status !== 0) throw new Error((stderr + partial).trim().split('\n').pop() || `exited ${status}`);
       return JSON.parse(stdout);
     },
     releaseOn: () => pumpReleaseOn(project),

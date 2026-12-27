@@ -27,6 +27,10 @@ export const validHalfLife = (value) => Number.isFinite(value) && value > 0;
 // Duplicate check: case and runs of spaces do not count.
 export const optionKey = (text) => text.trim().replace(/\s+/g, ' ').toLowerCase();
 
+// The evidence line of an hb optimise review that could compare nothing (DH-3017). hb wrote such a line as a confirmation until
+// it learned to say not measured, so those already in a log count as no review.
+export const emptyReview = (text) => /^review \d{4}-\d{2}-\d{2}: first-pass rate n\/a; cycle time n\/a \(\d+ days each side\)$/.test(text);
+
 // Folds the log's lines, in file order, into a Map of entries by id. Archived entries stay in the map with their reason.
 export function replay(text) {
   const entries = new Map();
@@ -43,8 +47,9 @@ export function replay(text) {
     const e = entries.get(ev.id);
     if (ev.event === 'confirm') {
       e.evidence.push({ date: ev.date, actor: ev.actor, text: ev.evidence });
-      // A confirmation on or after the last one replaces the fields it gives; an earlier one changes nothing else.
-      if (ev.date >= e.lastConfirmed) {
+      // A confirmation on or after the last one replaces the fields it gives; an earlier one, or a review
+      // that measured nothing, stays as evidence and changes nothing else.
+      if (ev.date >= e.lastConfirmed && !emptyReview(ev.evidence)) {
         e.lastConfirmed = ev.date;
         for (const k of ['status', 'effect', 'rule']) if (ev[k] !== undefined) e[k] = ev[k];
       }

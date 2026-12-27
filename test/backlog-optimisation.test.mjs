@@ -80,6 +80,19 @@ test('4: confirm sets the later-dated fields, keeps an earlier one as evidence o
   optimise(p, ['confirm', 'O1', '--evidence', 'r4', '--date', '2026-11-08', '--status', 'fails', '--now', later]);
   optimise(p, ['confirm', 'O1', '--evidence', 'r5', '--date', '2026-11-08', '--status', 'unclear', '--now', later]);
   assert.equal(list(p, '2026-11-08T12:00:00Z').entries[0].status, 'unclear');
+  // DH-3017: reviews that measured nothing stay as evidence and change no date, weight, status, effect or rule.
+  const now = '2026-11-22T12:00:00Z';
+  const facts = () => { const { evidence, ...rest } = list(p, now).entries[0]; return [rest, evidence.length]; };
+  const [was, lines] = facts();
+  assert.deepEqual([was.weight, was.flagged], [0.25, false]);
+  for (const [day, days] of [['2026-11-20', 14], ['2026-11-22', 16]]) {
+    optimise(p, ['confirm', 'O1', '--evidence', `review ${day}: first-pass rate n/a; cycle time n/a (${days} days each side)`, '--date', day, '--status', 'fails', '--effect', 'd', '--rule', 'x', '--now', now]);
+  }
+  assert.deepEqual(facts(), [was, lines + 2]);
+  assert.equal(events(p.remote).filter((e) => e.event === 'confirm').length, 6, 'the recorded events stay');
+  // One figure makes it a review again.
+  optimise(p, ['confirm', 'O1', '--evidence', 'review 2026-11-22: first-pass rate n/a; cycle time 3.0h -> 2.0h (16 days each side)', '--status', 'fails', '--now', now]);
+  assert.deepEqual([facts()[0].status, facts()[0].lastConfirmed], ['fails', '2026-11-22']);
   assert.match(refused(p, ['confirm', 'O1', '--evidence', 'x', '--date', '2026-11-09']), /later than 2026-11-06/);
 });
 

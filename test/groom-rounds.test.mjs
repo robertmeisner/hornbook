@@ -861,7 +861,8 @@ test('task-fields says a speed criterion states a load-independent count or an i
   assert.ok(bullet, 'task-fields has the speed bullet');
   for (const s of [
     'never makes a build pass or stop on a wall-clock threshold', 'a count that does not depend on load', 'as a red-then-green check',
-    'a measurement record the build writes', 'the median of at least three repeats before and after the change', 'that the coordinator inspects',
+    'a measurement record the build writes', 'Only when time is what the task promises and no count shows it', 'one time before and one after the change',
+    'three such pairs with their medians only when the first pair is unclear', 'more than two thirds of the slower side\'s time', 'that the coordinator inspects',
   ]) assert.ok(bullet.includes(s), s);
 });
 

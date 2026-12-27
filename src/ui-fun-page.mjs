@@ -51,7 +51,8 @@ export function funAnswers(state) {
     },
     async page(chosen, origin) {
       const about = worlds.about(chosen);
-      return { body: page(chosen, await answers['now.json'](chosen ? [chosen] : state.projects), about, state.projects), headers: about?.frame ? worlds.pageHeaders(origin) : {} };
+      const now = await answers['now.json'](chosen ? [chosen] : state.projects);
+      return { body: page(chosen, now, about, state.projects), headers: about?.frame ? worlds.pageHeaders(origin) : {}, projects: now.projects };
     },
   };
 }

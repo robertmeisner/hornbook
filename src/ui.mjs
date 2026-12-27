@@ -27,6 +27,7 @@ import { hostLoadReader } from './host-load.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { addressOf } from './ui-assets/fun/world-draw.mjs';
 import { funAnswers } from './ui-fun-page.mjs';
+import { PATIENCE_MS, within } from './ui-fun-data.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
 import { AGAIN } from '../components/backlog/lib/ref-lock.mjs';
 import { assignKeys, fetchAside, fetchedAt, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
@@ -365,8 +366,15 @@ function handler(state) {
       // DH-2947: Live waits for no start report, as it names what is not known yet and asks again by itself.
       if (parts.at(-1) === 'live' && (all || parts.length === 3)) {
         const running = runningCount(all ? projects : [project], state.ownRuns);
-        const { body, headers } = await live.page(all ? null : project, origin);
-        const summary = all && direct.length ? backlogs(choices, state.localStatus) + '<h2>Live · Local projects only</h2>' : '';
+        const { body, headers, projects: readings } = await live.page(all ? null : project, origin);
+        let summary = '';
+        if (all && direct.length) {
+          const labels = new Map();
+          await Promise.all(readings.map(async ({ key, tasks }) => {
+            labels.set(key, await state.localStatus(byKey.get(key), tasks));
+          }));
+          summary = backlogs(choices, p => labels.get(p.key)) + '<h2>Live · Local projects only</h2>';
+        }
         return send(res, 200, shell(choices, project, 'live', summary + body, frameOf(state, await running, all, project)), method, HEADERS['content-type'], headers);
       }
       // DH-1641: a page whose project is still being read answers at once with a page naming it that reloads itself.
@@ -528,8 +536,16 @@ export async function openUi(named = [], options = {}) {
       if (rested) state.refresh(project);
     }
   };
-  state.localStatus = p => p.error ? 'Unavailable' : state.starting.has(p) ? 'Reading…'
-    : unfetched.has(p) ? 'Last fetch' : watch.get(p).tip !== p.ledger ? 'Updating…' : 'Current';
+  state.localStatus = async (p, tasks) => {
+    if (p.error) return 'Unavailable';
+    if (state.starting.has(p)) return 'Reading…';
+    if (!tasks) return 'Unavailable';
+    // Live can show open tasks even when the full list behind the Tasks link fails.
+    const list = await within(read(p, allArgs(p)).catch(() => null), PATIENCE_MS);
+    if (list === undefined) return 'Reading…';
+    if (!Array.isArray(list?.tasks)) return 'Unavailable';
+    return unfetched.has(p) ? 'Last fetch' : watch.get(p).tip !== p.ledger ? 'Updating…' : 'Current';
+  };
   // The oldest shown backlog a newer one is known for, or whose remote has not answered yet: { ms, revision }, or null.
   state.oldBacklog = (list) => list
     .filter((p) => !p.error && (unfetched.get(p) || watch.get(p).tip !== p.ledger))

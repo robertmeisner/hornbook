@@ -81,13 +81,22 @@ test('All projects and the switcher distinguish three shops, with Live and its c
   const time = clock(), local = project('shop', time, { tasks: null });
   local.work(1, 'DH-1');
   const { workers, options } = remoteSources(address, 'private-host:second-team/shop.git');
-  const page = await serve(t, time, [local], options);
+  let fullList = false;
+  const page = await serve(t, time, [local], { ...options, taskRead: async (p, args) => {
+    if (p.dir !== local.dir || args[0] !== 'list' || !local.tasks || (args.includes('--all') && !fullList)) throw new Error('list unavailable');
+    assert.deepEqual(args, ['list', ...(args.includes('--all') ? ['--all'] : []), '--ref', p.ledger, '--no-fetch']);
+    return { tasks: local.tasks };
+  } });
   assert.equal((await page.get('/')).location, '/live');
   const first = (await page.get('/live')).body;
   const initial = choices(first);
   const localRow = html => said(/<li data-key="shop">.*?<\/li>/.exec(main(html))[0]);
   assert.equal(localRow(first), 'shop Local Unavailable');
   local.tasks = [row('DH-1', 'Local prices', 'IMPLEMENTING')];
+  assert.equal((await page.project('shop')).tasks[0].title, 'Local prices');
+  assert.equal((await page.get('/p/shop/tasks')).status, 500);
+  assert.equal(localRow((await page.get('/live')).body), 'shop Local Unavailable');
+  fullList = true;
   workers[0].publish('West prices', 'READY', true);
   workers[1].publish('East prices');
   time.forward(301);

@@ -288,16 +288,16 @@ test('a reviewed task for another branch lands after its own yes, whatever happe
 
 test('a task reviewed again after a conflict in an early landing is prepared at its new commit and gets no repair for the old one', async () => {
   // It conflicted with another task of the landing, or with main itself; the same conflict without a new review gets its repair.
-  for (const [name, over] of [['with another task', { clash: { 'DH-2': 'DH-1' } }], ['with main', { stuck: ['DH-2'] }]]) {
+  for (const [name, conflict] of [['with another task', () => ({ clash: { 'DH-2': 'DH-1' } })], ['with main', () => ({ stuck: ['DH-2'] })]]) {
     for (const reviewed of [true, false]) {
-      const w = world(over), other = `${name}, ${reviewed ? 'reviewed again' : 'still at its commit'}`;
+      const over = conflict(), w = world(over), other = `${name}, ${reviewed ? 'reviewed again' : 'still at its commit'}`;
       w.hold = true;
       const running = new Promise((resolve) => { w.running = resolve; });
       const { landing } = await w.begin(0);
       await Promise.race([running, landing]);
       if (reviewed) {
         Object.assign(w.rows[1], { reviewedHead: head('DH-2', 1) });
-        for (const list of Object.values(over)) if (Array.isArray(list)) list.length = 0;
+        if (over.stuck) over.stuck.length = 0;
       }
       w.yes('DH-1', 0);
       w.finish();
@@ -320,7 +320,7 @@ test('the check a killed pump left running is ended for the reasons a pump stops
     ['a task was sent back', (w) => { w.rows[1].stage = 'READY'; }, {}, ['drop', 'prep DH-1', 'check']],
     ['main moved', (w) => { w.main = 'c9'.padEnd(40, '0'); }, {}, ['refresh', 'check']],
     ['another release is active', (w) => { w.release = 'r2'; }, {}, ['check']],
-    ['the last cycle with a yes missing', () => {}, { lastCycle: true }, ['drop']],
+    ['the last cycle with a yes missing', () => {}, { last: true }, ['drop']],
   ];
   const waited = [
     ['no reason', () => {}, MARKED],

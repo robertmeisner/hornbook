@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { handoverRequest } from '../components/backlog/lib/handover.mjs';
+import { gitEnv } from '../components/backlog/lib/ledger.mjs';
 import { readRemoteLedger } from '../src/ui-remote-ledger.mjs';
 import { gitRun, makeLedgerFixture } from './ledger-history-fixture.mjs';
 
@@ -19,6 +22,7 @@ test('a bare ledger supplies one historical list and pane without project script
   });
   const pinned = ledger.commit(at, [
     ['.hornbook/bin/task.mjs', 'throw new Error("decoy script ran");'],
+    ['tasks/.keep', ''],
     ['hb.json', null], // Older ledgers have no settings file.
     [parent.file, parent.raw], [older.file, older.raw], [task.file, task.raw],
     ledger.receipt(older.id, 'migrated', 'claude:coord', 'coordinator', at, { legacyStage: 'DONE', history: 'old.md', taskVersion: older.version }),
@@ -31,16 +35,23 @@ test('a bare ledger supplies one historical list and pane without project script
     verify,
     ledger.receipt(id, 'from-a-newer-hb', 'claude:coord', 'coordinator', at),
   ]);
+  const authorization = { owner: 'human:alice', delegate: 'codex:next', roles: ['owner'], tasks: [id], summary: 'Transfer ownership', source: 'fixture' };
+  const selection = { ledger: pinned, tasks: [id], requested: [id] };
+  const renamed = ledger.taskSpec(id, { title: 'Later title', parent_task_id: parent.id, dependencies: [older.id] });
   const later = ledger.commit('2026-11-03T00:00:00Z', [
-    [task.file, task.raw.replace('Earlier title', 'Later title')],
+    [task.file, null], [renamed.file, renamed.raw],
+    ledger.receipt(id, 'handover-summary', authorization.delegate, 'owner', at, {
+      scope: id, authorization, selection, request: handoverRequest(authorization, selection.requested),
+    }),
     ledger.receipt(parent.id, 'checkpoint', 'claude:coord', 'coordinator', at, { condition: 'PAUSED', reason: 'hold' }),
   ]);
-  const broken = ledger.commit('2026-11-04T00:00:00Z', [[task.file, 'no front matter']]);
+  const broken = ledger.commit('2026-11-04T00:00:00Z', [[renamed.file, 'no front matter']]);
   // Transfer just the fixture ledger's objects. Neither a branch nor FETCH_HEAD is created.
   gitRun(store, ['fetch', '--no-write-fetch-head', '--no-auto-maintenance', project, ledgerRef]);
   assert.equal(gitRun(store, ['for-each-ref']), '');
   assert.equal(gitRun(store, ['cat-file', '--batch-check'], { input: head + '\n' }), head + ' missing');
 
+  const previous = gitEnv();
   let snapshot;
   assert.doesNotThrow(() => { snapshot = readRemoteLedger(store, pinned); });
   const row = snapshot.tasks.find((r) => r.id === id);
@@ -49,6 +60,7 @@ test('a bare ledger supplies one historical list and pane without project script
   assert.equal(detail.ledger, pinned);
   assert.equal(row.title, 'Earlier title');
   assert.equal(detail.meta.title, row.title);
+  assert.equal(detail.owner, 'human:alice');
   assert.equal(detail.meta.status, 'IDEA');
   assert.equal(row.stage, 'ACCEPTANCE');
   assert.equal(detail.derived.stage, row.stage);
@@ -68,10 +80,21 @@ test('a bare ledger supplies one historical list and pane without project script
 
   const updated = readRemoteLedger(store, later);
   assert.equal(updated.show(id).meta.title, 'Later title');
+  assert.equal(updated.show(id).owner, authorization.delegate, 'the frozen handover still finds the old card by id');
   assert.equal(updated.tasks.find((r) => r.id === parent.id).condition, 'PAUSED');
   assert.equal(updated.show(parent.id).derived.condition, 'PAUSED');
   assert.deepEqual(readRemoteLedger(store, empty).tasks, []);
   assert.throws(() => readRemoteLedger(store, broken), /front matter/);
   assert.throws(() => readRemoteLedger(store, 'HEAD'), /commit/);
   assert.throws(() => readRemoteLedger(store, gitRun(store, ['rev-parse', pinned + '^{tree}'])), /commit/);
+  assert.equal(gitEnv(), previous);
+
+  // A partial store must neither silently lose its role defaults nor retrieve them from the fixture project.
+  const config = gitRun(store, ['rev-parse', pinned + ':config.yml']);
+  const loose = path.join(store, 'objects', config.slice(0, 2), config.slice(2));
+  gitRun(store, ['config', 'remote.origin.url', project]);
+  gitRun(store, ['config', 'remote.origin.promisor', 'true']);
+  fs.rmSync(loose);
+  assert.throws(() => readRemoteLedger(store, pinned), /config.yml/);
+  assert.equal(fs.existsSync(loose), false);
 });

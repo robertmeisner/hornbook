@@ -26,10 +26,20 @@ function snapshot(store, ledger) {
   if (object !== ledger + ' commit') throw new Error('expected an exact ledger commit');
 
   const snap = readLedger(store, ledger);
-  const files = new Map(snap.files.map(([name, , text]) => [name, text]));
+  // readLedger also returns empty text for a missing blob. Only Git's empty blob can really have that text.
+  const files = new Map();
+  let empty;
+  for (const [name, blob, text] of snap.files) {
+    if (text === '') {
+      empty ??= git(store, ['hash-object', '--stdin'], { input: '' }).out;
+      if (blob !== empty) throw new Error(`unreadable ledger file: ${name}`);
+    }
+    files.set(name, text);
+  }
   const order = new Map(snap.order.map(([name, index, commit]) => [name, { index, commit }]));
   const model = buildModel(files, order);
   if (model.errors.length) throw new Error(model.errors.join('\n'));
+  if (model.hbError) throw new Error(model.hbError);
   if (!model.tasks.size && !files.get('config.yml')?.trim()) throw new Error('uninitialized ledger');
   // pointReader frames each commit:path request with a newline.
   for (const task of model.tasks.values()) {

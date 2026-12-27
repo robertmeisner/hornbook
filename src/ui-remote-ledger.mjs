@@ -73,10 +73,15 @@ function snapshot(store, ledger) {
     for (const child of children) visit(model.tasks.get(child.id));
   }
   for (const task of byOrdinal(model)) if (!model.parents.has(task.id)) visit(task);
+  return { ...common, tasks, details };
+}
+
+// Keep the method out of the data sent through a worker port.
+export function withTaskLookup({ details, ...data }) {
   return {
-    ...common, tasks,
+    ...data,
     show(id) {
-      if (!details.has(id)) throw new Error(`no task ${id} at ${ledger}`);
+      if (!details.has(id)) throw new Error(`no task ${id} at ${data.ledger}`);
       return details.get(id);
     },
   };
@@ -84,8 +89,12 @@ function snapshot(store, ledger) {
 
 // Returns the List fields for all tasks (including CLOSED) and show(id) for the same revision. Both carry
 // ledger-wide newer receipt warnings and incompleteHistory. Per-task historicalGaps are on the row and its derived state.
-// Finish every Git read synchronously before restoring the backlog library's per-call environment.
 export function readRemoteLedger(store, ledger) {
+  return withTaskLookup(readRemoteLedgerData(store, ledger));
+}
+
+// Finish every Git read synchronously before restoring the backlog library's per-call environment.
+export function readRemoteLedgerData(store, ledger) {
   if (!isId(ledger)) throw new Error('expected a full ledger commit id');
   const previous = gitEnv();
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));

@@ -101,7 +101,9 @@ async function git(args, { cwd, env, signal }) {
   } finally { signal.removeEventListener('abort', stop); }
 }
 
-// Abort an in-flight read with signal. On success use dir and commit together and await dispose() in finally.
+// Use dir and commit together. Each subsequent refresh() fetches into the same private store and returns
+// the new pin, even after a branch rewrite. Await one read at a time and dispose() in finally. The signal
+// cancels the entire lifetime of this store.
 // Only source is for display or comparison. Neither failures nor source carry Git output or the supplied address.
 export async function openRemoteBacklog(address, { signal, env = process.env, run = git } = {}) {
   const protocol = transport(address);
@@ -110,9 +112,6 @@ export async function openRemoteBacklog(address, { signal, env = process.env, ru
   }
   const id = sha256(address);
   const source = { id, label: `${protocol.toUpperCase()} backlog ${id.slice(0, 10)}` };
-  // Also bound helpers that never reach the SSH/HTTP silence monitors.
-  const limit = AbortSignal.timeout(120000);
-  const stop = signal ? AbortSignal.any([signal, limit]) : limit;
   let dir;
   async function dispose() {
     if (!dir) return;
@@ -122,32 +121,40 @@ export async function openRemoteBacklog(address, { signal, env = process.env, ru
     }
     catch { throw new Error('Could not remove the temporary backlog store.'); }
   }
-  let failure = 'Could not prepare a temporary Git repository for the backlog.';
-  try {
-    stop.throwIfAborted();
-    dir = await mkdtemp(path.resolve(os.tmpdir(), 'hb-ui-backlog-'));
-    const { query, env: isolated } = environments(env, protocol, dir);
-    const invoke = async (...args) => {
+  async function fetchCommit(initial) {
+    // Also bound helpers that never reach the SSH/HTTP silence monitors.
+    const limit = AbortSignal.timeout(120000);
+    const stop = signal ? AbortSignal.any([signal, limit]) : limit;
+    let failure = 'Could not prepare a temporary Git repository for the backlog.';
+    try {
       stop.throwIfAborted();
-      const out = await run(args, { cwd: dir, env: args[0] === 'config' ? query : isolated, signal: stop });
-      stop.throwIfAborted();
-      return out;
-    };
-    await invoke('init', '--bare', '--quiet', '--template=');
-    failure = 'Git transport policy could not authorize this backlog fetch.';
-    const config = await invoke('config', '--null', '--get-regexp', `^protocol(\\.${protocol})?\\.allow$`);
-    if (!allowed(protocol, config, query)) throw new Error(failure);
-    failure = 'Git could not fetch the backlog. Check repository access and the hb/backlog branch.';
-    await invoke('fetch', '--quiet', '--no-tags', '--no-prune-tags', '--no-recurse-submodules', '--no-auto-maintenance',
-      '--no-write-fetch-head', '--refmap=', '--', address, `${ref}:${ref}`);
-    failure = 'Git did not return a valid backlog commit.';
-    const commit = (await invoke('rev-parse', '--verify', `${ref}^{commit}`)).trim();
-    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error(failure);
-    return { source, dir, commit, dispose };
-  } catch {
-    await dispose();
-    if (signal?.aborted) throw new Error('Backlog read cancelled.');
-    if (limit.aborted) throw new Error('Backlog read timed out.');
-    throw new Error(failure);
+      if (initial) dir = await mkdtemp(path.resolve(os.tmpdir(), 'hb-ui-backlog-'));
+      if (!dir) throw new Error(failure);
+      const { query, env: isolated } = environments(env, protocol, dir);
+      const invoke = async (...args) => {
+        stop.throwIfAborted();
+        const out = await run(args, { cwd: dir, env: args[0] === 'config' ? query : isolated, signal: stop });
+        stop.throwIfAborted();
+        return out;
+      };
+      if (initial) await invoke('init', '--bare', '--quiet', '--template=');
+      failure = 'Git transport policy could not authorize this backlog fetch.';
+      const config = await invoke('config', '--null', '--get-regexp', `^protocol(\\.${protocol})?\\.allow$`);
+      if (!allowed(protocol, config, query)) throw new Error(failure);
+      failure = 'Git could not fetch the backlog. Check repository access and the hb/backlog branch.';
+      await invoke('fetch', '--quiet', '--no-tags', '--no-prune-tags', '--no-recurse-submodules', '--no-auto-maintenance',
+        '--no-write-fetch-head', '--refmap=', '--', address, `${initial ? '' : '+'}${ref}:${ref}`);
+      failure = 'Git did not return a valid backlog commit.';
+      const commit = (await invoke('rev-parse', '--verify', `${ref}^{commit}`)).trim();
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error(failure);
+      return commit;
+    } catch {
+      if (initial) await dispose();
+      if (signal?.aborted) throw new Error('Backlog read cancelled.');
+      if (limit.aborted) throw new Error('Backlog read timed out.');
+      throw new Error(failure);
+    }
   }
+  const commit = await fetchCommit(true);
+  return { source, dir, commit, refresh: () => fetchCommit(false), dispose };
 }

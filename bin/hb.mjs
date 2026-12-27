@@ -392,7 +392,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     --file files a task or bug proposal as an idea task (a bug labelled hb-bug, with its whole draft), once each;
     --decide records that a proposal is covered by a task or an optimisation entry, or not wanted; it never publishes
     and a workflow step can neither file nor decide
-  optimise review --as host:name [--json]  measure each due optimisation entry, settle it and file the action for a new drop
+  optimise review --as host:name [--json]  measure each due optimisation entry, settle it and file the action for a new drop;
+    an entry with nothing to compare is not measured, with the reason: nothing is recorded and it stays due
   judge calibrate --as host:name [--count <n>] [--profile <id>] [--same-model] [--json]
     run the AI judge on accepted tasks whose outcome people know and report how often it agrees; within the day limit
   acceptance <id> [--json]              print one test command per file a delivered task's acceptance criteria name;

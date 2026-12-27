@@ -6,7 +6,7 @@ import { reportAdditions, reportProof } from '../src/lane-report-proof.mjs';
 import { closedLanes, laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
 import { COORD, LANE_ENV, fixture, originMain, receipts } from './lane-fixture.mjs';
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { setAside } from './rewind.mjs';
+import { preparedOnce } from './rewind.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -66,16 +66,8 @@ fs.appendFileSync(process.env.LANE_CHECK_COUNTER, (process.argv[2] || 'full') + 
   return { p, project, current, shared, trace, verified, base, lane, tiers };
 }
 // The state after a full pass is prepared once and put back for each case (DH-3005); the whole-pass state has one case.
-let full, putBack;
-function prepared(whole = false) {
-  if (whole) return prepare(true);
-  if (full) putBack();
-  else {
-    full = prepare(false);
-    putBack = setAside(full.p, { env: LANE_ENV });
-  }
-  return full;
-}
+const preparedFull = preparedOnce(() => prepare(false), { env: LANE_ENV });
+const prepared = (whole = false) => (whole ? prepare(true) : preparedFull());
 
 test('a landed full pass covers the base, only quick and report checks run fresh', () => {
   const { p, project, current, trace, verified, base, lane, tiers } = prepared();

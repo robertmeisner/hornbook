@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { finishIntegrate } from '../src/integrate.mjs';
 import { withProgress } from '../src/progress.mjs';
-import { check, COORD, fixture, hb, refusal, ROOT, useArchon } from './integrate-helpers.mjs';
+import { check, COORD, fixture, hb, journal, refusal, ROOT, useArchon } from './integrate-helpers.mjs';
 import { ordinaryReuse } from './integrate-tier-reuse-helper.mjs';
 
 // No case here exercises heavy-slot admission, so the checks take no slot and print no line of it (docs/testing.md).
@@ -33,6 +33,8 @@ test('run --check announces setup and both checks before execution, keeping proj
   const lines = fs.readFileSync(file, 'utf8');
   assert.equal(r.status, 0, lines + r.stdout);
   assert.equal(JSON.parse(r.stdout).verdict, 'passed');
+  // A check the host ran itself never reads as one taken over from the build (DH-3007).
+  assert.deepEqual(journal(p, run).hostChecks.map((c) => [c.name, c.reused, c.sourceSetup]), [['test', undefined, undefined], ['private\nname\x1b', undefined, undefined]]);
   const retry = hb(p, args, { HB_STILL_WORKING_MS: '999999' });
   assert.equal(retry.status, 0, retry.stderr);
   assert.deepEqual(lines.split(/^node\s+state/m)[0].replace(/\d+ ms/g, 'N ms').trim().split(/\r?\n/), ['setup', 'check 1', 'check 2'].flatMap((step, i) =>

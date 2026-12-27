@@ -1,6 +1,8 @@
 // DH-3005: a state that is slow to prepare is prepared once per test file and put back before each case.
 //   const putBack = setAside(p, { env: ['NAME'] }); // p: { root, project }, as test/backlog-helpers.mjs makes it
 //   putBack();                                      // the state is again what it was when it was set aside
+// For a whole file, preparedOnce does both (DH-3007):
+//   const lane = preparedOnce(() => ({ p, ... }), { env: ['NAME'] }); // lane() prepares it, every later lane() puts it back
 // Put back, at the same absolute paths, so every path Git and hb wrote down stays right: the whole root (the project, the
 // bare origin beside it, counters and logs), the hb-lane* folders in the temporary folder that are worktrees of that root,
 // and the variables named in `env`. Two traps:
@@ -59,5 +61,20 @@ export function setAside({ root, project }, { env = [] } = {}) {
     restoreScripts(scripts, bin);
     for (const [folder, saved] of lanes) copy(saved, folder);
     for (const [name, value] of values) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  };
+}
+
+// A function that calls `prepare` once and puts that state back at every later call. `prepare` returns the state: an object
+// whose `p` is what setAside takes, with whatever else the cases read.
+export function preparedOnce(prepare, options) {
+  let state, putBack;
+  return () => {
+    if (state) putBack();
+    else {
+      const made = prepare();
+      putBack = setAside(made.p, options);
+      state = made;
+    }
+    return state;
   };
 }

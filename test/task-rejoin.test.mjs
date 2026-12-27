@@ -15,13 +15,9 @@ const args = ['rejoin', '--trusted-source', 'isolated', '--trusted-destination',
 const preview = p => task(p.project, args, { as, cli: true });
 const apply = digest => [...args, '--confirm', digest];
 const offered = p => task(p.project, ['next', '--parallel', '1', '--json'], { as: 'codex:w1' }).tasks;
-const common = blankOwner => snapshot(blankOwner ? 'rejoin-default-owner' : 'rejoin-base', () => {
+const common = () => snapshot('rejoin-base', () => {
   const p = fixtures.tasks(4);
   const { project } = p;
-  if (blankOwner) {
-    task(project, ['role-default', 'owner=human:robert'], { as: 'human:robert' });
-    refine(project, 'DH-1', as, { owner: '' });
-  }
   for (const id of ['DH-1', 'DH-2', 'DH-3']) makeReady(project, id);
   makeReady(project, 'DH-4');
   task(project, ['claim', 'DH-4'], { as: 'codex:w1' });
@@ -31,10 +27,8 @@ const common = blankOwner => snapshot(blankOwner ? 'rejoin-default-owner' : 'rej
   return p;
 });
 
-const pair = (variant = 'same') => snapshot('rejoin-' + variant, () => {
-  const p = common(variant === 'owner');
-  const { project, root, remote } = p;
-  if (variant === 'reject') advance(project, 'DH-2', 'ACCEPTANCE');
+// Cuts an isolated copy from the shared state: a bare `source`, its clone `other`, and one more commit on the shared branch.
+function isolate({ project, root, remote }) {
   const source = path.join(root, 'isolated.git');
   git(root, 'clone', '-q', '--bare', remote, source);
   const other = clone(root, source, 'other');
@@ -42,42 +36,83 @@ const pair = (variant = 'same') => snapshot('rejoin-' + variant, () => {
   git(project, 'checkout', '-q', 'main');
   git(project, 'commit', '-q', '--allow-empty', '-m', 'shared baseline advanced');
   git(project, 'push', '-q', 'origin', 'main');
+  return { source, other };
+}
+// Brings the isolated code and the named task branches to the shared copy; `merge: false` leaves the code out.
+function bringCode(project, ids, { merge = true } = {}) {
+  git(project, 'fetch', '-q', 'isolated');
+  if (merge) git(project, 'merge', '-qm', 'integrate isolated work', 'isolated/main');
+  git(project, 'push', '-q', 'origin', 'main', ...ids.map((id) => `refs/remotes/isolated/hb/task/${id}:refs/heads/hb/task/${id}`));
+}
+
+const pair = (variant = 'same') => snapshot('rejoin-' + variant, () => {
+  const p = common();
+  const { project } = p;
+  const { source, other } = isolate(p);
   for (const dir of [other, project]) {
-    if (dir === other && ['different', 'empty', 'incomplete', 'contradictory'].includes(variant)) {
-      const base = git(dir, 'rev-parse', 'main');
-      const reviewedHead = git(dir, 'rev-parse', 'origin/hb/task/DH-2');
-      if (variant === 'contradictory') git(dir, 'merge', '-q', '--squash', reviewedHead);
-      else if (variant !== 'empty') {
-        fs.writeFileSync(path.join(dir, 'changed'), 'different integration');
-        git(dir, 'add', 'changed');
-      }
-      git(dir, 'commit', '-q', '--allow-empty', '-m', 'independently checked outcome');
-      git(dir, 'push', '-q', 'origin', 'main');
-      const head = git(dir, 'rev-parse', 'HEAD');
-      task(dir, ['record', 'DH-2', 'recheck', '--file', writeJsonFile(root, 'check.json',
-        { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
-      task(dir, ['record', 'DH-2', 'verify', '--file', writeJsonFile(root, 'verify.json',
-        { integration: 'main', integrated: head, range: { base, head }, reviewedHead, checks: variant === 'incomplete' ? []
-          : [{ name: 'test', exitCode: 0, ...(variant === 'contradictory' && { timedOut: true, result: 'fail' }) }] })], { as });
-    }
-    if (variant === 'reject' && dir === other) {
-      task(dir, ['reject', 'DH-2', '--to', 'REVIEW', '--reason', 'review again', '--channel', 'test'], { as: 'human:robert' });
-    } else advance(dir, 'DH-2', 'DONE');
+    advance(dir, 'DH-2', 'DONE');
     task(dir, ['optimise', 'add', '--option', dir === other ? 'isolated' : 'shared', '--effect', 'e', '--evidence', 'r', '--status', 'works'], { as });
   }
   task(project, ['lesson', 'keep this note', '--task', 'DH-1'], { as });
   task(other, ['claim', 'DH-1'], { as: 'codex:w1' });
-  if (variant === 'owner') {
-    task(other, ['role-default', 'owner=human:other', '--channel', 'isolated handoff'], { as: 'human:robert' });
-    advance(other, 'DH-1', 'ACCEPTANCE');
-    task(other, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:other' });
-  } else advance(other, 'DH-1', 'DONE');
+  advance(other, 'DH-1', 'DONE');
   task(other, ['claim', 'DH-3'], { as: 'codex:w1' });
-  git(project, 'fetch', '-q', 'isolated');
-  if (variant !== 'missing') git(project, 'merge', '-qm', 'integrate isolated work', 'isolated/main');
-  git(project, 'push', '-q', 'origin', 'main', 'refs/remotes/isolated/hb/task/DH-1:refs/heads/hb/task/DH-1');
+  bringCode(project, ['DH-1'], { merge: variant !== 'missing' });
   return { ...p, source, other };
 });
+
+// What the isolated copy of faultyPair() recorded for each task, and the reason it must be refused for. DH-1 is sound.
+const FAULTS = {
+  'DH-2': 'conflicting accepted changes', // another outcome than the shared one
+  'DH-3': 'unprovable empty accepted change',
+  'DH-4': 'invalid or incomplete counted verification and acceptance', // no check recorded
+  'DH-5': 'invalid or incomplete counted verification and acceptance', // a check that timed out and failed with exit code 0
+  'DH-6': 'decision requires shared owner authority', // its owner stands only in the isolated copy's role default
+  'DH-7': 'isolated rejection conflicts with shared acceptance',
+};
+function faultyPair() {
+  const p = fixtures.tasks(7);
+  const { project, root } = p;
+  const start = (dir, id, stage) => { task(dir, ['claim', id], { as: 'codex:w1' }); advance(dir, id, stage); };
+  task(project, ['role-default', 'owner=human:robert'], { as: 'human:robert' });
+  refine(project, 'DH-6', as, { owner: '' });
+  for (const id of ['DH-1', ...Object.keys(FAULTS)]) makeReady(project, id);
+  for (const id of ['DH-2', 'DH-3', 'DH-4', 'DH-5']) start(project, id, 'VERIFY');
+  start(project, 'DH-7', 'ACCEPTANCE');
+  const { source, other } = isolate(p);
+
+  // An isolated landing of `id`: `change` leaves its result in the index, and `checks` are the ones it recorded.
+  const land = (id, change, checks) => {
+    const base = git(other, 'rev-parse', 'main'), reviewedHead = git(other, 'rev-parse', `origin/hb/task/${id}`);
+    change(reviewedHead);
+    git(other, 'commit', '-q', '--allow-empty', '-m', 'independently checked outcome');
+    git(other, 'push', '-q', 'origin', 'main');
+    const head = git(other, 'rev-parse', 'HEAD');
+    task(other, ['record', id, 'recheck', '--file', writeJsonFile(root, 'check.json', { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
+    task(other, ['record', id, 'verify', '--file', writeJsonFile(root, 'verify.json',
+      { integration: 'main', integrated: head, range: { base, head }, reviewedHead, checks })], { as });
+    advance(other, id, 'DONE');
+  };
+  const writes = (file) => () => {
+    fs.writeFileSync(path.join(other, file), 'different integration');
+    git(other, 'add', file);
+  };
+  const passed = { name: 'test', exitCode: 0 };
+  git(other, 'checkout', '-q', 'main');
+  land('DH-2', writes('changed'), [passed]);
+  land('DH-3', () => {}, [passed]);
+  land('DH-4', writes('unchecked'), []);
+  land('DH-5', (reviewed) => git(other, 'merge', '-q', '--squash', reviewed), [{ ...passed, timedOut: true, result: 'fail' }]);
+  task(other, ['reject', 'DH-7', '--to', 'REVIEW', '--reason', 'review again', '--channel', 'test'], { as: 'human:robert' });
+  start(other, 'DH-1', 'DONE');
+  task(other, ['role-default', 'owner=human:other', '--channel', 'isolated handoff'], { as: 'human:robert' });
+  start(other, 'DH-6', 'ACCEPTANCE');
+  task(other, ['accept', 'DH-6', '--channel', 'test'], { as: 'human:other' });
+
+  for (const id of ['DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-7']) advance(project, id, 'DONE');
+  bringCode(project, ['DH-1', 'DH-6']);
+  return { ...p, source, other };
+}
 
 test('preview, preservation and completion on diverged private ledgers', () => {
   const p = pair();
@@ -120,39 +155,15 @@ test('preview, preservation and completion on diverged private ledgers', () => {
   assert.equal(ledgerTip(p.source), source);
 });
 
-test('refuse conflicting rechecked outcomes despite a common review, with a transferable neighbour', () => {
-  const p = pair('different'), before = ledgerTip(p.remote);
-  const result = run(p.project, args, { as, cli: true });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /DH-2: conflicting accepted changes/);
-  assert.deepEqual(JSON.parse(result.stdout).transfer, ['DH-1']);
-  assert.match(task(p.project, apply('invalid'), { as, fail: true }), /conflicting accepted changes/);
-  assert.equal(ledgerTip(p.remote), before);
-});
-
-for (const [variant, reason] of [['empty', /unprovable empty/], ['incomplete', /incomplete counted verification/], ['contradictory', /incomplete counted verification/]]) {
-  test('refuse ' + variant + ' acceptance beside a valid completion', () => {
-    const p = pair(variant), before = ledgerTip(p.remote);
-    const result = run(p.project, args, { as });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, reason);
-    assert.deepEqual(JSON.parse(result.stdout).transfer, ['DH-1']);
-    assert.equal(ledgerTip(p.remote), before);
-  });
-}
-
-test('refuse an owner authorized only by the isolated default', () => {
-  const p = pair('owner'), before = ledgerTip(p.remote);
-  assert.match(task(p.project, args, { as, fail: true }), /DH-1: .*shared owner/);
-  assert.equal(ledgerTip(p.remote), before);
-});
-
-test('refuse a rejection of the verification accepted on the shared queue', () => {
-  const p = pair('reject'), before = ledgerTip(p.remote);
-  const result = run(p.project, args, { as });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /DH-2: .*rejection/);
-  assert.deepEqual(JSON.parse(result.stdout).transfer, ['DH-1']);
+test('refuse each unproven completion for its own reason, and move nothing, not even the sound task beside them', () => {
+  const p = faultyPair(), before = ledgerTip(p.remote);
+  // The reasons printed for a person, by task, and what the report would still transfer.
+  const ask = (command, options) => {
+    const { status, stdout, stderr } = run(p.project, command, { as, ...options });
+    return { status, transfer: stdout && JSON.parse(stdout).transfer, refused: Object.fromEntries([...stderr.matchAll(/(DH-\d+): ([^;\n]+)/g)].map(([, id, reason]) => [id, reason])) };
+  };
+  const refusal = { status: 1, transfer: ['DH-1'], refused: FAULTS };
+  assert.deepEqual({ preview: ask(args, { cli: true }), confirmation: ask(apply('invalid')) }, { preview: refusal, confirmation: refusal });
   assert.equal(ledgerTip(p.remote), before);
 });
 

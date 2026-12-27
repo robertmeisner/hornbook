@@ -12,7 +12,7 @@ import test from 'node:test';
 import { laneCheck, laneDrop, lanePrep } from '../src/lane.mjs';
 import { git } from './backlog-helpers.mjs';
 import { LANE_ENV, fixture } from './lane-fixture.mjs';
-import { setAside } from './rewind.mjs';
+import { preparedOnce } from './rewind.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
@@ -24,15 +24,10 @@ function prepare(p) {
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   return prep;
 }
-let lane3;
-function preparedLane() {
-  if (lane3) lane3.putBack();
-  else {
-    const p = fixture({ third: true }), prep = prepare(p);
-    lane3 = { p, prep, putBack: setAside(p, { env: LANE_ENV }) };
-  }
-  return lane3;
-}
+const preparedLane = preparedOnce(() => {
+  const p = fixture({ third: true });
+  return { p, prep: prepare(p) };
+}, { env: LANE_ENV });
 
 // With `lfs`, the release runs lfs as pointers and the lane's base makes every task's src/dh-N/DH-N.txt LFS-filtered;
 // after the prep merges, the repository's required smudge filter fails unless GIT_LFS_SKIP_SMUDGE=1, as git-lfs with no

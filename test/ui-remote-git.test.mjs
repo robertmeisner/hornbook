@@ -26,17 +26,18 @@ test('one intact address reaches the restricted fetch and only an opaque identit
     const env = {
       ...withConfigEntry(process.env, 'core.longpaths', 'true'),
       GIT_TRACE: '1', GIT_TRACE_PACKET: '1', GIT_CURL_VERBOSE: '1', GIT_ASKPASS: marker,
-      GIT_REDIRECT_STDERR: marker, GCM_TRACE: marker, GIT_CONFIG_PARAMETERS: marker,
+      GIT_REDIRECT_STDERR: marker, GCM_TRACE: marker, GIT_CONFIG_PARAMETERS: `'example.key'='${marker}'`,
     };
     const read = await openRemoteBacklog(address, { env, run(args, options) {
       calls.push({ args, ...options });
       return args[0] === 'rev-parse' ? pin + '\n' : '';
     } });
     try {
-      assert.deepEqual(calls.map(c => c.args[0]), ['init', 'fetch', 'rev-parse']);
+      assert.deepEqual(calls.map(c => c.args[0]), ['init', 'config', 'fetch', 'rev-parse']);
+      assert.deepEqual(calls[1].args, ['config', '--null', '--get-regexp', `^protocol(\\.${protocol})?\\.allow$`]);
       assert.ok(calls.every(c => c.cwd === read.dir && !c.signal.aborted));
       assert.ok(calls.every(c => inherited(c.env) === 'true'));
-      const { args, env: e } = calls[1];
+      const { args, env: e } = calls[2];
       assert.deepEqual(args.slice(-3), ['--', address, `${ref}:${ref}`]);
       assert.equal(calls.flatMap(c => c.args).filter(a => a === address).length, 1);
       for (const flag of ['--no-tags', '--no-recurse-submodules', '--no-write-fetch-head']) assert.ok(args.includes(flag));
@@ -166,7 +167,7 @@ test('a linked checkout reads just the backlog history, leaves both repositories
     ['file transport requires user input', { ...env, GIT_PROTOCOL_FROM_USER: '0' }],
   ]) {
     await t.test(name, async () => {
-      await assert.rejects(openRemoteBacklog(url, { env: restricted }).then(r => r.dispose()), /fetch/i);
+      await assert.rejects(openRemoteBacklog(url, { env: restricted }).then(r => r.dispose()), /transport policy.*fetch/i);
     });
   }
 });
@@ -191,7 +192,7 @@ test('cancellation waits for the held fetch to finish before removing its privat
   const started = Promise.withResolvers();
   let pending = false;
   const read = openRemoteBacklog(https, { signal: controller.signal, async run(args, { signal, cwd }) {
-    if (args[0] === 'init') return '';
+    if (args[0] === 'init' || args[0] === 'config') return '';
     pending = true;
     started.resolve({ cwd, args });
     await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));

@@ -21,7 +21,7 @@ There is no trial when:
 
 The copy is a new folder `hb-trial-...` directly under the system's temporary folder. It holds the commit the task is built from and has no remote, so nothing pushed from it reaches the project. The worktree, the project's branches and its list of worktrees stay as they were. The writer deletes the copy when the trial is over.
 
-In the copy the writer runs the criteria's commands before and after the change, and the existing test files that name what it changed. It never runs a whole test suite or an hb command that writes.
+In the copy the writer runs a criterion's command only where that settles whether the check can fail without the change and pass with it, or gives the one starting count a target is set from. It runs the existing test files that name what it changed once, with the change in place. It never runs a whole test suite or an hb command that writes, and it leaves the times, repeats and fault tables that a criterion asks for to the build (see [proving a change in less time](change-proofs.md)).
 
 ### Installed dependencies
 

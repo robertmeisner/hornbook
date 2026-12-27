@@ -35,6 +35,7 @@ import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { giveBackStopped } from '../components/backlog/lib/heavy-checks.mjs';
 import { providerGap, toolReady, toolWaitLine } from './tools.mjs';
 import { NO_FIXED_ROUTE } from '../components/backlog/lib/remotes.mjs';
 import { INVENTORY_REFUSAL, deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
@@ -44,7 +45,7 @@ import { readActive, releasePath } from './project.mjs';
 import { readProjectManifest } from './manifest.mjs';
 import { integrationBranch } from './session.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
-import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
+import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, laneState, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { pluginListTimedOut, refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
@@ -217,7 +218,7 @@ export function launchOutcomes(project) {
 //   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at, landed?, files? }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; activated?(sha) -> the named commit time or the time of the newest activation commit on origin's
 //   integration branch, null when none (DH-1856), optional, and without it only this pump's own release or the 20-minute limit ends a repair's wait; openConflicts?() -> [{ task, at, withIntegration }] the open lane
-//   recorded (openLaneConflicts), optional and none without it; integrationHead?() -> the commit origin's integration branch is at, read
+//   recorded (openLaneConflicts), optional and none without it; integrationHead?(branch) -> the commit that branch is at on origin, or the project's integration branch without one, read
 //   from origin itself, or null when unread (DH-2350), optional, and without it a lane held for a broken base waits for a new reviewed head; verifying() is also read, outside land, when either finds one; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
 //   landingTasks?() -> { verifying, unfinished } from one ledger read, and landings?() -> the closed landing records: optional, and
@@ -1716,12 +1717,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     return { size, needsYes };
   }
 
-  // origin's integration head, read at most once, against a commit; an unread head counts as not moved.
+  // The head on origin of the branch a landing integrates into, read at most once per branch, against a commit; an unread
+  // head counts as not moved. That branch need not be the one checked out in the main folder.
   function originTip() {
-    let tip;
-    return (base) => {
-      if (tip === undefined) { try { tip = io.integrationHead?.() ?? null; } catch { tip = null; } }
-      return !!tip && tip !== base;
+    const tips = new Map();
+    return (base, branch) => {
+      if (!tips.has(branch)) { let tip = null; try { tip = io.integrationHead?.(branch) ?? null; } catch { /* unread */ } tips.set(branch, tip); }
+      return !!tips.get(branch) && tips.get(branch) !== base;
     };
   }
 
@@ -1746,7 +1748,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
         const held = holds.get(id), s = readStatus(id);
-        if (!(held.base && movedFrom(held.base)) && s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast) && !held.carries?.some(stageChanged)) {
+        if (!(held.base && movedFrom(held.base, held.integration)) && s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast) && !held.carries?.some(stageChanged)) {
           const ready = held.tools?.every(({ tool, entry }) => {
             const release = tool === 'archon' ? readJson(path.join(releasePath(io.project, readActive(io.project).release), 'release.json')) : null;
             return toolReady(io.project, release, tool, entry);
@@ -1787,14 +1789,14 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   // DH-2999: stops the early check in flight when it no longer counts or one of its tasks or a task that can land now calls
   // for it, and answers true once that landing has ended. Unread facts stop nothing: the landing itself names them.
   async function stopEarly() {
-    const { steps, base, release, controller } = memo.early;
+    const { steps, base, integration, release, controller } = memo.early;
     const settings = landSettings();
     if (!settings) return false;
     const movedFrom = originTip();
     let facts;
     try { facts = weigh({ ...landingTasksNow(), ...settings, early: steps, movedFrom }); } catch { return false; }
     if (!facts) return false;
-    const stale = base && movedFrom(base) ? 'the integration branch moved' : io.activeRelease?.() !== release ? "hb's active release changed" : null;
+    const stale = base && movedFrom(base, integration) ? 'the integration branch moved' : io.activeRelease?.() !== release ? "hb's active release changed" : null;
     if (facts.step.do === 'drop') controller.abort({ drop: true, why: facts.step.why });
     else if (stale) controller.abort({ drop: false, why: stale });
     else return false;
@@ -1843,15 +1845,16 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       ({ verifying, unfinished } = landingTasksNow());
     } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
     const drop = async (what) => {
-      try { await (early ? io.lane('drop', [], { beforeYes: true }) : io.lane('drop')); } catch (e) { needOnce(laneTasks(prep ?? lane), `land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; this pump leaves the lane to you`); return false; }
+      try { await (early ? io.lane('drop', [], { beforeYes: true }) : io.lane('drop')); } catch (e) { needOnce(laneTasks(prep ?? lane), `land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; ${early ? 'this pump tries again in its next cycles' : 'this pump leaves the lane to you'}`); return false; }
       return true;
     };
     // DH-1973: a lane this pump prepared whose check died with its process (a restart) before anything was pushed is
-    // dropped, once, and the tasks at VERIFY are prepared again; every other open lane is left as it is.
+    // dropped, once, and the tasks at VERIFY are prepared again; every other open lane is left as it is. An early one, whose
+    // check the pump may have stopped itself, is dropped again each cycle until that works (DH-2999).
     let early = !!lane?.lane && !!lane.beforeYes && !lane.pushed && !lane.partial && !lane.recorded;
     if (lane?.lane && lane.preparedBy === 'pump' && !lane.pushed && lane.checks === 'interrupted' && memo.stoppedCheck !== lane.lane) {
       const what = `the check of lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) was interrupted before anything was pushed`;
-      if (!once(`land:interrupted:${lane.lane}`) || !(await drop(what))) return;
+      if ((!early && !once(`land:interrupted:${lane.lane}`)) || !(await drop(what))) return;
       say(`${what}; this pump dropped it and prepares a new lane`);
       lane = null;
       early = false;
@@ -1880,17 +1883,22 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       return true;
     };
     const release = io.activeRelease?.();
-    let checkedNow = false;
+    let checkedNow = false, same = false; // `same`: the refresh of this round rebuilt nothing
     if (early) {
       const named = laneTasks(lane).join(' ');
       if (lane.checks === 'checking') { tell(`land:early:checking:${lane.lane}`, `a check of the early landing of ${named} that this pump did not start still runs${step.missing ? ` and ${yesMissing(step.missing)}` : ''}; this pump goes on once it has ended`); return; }
       if (step.do === 'drop') return dropEarly(step.why);
       if (lane.checks === 'failed') return dropEarly('its check failed');
       set = laneTasks(lane);
-      if (seen.moved || movedFrom(lane.base)) {
+      if (seen.moved || movedFrom(lane.base, lane.integration)) {
         try { prep = await io.lane('refresh'); } catch (e) { return dropEarly(`it could not be rebuilt after the integration branch moved: ${quote(e)}`); }
         seen.moved = false;
-        say(`the integration branch moved; the early landing of ${named} was rebuilt on it and is checked again`);
+        same = prep.lane === lane.lane;
+      }
+      if (prep && !same) {
+        // A contained task is not rebuilt: it joins the next landing.
+        set = lane.steps.map((s) => s.task);
+        say(`the integration branch moved; the early landing of ${set.join(' ')} was rebuilt on it and is checked again`);
       } else {
         prep = lane;
         checkedNow = lane.checks === 'passed' && lane.checkedRelease === release;
@@ -1913,7 +1921,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     requests.settle(['land:prep:']);
     // A contained task (DH-2199), whose reviewed head origin's branch already holds, joins the lane as a merged one does.
     const heads = new Map([...(prep.steps ?? []), ...(prep.contained ?? [])].map((s) => [s.task, s.reviewedHead]));
-    const hold = (ids, base) => { for (const id of ids) holds.set(id, { head: heads.get(id) ?? readStatus(id)?.reviewedHead ?? null, ...(base && { base }) }); };
+    const hold = (ids, base) => { for (const id of ids) holds.set(id, { head: heads.get(id) ?? readStatus(id)?.reviewedHead ?? null, ...(base && { base, integration: prep.integration }) }); };
     const waiting = Map.groupBy(prep.waiting ?? [], (w) => w.task);
     for (const [id, tools] of waiting) {
       const s = readStatus(id);
@@ -2028,7 +2036,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const { missing } = earlyTasks(stepsOf(prep), verifying);
       if (missing.length) say(`the early landing of ${ids.join(' ')}: its check runs and ${yesMissing(missing)}; it lands once the check has passed and each task has its yes`);
       const controller = new AbortController();
-      memo.early = { steps: stepsOf(prep), base: prep.base ?? prep.steps?.[0]?.base, release, controller };
+      memo.early = { steps: stepsOf(prep), base: prep.base ?? prep.steps?.[0]?.base, integration: prep.integration, release, controller };
       let passed;
       try { passed = await checked(prep, controller.signal); } finally { memo.early = null; }
       seen.checked = true;
@@ -2043,6 +2051,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let landed, rebuilt;
     try { landed = await io.lane('land'); } catch (e) {
       if (!MOVED_ORIGIN.test(e.message)) { refused(e); return; }
+      // A refresh that has just rebuilt nothing would do so again; the next cycle looks afresh.
+      if (early && same) { refused(e); return; }
       if (early) { seen.moved = true; return true; }
       // The integration branch moved after the lane started: once per landing the lane is rebuilt on it, checked and landed.
       try { rebuilt = await io.lane('refresh'); } catch (r) { needOnce([...ids], `land:refresh:${r.message}`, `hb lane land of ${ids.join(' ')} was refused because the integration branch moved (${quote(e)}), and hb lane refresh was refused: ${quote(r)}; the lane stays for you`); return; }
@@ -2508,6 +2518,7 @@ export function projectIo(project, actor, economy) {
       const onSpawn = (_, child) => signal?.addEventListener('abort', () => { stopped = endTree(child); }, { once: true });
       const r = await runAsync(process.execPath, [HB, ...laneArgs(sub, tasks, actor, project, { beforeYes })], { cwd: project, onSpawn, ...startEnv(process.env) });
       await stopped; // a stopped check has ended with every process it started
+      if (stopped) giveBackStopped(laneState(project).lane);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     async laneAsync(sub, profile) {
@@ -2594,8 +2605,7 @@ export function projectIo(project, actor, economy) {
       return (r?.ok && r.stdout.trim()) || null;
     },
     // DH-2350: origin's integration head, asked of origin itself, since a cycle whose tasks are all held runs no prep and fetches nothing.
-    integrationHead() {
-      const branch = integrationBranch(project);
+    integrationHead(branch = integrationBranch(project)) {
       const r = branch ? run('git', ['ls-remote', 'origin', `refs/heads/${branch}`], { cwd: project, allowFail: true, timeout: 60000 }) : null;
       return (r?.ok && r.stdout.split(/\s/)[0]) || null;
     },

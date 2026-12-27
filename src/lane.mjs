@@ -559,7 +559,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, m
   const merged = lane.steps.map((s) => s.task).join(' ');
   if (holdsTask(lane)) lines.push(forecast(project, lane, read.tip));
   lines.push(`lane head ${short(head(lane))}: ${merged || (contained.length ? 'no merge' : 'no task')}${contained.length ? `; contained ${contained.map((c) => c.task).join(' ')}` : ''}${holdsTask(lane) ? '; next: hb lane check' : ''}`);
-  return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, lines };
+  return { ok: !missing.length, lane: lane.id, integration: lane.integration, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, lines };
 }
 
 // The line saying which checks hb lane check will run on the lane head and why (DH-2615), decided at the integration tip prep

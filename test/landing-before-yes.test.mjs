@@ -10,12 +10,13 @@ import { brief, briefText } from '../src/brief.mjs';
 import { closedLanes, laneCheck, laneLand, lanePrep, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import * as gather from '../src/pump-gather.mjs';
 import { projectIo, pump, pumpCycle } from '../src/pump.mjs';
-import { takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
+import { lockDirectory, slotName, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { commitOnTaskBranch, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { fixture as oneTask, useArchon } from './integrate-helpers.mjs';
 import { COORD, checksRun, fixture, message, originMain } from './lane-fixture.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
+delete process.env.HB_INTEGRATION_BRANCH; // a workflow step sets it, a pump has none
 
 const MINUTE = 60000;
 const NOW = Date.parse('2026-12-20T12:00:00Z');
@@ -58,19 +59,22 @@ test('the state of the tasks decides whether an early landing starts, stays, lan
 const OLD = { id: 'lane-old', steps: [{ task: 'DH-90' }], landedSteps: 1, outcome: 'landed', closed: at(-90), result: { records: [], timing: { runningAt: at(-120), finishedAt: at(-100) } } };
 
 // A project whose lane keeps its state between commands as hb lane does. `apart`: tasks whose merge needs a recheck;
-// `clash`: a task that conflicts with another one of its lane; `stuck`: tasks that conflict with main itself; `w.hold`: an early check runs until it is stopped.
-function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuck = [], runs = [], open = [] } = {}) {
-  const w = { rows, runs, open, main: 'm1'.padEnd(40, '0'), release: 'r1', closed: [OLD], lane: null, calls: [], lines: [], landed: [], started: [], hold: false, stopped: 0, fails: false, n: 0, minute: 0 };
+// `clash`: a task that conflicts with another one of its lane; `stuck`: tasks that conflict with main itself; `inMain`: tasks whose
+// commit main already holds; `w.hold`: an early check runs until it is stopped; `w.refuseDrops`: how many drops are refused;
+// `w.folder`: the branch checked out in the main folder, whose head on origin is not main's.
+function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuck = [], inMain = [], runs = [], open = [] } = {}) {
+  const w = { rows, runs, open, main: 'c1'.padEnd(40, '0'), release: 'r1', closed: [OLD], lane: null, calls: [], lines: [], landed: [], started: [], hold: false, stopped: 0, fails: false, refuseDrops: 0, folder: 'main', n: 0, minute: 0 };
   const memo = { said: new Set(), tried: new Set() };
   const build = (tasks, marks) => {
     const joined = tasks.filter((id) => !stuck.includes(id) && !(clash[id] && tasks.indexOf(clash[id]) >= 0 && tasks.indexOf(clash[id]) < tasks.indexOf(id)));
-    w.lane = { id: `lane-${++w.n}`, base: w.main, ...marks, checks: 'not run on this head', release: null, conflicts: tasks.filter((id) => !joined.includes(id)).map((id) => ({ task: id, files: ['a.txt'], record: 'r.json', at: at(w.minute), ...(stuck.includes(id) && { withIntegration: true }) })),
-      steps: joined.map((id) => ({ task: id, base: w.main, merge: `${id}-merge`, reviewedHead: w.rows.find((r) => r.id === id).reviewedHead, samePatch: !apart.includes(id) })) };
-    return { ok: true, lane: w.lane.id, steps: w.lane.steps, contained: [], conflicts: w.lane.conflicts, waiting: [], carrying: [], lines: w.lane.conflicts.map((c) => `${c.task}: left out`) };
+    const step = (id) => ({ task: id, base: w.main, merge: `${id}-merge`, reviewedHead: w.rows.find((r) => r.id === id).reviewedHead, samePatch: !apart.includes(id) });
+    w.lane = { id: `lane-${++w.n}`, integration: 'main', base: w.main, ...marks, checks: 'not run on this head', release: null, conflicts: tasks.filter((id) => !joined.includes(id)).map((id) => ({ task: id, files: ['a.txt'], record: 'r.json', at: at(w.minute), ...(stuck.includes(id) && { withIntegration: true }) })),
+      steps: joined.filter((id) => !inMain.includes(id)).map(step), contained: joined.filter((id) => inMain.includes(id)).map(step) };
+    return { ok: true, lane: w.lane.id, integration: 'main', steps: w.lane.steps, contained: w.lane.contained, conflicts: w.lane.conflicts, waiting: [], carrying: [], lines: w.lane.conflicts.map((c) => `${c.task}: left out`) };
   };
   const close = (extra) => { w.closed = [...w.closed, { ...w.lane, closed: at(w.minute), ...(w.lane.release && { result: { records: [] } }), ...extra }]; w.lane = null; };
   const lane = {
-    status: () => (w.lane ? { ...w.lane, lane: w.lane.id, contained: [], pushed: null, partial: null, recorded: null, checkedRelease: w.lane.release } : { lane: null, steps: [] }),
+    status: () => (w.lane ? { ...w.lane, lane: w.lane.id, pushed: null, partial: null, recorded: null, checkedRelease: w.lane.release } : { lane: null, steps: [] }),
     prep(tasks, { beforeYes } = {}) {
       if (w.lane) throw new Error('a lane is open');
       return build(tasks, { preparedBy: 'pump', beforeYes: beforeYes === true });
@@ -90,14 +94,19 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
     },
     refresh() {
       if (w.cannotRebuild) throw new Error("main moved by commits that change files of the lane's tasks");
-      const { steps, preparedBy, beforeYes } = w.lane;
+      const { id, base, steps, contained, preparedBy, beforeYes } = w.lane;
+      if (base === w.main) return { ok: true, lane: id, integration: 'main', steps, contained, lines: ['nothing is refreshed'] };
       close({ outcome: 'dropped' });
       return build(steps.map((s) => s.task), { preparedBy, beforeYes });
     },
-    drop(_, { beforeYes } = {}) { close({ outcome: 'dropped', ...(beforeYes && { droppedBy: 'pump' }) }); return { ok: true, lines: [] }; },
+    drop(_, { beforeYes } = {}) {
+      if (w.refuseDrops && w.refuseDrops--) throw new Error("origin's main cannot be read");
+      close({ outcome: 'dropped', ...(beforeYes && { droppedBy: 'pump' }) });
+      return { ok: true, lines: [] };
+    },
     land() {
-      if (w.lane.base !== w.main) throw new Error(`origin's main is at ${w.main.slice(0, 12)}, the lane starts at ${w.lane.base.slice(0, 12)}; nothing is pushed or recorded.`);
-      const ids = w.lane.steps.map((s) => s.task);
+      if (w.refusesPush || w.lane.base !== w.main) throw new Error(`origin's main is at ${w.main.slice(0, 12)}, the lane starts at ${w.lane.base.slice(0, 12)}; nothing is pushed or recorded.`);
+      const ids = [...w.lane.steps, ...w.lane.contained].map((s) => s.task);
       w.landed.push(ids);
       w.rows = w.rows.filter((r) => !ids.includes(r.id));
       close({ outcome: 'landed', landedSteps: ids.length });
@@ -116,8 +125,10 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
     landingTasks: () => ({ verifying: w.rows.filter((r) => r.stage === 'VERIFY'), unfinished: [...w.rows, ...w.open] }),
     // As closedLaneConflicts and openLaneConflicts read them: a dropped lane that held a task gives none.
     conflicts: () => w.closed.filter((l) => l.outcome === 'landed' || !l.steps.length).flatMap((l) => l.conflicts ?? []), openConflicts: () => w.lane?.conflicts ?? [],
-    landings: () => w.closed, landAfterYes: () => true, integrationHead: () => w.main, activeRelease: () => w.release,
-    async lane(sub, tasks = [], opts = {}) { if (sub !== 'status') w.calls.push([sub, ...tasks].join(' ')); return lane[sub](tasks, opts); },
+    landings: () => w.closed, landAfterYes: () => true, activeRelease: () => w.release,
+    // As the real one: without a branch it answers for the one checked out in the main folder.
+    integrationHead: (branch = w.folder) => (branch === 'main' ? w.misread ?? w.main : 'e'.repeat(40)),
+    async lane(sub, tasks = [], opts = {}) { if (sub !== 'status' && w.calls.push([sub, ...tasks].join(' ')) > 20) throw new Error('the pump repeats itself without end'); return lane[sub](tasks, opts); },
   };
   // One cycle at `minutes`; its landing may still run when it answers.
   w.begin = async (minutes, over = {}) => { w.minute = minutes; return { landing: (await pumpCycle({ actor: COORD, builds: 0, grooms: 0, land: true, io: w.io, memo, now: NOW + minutes * MINUTE, say: (l) => w.lines.push(l), ...over })).landing }; };
@@ -129,14 +140,15 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
 const text = (w) => w.lines.join('\n');
 
 test('two reviewed tasks are checked before their yes, land once both have it, and are checked again only where main moved', async () => {
-  for (const moved of [false, true]) {
+  for (const [folder, moved] of [['main', false], ['main', true], ['another pushed branch', false], ['another pushed branch', true]]) {
     const w = world();
+    w.folder = folder;
     await w.cycle(0);
     assert.deepEqual(w.took(), ['prep DH-1 DH-2', 'check'], text(w));
     await w.cycle(1);
     w.yes('DH-1', 1);
     if (moved) {
-      w.main = 'm9'.padEnd(40, '0');
+      w.main = 'c9'.padEnd(40, '0');
       // Checked again at once, on the new main and without waiting for the yes that is still missing.
       await w.cycle(2);
       assert.deepEqual(w.took(), ['refresh', 'check']);
@@ -147,10 +159,58 @@ test('two reviewed tasks are checked before their yes, land once both have it, a
   }
 });
 
+test('a refresh that rebuilt nothing leaves the passed check standing', async () => {
+  const w = world();
+  await w.cycle(0);
+  w.took();
+  w.misread = 'c9'.padEnd(40, '0'); // the pump reads another main than the lane commands do
+  for (const id of ['DH-1', 'DH-2']) w.yes(id, 1);
+  await w.cycle(1);
+  assert.deepEqual([w.took(), w.landed], [['refresh', 'land'], [['DH-1', 'DH-2']]], text(w));
+
+  // A push refused as if main had moved is tried once more after such a refresh, then again in the next cycle.
+  const again = world();
+  await again.cycle(0);
+  again.took();
+  for (const id of ['DH-1', 'DH-2']) again.yes(id, 1);
+  again.refusesPush = true;
+  await again.cycle(1);
+  assert.deepEqual([again.took(), again.landed], [['land', 'refresh', 'land'], []], text(again));
+  again.refusesPush = false;
+  await again.cycle(2);
+  assert.deepEqual([again.took(), again.landed], [['land'], [['DH-1', 'DH-2']]], text(again));
+});
+
+test('a task whose commit main already holds falls out of a rebuilt early landing and lands with the next one', async () => {
+  const w = world({ inMain: ['DH-2'] });
+  await w.cycle(0);
+  w.main = 'c9'.padEnd(40, '0');
+  await w.cycle(1);
+  assert.deepEqual(w.took(), ['prep DH-1 DH-2', 'check', 'refresh', 'check'], text(w));
+  for (const id of ['DH-1', 'DH-2']) w.yes(id, 2);
+  for (const minute of [2, 3]) await w.cycle(minute);
+  assert.deepEqual([w.took(), w.landed], [['land', 'prep DH-2', 'check', 'land'], [['DH-1'], ['DH-2']]], text(w));
+});
+
+test('an early landing whose check the pump stopped is dropped again in later cycles until that works', async () => {
+  const w = world();
+  w.hold = true;
+  const running = new Promise((resolve) => { w.running = resolve; });
+  const { landing } = await w.begin(0);
+  await Promise.race([running, landing]);
+  w.took();
+  Object.assign(w, { hold: false, refuseDrops: 4 });
+  w.rows[1].stage = 'READY';
+  for (const minute of [1, 2, 3, 4]) await w.cycle(minute);
+  assert.equal(w.stopped, 1);
+  assert.deepEqual([w.lane?.steps.map((s) => s.task), w.lane?.checks], [['DH-1'], 'passed'], text(w));
+  assert.equal(w.lines.filter((l) => /hb lane drop was refused: .*this pump tries again/.test(l)).length, 1, text(w));
+});
+
 test('an early landing that cannot be rebuilt on the new main is prepared again, and a failed check is reported and its tasks held', async () => {
   const w = world();
   await w.cycle(0);
-  Object.assign(w, { main: 'm9'.padEnd(40, '0'), cannotRebuild: true, fails: true });
+  Object.assign(w, { main: 'c9'.padEnd(40, '0'), cannotRebuild: true, fails: true });
   w.took();
   await w.cycle(1);
   assert.deepEqual(w.took(), ['refresh', 'drop', 'prep DH-1 DH-2', 'check', 'drop'], text(w));
@@ -202,7 +262,7 @@ test('a task that conflicts with main gets its repair once, also when the early 
 });
 
 test('after a drop by hand the pump prepares the same tasks early again only once main or a reviewed commit changed', async () => {
-  for (const change of [(w) => { w.main = 'm9'.padEnd(40, '0'); }, (w) => { w.rows[0].reviewedHead = head('DH-1', 1); }]) {
+  for (const change of [(w) => { w.main = 'c9'.padEnd(40, '0'); }, (w) => { w.rows[0].reviewedHead = head('DH-1', 1); }]) {
     const w = world();
     await w.cycle(0);
     assert.deepEqual(w.took(), ['prep DH-1 DH-2', 'check'], text(w));
@@ -362,12 +422,23 @@ setInterval(() => {}, 1e6);
   Object.assign(w.io, { landAfterYes: () => true, landings: real.landings, integrationHead: real.integrationHead, activeRelease: real.activeRelease, landingTasks: real.landingTasks, status: real.status,
     lane: (sub, ...rest) => { used.push(sub); return real.lane(sub, ...rest); } });
   const started = () => fs.readdirSync(pids).map(Number);
-  let first = {};
+  const landings = [];
   try {
-    first = await w.begin(0);
-    await Promise.race([until(pids, () => started().length === 2), first.landing]);
+    landings.push((await w.begin(0)).landing);
+    await Promise.race([until(pids, () => started().length === 2), landings[0]]);
     assert.equal(started().length, 2, `the early check never ran: ${used.join(' ')}\n${text(w)}`);
     assert.equal(takenSlots(), 1);
+    // Another pushed branch in the main folder says nothing about the landing's own branch, so the check goes on.
+    git(p.project, 'checkout', '-qb', 'side');
+    git(p.project, 'commit', '-q', '--allow-empty', '-m', 'other work');
+    git(p.project, 'push', '-q', 'origin', 'side');
+    const running = started();
+    landings.push((await w.begin(0.5)).landing);
+    assert.deepEqual(started().filter(alive), running, text(w));
+    git(p.project, 'checkout', '-q', 'main');
+    // The place as Windows records it, without start times or custody.
+    const place = path.join(lockDirectory(), slotName(1)), { custody, ...held } = JSON.parse(fs.readFileSync(place, 'utf8'));
+    writeJsonFile(path.dirname(place), path.basename(place), { ...held, version: 1, start: null, supervisor: { ...held.supervisor, start: null } });
     // By hand, a person waits for the end of this check before making room.
     const { checking } = laneStatus(p.project);
     assert.match(message(() => lanePrep(p.project, ['DH-1'])), new RegExp(`${checking.at}.*hb lane drop`));
@@ -377,7 +448,9 @@ setInterval(() => {}, 1e6);
     assert.equal(closedLanes(p.project).at(-1).outcome, 'dropped');
     assert.doesNotMatch(text(w), /hb lane check .* was refused|the checks of the lane .* failed/);
   } finally {
-    for (const pid of started()) if (alive(pid)) process.kill(pid, 'SIGKILL');
-    await first.landing;
+    // No further lane command starts; a check that was started again may not have written its pids yet.
+    w.io.lane = () => { throw new Error('the test is over'); };
+    const end = setInterval(() => { for (const pid of started()) if (alive(pid)) process.kill(pid, 'SIGKILL'); }, 100);
+    try { await Promise.all(landings); } finally { clearInterval(end); }
   }
 });

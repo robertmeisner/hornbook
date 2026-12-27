@@ -102,7 +102,7 @@ export function unreadTasks({ awaitingYes, verifying, landings, movedFrom, apart
     if (!l.beforeYes || l.outcome !== 'dropped') continue;
     const held = [...(l.steps ?? []), ...(l.contained ?? [])];
     const left = l.droppedBy ? held.filter((s) => s.samePatch === false && same(s)) : held.every(same) ? [...held, ...(l.conflicts ?? [])] : [];
-    if (left.length && !movedFrom(l.base)) for (const s of left) out.add(s.task);
+    if (left.length && !movedFrom(l.base, l.integration)) for (const s of left) out.add(s.task);
   }
   return awaitingYes.map((t) => t.id).filter((id) => !out.has(id));
 }

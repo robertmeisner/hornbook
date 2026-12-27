@@ -1,7 +1,7 @@
 // DH-1357: hb lane check runs the release's afterFix tier (the tests of the changed files) before the whole suite and
 // stops when it fails. Fixture evidence only: the afterFix command is a fake script that counts its runs, records the
 // HB_CHANGED_BASE it was given and, with AFTERFIX_FAIL, prints a path DH-2 changed and exits 3.
-// DH-1455: with AFTERFIX_WHOLE it writes HB_CHANGED_WHOLE_SUITE and a results file, as a changed command that ran the
+// DH-1455: with AFTERFIX_WHOLE it writes that text into HB_CHANGED_WHOLE_SUITE and a results file, as a changed command that ran the
 // whole suite does.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,7 +19,7 @@ function withAfterFix(p) {
 fs.appendFileSync(process.env.AFTERFIX_COUNTER, 'x');
 fs.writeFileSync(process.env.AFTERFIX_BASE, process.env.HB_CHANGED_BASE || '');
 if (process.env.AFTERFIX_WHOLE && process.env.HB_CHANGED_WHOLE_SUITE) {
-  fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, 'whole suite');
+  fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, process.env.AFTERFIX_WHOLE);
   fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'test/a.test.mjs', status: 'passed' }]));
 }
 if (process.env.AFTERFIX_FAIL) { console.log('not ok 1 - src/dh-2/DH-2.txt'); process.exit(3); }
@@ -33,15 +33,16 @@ if (process.env.AFTERFIX_FAIL) { console.log('not ok 1 - src/dh-2/DH-2.txt'); pr
   return p;
 }
 const afterFixRuns = (p) => (fs.existsSync(process.env.AFTERFIX_COUNTER) ? fs.readFileSync(process.env.AFTERFIX_COUNTER, 'utf8').length : 0);
-const laneState = (p) => JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane/current.json'), 'utf8'));
+const STATE = (p) => path.join(p.project, '.harness/integration/lane/current.json');
+const laneState = (p) => JSON.parse(fs.readFileSync(STATE(p), 'utf8'));
 
 function failing(p) {
   process.env.AFTERFIX_FAIL = '1';
   try { return laneCheck(p.project); } finally { delete process.env.AFTERFIX_FAIL; }
 }
 
-function whole(p, run = () => laneCheck(p.project)) {
-  process.env.AFTERFIX_WHOLE = '1';
+function whole(p, run = () => laneCheck(p.project), text = 'whole suite') {
+  process.env.AFTERFIX_WHOLE = text;
   try { return run(); } finally { delete process.env.AFTERFIX_WHOLE; }
 }
 
@@ -86,8 +87,21 @@ test('a failed afterFix check is never reused', () => {
 
 test('an afterFix command that ran the whole suite and passed stands for the full check of its name (DH-1455)', () => {
   const p = withAfterFix(fixture());
+  // DH-3022: the lane adds what the command left out, only from a first line in the agreed form, without control characters and shortened.
+  const line = (text) => {
+    const { ok, lines } = whole(p, () => laneCheck(p.project), text);
+    assert.equal(ok, true, lines.join('\n'));
+    fs.rmSync(process.env.AFTERFIX_COUNTER);
+    fs.writeFileSync(STATE(p), JSON.stringify({ ...laneState(p), result: null })); // so that the next check runs again
+    return lines.find((l) => l.startsWith('test: the changed tier ran the whole suite'));
+  };
+  const today = 'test: the changed tier ran the whole suite; not run again';
+  assert.equal(line('left out: 31 test files, because nothing they depend on has changed\nmore\n'), `${today}; left out: 31 test files, because nothing they depend on has changed`);
+  assert.equal(line(`left out: \u001b[2J2 files\r${'x'.repeat(5000)}`), `${today}; left out: [2J2 files ${'x'.repeat(286)}...`);
+  assert.equal(line('a note\nleft out: 2 files'), today);
   const checked = whole(p);
   assert.equal(checked.ok, true, checked.lines.join('\n'));
+  assert.ok(checked.lines.includes(today), checked.lines.join('\n'));
   assert.equal(afterFixRuns(p), 1);
   assert.equal(checksRun(p), 0);
   const { records } = laneState(p).result;

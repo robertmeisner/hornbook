@@ -73,7 +73,7 @@ test('without the sign of the gate every chosen file runs', () => {
   }
 });
 
-test('a landing check runs the whole suite even with the sign', () => {
+test('a landing check runs the whole suite even with the sign, in a project without the 3D world tests', () => {
   const whole = path.join(dir, 'whole.txt');
   const { ran, left } = changed({ ...SIGN, HB_CHANGED_WHOLE_SUITE: whole });
   assert.equal(ran.length, 18);

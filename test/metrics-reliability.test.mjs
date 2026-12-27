@@ -77,7 +77,7 @@ test('causes fixture gives each incident one recorded cause and keeps raw diagno
       operatorStop: { reason: 'outcome_unknown', occurrence: '["x",null]', cause: 'PRIVATE_OPERATOR', steps: ['implement'] } },
     { run: 'R', verdict: 'blocked', duplicateOf: 'P', at: at('06:00') },
     // DH-3016: none of these three is a lost network, whatever words their output holds.
-    blocked('W1', '07', { verify: "Bash node 'verify' failed [exit 1] running 'bash': GATE FAILED: npm test: not ok 3 - retries: connect ETIMEDOUT, read ECONNRESET, the request timed out, Could not resolve host: api.example.invalid" }),
+    blocked('W1', '07', { verify: "Bash node 'verify' failed [exit 1] running 'bash': GATE FAILED: npm test: not ok 3 - retries: connect ETIMEDOUT, read ECONNRESET, the request timed out, Could not resolve host: api.example.invalid; expected 'Loop failed: provider reported transient: Connection error'" }),
     blocked('W2', '08', { 'final-gate': "Bash node 'final-gate' failed [exit 1] running 'bash': GATE FAILED: leftover conflict marker in docs/a.md:3" }),
     blocked('W3', '09', { implement: "Loop 'implement' iteration 1 failed: provider reported transient: You exceeded your current quota; Connection error." }),
     // A proven overlap: D2 starts on the same claim and version while D1 still runs.
@@ -98,7 +98,7 @@ test('causes fixture gives each incident one recorded cause and keeps raw diagno
   const result = report(f.project);
   const [p] = result.projects;
   assert.deepEqual(series(p.current, 'reliability.causes', 'cause'), {
-    'provider-limit': 2, 'project-spend': 1, 'launch-failure': 1, 'coordinator-stop': 1, 'fast-lane-stop': 0, 'operator-stop': 1,
+    'provider-limit': 2, unreachable: 0, 'project-spend': 1, 'launch-failure': 1, 'coordinator-stop': 1, 'fast-lane-stop': 0, 'operator-stop': 1,
     'cancelled-by-caller': 0, 'cancelled-by-unknown': 0, duplicate: 2, unclassified: 4,
   });
   assert.deepEqual(incidents(p.current), { failed: 9, paused: 0, stopped: 3 });
@@ -185,7 +185,7 @@ test('durations fixture sums clipped elapsed time per run and reports missing en
   assert.equal(row(p.previous, 'reliability.unknownDurations').value, 0);
   assert.equal(p.coverage.reliability.undated, 1);
   const text = formatMetrics(result);
-  assert.match(text, /^reliability\.timeLost \| Total \| all runs \| 780000 \| 4 \| 4 \| complete$/m);
+  assert.match(text, /^reliability\.timeLost \| Total \| all runs \| 780000 \| 4 \| unknown \| partial$/m, 'the undated pause may have cost time too');
   assert.match(text, /^reliability\.timeLost \| Total \| all runs \| 300000 \| 1 \| 1 \| complete$/m);
   assert.match(text, /\| reliability 1 undated incidents$/m);
 });
@@ -216,16 +216,16 @@ test('coverage fixture shows unavailable counts without a journal and zero count
   const json = JSON.parse(JSON.stringify(result));
   const reliability = p => p.current.rows.filter(r => r.measureId.startsWith('reliability.'));
   const [gone, none] = json.projects;
-  assert.equal(reliability(gone).length, 15);
+  assert.equal(reliability(gone).length, 16);
   for (const r of reliability(gone)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [null, null, 'unavailable']);
   for (const r of reliability(none)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [0, 0, 'complete']);
-  assert.equal(reliability(none).length, 15);
+  assert.equal(reliability(none).length, 16);
   const sections = formatMetrics(result).split('\n\n').slice(1).map(section => section.split('\n'));
   assert.deepEqual(sections.map(lines => lines[0]),
     [missing.project, empty.project].map(project => project.replaceAll('\\', '\\u{5c}')));
   const [unavailable, zero] = sections;
   for (const lines of sections) {
-    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 30); // 15 per period
+    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 32); // 16 per period
   }
   assert.ok(unavailable.includes('reliability.incidents | Outcome | failed | unavailable | 0 | unknown | unavailable'));
   assert.ok(zero.includes('reliability.incidents | Outcome | failed | 0 | 0 | 0 | complete'));

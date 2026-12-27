@@ -1,37 +1,36 @@
 // DH-1165: run interruptions (failed or blocked attempts, pauses and stops), their recorded causes and the elapsed time
 // they account for, from a project's runs.jsonl and the run records it links. Only categories and numbers leave here.
-import { isFastLaneStop, isProbeBlock, runJournalRows } from './runs.mjs';
+import { isFastLaneStop, isProbeBlock, isUnreachable, isUsageLimit, runJournalRows } from './runs.mjs';
 import { currentWorkflow } from './names.mjs';
 
 const OUTCOMES = ['failed', 'paused', 'stopped'];
-const CAUSES = ['provider-limit', 'project-spend', 'launch-failure', 'coordinator-stop', 'fast-lane-stop', 'operator-stop',
+const CAUSES = ['provider-limit', 'unreachable', 'project-spend', 'launch-failure', 'coordinator-stop', 'fast-lane-stop', 'operator-stop',
   'cancelled-by-caller', 'cancelled-by-unknown', 'duplicate', 'unclassified'];
 const STOPS = ['operator-stop', 'project-spend', 'coordinator-stop', 'fast-lane-stop', 'cancelled-by-caller', 'cancelled-by-unknown'];
 // src/detach.mjs writes this where the caller of hb run --cancel gave no name.
 const NO_NAME = 'name not supplied';
 const NS_PER_MS = 1000000n;
 const SOURCE = 'runs.jsonl and the run-record.json each row links';
-const PROVIDER_LIMIT = /usage or credit limit|exceeded your current quota/i;
 
 export const reliabilityCatalogue = {
   'reliability.incidents': {
     name: 'Run interruptions',
-    definition: 'Failed or blocked attempts, pauses and stops, each counted once at its recorded event time, by outcome',
+    definition: 'Failed or blocked attempts, pauses and stops, each counted once at its recorded event time, by outcome; a pause counts at the time the run began to wait, and one whose time no row of its run gives makes the count partial or unavailable in each window it may belong to',
     unit: 'incidents', source: SOURCE,
   },
   'reliability.causes': {
     name: 'Interruption causes',
-    definition: 'The same interruptions by their one recorded cause; unclassified when the records give no recognized reason',
+    definition: 'The same interruptions by their one recorded cause; unreachable when the provider or the Git host could not be reached, unclassified when the records give no recognized reason',
     unit: 'incidents', source: SOURCE,
   },
   'reliability.timeLost': {
     name: 'Observed time lost',
-    definition: 'Elapsed time from an evidenced attempt start to its failure or stop and from a pause to the next start, clipped to the window and merged within each run; the sample size counts measured intervals',
+    definition: 'Elapsed time from an evidenced attempt start to its failure or stop and from a pause to its answer or the next start, clipped to the window and merged within each run; the sample size counts measured intervals; partial or unavailable where a pause without a known time may belong',
     unit: 'ms', source: SOURCE,
   },
   'reliability.unknownDurations': {
     name: 'Interruptions without a measured duration',
-    definition: 'Interruptions in the window whose start or end time is not recorded',
+    definition: 'Interruptions in the window whose start or end time is not recorded; partial or unavailable where a pause without a known time may belong',
     unit: 'incidents', source: SOURCE,
   },
 };
@@ -41,7 +40,8 @@ const object = value => value && typeof value === 'object' && !Array.isArray(val
 const isStart = row => row.launch !== undefined || row.state === 'starting' || row.state === 'started';
 const isEnd = row => ['passed', 'blocked', 'launch-failed'].includes(row.verdict) || (!row.verdict && text(row.stopped));
 
-// The interruptions of one journal, each { run, outcome, cause, at, start, end } with times in nanoseconds or null.
+// The interruptions of one journal, each { run, outcome, cause, at, start, end } with times in nanoseconds or null; a pause
+// that no row dates has `between`, the run's last dated row before it and its next one, null where there is none.
 // `coordinates(actor, run)` says whether the actor coordinates the run's task, or null when that is not known; a cancel it
 // cannot judge is `unjudged`, so the count of coordinator stops is not sure.
 export function readReliability(content, { timestamp, readRecord, coordinates = () => null }) {
@@ -65,9 +65,11 @@ export function readReliability(content, { timestamp, readRecord, coordinates = 
     rows.forEach((row, i) => {
       const attempt = row.attempt ?? null;
       let incident;
+      const pause = row.verdict === 'paused' ? pauseOf(rows, i, timestamp) : null;
       if (['launch-failed', 'blocked', 'paused'].includes(row.verdict) || (row.verdict === 'interrupted' && text(row.cancelledBy))) {
         // A check replays a verdict with the run's completion time, even under a newer attempt number.
-        const key = row.time !== null ? `at\0${row.verdict === 'paused'}\0${row.time}` : `attempt\0${attempt}\0${row.verdict}`;
+        const at = pause ? pause.start : row.time;
+        const key = at !== null ? `at\0${!!pause}\0${at}` : pause ? `between\0${pause.between}` : `attempt\0${attempt}\0${row.verdict}`;
         const seen = episodes.get(key);
         if (seen) {
           if (object(row.operatorStop)) Object.assign(seen, { outcome: 'stopped', cause: 'operator-stop' });
@@ -92,8 +94,8 @@ export function readReliability(content, { timestamp, readRecord, coordinates = 
         const coordinated = text(row.cancelledBy) && row.cancelledBy !== NO_NAME ? coordinates(row.cancelledBy, run) : false;
         const cause = causeOf(row, record, coordinated);
         const stop = STOPS.includes(cause) || record?.status === 'cancelled';
-        incident = row.verdict === 'paused'
-          ? { run, outcome: 'paused', cause, at: row.time, start: row.time, end: pauseEnd(rows, i) }
+        incident = pause
+          ? { run, outcome: 'paused', cause, at, ...pause }
           : { run, outcome: stop ? 'stopped' : 'failed', cause, at: row.time, start: recordStart ?? startOf(i, attempt), end: row.time };
         if (cause === 'cancelled-by-caller' && coordinated === null) incident.unjudged = true;
         episodes.set(key, incident);
@@ -128,7 +130,9 @@ function causeOf(row, record, coordinated) {
   if (text(row.stopped) || text(record?.stopped)) return 'project-spend';
   // A cancel ends a run that waits for the provider's limit too, so who asked for it goes first.
   if (text(row.cancelledBy)) return row.cancelledBy === NO_NAME ? 'cancelled-by-unknown' : coordinated ? 'coordinator-stop' : 'cancelled-by-caller';
-  if (record && PROVIDER_LIMIT.test(Object.values(object(record.nodeErrors) ? record.nodeErrors : {}).join('\n'))) return 'provider-limit';
+  if (record && isUsageLimit(record)) return 'provider-limit';
+  // hb writes the cause into the verdict row; an older row has it only while its record still matches.
+  if (row.unreachable === true || (record && record.status !== 'cancelled' && isUnreachable(record))) return 'unreachable';
   // A planned fast-lane stop (DH-2218): the task goes on by the full route, so it is named apart from coordinator stops and failures.
   if (record && currentWorkflow(text(record.workflow) ?? text(row.workflow)) === 'hornbook-task' && isFastLaneStop(record, row.verdict)) return 'fast-lane-stop';
   if (record && (Array.isArray(record.problems) ? record.problems : []).some(p => typeof p === 'string' && p.startsWith('review not started:'))) {
@@ -145,10 +149,38 @@ function matchingRecord(row, readRecord, timestamp) {
   return completed !== null && completed === row.time ? record : null;
 }
 
-// A pause lasts until the run's next dated start. A dated end or no later start leaves its end unknown.
-function pauseEnd(rows, i) {
+// When the pause of row i began and ended. A paused row has no completion time, so the pause begins when the run began to
+// wait: as the row says, or as a later check of the same pause, its answer or, last, the quota stop before it says.
+function pauseOf(rows, i, timestamp) {
+  let start = timestamp(rows[i].waitingSince) ?? rows[i].time, end = null;
   for (const row of rows.slice(i + 1)) {
-    if (row.time === null || (rows[i].time !== null && row.time < rows[i].time)) continue;
+    if (isStart(row)) break;
+    if (row.verdict === 'paused') {
+      const since = timestamp(row.waitingSince) ?? row.time;
+      start ??= since;
+      if (since !== null && since !== start) break;
+    } else if (object(row.decisionWait)) {
+      start ??= timestamp(row.decisionWait.startedAt);
+      end = timestamp(row.decisionWait.answeredAt);
+      break;
+    }
+  }
+  const before = rows.slice(0, i);
+  if (start === null) {
+    const last = before.findLast(row => isStart(row) || row.quotaStop?.state === 'paused');
+    start = timestamp(last?.quotaStop?.pause?.waitingSince);
+  }
+  return { start, end: end !== null && (start === null || end >= start) ? end : pauseEnd(rows, i, start),
+    ...(start === null && { between: [before.findLast(row => row.time !== null)?.time ?? null, rows.slice(i + 1).find(row => row.time !== null)?.time ?? null] }) };
+}
+
+// Whether a pause that no row dates may have begun in the window.
+export const mayFallIn = ({ between }, [since, until]) => !!between && (between[0] === null || between[0] < until) && (between[1] === null || between[1] >= since);
+
+// A pause without an answer lasts until the run's next dated start. A dated end or no later start leaves its end unknown.
+function pauseEnd(rows, i, start) {
+  for (const row of rows.slice(i + 1)) {
+    if (row.time === null || (start !== null && row.time < start)) continue;
     if (isStart(row)) return row.time;
     if (isEnd(row)) return null;
   }
@@ -180,7 +212,8 @@ function duplicateRuns(runs) {
   return duplicates;
 }
 
-// The reliability rows of one window. Gaps in the journal make an empty count unavailable and a count partial.
+// The reliability rows of one window. Gaps in the journal make an empty count unavailable and a count partial, and so does a
+// pause that may belong to the window, for each figure that leaves it out.
 export function reliabilityRows({ reliability, coverage }, [since, until]) {
   const gaps = coverage.journal.status !== 'readable' || coverage.journal.invalid > 0;
   const placed = reliability.incidents.filter(incident => incident.at !== null && since <= incident.at && incident.at < until);
@@ -188,10 +221,12 @@ export function reliabilityRows({ reliability, coverage }, [since, until]) {
     measureId, dimensions, value: gap && !sample ? null : value, sampleSize: sample, eligibleCount: gap ? null : sample,
     sourceCoverage: gap ? (sample ? 'partial' : 'unavailable') : 'complete',
   });
-  const rows = OUTCOMES.map(outcome => count('reliability.incidents', { outcome }, placed.filter(i => i.outcome === outcome).length));
+  const undated = reliability.incidents.filter(incident => mayFallIn(incident, [since, until]));
+  const rows = OUTCOMES.map(outcome => count('reliability.incidents', { outcome }, placed.filter(i => i.outcome === outcome).length, undefined,
+    gaps || undated.some(i => i.outcome === outcome)));
   const unjudged = placed.some(i => i.unjudged);
   rows.push(...CAUSES.map(cause => count('reliability.causes', { cause }, placed.filter(i => i.cause === cause).length, undefined,
-    gaps || (unjudged && cause === 'coordinator-stop'))));
+    gaps || (unjudged && cause === 'coordinator-stop') || undated.some(i => i.cause === cause))));
   // Clip each measured interval to the window and merge the intervals of one run, so a contained pause adds nothing.
   const intervals = new Map();
   let samples = 0;
@@ -211,8 +246,8 @@ export function reliabilityRows({ reliability, coverage }, [since, until]) {
     }
     if (to !== null) total += to - from;
   }
-  rows.push(count('reliability.timeLost', {}, samples, Number(total) / Number(NS_PER_MS)));
+  rows.push(count('reliability.timeLost', {}, samples, Number(total) / Number(NS_PER_MS), gaps || undated.length > 0));
   const unknown = placed.filter(i => i.start === null || i.end === null || i.start > i.end).length;
-  rows.push(count('reliability.unknownDurations', {}, unknown));
+  rows.push(count('reliability.unknownDurations', {}, unknown, undefined, gaps || undated.length > 0));
   return rows;
 }

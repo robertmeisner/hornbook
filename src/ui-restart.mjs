@@ -10,10 +10,10 @@ export const RESTART_POLL_MS = 2000;
 
 export const arg = (value) => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
 
-// The command that starts this page again: each --project as given, the bound port unless it is the default, and
-// --legacy-console when given.
-export const restartCommand = ({ named, port, legacyConsole }) => [
-  'hb ui', ...named.map((dir) => `--project ${arg(dir)}`), ...(port !== 3090 ? [`--port ${port}`] : []), ...(legacyConsole ? ['--legacy-console'] : []),
+// Display only. The original remote addresses belong only in the executable arguments below.
+export const restartCommand = ({ named, remotes = [], port, legacyConsole }) => [
+  'hb ui', ...named.map((dir) => `--project ${arg(dir)}`), ...remotes.map(() => '--remote <URL>'),
+  ...(port !== 3090 ? [`--port ${port}`] : []), ...(legacyConsole ? ['--legacy-console'] : []),
 ].join(' ');
 
 // Node exposes execve on Windows but throws when called. Keep injected replacements usable.
@@ -22,8 +22,9 @@ export const ownsRestart = (facts) => typeof facts?.execve === 'function'
   && typeof facts.execPath === 'string' && typeof facts.entry === 'string' && Array.isArray(facts.execArgv);
 
 // execve's argument list; args[0] is the executable, as the new image reads it as its argv[0].
-export const restartArgs = ({ execPath, execArgv, entry }, { named, port, legacyConsole }) => [
-  execPath, ...execArgv, entry, 'ui', ...named.flatMap((dir) => ['--project', dir]), '--port', String(port), ...(legacyConsole ? ['--legacy-console'] : []),
+export const restartArgs = ({ execPath, execArgv, entry }, { named, remotes = [], port, legacyConsole }) => [
+  execPath, ...execArgv, entry, 'ui', ...named.flatMap((dir) => ['--project', dir]),
+  ...remotes.flatMap(address => ['--remote', address]), '--port', String(port), ...(legacyConsole ? ['--legacy-console'] : []),
 ];
 
 // Whether a POST may restart: the Host was checked by the caller; the Origin is the page's loopback address and the

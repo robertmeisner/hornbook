@@ -4,6 +4,7 @@
 // harness projects with an injected clock and an injected execve; the banner script runs in node:vm with stub document,
 // fetch, timers and location; one case restarts a real `hb ui` child.
 import assert from 'node:assert/strict';
+import { remoteSources } from './ui-remote-fixture.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -103,10 +104,14 @@ test('restart route refuses: GET and HEAD answer 405, a foreign Origin or a miss
 test('restart replaces the process: 202, the same program, port and project, and the console it started keeps running', async (t) => {
   const dir = spacedProject(install(shop(), { release: 'rel-1' }));
   const stub = stubExecve();
-  const page = await start(t, dir, { restart: { ...FACTS, platform: 'win32', execve: stub.execve } });
+  const remotes = ['ssh://private-host/a/shop.git', 'private-host:b/shop.git'];
+  const { workers, options } = remoteSources(...remotes);
+  const page = await start(t, dir, { ...options, restart: { ...FACTS, platform: 'win32', execve: stub.execve } });
   await openConsole(page.url);
   const found = await banner(page, dir);
   assert.match(found, /Restart dashboard/, 'the banner carries the Restart dashboard button');
+  assert.doesNotMatch(found, /private-host/);
+  assert.match(found, /--remote &lt;URL&gt;/);
   const res = await restartPost(page.url, tokenOf(found), `http://localhost:${page.port}`);
   assert.equal(res.status, 202);
   assert.match(res.type, /^application\/json/);
@@ -115,7 +120,8 @@ test('restart replaces the process: 202, the same program, port and project, and
   assert.equal(stub.calls.length, 1, 'execve is called once');
   const [file, args, env] = stub.calls[0];
   assert.equal(file, FACTS.execPath);
-  assert.deepEqual(args, [FACTS.execPath, ...FACTS.execArgv, FACTS.entry, 'ui', '--project', dir, '--port', String(page.port)], 'args[0] is the executable, then the same entry, projects and bound port');
+  assert.deepEqual(args, [FACTS.execPath, ...FACTS.execArgv, FACTS.entry, 'ui', '--project', dir, '--remote', remotes[0], '--remote', remotes[1], '--port', String(page.port)], 'args[0] is the executable, then the same entry, projects, remote sources and bound port');
+  for (const worker of workers) assert.deepEqual(worker.requests.at(-1), { stop: true });
   assert.equal(env, process.env);
   assert.equal(page.ended.filter((child) => child.pid >= 71000 && child.pid < 72000).length, 0, 'the console the page started is not ended');
 });

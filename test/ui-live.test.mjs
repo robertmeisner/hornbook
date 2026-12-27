@@ -8,6 +8,8 @@ import { shell } from '../src/ui-shell.mjs';
 import { allDoneLink, boardView } from '../src/ui-board.mjs';
 import { hostLoadHtml } from '../src/host-load.mjs';
 import { parse } from './ui-live-dom.mjs';
+import { clock, serve } from './ui-fun-fixture.mjs';
+import { remoteSources } from './ui-remote-fixture.mjs';
 
 const project = { key: 'shop', name: 'Shop', needsYou: [{ id: 'DH-1' }] };
 const page = (content, running = 1, hostLoad = null) => shell([project], project, 'tasks', content, { views: [], pagePort: 4000, running, hostLoad });
@@ -58,7 +60,7 @@ const card = (id, text, extra = '') => `<li class="stage-card attention" data-ke
 const answer = (content, running, hostLoad) => page(content, running, hostLoad);
 const keyed = (doc, key) => doc.querySelectorAll('[data-key]').find((e) => e.getAttribute('data-key') === key);
 
-test('criterion 1: 15 seconds after load the page asks for its current address, the one the pane pushed included, and shows the answer and its counters', async () => {
+test('criterion 1: 15 seconds after load the page asks for its current address, the one the pane pushed included, and shows the answer and its counters', async t => {
   const p = live(NEEDS(card('DH-1', 'Accept result')), { answer: answer(NEEDS(card('DH-1', 'Accept result') + card('DH-2', 'Approve READY')), 3) });
   assert.deepEqual(p.calls.fetched, [], 'nothing is asked at load');
   assert.deepEqual(p.timers.map((t) => t.ms).filter((ms) => ms > 1000), [15000], 'one update every 15 seconds');
@@ -76,6 +78,25 @@ test('criterion 1: 15 seconds after load the page asks for its current address, 
   p.clock.now -= 90_000;
   p.every(1000).fn();
   assert.equal(p.status(), 'Updated 0 s ago', 'a clock set back stops nothing');
+
+  const time = clock(), { workers: [worker], options } = remoteSources('ssh://example.invalid/team/shop.git');
+  const server = await serve(t, time, [], options);
+  const path = (await server.get('/')).location.replace(/tasks$/, 'task/DH-1');
+  const href = new URL(path, server.url).href;
+  const body = async () => /<main [^>]+>([\s\S]*?)<\/main>/.exec((await server.get(path)).body)[1];
+  const remote = live(await body(), { href });
+  for (const [title, stage] of [['Old', 'READY'], ['New', 'REVIEW']]) {
+    worker.publish(title, stage);
+    remote.reply.answer = answer(await body());
+    await remote.tick();
+    assert.equal(remote.calls.fetched.at(-1), href);
+    assert.equal(remote.doc.querySelector('.row-title').textContent, title);
+    assert.equal(remote.doc.querySelector('.stage-chip').textContent, stage);
+    assert.equal(remote.doc.querySelector('.task-text').textContent.trim(), 'Discuss ' + title);
+    assert.equal(remote.calls.reloads, 0);
+    time.forward(301);
+    await server.get(path);
+  }
 });
 
 const BOARD = (shown, fold = '') => `<div class="stage-scroll"><div data-live="board"><div class="stage-board">${['needs-you', 'READY'].map((s) => `<section class="stage-col${s === shown ? ' shown' : ''}" data-stage="${s}" data-key="col:${s}"><ul class="stage-cards"><li class="stage-card" data-key="${s}:DH-1">DH-1</li><li class="stage-more"><details class="fold"${fold}><summary>Show 2 more</summary></details></li></ul></section>`).join('')}</div></div></div>`;

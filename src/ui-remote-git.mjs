@@ -14,7 +14,7 @@ const ref = `refs/heads/${BRANCH}`;
 const invalid = () => new Error('Use an HTTPS, SSH or local file repository address without passwords, tokens or query parameters.');
 
 // Check the original spelling too. URL normalisation can hide userinfo, control characters or option-like SSH hosts.
-function transport(address) {
+export function transport(address) {
   if (typeof address !== 'string' || address !== address.trim() || /[\x00-\x1f\x7f\\?#]/.test(address)) throw invalid();
   const url = /^(https|ssh|file):\/\/([^/]*)(\/.+)$/.exec(address);
   if (!url) {

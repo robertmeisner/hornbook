@@ -9,6 +9,7 @@ import { withPage } from '../src/ui-inspect.mjs';
 import { git, importCommits } from './backlog-helpers.mjs';
 import { findBrowser, findFullBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { addWorld, clock, project, row, serve, worldsFolder } from './ui-fun-fixture.mjs';
+import { remoteSources } from './ui-remote-fixture.mjs';
 
 const HOSTS = ['localhost', '127.0.0.1'], FRAME = '/hb-ui/fun/frame.html', BRANCH = 'refs/remotes/origin/hb/backlog';
 const under = (url, host) => { const at = new URL(url); at.hostname = host; return at.origin; };
@@ -80,14 +81,14 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
   const plain = () => document.querySelector('.fun-days') && document.querySelector('.fun-time') && { frames: document.querySelectorAll('iframe').length, keys: [...document.querySelectorAll('#fun-stage [data-key]')].map((e) => e.dataset.key) };
   const settled = () => document.querySelector('.fun-days') && document.querySelector('.fun-time');
 
-  async function busy(t, name, own) {
+  async function busy(t, name, own, extra) {
     const time = clock(Date.now()), shop = project('shop', time, { tasks: [row('DH-1', 'A basket that remembers', 'IMPLEMENTING'), row('DH-2', 'Faster search', 'READY'), row('DH-3', 'Gift cards', 'DONE')] });
     const mill = project('mill', time);
     importCommits(shop.dir, BRANCH, [{ files: { [`receipts/DH-3/${time.iso(90).replace(/[-:.]/g, '')}-owner-decision-37b9ad13.json`]: 'this text is never read' } }]);
     git(shop.dir, 'push', '-q', '-f', 'origin', `${BRANCH}:refs/heads/hb/backlog`);
     shop.worlds(true);
     shop.work(1, 'DH-1');
-    return { time, mill, page: await serve(t, time, [mill, shop], { worlds: worldsFolder(`frame-${name}`, own) }) };
+    return { time, mill, page: await serve(t, time, [mill, shop], { worlds: worldsFolder(`frame-${name}`, own), ...extra }) };
   }
 
   test('a world from a stranger runs, and gets nothing of the panel and reaches no server', async (t) => {
@@ -180,7 +181,8 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
   });
 
   test('DH-2948: another project chosen inside a world opens in the same world, and so do all projects and the next one', async (t) => {
-    const { page } = await busy(t, 'stays');
+    const { options } = remoteSources('ssh://example.invalid/team/books.git');
+    const { page } = await busy(t, 'stays', {}, options);
     await remember(page, '_template');
     const inWorld = () => { const pick = document.getElementById('fun-project'); return document.querySelector('html.over-world') && document.querySelector('.fun-signs-of') && { pick: pick?.checkVisibility() ?? false, at: pick?.value, shown: document.querySelector('#fun-choice>summary').innerText.replace(/\s+/g, ' ').trim(), kept: localStorage.getItem('hb-fun-world') }; };
     const to = (id, key) => new Function(`const pick = document.getElementById('${id}'); pick.value = '${key}'; pick.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
@@ -194,6 +196,11 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
       assert.equal((await across(see, at('/p/mill/live?world=_template', inWorld))).at, '/p/mill/live', 'and the other project can be chosen again');
       await see(to('fun-project', '/live'));
       assert.deepEqual(await across(see, at('/live?world=_template', inWorld)), { pick: true, at: '/live', shown: '3D worlds Example world', kept: '_template' }, 'all projects stay in the world');
+      assert.deepEqual(await see(() => [...document.querySelectorAll('.backlog-list a')].map(link => {
+        link.scrollIntoView({ block: 'nearest' });
+        const { x, y, width, height } = link.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2)?.textContent;
+      })), ['mill', 'shop', 'books'], 'every backlog link receives clicks above the world');
       await see(to('fun-project', '/p/shop/live'));
       assert.equal((await across(see, at('/p/shop/live?world=_template', inWorld))).at, '/p/shop/live', 'and so does the next project');
       await see(() => { document.querySelector('.fun-back').click(); return true; });

@@ -93,9 +93,9 @@ const final = new Set(['passed', 'blocked', 'launch-failed']);
 const contradicts = (a, b) => a != null && b != null && a !== b;
 
 // Rows hb writes itself that add no run and change no verdict (DH-1917): hb deliver's admission, hb pump's deferred
-// launch or its note about a missing plugin (DH-2939), and hb run's interrupted verdict, which the pass rate leaves out.
+// launch or its notes that launches stop for a missing plugin (DH-2939) and go on again (DH-3016), and hb run's interrupted verdict, which the pass rate leaves out.
 const ownRow = (row) => object(row) && (row.run === undefined
-  ? object(row.admission) || label(row.launchBlocked) || (label(row.workflow) && label(row.task) && label(row.deferred))
+  ? object(row.admission) || label(row.launchBlocked) || label(row.launchResumed) || (label(row.workflow) && label(row.task) && label(row.deferred))
   : label(row.run) && row.verdict === 'interrupted');
 
 // The code that turns a run's transcripts and log into tool evidence; a kept read made by other code is not reused, and

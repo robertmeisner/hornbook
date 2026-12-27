@@ -64,6 +64,8 @@ test('causes fixture gives each incident one recorded cause and keeps raw diagno
     nodeErrors: { implement: "implement failed: the provider's usage or credit limit is used up. Resume the run once it reopens: PRIVATE_NODE" } });
   const coordinator = f.record('K', { startedAt: at('03:30'), completedAt: at('04:00'), status: 'failed', verdict: 'blocked',
     problems: ['review not started: coordinator: PRIVATE_ITEM'] });
+  const blocked = (run, hour, nodeErrors) => ({ run, verdict: 'blocked', at: at(`${hour}:10`),
+    artifacts: f.record(run, { startedAt: at(`${hour}:00`), completedAt: at(`${hour}:10`), status: 'failed', verdict: 'blocked', nodeErrors }) });
   const identity = (task) => ({ task, branch: `hb/task/${task}`, claimReceipt: `receipts/${task}/claim.json`, version: 'v1', release: 'r1' });
   f.append(
     { run: 'P', verdict: 'blocked', artifacts: provider, at: at('01:00') },
@@ -74,6 +76,10 @@ test('causes fixture gives each incident one recorded cause and keeps raw diagno
     { run: 'O', task: 'APP-9', status: 'failed', verdict: 'blocked', at: at('05:00'), artifacts: '/PRIVATE_ARTIFACTS',
       operatorStop: { reason: 'outcome_unknown', occurrence: '["x",null]', cause: 'PRIVATE_OPERATOR', steps: ['implement'] } },
     { run: 'R', verdict: 'blocked', duplicateOf: 'P', at: at('06:00') },
+    // DH-3016: none of these three is a lost network, whatever words their output holds.
+    blocked('W1', '07', { verify: "Bash node 'verify' failed [exit 1] running 'bash': GATE FAILED: npm test: not ok 3 - retries: connect ETIMEDOUT, read ECONNRESET, the request timed out, Could not resolve host: api.example.invalid; expected 'Loop failed: provider reported transient: Connection error'" }),
+    blocked('W2', '08', { 'final-gate': "Bash node 'final-gate' failed [exit 1] running 'bash': GATE FAILED: leftover conflict marker in docs/a.md:3" }),
+    blocked('W3', '09', { implement: "Loop 'implement' iteration 1 failed: provider reported transient: You exceeded your current quota; Connection error." }),
     // A proven overlap: D2 starts on the same claim and version while D1 still runs.
     { launch: 'd1', run: 'D1', deliveryLaunch: identity('APP-1'), at: at('10:00') },
     { launch: 'd2', run: 'D2', deliveryLaunch: identity('APP-1'), at: at('10:10') },
@@ -92,12 +98,64 @@ test('causes fixture gives each incident one recorded cause and keeps raw diagno
   const result = report(f.project);
   const [p] = result.projects;
   assert.deepEqual(series(p.current, 'reliability.causes', 'cause'), {
-    'provider-limit': 1, 'project-spend': 1, 'launch-failure': 1, 'coordinator-stop': 1, 'fast-lane-stop': 0, 'operator-stop': 1,
-    'cancelled-by-caller': 0, 'cancelled-by-unknown': 0, duplicate: 2, unclassified: 2,
+    'provider-limit': 2, unreachable: 0, 'project-spend': 1, 'launch-failure': 1, 'coordinator-stop': 1, 'fast-lane-stop': 0, 'operator-stop': 1,
+    'cancelled-by-caller': 0, 'cancelled-by-unknown': 0, duplicate: 2, unclassified: 4,
   });
-  assert.deepEqual(incidents(p.current), { failed: 6, paused: 0, stopped: 3 });
+  assert.deepEqual(incidents(p.current), { failed: 9, paused: 0, stopped: 3 });
   for (const output of [formatMetrics(result), JSON.stringify(result)]) assert.doesNotMatch(output, /PRIVATE_/);
   assert.match(formatMetrics(result), /^reliability\.causes \| Cause \| duplicate \| 2 \| 2 \| 2 \| complete$/m);
+});
+
+// DH-3016: the two texts are the ones hb recorded when the provider and the Git host could not be reached.
+test('unreachable fixture names a lost provider or Git host, from the verdict row or a record that still matches it', () => {
+  const f = fixture('unreachable');
+  const provider = "Node 'review-r1' failed: provider reported transient: API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)";
+  const gitHost = "Bash node 'verify' failed [exit 1] running 'bash': GATE FAILED: git fetch exited 128: fatal: unable to access 'https://git.example.invalid/o/r/': Could not resolve host: git.example.invalid";
+  const blocked = (run, hour, nodeErrors, extra = {}, record = {}) => f.append({ run, verdict: 'blocked', at: at(`${hour}:10`), ...extra,
+    artifacts: f.record(run, { startedAt: at(`${hour}:00`), completedAt: at(`${hour}:10`), status: 'failed', verdict: 'blocked', nodeErrors, ...record }) });
+  const resumed = { attempt: 1, completedAt: at('23:00'), status: 'completed', verdict: 'passed' };
+  // Older rows hold no cause: the record proves it until a resume overwrites it.
+  blocked('A', '01', { 'review-r1': provider });
+  blocked('B', '02', { verify: gitHost });
+  blocked('C', '03', {}, {}, resumed);
+  blocked('D', '04', {}, { unreachable: true }, resumed);
+  // A more certain cause goes first.
+  blocked('E', '05', {}, { unreachable: true, stopped: 'run limit reached' }, resumed);
+  blocked('F', '06', {}, { unreachable: true, cancelledBy: 'name not supplied' }, resumed);
+  f.append({ run: 'G', verdict: 'blocked', unreachable: true, at: at('07:10'), operatorStop: { reason: 'outcome_unknown' } });
+  const causes = series(report(f.project).projects[0].current, 'reliability.causes', 'cause');
+  assert.deepEqual(['unreachable', 'unclassified', 'project-spend', 'cancelled-by-unknown', 'operator-stop'].map(cause => causes[cause]), [3, 1, 1, 1, 1]);
+});
+
+// DH-3016: a paused run has no completion time, and rows from before the change give no other time either.
+test('undated-pauses fixture dates an older pause from its own run and never calls a count without one complete', () => {
+  const f = fixture('undated-pauses');
+  const measures = window => [['reliability.incidents', 'paused'], ['reliability.incidents', 'failed'], ['reliability.causes', 'unclassified'], ['reliability.causes', 'duplicate'],
+    ['reliability.timeLost'], ['reliability.unknownDurations']].map(([id, dimension]) => {
+    const found = window.rows.find(r => r.measureId === id && (!dimension || Object.values(r.dimensions).includes(dimension)));
+    return [found.value, found.sourceCoverage];
+  });
+  const zero = Array(6).fill([0, 'complete']);
+  // Run A waits half an hour for an answer; run Q waits an hour for its provider's limit.
+  f.append({ launch: 'a', run: 'A', at: at('01:00') }, { run: 'A', verdict: 'paused', at: null }, { run: 'A', verdict: 'paused', at: null },
+    { run: 'A', decisionWait: { node: 'implement-decision-wait', startedAt: at('02:00'), answeredAt: at('02:30') }, at: at('02:30') },
+    { run: 'A', verdict: 'passed', at: at('03:00') });
+  f.append({ launch: 'q', run: 'Q', at: at('04:00') }, { run: 'Q', quotaStop: { state: 'paused', pause: { waitingSince: at('05:00') } }, at: at('05:01') },
+    { run: 'Q', verdict: 'paused', at: null }, { run: 'Q', recovery: 'resume', attempt: 1, state: 'starting', at: at('06:00') });
+  const [dated] = report(f.project).projects;
+  assert.deepEqual(measures(dated.current), [[2, 'complete'], [0, 'complete'], [2, 'complete'], [0, 'complete'], [90 * 60000, 'complete'], [0, 'complete']]);
+  assert.deepEqual(measures(dated.previous), zero);
+  // Nothing says when run U paused after its start.
+  f.append({ launch: 'u', run: 'U', at: at('07:00') }, { run: 'U', verdict: 'paused', at: null });
+  const [p] = report(f.project).projects;
+  assert.deepEqual(measures(p.current), [[2, 'partial'], [0, 'complete'], [2, 'partial'], [0, 'complete'], [90 * 60000, 'partial'], [null, 'unavailable']]);
+  assert.deepEqual(measures(p.previous), zero);
+  // Alone in its period, and bounded by its run's next row: the count is unknown in the days between, not zero.
+  const lone = fixture('undated-pause-alone');
+  lone.append({ launch: 'u', run: 'U', at: at('07:00', '01') }, { run: 'U', verdict: 'paused', at: null }, { run: 'U', recovery: 'resume', attempt: 1, state: 'starting', at: at('08:00', '01') });
+  const [alone] = report(lone.project).projects;
+  assert.deepEqual(measures(alone.previous), [[null, 'unavailable'], [0, 'complete'], [null, 'unavailable'], [0, 'complete'], [null, 'unavailable'], [null, 'unavailable']]);
+  assert.deepEqual(measures(alone.current), zero);
 });
 
 test('durations fixture sums clipped elapsed time per run and reports missing endpoints', () => {
@@ -127,7 +185,7 @@ test('durations fixture sums clipped elapsed time per run and reports missing en
   assert.equal(row(p.previous, 'reliability.unknownDurations').value, 0);
   assert.equal(p.coverage.reliability.undated, 1);
   const text = formatMetrics(result);
-  assert.match(text, /^reliability\.timeLost \| Total \| all runs \| 780000 \| 4 \| 4 \| complete$/m);
+  assert.match(text, /^reliability\.timeLost \| Total \| all runs \| 780000 \| 4 \| unknown \| partial$/m, 'the undated pause may have cost time too');
   assert.match(text, /^reliability\.timeLost \| Total \| all runs \| 300000 \| 1 \| 1 \| complete$/m);
   assert.match(text, /\| reliability 1 undated incidents$/m);
 });
@@ -158,30 +216,33 @@ test('coverage fixture shows unavailable counts without a journal and zero count
   const json = JSON.parse(JSON.stringify(result));
   const reliability = p => p.current.rows.filter(r => r.measureId.startsWith('reliability.'));
   const [gone, none] = json.projects;
-  assert.equal(reliability(gone).length, 15);
+  assert.equal(reliability(gone).length, 16);
   for (const r of reliability(gone)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [null, null, 'unavailable']);
   for (const r of reliability(none)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [0, 0, 'complete']);
-  assert.equal(reliability(none).length, 15);
+  assert.equal(reliability(none).length, 16);
   const sections = formatMetrics(result).split('\n\n').slice(1).map(section => section.split('\n'));
   assert.deepEqual(sections.map(lines => lines[0]),
     [missing.project, empty.project].map(project => project.replaceAll('\\', '\\u{5c}')));
   const [unavailable, zero] = sections;
   for (const lines of sections) {
-    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 30); // 15 per period
+    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 32); // 16 per period
   }
   assert.ok(unavailable.includes('reliability.incidents | Outcome | failed | unavailable | 0 | unknown | unavailable'));
   assert.ok(zero.includes('reliability.incidents | Outcome | failed | 0 | 0 | 0 | complete'));
   assert.ok(zero.includes('reliability.causes | Cause | unclassified | 0 | 0 | 0 | complete'));
 });
 
-// DH-2939: the pump's note about a missing plugin has no run and makes no count unknown.
+// DH-2939, DH-3016: the pump's notes that launches stop for a missing plugin and go on again have no run and make no count unknown.
 test('missing-plugin fixture keeps every interruption count known', () => {
   const f = fixture('missing-plugin');
-  f.append({ launchBlocked: 'workflow-plugins', text: 'a plugin is missing', task: 'APP-1', actor: 'claude:coord', at: at('01:00') });
+  f.append({ launchBlocked: 'workflow-plugins', text: 'a plugin is missing', task: 'APP-1', actor: 'claude:coord', at: at('01:00') },
+    { launchResumed: 'workflow-plugins', task: 'APP-1', actor: 'claude:coord', at: at('02:00') });
   const [p] = report(f.project).projects;
   assert.equal(p.coverage.journal.invalid, 0);
   assert.deepEqual(incidents(p.current), { failed: 0, paused: 0, stopped: 0 });
   assert.ok(p.current.rows.filter(r => r.measureId.startsWith('reliability.')).every(r => r.sourceCoverage === 'complete'));
+  f.append({ something: 'else', at: at('03:00') });
+  assert.equal(report(f.project).projects[0].coverage.journal.invalid, 1, 'a row nobody knows still counts as invalid');
 });
 
 // A local ledger whose project default coordinator is claude:lead, and whose task APP-1 is coordinated by claude:coord.

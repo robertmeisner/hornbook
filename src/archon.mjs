@@ -27,7 +27,7 @@ import { stoodStillSeen } from '../components/backlog/lib/quiet-picture.mjs';
 import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { capsLine, capStop, chargeMode, dailyListing, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
-import { isFastLaneStop, runAttribution, stopCause } from './runs.mjs';
+import { isFastLaneStop, isUnreachable, runAttribution, stopCause } from './runs.mjs';
 import { listedRow, ownRuns } from './own-runs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { fillResumedSteps, transcriptFolderOf } from './transcript-usage.mjs';
@@ -1583,6 +1583,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     const cancelledBy = cancellationCaller(journalLines(project).filter(row => row.run === runId));
     if (cancelledBy) verdictRow.cancelledBy = cancelledBy;
   }
+  // Kept for hb metrics (DH-3016): a resume overwrites the record that shows the cause, and a paused run has no time of its own.
+  if (record.verdict === 'blocked' && detail.status !== 'cancelled' && isUnreachable(record)) verdictRow.unreachable = true;
+  if (record.verdict === 'paused' && detail.metadata?.wait?.waitingSince) verdictRow.waitingSince = detail.metadata.wait.waitingSince;
   const why = kind === 'hornbook-task' ? stopCause(record, record.verdict) : null;
   if (why) verdictRow.stopCause = why;
   // A caller that writes the receipts after this read hands the line back and writes it once they are in, so a recording
@@ -4853,7 +4856,9 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     const writeVerdict = () => {
       const row = deferred.row;
       if (!row) return;
-      const earlier = journalLines(project).filter((r) => r?.run === row.run && (Number(r.attempt) || 0) === (Number(row.attempt) || 0) && r.verdict === row.verdict);
+      const earlier = journalLines(project).filter((r) => r?.run === row.run && (Number(r.attempt) || 0) === (Number(row.attempt) || 0) && r.verdict === row.verdict
+        // A run can pause again in the same attempt: another wait is another pause.
+        && r.waitingSince === row.waitingSince);
       if (earlier.length && !reverify && !deferred.unfinishedBefore) return;
       // The reason written first for the attempt stays, as in its receipt.
       const why = earlier.find((r) => r.stopCause)?.stopCause;

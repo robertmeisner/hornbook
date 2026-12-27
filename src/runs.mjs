@@ -184,6 +184,15 @@ const problemsOf = (record) => (Array.isArray(record?.problems) ? record.problem
 const objectOf = (value) => (value && typeof value === 'object' ? value : {});
 const PROVIDER_WORDINGS = ['failed: provider reported ', "failed: the provider's configuration must be fixed", "failed: the provider's usage or credit limit"];
 
+const nodeErrorTexts = (record) => Object.values(objectOf(record?.nodeErrors)).filter((e) => typeof e === 'string');
+export const isUsageLimit = (record) => nodeErrorTexts(record).some((e) => /usage or credit limit|exceeded your current quota/i.test(e));
+// DH-3016: a provider or a Git host that could not be reached, in the words of the failed step or of git itself. A check's
+// output may quote a lost connection, so a bare network word never counts, nor a provider text inside a Bash step's error.
+// shortcut: knows Claude's and git's texts only, so another provider's outage stays unclassified; add its text once a record holds one.
+const UNREACHABLE = [/^(?!Bash node ).*failed: provider reported [^:]+: (?:API Error: )?(?:Can't reach the API server|Unable to connect to API|Connection error)/,
+  /exited 128: fatal: unable to access '[^']*': (?:Could not resolve host|Failed to connect to|Connection timed out)/];
+export const isUnreachable = (record) => !isUsageLimit(record) && nodeErrorTexts(record).some((e) => UNREACHABLE.some((shape) => shape.test(e)));
+
 // Why a blocked build was blocked: harness, provider, task or unclassified. The first matching rule wins. A record made before
 // `nodeErrors` existed cannot show a provider failure, so it is classified by the later rules only.
 export function blockCause(record) {

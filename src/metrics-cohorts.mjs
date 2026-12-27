@@ -9,6 +9,7 @@ import { usdSum } from './costs.mjs';
 import { DAY, REPORT_SCHEMA, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
 import { LATER_FIX_MEASURES, repairLinks } from './metrics-later-fixes.mjs';
 import { qualityRows } from './metrics-quality.mjs';
+import { mayFallIn } from './metrics-reliability.mjs';
 import { MODEL_CLASSES, modelClassOf, readProjectModelClasses } from './model-classes.mjs';
 import { parseNodes, providerProfileFacts } from './models.mjs';
 import { workflowFile } from './names.mjs';
@@ -229,7 +230,7 @@ export function cohortWindow(sources, window, by) {
   const c = sources.cohorts;
   const placed = (at) => at !== null && since <= at && at < until;
   const seen = new Set([...sources.runs.filter((r) => placed(r.startedAt)).map((r) => r.cohort),
-    ...sources.reliability.incidents.filter((i) => placed(i.at)).map((i) => cohortOfIncident(c, i))]);
+    ...sources.reliability.incidents.filter((i) => placed(i.at) || mayFallIn(i, window)).map((i) => cohortOfIncident(c, i))]);
   const out = { since: iso(since), until: iso(until), rows: [] };
   const noLedger = { ledger: null, lane: null };
   const noRuns = { runs: [], reliability: { ...sources.reliability, incidents: [] } };

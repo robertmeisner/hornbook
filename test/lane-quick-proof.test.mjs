@@ -7,25 +7,20 @@ import { quickCoverage } from '../src/lane-report-proof.mjs';
 import { resultsList } from '../src/rerun-alone.mjs';
 import { git } from '../src/util.mjs';
 import { LANE_ENV, fixture } from './lane-fixture.mjs';
-import { setAside } from './rewind.mjs';
+import { preparedOnce } from './rewind.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 
 // One prepared lane of two tasks, put back for each case (DH-3005); a case writes its own check commands after that.
-let lane;
-function preparedLane() {
-  if (lane) lane.putBack();
-  else {
-    const p = fixture(), prep = lanePrep(p.project, ['DH-1', 'DH-2']);
-    assert.ok(prep.ok, prep.lines.join('\n'));
-    lane = { p, putBack: setAside(p, { env: LANE_ENV }) };
-  }
-  return lane.p;
-}
+const preparedLane = preparedOnce(() => {
+  const p = fixture(), prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.ok(prep.ok, prep.lines.join('\n'));
+  return { p };
+}, { env: LANE_ENV });
 
 function trace(mode) {
-  const { project, root } = preparedLane();
+  const { p: { project, root } } = preparedLane();
   const shared = path.join(project, '.harness/releases/test/archon/hornbook/.shared');
   const script = path.join(root, 'count.cjs'), log = path.join(root, 'trace');
   const tiers = path.join(shared, 'check-tiers.json');

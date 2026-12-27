@@ -39,7 +39,7 @@ import { loweredClause } from './pump-priority.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
 import { coverageLines, coveragePart } from './test-coverage.mjs';
 import { agentSession, liveSessionLines, liveSessions } from './session.mjs';
-import { RETRO, retroOverdue } from './retro-due.mjs';
+import { RETRO, retroOverdue, waitingLines, waitingReports } from './retro-due.mjs';
 import { pumpRequests } from './pump-requests.mjs';
 export { noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT };
 
@@ -801,6 +801,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   try { const own = agentSession({ env }); sessions = as ? liveSessions({ project, actor: as, own: own?.pid ? own : null, env }) : []; } catch { /* nothing to name */ }
   const optimisation = part(() => optimisationOf(read, now));
   const retro = part(() => retroOf(project, { now, active: runs.active, tasks }));
+  const retroWaiting = part(() => waitingReports(project, Date.parse(now)));
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
   const flow = flowPart(read, now);
@@ -848,6 +849,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     goals: part(() => goalsOf(project, tasks, now, read)),
     ...(optimisation && { optimisation }),
     ...(retro && { retro }),
+    ...((retroWaiting.unavailable || retroWaiting.length > 0) && { retroWaiting }),
     ...(sessions.length && { sessions }),
     ...(you && { you }),
     ...(ui && { uiState: ui }),
@@ -1050,6 +1052,7 @@ export function briefText(result, now = new Date().toISOString()) {
   if (result.landingOverhead) lines.push(result.landingOverhead);
   if (result.privatePump) lines.push(privatePumpLine(result.privatePump));
   if (result.retro) lines.push(retroLine(result.retro));
+  if (result.retroWaiting) lines.push(...waitingLines(result.retroWaiting));
   section(lines, 'release', releaseRows(result.release));
   section(lines, 'implement guidance', result.implementGuidance.unavailable ? unavailableRows(result.implementGuidance) : [`  ${result.implementGuidance.configuration.provider}/${result.implementGuidance.configuration.model} ${result.implementGuidance.configuration.effort}: ${result.implementGuidance.guidance.observation} Recommendation: ${result.implementGuidance.guidance.recommendation} Evidence: ${result.implementGuidance.guidance.evidence}`]);
   section(lines, 'runs in progress', activeRows(result.runs.active, now));

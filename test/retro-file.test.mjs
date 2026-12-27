@@ -119,8 +119,11 @@ test('decide on the command line: the options reach the decision, and other comm
   const said = await direct(project, 'retro', [RUN], { decide: '2', 'not-wanted': true, reason: 'too small', as: AS });
   assert.match(said.stdout, /^decided proposal 2 \(task\): not wanted: too small$/);
   assert.equal((await states(project))[1], 'not wanted: too small');
-  await assert.rejects(direct(project, 'retro', [RUN], { file: '2', decide: '2', as: AS }), /--file or --decide, not both/);
-  await assert.rejects(direct(project, 'retro', [RUN], { reason: 'too small', as: AS }), /--reason.*--decide/);
+  for (const [opts, reason] of [[{ file: '2', decide: '2' }, /--file or --decide, not both/], [{ reason: 'too small' }, /--reason.*--decide/]]) {
+    const r = await direct(project, 'retro', [RUN], { ...opts, as: AS });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, reason);
+  }
   for (const option of [['--decide', '1'], ['--not-wanted'], ['--covered-by', 'DH-1']]) {
     const r = spawnSync(process.execPath, [HB, 'watch', ...option], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
     assert.match(r.stderr, new RegExp(`unknown option '${option[0]}'`));

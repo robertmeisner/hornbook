@@ -421,7 +421,7 @@ export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'monitor') return args[0] === 'status';
   if (cmd === 'note') return args[0] === 'list';
   if (cmd === 'clean') return !opts.yes;
-  if (cmd === 'retro') return opts.file === undefined;
+  if (cmd === 'retro') return opts.file === undefined && opts.decide === undefined;
   if (cmd === 'uninstall') return !!opts.all && !opts.yes;
   return false;
 }

@@ -387,9 +387,11 @@ const USAGE = `hb <command> [--project dir] [--help]
   intake github --label <label> --as host:name [--json]
     file the open GitHub issues that carry the label (read with gh) as IDEA tasks
     labelled intake, through hb task intake: once per issue, at most 5 per call
-  retro <run-id> [--file <n> --as host:name] [--json]
-    the numbered proposals of a passed hornbook-retro run; --file files a task or bug proposal as an idea task
-    (a bug labelled hb-bug, with its whole draft), once each; it never publishes and a workflow step cannot file
+  retro <run-id> [--file <n> --as host:name | --decide <n> --covered-by <id>|--not-wanted --reason <text> --as host:name] [--json]
+    the numbered proposals of a passed hornbook-retro run, each with its decision or that it waits for one;
+    --file files a task or bug proposal as an idea task (a bug labelled hb-bug, with its whole draft), once each;
+    --decide records that a proposal is covered by a task or an optimisation entry, or not wanted; it never publishes
+    and a workflow step can neither file nor decide
   optimise review --as host:name [--json]  measure each due optimisation entry, settle it and file the action for a new drop
   judge calibrate --as host:name [--count <n>] [--profile <id>] [--same-model] [--json]
     run the AI judge on accepted tasks whose outcome people know and report how often it agrees; within the day limit
@@ -435,7 +437,7 @@ try {
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' }, economy: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     startup: { type: 'string' }, 'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
-    'work-fault': { type: 'string' }, urgent: { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, 'by-pump': { type: 'boolean' }, 'before-yes': { type: 'boolean' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
+    'work-fault': { type: 'string' }, urgent: { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, 'by-pump': { type: 'boolean' }, 'before-yes': { type: 'boolean' }, label: { type: 'string' }, file: { type: 'string' }, decide: { type: 'string' }, 'covered-by': { type: 'string' }, 'not-wanted': { type: 'boolean' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     'completed-worktrees-only': { type: 'boolean' }, 'save-preview': { type: 'boolean' },
     limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' }, records: { type: 'boolean' }, 'older-than': { type: 'string' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
@@ -463,6 +465,8 @@ try {
   if (opts['before-yes'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--before-yes'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  const decideOption = ['decide', 'covered-by', 'not-wanted'].find((key) => Object.hasOwn(opts, key));
+  if (decideOption && positionals[0] !== 'retro') throw new Error(`unknown option '--${decideOption}'`);
   if (opts['work-fault'] !== undefined && positionals[0] !== 'soak' && positionals[0] !== 'cut') throw new Error("unknown option '--work-fault'");
   if (opts.urgent !== undefined && positionals[0] !== 'cut') throw new Error("unknown option '--urgent'");
   if (opts.tap !== undefined && (positionals[0] !== 'ui' || positionals[1] !== 'inspect')) throw new Error("unknown option '--tap'");

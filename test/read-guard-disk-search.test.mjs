@@ -8,22 +8,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-const PLUGIN = path.resolve(import.meta.dirname, '../components/hb-read-guard');
+const REPO = path.resolve(import.meta.dirname, '..');
+const PLUGIN = path.join(REPO, 'components/hb-read-guard');
 const HOOKS = JSON.parse(fs.readFileSync(path.join(PLUGIN, 'hooks/hooks.json'), 'utf8')).hooks.PreToolUse;
 const bash = HOOKS.find((g) => g.matcher === 'Bash');
 
 const HOME = '/home/someone';
 const PROJECT = `${HOME}/project`;
 
-// Runs the program hooks.json names for Bash, as Claude Code would, with a fixed home folder.
-function run(input) {
-  assert.ok(bash, 'the read guard\'s hooks.json names no Bash program');
-  const { command, args } = bash.hooks[0];
+// Runs the program a hook for Bash names, hooks.json's unless told otherwise, as Claude Code would, with a fixed home folder.
+function run(input, group = bash) {
+  assert.ok(group, 'the read guard\'s hooks.json names no Bash program');
+  const { command, args } = group.hooks[0];
   assert.equal(command, 'node');
-  const argv = args.map((a) => a.replace('${CLAUDE_PLUGIN_ROOT}', PLUGIN));
+  const argv = args.map((a) => a.replace('${CLAUDE_PLUGIN_ROOT}', PLUGIN).replace('${CLAUDE_PROJECT_DIR}', REPO));
   return spawnSync(process.execPath, argv, { input, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME } });
 }
-const call = (command) => run(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: PROJECT, tool_input: { command } }));
+const call = (command, group) => run(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: PROJECT, tool_input: { command } }), group);
 
 function assertDenies(res, command) {
   assert.equal(res.status, 0, res.stderr);
@@ -86,4 +87,22 @@ test('hooks.json filters the Bash handler to commands holding find and keeps the
   assert.deepEqual(bash.hooks, [{ type: 'command', if: 'Bash(*find *)', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/disk-search.mjs'] }]);
   assert.deepEqual(HOOKS.find((g) => g.matcher === 'Read'),
     { matcher: 'Read', hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs'] }] });
+});
+
+// DH-3015: a session that loads no plugins has the refusal from the project's own settings. They start the installed copy, which
+// only a release activation changes, so this case leaves the wording to the cases above.
+test('the project settings of this repository refuse a find of the whole disk without the plugin', () => {
+  const file = path.join(REPO, '.claude/settings.json');
+  assert.ok(fs.existsSync(file), 'this repository has no .claude/settings.json');
+  const groups = JSON.parse(fs.readFileSync(file, 'utf8')).hooks.PreToolUse;
+  assert.deepEqual(groups.map((g) => [g.matcher, g.hooks.length]), [['Bash', 1]]);
+  const [group] = groups;
+  assert.equal(group.hooks[0].if, bash.hooks[0].if, 'the condition of the plugin');
+  const refused = call('find / -name x', group);
+  assert.equal(refused.status, 0, refused.stderr);
+  assert.notEqual(refused.stdout, '', 'no refusal for find /');
+  const out = JSON.parse(refused.stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, 'deny');
+  assert.ok(out.permissionDecisionReason);
+  assertSilent(call(`find ${PROJECT} -name x`, group), 'a find in the project');
 });

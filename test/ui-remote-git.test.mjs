@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { inherited, withConfigEntry } from '../src/git-longpaths.mjs';
 import { openRemoteBacklog } from '../src/ui-remote-git.mjs';
 import { git } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -23,7 +24,8 @@ test('one intact address reaches the restricted fetch and only an opaque identit
   ]) {
     const calls = [];
     const env = {
-      ...process.env, GIT_TRACE: '1', GIT_TRACE_PACKET: '1', GIT_CURL_VERBOSE: '1', GIT_ASKPASS: marker,
+      ...withConfigEntry(process.env, 'core.longpaths', 'true'),
+      GIT_TRACE: '1', GIT_TRACE_PACKET: '1', GIT_CURL_VERBOSE: '1', GIT_ASKPASS: marker,
       GIT_REDIRECT_STDERR: marker, GCM_TRACE: marker, GIT_CONFIG_PARAMETERS: marker,
     };
     const read = await openRemoteBacklog(address, { env, run(args, options) {
@@ -33,6 +35,7 @@ test('one intact address reaches the restricted fetch and only an opaque identit
     try {
       assert.deepEqual(calls.map(c => c.args[0]), ['init', 'fetch', 'rev-parse']);
       assert.ok(calls.every(c => c.cwd === read.dir && !c.signal.aborted));
+      assert.ok(calls.every(c => inherited(c.env) === 'true'));
       const { args, env: e } = calls[1];
       assert.deepEqual(args.slice(-3), ['--', address, `${ref}:${ref}`]);
       assert.equal(calls.flatMap(c => c.args).filter(a => a === address).length, 1);
@@ -100,7 +103,7 @@ function files(dir) {
   return contents;
 }
 
-test('a linked checkout reads just the backlog history, leaves both repositories intact and retains no URL', async () => {
+test('a linked checkout reads just the backlog history, leaves both repositories intact and retains no URL', async t => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'read-'));
   const source = path.join(root, 'private store.git');
   const project = path.join(root, 'notes');
@@ -153,6 +156,19 @@ test('a linked checkout reads just the backlog history, leaves both repositories
     }
   } finally { await read.dispose(); }
   assert.ok(!fs.existsSync(read.dir));
+
+  const denied = path.join(root, 'denied');
+  git(root, 'config', '--file', denied, 'protocol.file.allow', 'never');
+  for (const [name, restricted] of [
+    ['caller protocol list', { ...env, GIT_ALLOW_PROTOCOL: 'https' }],
+    ['global file denial', { ...env, GIT_CONFIG_GLOBAL: denied }],
+    ['process default denial', withConfigEntry(env, 'protocol.allow', 'never')],
+    ['file transport requires user input', { ...env, GIT_PROTOCOL_FROM_USER: '0' }],
+  ]) {
+    await t.test(name, async () => {
+      await assert.rejects(openRemoteBacklog(url, { env: restricted }).then(r => r.dispose()), /fetch/i);
+    });
+  }
 });
 
 test('Git errors and malformed pins are private failures and release the store', async () => {

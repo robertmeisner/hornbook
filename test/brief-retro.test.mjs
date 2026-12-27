@@ -1,4 +1,5 @@
 // DH-2941: hb brief says in one line that the delivery report is overdue, once twice the project's own pace has passed.
+// DH-3017: hb brief and hb start name each report of the last seven days whose proposals still wait for a decision.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,25 +7,36 @@ import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
 import { manifestPath, statePath } from '../src/names.mjs';
 import { advance, makeReady, setup, snapshot, task } from './backlog-helpers.mjs';
+import { chatEnv, ok, releasedProject } from './coordinator-note-helpers.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 const NOW = '2026-12-25T12:00:00.000Z';
 const ago = (hours, now = NOW) => new Date(Date.parse(now) - hours * 3600000).toISOString();
 const DAILY = { everyHours: 24, everyAccepted: null, everyLanded: null };
-const passed = (at) => ({ run: 'retro-1', workflow: 'hornbook-retro', verdict: 'passed', at });
+// A passed report and its proposals.json: nothing waits in it unless given, and null leaves the file out.
+const passed = (at, proposals = [], run = 'retro-1') => ({ run, workflow: 'hornbook-retro', verdict: 'passed', at, proposals });
+const PROPOSALS = [{ kind: 'optimisation', option: 'Lower the review effort' }, { kind: 'task', title: 'Shorten the prompt', description: 'It repeats.' }];
 const FIRST = { run: 'task-1', workflow: 'hornbook-task', verdict: 'passed', at: ago(500) };
 
 const { project } = setup(0);
+const journal = (dir, rows) => fs.writeFileSync(statePath(dir, 'runs.jsonl'), rows.map(({ proposals, ...row }) => {
+  if (proposals === undefined) return row;
+  const artifacts = path.join(path.dirname(dir), 'artifacts', 'runs', row.run);
+  fs.rmSync(artifacts, { recursive: true, force: true });
+  fs.mkdirSync(artifacts, { recursive: true });
+  if (proposals) fs.writeFileSync(path.join(artifacts, 'proposals.json'), JSON.stringify(proposals));
+  return { ...row, artifacts };
+}).map((r) => `${JSON.stringify(r)}\n`).join(''));
 const write = (dir, deliveryRetro, rows) => {
   fs.writeFileSync(manifestPath(dir), JSON.stringify({ name: 'p', version: '1.0.0', deliveryRetro }));
-  fs.writeFileSync(statePath(dir, 'runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  journal(dir, rows);
 };
 // The report's lines in the brief of a project with this pace, run journal and Archon run list.
-const lines = (deliveryRetro, rows, runs = []) => {
-  write(project, deliveryRetro, rows);
+const read = (runs = []) => {
   const archon = { runs: () => ({ runs }), get: () => ({}) };
   return briefText(brief(project, { fetch: false, now: NOW, archon }), NOW).split('\n').filter((l) => /delivery report|hornbook-retro/.test(l));
 };
+const lines = (deliveryRetro, rows, runs) => { write(project, deliveryRetro, rows); return read(runs); };
 const overdue = (date) => [`delivery report: overdue, the last one is from ${date}; write it with hb run hornbook-retro --as <coordinator>`];
 
 test('a report five days old is overdue: one line with its date and the command', () => {
@@ -84,4 +96,45 @@ await import('../bin-real/task.mjs');
   assert.deepEqual(read(1), { since, first: false });
   assert.equal(fs.readFileSync(log, 'utf8'), 'reads\n');
   assert.equal(read(2), undefined, 'two accepted tasks are not twice a pace of two');
+});
+
+const waits = (run, date, n, total) => `delivery report ${run} of ${date}: ${n} of ${total} proposals wait for a decision; list them with hb retro ${run}`;
+
+test('a report with undecided proposals is named with their number and the command, until each is decided', async () => {
+  const LOW = { ...DAILY, everyHours: 1000 };
+  assert.deepEqual(lines(LOW, [FIRST, passed(ago(3), PROPOSALS)]), [waits('retro-1', '2026-12-25', 2, 2)]);
+  const { retroDecide } = await import('../src/retro-file.mjs');
+  const decide = (n) => retroDecide(project, 'retro-1', n, { notWanted: true, reason: 'too small', actor: 'claude:coord', env: {} });
+  decide('1');
+  assert.deepEqual(read(), [waits('retro-1', '2026-12-25', 1, 2)]);
+  decide('2');
+  assert.deepEqual(read(), []);
+});
+
+test('each report of the last seven times 24 hours is named, newest first, also with the cadence off', () => {
+  const rows = [FIRST, passed(ago(168.1), PROPOSALS, 'old'), passed(ago(168), PROPOSALS, 'edge'), passed(ago(3), PROPOSALS, 'new')];
+  assert.deepEqual(lines({ ...DAILY, off: true }, rows), [waits('new', '2026-12-25', 2, 2), waits('edge', '2026-12-18', 2, 2)]);
+  // A run whose verdict was recorded twice is one report, and one that was blocked is none.
+  assert.deepEqual(lines({ off: true }, [passed(ago(4), PROPOSALS), passed(ago(3), PROPOSALS), { ...passed(ago(2), PROPOSALS, 'blocked'), verdict: 'blocked' }]).length, 1);
+});
+
+test('a report whose proposals or decisions cannot be read is named with the reason, not as nothing waiting', () => {
+  const named = (reason) => (line) => { assert.match(line, /^delivery report retro-1 of 2026-12-25: how many proposals wait is unknown \(/); assert.match(line, reason); };
+  const missing = lines({ off: true }, [passed(ago(3), null)]);
+  assert.equal(missing.length, 1);
+  named(/cannot read run retro-1's proposals\.json: ENOENT.*look at it with hb retro retro-1$/)(missing[0]);
+  write(project, { off: true }, [passed(ago(3), PROPOSALS)]);
+  fs.writeFileSync(path.join(path.dirname(project), 'artifacts', 'runs', 'retro-1', 'proposal-decisions.json'), '{"1":');
+  const torn = read();
+  assert.equal(torn.length, 1);
+  named(/proposal-decisions\.json/)(torn[0]);
+});
+
+test('hb start says the same line', async () => {
+  const dir = releasedProject(), env = chatEnv();
+  const at = new Date().toISOString();
+  journal(dir, [passed(at, PROPOSALS)]);
+  const line = waits('retro-1', at.slice(0, 10), 2, 2);
+  assert.ok((await ok(dir, env, 'start', '--no-fetch')).split('\n').includes(line));
+  assert.doesNotMatch(await ok(dir, env, 'start', '--no-fetch', '--json'), /delivery report/, 'the JSON stays the task script\'s own');
 });

@@ -75,7 +75,8 @@ test('the journal gives the last passed retrospective, the first run and the pas
 });
 
 // The pump's facts for a cycle with no build or groom place: only the delivery retrospective can start.
-function retroPump(setting, { profile, error } = {}) {
+// `waiting` answers each read of the reports whose proposals wait (DH-3017) and `kept` is what the status file holds.
+function retroPump(setting, { profile, error, waiting, kept = {} } = {}) {
   const runs = [], starts = [], lines = [];
   const io = {
     runs: () => runs.map((r) => ({ ...r })),
@@ -90,6 +91,7 @@ function retroPump(setting, { profile, error } = {}) {
       runs.push({ id: `retro-${starts.length}`, workflow, status: 'running', live: true, stale: false, started: NOW, ended: NOW });
       return { run: `retro-${starts.length}` };
     },
+    ...(waiting && { waitingReports: waiting, askedReports: () => kept.asked ?? [], reportsAsked: (ids) => { kept.asked = ids; } }),
   };
   const memo = { said: new Set(), tried: new Set() };
   const cycle = (now) => pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, io, memo, now, profile, say: (line) => lines.push(line) });
@@ -120,4 +122,34 @@ test('an off project starts no delivery retrospective', async () => {
   const p = retroPump({ ...DEFAULTS, off: true });
   await p.cycle(NOW);
   assert.deepEqual(p.starts, []);
+});
+
+// DH-3017: a report of the last seven days whose proposals wait for a decision.
+const WAITS = { run: 'retro-9', at: ago(2), waiting: 2, total: 3 };
+const asks = (p) => p.lines.filter((l) => /delivery report/.test(l));
+
+test('a report with waiting proposals is asked about once: not every cycle, not after a restart, and with the cadence off', async () => {
+  let reports = [WAITS];
+  const kept = {};
+  const p = retroPump({ ...DEFAULTS, off: true }, { waiting: () => reports, kept });
+  await p.cycle(NOW);
+  assert.deepEqual(asks(p), [`NEEDS COORDINATOR: delivery report retro-9 of ${WAITS.at.slice(0, 10)}: 2 of 3 proposals wait for a decision; list them with hb retro retro-9`]);
+  await p.cycle(NOW + 3600000);
+  assert.equal(asks(p).length, 1);
+  // A new pump on the same status file asks only about the report that came since, and forgets one that no longer waits.
+  reports = [{ run: 'retro-10', at: ago(1), reason: 'proposals.json is not a list' }];
+  const again = retroPump({ ...DEFAULTS, off: true }, { waiting: () => reports, kept });
+  await again.cycle(NOW + 7200000);
+  assert.equal(asks(again).length, 1);
+  assert.match(asks(again)[0], /^NEEDS COORDINATOR: delivery report retro-10 of .* is unknown \(proposals\.json is not a list\)/);
+  assert.deepEqual(kept.asked, ['retro-10']);
+});
+
+test('reports that cannot be read at all are said once, and what was asked before is kept', async () => {
+  const kept = { asked: ['retro-9'] };
+  const p = retroPump({ ...DEFAULTS, off: true }, { waiting: () => { throw new Error('the journal is locked'); }, kept });
+  await p.cycle(NOW);
+  await p.cycle(NOW + 3600000);
+  assert.deepEqual(asks(p), ['NEEDS COORDINATOR: the delivery reports of the last seven days could not be read: the journal is locked; whether their proposals wait is unknown until they can']);
+  assert.deepEqual(kept.asked, ['retro-9']);
 });

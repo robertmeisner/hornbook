@@ -8,13 +8,15 @@ import { pump, pumpCycle } from '../src/pump.mjs';
 const PO = 'claude:po';
 const DAY1 = Date.parse('2026-12-01T08:00:00Z');
 const at = (iso) => Date.parse(iso);
-const COUNTS = { measured: 2, kept: 1, dropped: 1, stillMeasuring: 0, improvementsFiled: 1, draftsWritten: 0 };
-const SUMMARY = 'optimisation review: 2 measured, 1 kept, 1 dropped, 0 still measuring, 1 improvements filed, 0 hb drafts';
+const COUNTS = { measured: 2, kept: 1, dropped: 1, stillMeasuring: 0, notMeasured: 3, improvementsFiled: 1, draftsWritten: 0 };
+const SUMMARY = 'optimisation review: 2 measured, 1 kept, 1 dropped, 0 still measuring, 3 not measured, 1 improvements filed, 0 hb drafts';
 
 // `review` answers each optimiseReview call (an Error is thrown); `verify` is what the lane lands once; with `release`
 // the landing waits in its release step until `settle()`, so a test sees the landing in flight after it landed.
-function project({ review = () => ({ entries: [], needsCoordinator: [], counts: COUNTS }), verify = [], release = false } = {}) {
-  const lines = [];
+// `kept` is what the pump's status file holds: a second project with the same one is a restarted pump. `asked` holds the ids
+// each review was told to leave out.
+function project({ review = () => ({ entries: [], needsCoordinator: [], counts: COUNTS }), verify = [], release = false, kept = {} } = {}) {
+  const lines = [], asked = [];
   let reviews = 0, waiting = [], entered;
   const inRelease = new Promise((resolve) => { entered = resolve; });
   const io = {
@@ -40,9 +42,12 @@ function project({ review = () => ({ entries: [], needsCoordinator: [], counts: 
       releaseOn: () => true,
       release() { entered(); return new Promise((resolve) => waiting.push(() => resolve([{ step: 'upgrade', status: 'ok', detail: 'hornbook-0.0.2 is active' }]))); },
     }),
-    optimiseReview() {
+    unmeasured: () => kept.unmeasured ?? null,
+    foundUnmeasured: (list) => { kept.unmeasured = list; },
+    optimiseReview(_signal, { skip, found } = {}) {
       reviews++;
-      const answer = review(reviews);
+      asked.push(skip);
+      const answer = review(reviews, found);
       if (answer instanceof Error) throw answer;
       return answer;
     },
@@ -51,7 +56,7 @@ function project({ review = () => ({ entries: [], needsCoordinator: [], counts: 
   // `start` only runs the cycle; `cycle` also waits for the review it started, so its lines are said (DH-1869).
   const start = (now, land = false) => pumpCycle({ actor: PO, builds: 0, grooms: 0, io, memo, now, land, say: (l) => lines.push(l) });
   const cycle = async (now, land) => { const out = await start(now, land); await memo.review; return out; };
-  return { io, memo, lines, start, cycle, inRelease, reviews: () => reviews, settle: () => { for (const s of waiting.splice(0)) s(); },
+  return { io, memo, lines, asked, start, cycle, inRelease, reviews: () => reviews, settle: () => { for (const s of waiting.splice(0)) s(); },
     summaries: () => lines.filter((l) => l.startsWith('optimisation review: ')), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
 }
 
@@ -67,8 +72,23 @@ test('daily: the first cycle of a UTC day reviews, a second cycle that day does 
   assert.equal(p.reviews(), 2);
 });
 
+test('daily: a restarted pump leaves out what was found not measured that UTC day, and the next day looks again', async () => {
+  const kept = {};
+  // The first review names two entries and is then cut off: what it found counts.
+  const first = project({ kept, review: (_n, found) => { found('O1'); found('O4'); return new Error('stopped'); } });
+  await first.cycle(DAY1);
+  assert.deepEqual(first.asked, [[]]);
+  const second = project({ kept, review: (_n, found) => { found('O5'); return { entries: [], needsCoordinator: [], counts: COUNTS }; } });
+  await second.cycle(at('2026-12-01T09:00:00Z'));
+  assert.deepEqual(second.asked, [['O1', 'O4']]);
+  assert.deepEqual(kept.unmeasured, { day: '2026-12-01', ids: ['O1', 'O4', 'O5'] });
+  await second.cycle(at('2026-12-02T00:01:00Z'));
+  assert.deepEqual(second.asked[1], [], 'the next UTC day left an entry out');
+  assert.deepEqual(kept.unmeasured, { day: '2026-12-02', ids: ['O5'] });
+});
+
 test('after a landing: no review while the landing and its release are in flight, one on the first cycle after it settles', async () => {
-  const p = project({ verify: ['DH-1'], release: true });
+  const p = project({ verify: ['DH-1'], release: true, review: (n, found) => { if (n === 1) found('O1'); return { entries: [], needsCoordinator: [], counts: COUNTS }; } });
   const first = await p.cycle(DAY1, true);
   assert.equal(p.reviews(), 1, 'the first cycle of the day reviews before the lane starts');
   await p.inRelease;
@@ -81,6 +101,7 @@ test('after a landing: no review while the landing and its release are in flight
   assert.equal(p.memo.landing, null);
   await p.cycle(at('2026-12-01T10:00:00Z'), true);
   assert.equal(p.reviews(), 2, 'the first cycle after the landing settled did not review');
+  assert.deepEqual(p.asked, [[], ['O1']], 'the review after the landing looks again at an entry found not measured that day');
   await p.cycle(at('2026-12-01T11:00:00Z'), true);
   assert.equal(p.reviews(), 2, 'a landing is reviewed once');
 });

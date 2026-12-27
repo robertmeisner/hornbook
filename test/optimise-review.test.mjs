@@ -9,6 +9,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { task } from './backlog-helpers.mjs';
 import { events, fresh, optimise } from './backlog-optimisation-helpers.mjs';
 import { optimiseReview, reviewText, settle } from '../src/optimise-review.mjs';
+import { projectIo } from '../src/pump.mjs';
 import { checkPublic } from '../src/public-text.mjs';
 import { statePath } from '../src/names.mjs';
 import { HARNESS_GITIGNORE } from '../src/util.mjs';
@@ -41,17 +42,70 @@ test('1: only the due entry gets one confirmation, with one a -> b per counted c
   const added = events(p.remote).slice(before);
   assert.deepEqual(added.map((e) => [e.event, e.id, e.status, e.date]), [['confirm', 'O1', 'works', '2026-11-15']]);
   assert.equal(added[0].evidence, 'review 2026-11-15: first-pass rate 0.50 -> 0.75; cycle time 30.0h -> 22.5h (14 days each side)');
-  assert.deepEqual(r.counts, { measured: 1, kept: 1, dropped: 0, stillMeasuring: 0, improvementsFiled: 0, draftsWritten: 0 });
-  assert.match(reviewText(r), /measured 1, kept 1, dropped 0, still measuring 0, improvements filed 0, hb drafts written 0$/);
+  assert.deepEqual(r.counts, { measured: 1, kept: 1, dropped: 0, stillMeasuring: 0, notMeasured: 0, improvementsFiled: 0, draftsWritten: 0 });
+  assert.match(reviewText(r), /measured 1, kept 1, dropped 0, still measuring 0, not measured 0, improvements filed 0, hb drafts written 0$/);
 });
 
 test('1: an entry last measured on its full 28-day windows is not measured again', () => {
   const p = fresh();
   add(p, 'Batch the builds', ['--date', '2026-10-01']);
-  optimise(p, ['confirm', 'O1', '--evidence', 'review 2026-10-29: first-pass rate n/a; cycle time n/a (28 days each side)']);
+  optimise(p, ['confirm', 'O1', '--evidence', 'review 2026-10-29: first-pass rate n/a; cycle time 30.0h -> 22.5h (28 days each side)']);
   const before = events(p.remote).length;
   assert.equal(review(p, { now: at('2026-11-30T12:00:00Z'), compare: () => assert.fail('not due') }).counts.measured, 0);
   assert.equal(events(p.remote).length, before);
+});
+
+// DH-3017: a review that could compare nothing.
+const side = (value, n = 5) => ({ value, sampleSize: n });
+const noDifference = (measureId, reason) => ({ measureId, dimensions: {}, before: side(null, 0), after: side(null, 0), difference: null, reason });
+
+test('a review with nothing comparable says why, records nothing and leaves the entry due, also on its full 28 days', () => {
+  const p = fresh();
+  add(p, 'Batch the builds', ['--date', '2026-10-01', '--status', 'works']);
+  // Reviews that measured nothing, one of them on the full windows, count as no review.
+  for (const [day, days] of [['2026-10-15', 14], ['2026-10-29', 28]]) optimise(p, ['confirm', 'O1', '--status', 'unclear', '--date', day, '--evidence', `review ${day}: first-pass rate n/a; cycle time n/a (${days} days each side)`]);
+  const before = events(p.remote).length;
+  const why = (projects) => {
+    const r = review(p, { now: at('2026-11-30T12:00:00Z'), compare: () => ({ projects: [projects] }) });
+    assert.deepEqual(r.counts, { measured: 0, kept: 0, dropped: 0, stillMeasuring: 0, notMeasured: 1, improvementsFiled: 0, draftsWritten: 0 });
+    assert.deepEqual([r.entries[0].id, r.entries[0].before, r.entries[0].status], ['O1', 'works', 'not measured']);
+    assert.ok(reviewText(r).startsWith(`O1 not measured: ${r.entries[0].reason}\nmeasured 0, `), reviewText(r));
+    return r.entries[0].reason;
+  };
+  assert.equal(why({ anchor: { status: 'unavailable', reason: 'no change of that name' } }), 'no change of that name');
+  // Each reason once, from the whole-window rows of the two measures only.
+  assert.equal(why({ comparisons: [noDifference('quality.first_pass_builds', 'mixed cohort'), noDifference('flow.cycle_time', 'mixed cohort'),
+    row('flow.cycle_time', 1, 2, { n: 2 }), noDifference('task.usd', 'not read here')] }), 'mixed cohort; fewer than 3 builds or tasks on a side');
+  assert.equal(why({ comparisons: [] }), 'no build or task was recorded around the change');
+  assert.equal(events(p.remote).length, before, 'a review that measured nothing wrote the log');
+  // One figure settles it as it always did.
+  const real = review(p, { now: at('2026-11-30T12:00:00Z'), compare: report(row('flow.cycle_time', 30 * HOUR, 22.5 * HOUR)) });
+  assert.deepEqual([real.counts.measured, real.counts.stillMeasuring, real.counts.notMeasured, real.entries[0].status], [1, 1, 0, 'unclear']);
+  assert.equal(events(p.remote).at(-1).evidence, 'review 2026-11-30: first-pass rate n/a; cycle time 30.0h -> 22.5h (28 days each side)');
+});
+
+test('an entry found not measured earlier the same day is not compared again, and each new one is told as it is found', () => {
+  const p = fresh();
+  for (const option of ['Batch the builds', 'Cut suite time', 'Run fewer reviews']) add(p, option, ['--date', '2026-11-01']);
+  const compared = [], found = [];
+  const r = review(p, {
+    now: at('2026-11-15T12:00:00Z'), skip: ['O2'], found: (id) => found.push(id),
+    compare(_project, id) { compared.push(id); assert.equal(found.length, compared.length - 1, 'an id was told late'); return { projects: [{ comparisons: [] }] }; },
+  });
+  assert.deepEqual([compared, found], [['O1', 'O3'], ['O1', 'O3']]);
+  assert.equal(r.counts.notMeasured, 3);
+  assert.equal(r.entries.find((e) => e.id === 'O2').reason, 'found earlier today; looked at again tomorrow');
+});
+
+test('the pump\'s own review process takes the ids of that day and tells each new one', async () => {
+  // The real child process: the ids cross to hb optimise review and back.
+  const p = fresh();
+  for (const option of ['Batch the builds', 'Cut suite time']) add(p, option, ['--date', '2026-11-01']);
+  const found = [];
+  const r = await projectIo(p.project, 'claude:coord').optimiseReview(undefined, { skip: ['O1'], found: (id) => found.push(id) });
+  assert.deepEqual(found, ['O2']);
+  assert.deepEqual([r.counts.measured, r.counts.notMeasured], [0, 2]);
+  assert.match(r.entries.find((e) => e.id === 'O1').reason, /earlier today/);
 });
 
 test('2: comparisons settle as works, fails or unclear', () => {
@@ -132,7 +186,7 @@ test('the records are read once per review', (t) => {
   const journal = statePath(p.project, 'runs.jsonl');
   const read = t.mock.method(fs, 'readFileSync');
   const r = review(p, { now: at('2026-11-15T12:00:00Z') });
-  assert.deepEqual(r.entries.map((e) => [e.id, e.status]), [['O1', 'unclear'], ['O2', 'unclear'], ['O3', 'unclear']]);
+  assert.deepEqual(r.entries.map((e) => [e.id, e.status]), [['O1', 'not measured'], ['O2', 'not measured'], ['O3', 'not measured']]);
   assert.equal(read.mock.calls.filter((c) => c.arguments[0] === journal).length, 1);
 });
 

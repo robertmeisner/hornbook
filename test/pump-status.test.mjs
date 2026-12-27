@@ -150,6 +150,27 @@ test('output: a started run, then a landing, and a new pump starts with the last
   assert.equal(s.landingSince, null);
 });
 
+test('restart: the reports asked about and the entries found not measured that day reach the next pump (DH-3017)', async () => {
+  const dir = repo();
+  const NOW = Date.parse('2026-12-01T08:00:00.000Z');
+  const lines = [], skips = [];
+  const io = () => ({
+    ...fakeIo(),
+    waitingReports: () => [{ run: 'retro-9', at: '2026-12-01T06:00:00.000Z', waiting: 1, total: 2 }],
+    optimiseReview(_signal, { skip, found } = {}) {
+      skips.push(skip);
+      found('O3');
+      return { needsCoordinator: [], counts: { measured: 0, kept: 0, dropped: 0, stillMeasuring: 0, notMeasured: 1, improvementsFiled: 0, draftsWritten: 0 } };
+    },
+  });
+  const pump = () => observePump(dir, ACTOR, options({ io: io(), once: true, builds: 0, now: () => NOW, say: (line) => lines.push(line) }));
+  await pump();
+  assert.deepEqual([read(dir).askedReports, read(dir).unmeasured], [['retro-9'], { day: '2026-12-01', ids: ['O3'] }]);
+  await pump();
+  assert.equal(lines.filter((l) => l.includes('delivery report retro-9')).length, 1);
+  assert.deepEqual(skips, [[], ['O3']]);
+});
+
 test('landing and handoff: a moved-origin land keeps landingSince, and the handoff is written before the lock is released', async () => {
   const dir = repo();
   let refreshCalled, refreshDone;

@@ -457,7 +457,7 @@ test('a repaired task that needs a build is named again to the new holder of its
 });
 
 // The requests that concern no task, by the start of their key; every other one names its tasks.
-const WITHOUT_TASK = ['`profile:', '`providers:', 'PLUGINS_BLOCK', '`journal:', '`next:${e', '`retro:', '`start:${RETRO}', '`optimise-review:', '`flow:', '`land:size:', '`land:yes:${JSON', "'land:yes:script'"];
+const WITHOUT_TASK = ['`profile:', '`providers:', 'PLUGINS_BLOCK', '`journal:', '`next:${e', '`retro:', '`start:${RETRO}', '`retro-waiting:', '`optimise-review:', '`flow:', '`land:size:', '`land:yes:${JSON', "'land:yes:script'"];
 // The other sources that hold the words, and why their lines are not the pump's own requests about a task.
 const ELSEWHERE = {
   'pump-requests.mjs': 'a comment', 'waiting.mjs': 'hb watch', 'optimise-review.mjs': 'an optimisation draft, no task', 'pump-handoff.mjs': 'the handover to the next pump, no task',

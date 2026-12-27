@@ -71,4 +71,4 @@ The last run is the newest passed `hornbook-retro` run in the run journal. The c
 
 ### How to use it
 
-When it says Due now, the next pump starts it, or the coordinator runs `hb run hornbook-retro`. Read its proposals and turn the ones worth doing into tasks. To change it, set `deliveryRetro.everyHours`, `deliveryRetro.everyAccepted`, `deliveryRetro.everyLanded` or `deliveryRetro.off` in the project's `hornbook.json`; start one by hand with `hb run hornbook-retro --as <host>:<name>`.
+When it says Due now, the next pump starts it, or the coordinator runs `hb run hornbook-retro`. List its proposals with `hb retro <run-id>`, file the ones worth doing and record a decision for each of the others. To change it, set `deliveryRetro.everyHours`, `deliveryRetro.everyAccepted`, `deliveryRetro.everyLanded` or `deliveryRetro.off` in the project's `hornbook.json`; start one by hand with `hb run hornbook-retro --as <host>:<name>`.

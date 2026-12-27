@@ -4463,9 +4463,9 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
   return line;
 }
 
-// Archon 0.14.0 `workflow abandon` removes the run's worktree with its uncommitted files and keeps only the branch (DH-934).
+// Archon's `workflow abandon` removes the run's worktree with its uncommitted files and keeps only the branch (DH-934).
 // Every message that gives the command says so; each reader of such a message appends the advice text after it.
-export const ABANDON_EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+export const ABANDON_EFFECT = 'Archon\'s workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
 const ADVICE_LIMIT = 4000;
 export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : message);
 
@@ -4589,6 +4589,36 @@ export function abandonAdvice(bin, project, id, env, timeout, { entryLimit } = {
     return { safe: safe && look.safe, text: adviceText(lead, look, wt), delivery };
   } catch (e) {
     return { safe: false, text: adviceText([`hb could not check run ${id}: ${String(e.message).slice(0, 300)}.`], null, wt), delivery };
+  }
+}
+
+// DH-3019: what giving up a cut-off run would lose, said by this hb where the kept copy of an older release answers, which
+// names no ignored file and uncommitted ones only for a build. before is a look ahead of that copy's work, which may still
+// save a build's files. It only reads. '' for a run that is not cut off or loses nothing. Never throws. The text does not
+// begin with `hb: `, because hb pump and hb lane read the last such line as the older copy's reason.
+export function cutOffLoss(project, id, { before = false, timeout = STATUS_READ_MS } = {}) {
+  let wt = '';
+  try {
+    let found;
+    // Read twice: the owner may have finished between the state read and the process check.
+    for (let reads = 0; reads < 2; reads += 1) {
+      found = runHomeFor(project, id, { timeout });
+      if (!found) throw new Error('Archon did not answer about it');
+      if (found.detail.status !== 'running' || !ownerGone(found.detail)) return '';
+    }
+    const { working_path: folder, workflow_name: workflow, metadata, user_message: message } = found.detail;
+    wt = typeof folder === 'string' ? folder : '';
+    if (!wt || !fs.statSync(wt, { throwIfNoEntry: false })) return '';
+    const look = unsavedFiles(project, wt, { timeout });
+    if (look.own || look.safe) return '';
+    const command = before
+      ? `release it with: ${releaseCommand(found.bin, id, { ...archonEnv(found.version), ARCHON_HOME: found.home })}`
+      : `${waitCommand(id)} names the command that gives it up`;
+    const build = currentWorkflow(workflow) === 'hornbook-task' && /^\s*Backlog task \S+ /.test(message ?? '');
+    const lead = before && build ? ['The older hb that goes on from here may still save files inside the task\'s claimed paths.'] : [];
+    return appendAdvice(`files at risk: run ${id} (${workflow}) is marked running but its owner, process ${metadata.execution_owner.pid} on this machine, has gone; ${resumeFirst(id, workflow)}${command}`, adviceText(lead, look, wt));
+  } catch (e) {
+    return `files at risk: hb could not tell what giving up run ${id} would lose: ${String(e.message).replace(/\s+/g, ' ').slice(0, 300)}. Look into its worktree${wt && ` ${wt}`} yourself before you give it up.`;
   }
 }
 

@@ -1,0 +1,179 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { commonDir, isId } from '../lib/cache.mjs';
+import { parseTask, setField, sha256, taskVersion } from '../lib/format.mjs';
+import { parallelSettings, pathHolders, runRows } from '../lib/groom.mjs';
+import { landers } from '../lib/landing-gap.mjs';
+import { fetchLedger, git } from '../lib/ledger.mjs';
+import { MANIFEST_NAMES } from '../lib/names.mjs';
+import { readRunJournal } from '../lib/run-journal.mjs';
+import { liveBranch, makeActor } from '../lib/state.mjs';
+import { ownershipOverlap } from './editing.mjs';
+import { assertTaskTarget, call, decides, LEDGER_COMMIT, listedHeads, load, newReceipt, print, remoteGit, task, write } from '../task.mjs';
+
+// Read the shared attempt before the journal so a handoff to a named run stays visible.
+// Unlike launch recovery this inspection must never settle or remove the attempt.
+function activity(ids) {
+  const common = commonDir(call.project);
+  const busy = new Map(ids.map(id => [id, []]));
+  for (const [id, reasons] of busy) {
+    try {
+      const file = path.join(common, 'hb', `launch-${id.replace(/[^\w.-]/g, '_')}.json`);
+      const attempt = JSON.parse(fs.readFileSync(file, 'utf8'));
+      reasons.push(attempt?.task === id && attempt.workflow ? `pending launch ${attempt.workflow}` : 'unknown launch state');
+    } catch (e) {
+      if (e.code !== 'ENOENT') reasons.push('unknown launch state');
+    }
+  }
+  const { runs, intents } = runRows(readRunJournal(call.primary));
+  for (const id of intents.values()) busy.get(id)?.push('pending delivery launch');
+  for (const [run, state] of runs) {
+    if (state.started && !state.ended) busy.get(state.task)?.push(`run ${run} ${state.paused ? 'paused' : 'unfinished'}`);
+  }
+  return busy;
+}
+
+// Read only the exact workflow head. A destination outside the usual ledger fetch
+// may need its objects, but no tracking ref or FETCH_HEAD needs to move.
+function destination(branch) {
+  const ref = 'refs/heads/' + branch;
+  const unknown = { error: `unknown destination evidence for ${call.route.alias}/${branch}` };
+  const heads = remoteGit(['ls-remote', '--heads'], [ref]);
+  const tip = heads.ok && listedHeads(heads.out).get(ref);
+  if (!tip) return unknown;
+  const local = args => git(call.project, args, { allowFail: true, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } });
+  if (!local(['cat-file', '-e', tip]).ok &&
+      !remoteGit(['fetch', '-q', '--no-tags', '--no-write-fetch-head', '--refmap=', '--recurse-submodules=no'], [ref]).ok) return { tip, ...unknown };
+  const files = local(['ls-tree', '--name-only', tip, '--', ...MANIFEST_NAMES]);
+  const name = MANIFEST_NAMES.find(n => files.out.split('\n').includes(n));
+  if (!files.ok || !name) return { tip, ...unknown };
+  const shown = local(['show', `${tip}:${name}`]);
+  if (!shown.ok) return { tip, ...unknown };
+  let integration;
+  try { integration = JSON.parse(shown.out).integration; } catch { return { tip, ...unknown }; }
+  // Match protectedTarget in src/integrate.mjs on the same manifest as the landing list.
+  const list = integration?.protected;
+  if (list !== undefined) {
+    if (!Array.isArray(list) || list.some(b => typeof b !== 'string' || !b || /[*?[\]]/.test(b)))
+      return { tip, error: 'malformed integration.protected' };
+    if (list.some(b => b.replace(/^refs\/heads\//, '') === branch)) return { tip, error: `${branch} is protected` };
+  }
+  return { tip, actors: landers(shown.out, branch) };
+}
+
+function plan(model, { _: ids, from, to, expectLedger }) {
+  if (model.commit !== expectLedger) throw new Error('stale ledger, preview again with the current revision');
+  if (model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
+  const cards = ids.map(id => task(model, id));
+  const busy = activity(ids);
+  const holders = pathHolders(model), { exclusive } = parallelSettings(model.hb);
+  const dest = destination(to);
+  const tasks = cards.map(({ id, version, meta }) => {
+    const { baseline, integration, dependencies = [] } = meta;
+    const { stage, roles, condition, paused, startHold, groomHold } = model.derived(id);
+    const effective = liveBranch(model.hb, integration);
+    const claim = model.lease(id);
+    const runs = busy.get(id);
+    const reasons = [];
+    if (effective !== integration) reasons.push(`retired target ${integration}`);
+    else if (integration === to) reasons.push('already targeted');
+    else if (integration !== from) reasons.push('different source');
+    if (model.children.has(id)) reasons.push('parent');
+    if (!['IDEA', 'REFINING', 'READY'].includes(stage)) reasons.push(stage);
+    if (groomHold) reasons.push(`groom-hold ${groomHold.reason}`);
+    if (startHold) reasons.push(`start-hold ${startHold.reason}`);
+    if (condition === 'PAUSED') reasons.push(`paused ${paused?.reason ?? ''}`.trim());
+    if (claim) reasons.push(`claimed by ${claim.actor}${claim.expired ? ' (expired)' : ''}`);
+    reasons.push(...runs);
+    const conflicts = holders.filter(h => h.id !== id).flatMap(h => {
+      const overlap = ownershipOverlap(meta.paths ?? [], h.paths, exclusive);
+      return overlap.blocking.length || overlap.shared.length ? [{ task: h.id, ...overlap }] : [];
+    });
+    const move = !reasons.length;
+    const nextStage = move && stage === 'READY' ? 'REFINING' : stage;
+    const proposed = move ? { baseline: baseline === from ? to : baseline, integration: to } : null;
+    const leads = move ? [...roles.coordinator.actors, ...roles.po.actors] : [];
+    const lander = dest.actors?.find(a => !a.startsWith('pool:') && leads.includes(a));
+    const blocker = move && (dest.error || (liveBranch(model.hb, to) !== to ? 'retired destination' : !lander && 'no eligible lander'));
+    const reason = move ? (stage === 'IDEA' ? 'await selection' : 'fresh review and PO approval required') : reasons.join(', ');
+    return { id, version, stage, stored: { baseline, integration }, effective, proposed, nextStage, move, reason,
+      dependencies, conflicts, claim, runs, groomHold, startHold, paused, lander, blocker: blocker || null };
+  });
+  const report = { ledger: model.commit, from, to, remote: call.route.alias, destinationTip: dest.tip ?? null, tasks };
+  return { ...report, digest: sha256(JSON.stringify(report)) };
+}
+
+function describe(report) {
+  const lines = report.tasks.map(t => {
+    const fields = p => `baseline=${p.baseline} integration=${p.integration}`;
+    return [t.id, t.version, t.stage, fields(t.stored), `effective=${t.effective}`,
+      t.move ? `move -> ${fields(t.proposed)} ${t.nextStage}` : 'skip', t.reason, t.blocker,
+      t.lander && `lander=${t.lander}`, t.dependencies.length && `depends on ${t.dependencies.join(',')}`,
+      t.conflicts.length && `conflicts=${JSON.stringify(t.conflicts)}`].filter(Boolean).join(' ');
+  });
+  return [`Ledger ${report.ledger}  ${report.from} -> ${report.remote}/${report.to} ${report.destinationTip ?? 'unknown'}`,
+    ...lines, `Digest ${report.digest}`, report.commit && `Committed ${report.commit}`].filter(Boolean).join('\n');
+}
+
+function changesFor(model, row, actor, reason) {
+  const { id, stage, proposed, stored } = row;
+  decides(model, id, actor, ['po'], 'change the scope of');
+  const card = task(model, id);
+  let text = setField(card.raw, 'integration', proposed.integration);
+  if (stored.baseline !== proposed.baseline) text = setField(text, 'baseline', proposed.baseline);
+  const draft = { taskVersion: taskVersion(parseTask(text)) };
+  const changes = [[card.file, text]];
+  if (stage === 'IDEA') Object.assign(draft, { filed: true, reason });
+  else changes.push(newReceipt('scope-change', id, { reason, regrill: true }, actor, 'po'));
+  changes.push(newReceipt('draft', id, draft, actor, 'drafter'));
+  return changes;
+}
+
+export default {
+  retarget(opts) {
+    const { _: ids, from, to, confirm, reason } = opts;
+    if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => !id || /[*?[\]]/.test(id)))
+      throw new Error('select distinct task IDs explicitly');
+    if (!opts.as || !isId(opts.expectLedger) || opts.ref !== undefined || opts.noFetch || opts.now !== undefined || opts.out !== undefined)
+      throw new Error('use --as ACTOR and --expect-ledger with the full current ledger commit from hb task list --json');
+    for (const branch of [from, to]) {
+      assertTaskTarget('retarget', 'integration', branch);
+      if (branch.startsWith('refs/') || branch === 'HEAD') throw new Error('use a short branch name');
+    }
+    if (from === to) throw new Error('choose different source and destination branches');
+    if (call.manifestError) throw call.manifestError;
+    const actor = makeActor(opts, call.env);
+    if (confirm === undefined) {
+      if (reason !== undefined) throw new Error('--reason requires --confirm');
+      const model = load({ [LEDGER_COMMIT]: fetchLedger(call.project, call.route) });
+      return print(opts, plan(model, opts), describe);
+    }
+    if (!reason?.trim()) throw new Error('confirmation needs --reason');
+    const checked = model => {
+      const report = plan(model, opts);
+      if (report.digest !== confirm) {
+        const skipped = report.tasks.filter(t => !t.move || t.blocker).map(t => `${t.id} ${t.blocker || t.reason}`);
+        throw new Error(['stale plan, preview again', ...skipped].join('; '));
+      }
+      for (const row of report.tasks) if (row.blocker) throw new Error(`${row.id} ${row.blocker}, preview again`);
+      return report;
+    };
+    let report;
+    const result = write(opts, actor, model => {
+      report = checked(model);
+      const moves = report.tasks.filter(t => t.move);
+      if (!moves.length && !opts.dryRun) return null;
+      return {
+        message: `Retarget ${moves.map(t => t.id).join(', ')} from ${from} to ${to}`,
+        changes: moves.flatMap(row => changesFor(model, row, actor, reason)),
+        check(after) {
+          for (const row of moves) if (after.derived(row.id).stage !== row.nextStage) throw new Error(`unexpected stage for ${row.id}`);
+        },
+        beforeSend: () => checked(model),
+        preview: report,
+      };
+    });
+    if (!opts.dryRun && !result.unchanged) report.commit = result.commit;
+    print(opts, report, describe);
+  },
+};

@@ -40,6 +40,7 @@ const DECIDED = 'person words summary source';
 const READS = {
   // setup
   docs: [1, 'commit'], init: [0, 'prefix initialPrefix adopt'], 'role-default': [ANY, `clear channel ${DECIDED}`],
+  retarget: [ANY, 'from to expectLedger confirm reason'],
   set: [2, 'channel minRelease'], redact: [0, 'strings yes'], verify: [0, ''], rejoin: [0, 'trustedSource trustedDestination integration confirm'],
   // no word limit: the import line hb brief prints holds a literal ... for further --stage pairs
   migrate: [ANY, 'manifest stage claim po owner coordinator integration date'],
@@ -120,6 +121,7 @@ function writes(args, older) {
   try { opts = parseTaskArgs(args, older); } catch { return false; }
   const [cmd, sub] = opts._;
   if (opts.help || opts.dryRun) return false;
+  if (cmd === 'retarget') return !older && opts.confirm !== undefined;
   if (cmd === 'rejoin') return opts.confirm !== undefined;
   if (cmd === 'init') return !opts.adopt || opts.prefix !== undefined;
   if (cmd === 'refresh') return !opts.noPush;

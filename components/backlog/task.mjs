@@ -29,6 +29,7 @@ import deliveryCommands from './commands/delivery.mjs';
 import closingCommands from './commands/closing.mjs';
 import readingCommands from './commands/reading.mjs';
 import rejoinCommands from './commands/rejoin.mjs';
+import retargetCommands from './commands/retarget.mjs';
 import logCommands from './commands/log.mjs';
 export { briefOf, delivered, numstatCounts } from './commands/reading.mjs';
 export { handedOverRoleValue, ownershipOverlap } from './commands/editing.mjs';
@@ -888,7 +889,7 @@ export function assertRemoteBranch(branch, source) {
 
 // The commands live in commands/<group>.mjs by what they do (DH-2298). The table keeps the order they had when they
 // lived here; a command a group adds later goes after them.
-const COMMAND_GROUPS = [setupCommands, editingCommands, groomingCommands, deliveryCommands, closingCommands, readingCommands, logCommands, rejoinCommands];
+const COMMAND_GROUPS = [setupCommands, editingCommands, groomingCommands, deliveryCommands, closingCommands, readingCommands, logCommands, rejoinCommands, retargetCommands];
 const ORDER = `docs init role-default new split improvement intake lesson answer goal-fit fixes save edit record
 record-batch findings jev-check adjudicate fast-lane fast-lane-diff interpret recheck-target
 confirm-recheck ready claim next brief start next-step set goals optimise decision heartbeat release
@@ -1008,6 +1009,9 @@ export function sharedNotes(id, shared) {
 }
 
 const HELP = `usage: task.mjs <command> [args]
+  retarget <id>... --from OLD --to NEW --expect-ledger REV --as ACTOR [--json] [--confirm DIGEST --reason R]
+                                       preview idle leaves at the full ledger commit from hb task list --json; confirm as each
+                                       moving task's PO or delegate. Ideas stay ideas. Other moves need fresh review and READY.
   rejoin --trusted-source REMOTE --trusted-destination REMOTE --integration BRANCH --as ACTOR [--confirm DIGEST]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--initial-prefix DH] [--adopt]
@@ -1229,6 +1233,7 @@ Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
 
 // One example for each backlog command a session uses most; help <command> prints it under the command's lines.
 const EXAMPLES = {
+  retarget: 'hb task retarget APP-3 APP-4 --from main --to release/next --expect-ledger REV --as claude:coord --json\nconfirm: hb task retarget APP-3 APP-4 --from main --to release/next --expect-ledger REV --as human:pat --confirm DIGEST --reason "Phase one"',
   start: 'hb task start --as claude:coordinator',
   'next-step': 'hb task next-step APP-3 --as codex:worker-1',
   redact: 'hb task redact --strings private-strings.txt --as claude:coordinator',
@@ -1314,6 +1319,7 @@ function prepare(args, sync) {
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
   const config = workflowConfig(call.project, git);
   call.manifestError = config.manifestError;
+  call.primary = config.primary;
   call.routeMismatch = !!config.routeMismatch;
   // A pinned origin snapshot may be read with GIT_DIR from a folder without .git, as hb clean did before DH-1906.
   const pinnedSnapshot = config.alias === 'origin' && cmd === 'list' && opts.ref && !commonDir(call.project);

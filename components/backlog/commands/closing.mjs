@@ -206,8 +206,9 @@ export default {
     // Read at the commit this write made, not the tracking ref another fetch may have moved since (DH-1864).
     const at = { ...opts, _: [id], [LEDGER_COMMIT]: res.commit };
     commands.status(at);
-    printNext(opts, [id], actor);
-    const short = shortOfDone(load(at).derived(id));
+    const accepted = load(at);
+    printNext(opts, [id], actor, accepted);
+    const short = shortOfDone(accepted.derived(id));
     if (short) throw new Error(short);
   },
 

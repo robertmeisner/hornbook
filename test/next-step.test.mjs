@@ -378,7 +378,7 @@ test('DONE advice matches the explicit builder, environment, pool and accepting 
   assert.ok(accepted.endsWith(doneAdvice(project, null, { as: owner })), accepted);
   const { steps } = task(project, ['next-step', 'DH-2', 'DH-1', 'DH-1', '--json'], { as: builder });
   assert.deepEqual(steps.map(s => s.id), ['DH-2', 'DH-1', 'DH-1']);
-  assert.deepEqual(steps.slice(1).map(s => s.lines), [[named.trim().slice(6)], [named.trim().slice(6)]]);
+  assert.deepEqual(steps.slice(1).map(s => `next: ${s.lines.join('\n')}\n`), [named, named]);
   assert.equal(refs(), before);
   assert.equal(stageOf(project, 'DH-1'), 'DONE');
 });
@@ -396,7 +396,7 @@ test('DONE advice distinguishes pool agents from a human and respects a start ho
   doneAdvice(project, null, { as: builder });
   addReady(project, 'DH-2');
   doneAdvice(project, 'DH-2');
-  doneAdvice(project, null, { as: builder, extra: ['--kind', 'human'] });
+  assert.match(doneAdvice(project, null, { as: builder, extra: ['--kind', 'human'] }), /--as codex:builder --kind human/);
   task(project, ['start-hold', 'DH-2', '--reason', 'wait'], { as: 'claude:coord' });
   doneAdvice(project, null, { as: builder });
 });

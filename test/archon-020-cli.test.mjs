@@ -14,12 +14,12 @@ import { standInSource } from './archon-stand-in.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { writeFile, writeJson, writeJsonAtomic } from '../src/util.mjs';
-import { archonEnv, archonProjects, cancelRun, gone } from '../src/archon.mjs';
+import { archonEnv, archonProjects, cancelRun, gone, runWorkflow } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
 
 const id = '01234567-0000-4000-8000-000000000001';
-const engine = '0.20.0';
+const engine = '0.20.2';
 const platform = process.platform + '-' + process.arch;
 const exe = path.basename(process.execPath);
 const bin = path.join(TEST_TMP, '.dev-harness/tools/archon', engine, exe);
@@ -73,6 +73,8 @@ test('start registers the checkout and passes a flag-only message', async () => 
 test('project list exposes the checkout and base branch to existing callers', () => {
   writeFile(path.join(TEST_TMP, 'registered'), '');
   const [row] = archonProjects(project);
+  assert.deepEqual(row, { id: 'p1', name: 'demo', kind: 'git', key: 'demo', path: project, baseBranch: 'main',
+    default_cwd: project, default_branch: 'main' });
   assert.equal(row.default_cwd, project);
   assert.equal(row.default_branch, 'main');
 });
@@ -253,20 +255,54 @@ test('a failure without a reason names the exit code', async t => {
   assert.equal(code, 1);
   assert.match(output, /^Archon failed: exit code 1$/m);
 });
+const engineDir = 'D:/private-marker/' + 'long path/'.repeat(30) + 'hornbook-engines/0.20.2';
+const rename = `EXDEV: cross-device link not permitted, rename '${engineDir}/staged-source/123' -> '${engineDir}/workspaces/_local/demo/workflow-source/store/abc'`;
+const hint = 'Keep staged-source and the workspace workflow-source/store on the same real volume, even behind junctions';
+function startOptions() {
+  const init = spawnSync('git', ['init', '-q', project], { windowsHide: true });
+  assert.equal(init.status, 0, String(init.stderr));
+  writeJson(path.join(TEST_TMP, 'state.json'), { runs: [] });
+  return { noWorktree: true, actor: 'claude:test', timing: { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 30000 } };
+}
 test('a start that fails says Archon\'s reason', async t => {
-  spawnSync('git', ['init', '-q', project], { windowsHide: true });
-  put(t, 'start.fails', JSON.stringify({ ok: false, error: 'No workflow named demo.\nRun archon workflow list' }));
-  const timing = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 30000 };
-  const { error } = await launchDetached(project, 'demo', 'hello world', { noWorktree: true, actor: 'claude:test', timing });
+  const opts = startOptions();
+  const failed = async message => {
+    put(t, 'start.fails', JSON.stringify({ ok: false, error: message }));
+    return (await launchDetached(project, 'demo', 'hello world', opts)).error;
+  };
+  const error = await failed('No workflow named demo.\nRun archon workflow list');
   assert.match(error, /^Archon exited before naming a run: No workflow named demo\. Run archon workflow list; the run may have started; log: .*last-run-/);
+  for (const other of [rename.replace('staged-source', 'tmp'), rename.replace('EXDEV', 'EPERM')]) {
+    const result = await failed(other);
+    assert.ok(result.startsWith('Archon exited before naming a run: ' + other.slice(0, 300) + '…; the run may have started; log: '), result);
+  }
+  const result = await failed(rename.replaceAll('/', '\\'));
+  assert.ok(result.startsWith('Archon exited before naming a run: ' + hint + '; the run may have started; log: '), result);
+  assert.doesNotMatch(result, /private-marker|cross-device/);
+  fs.unlinkSync(path.join(TEST_TMP, 'start.fails'));
+  put(t, 'refuse', rename);
+  assert.equal((await launchDetached(project, 'demo', 'hello world', opts)).error, 'Archon refused: not_permitted: ' + hint);
 });
 
 test('start refusal exits 2 and preserves its code', async t => {
-  t.after(() => fs.unlinkSync(path.join(TEST_TMP, 'refuse')));
-  writeFile(path.join(TEST_TMP, 'refuse'), '');
+  const opts = startOptions();
+  put(t, 'refuse', '');
   const { code, output } = await launch('run', 'demo', 'hello world');
   assert.equal(code, 2);
   assert.match(output, /Archon refused: not_permitted/);
+  const start = () => runWorkflow(project, 'demo', 'hello world', opts);
+  put(t, 'refuse', rename.replace('workflow-source/store', 'other'));
+  await assert.rejects(start, { message: 'Archon refused: not_permitted' });
+  put(t, 'refuse', rename.replaceAll('/', '\\'));
+  await assert.rejects(start, { message: 'Archon refused: not_permitted: ' + hint });
+  fs.unlinkSync(path.join(TEST_TMP, 'refuse'));
+  put(t, 'start.fails', JSON.stringify({ ok: false, error: { message: rename } }));
+  await assert.rejects(start, error => {
+    assert.match(error.message, /cannot tell which run this was \(0 new runs\); see .*last-run-/);
+    assert.ok(error.message.includes(hint), error.message);
+    assert.doesNotMatch(error.message, /private-marker|cross-device/);
+    return true;
+  });
 });
 
 // A project the engine does not know yet, and the exit codes it gives the next registrations.

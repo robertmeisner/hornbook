@@ -382,6 +382,9 @@ export const withOwner = (model, task, receipt = null) => {
   return task && owner !== (task.meta.owner ?? '') ? { ...task, meta: { ...task.meta, owner } } : task;
 };
 
+// Whether the declared dependencies lead from one task to another: of two tasks that reach each other neither can land.
+export const reaches = (model, from, id, seen = new Set()) => from === id || (!seen.has(from) && !!seen.add(from) && (model.tasks.get(from)?.meta.dependencies ?? []).some((d) => reaches(model, d, id, seen)));
+
 // Parent links from `parent_task_id`. A link to a missing task, a link on a parent loop and a link into one are dropped,
 // so loop members stay leaves; each is a problem for groom. `parentLoops` maps every task of a strongly connected
 // component of the leaf-dependency and parent-child graph that has more than one task and contains a parent to that

@@ -60,7 +60,14 @@ APP-3 adds a retry to `hb deliver`. Its status names the batch baseline `4f1c...
   { "id": "F1", "severity": "blocker", "text": "src/deliver.mjs:212 pushes before the journal records the attempt; a crash between them makes a rerun push a second time. Record first, push second, and test a rerun after the push." } ] }
 ```
 
-`hb task record APP-3 review --file review.json --as claude:reviewer-1` prints `recorded review for APP-3` and the next step.
+`hb task record APP-3 review --file review.json --as claude:reviewer-1` prints these lines before the next step.
+
+```text
+recorded review for APP-3
+receipt: receipts/APP-3/20261228T095323249Z-review-c9a4a021.json
+```
+
+Pass the path after `receipt:` and the finding ID `F1` to the coordinator. With `--json`, read the path from `receipt`.
 
 ## Refusals and gates you will meet
 

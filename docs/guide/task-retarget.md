@@ -1,0 +1,35 @@
+# Hornbook guide: Move selected tasks to a new integration branch
+
+When a team switches branches in phases, leave active work on its approved branch. Use `hb task retarget` to preview a list of idle tasks and move the eligible ones in one ledger commit. The command leaves the [default for new tasks](tasks.md#everyday-use), roles, landing permissions and code branches alone.
+
+## Preview a phase
+
+Run `hb task list --json` and copy the full `ledger` value into the command in place of `REV`. Name every task in this phase. Wildcards are refused. Parents, children and dependents never join the selection automatically.
+
+```sh
+hb task retarget APP-3 APP-4 --from main --to release/next --expect-ledger REV --as claude:coord --json
+```
+
+Omit `--json` for one line per task. Check the version, stored baseline and integration, effective target, proposed fields and next stage. Dependencies and path conflicts help you plan the order of work. They do not prevent a move or waive later claim checks.
+
+- **Move** applies to an idle leaf at IDEA, REFINING or READY whose stored and effective integration both match `main`. A baseline of `main` moves too. A separate starting point stays exactly as recorded. Leave a task out if it should still land on the old branch.
+- **Skip** explains an existing destination, another source, a retired target, a parent, a hold, a pause, a claim (even an expired lease), an unfinished run or launch, or a later or closed stage. Keep work on hold until its original reason is resolved.
+- **Blocker** on any proposed move stops the whole write. Check the destination head on the workflow remote, including a [private route](tasks.md#private-workflow-remote). Its manifest must be readable, protection must be valid and permit the branch, and [the landing list](landing-gap.md) must name a coordinator or product owner (PO) in force on **each** moving task. Recorded delegates count. Pools do not.
+
+## Confirm the reviewed list
+
+Give the PO the preview, including its task order, branch names, full ledger revision and `digest`. Replace `REV` and `DIGEST` with those exact values. The person or agent confirming needs PO authority on every proposed move, directly or through recorded delegation. The digest identifies the plan and grants no permission.
+
+```sh
+hb task retarget APP-3 APP-4 --from main --to release/next --expect-ledger REV --as human:pat --confirm DIGEST --reason "Phase one"
+```
+
+Add `--dry-run` to check the write without committing. A changed selection, ledger revision, destination tip or launch can invalidate the preview. If refused, inspect the reason and start again with a fresh list and preview. No moves means no commit. The command starts no workflows.
+
+## Check the result and continue
+
+Read `hb task list --json` again. Repeat the preview with the new revision. Moved tasks now show as already targeted. Check each with `hb task status APP-3` and `hb task history --task APP-3`, substituting its ID.
+
+An idea stays at IDEA until selected for refinement. A REFINING or READY task receives a scope change requesting a new groom and a draft of the new version. It needs fresh independent review and PO approval before READY. A parent's or dependent's displayed stage can follow the change without a new target or receipt. Preview the next phase separately.
+
+On installations without this command, follow the [single-task correction procedure](landing.md#correcting-a-tasks-integration-target). For an approved task the PO or delegate records a scope change with `--regrill`, edits and saves the task, then obtains fresh review and READY approval. Preserve any distinct baseline.

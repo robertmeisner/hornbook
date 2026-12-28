@@ -114,6 +114,15 @@ test('a candidate with the same reader files derives no stage; one changed byte 
   task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   task(p, ['new', 'A task'], { as: 'claude:coord' });
   task(p, ['new', 'Another task'], { as: 'claude:coord' });
+  const coord = { as: 'claude:coord' };
+  task(p, ['new', 'Two findings'], coord);
+  task(p, ['new', 'Unchanged'], coord);
+  for (const id of ['DH-2', 'DH-3']) refine(p, id, coord.as);
+  task(p, ['groom-hold', 'DH-2', '--reason', 'wait'], coord);
+  const file = path.join(tmp(), 'grill.json');
+  writeJson(file, { findings: ['F1', 'F2'].map(id => ({ id, severity: 'blocker', text: 'fix' })) });
+  task(p, ['record', 'DH-3', 'grill', '--file', file], { as: 'claude:reviewer' });
+  const receipt = task(p, ['history', '--task', 'DH-3', '--json']).history.find(r => r.type === 'grill').receipt;
   fs.rmSync(derived, { force: true });
   await check(p, candidate({}, dir));
   assert.deepEqual(calls(derived), [], 'the same reader files derive no stage');
@@ -122,7 +131,29 @@ test('a candidate with the same reader files derives no stage; one changed byte 
   const byReader = new Map();
   for (const [url, id] of calls(derived).map((line) => line.split(' '))) byReader.set(url, new Set([...(byReader.get(url) ?? []), id]));
   assert.equal(byReader.size, 2, 'both readers derive');
-  for (const ids of byReader.values()) assert.deepEqual([...ids].sort(), ['DH-1', 'DH-2']);
+  for (const ids of byReader.values()) assert.deepEqual([...ids].sort(), ['DH-1', 'DH-2', 'DH-3', 'DH-4']);
+
+  const changed = candidate({ 'lib/state.mjs': swap('return deriveTaskOnce(model, id, ...rest);', `
+    const d = deriveTaskOnce(model, id, ...rest);
+    if (id === 'DH-1') d.stage = 'READY';
+    if (id === 'DH-2') delete d.groomHold;
+    if (id === 'DH-3') d.open.task = d.open.task.filter(f => f.finding !== 'F2');
+    return d;`) }, dir);
+  await assert.rejects(check(p, changed), /backlog task DH-1: active stage \w+, candidate stage READY/);
+  let changes;
+  await assert.doesNotReject(async () => { changes = await checkLedger(p, readActive(p), changed, { preview: true }); });
+  assert.deepEqual(changes.map(c => c.id), ['DH-1', 'DH-2', 'DH-3']);
+  assert.equal(changes[0].direction, 'advance');
+  assert.ok(changes[1].before.groomHold);
+  assert.equal(changes[1].after.groomHold, null);
+  for (const { before, after } of changes.slice(1)) assert.deepEqual([before.stage, after.stage], ['REFINING', 'REFINING']);
+  assert.deepEqual(changes[2].findings, [{ ref: receipt + '#F2', change: 'no longer blocking' }]);
+  const { formatChanges } = await import('../src/upgrade-impact.mjs');
+  const text = formatChanges(changes);
+  assert.match(text, /DH-1 .* -> READY/);
+  assert.match(text, /DH-2 REFINING -> REFINING.*groom/);
+  assert.ok(text.includes(receipt + '#F2'));
+  assert.doesNotMatch(text, /#F1|DH-4/);
 });
 
 test('a task list that cannot be read stops a candidate with the same reader files and leaves the files as they were', async () => {

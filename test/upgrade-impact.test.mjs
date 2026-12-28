@@ -266,6 +266,62 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   assert.equal((await previewUpgrade(fresh)).status, 'no backlog');
 });
 
+test('evidence cut at the task tip hides no advance, and a cut below the task still allows an answer', async () => {
+  const { project: p, head, receipt } = await reviewed();
+  const base = git(p, 'rev-parse', head + '~1');
+  const record = (type, body, as) => task(p, ['record', 'DH-1', type, '--file', writeJsonFile(tmp(), type + '.json', body)], { as });
+  // Only a recheck needs Git to place it on the branch, so its finding is the one a cut can hide.
+  record('adjudication', { subject: 'code', dispositions: ['F1', 'F2', 'F3'].map(finding => ({ receipt, finding, disposition: 'rejected', reason: 'not needed' })) }, 'claude:coord');
+  record('recheck', { subject: 'code', head, coverage: [], findings: [{ id: 'S1', severity: 'should', text: marker }] }, 'claude:reviewer');
+  const recheck = task(p, ['history', '--task', 'DH-1', '--json']).history.find(r => r.type === 'recheck').receipt;
+  const tip = commitOnTaskBranch(p, 'DH-1');
+  record('review', { base, head: tip, findings: [] }, 'claude:reviewer');
+  git(p, 'checkout', '-q', 'main');
+  git(p, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const full = await previewUpgrade(p);
+  assert.deepEqual(full.changes?.map(c => [c.before.stage, c.after.stage, c.advancesWhileClaimed, c.findings.map(f => f.ref)]),
+    [['REVIEW', 'VERIFY', true, [recheck + '#S1']]], full.reason);
+  const cut = commit => fs.writeFileSync(path.join(p, '.git/shallow'), git(p, 'rev-parse', commit) + '\n');
+  cut(tip);
+  const hidden = JSON.parse(cli(p, ['--preview', '--json'], 1));
+  assert.deepEqual([hidden.status, hidden.reason, hidden.changes], ['unavailable', 'history unavailable', []]);
+  assert.deepEqual(hidden.gaps.map(g => [g.id, g.before.stage, g.after.stage]), [['DH-1', 'VERIFY', 'VERIFY']]);
+  cut(base);
+  assert.deepEqual(await previewUpgrade(p), full);
+});
+
+test('evidence from each kind of ancestry question counts only when no cut can hide the other answer', () => {
+  const p = tmp();
+  git(p, 'init', '-q');
+  const tree = git(p, 'mktree', '--missing');
+  const commit = (name, ...parents) => git(p, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit-tree', tree, '-m', name, ...parents.flatMap(c => ['-p', c]));
+  const root = commit('root'), base = commit('base', root), main = commit('main', base), side = commit('side', base), merge = commit('merge', side, main);
+  const alone = commit('alone');
+  const d = { id: 'DH-1', stage: 'VERIFY', claim: null, inputs: {}, gates: [], open: { task: [], code: [], owed: [] } };
+  const gaps = (cuts, ask) => {
+    fs.writeFileSync(path.join(p, '.git/shallow'), cuts.map(c => c + '\n').join(''));
+    const model = { tasks: new Map([['DH-1', {}]]), ask: state.asker(p) };
+    const tasks = deriveFacts({ deriveTask: m => { ask(m.ask); return d; } }, model, p, false);
+    return compareTasks(p, tasks, tasks, new Set()).gaps.map(g => g.reason);
+  };
+  const missing = ['history unavailable'];
+  for (const [name, cuts, ask, expected] of [
+    ['ancestor, descendant cut', [side], a => assert.equal(a.isAncestor(base, side), false), missing],
+    ['ancestor, both cut below', [base], a => assert.equal(a.isAncestor(main, side), false), []],
+    ['ancestor, cut elsewhere', [merge], a => assert.equal(a.isAncestor(main, side), false), []],
+    ['ancestor, real root', [side], a => assert.equal(a.isAncestor(base, alone), false), []],
+    ['ancestor, found', [base], a => assert.equal(a.isAncestor(base, merge), true), []],
+    ['merge base, one side cut', [side], a => assert.equal(a.mergeBase(main, side), null), missing],
+    ['merge base, other side cut', [main], a => assert.equal(a.mergeBase(main, side), null), missing],
+    ['merge base, both cut below', [base], a => assert.equal(a.mergeBase(main, side), base), []],
+    ['merge base, one contains the other', [main], a => assert.equal(a.mergeBase(side, merge), side), []],
+    ['count, start cut', [main], a => assert.equal(a.revCount(main, base), 2), missing],
+    ['count, cut below', [base], a => assert.equal(a.revCount(base, side), 1), []],
+    ['line, cut inside', [side], a => assert.equal(a.firstParents(base, merge).length, 2), missing],
+    ['line, cut below', [base], a => assert.equal(a.firstParents(base, merge).length, 2), []],
+  ]) assert.deepEqual(gaps(cuts, ask), expected, name);
+});
+
 test('only tasks finished on both sides can omit missing evidence', () => {
   const task = stage => ({ facts: { stage }, blocking: new Set(), commits: new Set() });
   const absent = 'f'.repeat(40);

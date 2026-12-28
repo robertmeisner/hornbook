@@ -202,6 +202,8 @@ test('replacement attempt cannot use a foreign pass or give up a retained checko
 test('replacement attempt no longer needed for a settled task', () => {
   const f = fixture(), s = f.build(1);
   f.save();
-  git(f.remote, 'fetch', '-q', fixtures.at('DONE').remote, 'refs/heads/hb/*:refs/heads/hb/*');
-  assert.ok(f.plan().remove.some(i => i.path === s.wt));
+  git(f.remote, 'fetch', '-q', fixtures.at('DONE').remote, 'refs/heads/hb/*:refs/heads/hb/*', '+refs/heads/main:refs/heads/main');
+  const plan = f.plan();
+  assert.equal(task(f.p, ['status', id, '--ref', 'origin/hb/backlog', '--json']).stage, 'DONE');
+  assert.ok(plan.remove.some(i => i.path === s.wt), JSON.stringify(plan.keep));
 });

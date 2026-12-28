@@ -7,6 +7,7 @@ import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, 
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
 import { failedStep, nothingToContinue, stoppedContinuation, unjudgedBuild } from '../components/backlog/lib/continuation.mjs';
+import { codexRefresh } from '../components/backlog/lib/codex-refresh.mjs';
 import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
@@ -613,14 +614,21 @@ export async function deliver(project, id, actor, {
     // a review, and a check red in the last gate. The step tells them apart, because the record keeps only a part of a long error.
     const laneEnded = (res) => isFastLaneStop(res, res.verdict)
       || /^(?:implement failed: .* exceeded max iterations|implement-continue-check failed|save-review-r\d+ failed|final-gate failed: check )/.test(failedStep(res));
-    // Work that only the same run can take further ends the call with the command that does so; a new run builds again.
-    const sameRun = (res) => {
+    // The source run of this call, once it reached VERIFY: under admission auto the call goes on into the integration.
+    let source = null;
+    const sourceStop = () => {
+      const refresh = codexRefresh(source);
+      if (refresh) source = refresh.source;
+      if (source.operatorStop) return operatorRefusal(source);
       // A run held for another account after a usage limit refuses hb run --resume; its hold names the handoff.
-      if (res.recorded?.custody) return stop(res.recorded.held, state, { source: res, nextAction: `hb run --handoff ${res.run} --as ${actor}` });
-      const unjudged = unjudgedBuild(res);
+      if (source.recorded?.custody) return stop(source.recorded.held, state, { source, nextAction: `hb run --handoff ${source.run} --as ${actor}` });
+      if (refresh && source.status === 'failed' && !source.stopped && !source.providerRefusal && !source.providerCredits) {
+        return stop(refresh.reason, state, { source, nextAction: refresh.nextAction });
+      }
+      const unjudged = unjudgedBuild(source);
       if (!unjudged) return null;
-      const nextAction = `hb run --resume ${res.run} --as ${actor}`;
-      return stop(`source run ${res.run} finished its build, but ${unjudged}. Fix that, then run ${nextAction}: it goes on with this run and does not build again`, state, { source: res, nextAction });
+      const nextAction = `hb run --resume ${source.run} --as ${actor}`;
+      return stop(`source run ${source.run} finished its build, but ${unjudged}. Fix that, then run ${nextAction}: it goes on with this run and does not build again`, state, { source, nextAction });
     };
     const notReady = (st) => st.status.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
     const onlyApproval = (st) => notReady(st).length === 1 && notReady(st)[0] === 'no PO approval for the current version';
@@ -723,8 +731,6 @@ export async function deliver(project, id, actor, {
     if (['READY', 'IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
       try { readRunJournal(project); } catch (error) { return stop(error.message, state); }
     }
-    // The source run of this call, once it reached VERIFY: under admission auto the call goes on into the integration.
-    let source = null;
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
     const launchOptions = (rows) => ({ task: id, actor, onNamed: building, namingMs: NAMING_MS,
@@ -859,8 +865,7 @@ export async function deliver(project, id, actor, {
         }
         source = await resumeRun(continued.run, 'source run');
         state = read();
-        if (source.operatorStop) return operatorRefusal(source);
-        const ended = sameRun(source) ?? resumedFindings(source);
+        const ended = sourceStop() ?? resumedFindings(source);
         if (ended) return ended;
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.stage === 'VERIFY') {
           if (!auto(state) && !buildOnly) return { outcome: 'admission-required', task: id, source, status: state.status,
@@ -895,8 +900,7 @@ export async function deliver(project, id, actor, {
         const before = { stage: state.status.stage, version: state.show.version };
         source = await resumeSource(attempt.run);
         state = read();
-        if (source.operatorStop) return operatorRefusal(source);
-        const ended = sameRun(source) ?? resumedFindings(source);
+        const ended = sourceStop() ?? resumedFindings(source);
         if (ended) return ended;
         if (!goingOn(source) && state.status.stage === before.stage && state.show.version === before.version)
           return startOver(`resumed source run ${source.run} changed nothing${source.message ? ` (${source.message})` : ''}${failure(source)}`);
@@ -931,8 +935,7 @@ export async function deliver(project, id, actor, {
         source = await launch(project, 'hornbook-task', '', launchOptions(rows));
       }
       state = read();
-      if (source.operatorStop) return operatorRefusal(source);
-      const ended = sameRun(source);
+      const ended = sourceStop();
       if (ended) return ended;
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {

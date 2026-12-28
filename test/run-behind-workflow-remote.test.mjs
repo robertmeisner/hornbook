@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, makeProject, writeJsonFile } from './backlog-helpers.mjs';
+import { activation, groomCli } from './groom-preflight-fixture.mjs';
+import { git, makeProject, refine, task, writeJsonFile } from './backlog-helpers.mjs';
 import { runRoute } from '../src/archon.mjs';
 import { releaseOrder } from '../src/changes.mjs';
 // A namespace, so the reproduction reaches its assertions on code that lacks the new check.
@@ -60,6 +61,26 @@ test('private route admits: origin holds an older release with unrelated history
   const check = session.integrationRelease(p, 'main', 'r1', ME, route);
   assert.equal(check.behind, null);
   assert.match(check.line, /^integration release: this checkout holds r1 and is not behind hb-private\/main \(r1 at [0-9a-f]{7,}\)$/);
+
+  const preview = groomCli(p, 'r1', { privateRoute: true });
+  git(p, 'push', '-q', REMOTE, 'main');
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'Private task'], { as: 'claude:coord' });
+  git(p, 'checkout', '-qb', 'target');
+  activation(p, 'private');
+  git(p, 'push', '-q', REMOTE, 'target');
+  git(p, 'push', '-q', 'origin', 'main:refs/heads/target');
+  git(p, 'checkout', '-q', 'main');
+  refine(p, 'DH-1', 'claude:coord', { integration: 'target' });
+  const admitted = preview();
+  git(p, 'checkout', '-qb', 'next');
+  activation(p, 'r2');
+  git(p, 'push', '-q', REMOTE, 'next:refs/heads/main');
+  git(p, 'checkout', '-q', 'main');
+  const behind = preview({ json: true, ok: false });
+  assert.match(behind, /unmet: integration release: this checkout is behind hb-private\/main.*r2/);
+  assert.match(admitted, /integration release: .*hb-private\/main/);
+  assert.match(admitted, /groom source: hb-private\/target .*release private .*verified/);
 });
 
 test('private route behind: the private main is one activation ahead, and the refusal says where and what', () => {

@@ -1318,14 +1318,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const report = preflightReport(project, args[0], {
           task: target.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: target.message, noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary, overrideQuota: opts['override-quota'], profile: opts.profile,
         });
-        // The launch's behind check, read only, so text and JSON say what a launch would compare (DH-2420).
+        // Compare the checkout separately, ahead of the task source and any multi-line refusal.
+        const at = report.lines.findIndex((l) => /^(?:groom source|build source|unmet): /.test(l));
+        const insert = (line) => report.lines.splice(at < 0 ? report.lines.length : at, 0, line);
         try {
           const { behind, line } = integrationRelease(project, integrationBranch(project), readActive(project).release, invocationGate?.identity ?? thisHb(), runRoute(project));
-          // Before the first unmet line, whose message may run over several lines.
-          const at = report.lines.findIndex((l) => l.startsWith('unmet: '));
-          if (line) report.lines.splice(at < 0 ? report.lines.length : at, 0, line);
+          if (line) insert(line);
           if (behind) report.ok = false;
-        } catch (err) { report.lines.push(`unmet: integration release: ${err.message}`); report.ok = false; }
+        } catch (err) { insert(`unmet: integration release: ${err.message}`); report.ok = false; }
         if (opts.json) console.log(JSON.stringify(report));
         else for (const line of report.lines) console.log(line);
         if (!report.ok) process.exitCode = 1;

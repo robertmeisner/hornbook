@@ -9,7 +9,8 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
+import { writeFile } from '../src/util.mjs';
+import { checkTaskBranch, preflightReport, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
 import { fixtures, snapshot } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -191,6 +192,12 @@ const MERGE = ['git fetch origin', `git worktree add --detach ${tmp} origin/${BR
 const REFRESH = `hb task refresh ${ID} --as ${ACTOR}`;
 const RESTART = [`hb task release ${ID} --reason "stale harness branch" --as ${ACTOR}`, `hb task claim ${ID} --as ${ACTOR}`];
 
+function buildPreview(project) {
+  writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'),
+    'name: hornbook-task\nnodes:\n  - id: gather\n    bash: echo hi\n');
+  return preflightReport(project, 'hornbook-task', { task: ID, actor: ACTOR, env: { HB_HOME: home } });
+}
+
 test('a stale task branch with no own commits offers release-and-claim-again before the merge route', () => {
   const { project } = setup();
   const msg = refusal(() => stale(project));
@@ -208,6 +215,11 @@ test('a stale task branch with no own commits offers release-and-claim-again bef
   assert.match(msg, /leave this checkout's branch and files unchanged/);
   assert.match(msg, new RegExp(`resolve and commit it in ${tmp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, then continue with the push`));
   assert.deepEqual(commands(msg), [...RESTART, REFRESH, ...MERGE]);
+  const report = buildPreview(project);
+  assert.equal(report.ok, false);
+  assert.ok(report.lines.at(-1).includes(REFRESH) && report.lines.at(-1).endsWith(POINTER), report.lines.join('\n'));
+  assert.equal(refreshCalls(project), 0);
+  assert.match(report.lines.join('\n'), /build source: origin\/hb\/task\/.*release rel-A .*activation unknown/);
 });
 
 test('a stale task branch with its own commits gets only the merge route', () => {
@@ -582,6 +594,16 @@ test('matching releases pass with the task message, the task branch as base and 
   assert.match(message, new RegExp(`^Backlog task ${ID} \\(version f{12}\\): Stub task`));
   // The review range line follows the batch baseline line and names the integration branch.
   assert.match(message, /\nBatch baseline: [0-9a-f]{40}\nReview range: origin\/main\.\.\.HEAD\n/);
+  git(fx.other, 'checkout', '-q', 'main');
+  ledger(fx.other, 'rel-C');
+  commit(fx.other, 'Advance integration after claim');
+  git(fx.other, 'push', '-q', 'origin', 'main');
+  const report = buildPreview(fx.project);
+  const output = report.lines.join('\n');
+  assert.equal(report.ok, true, output);
+  assert.ok(output.includes(`build source: origin/${BRANCH} at ${fx.b.slice(0, 10)}`), output);
+  assert.match(output, /build source: .*release rel-B .*activation unknown/);
+  assert.ok(output.includes(`target origin/main, claim baseline ${fx.a}`), output);
   // A named integration branch is returned as it is, and an absent one is refused.
   fx = setup({ integration: 'release' });
   git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`, 'main:refs/heads/release');

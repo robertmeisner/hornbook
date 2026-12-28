@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { maskValue } from '../lib/private-email.mjs';
-import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, normativeValues, openQuestions, parseTask, runBudget, sizeWord, taskCheckFinding, taskVersion, withExactWords } from '../lib/format.mjs';
+import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, normativeValues, openQuestions, parseTask, proposalRoleProblem, runBudget, sizeWord, taskCheckFinding, taskVersion, withExactWords } from '../lib/format.mjs';
 import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, adviceText, approvingVerdict, channelOption, countedReceipts, decider, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
+import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, adviceText, approvingVerdict, channelOption, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
@@ -148,11 +148,10 @@ function appendSection(raw, key, content) {
 
 // A groomed proposal's normative sections and fields, and nothing else: title, status, summary, notes and questions
 // stay the task's own.
-function applyProposal(raw, proposalText) {
-  const parsed = parseTask(proposalText);
-  let text = raw;
+function applyProposal(task, proposalText, parsed) {
+  let text = task.raw;
   for (const key of NORMATIVE_SECTIONS) text = setSection(text, key, sectionInner(proposalText, key) ?? '');
-  for (const key of NORMATIVE_FIELDS) text = setMetaField(text, key, parsed.meta[key]);
+  for (const key of NORMATIVE_FIELDS) if (parsed.meta[key] !== task.meta[key]) text = setMetaField(text, key, parsed.meta[key]);
   return text;
 }
 
@@ -413,7 +412,11 @@ export default {
       if (batch.proposal) {
         const t = task(model, batch.proposal.task);
         const content = batch.proposal.content.replace(/\r\n/g, '\n');
-        const final = taskVersion(parseTask(content));
+        const proposed = parseTask(content);
+        const final = taskVersion(proposed);
+        if (t.version !== final && t.version !== batch.proposal.expectVersion) throw new Error(`${t.id} changed since the run loaded it; proposal refused`);
+        const problem = proposalRoleProblem(t.meta, effectiveRoles(model, t), proposed.meta);
+        if (problem) throw refuse(`${t.id}: ${problem}; proposal refused`);
         // The card as the run loaded it; a proposal of an older hb has none and is recorded without the join.
         const { loaded } = batch.proposal;
         if (t.version === final) {
@@ -423,7 +426,7 @@ export default {
           if (batch.note) text = applyNote(applyQuestions(t.raw, content, loaded), batch.note);
           else if (first) text = mergeCard(loaded, t.raw, content);
           if (text !== t.raw) changes.push([t.file, text]);
-        } else if (t.version === batch.proposal.expectVersion) {
+        } else {
           // A groomed proposal changes the version of a task someone holds a claim on only when hb admitted the run with
           // --claimed from the task's coordinator or PO (the run message names who); otherwise the whole batch is refused.
           // It is never silent: one dated line in Implementation Notes names the claimant, who passed --claimed, both
@@ -436,15 +439,13 @@ export default {
           if (claimant) groomedWhileClaimed = `${t.id} was groomed while claimed by ${claimant}, on --claimed from ${by}: task version ${t.version.slice(0, 12)} to ${final.slice(0, 12)}, run ${batch.proposal.run ?? 'unknown'}`;
           const noted = (text) => (claimant ? appendNote(text, `- ${new Date(batchTime).toISOString().slice(0, 10)}: ${groomedWhileClaimed}`) : text);
           if (batch.note) {
-            const applied = applyProposal(t.raw, content);
+            const applied = applyProposal(t, content, proposed);
             if (taskVersion(parseTask(applied)) !== final) throw new Error(`${t.id}: applying the proposal would not reproduce version ${final}; proposal refused`);
             const text = noted(applyNote(applyQuestions(applied, content, loaded), batch.note));
             if (text !== t.raw) changes.push([t.file, text]);
           } else {
             changes.push([t.file, noted(loaded ? mergeCard(loaded, t.raw, content) : content)]);
           }
-        } else {
-          throw new Error(`${t.id} changed since the run loaded it; proposal refused`);
         }
       }
       // The facts a caller checked (batch.expect: task -> { version, batchBaseline, reviewedHead }) must still hold in this

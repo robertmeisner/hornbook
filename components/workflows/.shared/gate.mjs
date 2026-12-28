@@ -2891,7 +2891,7 @@ const DEFAULT_PERMISSIONS = "ordinary local implementation and the project's che
 // Each round starts when a proposal passes the format check; reviews of that round attach to it.
 async function proposal(outDir, raw) {
   const n = roundCall('check-proposal', raw);
-  const { parseTask, taskVersion, proposalProblems, setField, dropHintLines } = await format();
+  const { parseTask, taskVersion, proposalProblems, proposalRoleProblem, setField, dropHintLines } = await format();
   const task = readJson(path.join(outDir, 'task.json'));
   budgetOf(outDir);
   const file = path.join(outDir, 'proposal.md');
@@ -2916,7 +2916,8 @@ async function proposal(outDir, raw) {
     fs.writeFileSync(file, text);
   }
   if (parsed.meta.id !== task.id) die(`proposal.md has id ${parsed.meta.id}, expected ${task.id}`);
-  if (parsed.meta.po !== task.meta.po || parsed.meta.owner !== task.meta.owner) die('the proposal must keep the task\'s po and owner');
+  const problem = proposalRoleProblem(task.meta, task.roles, parsed.meta);
+  if (problem) die(problem);
   // A proposal that would lose text when read back is refused before anything is written.
   const problems = proposalProblems(text);
   if (problems.length) die(`proposal.md refused: ${problems.join('; ')}`);

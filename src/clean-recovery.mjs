@@ -27,6 +27,14 @@ function artifact(dir, name) {
 export function recoveryCheck(project, { ledger, runs, holds, key, foreign, ownerProblem }) {
   const same = (a, b) => typeof a === 'string' && typeof b === 'string' && key(a) === key(b);
   const tasks = new Map();
+  const byRun = Map.groupBy(runs, r => r.id);
+  let rows, historyOf, launches, damaged;
+  function load() {
+    try { rows = readRunJournal(project); }
+    catch { rows = journalLines(project); damaged = true; }
+    historyOf = Map.groupBy(rows, row => row.run);
+    launches = Map.groupBy(rows.filter(row => row.run && build(row.workflow) && row.deliveryLaunch?.branch), row => row.deliveryLaunch.branch);
+  }
   function taskAt(id) {
     if (!ledger || !id) return null;
     if (!tasks.has(id)) {
@@ -43,11 +51,11 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
   // delivery cannot release the earlier checkout, even if Archon already says completed.
   function settled(row) {
     const { run, deliveryLaunch: proof } = row;
-    const listed = runs.filter(other => other.id === run);
+    const listed = byRun.get(run) ?? [];
     const next = listed[0];
     if (listed.length !== 1 || next.status !== 'completed' || !build(next.workflow_name) || taskIdInRun(next.user_message) !== proof.task
       || foreign(next) || ownerProblem(next) || holds.some(h => h.run === run || h.branch === proof.branch || same(h.workingPath, next.working_path))) return false;
-    const history = rows.filter(item => item.run === run);
+    const history = historyOf.get(run);
     if (history.find(item => item.deliveryLaunch) !== row) return false;
     const last = history.findLast(item => item.verdict || item.retired || item.recovery || item.deliveryLaunch);
     if (settledRunLine(last)?.verdict !== 'passed' || !Number.isFinite(Date.parse(last.at)) || last.stopped || last.outcome
@@ -63,10 +71,9 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
       && !quotaCustodyRefusal(project, run, { settlement: true });
   }
 
-  let rows;
   function reason(wt, r) {
     const run = r.id;
-    const history = rows.filter(row => row.run === run);
+    const history = historyOf.get(run) ?? [];
     const launch = history.findLast(row => build(row.workflow) && row.deliveryLaunch)?.deliveryLaunch;
     const dir = history.findLast(row => row.artifacts)?.artifacts;
     const listed = listedArtifactsOf(r);
@@ -74,12 +81,16 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     const stop = artifact(artifacts, 'implement-stop');
     const diagnostic = artifact(artifacts, 'implement-diagnostic');
     const record = artifact(artifacts, 'run-record');
-    const id = taskIdInRun(r.user_message) ?? launch?.task ?? record?.provenance?.criteriaSnapshot?.id ?? taskIdInRun(record?.provenance?.task);
+    const named = taskIdInRun(r.user_message);
+    const id = launch?.task ?? named ?? record?.provenance?.criteriaSnapshot?.id ?? taskIdInRun(record?.provenance?.task);
     const prefix = `coordinator recovery for ${id ?? 'unknown task'}, run ${run}`;
     const inspect = why => `${prefix}: ${why}. Inspect the run journal and original artifacts before continuing`;
     const signal = stop || diagnostic === unreadable || diagnostic?.coordinatorItems || diagnostic?.pendingDecision
       || history.some(row => row.stopCause === 'question') || record?.problems?.some(p => /^review not started: coordinator/.test(p));
+    if (launch && dir && listed && !same(dir, listed)) return inspect('the journal and run listing name different artifacts');
     if (!signal && (!launch || diagnostic || !history.some(row => row.verdict === 'blocked'))) return null;
+    if (damaged) return inspect('run journal proof is unavailable');
+    if (named && named !== id) return inspect('task and launch disagree');
     const show = taskAt(id);
     if (!show) return inspect('current claim evidence is unavailable');
     const { version, derived, interpretations = [] } = show;
@@ -93,31 +104,32 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     const matches = proof => proof?.task === id && proof.version === version && proof.actor === actor
       && proof.claimReceipt === claim.receipt && proof.claimBaseline === claim.baseline && proof.branch && proof.baseline && proof.release;
     if (!matches(launch)) return inspect('managed launch or claim proof is missing or inconsistent');
-    if (!uuid(run) || !build(r.workflow_name) || taskIdInRun(r.user_message) !== id || !same(r.working_path, wt.path)
-      || launch.branch !== wt.branch || (r.checkout_baseline && r.checkout_baseline.commit !== launch.baseline)
-      || runs.filter(other => other.id === run).length !== 1 || dir && listed && !same(dir, listed))
-      return inspect('run, artifacts or checkout disagree with the launch');
+    if (!uuid(run) || !build(r.workflow_name) || named !== id || !same(r.working_path, wt.path)
+      || launch.branch !== wt.branch || (r.checkout_baseline && r.checkout_baseline.commit !== launch.baseline) || byRun.get(run)?.length !== 1)
+      return inspect('the run listing is missing or disagrees with the launch and checkout');
     const route = runRoute(project);
     if (routeChange(route, launch)) return inspect('workflow route changed');
-    try { readRunJournal(project); } catch { return inspect('run journal proof is unavailable'); }
     if (quotaCustodyRefusal(project, run)) return inspect('quota custody is unresolved');
     const later = rows.slice(rows.findIndex(row => row.run === run && row.deliveryLaunch) + 1);
     if (later.some(row => uuid(row.run) && row.run !== run && build(row.workflow) && matches(row.deliveryLaunch)
       && !routeChange(route, row.deliveryLaunch) && settled(row))) return null;
 
-    const adoption = later.findLast(row => row.deliveryLaunch?.continuation?.mode === 'adopt' && row.deliveryLaunch.continuation.sourceRun === run);
+    const adoptions = later.filter(row => row.deliveryLaunch?.continuation?.mode === 'adopt' && row.deliveryLaunch.continuation.sourceRun === run);
+    const adoption = adoptions.findLast(row => row.run);
     const started = history.findLast(row => row.recovery === 'adopt' && row.state === 'started' && row.continuedBy);
     const successor = started?.continuedBy ?? adoption?.run;
     if (successor) {
-      const users = runs.filter(other => other.id === successor);
+      const users = byRun.get(successor) ?? [];
       const next = users[0];
       if (uuid(successor) && successor !== run && users.length === 1 && build(next.workflow_name) && !foreign(next)
         && same(next.working_path, wt.path) && taskIdInRun(next.user_message) === id
-        && (!adoption || adoption.run === successor && matches(adoption.deliveryLaunch) && adoption.deliveryLaunch.branch === wt.branch))
+        && (!next.adopted_from_run_id || next.adopted_from_run_id === run)
+        && (!adoption || adoption.run === successor && matches(adoption.deliveryLaunch) && adoption.deliveryLaunch.branch === wt.branch
+          && !routeChange(route, adoption.deliveryLaunch)))
         return `${prefix}: adopted by ${successor}. Continue with hb run --check ${successor} --as ${actor}`;
       return inspect('adoption and checkout evidence disagree');
     }
-    if (adoption || history.findLast(row => row.recovery === 'adopt')?.state === 'starting') return inspect('adoption has no bound run');
+    if (adoptions.length || history.findLast(row => row.recovery === 'adopt')?.state === 'starting') return inspect('adoption has no bound run');
     if (diagnostic === unreadable || !diagnostic) return inspect('implement-diagnostic.json is missing or unreadable');
     if (!stop || stop === unreadable || !Array.isArray(stop.remaining)) return inspect('implement-stop.json is missing or unreadable');
     const items = stop.coordinatorItems ?? diagnostic.coordinatorItems;
@@ -139,12 +151,19 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
   }
 
   return (wt, users) => {
+    if (!rows) load();
+    // An older engine can omit a run or its working path. Its launch can still tie a
+    // blocked source to this exact branch, including one another run now shares.
+    const candidates = [...users];
+    for (const { run } of launches.get(wt.branch) ?? []) {
+      if (!candidates.some(r => r.id === run)) candidates.push(byRun.get(run)?.[0] ?? { id: run });
+    }
     let watch = false;
-    for (const r of users) {
-      if (!['failed', 'cancelled', 'completed'].includes(r.status) || r.workflow_name && !build(r.workflow_name)) continue;
-      rows ??= journalLines(project);
-      if (!build(r.workflow_name) && !taskIdInRun(r.user_message) && !rows.some(row => row.run === r.id && build(row.workflow))) continue;
-      if (r.status === 'completed' && rows.findLast(row => row.run === r.id && row.verdict)?.verdict === 'passed') continue;
+    for (const r of candidates) {
+      const history = historyOf.get(r.id) ?? [];
+      if (r.status && !['failed', 'cancelled', 'completed'].includes(r.status)) continue;
+      if (!build(r.workflow_name) && !history.some(row => build(row.workflow)) && (r.workflow_name || !taskIdInRun(r.user_message))) continue;
+      if (r.status === 'completed' && history.findLast(row => row.verdict)?.verdict === 'passed') continue;
       watch = true;
       try {
         const why = foreign(r) ?? reason(wt, r);

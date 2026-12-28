@@ -816,11 +816,19 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       continue;
     }
     const used = byPath.get(key(wt.path));
+    const foreign = used?.map((r) => foreignRun(r, own)).find(Boolean);
+    const { watch, why } = foreign || landings ? {} : recovery(wt, used ?? []);
+    if (wt.branch && (foreign || why)) recoveryBranches.set(wt.branch, foreign || why);
     if (!used) {
+      if (why) {
+        keep.push({ kind: 'worktree', name: wt.path, reason: why, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null });
+        continue;
+      }
       // A worktree in an Archon home that no run of this project names: listed, so it does not stay unseen. Under
       // --archive it goes once nothing changed in it for 6 hours (a run Archon does not list yet may still use it).
       if (!ARCHON_WORKTREE.test(wt.path) || isBaseline(wt) || isTemp(wt)) continue;
       const item = { kind: 'worktree', name: wt.path, reason: 'has no run record', path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null };
+      if (watch) RECOVERY.set(item, owners([]));
       const bar = !archive ? null : inside(project, wt.path) || inside(cwd, wt.path) ? 'contains the project folder or the current directory'
         : now.getTime() - newest(wt.path) < NO_OWNER_MS ? 'it changed in the last 6 hours'
           : archiveBranchBar(wt.branch) ?? stageBar(wt.branch ? branchTasks(wt.branch) : []) ?? statusBar(wt.path);
@@ -844,10 +852,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       if (r.status === 'completed') return checked.has(r.id) && !['interrupted', 'retired'].includes(checked.get(r.id)) ? null : `hb has not checked run ${r.id}; run hb run --check ${r.id}`;
       return `run ${r.id} is ${r.status}`;
     };
-    const foreign = used.map((r) => foreignRun(r, own)).find(Boolean);
     const unsafe = foreign ?? used.map(problem).find(Boolean);
-    const { watch, why } = foreign || landings ? {} : recovery(wt, used);
-    if (why && wt.branch) recoveryBranches.set(wt.branch, why);
     // A refused-for-good integration's own evidence wins over the blocked verdict hb run --check records for that run.
     const refused = used.filter((r) => evidence.get(r.id)?.refused);
     const retirable = used.filter((r) => !refused.includes(r) && r.status === 'failed' && failedRecorded(checked.get(r.id)) && !ownerProblem(r));

@@ -123,9 +123,10 @@ for (const change of ['artifacts', 'claim']) test('recovery after listing protec
   intact(f, s);
 });
 
-for (const missing of ['launch', 'diagnostic']) test('uncertain source missing ' + missing, () => {
+for (const missing of ['launch', 'diagnostic', 'listing']) test('uncertain source missing ' + missing, () => {
   const f = fixture(), s = f.build(1);
   if (missing === 'launch') f.rows.shift();
+  else if (missing === 'listing') f.runs.pop();
   else fs.writeFileSync(path.join(s.artifacts, 'implement-diagnostic.json'), '{');
   f.save();
   const reason = kept(inProcess(f, () => cleanRemove(f.p)), s);
@@ -183,6 +184,12 @@ test('replacement attempt by adoption directs only a bound successor on this che
   assert.match(pending, /inspect|unbound/i);
   assert.doesNotMatch(pending, /--check|--resume|--adopt/);
   f.build(2, { share: s, status: 'running', proof: { continuation }, stop: false });
+  const bound = f.rows.pop();
+  f.rows.push({ run: source, recovery: 'adopt', state: 'started', continuedBy: runId(2), attempt: 1 });
+  f.save();
+  assert.ok(kept(f.plan(), s).includes('hb run --check ' + runId(2)));
+  f.rows.pop();
+  f.rows.push(bound);
   f.save();
   const reason = kept(inProcess(f, () => cleanRemove(f.p)), s);
   assert.ok(reason.includes('hb run --check ' + runId(2)), reason);

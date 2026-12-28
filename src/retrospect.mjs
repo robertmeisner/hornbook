@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { taskIdOf } from './suggestions.mjs';
+import { slowStepDetail } from './slow-step.mjs';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { creditsOf } from '../components/backlog/lib/provider-credits.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
@@ -140,8 +141,10 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
     if (!slow && !heavy) continue;
     const parts = [slow && `${Math.round(s.durationMs / 60000)} min against a median of ${Math.round(md / 60000)} min`,
       heavy && `${s.inputTokens} input tokens against a median of ${mt}`].filter(Boolean);
-    add('slow-step', `slow-step:${normalizeCause(record.workflow)}:${normalizeCause(node)}`, `Step ${node} of ${record.workflow} ran far above its usual size`,
-      'One workflow step took far longer or read far more than it usually does.', parts.join('; '));
+    const workflow = oneLine(record.workflow);
+    const step = oneLine(node);
+    add('slow-step', `slow-step:${normalizeCause(workflow)}:${normalizeCause(step)}`, `Step ${step} of ${workflow} ran far above its usual size`,
+      'One workflow step took far longer or read far more than it usually does.', slowStepDetail(record, node, parts.join('; ')));
   }
   return found;
 }

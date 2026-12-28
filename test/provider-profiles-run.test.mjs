@@ -3,12 +3,15 @@
 // continues only on the account the run was admitted on. No real account is touched: every credential is synthetic and
 // every home is disposable.
 import assert from 'node:assert/strict';
+import cp from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { ARCHON, project, standIn, variant, WORK_MODEL } from './profile-run-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { answerAccount, answerRun, preflightReport, prepareRun, verifyRun } from '../src/archon.mjs';
+import { agentAuth } from '../src/doctor.mjs';
 import { parseNodes, providerProfileFacts } from '../src/models.mjs';
 import { continuationProfile, profileEnv, profileRecord, resolveAccounts, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -50,8 +53,8 @@ test('profile selection: the CLI takes the release default and explicit profiles
   assert.match(protectedReport.lines.find((l) => l.startsWith('unmet:')), /protected recheck uses its own dedicated account and takes no --profile/);
 });
 
-test('profile account: the run environment carries the selected account, never the launcher-wide one', () => {
-  const { p, root } = project();
+test('profile account: the run environment carries the selected account, never the launcher-wide one', (t) => {
+  const { p, root, sub, rel, roster } = project();
   const stand = standIn(root);
   withEnv({ WORK_CLAUDE_KEY: 'synthetic-work-key', ANTHROPIC_API_KEY: 'launcher-wide-key', HB_HOME: stand.home, ARCHON_HOME: process.env.ARCHON_HOME });
   const prep = prepareRun(p, 'demo', '', { noWorktree: true, profile: 'work' });
@@ -68,6 +71,50 @@ test('profile account: the run environment carries the selected account, never t
   assert.equal(fs.readFileSync(path.join(source, '.archon/workflows/hornbook/demo/demo.yaml'), 'utf8'), variant(WORK_MODEL));
   assert.equal(prep.profile.variant, hashFile(variantFile(path.join(p, '.harness/releases/test'), 'work', 'demo')));
   removeFolder(source);
+
+  // The installed workflow still uses Claude. Only this profile's compiled variant needs Codex.
+  const selected = path.join(root, 'codex-x');
+  const ambient = path.join(root, 'ambient');
+  fs.mkdirSync(ambient);
+  writeJson(path.join(selected, 'auth.json'), { tokens: { account_id: 'fixture' } });
+  sub.accounts = { codex: { codexHome: '~/codex-x' } };
+  sub.providers = ['codex'];
+  sub.models.demo.plan = { provider: 'codex', model: 'gpt-5-codex', effort: 'high' };
+  const file = variantFile(rel, sub.id, 'demo');
+  writeFile(file, variant(sub.models.demo.plan));
+  sub.variants.demo = hashFile(file);
+  writeJson(path.join(rel, 'provider-profiles.json'), roster);
+  writeJson(path.join(rel, 'release.json'), { ...readJson(path.join(rel, 'release.json')), providerProfiles: roster });
+  withEnv({ HOME: root, USERPROFILE: root, CODEX_HOME: ambient, CODEX_SQLITE_HOME: undefined });
+  const options = { noWorktree: true, profile: sub.id };
+  const launch = prepareRun(p, 'demo', '', options);
+  removeFolder(launch.where[launch.where.indexOf('--workflow-source') + 1]);
+  assert.equal(launch.env.CODEX_HOME, selected);
+  const calls = stand.calls();
+  const logins = [], directories = [];
+  const spawn = cp.spawnSync;
+  t.mock.method(cp, 'spawnSync', (cmd, args, opts) => {
+    if (!['claude', 'codex'].includes(cmd)) return spawn(cmd, args, opts);
+    logins.push([cmd, args, opts.env.CODEX_HOME]);
+    return cmd === 'codex' && opts.env.CODEX_HOME === selected
+      ? { status: 0, stdout: '', stderr: 'Logged in using ChatGPT' }
+      : { status: 1, stdout: '', stderr: 'Not logged in' };
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const access = fs.accessSync;
+  t.mock.method(fs, 'accessSync', (dir, mode) => {
+    if (mode & fs.constants.W_OK) directories.push(dir);
+    return access(dir, mode);
+  });
+  const report = preflightReport(p, 'demo', { ...options, auth: agentAuth });
+  assert.deepEqual(stand.calls(), calls);
+  assert.equal(process.env.CODEX_HOME, ambient);
+  assert.deepEqual(logins.filter(([cmd]) => cmd === 'codex'), [['codex', ['login', 'status'], launch.env.CODEX_HOME]]);
+  assert.equal(logins.length, 1);
+  assert.deepEqual(directories, [launch.env.CODEX_HOME]);
+  assert.equal(report.ok, true, report.lines.join('\n'));
+  assert.ok(report.lines.includes('Codex state directory: writable'));
 });
 
 // DH-2626: a second workflow of the release whose one step runs a saved command. No profile records a model for it.

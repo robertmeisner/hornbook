@@ -6,7 +6,7 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.852] - 2026-12-28
+## [0.12.853] - 2026-12-28
 
 ### Watch a backlog without setting up the project
 
@@ -18,6 +18,7 @@ The [remote view](docs/guide/ui-remote.md) checks each watched repository every 
 
 - `hb brief`, `hb start` and `hb doctor` distinguish the checkout from [the branch a new task will use](docs/guide/release-target.md). A task's preflight shows its own source when available. Setup and upgrade guidance explains what remains when you saved the update on another branch. The dashboard can check for updates with Git for Windows.
 - Setting the integration branch reports whether its rules list the default coordinator or product owner for landing. To [move existing tasks](docs/guide/task-retarget.md), preview a selection with `hb task retarget` and confirm the eligible moves together. Active work stays on its branch.
+- `hb task new` shows the saved baseline and integration branch for each task, including a batch. It warns when a follow-up inherits a target that differs from the project default. The [creation guide](docs/guide/tasks.md#where-a-new-task-will-land) shows how to refer to earlier work while using today's defaults.
 - An appointed agent can [preview a handover](docs/guide/handover-summary.md) of open tasks, including paused ones. Grooming and approval use the current role holders even when older cards still show an earlier assignment.
 
 ### Get clearer advice during delivery
@@ -26,6 +27,7 @@ The [remote view](docs/guide/ui-remote.md) checks each watched repository every 
 - Reviewers get a warning when their own implementation makes a review ineligible. `hb task save` and `hb task groom` show the folder a wildcard reserves. The next task suggested after completion takes the named implementer into account.
 - Cleanup protects a stopped build's working files while recovery is pending. A coordinator's answer alone does not release them. A Linux landing check that finds only exited children waiting for PID 1 explains how to check the container setup.
 - Before claiming a task, use `hb task path-ownership <id> <paths...> --prospective` to check for overlapping claims without reserving files. Manual grill and code review findings need a nonblank `text` field. Older findings with a missing explanation point to the source record.
+- A task recheck that includes code-only `coverage` now explains how to retry and [link the corrected requirement to the original finding](docs/guide/findings.md#link-a-corrected-requirement-to-its-grill).
 - If a landing check starts before approval and fails, the pump holds the tasks and explains how to release them.
 - Projects can use `hostCheckOmitEnv` to leave named shell variables out of [selected landing checks](docs/guide/checks.md#offline-landing-checks), including retries and comparisons with older commits. The policy records names only.
 - A moved workspace gets more specific guidance on Archon registration and cross-volume staging. Slow-step reports show available cache, attempt and model details. Filing a proposal again can find its existing task even after a rename.

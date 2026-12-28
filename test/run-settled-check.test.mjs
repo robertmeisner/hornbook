@@ -292,4 +292,16 @@ test('run-record.json keeps nodeErrors: one line of at most 1,000 characters per
   assert.equal(saved.steps.implement.provider, 'codex');
   assert.ok(!/dummy-account|dummy-token|payload|refresh_token_invalidated/.test(JSON.stringify(saved)), 'saved record contains provider payload');
   assert.match(saved.nodeErrors.implement, /Codex rejected the session refresh/);
+
+  // A failure before binding can still have a recorded profile that rules Codex out.
+  delete implement.execution.binding;
+  implement.error = 'Loop iteration 1 failed: provider reported auth: refresh token expired';
+  implement.outputPreview = null;
+  detail.nodes.splice(1, 1);
+  writeJson(s.detail, detail);
+  writeJson(path.join(s.artifacts, 'provenance.json'), { ...saved.provenance, profile: { id: 'claude-only', accounts: [{ provider: 'claude' }] } });
+  const reset = useArchon(s.detail);
+  try {
+    assert.equal(verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).nodeErrors.implement, implement.error);
+  } finally { reset(); }
 });

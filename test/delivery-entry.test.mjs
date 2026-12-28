@@ -504,11 +504,16 @@ test('any other end names the failed step with its error, and neither the full r
   const refusal = 'Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.';
   const provider = (detail) => `Loop iteration 1 failed: provider reported auth: ${detail}`;
   const quoted = `GATE FAILED: implement failed: ${provider(refusal)}`;
+  const truncated = provider('proxy CONNECT 403').padEnd(300, '.');
   const sources = {
     'the build did not finish': [NOT_BUILT, 'implement failed: provider reported unknown: not logged in'],
     ...Object.fromEntries(['proxy CONNECT 403', 'not logged in', 'exceeded your current quota', 'refresh token storage: permission denied'].map((error) =>
       [error, [{ ...NOT_BUILT, bindings: { implement: { provider: 'codex' } }, nodeErrors: { implement: provider(error) } }, `implement failed: ${provider(error)}`]])),
     'a different provider': [{ ...NOT_BUILT, bindings: { implement: { provider: 'claude' } }, nodeErrors: { implement: provider('refresh_token_expired') } }, `implement failed: ${provider('refresh_token_expired')}`],
+    'an unbound step on a Claude-only profile': [{ ...NOT_BUILT, profile: { id: 'claude-only', accounts: [{ provider: 'claude' }] },
+      nodeErrors: { implement: provider('refresh token expired') } }, `implement failed: ${provider('refresh token expired')}`],
+    'an unrelated preview': [{ ...NOT_BUILT, bindings: { implement: { provider: 'codex' } }, nodeErrors: { implement: truncated },
+      outputs: { implement: provider(refusal) } }, `implement failed: ${provider('proxy CONNECT 403')}`],
     'a shell quotation': [ended({ 'implement-result': 'failed' }, { 'implement-result': `Bash node 'implement-result' failed [exit 1]: ${quoted}` }), `implement-result failed: ${quoted.slice(0, -1)}`],
     'a check quoting only the provider line': [ended({ verify: 'failed' }, { verify: provider('refresh_token_reused') }), `verify failed: ${provider('refresh_token_reused')}`],
     'a check red before the review': [red(ended({ verify: 'failed' }, { verify: "Bash node 'verify' failed [exit 1]: no diagnostic output" })), 'verify failed: check test failed (log: check-test.log): failing test: adds'],
@@ -581,6 +586,23 @@ test('a rejected Codex session blocks launch and later delivery on the same clai
   assert.equal((launched.reason + launched.nextAction).match(/codex login/g).length, 1);
   assert.equal(later.reason, launched.reason);
   assert.equal(later.nextAction, launched.nextAction);
+  // An older host cut the one-line error at 300 or 1,000 characters, but kept the original preview.
+  const long = `Loop iteration 1 failed: provider reported auth: dummy-account\n dummy-token ${'raw-payload '.repeat(90)}{"code":"refresh_token_invalidated"}`;
+  const legacy = (limit) => ({ ...source, nodeErrors: { implement: long.replace(/\s+/g, ' ').slice(0, limit) }, outputs: { implement: long } });
+  const variants = [
+    { ...source, nodeErrors: { implement: error } },
+    { ...source, nodeErrors: { implement: error, 'implement-result': echo.slice(-36) } },
+    legacy(300), legacy(1000),
+  ];
+  const results = [];
+  for (const variant of variants) {
+    const { launched: attempt } = meetings(variant);
+    const result = await deliver(attempt.project, 'DH-1', claim.actor.id, attempt.deps);
+    results.push({ leaked: exposed(result), signIn: result.nextAction === launched.nextAction });
+  }
+  assert.deepEqual(results, variants.map(() => ({ leaked: false, signIn: true })));
+  writeJson(file, legacy(1000));
+  assert.equal((await call()).nextAction, launched.nextAction);
   for (const code of ['refresh_token_expired', 'refresh_token_reused', 'refresh_token_invalidated']) {
     writeJson(file, { ...source, nodeErrors: { implement: `Loop iteration 1 failed: provider reported auth: {"code":"${code}"}` } });
     assert.equal((await call()).nextAction, launched.nextAction, code);

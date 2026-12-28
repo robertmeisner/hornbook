@@ -1,6 +1,6 @@
 # Hornbook guide: Move selected tasks to a new integration branch
 
-When a team switches branches in phases, leave active work on its approved branch. Use `hb task retarget` to preview a list of idle tasks and move the eligible ones in one ledger commit. The command leaves the [default for new tasks](tasks.md#everyday-use), roles, landing permissions and code branches alone.
+Use `hb task retarget` to preview selected tasks and move eligible ones in one ledger commit. Active work stays on its branch. The [default for new tasks](tasks.md#everyday-use), roles, landing permissions and code branches stay unchanged.
 
 ## Preview a phase
 

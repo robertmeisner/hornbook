@@ -9,7 +9,7 @@ import { runSync } from '../components/backlog/task.mjs';
 import { launchIntegrate } from '../src/integrate.mjs';
 import { laneDrop, laneLand } from '../src/lane.mjs';
 import { fixture as laneFixture, prepared, pushedWithoutRecord, message } from './lane-fixture.mjs';
-import { fixtures, sharedSnapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone, ledgerTip } from './backlog-helpers.mjs';
+import { fixtures, sharedSnapshot, snapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone, ledgerTip } from './backlog-helpers.mjs';
 import { lostLock, withFirstPush } from './lock-race.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
@@ -233,11 +233,12 @@ test('open confirmation refuses changed authorization, selectors or reviewed sta
   const { project: p, remote } = readyAgents(), args = openArgs();
   const stale = (args) => {
     const tip = ledgerTip(remote);
-    assert.match(task(p, args, { as: next, fail: true }), /--dry-run/);
+    assert.match(task(p, ['--as', next, ...args], { fail: true }), /--dry-run/);
     assert.equal(ledgerTip(remote), tip);
   };
   const { token } = preview(p, args);
   stale(args);
+  stale([...args, '--confirm']);
   stale([...args, '--confirm', 'f'.repeat(64)]);
   for (const change of [{ roles: ['po'] }, { source: 'other' }, { words: 'Other decision' }, { owner: 'human:other' }])
     stale([...openArgs(change), '--confirm', token]);
@@ -253,7 +254,11 @@ test('open confirmation refuses changed authorization, selectors or reviewed sta
     () => close(p, 'DH-2'),
     () => task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: old }),
     () => passed(handover(p, ['DH-1'], { roles: ['po'] })),
-    () => refine(p, 'DH-3', old),
+    () => {
+      refine(p, 'DH-3', old);
+      task(p, ['record', 'DH-3', 'grill', '--file', writeJsonFile(tmp(), 'grill.json', { findings: [] })], { as: 'codex:reviewer' });
+    },
+    () => task(p, ['ready', 'DH-3', '--channel', 'approved'], { as: 'human:robert' }),
   ]) {
     const prior = preview(p, args);
     change();
@@ -607,14 +612,15 @@ test('owner-only handover preserves an established coordinator until the coordin
   assert.deepEqual(show(p.project).roles.coordinator, before, 'an unselected coordinator role keeps its holder and appointment evidence');
   task(p.project, ['goal-fit', 'DH-1', 'yes', 'continue existing coordination'], { as: appointed });
 
+  const copy = snapshot('established coordinator before handover', () => p);
   const args = openArgs({ roles: ['coordinator'], delegate: before.holder });
-  const report = task(p.project, [...args, '--dry-run', '--json'], { as: before.holder });
+  const report = task(copy.project, [...args, '--dry-run', '--json'], { as: before.holder });
   assert.equal(report.changes.coordinator, 0);
   assert.deepEqual(report.tasks[0].roles.coordinator, { holder: before.holder, source: 'field', proposed: before.holder, lost: [appointed] });
-  const text = task(p.project, [...args, '--dry-run'], { as: before.holder });
-  for (const part of ['coordinator 0', 'DH-1', before.holder, 'loses coordinator: ' + appointed]) assert.ok(text.includes(part), text);
-  task(p.project, [...args, '--confirm', report.token], { as: before.holder });
-  assert.deepEqual(show(p.project).roles.coordinator.actors, [before.holder]);
+  const text = task(copy.project, [...args, '--dry-run'], { as: before.holder });
+  for (const part of ['coordinator 0', 'DH-1', before.holder, appointed + ' loses coordinator']) assert.ok(text.includes(part), text);
+  task(copy.project, [...args, '--confirm', report.token], { as: before.holder });
+  assert.deepEqual(show(copy.project).roles.coordinator.actors, [before.holder]);
 
   passed(handover(p.project, ['DH-1'], { roles: ['coordinator'], words: 'Appoint codex:new as coordinator for DH-1.', source: 'owner chat 2026-11-15 message 43' }));
   assert.equal(show(p.project).roles.coordinator.actors.includes(appointed), false);
@@ -723,6 +729,9 @@ test('the text of show prints nothing new for an empty owner field that the proj
   const args = openArgs();
   assert.equal(preview(p, args).tasks[0].roles.owner.source, 'default');
   assert.match(task(p, [...args, '--dry-run'], { as: next }), /owner human:robert \(default\)/);
+  task(p, ['appoint-coordinator', 'DH-1', '--delegate', old, '--channel', 'also appointed'], { as: 'human:robert' });
+  assert.ok(show(p).roles.coordinator.via[old]);
+  assert.equal(preview(p, args).tasks[0].roles.coordinator.source, 'field');
   assert.match(underStage(p), /^ {2}(ok {2}|todo) READY/);
 });
 

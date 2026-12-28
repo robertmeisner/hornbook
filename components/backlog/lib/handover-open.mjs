@@ -29,7 +29,9 @@ export function openPreview(model, after, review, authorization) {
     const effects = {};
     for (const role of authorization.roles) {
       const { holder, via, actors } = roles[role], next = proposed[role];
-      const source = via[holder] ?? (role === 'owner' && !meta.owner && holder ? 'default' : 'field');
+      // via may also cite a delegation or appointment of someone already named in the field.
+      const handed = via[holder] && model.receipts.get(id)?.some((r) => r.file === via[holder] && r.type === 'handover');
+      const source = handed ? via[holder] : role === 'owner' && !meta.owner && holder ? 'default' : 'field';
       if (holder !== next.holder) changes[role]++;
       effects[role] = { holder, source, proposed: next.holder, lost: actors.filter((actor) => !next.actors.includes(actor)) };
     }
@@ -42,11 +44,12 @@ export function openPreview(model, after, review, authorization) {
 const totals = (counts) => Object.entries(counts).map(([name, n]) => `${name} ${n}`).join(', ');
 export function openPreviewText({ count, stages, changes, tasks, confirm }) {
   if (!count) return '0 open tasks. Nothing to hand over.';
-  const lines = [`${count} open task(s) (${totals(stages)}). Holder changes by role: ${totals(changes)}.`];
+  const lines = [`${count} open task${count === 1 ? '' : 's'} (${totals(stages)}). Holder changes (${totals(changes)}).`];
   for (const { id, stage, paused, claimant, roles } of tasks) {
     lines.push(`${id} ${stage}${paused ? ' paused' : ''}${claimant ? ' — claim stays with ' + claimant : ''}`);
     for (const [role, { holder, source, proposed, lost }] of Object.entries(roles)) {
-      lines.push(`  ${role} ${holder || 'unset'} (${source}) -> ${proposed}${lost.length ? '; loses ' + role + ': ' + lost.join(', ') : ''}`);
+      const losses = lost.length ? ` — ${lost.join(', ')} ${lost.length === 1 ? 'loses' : 'lose'} ${role}` : '';
+      lines.push(`  ${role} ${holder || 'unset'} (${source}) -> ${proposed}${losses}`);
     }
   }
   return [...lines, confirm].join('\n');

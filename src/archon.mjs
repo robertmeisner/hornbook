@@ -3050,7 +3050,7 @@ function stepNeed(step, authState, env, named, removed) {
   if (PROVIDER_TABLE[step.provider]?.keys) return null;
   if (onDeepseek(step)) return { id: 'deepseek', label: DEEPSEEK.key, present: Boolean((env[DEEPSEEK.key] ?? '').trim()), how: `set ${DEEPSEEK.key} in the environment, not in a file` };
   if (step.provider === 'claude') return { id: 'claude', label: 'Claude login', present: authState.claude === true, how: named ? `run ${claudeLoginCommand(named)}` : 'run claude auth login' };
-  if (step.provider === 'codex') return { id: 'codex', label: 'Codex login', present: authState.codex === true, how: 'run codex login' };
+  if (step.provider === 'codex') return { id: 'codex', label: 'local Codex login', present: authState.codex === true, missing: 'missing or unconfirmed', how: 'run codex login for this profile' };
   return { id: step.provider, label: `${step.provider} sign-in`, present: false, how: `install and sign in the ${step.provider} provider` };
 }
 
@@ -3133,28 +3133,33 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const folderEnv = selection?.configDir ? { ...env, [HB_VAR]: selection.configDir } : env;
   // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
   // HB_CLAUDE_CONFIG_DIR is reported as the refusal a run would give, and the default folder is not asked instead.
-  let claude = { env: folderEnv, named: null, removed: [] };
+  let effective = { env: folderEnv, named: null, removed: [] };
   let refusal = null;
   try {
     const config = claudeConfig(archonForRun, folderEnv);
-    claude = { ...claudeEnv(config, folderEnv), named: namedFolder(config) };
+    effective = { ...claudeEnv(config, folderEnv), named: namedFolder(config) };
   } catch (err) { refusal = err.message; }
   if (selection) {
-    try { const profiled = profileEnv(selection, claude.env); claude = { ...claude, env: profiled.env, removed: profiled.removed }; }
+    try { effective = { ...effective, ...profileEnv(selection, effective.env) }; }
     catch (err) { refusal = refusal ?? err.message; }
   }
-  const authState = (refusal ? auth(env, null) : auth(env, claude.env)) ?? {};
-  // A profile that supplies the Claude API key authenticates its Claude steps with it, not with the folder's login.
-  if (selection?.accounts.some((a) => a.provider === 'claude' && a.mode === 'api-key')) authState.claude = true;
+  // Only ask for logins the rendered steps use. A failed selection must never consult the ambient account.
+  const needsLogin = (provider) => steps.some((s) => s.provider === provider && !s.key && !onDeepseek(s));
+  const claudeKey = selection?.accounts.some((a) => a.provider === 'claude' && a.mode === 'api-key');
+  const codexLogin = needsLogin('codex');
+  const claudeLogin = !claudeKey && needsLogin('claude');
+  const authState = !refusal && (codexLogin || claudeLogin)
+    ? auth(codexLogin ? effective.env : null, claudeLogin ? effective.env : null) ?? {} : {};
+  if (claudeKey) authState.claude = true;
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
   if (selection) lines.push(profileLine({ id: selection.id, variant: selection.variant, accounts: selection.accounts }));
   const needs = new Map();
   for (const step of steps) {
     if (step.provider === 'unknown') { lines.push(`step ${step.node}: ${step.provider}/${step.model}; neither the step nor its workflow names a provider, so hb cannot check its sign-in`); continue; }
-    const need = stepNeed(step, authState, claude.env, claude.named, claude.removed);
+    const need = stepNeed(step, authState, effective.env, effective.named, effective.removed);
     if (!need) { lines.push(`step ${step.node}: ${step.provider}/${step.model}; no key needed`); continue; }
     needs.set(need.id, need);
-    lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : 'missing'}`);
+    lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : need.missing ?? 'missing'}`);
   }
   for (const warning of piCatalog(steps, env).warnings) lines.push(`warning: ${warning}`);
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
@@ -3164,7 +3169,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   if (!free) {
     for (const [name, by] of keyNeeds(selection ? selection.profile.models : release.archon?.models, selection ? null : release.archon?.modelSource)) {
       if (needs.has(name)) continue;
-      const need = stepNeed({ key: name }, authState, claude.env, claude.named, claude.removed);
+      const need = stepNeed({ key: name }, authState, effective.env, effective.named, effective.removed);
       needs.set(name, need);
       lines.push(`key ${name}: ${need.present ? 'present' : 'missing'} (needed by ${by})`);
     }
@@ -3172,7 +3177,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const deepseek = selection ? selection.deepseek : steps.some(onDeepseek);
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);
-  for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
+  for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is ${need.missing ?? 'missing'}; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
   // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));
@@ -3191,7 +3196,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // The providers a launch needs in the engine home it uses (issue #232); the launch refuses on the same message.
   const providers = providerGap(project, release, env);
   if (providers) lines.push(`unmet: ${providers.message}`);
-  const stop = !refusal && quotaStop(release, selection, steps, claude.env);
+  const stop = !refusal && quotaStop(release, selection, steps, effective.env);
   if (stop) lines.push(`${overrideQuota ? 'warning' : 'unmet'}: ${stop}`);
   let launchOk = !stop || overrideQuota === true;
   try {

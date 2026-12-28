@@ -1076,7 +1076,10 @@ const HELP = `usage: task.mjs <command> [args]
   help [<command>]                     this text, or one command's lines and an example
   role-default <role> human:<name> --channel "<their words>" --as human:<name>
                                        a person's name goes into a role default only with that person's words
-  path-ownership <id> <path...> [--json]  current advisory path ownership; a file, a folder such as src/ or ./src, or '.' for the root; no reservation or authority
+  path-ownership <id> <path...> [--prospective] [--json]
+                                       check a file, a folder such as src/ or ./src, or '.' for the root against current claims
+                                       for unclaimed IDEA, REFINING or READY work, add --prospective for an advisory preview
+                                       with the task, stage, ledger commit and matching held paths. Neither form reserves files or authorizes edits.
   paths <id> <path...> [--json]        replace only the paths of a groomed, READY or claimed task (coordinator or PO);
                                        one path-change receipt lets its grills, rechecks, READY approvals and claim keep counting
   evidence <id> --file <path> [--file <path>...] | evidence <id> [--json] | evidence <id> --show <sha256>
@@ -1098,11 +1101,15 @@ const HELP = `usage: task.mjs <command> [args]
                                        the ledger commit its first read resolved, except report, which reads the current
                                        tip; --no-fetch adds it to each
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
+                                       for grill and review, give each finding a nonblank string in text. A body alone is refused.
   record --example <type>              print a --file payload for one of the eleven record types; no ledger or actor needed
                                        (--out <file> writes it; a type with its own command is refused)
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node; expect: {task: {version, batchBaseline, reviewedHead}} refuses the batch if those moved
-  findings <id> [--subject task|code]  open material findings an adjudication weighs, and the command that puts in the exact words
-                                       reviewers gave for the task text (read only)
+  findings <id> [--subject task|code] [--json]
+                                       open material findings, advice and the command to apply exact words to the task (read only)
+                                       for missing explanations, read displayText before text in JSON. Advice uses text.
+                                       Match the receipt in hb task history <id> --json. Open the local receipt with
+                                       git show "<ledger>:<receipt>" using the findings revision and path without #ID.
   integration-check <id> --base SHA --head SHA [--json]
                                        would a verify of base..head pass the ACCEPTANCE range rules (read only)
   integration-check --batch JSON --json
@@ -1285,7 +1292,8 @@ const EXAMPLES = {
   landed: 'hb task landed APP-3 APP-4 --on main --commit <40-character commit id> --pr https://github.com/acme/app/pull/12 --channel "chat 2026-11-17: both merged by pull request" --as claude:coordinator',
   intake: 'hb task intake --events events.json --as claude:coordinator --json',
   lesson: 'hb task lesson "the groom run timed out on a 30k task" --task APP-3 --as claude:coordinator',
-  'path-ownership': 'hb task path-ownership APP-3 src/export.mjs --json',
+  'path-ownership': 'hb task path-ownership APP-3 art/a.csv book/p.txt --prospective --json',
+  findings: 'hb task findings APP-3 --subject task --json',
   evidence: 'hb task evidence APP-3 --file rerun.log --as claude:coordinator (then cite evidence/APP-3/<sha256> in --channel)',
 };
 

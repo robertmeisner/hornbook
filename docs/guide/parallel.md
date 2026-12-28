@@ -6,6 +6,14 @@ The commands below describe the default `origin` workflow. With [private workflo
 
 ### Preview a claim before approval
 
+Before assigning an unclaimed task at IDEA, REFINING or READY, check the files you plan to change. For example, a book editor can run `hb task path-ownership APP-1 art/a.csv docs/a.md book/p.txt free.txt --prospective`. Add `--json` for a structured answer.
+
+The advisory preview names the task, its stage and the full ledger commit fetched from the project's workflow remote. A linked checkout uses the primary checkout's route, including private storage. For each file, folder or `.` (the repository root), you see every matching task, its actual path and the status of that match. If APP-2 holds `art/a.csv`, `docs/a.md` and `book/`, the CSV and the page under `book/` are blocked, the Markdown file is shared and `free.txt` is clear. Any blocking match wins for that path.
+
+Supply repository paths without wildcards. A failed fetch or an unresolved link leaves ownership unknown. The preview refuses `--ref` and `--no-fetch`. It reserves nothing, grants no permission to edit and leaves approvals and holds alone. Once claimed, [check new paths](tasks.md) without `--prospective`.
+
+The pattern warning below tells you how much a claim would cover. Use the preview above to see who holds those paths now.
+
 A task that lists `src/forms/Entry*.test.tsx` would reserve all of `src/forms`. That can block another task changing `src/forms/Navigation.tsx`, even though the name does not match the pattern. A claim covers the parent folder of the first path segment containing `*`. So `src/*/widgets/*.tsx` covers `src` and `*.md` covers the repository root.
 
 - When you run `hb task save APP-1 --as <you>`, look on stderr for a note such as `src/forms/Entry*.test.tsx would reserve src/forms. List exact files to narrow the claim.`
@@ -20,7 +28,7 @@ If you record a manual review of a change you helped build, hb saves the receipt
 
 With only the builder's clean review, the task stays in REVIEW. Ask someone who did not build the change to read it in full from the batch baseline in `hb task status APP-1` through the same head.
 
-That reviewer writes their findings in `review.json`, naming the batch baseline as `base` and the commit they read as `head`. They run `hb task record APP-1 review --file review.json --as <reviewer>` under their own identity. With a clean independent review and the other gates satisfied, the task moves to VERIFY.
+That reviewer writes their findings in `review.json`, naming the batch baseline as `base` and the commit they read as `head`. Each [finding](findings.md#weighing-findings) needs an explanation in `text`. They run `hb task record APP-1 review --file review.json --as <reviewer>` under their own identity. With a clean independent review and the other gates satisfied, the task moves to VERIFY.
 
 ### Several agents at once
 

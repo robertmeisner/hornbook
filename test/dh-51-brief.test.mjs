@@ -538,6 +538,24 @@ describe('hb brief: the whole project', () => {
     git(project, 'update-ref', target, b);
     const caughtUp = releaseOf(project);
     assert.deepEqual([caughtUp.target.release, caughtUp.target.containsActivation, caughtUp.next], ['rel-B', true, null]);
+    git(project, 'commit', '-qm', 'unrelated work', '--allow-empty');
+    git(project, 'update-ref', target, 'HEAD');
+    git(project, 'update-ref', 'refs/remotes/origin/work', 'HEAD');
+    const shallow = path.join(project, '.git', 'shallow');
+    fs.writeFileSync(shallow, git(project, 'rev-parse', 'HEAD') + '\n');
+    const cut = releaseOf(project);
+    assert.deepEqual([cut.target.release, cut.activation, cut.pushed, cut.target.containsActivation], ['rel-B', null, 'unknown', null]);
+    fs.writeFileSync(shallow, a + '\n');
+    const visible = releaseOf(project);
+    assert.deepEqual([visible.activation, visible.pushed, visible.target.containsActivation], [b, 'pushed', true]);
+    fs.unlinkSync(shallow);
+    git(project, 'branch', 'local-base', b);
+    git(project, 'branch', '--set-upstream-to=local-base');
+    const local = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.deepEqual([local.release.upstream, local.release.pushed, local.release.pushTip, local.release.target.containsActivation],
+      ['local-base', 'unknown', null, true]);
+    assert.match(briefText(local), /local upstream local-base.*push unknown/);
+    git(project, 'branch', '--set-upstream-to=origin/work');
     writeJsonFile(project, 'harness.json', { workflowRemote: 'missing-private' });
     const unknown = releaseOf(project);
     assert.match(unknown.target.unavailable, /workflow route/);

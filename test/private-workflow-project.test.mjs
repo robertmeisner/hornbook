@@ -102,21 +102,33 @@ test('documented private setup, delivery, activation and landing keep every Horn
   assert.match(applied.stdout, /^Remotes: origin: public, Hornbook reads it and never writes to it, and only the owner publishes there, by hand; hb-private: private workflow route/m);
   assert.match(applied.stdout, /^next: commit the setup and push it to the private route only: git push hb-private main; hb and agents never push to origin: only the owner publishes there, by hand \(guide: A private workflow remote\)$/m);
   for (const out of [guidance, applied.stdout]) assert.ok(!out.includes(s.privateRepo) && !out.includes(s.publicRepo), 'no remote URL is shown');
+  const privateAdvice = (text) => {
+    assert.match(text, /commit only the reviewed setup on work/);
+    assert.match(text, /only .*setup.*hb-private\/main.*only the owner publishes.*hb doctor/s);
+    assert.doesNotMatch(text, /git push |commit and push them|commit the setup and push/);
+  };
+  git(s.project, 'checkout', '-qb', 'work');
+  privateAdvice(ok(hb(s, ['apply', '--as', COORD])).stdout);
+  git(s.project, 'checkout', '-q', 'main');
   saveSetup(s, applied.stdout, 'Set up Hornbook');
   untouched();
 
   // A later activation, saved to the private integration branch, before the task's branch is cut.
   const manifestFile = path.join(s.project, 'hornbook.json');
-  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  fs.writeFileSync(manifestFile, `${JSON.stringify({ ...manifest, limits: { ...manifest.limits, runUsd: 12 } }, null, 2)}\n`);
-  const upgraded = ok(hb(s, ['upgrade', '--bump', 'patch', '--locked', '--no-probe', '--as', COORD]));
-  assert.match(upgraded.stdout, /^private push: commit the activation and run: git push hb-private main; origin is not pushed$/m);
+  const upgradeLimit = (runUsd) => {
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    fs.writeFileSync(manifestFile, `${JSON.stringify({ ...manifest, limits: { ...manifest.limits, runUsd } }, null, 2)}\n`);
+    return ok(hb(s, ['upgrade', '--bump', 'patch', '--locked', '--no-probe', '--as', COORD]));
+  };
+  git(s.project, 'checkout', '-qB', 'work', 'main');
+  const upgraded = upgradeLimit(12);
+  privateAdvice(upgraded.stdout);
   // The next step ends the output: what the release changed for agents and its limits come before the result.
-  assert.match(upgraded.stdout.trimEnd().split('\n').at(-1), /^private push:/);
+  assert.match(upgraded.stdout.trimEnd().split('\n').at(-1), /^private push: .*hb-private\/main/);
   const [changesAt, resultAt] = ['release shop-1.0.1 against shop-1.0.0: read these before you go on', 'shop-1.0.1 is active.'].map((words) => upgraded.stdout.indexOf(words));
   assert.ok(changesAt >= 0 && changesAt < resultAt, upgraded.stdout);
-  const release = activeOf(s).release;
-  assert.equal(release, 'shop-1.0.1');
+  assert.equal(activeOf(s).release, 'shop-1.0.1');
+  git(s.project, 'checkout', '-q', 'main');
   commitSetup(s, upgraded.stdout, 'Activate shop-1.0.1');
   git(s.project, 'checkout', '-qb', 'hb/work');
   git(s.project, 'push', '-q', REMOTE, 'hb/work');
@@ -130,6 +142,14 @@ test('documented private setup, delivery, activation and landing keep every Horn
   untouched();
   git(s.project, 'checkout', '-q', 'main');
   git(s.project, 'push', '-q', REMOTE, 'main');
+
+  const matching = upgradeLimit(13);
+  assert.match(matching.stdout.trimEnd().split('\n').at(-1), /^private push: commit only the reviewed setup and if authorized, run git push hb-private main\. Only the owner publishes to origin by hand\. Verify with hb doctor$/);
+  assert.doesNotMatch(matching.stdout, /git push origin|commit and push them/);
+  const release = activeOf(s).release;
+  assert.equal(release, 'shop-1.0.2');
+  saveSetup(s, matching.stdout, 'Activate shop-1.0.2');
+  untouched();
 
   // A task that exists only on the private ledger.
   ok(hb(s, ['task', 'new', 'Private task', '--as', COORD]));
@@ -190,7 +210,7 @@ test('documented private setup, delivery, activation and landing keep every Horn
   const tip = git(s.privateRepo, 'for-each-ref', '--format=%(refname) %(objectname)');
   const check = () => { assert.equal(publicRefs(s), published); assert.equal(git(s.privateRepo, 'for-each-ref', '--format=%(refname) %(objectname)'), tip); };
   await Promise.all([[['clean', '--archive', '--yes'], /hb clean( --archive)? is unavailable on the private workflow route hb-private: /], [['uninstall', '--all', '--yes'], /hb uninstall --all is unavailable on the private workflow route/],
-    [['promote', ID, '--to', 'release'], /hb promote is unavailable on the private workflow route/], [['release'], /hb release is unavailable on the private workflow route hb-private: [\s\S]*hb upgrade --locked --bump patch --as [\s\S]*git push hb-private /]]
+    [['promote', ID, '--to', 'release'], /hb promote is unavailable on the private workflow route/], [['release'], /hb release is unavailable on the private workflow route hb-private: [\s\S]*hb upgrade --locked --bump patch --as [\s\S]*private integration branch on hb-private only/]]
     .map(async ([args, why]) => refused(await hbStarted(s, args), why)));
   check();
 
@@ -215,7 +235,7 @@ test('documented private setup, delivery, activation and landing keep every Horn
 
   // An older candidate or installed task script, and an older retained host, are refused before they run.
   const active = fs.readFileSync(statePath(s.project, 'active.json'), 'utf8');
-  refused(hb(s, ['activate', olderCandidate(s)]), /release shop-1\.0\.1-old's backlog payload lacks the split-routing marker/);
+  refused(hb(s, ['activate', olderCandidate(s)]), /release shop-1\.0\.2-old's backlog payload lacks the split-routing marker/);
   assert.equal(fs.readFileSync(statePath(s.project, 'active.json'), 'utf8'), active);
   const installed = statePath(s.project, 'bin/lib/remotes.mjs');
   const marked = fs.readFileSync(installed, 'utf8');

@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { applyProject, setupLines } from '../src/apply.mjs';
+import { applyNext, applyProject, setupLines, switchSetupLines } from '../src/apply.mjs';
+import { upgrade } from '../src/upgrade.mjs';
 import { exists, readJson, writeJson } from '../src/util.mjs';
 import { stateRel, statePath } from '../src/names.mjs';
 
@@ -58,6 +59,32 @@ test('a linked worktree whose ledger the main checkout holds finishes the apply 
 
   // The skipped init counts as an existing backlog: a second apply with nothing new changes nothing.
   assert.equal((await apply(wt)).noop, true);
+  assert.match(applyNext(result).join('\n'), /on wt.*origin\/main/s);
+
+  const file = path.join(wt, 'hornbook.json');
+  const manifest = readJson(file);
+  writeJson(file, { ...manifest, workflowRemote: 'hb-private' });
+  const mismatch = await apply(wt);
+  const upgraded = await upgrade(wt, { validate: () => ({ ok: true, results: [] }) });
+  for (const lines of [applyNext(mismatch), switchSetupLines(wt), upgraded.readiness]) {
+    const advice = lines.join('\n');
+    assert.doesNotMatch(advice, /origin\/main|git push|bring only/);
+    assert.match(advice, /primary checkout.*hb sync/);
+  }
+  assert.equal(mismatch.setup.target, null);
+  assert.equal(mismatch.privatePush, undefined);
+  writeJson(file, manifest);
+
+  git(wt, 'checkout', '-q', '--detach');
+  const detached = await apply(wt);
+  git(wt, 'checkout', '-q', 'wt');
+  git(wt, 'update-ref', 'refs/remotes/origin/hb/backlog', 'HEAD');
+  const unreadable = await apply(wt);
+  for (const row of [detached, unreadable]) {
+    const advice = applyNext(row).join('\n');
+    assert.match(advice, /save the setup.*verify the integration branch.*hb doctor/s);
+    assert.doesNotMatch(advice, /git push|commit the setup and push/);
+  }
 });
 
 test('a backlog init that fails after the activation still computes the setup and names the active release', async () => {

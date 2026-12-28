@@ -69,6 +69,11 @@ function fallback(git, defaultBranch) {
   return tip ? { fallback: { name: `origin/${branch}`, tip, ...records(git, tip) } } : {};
 }
 
+export function targetBranch(project, route) {
+  const setting = ledgerBranch(project, route, 'main');
+  return setting?.startsWith('-') || setting === 'HEAD' ? null : setting;
+}
+
 export function releaseTarget(project, route = routeOf(project).route) {
   if (!route) return { unavailable: 'workflow route unavailable' };
   const git = localGit(project);
@@ -76,8 +81,7 @@ export function releaseTarget(project, route = routeOf(project).route) {
   const head = line(git('symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`));
   const prefix = `refs/remotes/${remote}/`;
   const defaultBranch = head.startsWith(prefix) && tipOf(git, head) ? head.slice(prefix.length) : null;
-  const setting = ledgerBranch(project, route, 'main');
-  const branch = setting?.startsWith('-') || setting === 'HEAD' ? null : setting;
+  const branch = targetBranch(project, route);
   const target = { remote, defaultBranch, branch, cached: true };
   if (!branch) return { ...target, unavailable: `${remote} integration branch is unavailable; inspect the ledger`,
     ...(!route.key && fallback(git, defaultBranch)) };

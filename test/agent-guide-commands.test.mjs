@@ -42,8 +42,9 @@ test('the README route runs git init before hb init, and the first commit works 
   assert.match(readme, /git commit -m "First commit"\s+# in an empty folder, create a file first/);
   const start = readme.split('## Start here')[1].split('## ')[0];
   const add = readme.split('## Add it to a project')[1].split('## ')[0];
-  assert.match(start, /`git push --set-upstream origin HEAD`/);
-  assert.match(add, /^git push --set-upstream origin HEAD$/m);
+  assert.match(start, /`git push --set-upstream origin main`/);
+  assert.match(add, /^git push --set-upstream origin main$/m);
+  for (const section of [start, add]) assert.doesNotMatch(section, /git push --set-upstream \S+ HEAD/);
 });
 
 test('the README per-project install pins a published version in the git form and says to read package.json before it is staged', () => {

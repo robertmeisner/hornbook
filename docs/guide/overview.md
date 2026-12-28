@@ -83,8 +83,8 @@ flowchart TD
   codex["Codex<br/>host"]
   archon["Archon<br/>workflow runner"]
   ledger["hb/backlog<br/>ledger branch"]
-  integ["integration branch<br/>landing target"]
-  main["main<br/>default branch"]
+  integ["integration branch<br/>ledger default or task override"]
+  main["main<br/>example target"]
 
   builder -->|"reads and builds"| comps
   builder -->|"builds, checks and numbers"| release
@@ -108,7 +108,7 @@ flowchart TD
   archon -->|"runs the steps of"| wf
   wf -->|"read tasks and receipts from"| ledger
   integrate -->|"merges checked work into"| integ
-  integ -->|"is main unless the task names another"| main
+  integ -->|"can be main or feed a later pull request to"| main
 ```
 
 - **hb builder:** exists so one tool builds, checks, installs and rolls back a harness from a manifest, `hornbook.json`.
@@ -137,8 +137,8 @@ flowchart TD
 - **Claude Code** and **Codex:** are the hosts where people and agents work. Both get the same skills; every Claude Code chat and Codex in the terminal get the policy, and a chat in the Codex app gets one sentence of it.
 - **Archon:** exists to run each workflow in its own git worktree and keep the run state and limits.
 - **hb/backlog:** exists to hold every task and receipt in git, shared with the remote, apart from your code.
-- **integration branch:** exists to collect checked work before it reaches main; it is `main` unless the task names another.
-- **main:** is the project's default branch, where accepted work ends up.
+- The **integration branch** receives checked work. The ledger sets the default for new tasks and a task can name another branch.
+- **main** can be the integration branch itself. On origin, a team using a separate integration branch can later promote accepted work to `main` through a pull request.
 
 Mechanism detail for each workflow is in [Workflows explained](../workflows.md).
 
@@ -178,8 +178,16 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 - **`hb/backlog`** holds task definitions, claims, reviews and decisions separately from code. It is never the code's landing branch. By default it and the task branches are on `origin`; with [a private workflow remote](getting-started.md#a-private-workflow-remote) they, and the integration branch, are on a private remote, and only the owner publishes to the public `origin`, by hand, as [What may reach origin](getting-started.md#a-private-workflow-remote) says.
 - **A task's baseline** is the branch from which its own `hb/task/<id>` branch starts. The implementer commits there; independent reviewers check the complete change.
-- **The task's integration target** is where the coordinator lands the reviewed work, advances the branch by fast-forward and verifies the exact result. It may be `main` itself; a separate integration branch is optional. The authorized owner accepts that verified result.
-- **`main`** is the usual default branch. A **release** is a numbered build activated for a project; merging code does not activate it. After activation, new runs use that release, while existing runs keep the one they started with.
+- **Integration** is the writable branch where the coordinator lands reviewed work and verifies the result. The ledger sets the default for new tasks. `delivery` has no special meaning unless selected.
+- **The remote default** (often `main`) can differ from both integration and the branch you have checked out. A release is a numbered build. A local activation changes this checkout. Runs in progress keep their release.
+
+**Choose the route before starting tasks**
+
+1. Use `main` directly when the team permits pushes there. If `main` requires a pull request or deploys automatically, arrange a separate writable branch such as `hb/integration` from the agreed code tip on the workflow remote. Follow the [protected branch procedure](landing.md#landing-on-a-protected-branch). With `workflowRemote`, use the [private integration branch](landing.md#landing-on-a-private-workflow-remote) throughout.
+2. Look for `Integration branch recorded` on the first `hb apply`. On origin hb prefers the checkout's origin upstream, then its same-name tracking branch, then `origin/HEAD`, the primary checkout branch and finally `main`. Private setup uses the primary checkout branch. A repeat keeps the ledger setting. Read `settings.integration` in `hb task list --json` and check `hb brief`.
+3. To change the default for future tasks, the owner runs `hb task set integration <branch> --as <owner>` (agents add `--channel "<authority and reason>"`). This moves no code. Separately, review `integration.allow` in `hornbook.json` on that target for the actors allowed to land. Check existing tasks with `hb task show <id> --json`. They keep their own baseline and integration. Use the [target correction procedure](landing.md#correcting-a-tasks-integration-target) for a wrong task.
+4. [Save setup and deliver it](getting-started.md#commit-and-push) to the selected branch. Check the [release a new task would use](release-target.md). A [consumer release task](updating.md#a-release-task-in-a-consumer-project) needs activation after its pin and lock land.
+5. After verification the owner checks the [acceptance packet](landing.md#acceptance-packet) against the criteria and uses its `hb task accept` command to accept that result. Direct integration on `main` needs no promotion. On origin, `hb promote <ids> --to main` can plan a later pull request for accepted tasks on one separate integration branch. Review **all** outgoing commits before opening it with authorization, then [record the landing](landing.md#recording-a-later-landing) after merge.
 
 After a release, a task branch may still contain the older harness. A damaged journal or an unnamed task launch [blocks refresh](run-records.md#when-the-journal-blocks-work). At IMPLEMENTING or REVIEW, `hb run` and `hb deliver` bring it to the active release themselves when the merge is clean: before a build, if no run of the task is live and hb's own run records can be read, they run `hb task refresh <id> --as <claimant-or-authorized-coordinator>` once, which merges the task's integration target without replacing its work, and start the run. A conflict stops the run before any Archon process starts and names the conflicting files and the `hb run hornbook-conflict` command that resolves them, leaving the branch where it was; `hb pump` keeps its refresh after a failed start as the fallback. A claimant may still run `hb task refresh` by hand. If the branch has no commits of its own, release and reapprove/reclaim it to start from the current baseline. A claimant may instead merge the updated target into their branch, preserve all commits and rerun the checks. A merge of the integration branch that resolved no conflict and leaves the task's patch as reviewed keeps the review, and a fast-lane task keeps its lane; a merge that resolved a conflict is rechecked and then lands as the reviewed head, and a merge that changes the patch, or any other new commit, needs a new review or recheck ([Updating](updating.md) has the rule). At VERIFY or later, the work integrates as it is. A branch that holds only the integration branch's commits, and so no work of its own, does not reach REVIEW.
 

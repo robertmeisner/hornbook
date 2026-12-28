@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -652,6 +652,26 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
     fs.writeFileSync(state, modify(fs.readFileSync(state, 'utf8')));
     await assert.rejects(checkLedger(p, readActive(p), candidate), { message }, variant);
   }
+  // A task finding counts like a code finding, and a reader that names no findings says nothing about them.
+  refine(p, 'DH-1', 'claude:coord');
+  task(p, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'G1', severity: 'blocker', text: 'wrong' }] })], { as: 'claude:reviewer' });
+  for (const [variant, open, expected] of [['released', '{ task: [], code: [] }', [/#G1$/]], ['silent', 'undefined', null]]) {
+    const candidate = path.join(p, `candidate-${variant}`);
+    fs.cpSync(components('backlog'), path.join(candidate, 'bin'), { recursive: true });
+    const state = path.join(candidate, 'bin/lib/state.mjs');
+    fs.writeFileSync(state, allDone(fs.readFileSync(state, 'utf8')).replace("stage: 'DONE' }", `stage: 'DONE', open: ${open} }`));
+    await assert.rejects(checkLedger(p, readActive(p), candidate), (e) => {
+      const { noLongerBlocking: found } = e.stageChanges.tasks[0];
+      if (expected) { assert.equal(found.length, 1); assert.match(found[0], expected[0]); } else assert.equal(found, null);
+      assert.equal(e.message.includes('no longer block'), !!expected);
+      return true;
+    }, variant);
+  }
+  // Through hb itself the direct preflight answers in a project without Archon, whose runs a record has to read.
+  const hb = (...args) => spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'task', 'direct', ...args, '--as', 'human:nobody', '--project', p], { cwd: p, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(p, 'no-tools') } });
+  const asked = hb('--preflight', 'DH-1');
+  assert.match(asked.stdout, /^DH-1: human:nobody may not record it/, asked.stderr);
+  assert.match(hb('DH-1').stderr, /cannot read this project's runs from Archon/);
 });
 
 test('upgrade supplies both readers the complete snapshot even if the active ledger reader drops files', async () => {

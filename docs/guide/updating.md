@@ -80,7 +80,7 @@ backlog task APP-9: active stage REVIEW, candidate stage VERIFY; paused
 The new release would read 2 task(s) at another stage, so nothing was activated. Finish or settle each under the active release, then run hb upgrade again.
 ```
 
-Claims and pauses stay as they are. Decide each listed finding or finish the task under the release you have, then upgrade again. With `--json` the refusal is also data on stdout: `stageChanges` names the `ledger` commit and the `active` and `candidate` releases it compared, and gives each task's two stages, `claimant`, `paused` and `noLongerBlocking`.
+Claims and pauses stay as they are. Decide each listed finding or finish the task under the release you have, then upgrade again. With `--json` the refusal is also data on stdout: `stageChanges` names the `ledger` commit and the `active` and `candidate` releases it compared, and gives each task's two stages, `claimant`, `paused` and `noLongerBlocking`, the task and code findings that stop counting as blockers (`null` when one of the two releases does not name them).
 
 When a registration meets a short outage, such as an answer 503, hb says so and tries it up to three times. A download or a registration that still fails stops the upgrade like a failed check: it exits 1, names the tool with its version, or the providers, and the cause, activates nothing and restores the manifest, lock and package metadata. Run `hb upgrade` again; it fetches only what is missing, because what was already downloaded or registered stays on this computer. `--locked` and `--no-activate` download and register too.
 

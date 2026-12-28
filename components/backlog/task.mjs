@@ -1145,7 +1145,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        its range, implementers, a ledger review of that range and passed checks, in one write, marked
                                        direct; each goes to ACCEPTANCE for the owner. Run it as hb task direct
   direct --preflight <id>...           read only: whether --as may record each task directly, who may, and what is open now;
-                                       exits 1 when it may not record one of them
+                                       exits 1 when it cannot record one of them
   landed <id>... --on <branch> --commit <sha> [--pr <url>] --channel "<words>" [--same-tree]
                                        the coordinator, PO or a delegate records that tasks at DONE later landed on another branch by
                                        this full commit id on origin's branch (after a squash or rebase merge, the merge commit):

@@ -37,6 +37,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { failureReason, shortReason } from './failure-reason.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
+import { hostCheckEnv } from './host-check-env.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { dropBacklog } from './task-reads.mjs';
@@ -845,14 +846,14 @@ export function laneCheck(project, request = null) {
         // task is, with the count in `reproduced` for its bisected: line only.
         // DH-2802: a file that also passed where it failed, at the base or on the lane head (its last merge), names no task
         // and carries `unsteady`, its passed and all runs alone there; `ranAlone` holds one line per run that gave an answer.
-        const bisectOf = (file, admitted) => {
+        const bisectOf = (file, admitted, checkEnv = env) => {
           // The run's output, with whether it failed; null where the file is missing at the commit.
           const at = (commit, task) => {
             // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
             const co = run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env });
             if (!co.ok) throw new Error(`cannot check out ${short(commit)}: ${String(co.stderr || co.stdout || '').trim().split('\n').pop() || 'git checkout failed'}`);
             if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return null;
-            const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } });
+            const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...checkEnv, ...admitted } });
             // Only a run that reports the file failed counts; a timeout or a run that listed nothing proves no failure (DH-2350).
             if (!r.passed && !repeatFailure(r)) throw new Error(`the run of ${file} alone at ${short(commit)} ${r.timedOut ? 'timed out' : `exited ${r.exitCode ?? 'without a status'} and listed no failure`}; output ${r.output}`);
             ranAlone.push(`  run alone: ${file} at ${task ? `the merge of ${task}` : "the lane's base"} (${short(commit)}): ${r.passed ? 'passed' : 'failed'} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`);
@@ -916,9 +917,10 @@ export function laneCheck(project, request = null) {
                 return rec;
               }
               if (report) return rec;
-              const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, progress, env: { ...cmdEnv, ...admitted } });
+              const retryEnv = hostCheckEnv(cmdEnv, execution.hostCheckOmitEnv, name);
+              const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, progress, env: { ...retryEnv, ...admitted } });
               // A failed check ends the checks, so at most one settle bisects.
-              if (out.failedAlone && singleTest && !k && steps.length > 1) bisectOf(out.failedAlone, admitted);
+              if (out.failedAlone && singleTest && !k && steps.length > 1) bisectOf(out.failedAlone, admitted, hostCheckEnv(env, execution.hostCheckOmitEnv, name));
               return out;
             },
           });

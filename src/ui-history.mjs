@@ -69,6 +69,7 @@ const SAYS = {
   claim: 'Claimed for building', heartbeat: 'Still at work', resume: 'Resumed', release: 'Claim ended',
   delegation: 'Role lent to an agent', appointment: 'Coordinator appointed', 'role-change': 'Roles changed',
   handover: 'Handed over to another agent', 'handover-summary': 'Handed over to another agent',
+  'handover-open': 'Handed over to another agent', 'handover-open-summary': 'Handed over to another agent',
   // An hb that keeps no quotations stores a decision under these names and shows it under the ordinary one (DH-2979).
   'resume-summary': 'Resumed', 'delegation-summary': 'Role lent to an agent', 'po-decision-summary': 'PO decision', 'owner-decision-summary': 'Owner decision',
   'dependency-override': 'Allowed to start before a task it depends on', migrated: 'Taken over from an older backlog',

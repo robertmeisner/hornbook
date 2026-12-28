@@ -4,6 +4,7 @@ import { fastLaneSettings, selectedLane, fastLaneDiff, fastLaneCriteriaProblem, 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { HANDOVER_TYPES } from '../lib/handover.mjs';
 import { maskValue } from '../lib/private-email.mjs';
 import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, normativeValues, openQuestions, parseTask, runBudget, sizeWord, taskCheckFinding, taskVersion, withExactWords } from '../lib/format.mjs';
 import { dirtyFiles, git } from '../lib/ledger.mjs';
@@ -277,7 +278,7 @@ function wordsToPutIn(t, derived) {
 }
 
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', 'handover', 'handover-summary', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', ...SUMMARY_TYPES.keys()];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', ...HANDOVER_TYPES, 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', ...SUMMARY_TYPES.keys()];
 
 export default {
 

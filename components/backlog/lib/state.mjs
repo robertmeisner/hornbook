@@ -1,7 +1,7 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
 import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, settleLine, sha256, taskVersion, valueHashes, withExactWords } from './format.mjs';
 import { isId } from './cache.mjs';
-import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, SUMMARY_HANDOVER } from './handover.mjs';
+import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, HANDOVER_TYPES, OPEN_HANDOVERS } from './handover.mjs';
 import { git, gitEnv } from './ledger.mjs';
 import { commitList, groupable, patchGroup, patchId as computePatchId } from './patch-id.mjs';
 import { fastLaneDiff, selectedLane } from './fast-lane.mjs';
@@ -24,7 +24,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', SUMMARY_HANDOVER, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'redaction']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', ...HANDOVER_TYPES, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'redaction']);
 // The receipts that hold a person's decision from the chat (`said`, DH-1114). One that holds the recorder's summary in place
 // of the person's words is stored under a type of its own, so an hb from before DH-2979 leaves it out as a newer hb's; in the
 // model it reads as the ordinary type (receiptEntry), so it counts wherever that one does.
@@ -52,7 +52,7 @@ const REQUIRED = {
   'po-decision': ['outcome', 'taskVersion', 'channel'], claim: ['taskVersion', 'branch', 'baseline'], heartbeat: [], run: ['run', 'head', 'verdict'],
   review: ['base', 'head', 'findings'], verify: ['integrated', 'integration', 'range', 'reviewedHead', 'checks'],
   'owner-decision': ['outcome', 'channel'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
-  handover: ['scope', 'authorization', 'selection'], [SUMMARY_HANDOVER]: ['scope', 'authorization', 'selection'], release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], appointment: ['delegate', 'scope', 'channel', 'owner'], 'dependency-override': ['dependency', 'reason'],
+  ...Object.fromEntries(HANDOVER_TYPES.map((type) => [type, ['scope', 'authorization', 'selection']])), release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], appointment: ['delegate', 'scope', 'channel', 'owner'], 'dependency-override': ['dependency', 'reason'],
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
   'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
@@ -77,7 +77,7 @@ export function validateReceipt(r) {
   for (const k of ['task', 'type', 'at', 'actor', 'role', 'harness']) if (r[k] === undefined) problems.push(`missing ${k}`);
   for (const k of ['id', 'kind', 'host', 'session', 'model']) if (!r.actor?.[k]) problems.push(`missing actor.${k}`);
   for (const k of REQUIRED[r.type]) if (r[k] === undefined || r[k] === '') problems.push(`missing ${k}`);
-  if (r.type === 'handover' || r.type === SUMMARY_HANDOVER) problems.push(...handoverProblems(r));
+  if (HANDOVER_TYPES.includes(r.type)) problems.push(...handoverProblems(r));
   if (r.type === 'delegation' && (typeof r.channel !== 'string' || !r.channel.trim())) problems.push('invalid delegation channel');
   if (r.type === 'appointment' && (![r.delegate, r.scope, r.channel, r.owner].every((x) => typeof x === 'string' && x.trim()) || !/^human:\S+$/.test(r.owner) || !/^[a-z]+:\S+$/.test(r.delegate))) problems.push('invalid appointment');
   if ((r.type === 'adjudication' || r.type === 'recheck') && !['task', 'code'].includes(r.subject)) problems.push('subject must be task or code');
@@ -224,7 +224,7 @@ class Receipts extends Map {
 // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
 // (empty when it names none, so the ledger commit is never taken for it). A handover or a decision
 // on a summary reads as the ordinary type, so it counts wherever one does, and keeps its own as `storedType` (DH-2618).
-export const receiptEntry = (data, file, pos, hash) => ({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), ...(data.type === SUMMARY_HANDOVER && { type: 'handover', storedType: data.type }), ...(SUMMARY_TYPES.has(data.type) && { type: SUMMARY_TYPES.get(data.type), storedType: data.type }), file, order: pos.index, commit: pos.commit, hash });
+export const receiptEntry = (data, file, pos, hash) => ({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), ...(data.type !== 'handover' && HANDOVER_TYPES.includes(data.type) && { type: 'handover', storedType: data.type }), ...(SUMMARY_TYPES.has(data.type) && { type: SUMMARY_TYPES.get(data.type), storedType: data.type }), file, order: pos.index, commit: pos.commit, hash });
 
 // With a parsed store (lib/cache.mjs parsedStore) and the blob id of each file name, a task file or receipt whose blob the
 // store holds is not versioned, validated or hashed again, and one it lacks is computed and put. A receipt it holds is
@@ -557,7 +557,7 @@ export function handoverResumeOwner(valid, task, before = Infinity) {
   return handover?.authorization.owner ?? null;
 }
 
-// The project's human owner (DH-1071): the person the owner role default names; else the one person every handover that
+// The project's human owner (DH-1071): the person the owner role default names; else the one person every explicit or * handover that
 // moves po or owner and counts on its own task names; null when there is no such handover or they name different people.
 // Memoized on the model; a person's handovers are derived only until one counts.
 export function projectOwner(model) {
@@ -568,7 +568,7 @@ export function projectOwner(model) {
     for (const [id, list] of model.receipts) {
       if (!model.tasks.has(id)) continue;
       for (const r of list) {
-        if (r.type !== 'handover' || !(r.authorization?.roles ?? []).some((role) => role === 'po' || role === 'owner')) continue;
+        if (r.type !== 'handover' || OPEN_HANDOVERS.includes(r.storedType) || !(r.authorization?.roles ?? []).some((role) => role === 'po' || role === 'owner')) continue;
         const person = r.authorization.owner;
         if (!byPerson.has(person)) byPerson.set(person, []);
         byPerson.get(person).push(r);

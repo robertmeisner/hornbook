@@ -510,6 +510,7 @@ test('any other end names the failed step with its error, and neither the full r
       [error, [{ ...NOT_BUILT, bindings: { implement: { provider: 'codex' } }, nodeErrors: { implement: provider(error) } }, `implement failed: ${provider(error)}`]])),
     'a different provider': [{ ...NOT_BUILT, bindings: { implement: { provider: 'claude' } }, nodeErrors: { implement: provider('refresh_token_expired') } }, `implement failed: ${provider('refresh_token_expired')}`],
     'a shell quotation': [ended({ 'implement-result': 'failed' }, { 'implement-result': `Bash node 'implement-result' failed [exit 1]: ${quoted}` }), `implement-result failed: ${quoted.slice(0, -1)}`],
+    'a check quoting only the provider line': [ended({ verify: 'failed' }, { verify: provider('refresh_token_reused') }), `verify failed: ${provider('refresh_token_reused')}`],
     'a check red before the review': [red(ended({ verify: 'failed' }, { verify: "Bash node 'verify' failed [exit 1]: no diagnostic output" })), 'verify failed: check test failed (log: check-test.log): failing test: adds'],
     'checks that cannot start': [ended({ 'implement-result': 'failed', verify: 'failed' }, { 'implement-result': "Bash node 'implement-result' failed [exit 1] running 'bash': GATE FAILED: checks cannot start (test): the database is down" }), 'implement-result failed: GATE FAILED: checks cannot start (test): the database is down'],
     'the repair did not finish': [red(ended({ ...REVIEWED, 'fix-r1': 'failed' }, { 'fix-r1': "Node 'fix-r1' failed: provider reported unknown: not logged in" })), 'fix-r1 failed: provider reported unknown: not logged in'],
@@ -550,7 +551,7 @@ test('a rejected Codex session blocks launch and later delivery on the same clai
   const echo = `GATE FAILED: implement failed: ${error.slice(0, 300)}`;
   const source = { ...NOT_BUILT, profile, provenance, artifacts, bindings: { implement: { provider: 'codex' } },
     nodeErrors: { implement: error, 'implement-result': `Bash node 'implement-result' failed [exit 1]: ${echo}` },
-    outputs: { implement: error, 'implement-result': echo } };
+    outputs: { implement: error, 'implement-result': echo.slice(-36) } };
   f.deps.launch = async (_project, name) => { f.calls.push(name); return source; };
   const call = () => deliver(f.project, 'DH-1', claim.actor.id, f.deps);
   const launched = await call();

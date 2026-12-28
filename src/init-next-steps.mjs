@@ -8,7 +8,7 @@ const item = (id, what, why, step, check) => ({ id, what, why, actor: 'agent', s
 export function initNextSteps({ manifest, checks, route, manifestFile }) {
   const steps = [];
   if (route) steps.push(item('init-route', `the private workflow route ${route.alias}`, 'origin must never receive the setup or activation',
-    `before hb apply, push the known code tip to the private integration branch (git push ${route.alias} <branch>); after hb apply and each hb upgrade, commit the setup or activation and push it to ${route.alias} only, never to origin. Every clone that works on the project needs the ${route.alias} remote and a current hb.`,
+    `before hb apply, push the known code tip to the private integration branch (git push ${route.alias} <branch>); after hb apply or hb upgrade, deliver only the reviewed setup to the recorded integration branch on ${route.alias} with authorization. Confirm the release with hb doctor. Only the owner publishes to origin by hand. Every clone that works on the project needs the ${route.alias} remote and a current hb.`,
     `the integration branch is on ${route.alias}`));
   if (manifest === 'created') {
     // DH-2723: without a found check there is nothing to check yet, and hb apply refuses; the step says what it needs.

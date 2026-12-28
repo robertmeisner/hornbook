@@ -11,7 +11,7 @@ When a project keeps its plans and unfinished work on a private remote, Hornbook
 - `origin` already has a push address somebody else set; hb never replaces it;
 - hb may not write Git settings, for example in a sandbox. The command goes on.
 
-**Pushing your own work.** Push to the private remote. With `-u` the branch tracks it, and from then on a plain `git push` goes there:
+**Pushing your own work.** A push of your branch can leave integration unchanged. For setup and activation, [deliver only the reviewed changes to the private integration branch](getting-started.md#commit-and-push). Keep working branches on the private remote. With `-u` the branch tracks it, and from then on a plain `git push` goes there:
 
 ```bash
 git push -u hb-private <branch>

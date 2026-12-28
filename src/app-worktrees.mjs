@@ -8,15 +8,13 @@ import path from 'node:path';
 import { DETACHED } from '../components/backlog/lib/process-tree.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { archonBase } from './archon-home.mjs';
+import { ledgerBranch } from './release-target.mjs';
 import { integrationBranch } from './session.mjs';
 import { git } from './util.mjs';
 
 // The private integration branch as last fetched from the route, from the route ledger's settings; null when unreadable.
 export function routeIntegration(project, route) {
-  const settings = git(project, 'show', `${route.ref('hb/backlog')}:hb.json`);
-  let branch;
-  try { branch = settings.ok ? JSON.parse(settings.stdout).integration : null; } catch { /* unreadable ledger */ }
-  return typeof branch === 'string' && git(project, 'check-ref-format', `refs/heads/${branch}`).ok ? branch : null;
+  return ledgerBranch(project, route);
 }
 
 const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };

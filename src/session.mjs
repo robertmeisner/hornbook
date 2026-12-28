@@ -13,7 +13,9 @@ export { agentSession, cutOffFromChat, personNameRefusal, workflowStep } from '.
 import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
-import { git, run, sha256, storeDir, writeJsonAtomic } from './util.mjs';
+import { bashQuote, powershellQuote } from '../components/backlog/lib/git-objects.mjs';
+import { localGit, releaseTarget, verifyTarget } from './release-target.mjs';
+import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { releasePath, sharedUpdate } from './project.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
@@ -60,16 +62,14 @@ export function integrationBranch(project, env = process.env) {
 // contained: this checkout has that commit.
 export function upstreamReleases(project, branch, route = originRoute) {
   if (!branch) return [];
-  const localGit = (...args) => run('git', args, {
-    cwd: project, allowFail: true, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
-  });
+  const read = localGit(project);
   const out = [];
   const files = STATE_DIRS.map((dir) => `${dir}/active.json`);
   for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], [route.ref(branch), `${route.alias}/${branch}`, true]]) {
     const unavailable = () => new Error(`cannot read activation from ${name}; make its Git objects available locally and retry; nothing was written`);
-    const tree = localGit('ls-tree', '--full-tree', ref, '--', ...files);
+    const tree = read('ls-tree', '--full-tree', ref, '--', ...files);
     if (!tree.ok) {
-      if (localGit('show-ref', '--verify', '--quiet', ref).status === 1) continue;
+      if (read('show-ref', '--verify', '--quiet', ref).status === 1) continue;
       throw unavailable();
     }
     // A path in the tree can still name an object that a partial clone has never downloaded.
@@ -79,13 +79,13 @@ export function upstreamReleases(project, branch, route = originRoute) {
     }));
     const blob = files.map((file) => entries.get(file)).find(Boolean);
     if (!blob) continue;
-    const shown = localGit('cat-file', 'blob', blob);
+    const shown = read('cat-file', 'blob', blob);
     if (!shown.ok) throw unavailable();
     let a = null;
     try { a = shown.ok ? JSON.parse(shown.stdout) : null; } catch { a = null; }
     if (!a?.release) continue;
-    const commit = localGit('rev-parse', '--short', ref).stdout.trim();
-    out.push({ name, ref, commit, release: a.release, builder: a.builder ?? null, activatedBy: a.activatedBy ?? null, fetched, contained: localGit('merge-base', '--is-ancestor', ref, 'HEAD').ok });
+    const commit = read('rev-parse', '--short', ref).stdout.trim();
+    out.push({ name, ref, commit, release: a.release, builder: a.builder ?? null, activatedBy: a.activatedBy ?? null, fetched, contained: read('merge-base', '--is-ancestor', ref, 'HEAD').ok });
   }
   return out;
 }
@@ -109,8 +109,21 @@ export function pendingIntegrationRelease(project, branch, release, me) {
     !upstream.contained && upstream.release !== release && releaseOrder(me, upstream) === 'same');
 }
 
+// The checkout gate and a new task may read different refs.
+export function checkoutMerge({ ref, commit }) {
+  return `git merge ${bashQuote(ref) === powershellQuote(ref) ? bashQuote(ref) : commit}`;
+}
+
+function taskBase(project) {
+  const target = releaseTarget(project);
+  if (!target.name) return `${target.unavailable}; ${verifyTarget(target)}`;
+  return `default tasks use ${target.name} (cached${target.release ? ', release ' + target.release : ''})` +
+    (target.unavailable ? `, ${target.unavailable}; ${verifyTarget(target)}` : '');
+}
+
 function upstreamHasCurrentWorkflows(project, target) {
-  const shown = showState((spec) => git(project, 'show', spec), target.ref, 'ledger.json');
+  const read = localGit(project);
+  const shown = showState((spec) => read('show', spec), target.ref, 'ledger.json');
   if (!shown.ok) return false;
   try {
     const ledger = JSON.parse(shown.stdout);
@@ -246,16 +259,20 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
     if (newer) {
       if (out) return out;
       state = 'branch';
-      lines = [`hb: this checkout is at release ${rel}, built by hb ${hbId(active.builder)}; the hb you called is ${hbId(me)}; the project is at release ${newer.release} on ${newer.name}${newer.fetched ? ' (as of the last fetch)' : ''}`,
-        `hb: this branch's skills, workflows and task script are older than the project's, so nothing runs here until the branch has them; nothing was written. Bring it up to date: git merge ${newer.name} (do not build or activate a release here: that would make a second release)`,
+      lines = [`hb: this checkout is at release ${rel}, built by hb ${hbId(active.builder)}; the hb you called is ${hbId(me)}; checkout check found release ${newer.release} on ${newer.name}${newer.fetched ? ' (as of the last fetch)' : ''}; ${taskBase(project)}`,
+        `hb: this checkout needs ${newer.release} from ${newer.name} to pass that check. Nothing was written. Confirm the checkout update with the coordinator before running ${checkoutMerge(newer)} (do not build or activate a release here: that would make a second release)`,
         `hb: who: whoever works on this branch (on a task branch, its claimant); then hb start --as ${you}`];
     } else {
       state = out?.state ?? (cmd === 'lane' && args[0] === 'land' ? 'landing' : 'behind');
       const key = projectKey(project);
-      if (!writeFree && (agent() || terminal()) && alreadyToldBehind(key, me, rel, env)) return { state, lines: [] };
-      const linked = path.resolve(project, git(project, 'rev-parse', '--git-dir').stdout.trim()) !== key;
+      // The next-step remedy stays available after the once-per-release notice.
+      const id = /^[\w-]+-\d+$/.test(args[1]) ? args[1] : '<id>';
+      const recovery = cmd === 'task' && args[0] === 'next-step' && !opts.help && !opts.json && !args.includes('--json')
+        ? [`hb: If a role seems missing after handover, compare meta with roles.<role>.holder in hb task show ${id} --json and the gates in hb task status ${id} --json. If the holder is present, keep the original fields and run hb doctor. An older installed task script (READY) or retained host or workflow (grooming) may check saved names. Ask the coordinator to verify the task base and run hb upgrade --bump patch with a fixed builder from the main checkout, then recheck before retrying.`]
+        : [];
+      if (!writeFree && (agent() || terminal()) && alreadyToldBehind(key, me, rel, env)) return { state, lines: recovery };
       const holder = coordinatorOf(project);
-      lines = [head, `hb: a newer hb is available. The project keeps working on its active release. The project's coordinator${holder ? ` (${holder})` : ''} can run hb upgrade --bump patch${linked ? ` in the project's main checkout${branch ? ` on ${branch}` : ''}` : ''} when ready.`];
+      lines = [head, `hb: a newer hb is available. The project keeps working on its active release. The checkout check uses ${branch ?? 'no branch'}; ${taskBase(project)}. The project's coordinator${holder ? ` (${holder})` : ''} should verify that target before planning hb upgrade --bump patch.`, ...recovery];
     }
     const cutover = !newer || upstreamHasCurrentWorkflows(project, newer);
     let oldLayout;

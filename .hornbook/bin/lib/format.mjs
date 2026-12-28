@@ -206,6 +206,26 @@ function parseList(body) {
     .map(([, mark, text]) => ({ checked: mark !== ' ', text: text.trim() }));
 }
 
+export const REQUIRED_ROLES = ['po', 'coordinator', 'implementer'];
+
+// Only a reader that omits the role projection needs the original fields.
+export function shownHolder({ roles, meta }, role) {
+  const name = roles === undefined ? meta?.[role] : roles?.[role]?.holder;
+  return typeof name === 'string' && name.trim() ? name : '';
+}
+
+// A handover changes authority without editing the card. Check both the draft and the ledger at recording time.
+export function proposalRoleProblem(meta, roles, proposed) {
+  if (proposed.po !== meta.po || proposed.owner !== meta.owner) return "the proposal must keep the task's po and owner";
+  for (const role of ['coordinator', 'implementer']) {
+    if (proposed[role] === meta[role]) continue;
+    const { holder, via } = roles?.[role] ?? {};
+    if (holder && (holder !== meta[role] || via?.[holder]?.split('/').at(-1).includes('-handover-'))) {
+      return `the proposal must keep the original ${role} field after handover`;
+    }
+  }
+}
+
 export function parseTask(raw) {
   const text = raw.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);

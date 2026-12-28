@@ -96,7 +96,7 @@ export const BUILTIN = [
       const { s, key, star } = entry(raw);
       if (!star && numbered.has(key)) return false;
       return key === '' || star || /^[^/]+\/+$/.test(s) || /^[a-z][^/.]*$/.test(key);
-    }).map((raw) => `${raw} covers a whole folder; list the files the task changes and adds`);
+    }).map((raw) => patternReservation(raw) ?? `${raw} covers a whole folder; list the files the task changes and adds`);
   } },
   { id: 'ready-invalidated', leafOnly: true, check: (t, b) => {
     const { valid } = countedReceipts(b, t.id);
@@ -195,6 +195,12 @@ function entry(raw) {
   if (star >= 0) key = key.slice(0, Math.max(0, key.lastIndexOf('/', star)));
   const file = key !== '' && star < 0 && !s.endsWith('/') && key.split('/').at(-1).indexOf('.', 1) > 0;
   return { s, key, star: star >= 0, file };
+}
+
+export function patternReservation(raw, claimed = false) {
+  const { star, key } = entry(raw);
+  if (!star) return null;
+  return `${raw} ${claimed ? 'reserves' : 'would reserve'} ${key || 'the repository root'}. List exact files to narrow the claim.`;
 }
 
 // A documentation file, by extension: two tasks that both edit one merge cleanly often enough to run side by side (DH-1356).
@@ -321,17 +327,27 @@ export function claimChecks(model, t, actor, holders, exclusive, on = null) {
   // A task whose every path lies outside the repository leaves no commit here for any workflow to build (DH-1723).
   const outside = !current && model.root && t.meta.paths?.length ? t.meta.paths.filter((p) => outsideRepository(model.root, p)) : [];
   if (outside.length && outside.length === t.meta.paths.length) throw refuse(`${id} changes only paths outside this repository (${outside.join(', ')}): external: deliver it by hand; no workflow can build it; then record it with hb task direct ${id} --repo <sibling checkout> --branch <branch>`);
-  const shared = [], blocked = [], held = [];
+  const shared = [], blocked = [], held = [], reservations = new Set();
   for (const h of holders) {
     if (h.id === id) continue;
     const o = pathOverlap(t.meta.paths ?? [], h.paths, exclusive);
-    held.push(...o.blocking.map(([own]) => own));
+    for (const [own, other] of o.blocking) {
+      held.push(own);
+      const mine = patternReservation(own);
+      const theirs = patternReservation(other, !h.proposed);
+      if (mine) reservations.add(mine);
+      if (theirs) reservations.add(theirs);
+    }
     if (o.blocking.length) blocked.push(`${h.id}, ${h.by}: ${o.blocking.map(([own, held]) => `${own} (${id}) and ${held} (${h.id})`).join('; ')}`);
     for (const p of o.shared) shared.push({ path: p, with: h.id });
   }
   // Every overlapping holder is named at once, so releasing one does not just uncover the next refusal.
   // held: this task's own entries that block, so next --parallel can name what held it back (DH-1405).
-  if (blocked.length) throw Object.assign(refuse(`${id} paths overlap ${blocked.join('; also ')}`), { held });
+  if (blocked.length) {
+    // Keep each pair intact for the pump, which reads the semicolon-separated pairs in skipped.reason.
+    const reason = [blocked.join('; also '), ...reservations].join('; ');
+    throw Object.assign(refuse(`${id} paths overlap ${reason}`), { held });
+  }
   const who = actor?.id ?? 'a pool agent';
   const implementer = effectiveRoles(model, t).implementer.holder;
   if (!current && implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
@@ -572,7 +588,7 @@ export function proposeSet(model, actor, n, { max, exclusive, running, places })
     if (d.claim || d.stage !== 'READY') continue;
     if (d.startHold) { skipped.push({ id: t.id, reason: startHoldText(t.id, d.startHold) }); continue; }
     try {
-      const proposed = tasks.map((p) => ({ id: p.id, paths: p.paths, by: 'proposed in this set' }));
+      const proposed = tasks.map((p) => ({ id: p.id, paths: p.paths, by: 'proposed in this set', proposed: true }));
       const shared = claimChecks(model, t, actor, [...claims, ...proposed], exclusive);
       const role = d.fastLane?.selected ? 'small-fix' : 'build';
       // Every proposal uses a place against an uncapped role's pool-wide limit.

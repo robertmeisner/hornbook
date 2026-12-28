@@ -1,7 +1,7 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
-import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, settleLine, sha256, taskVersion, valueHashes, withExactWords } from './format.mjs';
+import { NORMATIVE_SECTIONS, REQUIRED_ROLES, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, settleLine, sha256, taskVersion, valueHashes, withExactWords } from './format.mjs';
 import { isId } from './cache.mjs';
-import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, SUMMARY_HANDOVER } from './handover.mjs';
+import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, HANDOVER_TYPES, OPEN_HANDOVERS } from './handover.mjs';
 import { git, gitEnv } from './ledger.mjs';
 import { commitList, groupable, patchGroup, patchId as computePatchId } from './patch-id.mjs';
 import { fastLaneDiff, selectedLane } from './fast-lane.mjs';
@@ -24,7 +24,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', SUMMARY_HANDOVER, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'redaction']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', ...HANDOVER_TYPES, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'redaction']);
 // The receipts that hold a person's decision from the chat (`said`, DH-1114). One that holds the recorder's summary in place
 // of the person's words is stored under a type of its own, so an hb from before DH-2979 leaves it out as a newer hb's; in the
 // model it reads as the ordinary type (receiptEntry), so it counts wherever that one does.
@@ -52,7 +52,7 @@ const REQUIRED = {
   'po-decision': ['outcome', 'taskVersion', 'channel'], claim: ['taskVersion', 'branch', 'baseline'], heartbeat: [], run: ['run', 'head', 'verdict'],
   review: ['base', 'head', 'findings'], verify: ['integrated', 'integration', 'range', 'reviewedHead', 'checks'],
   'owner-decision': ['outcome', 'channel'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
-  handover: ['scope', 'authorization', 'selection'], [SUMMARY_HANDOVER]: ['scope', 'authorization', 'selection'], release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], appointment: ['delegate', 'scope', 'channel', 'owner'], 'dependency-override': ['dependency', 'reason'],
+  ...Object.fromEntries(HANDOVER_TYPES.map((type) => [type, ['scope', 'authorization', 'selection']])), release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], appointment: ['delegate', 'scope', 'channel', 'owner'], 'dependency-override': ['dependency', 'reason'],
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
   'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
@@ -77,7 +77,7 @@ export function validateReceipt(r) {
   for (const k of ['task', 'type', 'at', 'actor', 'role', 'harness']) if (r[k] === undefined) problems.push(`missing ${k}`);
   for (const k of ['id', 'kind', 'host', 'session', 'model']) if (!r.actor?.[k]) problems.push(`missing actor.${k}`);
   for (const k of REQUIRED[r.type]) if (r[k] === undefined || r[k] === '') problems.push(`missing ${k}`);
-  if (r.type === 'handover' || r.type === SUMMARY_HANDOVER) problems.push(...handoverProblems(r));
+  if (HANDOVER_TYPES.includes(r.type)) problems.push(...handoverProblems(r));
   if (r.type === 'delegation' && (typeof r.channel !== 'string' || !r.channel.trim())) problems.push('invalid delegation channel');
   if (r.type === 'appointment' && (![r.delegate, r.scope, r.channel, r.owner].every((x) => typeof x === 'string' && x.trim()) || !/^human:\S+$/.test(r.owner) || !/^[a-z]+:\S+$/.test(r.delegate))) problems.push('invalid appointment');
   if ((r.type === 'adjudication' || r.type === 'recheck') && !['task', 'code'].includes(r.subject)) problems.push('subject must be task or code');
@@ -224,7 +224,7 @@ class Receipts extends Map {
 // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
 // (empty when it names none, so the ledger commit is never taken for it). A handover or a decision
 // on a summary reads as the ordinary type, so it counts wherever one does, and keeps its own as `storedType` (DH-2618).
-export const receiptEntry = (data, file, pos, hash) => ({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), ...(data.type === SUMMARY_HANDOVER && { type: 'handover', storedType: data.type }), ...(SUMMARY_TYPES.has(data.type) && { type: SUMMARY_TYPES.get(data.type), storedType: data.type }), file, order: pos.index, commit: pos.commit, hash });
+export const receiptEntry = (data, file, pos, hash) => ({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), ...(data.type !== 'handover' && HANDOVER_TYPES.includes(data.type) && { type: 'handover', storedType: data.type }), ...(SUMMARY_TYPES.has(data.type) && { type: SUMMARY_TYPES.get(data.type), storedType: data.type }), file, order: pos.index, commit: pos.commit, hash });
 
 // With a parsed store (lib/cache.mjs parsedStore) and the blob id of each file name, a task file or receipt whose blob the
 // store holds is not versioned, validated or hashed again, and one it lacks is computed and put. A receipt it holds is
@@ -557,7 +557,7 @@ export function handoverResumeOwner(valid, task, before = Infinity) {
   return handover?.authorization.owner ?? null;
 }
 
-// The project's human owner (DH-1071): the person the owner role default names; else the one person every handover that
+// The project's human owner (DH-1071): the person the owner role default names; else the one person every explicit or * handover that
 // moves po or owner and counts on its own task names; null when there is no such handover or they name different people.
 // Memoized on the model; a person's handovers are derived only until one counts.
 export function projectOwner(model) {
@@ -568,7 +568,7 @@ export function projectOwner(model) {
     for (const [id, list] of model.receipts) {
       if (!model.tasks.has(id)) continue;
       for (const r of list) {
-        if (r.type !== 'handover' || !(r.authorization?.roles ?? []).some((role) => role === 'po' || role === 'owner')) continue;
+        if (r.type !== 'handover' || OPEN_HANDOVERS.includes(r.storedType) || !(r.authorization?.roles ?? []).some((role) => role === 'po' || role === 'owner')) continue;
         const person = r.authorization.owner;
         if (!byPerson.has(person)) byPerson.set(person, []);
         byPerson.get(person).push(r);
@@ -1387,7 +1387,7 @@ export function refreshCover(ask, { reviewed, head, integrationTip, batchBaselin
 // claim renews it: made after a new task version was approved, it is the claim that counts for that version. The holder
 // stays as first recorded, so the session guard names the same session. The batch baseline stays the first claim's, and
 // `hb task claim` gives a renewing claim the same baseline.
-// A finished release ends the claim but keeps it as `released`, which only the IMPLEMENTING gate reads.
+// A finished release ends the claim but keeps it as `released` for implementation and review independence.
 export function activeClaim(valid, legacy) {
   let claim = null;
   let superseded = [];
@@ -1406,6 +1406,13 @@ export function activeClaim(valid, legacy) {
     else if (lastRelease.finished) released ??= old;
   }
   return { claim, superseded, released };
+}
+
+// Review independence follows counted evidence, including a migrated claim, regardless of today's role assignments.
+export function implementersOf(valid, legacy, { claim, released } = activeClaim(valid, legacy)) {
+  const held = claim ?? released;
+  return new Set([held?.actor?.id, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id),
+    ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
 }
 
 // The command that brings back the history a clone made with --depth lacks, from the remote the ledger is on.
@@ -1530,6 +1537,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const globals = model.receipts.get('*') ?? [];
   const { valid, legacy, ignored, paused, rejection, closed } = countedReceipts(model, id);
   const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment' || r.type === 'handover');
+  const roles = roleProjection(delegations, withOwner(model, task));
   const V = task.version;
   const gates = [];
   const inputs = {};
@@ -1704,7 +1712,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (SECTIONS[k].list ? !v.length : !v) reasons.push(`section ${SECTIONS[k].title} is empty`);
     }
     // The owner is not asked here: the work up to acceptance goes on while the person who accepts is still to be named.
-    for (const k of ['po', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions']) if (!task.meta[k]) reasons.push(`field ${k} is empty`);
+    for (const k of REQUIRED_ROLES) if (!roles[k].holder.trim()) reasons.push(`field ${k} is empty`);
+    for (const k of ['baseline', 'integration', 'environment', 'permissions']) if (!task.meta[k]) reasons.push(`field ${k} is empty`);
     if (!task.meta.paths?.length) reasons.push('field paths is empty');
     const material = openQuestions(task).filter((q) => q.material);
     if (material.length) reasons.push(`${material.length} material question(s) open`);
@@ -1827,7 +1836,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   // VERIFY
   const verify = last(of('verify'));
-  const implementers = new Set([held?.actor?.id, ...claims.map((c) => c.actor.id), ...of('run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
+  const implementers = implementersOf(valid, legacy, { claim, released });
   // Every independent review of the whole batch counts, so a second reviewer's findings are adjudicated too.
   const batchReviews = of('review', (r) => r.base === batchBaseline);
   const reviews = batchReviews.filter((r) => !implementers.has(r.actor.id));
@@ -2129,7 +2138,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A task imported past IDEA was refined before its first receipt here, so none shows when that began.
   const inStage = closed ? null : stageSince(valid, stage, task.meta.created_date, imported ? null : firstWork);
   const pause = closed ? null : pauseOf(valid, paused);
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: (r, f) => settled(r, f) || isApplied(r, f) });
   // The approval reads this for its note, and hb pump from the status output, which names it only when there is any (DH-3012).

@@ -55,8 +55,12 @@ describe('the docs define the fields and say where text goes', () => {
       const fieldLine = (text) => text.split('\n').find((line) => line.trimStart().startsWith(`- **${f}:**`)).trim();
       assert.equal(fieldLine(fieldsPart), fieldLine(backlog), `${f} has the same definition and example`);
     }
-    assert.match(fieldsPart, /READY requires the nine fields/);
-    assert.match(backlog, /READY requires the nine fields/);
+    for (const text of [fieldsPart, backlog]) {
+      const rule = text.split('\n').find((line) => line.includes('READY requires'));
+      assert.match(rule, /holders.*`po`.*`coordinator`.*`implementer`/);
+      assert.match(rule, /baseline.*integration.*environment.*permissions.*paths/);
+      assert.match(rule, /[Aa]cceptance requires .*owner/);
+    }
   });
 
   test('the guide says where text goes, that hint lines are not read, and what save and --description do', () => {

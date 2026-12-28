@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { relative, resolve, sep } from 'node:path';
-import { TASK_SIZES, openQuestions, sizeNumbers, sizeWord } from './format.mjs';
+import { REQUIRED_ROLES, TASK_SIZES, openQuestions, shownHolder, sizeNumbers, sizeWord } from './format.mjs';
 import { git } from './ledger.mjs';
 import { LOCK_NAMES, STATE_DIRS } from './names.mjs';
 
@@ -65,14 +65,15 @@ export function fastLaneCriteriaProblem(task, max) {
 
 const plannedPaths = (task) => (Array.isArray(task.meta.paths) ? task.meta.paths.filter((file) => file.trim()) : []);
 
-const REQUIRED_META = ['po', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions'];
+const REQUIRED_META = [...REQUIRED_ROLES, 'baseline', 'integration', 'environment', 'permissions'];
 // Every field the fast-lane READY gate refuses empty, so one observable choice is enough once they are filled (DH-2149).
-export function fastLaneEmptyFields(task) {
+export function fastLaneEmptyFields(task, roles) {
   const { description, scope, acceptance } = task.sections;
   return [
     ...[['description', description], ['scope', scope]].filter(([, text]) => !String(text ?? '').trim()).map(([key]) => key),
     ...(acceptance?.some((c) => c.text.trim()) ? [] : ['acceptance']),
-    ...REQUIRED_META.filter((key) => !String(task.meta[key] ?? '').trim()),
+    ...REQUIRED_META.filter((key) => REQUIRED_ROLES.includes(key)
+      ? !shownHolder({ roles, meta: task.meta }, key) : !String(task.meta[key] ?? '').trim()),
     ...(plannedPaths(task).length ? [] : ['paths']),
   ];
 }
@@ -99,13 +100,13 @@ export function fastLaneSensitiveProblem(task) {
   return named.length ? named.map(sensitiveReason).join('; ') : null;
 }
 
-export function fastLaneProposal(task, limits, { project, stage, condition, claim, parent, regrill, groomed, hasSelection, checksNone }) {
+export function fastLaneProposal(task, limits, { project, stage, condition, claim, parent, regrill, groomed, hasSelection, checksNone, roles }) {
   if (!limits.enabled || !['IDEA', 'REFINING'].includes(stage) || condition === 'PAUSED' || claim || parent || regrill || groomed || hasSelection) return null;
   const reasons = [];
   if (checksNone) reasons.push('the active release declares checks: none');
   const criteria = fastLaneCriteriaProblem(task, limits.maxCriteria);
   if (criteria) reasons.push(criteria);
-  const empty = fastLaneEmptyFields(task);
+  const empty = fastLaneEmptyFields(task, roles);
   const missing = empty.filter((key) => REQUIRED_META.includes(key));
   if (missing.length) reasons.push(`required fields are empty: ${missing.join(', ')}`);
   if (openQuestions(task).some((q) => q.material)) reasons.push('a material question is open');

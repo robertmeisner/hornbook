@@ -23,16 +23,26 @@ export function landers(text, branch) {
 // The branch a task lands on; without a task, the one the project integrates on.
 const branchOf = (model, t) => plain(String(liveBranch(model.hb, t?.meta.integration) || model.hb?.integration || 'main'));
 
-// Who may land on `branch`: { branch, landers, manifest, remote }, or only { branch, remote } where it was not fetched
-// here, or null where it no longer exists.
-function landingOn(model, branch) {
+// Who may land on `branch`: { branch, landers, manifest, remote }, or only { branch, remote } when the list is
+// unknown, or null where the branch no longer exists.
+function landingOn(model, branch, { setting = false } = {}) {
   const route = model.route ?? originRoute, remote = route.alias;
   const commit = model.refs?.get(workflowRef(model, branch));
   // Every ledger fetch copies and prunes a private route's branches and the hb/ ones, so a missing one no longer exists.
   if (!commit) return !route.key && !branch.startsWith('hb/') ? { branch, remote } : null;
-  const read = (name) => git(model.root, ['show', `${commit}:${name}`], { allowFail: true, raw: true });
+  const options = { allowFail: true, raw: true, ...(setting && { env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } }) };
+  const read = (name) => git(model.root, ['show', `${commit}:${name}`], options);
   let manifest = MANIFEST_NAMES[0], shown = read(manifest);
-  if (!shown.ok) { const old = read(MANIFEST_NAMES[1]); if (old.ok) [manifest, shown] = [MANIFEST_NAMES[1], old]; }
+  if (!shown.ok) {
+    const old = read(MANIFEST_NAMES[1]);
+    if (setting) {
+      // Only a readable tree can confirm a missing file. A missing blob must not select an older list or imply an empty one.
+      const missing = old.ok ? [manifest] : MANIFEST_NAMES;
+      const tree = git(model.root, ['ls-tree', '--name-only', commit, '--', ...missing], options);
+      if (!tree.ok || tree.out) return { branch, remote };
+    }
+    if (old.ok) [manifest, shown] = [MANIFEST_NAMES[1], old];
+  }
   return { branch, landers: landers(shown.ok ? shown.out : null, branch), manifest, remote };
 }
 
@@ -60,11 +70,27 @@ export function landingGaps(model, tasks) {
   return { landingGap, landingUnknown };
 }
 
+function remedy({ landers, manifest }) {
+  const change = `of integration.allow in ${manifest}`;
+  return landers.length ? `an agent on that list lands a reviewed change ${change} there, or the project's owner commits it when nobody on the list is available`
+    : `the project's owner commits a change ${change} there`;
+}
+
+// A setting concerns new tasks only. A failed local read cannot undo a successful ledger write.
+export function settingAdvice(model, branch) {
+  const target = `${(model.route ?? originRoute).alias}/${branch}`;
+  const roles = [['coordinator', model.defaults?.coordinator], ['PO', model.defaults?.po]].filter(([, id]) => id);
+  if (!roles.length) return `note: A match for ${target} is unknown. Check the coordinator and PO defaults with hb task who.`;
+  let on;
+  try { on = landingOn(model, branch, { setting: true }); } catch { /* unreadable locally */ }
+  if (!on?.landers) return `note: The landing list for ${target} is unknown. Check the branch, fetch it and repeat hb task set integration <branch>.`;
+  const names = (pairs) => pairs.map(([role, id]) => `${role} ${id}`).join(', ');
+  const matches = roles.filter(([, id]) => on.landers.includes(id));
+  const source = `As last fetched, ${target} lists`;
+  if (matches.length) return `note: ${source} default ${names(matches)} in ${on.manifest} (integration.allow).`;
+  return `warning: ${source} ${on.landers.join(', ') || 'nobody'} for landing. No default matches (${names(roles)}). To add a default, ${remedy(on)}.`;
+}
+
 // The one line for a branch: who may land there now, and the way out.
-export const gapText = (g) => {
-  const may = g.landers.join(', '), change = `of integration.allow in ${g.manifest}`;
-  return `${g.branch}: no coordinator or PO of its open tasks (${g.leads.join(', ')}) may land there; as last fetched from ${g.remote}, ${may || 'nobody'} may; to let one of them land, `
-    + (may ? `an agent on that list lands a reviewed change ${change} there, or the project's owner commits it when nobody on the list is available`
-      : `the project's owner commits a change ${change} there`);
-};
+export const gapText = (g) => `${g.branch}: no coordinator or PO of its open tasks (${g.leads.join(', ')}) may land there; as last fetched from ${g.remote}, ${g.landers.join(', ') || 'nobody'} may; to let one of them land, ${remedy(g)}`;
 export const unknownText = (u) => `${u.branch}: who may land there is unknown, because this checkout has not fetched it from ${u.remote}`;

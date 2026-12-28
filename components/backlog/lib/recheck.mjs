@@ -3,7 +3,7 @@
 import { DIGEST, key } from './adjudicate.mjs';
 import { sha256 } from './format.mjs';
 import { git } from './ledger.mjs';
-import { activeClaim, countedReceipts, liveBranch } from './state.mjs';
+import { countedReceipts, implementersOf, liveBranch } from './state.mjs';
 import { workflowRef } from './remotes.mjs';
 
 export { DIGEST, key };
@@ -81,13 +81,6 @@ export function taskCoverage(valid, version, exempt = false, exactWords = false)
     ? `the only recheck of task version ${version.slice(0, 12)} was written by its drafter; it does not count`
     : `task version ${version.slice(0, 12)} differs from the grilled version ${grill.taskVersion.slice(0, 12)} and has no recheck` };
 }
-
-const implementersOf = (valid, legacy) => {
-  const { claim, released } = activeClaim(valid, legacy);
-  const held = claim ?? released;
-  return new Set([held?.actor?.id, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id),
-    ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
-};
 
 const isAncestor = (repo, a, b) => !!repo && !!a && !!b && git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
 

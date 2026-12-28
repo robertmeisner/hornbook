@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { task } from './backlog-helpers.mjs';
 import { applyNext, applyProject, printApply, setupLines } from '../src/apply.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { printedArg } from '../src/project.mjs';
@@ -90,19 +91,28 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   // hb apply ends with its next steps: the setup to save, commit and push when there is some, then hb doctor.
   const save = 'next: save the setup: run the commands listed under "Setup files to save", in order';
   assert.ok(first.setup.commands.length);
-  assert.deepEqual(applyNext(first), [save, 'next: commit the setup and push it: runs start from what is pushed', 'next: hb doctor']);
+  const direct = applyNext(first);
   assert.deepEqual(applyNext({ setup: { commands: [] } }), ['next: hb doctor']);
   // A private route keeps its own commit and push line and gets no second one.
-  const routed = applyNext({ setup: { commands: ['git add -f -- x'] }, privatePush: { alias: 'hb-private', branch: 'main' } });
+  const routed = applyNext({ setup: first.setup, privatePush: { alias: 'hb-private', branch: 'main' } });
   assert.equal(routed.length, 3);
   assert.equal(routed[0], save);
   assert.match(routed[1], /^next: commit the setup and push it to the private route only: /);
   // An apply never stages the setup: `staged` is an activated upgrade's report, so its section keeps the commands.
   assert.equal('staged' in first.setup, false);
   assert.ok(!setupLines(first.setup).some((line) => line.includes('is staged')));
+  git(project, 'push', '-q', 'origin', 'main', 'main:hb/integration');
+  git(project, 'remote', 'set-head', 'origin', 'main');
+  task(project, ['set', 'integration', 'hb/integration'], { as: 'human:test' });
+  git(project, 'checkout', '-qb', 'work');
   const repeated = await applyProject(project, options);
   assert.equal(repeated.restartWarning, null);
   assert.equal(repeated.integration, null);
+  const next = applyNext(repeated).join('\n');
+  assert.match(next, /commit only the reviewed setup on work/);
+  assert.match(next, /only .*setup.*origin\/hb\/integration.*hb doctor/s);
+  assert.doesNotMatch(next, /git push|commit the setup and push/);
+  assert.deepEqual(direct, [save, 'next: commit only the reviewed setup on main and, if authorized, run git push origin main', 'next: hb doctor']);
   // The ledger exists now, so an apply with no name writes nothing under anyone's name and is not refused.
   const { actor: _named, ...unnamed } = options;
   const savedActor = process.env.HB_ACTOR;

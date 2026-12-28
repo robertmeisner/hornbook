@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { preflightReport, preflightRun } from '../src/archon.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
-import { git, ledgerTip, setup, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
+import { git, ledgerTip, refine, setup, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 
 const PO = 'human:robert';
 const CH = ['--channel', 'chat: "Publish READY"'];
@@ -56,6 +56,38 @@ test('groom preflight requires PO, with or without an owner, and permits an unna
       assert.doesNotMatch(advice, /hb task role-default|has no owner/);
     }
   }
+});
+
+const next = 'codex:next';
+function handedOver(project, root, po) {
+  const { id } = task(project, ['new', 'Appointed roles', '--json'], { as: 'claude:coord' });
+  refine(project, id, PO, { po, coordinator: "''", implementer: "''" });
+  const auth = writeJsonFile(root, 'authorization.json', {
+    owner: PO, delegate: next, roles: ['po', 'owner', 'coordinator', 'implementer'], tasks: [id],
+    words: 'Appoint codex:next to all four roles for ' + id, source: 'fixture owner instruction',
+  });
+  task(project, ['handover', id, '--authorization', auth], { as: next });
+  return id;
+}
+
+test('manual groom launches for a counted PO handover with a named or blank original PO', () => {
+  const { project, root } = groomProject();
+  for (const po of [PO, "''"]) {
+    const id = handedOver(project, root, po);
+    assert.equal(preflightRun(project, 'hornbook-groom', '', { task: id, actor: next }).message, id + '\nRun input: none');
+  }
+});
+
+test('the new PO approves the reviewed version with the required roles supplied by handover', () => {
+  const { project, root } = groomProject();
+  const id = handedOver(project, root, "''");
+  const { meta, version } = task(project, ['show', id, '--json']);
+  assert.equal(meta.implementer, '');
+  task(project, ['record', id, 'grill', '--file', writeJsonFile(root, 'review.json', { findings: [] })], { as: 'claude:reviewer' });
+  task(project, ['ready', id, '--expect-version', version, ...CH], { as: next, cli: true });
+  const status = task(project, ['status', id, '--json']);
+  assert.equal(status.version, version);
+  assert.equal(status.stage, 'READY');
 });
 
 test('the assigned agent PO repairs only this task and cannot invent owner authority', () => {

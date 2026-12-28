@@ -12,7 +12,8 @@
 //   lib/after-landing-wait.mjs, or null), handoverOwner (the human owner an accepted handover names while agents hold po
 //   and owner, state.mjs handoverResumeOwner; on a paused task without one, the project's human owner, state.mjs
 //   projectOwner), peers: [id] (other VERIFY tasks the actor lands with this one),
-//   nextReady: the task a pool agent would claim next, once this one is DONE, pausedRuns: [run id] (the task's paused runs in
+//   nextReady: the proposal for this actor or, unnamed, a pool agent (null if none, undefined if unavailable),
+//   actorKind: an explicit --kind to keep in the suggested command, pausedRuns: [run id] (the task's paused runs in
 //   hb's run journal, read at IDEA and REFINING), groomHold, startHold (the task's hold in force, or undefined),
 //   historyFetch (the fetch a clone with cut-off history needs before a recorded landing can be confirmed, or undefined),
 //   form: how a person's decision is recorded here, 'words' (also when unset) or 'summary' (state.mjs quotesForm),
@@ -186,8 +187,13 @@ function stepFor(v) {
   if (v.children?.length) return wait(`${id} is a parent: its stage follows its children ${v.children.join(', ')}; work on them`);
   if (v.stage === 'CLOSED') return wait(`${id} is closed; only its PO brings it back: hb task reopen ${id} ${channel(v, "<the PO's words and where>")} --as ${v.po || '<po>'}`);
   if (v.stage === 'DONE') {
-    return wait(v.nextReady ? `${id} is done; the next task to build is ${v.nextReady}: hb task claim ${v.nextReady} --as <an implementer>`
-      : `${id} is done; no task is ready to build now (hb task next --parallel 1 says why)`);
+    const caller = ` --as ${as}${v.actor && v.actorKind ? ` --kind ${v.actorKind}` : ''}`;
+    const who = v.actor || 'a pool agent';
+    const check = `hb task next --parallel 1${v.actor ? caller : ''}`;
+    if (v.nextReady === undefined) return wait(`${id} is done. Advice for ${who} is unavailable. Try ${check}`);
+    if (!v.nextReady) return wait(`${id} is done. No task is available for ${who} now. For details, run ${check}`);
+    const action = v.actor ? `To build ${v.nextReady}, run` : 'A pool agent can run';
+    return wait(`${id} is done. ${action} hb task claim ${v.nextReady}${caller}`);
   }
   // Only a person lifts a pause: the PO, the owner, a human delegate of the PO, or the handover owner or the project's
   // human owner while agents hold po and owner (state.mjs ignores any other resume), so the line names only people (DH-1720).

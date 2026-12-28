@@ -1,6 +1,8 @@
 # Tasks
 
-The Tasks view shows every task of the project and says for each open one what comes next and who does it. Pick a task to read its whole page: what it is for, what the reviews said and when it landed. You look here and decide in the chat; nothing on these pages changes a task.
+For a remote backlog, Tasks opens in List. Choose a row to read the recorded history and **Stable link** to bookmark the task. The layouts and run information below are for local projects.
+
+The local Tasks view shows every task of the project and says for each open one what comes next and who does it. Pick a task to read its whole page: what it is for, what the reviews said and when it landed. You look here and decide in the chat; nothing on these pages changes a task.
 
 The view opens on its Links layout at `/p/<project>/tasks`; the board is one click away in its switch, at `/p/<project>/tasks?layout=board`, and each task has the stable address `/p/<project>/task/<id>`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 

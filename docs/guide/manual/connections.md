@@ -2,7 +2,7 @@
 
 Links shows how the tasks of the project hang together: which one waits for which, and which belong to one bigger task. Pick a card to light everything it depends on and everything that waits for it.
 
-It is the layout the Tasks view opens on, at `/p/<project>/tasks` (`?links=1` still names it); the Board, List and Links switch comes back to it, and the old Connections address leads there. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+Local projects open Tasks on Links. Remote backlogs open in [List](tasks.md). Find Links for a local project at `/p/<project>/tasks` (`?links=1` still names it); the Board, List and Links switch comes back to it, and the old Connections address leads there. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## The links diagram
 

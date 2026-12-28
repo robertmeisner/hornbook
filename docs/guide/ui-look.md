@@ -23,7 +23,7 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 
 ## How busy the computer is
 
-**Computer load** shows activity across the whole computer, for example `CPU 58% · GPU 65% · Disk 10% · 364 GB free`. Click or tap the numbers, or focus them and press Enter or Space. From 1200 px wide, the explanation opens below the numbers without making the top bar taller. In narrower windows it opens in the left menu above Help. On a phone, open **Menu** first and close it to return to the page.
+On local views, **Computer load** shows activity across the computer running the dashboard, for example `CPU 58% · GPU 65% · Disk 10% · 364 GB free`. Click or tap the numbers, or focus them and press Enter or Space. From 1200 px wide, the explanation opens below the numbers without making the top bar taller. In narrower windows it opens in the left menu above Help. On a phone, open **Menu** first and close it to return to the page.
 
 - **CPU** shows how much of the processor is in use across all cores. Windows can report more than 100% when the processor exceeds its rated speed. Hornbook shows at most 100%.
 - **GPU** shows the busiest graphics engine on Windows and Windows Subsystem for Linux (WSL). On Linux it shows the highest GPU use reported across devices by `nvidia-smi`, where installed.
@@ -34,7 +34,7 @@ The explanation shows the sample time and age and stays open across updates. The
 
 In WSL, `hb ui` reads these numbers from Windows through the connection to Windows it inherited from the terminal that started it. When that connection stops answering, for example after that terminal closes, `hb ui` falls back to WSL's own connection to Windows and keeps using it. If Windows still gives no processor, graphics or disk number, the line shows Linux's own readings of the WSL machine instead, and the explanation says they were **read inside WSL**.
 
-`hb ui` samples about once a minute while a page is open. Pages show the last reading without waiting for a new one. Live, Workflows and Tasks pick up new readings as they refresh. Documents, Decisions and Help keep the reading from when the page opened.
+`hb ui` samples about once a minute while a local view is open. [Remote backlogs](ui-remote.md) show their read status without computer load or activity counters. Pages show the last reading without waiting for a new one. Live, Workflows and Tasks pick up new readings as they refresh. Documents, Decisions and Help keep the reading from when the page opened.
 
 ## How it moves
 

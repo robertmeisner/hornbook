@@ -89,6 +89,9 @@ test('after a handover the refusal of a changed task size names the present hold
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^id: DH-1$/m, 'id: DH-1\ntaskSize: large'));
   const text = refused(project, ['save', 'DH-1'], old);
   assert.match(text, /claude:coord may not change taskSize of DH-1; only the coordinator \(codex:new\), the PO \(codex:new\) or a delegate/);
+  task(project, ['save', 'DH-1'], { as: next });
+  assert.equal(show(project).meta.taskSize, 'large');
+  assert.equal(show(project).meta.po, old);
 });
 
 test('after a handover the refusals of integrating and of grooming a claimed task name the present holders', () => {
@@ -102,6 +105,10 @@ test('after a handover the refusals of integrating and of grooming a claimed tas
   const { version, raw } = show(project);
   const batch = { message: 'Record hornbook-groom run', receipts: [], snapshots: [], proposal: { task: 'DH-1', expectVersion: version, content: raw.replace('The change.', 'The larger change.'), run: '2f974b2d-1111-4222-8333-444455556666', claimedBy: old } };
   assert.match(refused(project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', batch)], next), now);
+  batch.proposal.claimedBy = next;
+  task(project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', batch)], { as: next });
+  assert.match(show(project).raw, /The larger change\./);
+  assert.equal(show(project).meta.implementer, old);
   // An older release's script gives no roles: the task's fields are named, as before.
   assert.equal(leadsText({ meta: { coordinator: old } }), 'coordinator (claude:coord) or PO (none)');
 });

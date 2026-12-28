@@ -9,7 +9,7 @@ import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, n
 import { NO_START, OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
 import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
-import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, ledgerTip, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { noHbPath } from './path-tools.mjs';
 
@@ -178,7 +178,7 @@ const TABLE = [
     'or, if they send it back:', `hb task reject APP-1 --to <STAGE> --reason "<why>" ${WORDS('human:pat')}`]],
   ['ACCEPTANCE, coordinator by delegation', { stage: 'ACCEPTANCE', actor: 'claude:delegate', roles: ['coordinator'], lead: false }, false,
     [`APP-1 waits for its owner (human:pat): hb task accept APP-1 --expect-version ${V} --expect-verify ${R} --expect-integrated ${I} --channel "<the decision and where it was said>" --as human:pat`]],
-  ['DONE with a task ready to build', { stage: 'DONE', nextReady: 'APP-5' }, false, ['APP-1 is done; the next task to build is APP-5: hb task claim APP-5 --as <an implementer>']],
+  ['DONE with a task ready to build', { stage: 'DONE', nextReady: 'APP-5' }, false, ['APP-1 is done. To build APP-5, run hb task claim APP-5 --as claude:coord']],
   ['paused, PO', { stage: 'IMPLEMENTING', paused: true, actor: 'human:pat', roles: ['po', 'owner'], canResume: true }, true, ['hb task resume APP-1 --channel "<your words and where you said them>" --as human:pat']],
   ['paused, an agent PO delegate (its resume would not count)', { stage: 'IMPLEMENTING', paused: true, actor: 'claude:po-delegate', roles: ['po'], lead: false }, false,
     ['APP-1 is paused; only a person resumes it: its PO (human:pat), its owner (human:pat) or a human delegate of the PO']],
@@ -333,6 +333,105 @@ test('a write ends with its next step in text, and its --json output holds only 
   assert.deepEqual(Object.keys(json), ['id', 'ledger', 'branch', 'receipt']);
   assert.match(json.receipt, /^receipts\/DH-1\/\S+-claim\S*\.json$/);
   assert.equal(run(other, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout, 'next: hb run hornbook-task --task DH-1 --as codex:w1\nnext: hb run --wait <the run id it printed> --as codex:w1\n');
+});
+
+const owner = 'human:robert';
+const builder = 'codex:builder';
+const acceptOne = ['accept', 'DH-1', '--channel', 'chat: accepted'];
+function addReady(project, id, fields) {
+  task(project, ['new', 'Next assignment'], { as: 'claude:coord' });
+  refine(project, id, 'claude:coord', fields);
+  makeReady(project, id);
+}
+
+// Compare the two displays with the ordinary read on the same ledger. Never run the suggested claim.
+function doneAdvice(project, expected, { as, actor = '', cli, extra = [] } = {}) {
+  const opts = { as, cli, env: { HB_READONLY: '1', HB_ACTOR: actor } };
+  const proposal = task(project, ['next', '--parallel', '1', '--json', ...extra], opts);
+  assert.deepEqual(proposal.tasks.map(t => t.id), expected ? [expected] : []);
+  const args = ['next-step', 'DH-1', ...extra];
+  const read = task(project, [...args, '--json'], opts);
+  const text = task(project, args, opts);
+  const line = read.steps[0].lines[0];
+  assert.deepEqual(read, { ledger: proposal.ledger, steps: [{ id: 'DH-1', mine: false, lines: [line] }] });
+  assert.equal(text, `next: ${line}\n`);
+  const who = as || actor;
+  if (!who) assert.match(line, /pool agent/);
+  if (expected) assert.ok(line.includes(`hb task claim ${expected} --as ${who || '<host>:<name>'}`), line);
+  else {
+    assert.doesNotMatch(line, /hb task claim|unavailable/);
+    assert.ok(line.includes(`hb task next --parallel 1${who ? ` --as ${who}` : ''}`), line);
+  }
+  return text;
+}
+
+test('DONE advice matches the explicit builder, environment, pool and accepting owner', () => {
+  const { project, remote } = fixtures.at('ACCEPTANCE');
+  addReady(project, 'DH-2', { implementer: builder });
+  const accepted = task(project, acceptOne, { as: owner });
+  const refs = () => git(remote, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/hb');
+  const before = refs();
+  const named = doneAdvice(project, 'DH-2', { as: builder, actor: 'codex:other', cli: true });
+  assert.equal(doneAdvice(project, 'DH-2', { actor: builder }), named);
+  doneAdvice(project, null, { actor: 'codex:other' });
+  doneAdvice(project, null);
+  assert.ok(accepted.endsWith(doneAdvice(project, null, { as: owner })), accepted);
+  const { steps } = task(project, ['next-step', 'DH-2', 'DH-1', 'DH-1', '--json'], { as: builder });
+  assert.deepEqual(steps.map(s => s.id), ['DH-2', 'DH-1', 'DH-1']);
+  assert.deepEqual(steps.slice(1).map(s => s.lines), [[named.trim().slice(6)], [named.trim().slice(6)]]);
+  assert.equal(refs(), before);
+  assert.equal(stageOf(project, 'DH-1'), 'DONE');
+});
+
+test('accept advises the owner from the ledger just written even with an older ref', () => {
+  const { project, remote } = fixtures.at('ACCEPTANCE');
+  addReady(project, 'DH-2', { implementer: owner });
+  const accepted = task(project, [...acceptOne, '--ref', ledgerTip(remote)], { as: owner });
+  assert.equal(stageOf(project, 'DH-1'), 'DONE');
+  assert.ok(accepted.endsWith(doneAdvice(project, 'DH-2', { as: owner })), accepted);
+});
+
+test('DONE advice distinguishes pool agents from a human and respects a start hold', () => {
+  const { project } = fixtures.at('DONE');
+  doneAdvice(project, null, { as: builder });
+  addReady(project, 'DH-2');
+  doneAdvice(project, 'DH-2');
+  doneAdvice(project, null, { as: builder, extra: ['--kind', 'human'] });
+  task(project, ['start-hold', 'DH-2', '--reason', 'wait'], { as: 'claude:coord' });
+  doneAdvice(project, null, { as: builder });
+});
+
+test('DONE advice in a linked worktree counts live runs in the main checkout', () => {
+  const { root, project } = fixtures.at('DONE');
+  addReady(project, 'DH-2');
+  addReady(project, 'DH-3');
+  task(project, ['set', 'parallel.max', '1'], { as: owner });
+  task(project, ['claim', 'DH-3'], { as: 'codex:busy' });
+  const { claim } = task(project, ['status', 'DH-3', '--json']);
+  const now = new Date(Date.parse(claim.at) + 7 * 3600000).toISOString();
+  const linked = path.join(root, 'linked');
+  git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  const opts = { as: builder, actor: 'codex:other', extra: ['--now', now] };
+  const journal = path.join(project, '.harness/runs.jsonl');
+  fs.writeFileSync(journal, '');
+  doneAdvice(linked, 'DH-2', opts);
+  fs.writeFileSync(journal, JSON.stringify({ run: 'r1', workflow: 'hornbook-task', task: 'DH-3' }) + '\n');
+  doneAdvice(linked, null, opts);
+});
+
+test('a malformed task makes DONE advice unavailable without undoing acceptance', () => {
+  const { project } = fixtures.at('ACCEPTANCE');
+  const wt = path.join(project, 'backlog');
+  fs.writeFileSync(path.join(wt, 'tasks/broken.md'), '---\nid: DH-99\nbad line\n---\n');
+  git(wt, 'add', 'tasks/broken.md');
+  git(wt, 'commit', '-qm', 'broken task');
+  git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  const accepted = task(project, acceptOne, { as: owner });
+  assert.equal(task(project, ['show', 'DH-1', '--json']).derived.stage, 'DONE');
+  assert.match(task(project, ['next', '--parallel', '1'], { as: owner, fail: true }), /broken\.md/);
+  const advice = task(project, ['next-step', 'DH-1'], { as: owner });
+  assert.match(advice, /unavailable.*hb task next --parallel 1 --as human:robert/);
+  assert.ok(accepted.endsWith(advice), accepted);
 });
 
 test('a person made every role by hb task role-default gets the one hb deliver line from hb task new, hb task next-step and hb start', () => {

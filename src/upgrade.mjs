@@ -3,8 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { routeIntegration } from './app-worktrees.mjs';
-import { applySetup, setupLines, setupTransfer, stageSetup as runStageSetup } from './apply.mjs';
-import { targetBranch } from './release-target.mjs';
+import { applySetup, setupLines, setupRoute, setupTransfer, stageSetup as runStageSetup } from './apply.mjs';
 import { observeUi, registerProviders, runRoute, taskScript, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { componentChanges } from './component-changes.mjs';
@@ -131,8 +130,8 @@ function pushTarget(project) {
 // other origin, a branch's configured upstream included, is never pushed by an upgrade. Uncommitted setup comes first.
 function pushReadiness(project, setup) {
   let route;
-  try { route = runRoute(project); } catch (e) { return `push: the workflow route cannot be read (${e.message.split('\n')[0]}); nothing was pushed. Preserve the setup and verify the integration branch and remote with hb doctor before pushing`; }
-  setup.target = targetBranch(project, route);
+  try { route = setupRoute(project, setup); } catch (e) { return `push: the workflow route cannot be read (${e.message.split('\n')[0]}); nothing was pushed. Preserve the setup and verify the integration branch and remote with hb doctor before pushing`; }
+  if (!route) return `push: nothing was pushed. ${setup.routeError}`;
   const pending = Boolean(setup.paths.length || setup.release || setup.olderReleases.length);
   const guidance = setupTransfer(setup, route.alias, pending);
   const transfer = guidance && `${guidance} with hb doctor`;

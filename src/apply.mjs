@@ -29,9 +29,8 @@ export function adoptBacklog(dir) {
 }
 
 // The lines hb sync ends with: a backlog refused by the route mismatch (DH-2224) is fixed in the primary checkout (DH-2235).
-export const syncNext = (backlog) => [backlog?.refused
-  ? 'next: move the primary checkout to the commit that sets the workflow route, such as the private integration branch, and run hb sync there'
-  : 'next: hb doctor'];
+const syncRoute = 'move the primary checkout to the commit that sets the workflow route, such as the private integration branch, and run hb sync there';
+export const syncNext = (backlog) => [backlog?.refused ? `next: ${syncRoute}` : 'next: hb doctor'];
 
 function prefix(name) {
   const parts = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -417,8 +416,8 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const noop = Boolean(activation.noop && allow.status !== 'written' && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || Boolean(held) || !exists(script)));
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;
-  setup.target = integration ?? targetBranch(project, route);
-  const privatePush = route.key ? { alias: route.alias, branch: setup.target } : null;
+  const destination = setupRoute(project, setup, { config, route, integration });
+  const privatePush = destination?.key ? { alias: destination.alias, branch: setup.target } : null;
   return { ...activation, noop, replaced, ...(plan && { plan }), remotes: remoteRoles(route), ...(privatePush && { privatePush }), tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, checks, setup };
 }
 
@@ -438,14 +437,27 @@ function firstRoles(project, script, name) {
     : [`Roles for new tasks: coordinator and product owner ${name}, implementer pool:agents. The owner is a person, still to be named: ask "Under what name do you accept the work?" and record the answer: hb task role-default owner=human:<name> --channel "<their words and where>" --as ${name}.`, `Then ${change}.`] };
 }
 
-// What hb rollback and hb activate end with (DH-2853): the setup files to save, their Git commands, and to commit and push them.
+// The primary checkout's route can still be readable when the manifest forbids writes.
+export function setupRoute(project, setup, { config = workflowConfig(project, routeGit), route, integration } = {}) {
+  if (config.manifestError) {
+    setup.target = null;
+    setup.routeError = config.routeMismatch
+      ? `Keep the setup local. The workflow routes disagree. To resolve this, ${syncRoute}.`
+      : 'Keep the setup local. Correct the workflow route in the project manifest and verify it with hb doctor.';
+    return null;
+  }
+  route ??= resolveWorkflowRoute(project, config, routeGit);
+  setup.target = integration ?? targetBranch(project, route);
+  return route;
+}
+
+// What hb rollback and hb activate end with (DH-2853): the setup files to save, their Git commands and delivery advice.
 // They name no hb apply for the full list, because it would activate the release the person has just left.
 export function switchSetupLines(project) {
   if (!git(project, 'rev-parse', '--git-dir').ok) return [];
   const setup = applySetup(project);
-  const route = resolveWorkflowRoute(project, workflowConfig(project, routeGit), routeGit);
-  setup.target = targetBranch(project, route);
-  return [...setupLines(setup, 'git status lists them once they are staged'), ...applyNext({ setup, privatePush: route.key && { alias: route.alias, branch: setup.target } })];
+  const route = setupRoute(project, setup);
+  return [...setupLines(setup, 'git status lists them once they are staged'), ...applyNext({ setup, privatePush: route?.key && { alias: route.alias, branch: setup.target } })];
 }
 
 export function setupLines(setup, listedBy = 'hb apply --json lists them') {
@@ -496,6 +508,7 @@ export function setupTransfer({ branch, target }, alias, pending) {
 }
 
 function setupNext({ setup, privatePush }) {
+  if (setup?.routeError) return [`next: ${setup.routeError}`];
   const pending = Boolean(setup?.commands?.length || setup?.paths?.length);
   const target = privatePush ? privatePush.branch : setup?.target;
   if (!pending && (!target || target === setup.branch)) return [];

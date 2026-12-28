@@ -298,7 +298,9 @@ git commit -m "Add the Hornbook release" -- <the release folder the second comma
 
 Commit the project manifest (`hornbook.json` for a fresh project) and `hornbook.lock.json` with the generated paths. The `.codex` files and `.hornbook/local.json` stay out of git. Review each file for unrelated edits, including edits within setup files. If HEAD is detached, preserve your work on a named branch before committing.
 
-**Deliver to the recorded branch.** Read `settings.integration` in `hb task list --json`. Check the [branch choice and permissions](overview.md#where-work-goes-branches-and-releases) before pushing. If the ledger or destination is unclear, keep the setup safe and ask the coordinator to verify it first.
+**Deliver to the recorded branch.** If your linked worktree selects a private route that differs from the primary checkout's route, keep setup local. Have the coordinator move the primary checkout to the commit that sets the intended `workflowRemote` and run `hb sync` there.
+
+Read `settings.integration` in `hb task list --json`. Check the [branch choice and permissions](overview.md#where-work-goes-branches-and-releases) before pushing. If the ledger or destination is unclear, keep the setup safe and ask the coordinator to verify it first.
 
 - **Same branch.** If the target is `origin/main`, you are on `main`, and every outgoing commit is reviewed and authorized, run `git push origin main`. Use the selected branch name in place of `main`. For a private route use only the private alias below.
 - **Different branch.** Suppose `work` holds the setup, `main` is the remote default and the ledger selects `hb/integration`. Give the coordinator the setup commit IDs. An authorized maintainer can apply just those changes to a clean, current `hb/integration` through the team's review process and push that branch. Leave unrelated commits on `work`. Pushing `work` alone leaves integration unchanged.

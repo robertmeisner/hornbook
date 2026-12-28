@@ -313,8 +313,8 @@ const UNROUTED = {
 export function guardWorkflowRemote(alias, command, supported = false) {
   if (alias !== 'origin' && !supported) {
     // DH-2259: a landed release task still needs its activation on this route, so the release refusal names that step.
-    const step = command === 'release' ? `. After the task lands, verify the integration branch with hb brief. From its clean, current checkout run hb upgrade --locked --bump patch --as <host:name>, commit only the reviewed setup as Activate <release id> and, if authorized, push to the private integration branch on ${alias} only. Only the owner publishes to origin by hand` : '';
-    throw refuse(`hb ${command} is unavailable on the private workflow route ${alias}: ${UNROUTED[command] ?? 'it cannot tell the private workflow remote from public origin'}. Run it in a clone without workflowRemote only where origin may hold Hornbook refs${step}`);
+    const step = command === 'release' ? `After the task lands, verify the integration branch with hb brief. From its clean, current checkout run hb upgrade --locked --bump patch --as <host:name>, commit only the reviewed setup as Activate <release id> and, if authorized, push to the private integration branch on ${alias} only. Only the owner publishes to origin by hand` : 'Run it in a clone without workflowRemote only where origin may hold Hornbook refs';
+    throw refuse(`hb ${command} is unavailable on the private workflow route ${alias}: ${UNROUTED[command] ?? 'it cannot tell the private workflow remote from public origin'}. ${step}`);
   }
 }
 

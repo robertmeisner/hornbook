@@ -476,7 +476,7 @@ const printSetup = (setup) => { for (const line of setupLines(setup)) console.lo
 
 const checkLines = (checks) => [
   ...(checks?.changed.length ? [`next: run ${checks.changed.length === 1 ? 'the new or changed check' : 'the new or changed checks'} once now, on the project as it is, and repair what fails: old texts and code often have faults already, and a red check stops every landing: ${checks.changed.map(([name, command]) => `${name}: ${command}`).join('; ')}`] : []),
-  ...(checks?.scripts ?? []).map((file) => `next: Git does not hold the check script ${printedArg(file)} yet, so a run would not find it: git add -- ${printedArg(file)}, then git commit -m "Add the check script" -- ${printedArg(file)}, and push it with the setup`),
+  ...(checks?.scripts ?? []).map((file) => `next: Git does not hold the check script ${printedArg(file)} yet, so a run would not find it: git add -- ${printedArg(file)}, then git commit -m "Add the check script" -- ${printedArg(file)}, and include it in the reviewed setup`),
 ];
 
 const publication = 'hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)';
@@ -486,10 +486,11 @@ export function setupTransfer({ branch, target }, alias, pending) {
   const save = !branch ? 'preserve the setup on a named branch first'
     : pending ? `commit only the reviewed setup on ${branch}` : `compare the setup on ${branch} with integration`;
   const privacy = alias === 'origin' ? '' : `. Use only the private route ${alias} for setup. ${publication}`;
+  const destination = target ? `${alias}/${target}` : alias;
   let step;
-  if (!branch || !target) step = `Ask the coordinator to verify the integration branch on ${alias} with hb task list and hb brief before pushing`;
-  else if (branch !== target) step = `Have an authorized maintainer bring only the intended setup changes to ${alias}/${target} through review, leaving unrelated commits behind`;
-  else if (!/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(branch)) step = `If authorized, deliver only the reviewed setup to ${alias}/${target}`;
+  if (!branch || !target) step = `Ask the coordinator to verify the integration branch on ${destination} with hb task list and hb brief before pushing`;
+  else if (branch !== target) step = `Have an authorized maintainer bring only the missing setup changes to ${destination} through review, leaving unrelated commits behind`;
+  else if (!/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(branch)) step = `If authorized, deliver only the reviewed setup to ${destination}`;
   else return null;
   return `${save}. ${step}${privacy}. Refresh the workflow refs and confirm the default task release`;
 }

@@ -296,7 +296,7 @@ git commit -m "Add the Hornbook release" -- <the release folder the second comma
 # Review git status and the outgoing commits before choosing the delivery route below.
 ```
 
-Commit the project manifest (`hornbook.json` for a fresh project) and `hornbook.lock.json` with the generated paths. The `.codex` files and `.hornbook/local.json` stay out of git. Review each file for unrelated edits, including edits within setup files. If HEAD is detached, preserve your work on a named branch first.
+Commit the project manifest (`hornbook.json` for a fresh project) and `hornbook.lock.json` with the generated paths. The `.codex` files and `.hornbook/local.json` stay out of git. Review each file for unrelated edits, including edits within setup files. If HEAD is detached, preserve your work on a named branch before committing.
 
 **Deliver to the recorded branch.** Read `settings.integration` in `hb task list --json`. Check the [branch choice and permissions](overview.md#where-work-goes-branches-and-releases) before pushing. If the ledger or destination is unclear, keep the setup safe and ask the coordinator to verify it first.
 
@@ -309,7 +309,7 @@ Refresh the target ref (`git fetch origin` on the default route, `hb task list` 
 
 A public project can keep its plans and unfinished work off its public repository: the backlog ledger, the task branches and the integration branch live on a second, private Git remote, while the public `origin` stays the repository the world sees. Hornbook reads `origin` and never writes to it on this route; the paragraph "What may reach origin" below says who publishes there and what.
 
-**Before you start.** Every clone that works on the project needs a current hb (one whose releases carry the split-routing marker; older binaries ignore the setting and are not supported) and the private remote under the same alias. Check with the repository owner that each person and agent can reach the private repository, that it is private, and which branches of the public repository they may push to, if any. Hornbook does not create, migrate or reconfigure hosted repositories, and it does not clean up an old ledger or task branches already on `origin`.
+**Before you start.** Every clone that works on the project needs a current hb (one whose releases carry the split-routing marker; older binaries ignore the setting and are not supported) and the private remote under the same alias. Check with the repository owner that each person and agent can reach the private repository, that it is private, and which private branch will receive integrations. Only the owner publishes to public origin by hand after review. Hornbook does not create, migrate or reconfigure hosted repositories, and it does not clean up an old ledger or task branches already on `origin`.
 
 **Fresh setup**, in the project checkout at a known code tip:
 

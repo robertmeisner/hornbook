@@ -272,6 +272,7 @@ Separate a flaky failure from an environmental fault or a real defect using the 
 ## Onboarding once
 
 Establish the project's coordinator, PO and acceptance owner, their actual actor IDs, recorded delegations, integration permissions, parallel limit and spend boundaries before delivery. Read task history and project rules rather than assuming a delegation. Only the owner changes `parallel.max` (a person, or an agent that is the owner or a ledger-wide owner delegate, with `--channel`); keep claims within that limit. Seek the owner only for decisions reserved to them or not already delegated, including unapproved spend. Follow project release and publication rules and current authorization for any external action.
+
 Check `settings.integration` in `hb task list --json` against the intended writable branch and review `integration.allow` there separately. For future tasks the owner can run `hb task set integration <branch> --as <owner>` (agents add `--channel "<why>"`). Respect each existing task's target. Direct `main` needs no promotion. If `main` requires a pull request, integrate and verify on a separate writable branch. After owner acceptance there, `hb promote <ids> --to main` on origin prints a plan. Review the full difference before any authorized pull request and record the eventual merge with `hb task landed`. See `hb guide landing`.
 
 ## Extending the harness

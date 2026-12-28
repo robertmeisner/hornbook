@@ -56,6 +56,7 @@ import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFi
 import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnGated, spawnTaskArchon, startLowered, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
+import { codexState } from './codex-state.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { adviceOf, lossOf, unsavedFiles } from './unsaved-files.mjs';
 import { activeDrift, releaseAnchor } from './host.mjs';
@@ -3160,6 +3161,13 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     if (!need) { lines.push(`step ${step.node}: ${step.provider}/${step.model}; no key needed`); continue; }
     needs.set(need.id, need);
     lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : need.missing ?? 'missing'}`);
+  }
+  if (codexLogin) {
+    const state = refusal ? 'unknown' : codexState(project, effective.env);
+    lines.push(state === 'unwritable'
+      ? 'warning: Codex state directory: unwritable. Ask the operator to provide writable state for this profile.'
+      : `Codex state directory: ${state}`);
+    lines.push('Codex network: untested');
   }
   for (const warning of piCatalog(steps, env).warnings) lines.push(`warning: ${warning}`);
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');

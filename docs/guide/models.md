@@ -357,7 +357,7 @@ Use the command from your own finding. Run it locally with the Archon binary pin
 
 For a step with 3,000,000 input tokens, `Cached 2900000, uncached 100000` means 100,000 tokens were fresh. `Cached 0, uncached 3000000` means all were fresh. Zero is a reported count. Missing or ambiguous accounting for that completed step leaves both counts `unknown`, even when the run total is known. Each missing model setting also reads `unknown`.
 
-Recorded attempts count distinct timings for that step, including failed attempts. Without usable timings the count is `unknown`. Compare the requested model, resolved model and effort across runs. A single recorded binding cannot show changes between attempts. Cache counts and retries alone cannot tell you what was reread or why.
+Recorded attempts count distinct timings for that step, including failed attempts. Without usable timings the count is `unknown`. Compare the requested model, resolved model and effort across runs. Pi model names retain the vendor prefix when reported, as in `openai/gpt-6.2-sol`. A single recorded binding cannot show changes between attempts. Cache counts and retries alone cannot tell you what was reread or why.
 
 **What it keeps.** `retrospective.json` in the run's artifacts, `.hornbook/steps.jsonl` (each finished step's duration and input tokens) and `.hornbook/friction.jsonl` (each finding, judgement and filed idea). They stay on this machine and are git-ignored, like `.hornbook/runs.jsonl`. Each round has its own history. When `review-r1` and `review-r2` both qualify, they share the cause `slow-step:hornbook-task:review-rn` in a task run. The event, improvement and local draft keep both comparisons under one run, which counts once toward filing.
 

@@ -1,8 +1,11 @@
 import { oneLine } from '../components/backlog/lib/jev.mjs';
 
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const PI_MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:[/:][A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+
 // Reject the whole value if it would need scrubbing or shortening. A prefix could name another model or run.
-function identifier(value) {
-  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value) && oneLine(value) === value ? value : null;
+function identifier(value, pattern = ID) {
+  return typeof value === 'string' && value.length <= 128 && pattern.test(value) && oneLine(value) === value ? value : null;
 }
 
 function cacheReads(nodes, node, input) {
@@ -30,8 +33,9 @@ export function slowStepDetail(record, node, comparison) {
   const cached = cacheReads(record.tokens?.nodes, node, input);
   const attempts = recordedAttempts(record.stepTimings, node);
   const binding = record.bindings?.[node];
-  const requested = identifier(binding?.requestedModel) ?? 'unknown';
-  const resolved = identifier(binding?.resolvedModel) ?? 'unknown';
+  const model = binding?.provider === 'pi' ? PI_MODEL : ID;
+  const requested = identifier(binding?.requestedModel, model) ?? 'unknown';
+  const resolved = identifier(binding?.resolvedModel, model) ?? 'unknown';
   const effort = identifier(binding?.effort) ?? 'unknown';
   const run = identifier(record.run);
   return `Step ${oneLine(node) || 'unknown'} — ${comparison}. Cached ${cached ?? 'unknown'}, uncached ${cached === null ? 'unknown' : input - cached}. `

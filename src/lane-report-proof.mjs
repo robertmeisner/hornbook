@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { coverageDigest, checksOf, checkExecution, keptRecord, setupOf, validSetup } from './integrate.mjs';
+import { coverageDigest, checksOf, landingExecution, keptRecord, setupOf, validSetup } from './integrate.mjs';
 import { validateTiers } from './manifest.mjs';
 import { sharedWorkflowFile } from './names.mjs';
 import { releasePath } from './project.mjs';
@@ -129,7 +129,7 @@ export function reportDecision(project, lane, candidate, release, closed, repeat
     if (!tiers.reportOnly) return refuse('no-route');
     validateTiers(tiers);
     const policy = tiers.reportOnly;
-    const command = setupOf(project, release), execution = checkExecution(project, release);
+    const command = setupOf(project, release), execution = landingExecution(project, release);
     if (!execution || !validSetup(command) || !equal(tiers.full, checksOf(project, release))) return refuse('no-route');
     // A lane of contained tasks only has no merge, so it changes no file.
     if (!lane.steps.length) return refuse('no-change');

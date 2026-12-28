@@ -5,7 +5,7 @@ import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
 import { withLongPaths } from '../src/git-longpaths.mjs';
 import { hostCheckEnv } from '../src/host-check-env.mjs';
-import { checkExecution, keptPass } from '../src/integrate.mjs';
+import { landingExecution, keptPass } from '../src/integrate.mjs';
 import { lanePrep } from '../src/lane.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { fixture, hb, ROOT, useArchon } from './integrate-helpers.mjs';
@@ -88,7 +88,7 @@ test('offline landing omits only the selected check’s inherited key and retain
   assert.deepEqual(probes, [['offline', 'false'], ['other', 'true']]);
   assert.deepEqual(records[0].execution.hostCheckOmitEnv, policy);
   const release = 'test', run = path.basename(path.dirname(records[0].output));
-  const kept = () => keptPass(p.project, run, records, { checks: hostCheck, candidate: head, release, execution: checkExecution(p.project, release) });
+  const kept = () => keptPass(p.project, run, records, { checks: hostCheck, candidate: head, release, execution: landingExecution(p.project, release) });
   assert.ok(kept());
   const installed = path.join(p.project, '.harness/releases/test', file);
   write(installed, { offline: ['OTHER'] });

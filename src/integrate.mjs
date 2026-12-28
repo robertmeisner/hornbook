@@ -223,10 +223,12 @@ export const checksOf = (project, release) => readJson(sharedWorkflowFile(releas
 // Older releases have no map. A damaged one must never silently restore inherited settings.
 function omissionsOf(project, release) {
   const shared = sharedWorkflowFile(releasePath(project, release), '');
+  const file = path.join(shared, 'host-check-omit-env.json');
   let hostCheckOmitEnv;
-  try { hostCheckOmitEnv = readJson(path.join(shared, 'host-check-omit-env.json')); }
-  catch (error) {
-    if (error.code === 'ENOENT') return;
+  try {
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })) return;
+    hostCheckOmitEnv = readJson(file);
+  } catch {
     throw new Error(`release ${release}: cannot read hostCheckOmitEnv`);
   }
   validateHostCheckOmitEnv({
@@ -516,7 +518,7 @@ export function integrationReuse(record, { tree, head, release, checks, tiers = 
   if (tiers && JSON.stringify(tiers.full) !== JSON.stringify(checks)) return null;
   const list = Object.entries(checks ?? {}), key = checksKey(tree, tiers ? { tier: 'full', contract: tiers } : checks, release);
   // Workflow gates inherit the shell. Their passes cannot prove a host-only omission.
-  if (list.some(([name]) => Object.hasOwn(execution.hostCheckOmitEnv ?? {}, name))) return null;
+  if (!execution || list.some(([name]) => Object.hasOwn(execution.hostCheckOmitEnv ?? {}, name))) return null;
   if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
   const lines = String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/);
   const chain = lines.some((line) => line.startsWith(`checks key ${key} reused from `));
@@ -560,12 +562,16 @@ export function quietLimit(project, release, name) {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
-// The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
-// rule sourceChecks() applies, so a groom gate can hold a reused check to it.
+// Acceptance commands also use the runtime and limit, without any landing policy.
 export function checkExecution(project, release) {
   const limitSeconds = checkLimit(project, release);
+  return limitSeconds === null ? null : { node: nodeVersion(), platform: process.platform, arch: process.arch, limitSeconds };
+}
+
+export function landingExecution(project, release) {
+  const runtime = checkExecution(project, release);
   const hostCheckOmitEnv = omissionsOf(project, release);
-  return limitSeconds === null ? null : { node: nodeVersion(), platform: process.platform, arch: process.arch, limitSeconds, ...(hostCheckOmitEnv && { hostCheckOmitEnv }) };
+  return runtime && hostCheckOmitEnv ? { ...runtime, hostCheckOmitEnv } : runtime;
 }
 
 // The one-minute load a check ran under, for its failure text (DH-1452): one decimal, none when the record holds none.
@@ -586,7 +592,7 @@ export const hostCheckRecord = (fields) => ({
 // host checks. The review, task and release pins below hold a fast-lane task to the same evidence. A reviewed build that
 // is not reused is named with one fixed reason (DH-2737), by console.error because a finish may run outside withProgress;
 // `quiet` leaves that line out. hb lane asks the same rule for a lane of one task (DH-2738).
-export function sourceChecks(project, j, candidate, { quiet = false } = {}) {
+export function sourceChecks(project, j, candidate, { quiet = false, execution } = {}) {
   let why = null;
   try {
     const release = releasePath(project, j.release);
@@ -610,7 +616,7 @@ export function sourceChecks(project, j, candidate, { quiet = false } = {}) {
       // A passed build gives its worktree back, so a missing one leaves the decision to the check records.
       const wtHead = exists(record.workingPath) ? git(record.workingPath, 'rev-parse', 'HEAD') : null;
       if (wtHead && (!wtHead.ok || wtHead.stdout.trim() !== j.reviewedHead)) { why = "the build's worktree is not at the reviewed commit"; continue; }
-      const execution = checkExecution(project, j.release);
+      if (execution === undefined) execution = landingExecution(project, j.release);
       // Under checkSetup only records carrying the run's intact successful setup proof are reused (DH-1576).
       const reused = execution && integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution, checkSetup: j.checkSetup ?? null });
       if (reused) return reused;
@@ -721,6 +727,9 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, na
   }
 }
 
+// Setup has no originating check. Its proof covers the runtime and limit alone.
+const setupExecution = ({ hostCheckOmitEnv, ...runtime }) => runtime;
+
 // The existing bounded setup supervisor, also used by lane checks. Raw output travels with the check records.
 export function keptHostSetup(project, run, { command, cwd, candidate, execution, env = process.env }) {
   dropBacklog();
@@ -732,7 +741,7 @@ export function keptHostSetup(project, run, { command, cwd, candidate, execution
   const result = readJson(resultFile, null), output = stateRel(project, `integration/host-checks/${run}/${id}.log`);
   const bytes = Buffer.from(`${res.stdout ?? ''}${res.stderr ?? ''}`);
   fs.writeFileSync(path.join(project, output), bytes, { flag: 'wx' });
-  const setup = { command, candidate, execution, exitCode: res.error ? 1 : result?.status ?? 1, timedOut: result?.timedOut === true, cleanupConfirmed: result?.cleanupConfirmed === true, durationMs: Math.round(performance.now() - t), output, outputSha256: sha256(bytes) };
+  const setup = { command, candidate, execution: setupExecution(execution), exitCode: res.error ? 1 : result?.status ?? 1, timedOut: result?.timedOut === true, cleanupConfirmed: result?.cleanupConfirmed === true, durationMs: Math.round(performance.now() - t), output, outputSha256: sha256(bytes) };
   fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(setup, null, 2)}\n`, { flag: 'wx' });
   if (setup.cleanupConfirmed) fs.rmSync(resultFile, { force: true });
   return setup;
@@ -745,7 +754,7 @@ const hostLog = (project, run) => new RegExp(`^${stateName(project).replace('.',
 export function keptSetup(project, run, setup, { command, candidate, execution }) {
   if (command === null) return !setup;
   if (!validSetup(command) || !setup || JSON.stringify(setup.command) !== JSON.stringify(command)
-    || setup.candidate !== candidate || JSON.stringify(setup.execution) !== JSON.stringify(execution)
+    || setup.candidate !== candidate || JSON.stringify(setup.execution) !== JSON.stringify(setupExecution(execution))
     || setup.exitCode !== 0 || setup.timedOut || setup.cleanupConfirmed !== true
     || !Number.isFinite(setup.durationMs) || setup.durationMs < 0
     || typeof setup.output !== 'string' || !hostLog(project, run).test(setup.output)) return false;
@@ -1030,10 +1039,10 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     // A retry of the same candidate reuses the passed host checks the journal holds (DH-697). keptPass compares the
     // release's check commands with the launch pins again and each retained log with its recorded hash; when the
     // commands differ nothing is reused and hostChecks refuses checks-altered.
-    const execution = checkExecution(project, j.release);
+    const execution = landingExecution(project, j.release);
     if (JSON.stringify(execution?.hostCheckOmitEnv) !== JSON.stringify(j.hostCheckOmitEnv)) fail('checks-altered', `the hostCheckOmitEnv of release ${j.release} differs from the one pinned at launch`);
     const kept = keptPass(project, j.run, j.hostChecks, { checks: j.checks, candidate, release: j.release, execution }) ? j.hostChecks : null;
-    const reused = kept ?? sourceChecks(project, j, candidate);
+    const reused = kept ?? sourceChecks(project, j, candidate, { execution });
     if (reused) integrationProgress(kept ? 'reused retained host checks' : 'reused source checks');
     const checks = reused ?? hostChecks(project, at, candidate, execution);
     progress('checked', { hostChecks: checks });

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { importCommits, task } from './backlog-helpers.mjs';
 import { runSetupCommands } from './setup-shell.mjs';
 import { applyProject, printApply } from '../src/apply.mjs';
 import { localRemotePath } from '../src/edit.mjs';
@@ -65,9 +66,11 @@ let local;
 let firstSetup;
 
 test('AC 1: an upgrade given --as records one main entry and lists the manifest with the setup files', async () => {
-  local = fixture({ origin: 'local' });
+  local = fixture({ origin: 'local', backlog: true });
+  await applyTrunk(local);
+  setIntegration(local, undefined);
   const before = git(local, 'rev-parse', 'HEAD');
-  const first = await upgrade(local, { ...pass, actor: 'claude:ready' });
+  const first = await upgrade(local, { ...pass, actor: 'claude:ready', bump: 'patch' });
   firstSetup = first.setup;
   assert.equal(first.activated, true);
   assert.deepEqual(readJson(manifestPath(local)).integration, entry('claude:ready'));
@@ -98,6 +101,12 @@ test('AC 2: the committed branch is pushed to the local bare origin and the bran
   const planned = await upgrade(local, { ...pass, activateNow: false, actor: 'claude:other' });
   assert.equal(planned.upToDate, true);
   assert.equal('readiness' in planned, false, '--no-activate adds no readiness lines');
+  git(local, 'checkout', '-qb', 'work');
+  git(local, 'commit', '--allow-empty', '-qm', 'independent work');
+  const saved = await upgrade(local, pass);
+  git(local, 'checkout', '-q', 'main');
+  assert.equal(git(localRemotePath(local), 'rev-parse', 'refs/heads/main'), head);
+  assert.match(formatUpgrade(saved), /pushed work to the local bare origin.*origin\/work is [a-f0-9]+.*origin\/main.*hb doctor/s);
 });
 
 test('AC 3: a refused journal before intent is closed and named with its code; later and unknown ones are left with their command', async () => {
@@ -132,12 +141,15 @@ test('AC 2: a refused push prints git\'s reason and the exact command, and does 
   assert.match(formatUpgrade(refused), /origin push refused: .*pre-receive hook declined.*; run: git push origin main/);
 });
 
-test('AC 2: any other origin, a tracked upstream included, is never pushed and the line prints the push command', async () => {
-  const dir = fixture({ origin: 'other', integration: entry('claude:ready') });
+test('AC 2: any other origin, a tracked upstream included, is never pushed and the line names the integration step', async () => {
+  const dir = fixture({ origin: 'other', integration: entry('claude:ready'), backlog: true });
   const bare = git(dir, 'remote', 'get-url', 'origin');
-  const first = await upgrade(dir, pass);
+  const first = await applyTrunk(dir);
   saveSetup(dir, first.setup);
-  git(dir, 'push', '-q', 'origin', 'main');
+  git(dir, 'push', '-q', 'origin', 'main', 'main:hb/integration', 'main:work');
+  git(dir, 'remote', 'set-head', 'origin', 'main');
+  task(dir, ['set', 'integration', 'hb/integration'], { as: 'human:test' });
+  git(dir, 'checkout', '-q', 'work');
   const setupHead = git(dir, 'rev-parse', 'HEAD');
   writeFile(path.join(dir, 'ahead.txt'), 'ahead\n');
   git(dir, 'add', 'ahead.txt');
@@ -145,7 +157,25 @@ test('AC 2: any other origin, a tracked upstream included, is never pushed and t
   const result = await upgrade(dir, pass);
   assert.equal(result.upToDate, true);
   assert.equal(git(bare, 'rev-parse', 'refs/heads/main'), setupHead, 'the other origin is not pushed');
-  assert.match(formatUpgrade(result), /origin push: .* is not the local bare repository hb init --local-remote makes; nothing was pushed; run: git push origin main/);
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/work'), setupHead);
+  const activated = await upgrade(dir, { ...pass, bump: 'patch' });
+  assert.equal(activated.activated, true);
+  assert.match(formatUpgrade(activated), /commit only the reviewed setup on work/);
+  for (const row of [result, activated]) {
+    const text = formatUpgrade(row);
+    assert.match(text, /origin push: .* is not the local bare repository hb init --local-remote makes; nothing was pushed/);
+    assert.match(row.readiness.join('\n'), /work.*only .*setup.*origin\/hb\/integration.*hb doctor/s);
+    assert.doesNotMatch(text, /git push |commit and push them/);
+  }
+  git(dir, 'checkout', '-q', '--detach');
+  const detached = await upgrade(dir, pass);
+  git(dir, 'checkout', '-q', 'work');
+  importCommits(dir, 'refs/remotes/origin/hb/backlog', [{ files: { 'hb.json': '{' } }]);
+  const unreadable = await upgrade(dir, pass);
+  for (const row of [detached, unreadable]) {
+    assert.match(formatUpgrade(row), /setup.*verify the integration branch.*before pushing/s);
+    assert.doesNotMatch(formatUpgrade(row), /git push /);
+  }
 });
 
 test('AC 2: a pushurl or a url rewrite rule never sends the commit off the local bare', async () => {
@@ -162,7 +192,7 @@ test('AC 2: a pushurl or a url rewrite rule never sends the commit off the local
   git(dir, 'remote', 'set-url', '--push', 'origin', other);
   const pushed = await upgrade(dir, pass);
   assert.equal(pushed.upToDate, true);
-  assert.match(formatUpgrade(pushed), /origin push: .* is not the local bare repository hb init --local-remote makes; nothing was pushed; run: git push origin main/);
+  assert.match(formatUpgrade(pushed), /origin push: .* is not the local bare repository hb init --local-remote makes; nothing was pushed/);
   assert.equal(heads(other), '');
 
   // A pushInsteadOf rule: get-url --push still prints the local bare, yet git would rewrite the push.
@@ -170,7 +200,7 @@ test('AC 2: a pushurl or a url rewrite rule never sends the commit off the local
   git(dir, 'config', `url.${other}.pushInsteadOf`, local);
   const rewritten = await upgrade(dir, pass);
   assert.equal(rewritten.upToDate, true);
-  assert.match(formatUpgrade(rewritten), /rewrites a push away from the local bare repository; nothing was pushed; run: git push origin main/);
+  assert.match(formatUpgrade(rewritten), /rewrites a push away from the local bare repository; nothing was pushed/);
   assert.equal(heads(other), '');
 
   // An insteadOf rule rewrites a push as well.
@@ -178,7 +208,10 @@ test('AC 2: a pushurl or a url rewrite rule never sends the commit off the local
   git(dir, 'config', `url.${other}.insteadOf`, local);
   const fetched = await upgrade(dir, pass);
   assert.equal(fetched.upToDate, true);
-  assert.match(formatUpgrade(fetched), /nothing was pushed; run: git push origin main/);
+  for (const row of [pushed, rewritten, fetched]) {
+    assert.match(formatUpgrade(row), /nothing was pushed.*verify the integration branch.*before pushing/s);
+    assert.doesNotMatch(formatUpgrade(row), /git push /);
+  }
   assert.equal(heads(other), '');
   assert.equal(git(local, 'rev-parse', 'refs/heads/main'), localHead);
 });
@@ -187,6 +220,8 @@ test('AC 1: without an actor the manifest is unchanged and the line prints --as;
   const dir = fixture({ origin: 'other' });
   const unnamed = await upgrade(dir, pass);
   assert.equal(unnamed.activated, true);
+  assert.match(formatUpgrade(unnamed), /commit only the reviewed setup on main.*verify the integration branch/s);
+  assert.doesNotMatch(formatUpgrade(unnamed), /git push /);
   assert.equal(Object.hasOwn(readJson(manifestPath(dir)), 'integration'), false);
   assert.match(formatUpgrade(unnamed), /integration\.allow is missing from hornbook\.json; run hb upgrade --as <host:name> so that actor may integrate into main\./);
   const malformed = await upgrade(dir, { ...pass, actor: 'bob' });

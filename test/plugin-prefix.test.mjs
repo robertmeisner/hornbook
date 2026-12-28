@@ -79,7 +79,7 @@ function stageThroughCli(project) {
 }
 
 function expectedNotices(ids, when) {
-  return ids.map((id) => `Claude plugin migration: ${when} ${id}@skills-dir with hb-${id}@skills-dir in your workflow plugins: entries. Commit and push the activation files, including .claude/skills/hb-${id}/.claude-plugin/plugin.json, to the run's actual origin/<base>. Before a worktree run, confirm the new ID is enabled with claude plugin list --json under that run's Claude configuration.`);
+  return ids.map((id) => `Claude plugin migration: ${when} ${id}@skills-dir with hb-${id}@skills-dir in your workflow plugins: entries. Include .claude/skills/hb-${id}/.claude-plugin/plugin.json with the activation files on the run's actual base on its workflow remote. Before a worktree run, confirm the new ID is enabled with claude plugin list --json under that run's Claude configuration.`);
 }
 
 function inventory(dir) {

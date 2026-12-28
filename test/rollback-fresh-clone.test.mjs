@@ -163,7 +163,8 @@ for (const [name, args] of [['rollback', ['rollback']], ['activate', ['activate'
     assert.match(r.stderr, /Setup files to save \(branch main\)/);
     // hb apply would activate the release the person has just left.
     assert.doesNotMatch(r.stderr, /hb apply/);
-    assert.match(r.stderr, /commit .*push/);
+    assert.match(r.stderr, /commit only the reviewed setup on main.*verify the integration branch.*before pushing/s);
+    assert.doesNotMatch(r.stderr, /git push/);
     if (name === 'rollback') assert.match(r.stderr, /the manifest and the lock remain as they were/);
     assert.ok(printed(r.stderr).length > 0, r.stderr);
     runSetupCommands(dir, printed(r.stderr));

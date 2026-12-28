@@ -202,7 +202,7 @@ export function launchOutcomes(project) {
 //   hold as [{ id, reason, until }]
 //   rolesBatch?(ids) -> roles in request order, with an empty object for each unreadable task
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task,
-//   with leads?: the coordinator and PO actors hb task show lists, recorded delegates included
+//   with leads? and poActors? from hb task show, including the delegates authorized for this task
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
 //   refining() -> [{ id, condition, priority, regrill, declined, groomHold }] in the ledger's order (priority, regrill, declined and groomHold are missing from the
 //   rows of an older task script)    brief() -> the ledger's brief
@@ -2406,10 +2406,12 @@ export function projectIo(project, actor, economy) {
   const show = (id) => ['show', id, '--no-fetch', '--json'];
   // Use effective holders after handover, falling back to file fields for older scripts.
   const rolesOf = (t) => {
-    const poActors = t.roles?.po?.actors ?? [];
-    const coordinators = t.roles?.coordinator?.actors ?? [];
+    const legacy = t.roles === undefined;
+    const actors = (role) => Array.isArray(t.roles?.[role]?.actors) ? t.roles[role].actors : [];
+    const poActors = legacy ? undefined : actors('po');
+    const coordinators = legacy ? t.coordinators : actors('coordinator');
     return { ...t.meta, po: shownHolder(t, 'po'), coordinator: shownHolder(t, 'coordinator'),
-      ...(t.roles === undefined ? { coordinators: t.coordinators } : { coordinators, poActors, leads: [...coordinators, ...poActors] }),
+      coordinators, poActors, leads: legacy ? undefined : [...coordinators, ...poActors],
       version: t.version, material: openQuestions(t).filter((q) => q.material).length };
   };
   const hb = (exec, args, timeout, env, onSpawn) => exec(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, onSpawn, ...startEnv(env) });

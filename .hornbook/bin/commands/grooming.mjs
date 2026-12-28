@@ -329,7 +329,8 @@ export default {
         data.repairedTaskHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.reviewedHead], { allowFail: true }).ok);
         data.repairedIntegrationHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.integrated], { allowFail: true }).ok);
       }
-      return { message: `${type} ${id}`, changes: [newReceipt(type, id, attestCoverage(model, id, data, actor, [], type), actor, opts.role ?? fields.role ?? 'reviewer')] };
+      const receipt = newReceipt(type, id, attestCoverage(model, id, data, actor, [], type), actor, opts.role ?? fields.role ?? 'reviewer');
+      return { message: `${type} ${id}`, changes: [receipt], result: receipt[0] };
     });
     if (type === 'review') {
       const { valid, legacy } = countedReceipts(res.after, id);
@@ -337,7 +338,9 @@ export default {
         out('stderr', `note: ${id}: saved the review by ${actor.id}. It cannot count as independent because ${actor.id} helped implement this change. A separate reviewer must review the same change and record it under their own identity.\n`);
       }
     }
-    print(opts, { id, type, ledger: res.commit, ...(note && { note }) }, `recorded ${type} for ${id}${note && `${filled ? ':' : ', but'} ${note}`}`);
+    const receipt = res.result;
+    print(opts, { id, type, ledger: res.commit, ...(note && { note }), receipt },
+      `recorded ${type} for ${id}${note && `${filled ? ':' : ', but'} ${note}`}\nreceipt: ${receipt}`);
     printNext(opts, [id], actor, res.after);
   },
 

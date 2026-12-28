@@ -1101,6 +1101,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        the ledger commit its first read resolved, except report, which reads the current
                                        tip; --no-fetch adds it to each
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
+                                       on success, copy the ledger path after "receipt:" or read the receipt field with --json
                                        for grill and review, give each finding a nonblank string in text. A body alone is refused.
   record --example <type>              print a --file payload for one of the eleven record types; no ledger or actor needed
                                        (--out <file> writes it; a type with its own command is refused)

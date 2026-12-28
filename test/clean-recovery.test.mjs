@@ -1,0 +1,207 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { cleanPlan, cleanRemove, retireRun } from '../src/clean.mjs';
+import { cleanFinished } from '../src/clean-finished.mjs';
+import { fixtures, git, task, writeJsonFile } from './backlog-helpers.mjs';
+import { hb, inProcess, project, runId } from './clean-fixture.mjs';
+
+const question = 'coordinator: which migration applies?';
+const actor = 'codex:w1', id = 'DH-1', workflow = 'hornbook-task';
+const at = '2026-11-10T01:00:00.000Z';
+const source = runId(1), branch = 'hb/hornbook-task-1';
+
+function fixture() {
+  const f = project(), p = f.project;
+  git(f.remote, 'fetch', '-q', fixtures.claimed().remote, 'refs/heads/hb/*:refs/heads/hb/*');
+  git(p, 'fetch', '-q', 'origin');
+  const { claim, version } = task(p, ['status', id, '--json']);
+  const rows = [], runs = [];
+  const save = (scopeFallback = false) => {
+    fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), rows.map(row => JSON.stringify(row) + '\n').join(''));
+    writeJsonFile(f.root, 'runs.json', { runs, total: runs.length, scopeFallback });
+  };
+  function build(n, { status = 'failed', share, proof = {}, stop = true } = {}) {
+    const run = runId(n), wt = share?.wt ?? f.wt(String(n));
+    const name = share?.launch.branch ?? 'hb/hornbook-task-' + n;
+    if (!share) git(p, 'worktree', 'add', '-q', '-b', name, wt, 'origin/hb/task/DH-1');
+    const baseline = git(wt, 'rev-parse', 'HEAD');
+    const launch = { task: id, version, actor, branch: name, claimReceipt: claim.receipt, claimBaseline: claim.baseline, baseline, release: 'test', ...proof };
+    const text = `Backlog task ${id} (version ${launch.version.slice(0, 12)}): Task 1`;
+    const provenance = { run, task: text, workflow, branch: name, baseline, claimBaseline: claim.baseline, release: 'test', criteriaSnapshot: { id, version: launch.version.slice(0, 12) } };
+    const artifacts = path.join(f.root, 'archon/artifacts/runs', run);
+    fs.mkdirSync(artifacts, { recursive: true });
+    const row = { id: run, workflow_name: workflow, user_message: text, working_path: wt, status, checkout_baseline: { commit: baseline }, output_root: path.join(f.root, 'archon') };
+    runs.push(row);
+    rows.push({ run, workflow, deliveryLaunch: launch });
+    const verdict = { run, workflow, artifacts, verdict: status === 'completed' ? 'passed' : 'blocked', at };
+    const record = { ...verdict, status, completedAt: at, workingPath: wt, provenance };
+    const write = (file, value) => writeJsonFile(artifacts, file + '.json', value);
+    write('provenance', provenance);
+    if (status !== 'running') {
+      rows.push(verdict);
+      write('run-record', record);
+      write('task-context', { id, version: launch.version });
+      write('implement-diagnostic', { blocked: false });
+    }
+    const block = () => {
+      write('implement-diagnostic', { blocked: true, coordinatorItems: [question] });
+      write('implement-stop', { coordinatorItems: [question], remaining: [question] });
+    };
+    if (stop) block();
+    return { wt, launch, row, record, verdict, artifacts, write, block };
+  }
+  const plan = () => inProcess(f, () => cleanPlan(p));
+  const answer = (...args) => task(p, ['interpret', id, '--run', source, '--question', question, ...args], { as: 'human:robert' });
+  return { ...f, p, rows, runs, save, build, plan, answer };
+}
+
+function kept(result, s) {
+  const item = result.keep.find(i => i.path === s.wt);
+  assert.ok(item, 'cleanup offered removal of the coordinator stop');
+  assert.ok(!result.remove.some(i => i.path === s.wt || i.name === s.launch.branch));
+  return item.reason;
+}
+
+function intact(f, s) {
+  assert.ok(!fs.existsSync(path.join(f.root, 'calls.jsonl')), 'no abandonment or completion');
+  assert.equal(git(s.wt, 'branch', '--show-current'), branch);
+}
+
+for (const [decision, command, ...args] of [
+  ['open', 'hb task next-step DH-1'],
+  ['done', 'hb run --resume ' + source, '--done', 'Migration complete.'],
+  ['interpreted', 'hb run hornbook-task --task DH-1', '--criterion', '1', '--answer', 'Use the approved migration.', '--widen-scope', 'no'],
+]) test('coordinator preview ' + decision, () => {
+  const f = fixture(), s = f.build(1);
+  fs.writeFileSync(path.join(s.wt, 'work'), 'saved');
+  git(s.wt, 'add', 'work');
+  git(s.wt, 'commit', '-qm', 'Save the work');
+  f.save();
+  if (args.length) f.answer(...args);
+  const plain = hb(f, []), json = hb(f, ['--json']);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.equal(json.status, 0, json.stderr);
+  const reason = kept(json.out, s);
+  assert.ok(plain.stdout.includes(`keep worktree ${s.wt}: ${reason}`), plain.stdout);
+  assert.ok(reason.includes(id) && reason.includes(source) && reason.includes(command + ' --as ' + actor), reason);
+  assert.doesNotMatch(reason, decision === 'done' ? /--adopt|hb run hornbook-task/ : /--adopt|--resume/);
+  assert.deepEqual(json.out.estimates.failed, { count: 0, bytes: 0 });
+  assert.match(plain.stdout, /failed: 0 worktrees \(0 bytes\)/);
+  if (!args.length) assert.ok(task(f.p, ['next-step', id], { as: actor }).includes(question));
+  intact(f, s);
+});
+
+test('automatic retirement keeps the claimed stop in both the sweep and targeted removal', () => {
+  const f = fixture(), s = f.build(1);
+  f.save();
+  inProcess(f, () => { cleanFinished(f.p, runId(2), { print: assert.fail }); return true; });
+  intact(f, s);
+  const lines = inProcess(f, () => retireRun(f.p, source, s.wt));
+  assert.ok(lines.some(line => line.startsWith('kept worktree') && line.includes(source)), lines.join('\n'));
+  intact(f, s);
+});
+
+test('recovery after listing refuses abandonment and dependent branches even with archive', () => {
+  const f = fixture(), s = f.build(1, { stop: false });
+  git(f.p, 'push', '-q', 'origin', branch);
+  f.save();
+  const result = inProcess(f, () => cleanRemove(f.p, { archive: true, beforeRemove({ remove }) {
+    assert.ok(remove.some(i => i.path === s.wt));
+    assert.ok(remove.some(i => i.kind === 'branch' && i.name === branch));
+    s.block();
+  } }));
+  assert.match(result.failed.find(i => i.path === s.wt)?.reason ?? '', /coordinator|recovery/i);
+  assert.ok(result.failed.some(i => i.kind === 'branch' && i.name === branch));
+  assert.equal(git(f.remote, 'rev-parse', branch), git(s.wt, 'rev-parse', 'HEAD'));
+  intact(f, s);
+  kept(inProcess(f, () => cleanRemove(f.p, { archive: true })), s);
+  intact(f, s);
+});
+
+for (const missing of ['launch', 'diagnostic']) test('uncertain source missing ' + missing, () => {
+  const f = fixture(), s = f.build(1);
+  if (missing === 'launch') f.rows.shift();
+  else fs.writeFileSync(path.join(s.artifacts, 'implement-diagnostic.json'), '{');
+  f.save();
+  const reason = kept(inProcess(f, () => cleanRemove(f.p)), s);
+  assert.match(reason, new RegExp(missing, 'i'));
+  assert.doesNotMatch(reason, /--resume|--adopt|hb run hornbook-task/);
+  intact(f, s);
+});
+
+test('replacement attempt must settle the same claim before the earlier source can go', () => {
+  const f = fixture(), s = f.build(1);
+  f.save();
+  f.answer('--criterion', '1', '--answer', 'Use the approved migration.', '--widen-scope', 'no');
+  const old = f.build(3, { proof: { claimReceipt: 'receipts/DH-1/older.json' } });
+  const stale = f.build(4, { proof: { version: 'a'.repeat(64) } });
+  const ordinary = f.build(5, { stop: false });
+  const launched = f.build(2, { stop: false });
+  f.rows.at(-1).verdict = 'launch-failed';
+  f.save();
+  const preview = f.plan();
+  for (const other of [old, stale, ordinary]) assert.ok(preview.remove.some(i => i.path === other.wt));
+  kept(preview, s);
+  const later = f.build(6, { status: 'completed', stop: false });
+  f.rows.pop();
+  f.save();
+  kept(f.plan(), s);
+  f.rows.push(later.verdict);
+  later.write('run-record', { ...later.record, unfinished: true });
+  f.save();
+  kept(f.plan(), s);
+  later.write('run-record', later.record);
+  f.rows.push({ run: runId(6), recovery: 'resume', state: 'started', attempt: 1 });
+  f.save();
+  kept(f.plan(), s);
+  f.rows.push({ ...later.verdict, attempt: 1 });
+  f.save();
+  const result = inProcess(f, () => cleanRemove(f.p, { only: i => i.path === s.wt || i.name === branch }));
+  assert.ok(result.removed.some(i => i.path === s.wt), JSON.stringify(result.failed));
+  assert.ok(!fs.existsSync(s.wt));
+});
+
+test('replacement attempt by adoption directs only a bound successor on this checkout', () => {
+  const f = fixture(), s = f.build(1);
+  const continuation = { mode: 'adopt', sourceRun: source, attempt: 1 };
+  f.rows.push({ run: source, recovery: 'adopt', state: 'starting', attempt: 1 },
+    { workflow, deliveryLaunch: { ...s.launch, continuation } });
+  f.save();
+  const pending = kept(f.plan(), s);
+  assert.match(pending, /inspect|unbound/i);
+  assert.doesNotMatch(pending, /--check|--resume|--adopt/);
+  f.build(2, { share: s, status: 'running', proof: { continuation }, stop: false });
+  f.save();
+  const reason = kept(inProcess(f, () => cleanRemove(f.p)), s);
+  assert.ok(reason.includes('hb run --check ' + runId(2)), reason);
+  assert.doesNotMatch(reason, /--resume|--adopt/);
+  intact(f, s);
+});
+
+test('replacement attempt cannot use a foreign pass or give up a retained checkout', () => {
+  const f = fixture(), s = f.build(1);
+  const other = f.build(2, { status: 'completed', stop: false });
+  other.row.metadata = { workflow_source: { origin: fixtures.claimed().project } };
+  f.save(true);
+  const result = f.plan();
+  assert.match(kept(result, other), /another repository/);
+  kept(result, s);
+  s.row.status = 'cancelled';
+  f.save(true);
+  kept(f.plan(), s);
+  git(f.p, 'worktree', 'remove', s.wt);
+  f.rows.push({ run: source, operatorStopResolution: 'abandoned' });
+  f.save(true);
+  const released = inProcess(f, () => cleanRemove(f.p));
+  assert.ok(released.removed.some(i => i.kind === 'branch' && i.name === branch));
+  assert.ok(!fs.existsSync(path.join(f.root, 'calls.jsonl')));
+});
+
+test('replacement attempt no longer needed for a settled task', () => {
+  const f = fixture(), s = f.build(1);
+  f.save();
+  git(f.remote, 'fetch', '-q', fixtures.at('DONE').remote, 'refs/heads/hb/*:refs/heads/hb/*');
+  assert.ok(f.plan().remove.some(i => i.path === s.wt));
+});

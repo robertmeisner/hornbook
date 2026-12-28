@@ -2,6 +2,7 @@
 // Shared state and helpers come from task.mjs, which imports this module: read them only inside functions, never at load.
 import { roleSources } from '../lib/role-sources.mjs';
 import { declinesOf } from '../lib/declines.mjs';
+import { authorizationForm } from '../lib/handover.mjs';
 import { fastLaneSettings } from '../lib/fast-lane.mjs';
 import { taskSizeText } from '../lib/task-size-line.mjs';
 import fs from 'node:fs';
@@ -615,7 +616,7 @@ function startText(s) {
 
 // What a history row says of a person's decision: their words under `said`, or the recorder's account under `summary`.
 function summaryOf(r) {
-  if (r.type === 'handover') return r.storedType && { summary: { owner: r.authorization?.owner, text: r.authorization?.summary, source: r.authorization?.source } };
+  if (r.type === 'handover') return r.authorization && authorizationForm(r.authorization) === 'summary' && { summary: { owner: r.authorization.owner, text: r.authorization.summary, source: r.authorization.source } };
   if (r.said?.summary === undefined) return r.said && { said: r.said };
   return { summary: { person: r.said.person, text: r.said.summary, source: r.said.source } };
 }

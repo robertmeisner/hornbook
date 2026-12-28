@@ -1063,7 +1063,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        1 MiB a call; no credential, absolute path or e-mail address) and print each reference
                                        evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes;
                                        evidence is text only: hb deliverables protect keeps a picture
-  groom [<id>] | who | history [--actor A] [--task T] | verify
+  groom [<id>] | who | history [<id> | --task <id>] [--actor A] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
                                        --counts <file> keeps the delivered counts of each verified range in <file> and diffs
                                        only the ranges not kept there; it writes that file and refreshes hb's cache folder,
@@ -1204,9 +1204,16 @@ const HELP = `usage: task.mjs <command> [args]
   pause <id> --reason R
     a pause is lifted only by a person; on a task whose po and owner are agents, its coordinator records the human owner's decision from the chat with hb task resume <id> --person human:<name> --words "..." (keepQuotes false: --summary "...") --source "..."
   resume <id> --channel C | scope-change <id> --reason R [--regrill]
-  handover <task...|*> --authorization FILE --as <appointed-agent>  record explicit human words/source for existing tasks atomically
-                                       FILE is JSON: owner, delegate, roles, tasks, source and words (the owner's exact words) or,
-                                       with keepQuotes false, summary (your account of the decision) in place of words
+  handover <task...|'*'> --authorization FILE --as <appointed-agent>
+                                       '*' includes DONE and CLOSED. Explicit IDs and '*' need no confirmation.
+  handover open --authorization FILE --as <appointed-agent> --dry-run [--json]
+  handover open --authorization FILE --as <appointed-agent> --confirm TOKEN
+                                       Only open takes --confirm. Use open alone and "tasks": ["open"] in FILE.
+                                       Review unfinished tasks including pauses, retained claims and role changes.
+                                       For a nonempty preview replace --dry-run with --confirm TOKEN. If stale, preview again.
+                                       open gives no all-task powers and changes no defaults. Upgrade readers before relying on it.
+                                       For every form FILE is JSON with human owner, agent delegate, roles, tasks, source
+                                       and words (the owner's exact words) or, with keepQuotes false, summary of the decision.
   appoint-coordinator <task|*> --delegate <actor> --channel <appointment>  record a human owner's appointment
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A [--owner A] [--integration B]
@@ -1224,7 +1231,7 @@ Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
   goals review --answer <id>=<yes|partly|no>:<evidence> ... [--add-to <id>=<task>] ... --as <actor>
                                        record one answer per question in goal-reviews.jsonl, then file each partly or no answer:
                                        a lesson on the --add-to task, else one improvement idea per question; exits 1 if one is not filed
-  --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing
+  --dry-run   preview without writing. Usually shows files, receipts, refs and stages. handover open shows roles and claims instead.
   An option or a word a command does not read is refused; --name=value works, and a text that begins with dashes goes after --`;
 
 // One example for each backlog command a session uses most; help <command> prints it under the command's lines.

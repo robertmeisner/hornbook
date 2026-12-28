@@ -35,7 +35,9 @@ const project = () => snapshot('dh-1363 role-default handover recorder', () => {
 function handover(p, { delegate = NEW, roles = ALL, ids = ['*'] } = {}) {
   const what = `${roles.join(', ')} of ${ids.join(', ')} to ${delegate}`;
   const authorization = { owner: ANN, delegate, roles, tasks: ids, words: `I hand ${what}.`, source: `owner chat 2026-12-02: ${what}` };
-  const res = run(p.project, ['handover', ...ids, '--authorization', writeJsonFile(tmp(), 'authorization.json', authorization), '--json'], { as: delegate });
+  const args = ['handover', ...ids, '--authorization', writeJsonFile(tmp(), 'authorization.json', authorization), '--json'];
+  if (ids[0] === 'open') args.push('--confirm', task(p.project, [...args, '--dry-run'], { as: delegate }).token);
+  const res = run(p.project, args, { as: delegate });
   assert.equal(res.status, 0, res.stderr);
 }
 
@@ -71,6 +73,10 @@ test('a handover without coordinator, of explicit ids, or superseded does not qu
   refused(p, NEW, /limit \(a\)/);
   p = project();
   handover(p, { ids: ['DH-1', 'DH-2'] });
+  refused(p, NEW, /limit \(a\)/);
+  p = project();
+  handover(p, { ids: ['open'] });
+  assert.equal(task(p.project, ['show', 'DH-1', '--json']).roles.coordinator.holder, NEW);
   refused(p, NEW, /limit \(a\)/);
   p = project();
   handover(p);

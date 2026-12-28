@@ -65,15 +65,15 @@ export async function checkLedger(project, active, candidate, { preview = false,
   const old = await load(activeDir, 'active');
   const next = await load(candidate, 'candidate');
   // Loaded here, not at the top: a retained host (host.mjs) holds only components/backlog/lib.
-  const { answerMark, readMark } = await import('../components/backlog/task.mjs');
+  const { answerMark, readMark } = preview ? {} : await import('../components/backlog/task.mjs');
   // An older release may lack a file a mark names; without a mark nothing is lent.
   const markOf = (mark, dir) => { try { return mark(path.join(dir, 'bin')); } catch { return null; } };
   const hashOf = (dir) => treeHash(path.join(dir, 'bin')); // The task script's own hash, which names its cache folder.
   // The list ordinary commands keep, read only, while the code that reads it is this hb's own (DH-2630).
   const list = !preview && markOf(readMark, activeDir) === readMark() ? openCache(commonDir(project), hashOf(activeDir), route.key, { readOnly: true }) : null;
-  const snap = readLedger(project, commit, list);
+  const snap = snapshot?.ledger ?? readLedger(project, commit, list);
   const files = new Map(snap.files.map(([p, , content]) => [p, content]));
-  const order = new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
+  const order = () => new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
   const expected = [...files.keys()].filter((p) => /^tasks\/[^/]+\.md$/.test(p));
   // The answers kept on disk, read only: a reader's own, or another version's (DH-2000, DH-2004), whose `o` and `v` answers
   // (state.mjs, pointKey) are lent only by the same deciding code (DH-2333), and its `d` answers by the same read mark
@@ -86,7 +86,7 @@ export async function checkLedger(project, active, candidate, { preview = false,
   const impact = preview && await import('./upgrade-findings.mjs');
   const stages = (reader, kept = null, derive = true) => {
     try {
-      const model = reader.state.buildModel(new Map(files), new Map(order));
+      const model = reader.state.buildModel(new Map(files), order());
       if (!(model.tasks instanceof Map) || !Array.isArray(model.errors)) throw new Error('incompatible model');
       if (model.errors.length) throw new Error(model.errors.join('; '));
       const parsed = [...model.tasks.values()].map((t) => t.file);
@@ -99,18 +99,17 @@ export async function checkLedger(project, active, candidate, { preview = false,
       // A reader that exports a point reader reads old commits through its own; an older one gets whole snapshots.
       if (typeof reader.ledger.pointReader === 'function') model.point = reader.ledger.pointReader(project);
       else model.history = (at) => reader.ledger.readLedger(project, at, null);
+      if (preview) return impact.deriveFacts(reader.state, model, project);
       const memo = new Map();
       return new Map([...model.tasks.keys()].map((id) => {
-        const derived = reader.state.deriveTask(model, id, { repo: project, memo });
-        if (preview) return [id, impact.taskFacts(reader.state, model, id, derived)];
-        const stage = derived.stage;
+        const stage = reader.state.deriveTask(model, id, { repo: project, memo }).stage;
         if (typeof stage !== 'string') throw new Error(`${id}: missing stage`);
         return [id, stage];
       }));
     } catch (e) { throw new Error(`${reader.label} backlog reader: ${e.message}`); }
   };
   // Preview needs evidence even for identical readers. A cached Git answer could hide missing local history.
-  if (preview) return impact.compareTasks(stages(old), stages(next));
+  if (preview) return impact.compareTasks(project, stages(old), stages(next));
   // Readers with the same bin/lib bytes cannot derive different stages, so the list is only read and built (DH-1986).
   if (sameFiles(path.join(activeDir, 'bin/lib'), path.join(candidate, 'bin/lib'))) return void stages(next, null, false);
   // A candidate whose code that asks git differs asks it everything, so a wrong answer there shows as a different stage.

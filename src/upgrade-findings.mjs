@@ -1,5 +1,6 @@
 // Only identifiers and gate facts cross the report boundary. Never copy a receipt, reason or reader error.
 import { STAGE, ended } from '../components/backlog/lib/state.mjs';
+import { run } from './util.mjs';
 import { isId } from '../components/backlog/lib/cache.mjs';
 
 function checked(value, ok) {
@@ -13,9 +14,9 @@ const optional = (a) => a === undefined ? [] : list(a);
 const time = (s) => checked(s, typeof s === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(s));
 const hold = (h) => h == null ? null : { at: time(h.at), by: token(h.by), until: h.until == null ? null : token(h.until) };
 
-export function taskFacts(state, model, id, d) {
-  checked(id, /^[\w-]+-\d+$/.test(id));
-  checked(d.stage, Object.hasOwn(STAGE, d.stage));
+function taskFacts(state, model, id, d) {
+  checked(d.stage, typeof d.stage === 'string' && Object.hasOwn(STAGE, d.stage));
+  checked(d, d.id === id && Object.hasOwn(d, 'claim') && d.inputs && typeof d.inputs === 'object');
   const tip = d.inputs?.taskBranch;
   const facts = {
     stage: d.stage, condition: d.condition == null ? null : token(d.condition),
@@ -26,7 +27,8 @@ export function taskFacts(state, model, id, d) {
   const gap = d.historyFetch || optional(d.historicalGaps).length || list(d.gates).some(g =>
     list(g.reasons).some(r => /cannot (compare|compute|list|read)|history is cut off|diff unavailable|missing object/i.test(r)));
   const ref = (file, finding) => receipt(file, id) + '#' + token(finding);
-  const blocking = new Set([...list(d.open.task), ...list(d.open.code), ...optional(d.open.owed)].map(f => ref(f.receipt, f.finding)));
+  const owed = d.open.owed === undefined ? optional(d.repairs).filter(f => !f.repair) : list(d.open.owed);
+  const blocking = new Set([...list(d.open.task), ...list(d.open.code), ...owed].map(f => ref(f.receipt, f.finding)));
   const advice = new Set(optional(d.advice).map(f => ref(f.receipt, f.id)));
   // As in the findings command, only this reader's counted reviews and code rechecks establish code advice.
   if (state.countedReceipts) for (const r of state.countedReceipts(model, id).valid) {
@@ -36,12 +38,52 @@ export function taskFacts(state, model, id, d) {
   return { facts, blocking, advice, gap: !!gap };
 }
 
-export function compareTasks(a, b) {
-  const changes = [];
-  for (const id of [...new Set([...a.keys(), ...b.keys()])].sort()) {
+// Git can answer an ancestry question negatively when an object is missing. Check the commits
+// actually used by either reader together, independently of its verdict.
+export function deriveFacts(state, model, repo) {
+  const memo = new Map(), tasks = new Map();
+  let commits;
+  for (const [key, ask] of Object.entries(model.ask)) {
+    if (typeof ask !== 'function') continue;
+    model.ask[key] = (...args) => {
+      for (const arg of args) if (isId(arg)) commits.add(arg);
+      return ask(...args);
+    };
+  }
+  for (const id of model.tasks.keys()) {
+    checked(id, typeof id === 'string' && /^[\w-]+-\d+$/.test(id));
+    commits = new Set();
+    try {
+      const d = state.deriveTask(model, id, { repo, memo });
+      const result = taskFacts(state, model, id, d);
+      for (const tip of [d.inputs.taskBranch, d.inputs.integration, d.reviewedHead, d.batchBaseline]) if (isId(tip)) commits.add(tip);
+      tasks.set(id, { ...result, commits });
+    } catch { tasks.set(id, { facts: null, commits }); }
+  }
+  return tasks;
+}
+
+export function compareTasks(project, a, b) {
+  const changes = [], gaps = [];
+  const ids = [...new Set([...a.keys(), ...b.keys()])].sort();
+  const commits = new Set();
+  for (const tasks of [a, b]) for (const task of tasks.values()) for (const sha of task.commits) commits.add(sha);
+  if (commits.size) {
+    const input = [...commits].join('\n') + '\n';
+    const result = run('git', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], { cwd: project, input });
+    for (const line of result.stdout.split('\n')) {
+      const [sha, type] = line.split(' ');
+      if (type === 'commit') commits.delete(sha);
+    }
+  }
+  for (const id of ids) {
     const old = a.get(id), next = b.get(id);
-    const before = old.facts, after = next.facts;
-    if (old.gap || next.gap) throw Object.assign(new Error('history unavailable'), { history: { id, before, after } });
+    const before = old?.facts ?? null, after = next?.facts ?? null;
+    const history = [old, next].some(t => t && (t.gap || [...t.commits].some(c => commits.has(c))));
+    if (!before || !after || history) {
+      gaps.push({ id, before, after, reason: history ? 'history unavailable' : 'incompatible reader evidence' });
+      continue;
+    }
     if (ended(before.stage) && ended(after.stage)) continue;
     const findings = [];
     for (const ref of [...new Set([...old.blocking, ...next.blocking])].sort()) {
@@ -54,5 +96,5 @@ export function compareTasks(a, b) {
       : STAGE[before.stage] < STAGE[after.stage] ? 'advance' : 'regress';
     changes.push({ id, before, after, direction, advancesWhileClaimed: !!before.claim && direction === 'advance', findings });
   }
-  return changes;
+  return { changes, gaps };
 }

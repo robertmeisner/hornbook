@@ -182,11 +182,17 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   assert.equal(result.status, 'agreement', result.reason);
   assert.equal(result.ledger, ledger);
   assert.deepEqual(result.changes, []);
+  const sentinel = path.join(tmp(), marker);
+  git(p, 'config', 'diff.fixture.textconv', 'echo attempted > "' + sentinel.replaceAll('\\', '/') + '"');
+  fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=fixture\n');
+  assert.match(cli(p, ['--preview'], 1), /Git configuration/);
+  assert.ok(!fs.existsSync(sentinel));
+  git(p, 'config', '--unset', 'diff.fixture.textconv');
   fs.writeFileSync(path.join(p, '.git/shallow'), git(p, 'rev-parse', 'HEAD') + '\n');
   const missing = JSON.parse(cli(p, ['--preview', '--json'], 1));
   assert.equal(missing.status, 'unavailable');
   assert.match(missing.reason, /history/);
-  assert.deepEqual([missing.history.before.stage, missing.history.after.stage], ['VERIFY', 'VERIFY']);
+  assert.deepEqual([missing.gaps[0].before.stage, missing.gaps[0].after.stage], ['VERIFY', 'VERIFY']);
   git(p, 'update-ref', '-d', 'refs/heads/hb/backlog');
   assert.equal(JSON.parse(cli(p, ['--preview', '--json'])).status, 'no backlog');
 });
@@ -235,10 +241,6 @@ test('CLI refuses incompatible options and unsafe Git evidence without leaking p
   assert.equal(JSON.parse(cli(p, args, 1, path.join(p, marker))).status, 'unavailable');
   const sentinel = path.join(tmp(), marker);
   const helper = 'echo attempted > "' + sentinel.replaceAll('\\', '/') + '"';
-  git(p, 'config', 'diff.fixture.textconv', helper);
-  fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=fixture\n');
-  assert.match(cli(p, ['--preview'], 1), /Git configuration/);
-  git(p, 'config', '--unset', 'diff.fixture.textconv');
   git(p, 'config', 'remote.origin.promisor', 'true');
   git(p, 'config', 'remote.origin.uploadpack', helper);
   const object = git(p, 'rev-parse', 'origin/hb/backlog:hb.json');
@@ -246,6 +248,8 @@ test('CLI refuses incompatible options and unsafe Git evidence without leaking p
   fs.renameSync(file, file + '.absent');
   assert.equal(JSON.parse(cli(p, args, 1)).status, 'unavailable');
   assert.ok(!fs.existsSync(sentinel));
+  git(p, 'config', '--unset', 'remote.origin.promisor');
+  assert.equal((await previewUpgrade(p)).status, 'unavailable');
 });
 
 test('the offline selection honors disabled components and the exact cached Git pin', async () => {

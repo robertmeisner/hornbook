@@ -141,7 +141,7 @@ test('a candidate with the same reader files derives no stage; one changed byte 
     return d;`) }, dir);
   await assert.rejects(check(p, changed), /backlog task DH-1: active stage \w+, candidate stage READY/);
   let changes;
-  await assert.doesNotReject(async () => { changes = await checkLedger(p, readActive(p), changed, { preview: true }); });
+  await assert.doesNotReject(async () => { ({ changes } = await checkLedger(p, readActive(p), changed, { preview: true })); });
   assert.deepEqual(changes.map(c => c.id), ['DH-1', 'DH-2', 'DH-3']);
   assert.equal(changes[0].direction, 'advance');
   assert.ok(changes[1].before.groomHold);

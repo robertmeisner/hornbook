@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { guardActor } from '../bin/hb-gates.mjs';
 import { checkWorkflow } from '../bin/hb-project.mjs';
+import { readLedger } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting } from '../components/backlog/lib/remotes.mjs';
 import { builderIdentity } from './identity.mjs';
 import { assertStoreSeparate } from './names.mjs';
@@ -14,7 +15,7 @@ import { installedReader, prospectiveReader } from './upgrade-readers.mjs';
 
 export async function previewUpgrade(project, opts = {}) {
   const report = { status: 'unavailable', reason: null, route: null, ledger: null, refsDigest: null, integration: null,
-    active: null, candidate: null, changes: null };
+    active: null, candidate: null, changes: null, gaps: [] };
   let reason = 'unsafe or unavailable local Git configuration';
   try {
     await previewGit(project, async () => {
@@ -37,8 +38,10 @@ export async function previewUpgrade(project, opts = {}) {
       }
       report.ledger = commit;
       reason = 'ledger or integration history unavailable';
-      const settings = git(project, 'cat-file', 'blob', commit + ':hb.json');
-      const branch = (settings.ok && JSON.parse(settings.stdout).integration) || integrationBranch(project);
+      snapshot.ledger = readLedger(project, commit, null);
+      const settings = snapshot.ledger.files.find(([name]) => name === 'hb.json');
+      const branch = (settings && JSON.parse(settings[2]).integration) ?? integrationBranch(project);
+      if (!branch || !git(project, 'check-ref-format', 'refs/heads/' + branch).ok) throw new Error();
       report.integration = refs.get(route.ref(branch)) ?? (route.key ? null : refs.get('refs/heads/' + branch) ?? null);
       if (!report.integration) throw new Error();
       await readerScratch(project, async scratch => {
@@ -50,14 +53,14 @@ export async function previewUpgrade(project, opts = {}) {
         reason = 'incompatible reader for private workflow route';
         if (route.key) for (const dir of [old, next]) guardSplitRouting(path.join(dir, 'bin/lib/remotes.mjs'), 'backlog reader');
         reason = 'incompatible reader or unreadable backlog evidence';
-        report.changes = await checkLedger(project, active, next, { preview: true, snapshot, activeDir: old });
-        report.status = report.changes.length ? 'changes' : 'agreement';
+        Object.assign(report, await checkLedger(project, active, next, { preview: true, snapshot, activeDir: old }));
+        if (report.gaps.length) report.reason = report.gaps[0].reason;
+        else report.status = report.changes.length ? 'changes' : 'agreement';
       });
     });
-  } catch (error) {
+  } catch {
     report.status = 'unavailable';
-    report.reason = error.history ? 'history unavailable' : reason;
-    if (error.history) report.history = error.history;
+    report.reason = reason;
   }
   return report;
 }
@@ -70,14 +73,15 @@ export function formatImpact(r) {
     'Local route ' + (r.route ?? 'unknown') + ' ledger ' + (r.ledger ?? 'unavailable') + ' integration ' + (r.integration ?? 'unavailable'),
     'Refs ' + (r.refsDigest ?? 'unavailable'),
     r.changes && formatChanges(r.changes),
-    r.history && `${r.history.id} ${r.history.before.stage} -> ${r.history.after.stage} before ${describe(r.history.before)} after ${describe(r.history.after)}`,
+    ...r.gaps.map(g => `${g.id} ${g.reason}\n  before ${describe(g.before)}\n  after ${describe(g.after)}`),
   ].filter(Boolean).join('\n');
 }
 
 function describe(facts) {
+  if (!facts) return 'unavailable';
   const held = h => h ? `${h.by} at ${h.at}${h.until ? ' until ' + h.until : ''}` : 'none';
   const claim = facts.claim ? facts.claim.holder + ' ' + facts.claim.receipt : 'none';
-  return `claim ${claim}, condition ${facts.condition ?? 'none'}, pause ${facts.pause ?? 'none'}, groom hold ${held(facts.groomHold)}, start hold ${held(facts.startHold)}, task tip ${facts.taskTip ?? 'none'}`;
+  return `${facts.stage} claim ${claim}, condition ${facts.condition ?? 'none'}, pause ${facts.pause ?? 'none'}, groom hold ${held(facts.groomHold)}, start hold ${held(facts.startHold)}, task tip ${facts.taskTip ?? 'none'}`;
 }
 
 export function formatChanges(changes) {

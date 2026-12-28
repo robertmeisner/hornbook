@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { parseTask, taskVersion } from '../components/backlog/lib/format.mjs';
 import { extractGitTree } from './archive-fixture.mjs';
 import { historicalRevision } from './historical-revision.mjs';
-import { fixtures, gate, git, ledgerTip, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, gate, git, importCommits, ledgerTip, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const CO = 'claude:coord';
 let p;
@@ -152,6 +152,7 @@ test('single and batch cards keep their original role choices across defaults an
   const cards = [single.id, ...group.ids].map((id) => {
     const args = ['show', id, '--json'];
     const before = old(args), now = task(project, args);
+    assert.equal(before.roleSources, undefined);
     for (const shown of [before, now]) {
       assert.deepEqual([shown.ledger, shown.id, shown.version], [ledger, id, version]);
       for (const [role, { value }] of Object.entries(sources)) assert.equal(shown.roles[role].holder, value);
@@ -166,6 +167,19 @@ test('single and batch cards keep their original role choices across defaults an
   const later = task(project, ['show', id, '--json']);
   assert.equal(later.roles.owner.holder, as);
   assert.deepEqual(later.roleSources.owner, { source: 'unset', value: '' });
+
+  // An unrelated, malformed or missing record cannot change the holder or prove an origin.
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: {
+    'role-sources/DH-1.json': JSON.stringify({ id: 'DH-2', roles: sources }),
+    'role-sources/DH-2.json': '{',
+    'role-sources/DH-3.json': null,
+  } }]);
+  for (const card of cards) {
+    const shown = task(project, ['show', card.id, '--json'], { env: { HB_FETCH_WINDOW: '0' } });
+    assert.equal(shown.roleSources, undefined);
+    assert.deepEqual(shown.roles, card.roles);
+    assert.equal(shown.version, version);
+  }
 });
 
 test('an unknown dependency refuses the whole batch and names the entry', () => {

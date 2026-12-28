@@ -286,14 +286,17 @@ test('AC 11: the worktree statement names the default and the --no-worktree requ
 
 test('AC 10: the estimate is labelled, names its source and sample, and a task preflight adds its class', () => {
   const w = world({ yaml: UNMAPPED, estimate: ESTIMATE });
-  const calls = stubShow(w, { roles: { owner: role('claude:old') } });
+  const calls = stubShow(w, {});
   const report = preflightReport(w.project, 'demo', {});
   assert.equal(fs.existsSync(calls), false);
   assert.ok(report.lines.includes('estimate: demo about 16m per run, about $7.33 per run (sample: 3 completed runs; source: docs/costs.md)'));
   const withTask = preflightReport(w.project, 'demo', { task: 'DH-1', actor: 'human:test' });
   assert.ok(withTask.lines.includes('preflight demo for DH-1'));
   assert.ok(withTask.lines.includes('estimate: task class S about 31m per task, about $7.33 per task over all its runs, not this run (sample: 20 tasks; source: docs/costs.md)'));
-  assert.match(withTask.lines.join('\n'), /^acceptance owner: claude:old .*origin unknown/m);
+  assert.ok(withTask.lines.includes('acceptance owner: unavailable'));
+  stubShow(w, { roles: { owner: role('claude:old') } });
+  const legacy = preflightReport(w.project, 'demo', { task: 'DH-1', actor: 'human:test' });
+  assert.match(legacy.lines.join('\n'), /^acceptance owner: claude:old .*origin unknown/m);
   stubShow(w, {
     roles: { owner: role('codex:new', 'receipts/DH-1/20260101T000000000Z-handover-abcd1234.json'), po: role('human:now') },
     roleSources: { owner: { source: 'default', value: 'claude:old' }, po: { source: 'flag', value: 'human:first' } },

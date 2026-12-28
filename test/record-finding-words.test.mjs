@@ -80,7 +80,7 @@ test('an old finding with an unknown severity is listed and marked', () => {
   const sources = [['review', { base, head }], ['grill', { taskVersion: version }]]
     .map(([type, fields], n) => receiptFile('DH-1', type, REVIEWER, n + 2, { ...fields, findings: legacy }, 'reviewer'));
   importCommits(remote, 'refs/heads/hb/backlog', [{ files: Object.fromEntries(sources) }]);
-  assert.equal(stageOf(project, 'DH-1'), 'REVIEW');
+  assert.equal(stageOf(project, 'DH-1'), 'REFINING', 'the imported task blocker reopens the READY gate');
   const { history } = task(project, ['history', 'DH-1', '--json']);
   for (const [subject, [receipt, original]] of [['code', sources[0]], ['task', sources[1]]]) {
     const plain = findings(subject);

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { removeFolder } from './remove-folder.mjs';
 import { fixturesFolder, prepareTestRoot, ramRoot, testRoot } from './test-root.mjs';
-import { CHAT_NAMES, isolatedEnv } from './run-suite.mjs';
+import { CHAT_NAMES, CODEX_DIRS, isolatedEnv } from './run-suite.mjs';
 
 export { testRoot };
 
@@ -23,7 +23,7 @@ process.env.ARCHON_HOME = path.join(TEST_TMP, 'archon-home');
 // Direct node --test runs retain keys omitted by Object.assign.
 delete process.env.PI_CODING_AGENT_DIR;
 delete process.env.NODE_COMPILE_CACHE;
-for (const name of CHAT_NAMES) delete process.env[name];
+for (const name of [...CHAT_NAMES, ...CODEX_DIRS]) delete process.env[name];
 Object.assign(process.env, isolatedEnv(process.env, TEST_TMP));
 // The programs a test starts reuse their compiled code while this file runs, only where the root is in memory (DH-2837).
 if (root === ramRoot(process.getuid?.())) process.env.NODE_COMPILE_CACHE = path.join(TEST_TMP, 'compile-cache');

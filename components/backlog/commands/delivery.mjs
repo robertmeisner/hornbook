@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fetchFailure, git, isLockRace, lockRetry, refs, staleRefs } from '../lib/ledger.mjs';
 import { claimChecks, parallelSettings, outsideRepository, passedOver, pathHolders, proposalOrder, refuse, taskRuns, withId } from '../lib/groom.mjs';
-import { CLOSED, STAGE, activeClaim, approves, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, landed, liveBranch, makeActor, validateReceipt, withOwner } from '../lib/state.mjs';
+import { CLOSED, STAGE, activeClaim, approves, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, landed, liveBranch, makeActor, validateReceipt, withOwner, reaches } from '../lib/state.mjs';
 import { scrub } from '../lib/jev.mjs';
 import { decisionOf } from '../lib/acceptance.mjs';
 import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.mjs';
@@ -46,17 +46,18 @@ const recordedBuilders = (valid) => [...valid.filter((r) => r.type === 'claim').
 
 // hb task direct --preflight: the standing of each task before a range, a review or checks exist. It reads the ledger only.
 function directPreflight(opts, actor) {
-  const model = load(opts), ids = [...new Set(opts._)];
+  const model = load(opts), standings = new Map(opts._.map((id) => [id, directStanding(model, id, actor)]));
+  const mayRecord = (id) => { const s = standings.get(id); return !!s?.role && !s.parent && !s.over; };
   let ask = false; // whether another actor could record one of them
-  const tasks = ids.map((id) => {
-    const { t, d, valid, role = null, parent, over, gaps } = directStanding(model, id, actor);
-    if (d && !role && !over) ask = true;
+  const tasks = [...standings].map(([id, { t, d, valid, role = null, over, gaps }]) => {
+    if (d && !role && !over && (holderOf(model, t, 'po') || ownerHolder(model, t))) ask = true;
     if (d) {
       gaps.push(...directGaps(t, valid, new Set(recordedBuilders(valid)), undefined, d.settled));
-      // One record covers the whole batch, so a dependency inside it is met by that write.
-      gaps.push(...d.unmetDependencies().filter((r) => !ids.includes(/^dependency (\S+) is (?!in a cycle)/.exec(r)?.[1])));
+      // One record covers the whole batch, so a dependency it can deliver is met by that write.
+      const met = (dep) => mayRecord(dep) && !reaches(model, dep, id);
+      gaps.push(...d.unmetDependencies().filter((r) => !met(/^dependency (\S+) is /.exec(r)?.[1])));
     }
-    return { id, eligible: !!role && !parent && !over, role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, gaps };
+    return { id, eligible: mayRecord(id), role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, gaps };
   });
   const eligible = tasks.every((x) => x.eligible);
   print(opts, { actor: actor.id, eligible, ledger: model.commit ?? null, tasks }, [

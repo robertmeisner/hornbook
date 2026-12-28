@@ -290,11 +290,20 @@ test('direct --preflight names, for each task, whether the actor may record it a
   refine(p.project, 'DH-2', OWNER, { dependencies: '[DH-1]' });
   assert.match(ask(['DH-2']).stdout, /open: dependency DH-1 is REFINING/);
   assert.doesNotMatch(ask(['DH-1', 'DH-2']).stdout, /dependency/);
+  // It stays open when the batch cannot deliver it: the two wait for each other, or it is closed.
+  refine(p.project, 'DH-1', OWNER, { po: 'codex:coord', dependencies: '[DH-2]' });
+  const waiting = ask(['DH-1', 'DH-2']);
+  const loop = waiting.stdout;
+  assert.equal(waiting.status, 0, 'both may be recorded by this actor, so only the loop is in the way');
+  assert.match(loop, /open: dependency DH-2 is/);
+  assert.match(loop, /open: dependency DH-1 is/);
+  refine(p.project, 'DH-1', OWNER, { po: 'codex:coord', dependencies: '[]' });
   // A task nobody can record any more is refused to its PO too.
   task(p.project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'Gone.'], { as: 'codex:coord' });
   const closed = ask(['DH-1', '--json']);
   assert.deepEqual([closed.status, JSON.parse(closed.stdout).tasks[0].eligible], [1, false]);
   assert.match(ask(['DH-1']).stdout, /^DH-1: it is CLOSED$/m);
+  assert.match(ask(['DH-1', 'DH-2']).stdout, /open: dependency DH-1 is CLOSED/);
   // Evidence is not judged here, so none is taken: no one reads a preflight as a record.
   assert.match(ask(['DH-1', '--checks', p.checks]).stderr, /usage: direct --preflight <id>\.\.\./);
   assert.match(ask([]).stderr, /usage: direct --preflight <id>\.\.\./);

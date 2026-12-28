@@ -6,17 +6,17 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.851] - 2026-12-28
+## [0.12.852] - 2026-12-28
 
 ### Watch a backlog without setting up the project
 
 Run `hb ui --remote <URL>` with the Git address of the repository that holds `hb/backlog`. Repeat `--remote` for more repositories and add `--project <folder>` for local projects. One remote opens its task list. Several sources open **All projects**.
 
-The [remote view](docs/guide/ui-remote.md) checks each watched repository every minute and pauses after five minutes without a viewer. You can read task cards, acceptance criteria and implementation notes with your existing Git access. If a refresh fails, the page identifies the affected source and keeps its last successful view. Live activity and run details stay local.
+The [remote view](docs/guide/ui-remote.md) checks each watched repository every minute and pauses after five minutes without a viewer. You can read task cards, acceptance criteria and implementation notes. If a refresh fails, the page identifies the affected source and keeps its last successful view. On Windows and Unix, the dashboard uses your Git access to download the backlog, then reads the downloaded revision without your global Git settings. Live activity and run details stay local.
 
 ### Know where an update will take effect
 
-- `hb brief`, `hb start` and `hb doctor` distinguish the checkout from [the branch a new task will use](docs/guide/release-target.md). A task's preflight shows its own source when available. Setup and upgrade guidance explains what remains when you saved the update on another branch.
+- `hb brief`, `hb start` and `hb doctor` distinguish the checkout from [the branch a new task will use](docs/guide/release-target.md). A task's preflight shows its own source when available. Setup and upgrade guidance explains what remains when you saved the update on another branch. The dashboard can check for updates with Git for Windows.
 - Setting the integration branch reports whether its rules list the default coordinator or product owner for landing. To [move existing tasks](docs/guide/task-retarget.md), preview a selection with `hb task retarget` and confirm the eligible moves together. Active work stays on its branch.
 - An appointed agent can [preview a handover](docs/guide/handover-summary.md) of open tasks, including paused ones. Grooming and approval use the current role holders even when older cards still show an earlier assignment.
 

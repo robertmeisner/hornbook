@@ -61,7 +61,7 @@ function cli(p, args, expected = 0, project = p) {
     for (const method of ['writeFileSync','appendFileSync','mkdirSync','renameSync','unlinkSync','rmSync','chmodSync','copyFileSync']) {
       const original = fs[method];
       fs[method] = (...a) => {
-        if ([process.cwd(), process.env.HOME].some(dir => a.slice(0, 2).some(file => String(file).startsWith(dir)))) refuse();
+        if ([process.cwd(), process.env.HOME].some(dir => (method === 'copyFileSync' ? [a[1]] : a.slice(0, 2)).some(file => String(file).startsWith(dir)))) refuse();
         return original(...a);
       };
     }
@@ -79,7 +79,7 @@ function cli(p, args, expected = 0, project = p) {
   const before = snapshot();
   const r = spawnSync(process.execPath, ['--import', pathToFileURL(trace).href, path.join(root, 'bin/hb.mjs'), 'upgrade', ...args, '--project', project],
     { cwd: p, encoding: 'utf8', env, windowsHide: true });
-  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(snapshot(), before, r.stderr);
   assert.doesNotMatch(r.stdout + r.stderr, /PRIVATE_MARK|UNSAFE_ATTEMPT|https?:\/\//);
   assert.ok(!(r.stdout + r.stderr).includes(p));
   assert.equal(r.status, expected, r.stderr + r.stdout);

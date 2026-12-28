@@ -15,7 +15,7 @@ import { MAX_REQUEST_CHARS, callJev, improvementAnswers, improvementRequest, jud
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
-import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, LEDGER_COMMIT, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, defaultBranch, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, LEDGER_COMMIT, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
 import { joinEdit, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { unknownGoals } from '../lib/goals.mjs';
 import { roleSourceFile } from '../lib/role-sources.mjs';
@@ -246,6 +246,42 @@ function notePlainWords(id, card) {
   }
 }
 
+// The successful attempt already has the saved cards and settings, even if the checkout fell behind.
+function printCreated(opts, model, data, applied) {
+  const ids = data.ids ?? [data.id];
+  const configured = defaultBranch(model);
+  const source = opts.sourceTask === undefined ? null : task(model, opts.sourceTask);
+  const targets = ids.map((id) => {
+    const { meta } = task(model, id);
+    const target = (field) => {
+      const value = meta[field];
+      if (!source) return { value, origin: 'default' };
+      if (value === source.meta[field]) return { value, origin: 'source' };
+      return { value, origin: 'retired', retiredValue: source.meta[field] };
+    };
+    return { id, defaultBranch: configured, sourceTask: source?.id, baseline: target('baseline'), integration: target('integration') };
+  });
+  print(opts, { ...data, targets }, () => {
+    const lines = [`created ${ids.join(', ')}`];
+    if (data.id && !opts.out) {
+      lines.push(`file: backlog/${task(model, data.id).file}`);
+      const roles = Object.entries(applied).map(([role, value]) => `${role} ${value}`);
+      if (roles.length) lines.push(`roles from the project's defaults: ${roles.join(', ')}`);
+    }
+    for (const row of targets) {
+      for (const field of TARGET_FIELDS) {
+        const { value, origin, retiredValue } = row[field];
+        const label = field === 'baseline' ? 'grooming baseline' : 'integration branch';
+        const from = origin === 'default' ? 'project default' : origin === 'source' ? `from ${row.sourceTask}`
+          : `project default replaces retired ${retiredValue} from ${row.sourceTask}`;
+        const line = `${row.id} ${label}: ${value} (${from})`;
+        lines.push(value === configured ? line : `warning: ${line}, project default is ${configured}`);
+      }
+    }
+    return lines.join('\n');
+  });
+}
+
 export default {
 
   new(opts) {
@@ -293,7 +329,7 @@ export default {
         });
         return { message: `New ${result.join(', ')}${words}`, result, changes };
       });
-      return print(opts, { ids: res.result }, `created ${res.result.join(', ')}`);
+      return printCreated(opts, res.after, { ids: res.result });
     }
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
@@ -320,14 +356,7 @@ export default {
         [`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, { description })], roleSourceFile(meta, opts),
       ] };
     });
-    print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
-    // Text only: where the file is and which roles the project's defaults filled in.
-    if (!opts.json && !opts.out) {
-      const file = res.after?.tasks.get(res.result)?.file;
-      if (file) out('stdout', `file: backlog/${file}\n`);
-      const roles = Object.entries(applied).map(([role, value]) => `${role} ${value}`);
-      if (roles.length) out('stdout', `roles from the project's defaults: ${roles.join(', ')}\n`);
-    }
+    printCreated(opts, res.after, { id: res.result, ledger: res.commit }, applied);
     printNext(opts, [res.result], actor, res.after);
   },
 

@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.852.
+Applies to builder 0.12.853.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -85,6 +85,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/tasks.md`](guide/tasks.md): This page covers the fields of a task, its stages from idea to done, and closing and splitting tasks.
   - [Everyday use](guide/tasks.md#everyday-use)
     - [Private workflow remote](guide/tasks.md#private-workflow-remote)
+    - [Where a new task will land](guide/tasks.md#where-a-new-task-will-land)
     - [The fields of a task](guide/tasks.md#the-fields-of-a-task)
       - [Where the task roles came from](guide/tasks.md#where-the-task-roles-came-from)
       - [Change parts of a card with one command](guide/tasks.md#change-parts-of-a-card-with-one-command)
@@ -118,6 +119,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Interrupted post-fix checks](guide/findings.md#interrupted-post-fix-checks)
   - [Weighing findings](guide/findings.md#weighing-findings)
   - [Rechecking a repaired version](guide/findings.md#rechecking-a-repaired-version)
+    - [Link a corrected requirement to its Grill](guide/findings.md#link-a-corrected-requirement-to-its-grill)
   - [Answering a finding with a dated note](guide/findings.md#answering-a-finding-with-a-dated-note)
 - [`guide/runs.md`](guide/runs.md): This page says which workflow to run, how to watch a run (`hb watch --all` and its PENDING and RESULT lines) and continue a stopped one, and describes the `hb ui` page as a whole; each of its views has its own page.
   - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)

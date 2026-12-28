@@ -103,6 +103,24 @@ A code recheck compares against the latest proven full review, so a repair does 
 
 If the recheck workflow is broken, record that in the task and fix the workflow through a task. Do not replace it with a host subagent or another provider: that would bypass the model configuration it exists to apply.
 
+#### Link a corrected requirement to its Grill
+
+Use the [managed recheck](#rechecking-a-repaired-version) for a task that needs another review. The independent reviewer checks the amended task and the coordinator inspects and confirms the proposal. Only a code review or code recheck uses `coverage`.
+
+If `hb task record` or `hb task record-batch` refuses a task recheck with `coverage`, nothing was written. For an authorized retry, omit the entire `coverage` field from the task recheck. Keep `subject` set to `task` and use the amended `taskVersion` the independent reviewer actually checked. A reviewer recording by hand uses their own identity. For a batch, the authorized recorder must preserve the real run, node and reviewer identity.
+
+The coordinator or PO can keep a separate trace in Implementation Notes. Replace the placeholders below with the actual receipt path, finding ID, full task versions and your own actor.
+
+1. Find the original Grill receipt and finding ID in `hb task findings DH-1 --subject task`. Use `hb task history --task DH-1 --json` to locate the Grill if it has left the open list.
+2. Run `hb task show DH-1 --json`. Its top-level `version` is the amended version. Use its `ledger` commit in `git show "<ledger>:<receipt>"` and read the Grill's `taskVersion` for the old version. Check the finding ID in that receipt.
+3. Add a plain lesson without `--answers`.
+
+   ```sh
+   hb task lesson "<receipt>#<finding> <old version> to <amended version>" --task DH-1 --as <your actor>
+   ```
+
+The note leaves the task version and findings unchanged. It supplies no coverage, disposition or recheck. In an independent hand Grill or task recheck, `rechecked` lists full references such as `<receipt>#S2` for findings the reviewer checked and found resolved. This clears only the named `should` advice that the reviewer did not report again. Naming a blocker by hand leaves it open for [adjudication](#weighing-findings) or the other [ways to settle a task finding](../workflows.md#hornbook-groom-refine-a-task).
+
 ### Answering a finding with a dated note
 
 When a reviewer's blocker is a question only the PO can answer, the PO (or a delegate the PO recorded) answers it with one command instead of a full adjudication: `hb task lesson "<the answer>" --task <id> --answers <finding ref> --as <po>`. The ref is the one `hb task findings <id> --subject task` prints, `<receipt file>#<id>`, or `run:<run>:<node>#<id>` for a run's receipt, and it must name an open task finding or a should remark `hb task status <id>` lists under `advice, does not block:`; anyone else, a ref that names neither (the refusal lists the open and advice refs), a remark already answered, a paused or closed task, or `--answers` without `--task` is refused and nothing is written. The command writes one dated line that starts `PO answer to <ref>:` into the task's Implementation Notes (the version, the grill and the approval stay) and one `answer` receipt, and only that receipt settles the finding for the READY gate and for the groom's recheck list, and takes an answered advice remark off the advice list: `hb task status` then shows it on an `answered by the PO:` line (`answered` in `--json`) instead: `hb task lesson` refuses a hand-typed line that starts with `PO answer to`. An answer is not an adjudication: it asks for no repair, and it never moves the "approval predates the last adjudication" check, so an approval the PO gave earlier stands. It answers task findings only, never a code finding: a ref to a finding or advice entry of a code review or code recheck, as `hb task findings <id> --subject code` lists it, is refused with a message that says code advice needs no answer and can be noted with the plain `hb task lesson "<text>" --task <id>` (without `--answers`), and that a code blocker is decided by an adjudication; nothing is written. An answer changes no criteria, scope or permissions. The task notes a builder reads (`task-notes.md`) say that a `PO answer to` line is binding guidance within the criteria.

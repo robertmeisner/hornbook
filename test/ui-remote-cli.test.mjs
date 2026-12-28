@@ -19,7 +19,7 @@ const observe = encodeURIComponent(`
   });
 `);
 const cli = ['--import', 'data:text/javascript,' + observe, path.resolve(import.meta.dirname, '../bin/hb.mjs')];
-const options = cwd => ({ cwd, windowsHide: true, timeout: 120000, env: { ...process.env, HB_HOME: tmp(), ARCHON_HOME: tmp() } });
+const options = cwd => ({ cwd, timeout: 120000, env: { ...process.env, HB_HOME: tmp(), ARCHON_HOME: tmp() } });
 
 function backlog(title) {
   const { project, remote } = setup(0);
@@ -37,7 +37,7 @@ function address(title) {
 
 async function dashboard(cwd, args, check) {
   const opts = options(cwd);
-  const child = spawn(process.execPath, [...cli, 'ui', '--port', '0', ...args], opts);
+  const child = spawn(process.execPath, [...cli, 'ui', '--port', '0', ...args], { ...opts, windowsHide: true });
   const closed = once(child, 'close');
   let stderr = '', stdout = '', url, pending = args.filter(a => a === '--remote').length;
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -116,7 +116,7 @@ test('a forbidden helper address is refused before transfer without echoing it',
   const target = path.join(cwd, 'synthetic-marker').split(path.sep).join('/').replaceAll('%', '%%').replaceAll(' ', '% ');
   const opts = options(cwd);
   opts.env.GIT_ALLOW_PROTOCOL = 'ext';
-  const result = spawnSync(process.execPath, [...cli, 'ui', '--remote', 'ext::git init --bare ' + target], opts);
+  const result = spawnSync(process.execPath, [...cli, 'ui', '--remote', 'ext::git init --bare ' + target], { ...opts, windowsHide: true });
   assert.ifError(result.error);
   assert.notEqual(result.status, 0);
   assert.doesNotMatch(result.stdout + result.stderr, /synthetic-marker|worker started/);
@@ -126,7 +126,7 @@ test('a forbidden helper address is refused before transfer without echoing it',
 
 for (const args of [['ui', 'inspect', '/live'], ['version']]) {
   test(args.join(' ') + ' rejects --remote before any reader starts', () => {
-    const result = spawnSync(process.execPath, [...cli, ...args, '--remote', 'file:///C:/project%20files/shop.git'], options(tmp()));
+    const result = spawnSync(process.execPath, [...cli, ...args, '--remote', 'file:///C:/project%20files/shop.git'], { ...options(tmp()), windowsHide: true });
     assert.ifError(result.error);
     assert.equal(result.status, 2);
     assert.match(result.stderr.toString(), /unknown option '--remote'/);

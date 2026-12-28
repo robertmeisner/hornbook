@@ -85,7 +85,7 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
   git(project, 'switch', 'main');
   const rolledBack = branchGate('rollback-target');
   assert.equal(rolledBack.state, 'branch');
-  assert.match(rolledBack.lines.join('\n'), /git merge rollback-target/);
+  assert.match(rolledBack.lines.join('\n'), /git merge refs\/heads\/rollback-target /);
   assert.doesNotMatch(rolledBack.lines.join('\n'), /Workflow rename/);
 
   git(project, 'switch', '-c', 'cutover');
@@ -96,7 +96,7 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
   git(project, 'switch', 'main');
   const branch = branchGate('cutover');
   assert.equal(branch.state, 'branch');
-  assert.match(branch.lines.join('\n'), /git merge cutover/);
+  assert.match(branch.lines.join('\n'), /git merge refs\/heads\/cutover /);
   for (const line of workflowMigration('hornbook.json').slice(0, -1)) assert.ok(branch.lines.includes(line));
 
   const skills = path.join(project, 'fixture-skills');

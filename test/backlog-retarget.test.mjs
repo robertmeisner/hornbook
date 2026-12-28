@@ -37,7 +37,8 @@ test('mixed preview and confirmation move only idle leaves and reopen review for
   const { project, remote, root } = fixtures.at('DONE');
   const tip = destination(remote);
   const entries = Array.from({ length: 11 }, (_, i) => ({ title: `Card ${i + 2}` }));
-  entries.at(-1).dependencies = ['DH-3'];
+  entries[1].alias = 'child';
+  entries.at(-1).dependencies = ['child'];
   task(project, ['new', '--batch', writeJsonFile(root, 'cards.json', entries), '--po', po, '--coordinator', coord,
     '--owner', po, '--implementer', 'pool:agents', '--json'], { as: po });
   for (const id of ['DH-2', 'DH-3', 'DH-6', 'DH-7', 'DH-8']) refine(project, id, coord);

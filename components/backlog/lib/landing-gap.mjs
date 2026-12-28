@@ -20,6 +20,17 @@ export function landers(text, branch) {
   return entries.length === 1 ? entries[0].actors : [];
 }
 
+// Retarget and integration apply the same rule to the destination manifest and lane overrides.
+export function checkMergeSuffix(value) {
+  if (value === undefined || value === null || value === '') return { ok: true, suffix: '' };
+  const bad = (reason) => ({ ok: false, reason });
+  if (typeof value !== 'string') return bad('integration.mergeMessageSuffix is not a string');
+  if (/[\u0000-\u001f\u007f]/.test(value)) return bad('integration.mergeMessageSuffix contains a control character');
+  if (value.length > 200) return bad('integration.mergeMessageSuffix is longer than 200 characters');
+  try { encodeURIComponent(value); } catch { return bad('integration.mergeMessageSuffix cannot be percent-encoded'); }
+  return { ok: true, suffix: value };
+}
+
 // The branch a task lands on; without a task, the one the project integrates on.
 const branchOf = (model, t) => plain(String(liveBranch(model.hb, t?.meta.integration) || model.hb?.integration || 'main'));
 

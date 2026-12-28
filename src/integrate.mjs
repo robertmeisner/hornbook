@@ -16,7 +16,7 @@ import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { stoodStill } from '../components/backlog/lib/quiet-picture.mjs';
 import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
-import { checkMergeSuffix } from '../components/backlog/lib/merge-suffix.mjs';
+import { checkMergeSuffix } from '../components/backlog/lib/landing-gap.mjs';
 import { settingsFault } from '../components/backlog/lib/settings-fault.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, NEVER_STARTED_MS, routeId, runHomeFor, runRoute, taskScript, verifyRun, withRunHome } from './archon.mjs';

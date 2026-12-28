@@ -5,10 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
-import { activate, install, readActive, releasePath } from '../src/project.mjs';
+import { activate, install, readActive } from '../src/project.mjs';
 import { sha256, treeHash, walk, writeJson } from '../src/util.mjs';
-import { commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { privateRoute } from './private-route-fixture.mjs';
+import { commitOnTaskBranch, fixtures, git, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { hostRelease } from '../src/host.mjs';
+import { previewUpgrade } from '../src/upgrade-impact.mjs';
+import { runRoute } from '../src/archon.mjs';
+import { snapshotDir } from '../src/resolve.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const shipped = path.join(root, 'components/backlog');
@@ -30,7 +33,13 @@ function commitSetup(p) {
 }
 
 // The earlier rule held unadjudicated should findings open as well as blockers.
+let template;
 async function reviewed() {
+  template ??= await buildReview();
+  return snapshot('upgrade preview', () => template);
+}
+
+async function buildReview() {
   const f = fixtures.claimed(), p = f.project;
   const { batchBaseline: base, claim } = task(p, ['status', 'DH-1', '--json']);
   const head = commitOnTaskBranch(p, 'DH-1');
@@ -118,4 +127,146 @@ test('claimed review and binding on a pinned preview without an installed candid
   assert.equal(text.split(claim.receipt).length, 3);
   for (const f of findings) assert.ok(text.includes(f.ref + ' ' + f.change));
   assert.doesNotMatch(text, /#F4/);
+  git(p, 'update-ref', 'refs/heads/another', 'HEAD');
+  const moved = await previewUpgrade(p);
+  assert.notEqual(moved.refsDigest, result.refsDigest);
+  assert.deepEqual({ ...moved, refsDigest: result.refsDigest }, result);
+});
+
+test('linked checkout reads the private ledger and task tip, and refuses an older unsplit reader', async () => {
+  const { project: p, head, reader } = await reviewed();
+  const ledger = git(p, 'rev-parse', 'origin/hb/backlog');
+  const remotes = path.join(reader, 'lib/remotes.mjs');
+  fs.writeFileSync(remotes, fs.readFileSync(remotes, 'utf8').replace('export const SPLIT_ROUTING = 1;', 'export const SPLIT_ROUTING = 0;'));
+  manifest(p, '1.0.2', reader);
+  const old = await buildRelease(p);
+  install(p, old.dir);
+  commitSetup(p);
+  activate(p, 'fixture-1.0.0');
+  manifest(p, '1.0.3');
+  await lockProject(p);
+  const remote = tmp();
+  git(remote, 'init', '-q', '--bare');
+  git(p, 'remote', 'add', 'private', remote);
+  const file = path.join(p, 'harness.json');
+  writeJson(file, { ...JSON.parse(fs.readFileSync(file)), workflowRemote: 'private' });
+  commitSetup(p);
+  const route = runRoute(p);
+  for (const [name, tip] of [['hb/backlog', ledger], ['hb/task/DH-1', head], ['main', 'HEAD']]) {
+    git(p, 'update-ref', route.ref(name), tip);
+    git(p, 'update-ref', 'refs/remotes/origin/' + name, 'HEAD~2');
+  }
+  const link = path.join(tmp(), 'linked');
+  git(p, 'worktree', 'add', '-q', '--detach', link, 'HEAD');
+  for (const file of ['harness.lock.json', '.harness/releases']) fs.cpSync(path.join(p, file), path.join(link, file), { recursive: true });
+  const result = await previewUpgrade(link);
+  assert.equal(result.status, 'changes', result.reason);
+  assert.equal(result.route, 'private:' + route.key);
+  assert.equal(result.ledger, ledger);
+  assert.equal(result.integration, git(p, 'rev-parse', 'HEAD'));
+  for (const side of ['before', 'after']) assert.equal(result.changes[0][side].taskTip, head);
+  const incompatible = await previewUpgrade(link, { candidate: old.id });
+  assert.equal(incompatible.status, 'unavailable');
+  assert.match(incompatible.reason, /incompatible.*private/);
+});
+
+test('evidence distinguishes agreement, no local backlog and equal VERIFY stages with unavailable history', async () => {
+  const { project: p } = fixtures.at('ACCEPTANCE');
+  manifest(p, '1.0.0');
+  install(p, (await buildRelease(p)).dir);
+  commitSetup(p);
+  const ledger = git(p, 'rev-parse', 'origin/hb/backlog');
+  git(p, 'update-ref', '-d', 'refs/remotes/origin/hb/backlog');
+  git(p, 'update-ref', '-d', 'refs/remotes/origin/main');
+  const result = await previewUpgrade(p);
+  assert.equal(result.status, 'agreement', result.reason);
+  assert.equal(result.ledger, ledger);
+  assert.deepEqual(result.changes, []);
+  fs.writeFileSync(path.join(p, '.git/shallow'), git(p, 'rev-parse', 'HEAD') + '\n');
+  const missing = JSON.parse(cli(p, ['--preview', '--json'], 1));
+  assert.equal(missing.status, 'unavailable');
+  assert.match(missing.reason, /history/);
+  assert.deepEqual([missing.history.before.stage, missing.history.after.stage], ['VERIFY', 'VERIFY']);
+  git(p, 'update-ref', '-d', 'refs/heads/hb/backlog');
+  assert.equal(JSON.parse(cli(p, ['--preview', '--json'])).status, 'no backlog');
+});
+
+test('a candidate must have been activated on the first-parent line before import', async () => {
+  const { project: p, reader } = await reviewed();
+  const active = readActive(p);
+  const built = await buildRelease(p);
+  install(p, built.dir);
+  commitSetup(p);
+  const args = ['--preview', '--json', '--candidate'];
+  const historical = JSON.parse(cli(p, [...args, active.release]));
+  assert.equal(historical.status, 'changes');
+  assert.equal(historical.candidate.activation, git(p, 'rev-parse', 'HEAD~1'));
+  assert.equal(historical.changes[0].direction, 'regress');
+  assert.deepEqual(historical.changes[0].findings.map(f => f.change), Array(3).fill('newly blocking'));
+
+  const sentinel = path.join(tmp(), marker);
+  fs.appendFileSync(path.join(reader, 'lib/state.mjs'), `\nimport fsSentinel from 'node:fs'; fsSentinel.writeFileSync(${JSON.stringify(sentinel)}, 'imported');\n`);
+  manifest(p, '1.0.2', reader);
+  const edited = await buildRelease(p);
+  install(p, edited.dir, { activateNow: false });
+  const refused = () => {
+    const r = JSON.parse(cli(p, [...args, edited.id], 1));
+    assert.match(r.reason, /candidate.*activation/);
+    assert.equal(r.active.id, built.id);
+    assert.equal(r.candidate, null);
+    assert.ok(!fs.existsSync(sentinel));
+  };
+  refused();
+  assert.match(JSON.parse(cli(p, ['--preview', '--json'], 1)).reason, /pinned/);
+  git(p, 'checkout', '-qb', 'side');
+  activate(p, edited.id);
+  commitSetup(p);
+  assert.equal(hostRelease(p).release.id, edited.id);
+  git(p, 'checkout', '-q', 'main');
+  const merge = git(p, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-p', 'side', '-m', 'unchanged integration tree');
+  git(p, 'update-ref', 'refs/remotes/origin/main', merge);
+  refused();
+});
+
+test('CLI refuses incompatible options and unsafe Git evidence without leaking private inputs or invoking helpers', async () => {
+  const { project: p } = await reviewed();
+  const args = ['--preview', '--json'];
+  for (const options of [['--candidate', 'fixture-1.0.0'], [...args, '--no-activate'], [...args, '--bump', 'patch'], [...args, 'backlog']]) cli(p, options, 2);
+  assert.equal(JSON.parse(cli(p, args, 1, path.join(p, marker))).status, 'unavailable');
+  const sentinel = path.join(tmp(), marker);
+  const helper = 'echo attempted > "' + sentinel.replaceAll('\\', '/') + '"';
+  git(p, 'config', 'diff.fixture.textconv', helper);
+  fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=fixture\n');
+  assert.match(cli(p, ['--preview'], 1), /Git configuration/);
+  git(p, 'config', '--unset', 'diff.fixture.textconv');
+  git(p, 'config', 'remote.origin.promisor', 'true');
+  git(p, 'config', 'remote.origin.uploadpack', helper);
+  const object = git(p, 'rev-parse', 'origin/hb/backlog:hb.json');
+  const file = path.join(p, '.git/objects', object.slice(0, 2), object.slice(2));
+  fs.renameSync(file, file + '.absent');
+  assert.equal(JSON.parse(cli(p, args, 1)).status, 'unavailable');
+  assert.ok(!fs.existsSync(sentinel));
+});
+
+test('the offline selection honors disabled components and the exact cached Git pin', async () => {
+  const { project: p } = await reviewed();
+  const file = path.join(p, 'harness.json'), lock = path.join(p, 'harness.lock.json');
+  const manifest = JSON.parse(fs.readFileSync(file)), pins = JSON.parse(fs.readFileSync(lock));
+  manifest.components.backlog.enabled = false;
+  writeJson(file, manifest);
+  assert.equal((await previewUpgrade(p)).status, 'unavailable');
+  const commit = git(p, 'rev-parse', 'HEAD'), dir = snapshotDir(commit);
+  const source = { type: 'git', repo: 'fixture/reader', path: 'reader', commit };
+  manifest.components.other = { kind: 'backlog', source };
+  pins.components.other = { kind: 'backlog', source, version: commit.slice(0, 12), commit, treeSha256: treeHash(shipped) };
+  writeJson(file, manifest);
+  writeJson(lock, pins);
+  assert.equal((await previewUpgrade(p)).status, 'unavailable');
+  assert.ok(!fs.existsSync(dir));
+  fs.cpSync(shipped, path.join(dir, 'reader'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.hb-complete'), '');
+  const report = await previewUpgrade(p);
+  assert.equal(report.status, 'changes', report.reason);
+  assert.equal(report.candidate.sourceRevision, commit);
+  assert.equal(report.candidate.readerHash, pins.components.other.treeSha256);
 });

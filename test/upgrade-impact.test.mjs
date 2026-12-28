@@ -237,6 +237,12 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   assert.match(cli(p, ['--preview'], 1), /Git configuration/);
   assert.ok(!fs.existsSync(sentinel));
   git(p, 'config', '--unset', 'diff.fixture.textconv');
+  fs.writeFileSync(path.join(p, '.git/shallow'), git(p, 'rev-parse', ledger + '~1') + '\n');
+  const truncated = await previewUpgrade(p);
+  assert.equal(truncated.status, 'unavailable');
+  assert.match(truncated.reason, /ledger history/);
+  assert.equal(truncated.ledger, ledger);
+  assert.equal(truncated.changes, null);
   fs.writeFileSync(path.join(p, '.git/shallow'), git(p, 'rev-parse', 'HEAD') + '\n');
   const missing = JSON.parse(cli(p, ['--preview', '--json'], 1));
   assert.equal(missing.status, 'unavailable');

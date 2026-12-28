@@ -8,10 +8,19 @@ import { readActive } from './project.mjs';
 import { targetBranch } from './release-target.mjs';
 import { releaseGate } from './session.mjs';
 import { refuseShared } from './source-release.mjs';
-import { exists, sha256, userHome } from './util.mjs';
+import { exists, run, sha256, userHome } from './util.mjs';
 import { checkLedger, ledgerInputs } from './upgrade.mjs';
 import { checkConversions, previewGit, readerScratch } from './upgrade-preview-git.mjs';
 import { installedReader, prospectiveReader } from './upgrade-readers.mjs';
+
+// A shallow boundary looks like a root to the receipt-order walk, but the object still names its parent.
+function checkLedgerHistory(project, commit) {
+  const read = (...args) => run('git', args, { cwd: project }).stdout.trimEnd();
+  if (read('rev-parse', '--is-shallow-repository') === 'false') return;
+  const root = read('rev-list', '--first-parent', '--max-parents=0', commit);
+  const headers = read('cat-file', 'commit', root).split('\n\n', 1)[0];
+  if (/^parent /m.test(headers)) throw new Error();
+}
 
 export async function previewUpgrade(project, opts = {}) {
   const report = { status: 'unavailable', reason: null, route: null, ledger: null, refsDigest: null, integration: null,
@@ -39,7 +48,8 @@ export async function previewUpgrade(project, opts = {}) {
         return;
       }
       report.ledger = commit;
-      reason = 'ledger or integration history unavailable';
+      reason = 'ledger history unavailable or incomplete';
+      checkLedgerHistory(project, commit);
       snapshot.ledger = readLedger(project, commit, null);
       reason = 'ledger integration settings unavailable or invalid';
       const settings = snapshot.ledger.files.find(([name]) => name === 'hb.json');

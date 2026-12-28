@@ -59,7 +59,7 @@ const REPRO = {
   'final-gate-failed': 'Run hornbook-task on a task whose final-gate command fails, for example a task whose tests fail at the final gate. The run record then has nodes["final-gate"] set to "failed", and hb reports the verdict "blocked".',
   'provider-error': 'Start a hornbook-task run whose review-r1 node stops on a provider problem: a usage or credit limit, an HTTP 429 rate limit, a content filter or a cost cap. The run record then lists that node in nodeErrors with the provider wording, and retrospective.json lists provider-error:<class> instead of final-gate-failed.',
   'review-cycle-limit': 'Run hornbook-task on a task whose review-r1, review-r2 and review-r3 nodes all complete with findings. The run record then has review-cycle set to "failed".',
-  'slow-step': 'Add three earlier rows for the workflow and node named in the cause to steps.jsonl in the state folder of the project, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
+  'slow-step': 'Add three earlier rows for the same workflow and exact step in the evidence to steps.jsonl in the state folder of the project, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes. retrospective.json then lists the cause.',
 };
 const REFUSAL_REPRO = {
   'stale-task-branch': 'Claim a task whose hb/task/<id> branch on origin holds an older harness release than the active one, then start a run of that task with --task. hb refuses the run before any paid work.',
@@ -91,6 +91,49 @@ function providerError(record) {
 function workflowPluginsRepro(name) {
   const plugin = name ? `${oneLine(name)}@skills-dir` : 'a configured workflow plugin';
   return `With a release configured to load plugins in a Claude AI step, disable or omit ${plugin} in the run Claude folder, or leave its folder off origin/<base>. hb run and --preflight refuse before Archon starts, naming the plugin, folder and fixes.`;
+}
+
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const PI_MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:[/:][A-Za-z0-9][A-Za-z0-9._-]*)*$/;
+
+// Reject the whole value if it would need scrubbing or shortening. A prefix could name another model or run.
+function identifier(value, pattern = ID) {
+  return typeof value === 'string' && value.length <= 128 && pattern.test(value) && oneLine(value) === value ? value : null;
+}
+
+function cacheReads(nodes, node, input) {
+  if (!Array.isArray(nodes) || !Number.isSafeInteger(input) || input < 0) return null;
+  const matches = nodes.filter((n) => n?.node === node && n.state === 'completed' && n.input === input);
+  if (matches.length !== 1 || matches[0].use !== 'reported') return null;
+  const { cacheRead, nonCached } = matches[0];
+  if (!Number.isSafeInteger(cacheRead) || cacheRead < 0 || cacheRead > input) return null;
+  return nonCached == null || nonCached === input - cacheRead ? cacheRead : null;
+}
+
+// Match the writer's attempt identity, including failed attempts retained from earlier snapshots.
+function recordedAttempts(timings, node) {
+  const seen = new Set();
+  for (const t of Array.isArray(timings) ? timings : []) {
+    if (t?.node !== node || !Number.isFinite(t.durationMs) || t.durationMs < 0) continue;
+    if (typeof t.attempt === 'string' && t.attempt.trim()) seen.add(t.attempt);
+    else if (typeof t.startedAt === 'string' && Number.isFinite(Date.parse(t.startedAt))) seen.add(t.startedAt);
+  }
+  return seen.size || 'unknown';
+}
+
+function slowStepDetail(record, node, comparison) {
+  const input = record.stepUsage?.[node]?.inputTokens;
+  const cached = cacheReads(record.tokens?.nodes, node, input);
+  const attempts = recordedAttempts(record.stepTimings, node);
+  const binding = record.bindings?.[node];
+  const model = binding?.provider === 'pi' ? PI_MODEL : ID;
+  const requested = identifier(binding?.requestedModel, model) ?? 'unknown';
+  const resolved = identifier(binding?.resolvedModel, model) ?? 'unknown';
+  const effort = identifier(binding?.effort) ?? 'unknown';
+  const run = identifier(record.run);
+  return `Step ${oneLine(node) || 'unknown'} — ${comparison}. Cached ${cached ?? 'unknown'}, uncached ${cached === null ? 'unknown' : input - cached}. `
+    + `Recorded attempts ${attempts}. Requested ${requested}, resolved ${resolved}, effort ${effort}. `
+    + (run ? `Inspect with \`archon workflow get ${run} --verbose --json\`` : 'Inspection command unknown.');
 }
 
 // [{ detector, cause, title, summary, detail, repro }] for one finished run. Every free-text value passes oneLine first,
@@ -140,8 +183,10 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
     if (!slow && !heavy) continue;
     const parts = [slow && `${Math.round(s.durationMs / 60000)} min against a median of ${Math.round(md / 60000)} min`,
       heavy && `${s.inputTokens} input tokens against a median of ${mt}`].filter(Boolean);
-    add('slow-step', `slow-step:${normalizeCause(record.workflow)}:${normalizeCause(node)}`, `Step ${node} of ${record.workflow} ran far above its usual size`,
-      'One workflow step took far longer or read far more than it usually does.', parts.join('; '));
+    const workflow = oneLine(record.workflow);
+    const step = oneLine(node);
+    add('slow-step', `slow-step:${normalizeCause(workflow)}:${normalizeCause(step)}`, `Step ${step} of ${workflow} ran far above its usual size`,
+      'One workflow step took far longer or read far more than it usually does.', slowStepDetail(record, node, parts.join('; ')));
   }
   return found;
 }
@@ -229,8 +274,13 @@ export function groups(events) {
   for (const e of events) {
     if (!out.has(e.cause)) out.set(e.cause, { evidence: [], judged: null, filed: null });
     const g = out.get(e.cause);
-    if (e.kind === 'run' || e.kind === 'refusal') { if (!g.evidence.some((x) => x.evidence === e.evidence)) g.evidence.push({ evidence: e.evidence, at: e.at, detail: e.detail }); }
-    else if (e.kind === 'judged') g.judged ??= e;
+    if (e.kind === 'run' || e.kind === 'refusal') {
+      if (g.evidence.some((x) => x.evidence === e.evidence)) continue;
+      // Older slow-step events hold just the numeric comparison. The normalized cause cannot recover the round.
+      const legacy = e.kind === 'run' && /^slow-step:/.test(e.cause) && /^\d/.test(e.detail);
+      const detail = legacy ? slowStepDetail({ run: e.evidence }, null, oneLine(e.detail)) : e.detail;
+      g.evidence.push({ evidence: e.evidence, at: e.at, detail });
+    } else if (e.kind === 'judged') g.judged ??= e;
     else if (e.kind === 'filed') g.filed ??= e;
   }
   return out;
@@ -429,7 +479,11 @@ export function afterRun(project, { record, runTask }) {
     }
     const findings = detect(record, { history: (wf, node) => history(project, wf, node, record.run) });
     const at = record.completedAt ?? new Date().toISOString();
-    appendFriction(project, findings.map((f) => ({ kind: 'run', cause: f.cause, evidence: record.run, at, detail: f.detail })));
+    // Review rounds share a cause. Keep every comparison together before the store deduplicates by run.
+    const byCause = Map.groupBy(findings, (f) => f.cause);
+    appendFriction(project, [...byCause].map(([cause, matches]) => ({
+      kind: 'run', cause, evidence: record.run, at, detail: matches.map((f) => f.detail).join('\n  '),
+    })));
     const res = fileImprovements(project, { findings, config, jev: record.settings.jev === true, runTask, sourceTask: taskIdOf(record) });
     const out = { line: summaryLine(findings, res), findings, filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
     if (record.artifacts && exists(record.artifacts)) writeJson(path.join(record.artifacts, 'retrospective.json'), out);

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { BRIEF_POINTER, checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
+import { BRIEF_POINTER, archonJson, checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { afterRun, recordSteps, underRecordLockSync } from '../src/retrospect.mjs';
 import { hostPath } from '../src/host.mjs';
@@ -71,11 +71,26 @@ test('hb run --check writes retrospective.json and prints the summary field; a t
   assert.ok(res.stderr.includes(summary.retrospective.line));
   const saved = JSON.parse(fs.readFileSync(path.join(artifacts, 'retrospective.json'), 'utf8'));
   assert.equal(saved.line, summary.retrospective.line);
+  assert.deepEqual(saved.findings, summary.retrospective.findings);
   // The retrospective called the task script as the host, with both runs as evidence.
   const args = calls(p).find((a) => a[0] === 'improvement');
   assert.equal(args[0], 'improvement');
   assert.equal(args[args.indexOf('--run') + 1], `old-2,${RUN}`);
   assert.equal(args[args.indexOf('--as') + 1], 'hb:retrospective');
+  const evidence = saved.findings[0].detail;
+  assert.match(evidence, /implement.*40 min against a median of 10 min.*Cached unknown, uncached unknown\. Recorded attempts 1\./);
+  const body = fs.readFileSync(args[args.indexOf('--body') + 1], 'utf8');
+  assert.ok(body.includes(evidence));
+  assert.match(body, /old-2 2026-11-03 .*40 min.*Cached unknown, uncached unknown\. Recorded attempts unknown\. Requested unknown, resolved unknown, effort unknown.*archon workflow get old-2 --verbose --json/);
+  // The stand-in returns the staged detail for any get, so check the entire command before running it.
+  const command = evidence.match(/`([^`]+)`/)?.[1].split(' ');
+  assert.deepEqual(command, ['archon', 'workflow', 'get', RUN, '--verbose', '--json']);
+  const restore = useArchon(detail);
+  try {
+    // archonJson selects the project's pinned binary and engine home and supplies the final --json.
+    const inspected = archonJson(p, command.slice(1, -1));
+    assert.equal(inspected.nodes.find((n) => n.nodeId === 'implement').durationMs, 40 * MIN);
+  } finally { restore(); }
 });
 
 test('a passed run exits 0 whether or not its task script exits 1, and the failure is printed (the exit-0 proof for AC 13)', async () => {

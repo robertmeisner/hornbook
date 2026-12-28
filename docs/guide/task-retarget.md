@@ -26,7 +26,9 @@ Give the PO the preview, including its task order, branch names, full ledger rev
 hb task retarget APP-3 APP-4 --from main --to release/next --expect-ledger REV --as human:pat --confirm DIGEST --reason "Phase one"
 ```
 
-Add `--dry-run` to check the write without committing. A changed selection, ledger revision, destination tip or launch can invalidate the preview. If refused, inspect the reason and start again with a fresh list and preview. No moves means no commit. The command starts no workflows.
+Add `--dry-run` to the confirmation command to check the write without committing. Keep the reason even for a dry run. If it begins with two dashes, use `--reason=--text`.
+
+A changed selection, ledger revision, destination tip or launch can invalidate the preview. If hb cannot read the ledger settings, it stops because it cannot check retired targets. Resolve the cause of any refusal and start again with a fresh list and preview. No moves means no commit. The command starts no workflows.
 
 ## Check the result and continue
 

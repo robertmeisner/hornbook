@@ -99,6 +99,7 @@ function destination(branch, heads) {
 
 function plan(model, { _: ids, from, to, expectLedger }) {
   if (model.commit !== expectLedger) throw new Error('stale ledger, preview again with the current revision');
+  if (model.hbError) throw new Error(model.hbError);
   if (model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
   const cards = ids.map(id => task(model, id));
   const holders = pathHolders(model), { exclusive } = parallelSettings(model.hb);

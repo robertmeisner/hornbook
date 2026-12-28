@@ -294,8 +294,11 @@ test('evidence from each kind of ancestry question counts only when no cut can h
   const p = tmp();
   git(p, 'init', '-q');
   const tree = git(p, 'mktree', '--missing');
-  const commit = (name, ...parents) => git(p, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit-tree', tree, '-m', name, ...parents.flatMap(c => ['-p', c]));
-  const root = commit('root'), base = commit('base', root), main = commit('main', base), side = commit('side', base), merge = commit('merge', side, main);
+  fs.writeFileSync(path.join(p, 'resolution'), 'by hand');
+  git(p, 'add', 'resolution');
+  const resolution = git(p, 'write-tree');
+  const commit = (name, ...parents) => git(p, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit-tree', name === 'resolved' ? resolution : tree, '-m', name, ...parents.flatMap(c => ['-p', c]));
+  const root = commit('root'), base = commit('base', root), main = commit('main', base), side = commit('side', base), merge = commit('merge', side, main), resolved = commit('resolved', side, main);
   const alone = commit('alone');
   const d = { id: 'DH-1', stage: 'VERIFY', claim: null, inputs: {}, gates: [], open: { task: [], code: [], owed: [] } };
   const gaps = (cuts, ask) => {
@@ -318,17 +321,19 @@ test('evidence from each kind of ancestry question counts only when no cut can h
     ['count, start cut', [main], a => assert.equal(a.revCount(main, base), 2), missing],
     ['count, cut below', [base], a => assert.equal(a.revCount(base, side), 1), []],
     ['line, cut inside', [side], a => assert.equal(a.firstParents(base, merge).length, 2), missing],
+    ['remerge, cut below', [base], a => assert.equal(a.remergeClean(resolved), false), missing],
+    ['remerge, cut elsewhere', [merge], a => assert.equal(a.remergeClean(resolved), false), []],
     ['line, cut below', [base], a => assert.equal(a.firstParents(base, merge).length, 2), []],
   ]) assert.deepEqual(gaps(cuts, ask), expected, name);
 });
 
 test('only tasks finished on both sides can omit missing evidence', () => {
-  const task = stage => ({ facts: { stage }, blocking: new Set(), commits: new Set() });
+  const task = stage => ({ facts: { stage }, blocking: new Set(), commits: new Set(), denied: new Set() });
   const absent = 'f'.repeat(40);
   const closed = { ...task('CLOSED'), commits: new Set([absent]), patches: [absent + ' ' + absent] };
   const done = { ...task('DONE'), gap: true };
   const before = new Map([['DH-1', closed], ['DH-2', done], ['DH-3', task('REVIEW')], ['DH-4', done]]);
-  const after = new Map([['DH-1', closed], ['DH-2', closed], ['DH-3', task('VERIFY')], ['DH-4', { facts: null, commits: new Set() }]]);
+  const after = new Map([['DH-1', closed], ['DH-2', closed], ['DH-3', task('VERIFY')], ['DH-4', { facts: null, commits: new Set(), denied: new Set() }]]);
   const patches = new Set();
   const result = compareTasks(root, before, after, patches);
   assert.deepEqual(result.gaps.map(g => g.id), ['DH-4']);

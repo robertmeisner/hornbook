@@ -1,4 +1,6 @@
 // Only identifiers and gate facts cross the report boundary. Never copy a receipt, reason or reader error.
+import fs from 'node:fs';
+import path from 'node:path';
 import { STAGE, ended } from '../components/backlog/lib/state.mjs';
 import { run } from './util.mjs';
 import { isId } from '../components/backlog/lib/cache.mjs';
@@ -41,27 +43,60 @@ function taskFacts(id, d, valid) {
   return { facts, blocking, advice, gap: !!gap };
 }
 
-// Git can answer an ancestry question negatively when an object is missing. Check the commits
-// actually used by either reader together, independently of its verdict.
+// The answers that say a commit does not reach another one, as [the commit, the one it does not reach]. A positive
+// answer proves itself.
+const DENIED = {
+  isAncestor: (yes, [a, b]) => yes ? [] : [[b, a]],
+  revCount: (n, [a, b]) => n ? [[a, b]] : [],
+  mergeBase: (base, [a, b]) => base && (base === a || base === b) ? [] : [[a, b], [b, a]],
+  // Git repeats the merge from a merge base it may no longer see. Its parents are not at hand, so any cut below counts.
+  remergeClean: (clean, [merge]) => clean ? [] : [[merge, null]],
+  // A line that ends at a commit without a parent was cut there, unless the commit is a real root.
+  firstParents: line => line?.at(-1)?.length === 1 ? [[line.at(-1)[0], null]] : [],
+};
+
+// Whether a denied pair can be wrong because the clone's history is cut off. A hidden path between the two passes a cut
+// that only the first commit reaches: one that both reach would close a circle.
+function cutOff(project, pairs) {
+  const git = (args, input) => run('git', args, { cwd: project, input }).stdout.trimEnd();
+  if (!pairs.size || git(['rev-parse', '--is-shallow-repository']) !== 'true') return () => false;
+  const file = path.resolve(project, git(['rev-parse', '--git-path', 'shallow']));
+  const bits = new Map(fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map((sha, i) => [sha, 1n << BigInt(i)]));
+  const cuts = new Map();
+  const ends = [...pairs].flatMap(pair => pair.split(' ')).filter(isId);
+  for (const line of git(['rev-list', '--topo-order', '--reverse', '--parents', '--stdin'], [...new Set(ends)].join('\n') + '\n').split('\n')) {
+    const [sha, ...parents] = line.split(' ');
+    cuts.set(sha, parents.reduce((all, parent) => all | cuts.get(parent), bits.get(sha) ?? 0n));
+  }
+  return pair => {
+    const [from, other] = pair.split(' ');
+    return (cuts.get(from) & ~(cuts.get(other) ?? 0n)) !== 0n;
+  };
+}
+
+// Git can answer an ancestry question negatively when an object is missing or history is cut off. Check the commits
+// and the negative answers actually used by either reader together, independently of its verdict.
 export function deriveFacts(state, model, repo, trackPatches) {
   const memo = new Map(), tasks = new Map();
   for (const id of model.tasks.keys()) {
     checked(id, typeof id === 'string' && /^[\w-]+-\d+$/.test(id));
-    tasks.set(id, { commits: new Set(), patches: trackPatches ? new Set() : null });
+    tasks.set(id, { commits: new Set(), denied: new Set(), patches: trackPatches ? new Set() : null });
   }
   let stack, current;
   for (const [key, ask] of Object.entries(model.ask)) {
     if (typeof ask !== 'function') continue;
     model.ask[key] = (...args) => {
       // A child or dependency can make all its queries before its own turn in the shared memo.
-      const { commits, patches } = stack.size > 1 ? tasks.get([...stack].at(-1)) : current;
+      const { commits, denied, patches } = stack.size > 1 ? tasks.get([...stack].at(-1)) : current;
       for (const arg of args) if (isId(arg)) commits.add(arg);
       if (patches && (key === 'patchId' || key === 'contextPatchId')) {
         const [base, head] = args;
         checked(args, isId(base) && isId(head));
         patches.add(head + ' ' + base);
       }
-      return ask(...args);
+      const answer = ask(...args);
+      for (const [from, other] of DENIED[key]?.(answer, args) ?? []) if (isId(from)) denied.add(from + ' ' + other);
+      return answer;
     };
   }
   for (const [id, task] of tasks) {
@@ -77,6 +112,7 @@ export function deriveFacts(state, model, repo, trackPatches) {
         const local = new Map(memo);
         local.delete(id);
         task.commits.clear();
+        task.denied.clear();
         task.patches?.clear();
         stack = new Set([start.until]);
         state.deriveTask(model, id, { repo, memo: local, stack });
@@ -91,10 +127,11 @@ export function compareTasks(project, a, b, patches) {
   const changes = [], gaps = [];
   const ids = [...new Set([...a.keys(), ...b.keys()])]
     .filter(id => !ended(a.get(id)?.facts?.stage) || !ended(b.get(id)?.facts?.stage)).sort();
-  const commits = new Set();
+  const commits = new Set(), denied = new Set();
   for (const id of ids) for (const task of [a.get(id), b.get(id)]) {
     if (!task) continue;
     for (const sha of task.commits) commits.add(sha);
+    for (const pair of task.denied) denied.add(pair);
     if (patches) for (const range of task.patches ?? []) patches.add(range);
   }
   if (commits.size) {
@@ -105,10 +142,13 @@ export function compareTasks(project, a, b, patches) {
       if (type === 'commit') commits.delete(sha);
     }
   }
+  // What names a missing commit is a gap already, and Git cannot walk from it.
+  for (const pair of denied) if (pair.split(' ').some(sha => commits.has(sha))) denied.delete(pair);
+  const unproven = cutOff(project, denied);
   for (const id of ids) {
     const old = a.get(id), next = b.get(id);
     const before = old?.facts ?? null, after = next?.facts ?? null;
-    const history = [old, next].some(t => t && (t.gap || [...t.commits].some(c => commits.has(c))));
+    const history = [old, next].some(t => t && (t.gap || [...t.commits].some(c => commits.has(c)) || [...t.denied].some(pair => denied.has(pair) && unproven(pair))));
     if (!before || !after || history) {
       gaps.push({ id, before, after, reason: history ? 'history unavailable' : 'incompatible reader evidence' });
       continue;

@@ -6,6 +6,22 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.855] - 2026-12-29
+
+### See what an upgrade would do to your tasks before you start it
+
+- Run `hb upgrade --preview` to compare how the active and the new release read your backlog. It lists each unfinished task that the new release would treat differently: its stage would change, a review finding would start or stop blocking it, or a hold that keeps it from starting would appear or disappear. It also warns when a task would move to the next stage while somebody still works on it. Nothing is built, installed or changed, and `--json` gives the same answer for scripts. When the evidence is incomplete, for example in a clone with cut-off history, the preview says so instead of reporting agreement. It does not fetch, so update your clone first: with an outdated copy of the backlog it can report agreement too. The [updating guide](docs/guide/updating.md#preview-task-changes-before-upgrading) explains each answer.
+- An upgrade that would move tasks to another stage still activates nothing. The refusal now [lists every such task](docs/guide/updating.md#when-the-new-release-reads-a-task-at-another-stage) with its claimant, its pause and the findings that would no longer block, not only the first task. With `--json` you get that list as data.
+
+### Find out who may record a delivery before the work starts
+
+Sometimes work is finished without hb's workflows, for example an urgent repair, and is recorded in the backlog afterwards. Before you start such work, run `hb task direct --preflight <task>... --as <host>:<name>`. For each task it says whether that person or agent may record it and what is still open. If only the role is missing, it names the product owner and the owner to ask. A task that nobody can record, such as a closed one or one with subtasks, gets that reason. `--json` gives both names for every task that has them. It writes nothing and [gives no permission](docs/guide/landing.md#delivered-outside-the-workflows).
+
+### Know what to do with an empty landing lane or a blocked start
+
+- A landing lane is the place where hb joins finished tasks and checks them together before they reach your branch. When `hb lane prep` starts a new one and leaves out every task, for example because none is ready to land, the last line now says that the lane is empty and still open, and names the commands to [inspect or remove it](docs/guide/parallel.md#integrating-several-tasks-in-one-batch). After a merge conflict, the line about the conflicting task names the next steps, as before.
+- Only one hb process at a time may start a task's run, and it holds a lock while it does. On Windows, if that process ended without removing its lock just as another hb checked it, the other start was refused although the process was gone. hb now checks the process a second time and takes the lock over only when the process is confirmed gone.
+
 ## [0.12.854] - 2026-12-28
 
 ### Pass the right review to the coordinator

@@ -211,19 +211,16 @@ function outcomes(latest, runs) {
 }
 
 const owners = used => JSON.stringify(used.map(r => r.id).sort());
-function completionChanged(project, item, expected) {
-  try {
-    const runs = archonRuns(project, () => engineListings(project, { limit: LIST_LIMIT, fresh: true }));
-    const used = runs.filter(r => r.working_path && key(r.working_path) === key(item.path));
-    const hold = heldReason(holdsOf(project, runs), item.path, item.branch);
-    if (hold) return hold;
-    const latest = new Map();
-    verdicts(project, latest);
-    if (owners(used) !== expected || outcomes(latest, runs)(used) !== 'successful' || used.some(r => journal(project, r.id))) {
-      return 'sharing runs or completion evidence changed since the listing';
-    }
-    return null;
-  } catch (e) { return e.message; }
+function completionChanged(project, item, expected, runs) {
+  const used = runs.filter(r => r.working_path && key(r.working_path) === key(item.path));
+  const hold = heldReason(holdsOf(project, runs), item.path, item.branch);
+  if (hold) return hold;
+  const latest = new Map();
+  verdicts(project, latest);
+  if (owners(used) !== expected || outcomes(latest, runs)(used) !== 'successful' || used.some(r => journal(project, r.id))) {
+    return 'sharing runs or completion evidence changed since the listing';
+  }
+  return null;
 }
 
 // Why Archon's record of a run does not prove no owner process is active, or null when it does. An absent owner is
@@ -777,7 +774,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   };
 
   const own = repositoryOf(path.resolve(project));
-  const recovery = recoveryCheck(project, { ledger, runs, holds, key, foreign: r => foreignRun(r, own, true), ownerProblem });
+  const recovery = recoveryCheck(project, { ledger, receipts: tasks?.receipts ?? [], runs, holds, key, foreign: r => foreignRun(r, own, true), ownerProblem });
   const recoveryBranches = new Map();
   // Why --archive may not take a worktree: a task that is not DONE or CLOSED, or a branch other than an unprotected
   // hb/ run branch. An unmerged branch is no bar: its commits go into the bundle, and the branch stays.
@@ -821,8 +818,9 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     }
     const used = byPath.get(key(wt.path));
     const foreign = used?.map((r) => foreignRun(r, own)).find(Boolean);
-    const { watch, why } = foreign || landings ? {} : recovery(wt, used ?? []);
+    const { watch, why, branch } = foreign || landings ? {} : recovery(wt, used ?? []);
     if (wt.branch && (foreign || why)) recoveryBranches.set(wt.branch, foreign || why);
+    if (branch && why) recoveryBranches.set(branch, why);
     if (!used) {
       if (why) {
         keep.push({ kind: 'worktree', name: wt.path, reason: why, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null });
@@ -972,7 +970,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const holder = new Map(others.filter((w) => w.branch).map((w) => [w.branch, w.path]));
   for (const [name, sha] of [...local].sort()) {
     if (!CANDIDATE.test(name) || !planned('branch', name) || removedBranches.has(name) || decidedBranches.has(name)) continue;
-    const why = heldReason(holds, holder.get(name), name) ?? mainRule(name) ?? (holder.has(name) ? `checked out by worktree ${holder.get(name)}${exists(holder.get(name)) ? '' : ', whose folder is gone'}` : branchRule(name, sha));
+    const why = heldReason(holds, holder.get(name), name) ?? mainRule(name) ?? (holder.has(name) ? `checked out by worktree ${holder.get(name)}${exists(holder.get(name)) ? '' : ', whose folder is gone'}` : recoveryBranches.get(name) ?? branchRule(name, sha));
     (why ? keep : remove).push({ kind: 'branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   const originPath = url.stdout.trim();
@@ -1085,7 +1083,7 @@ function completeWorktree(project, item) {
 
 // Why an item may no longer be removed as planned, or null. Re-read before each removal: checkouts, run records and
 // origins change too.
-function changed(project, item, ledger, fresh) {
+function changed(project, item, ledger, receipts, fresh) {
   const now = worktrees(project);
   const branch = ['branch', 'origin-branch'].includes(item.kind) ? item.name : item.branch;
   const hold = heldReason(heldStops(project), item.path ?? now.find((wt) => wt.branch === branch)?.path, branch);
@@ -1108,7 +1106,7 @@ function changed(project, item, ledger, fresh) {
       const users = fresh.filter(r => r.working_path && key(r.working_path) === key(wt.path));
       const holds = holdsOf(project, fresh);
       const own = repositoryOf(path.resolve(project));
-      const check = recoveryCheck(project, { ledger, runs: fresh, holds, key, foreign: r => foreignRun(r, own, true), ownerProblem });
+      const check = recoveryCheck(project, { ledger, receipts, runs: fresh, holds, key, foreign: r => foreignRun(r, own, true), ownerProblem });
       const { watch, why } = check(wt, users);
       const reason = heldReason(holds, wt.path, wt.branch) ?? why;
       if (reason) return reason;
@@ -1488,12 +1486,11 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
       const item = pending[0];
       let fresh;
       const judge = () => {
-        if (completedWorktreesOnly) return completionChanged(project, item, plan.successful.get(item));
-        if (RECOVERY.has(item) || RETIRE.get(item)?.mode === 'abandon') {
-          try { fresh = archonRuns(project, () => engineListings(project, { limit: LIST_LIMIT, fresh: true })); }
-          catch (e) { return e.message; }
-        }
-        return null;
+        if (!completedWorktreesOnly && !RECOVERY.has(item) && RETIRE.get(item)?.mode !== 'abandon') return null;
+        try {
+          fresh = archonRuns(project, () => engineListings(project, { limit: LIST_LIMIT, fresh: true }));
+          return completedWorktreesOnly ? completionChanged(project, item, plan.successful.get(item), fresh) : null;
+        } catch (e) { return e.message; }
       };
       const locked = needsLock(item);
       if (!locked || completedWorktreesOnly || RECOVERY.has(item) || performance.now() - since >= HOLD_MS) unlock();
@@ -1503,7 +1500,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
       pending = pending.slice(1);
       progress(`clean: remove ${remove.indexOf(item) + 1}/${remove.length} ${item.kind} ${item.name}`, item);
       why ??= RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds())
-        : item.kind === COPY_KIND ? copyChanged(project, item, copyState ??= readCopyState()) : changed(project, item, ledger, fresh);
+        : item.kind === COPY_KIND ? copyChanged(project, item, copyState ??= readCopyState()) : changed(project, item, ledger, remote.view.receipts, fresh);
       let files = null;
       if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
       if (!why) {

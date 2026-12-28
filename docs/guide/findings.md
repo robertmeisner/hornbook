@@ -16,6 +16,26 @@ A proven interrupted attempt is retained under `post-fix/<round>.interrupted-<un
 
 For a manual `hb task record APP-1 grill` or `hb task record APP-1 review`, give each finding an explanation in `text`. For example, use `{"id":"F1","severity":"blocker","text":"The table omits the June totals."}`. If any `text` is missing, blank or something other than a string, hb names the finding and saves no receipt. Correct the file and submit it again. A `body` field cannot supply the explanation.
 
+**Passing a review to the coordinator.** Every successful `hb task record` write gives you the path of your own file in the backlog ledger, even when another reviewer finishes at the same time. Copy the path after `receipt:` on the line before the next step.
+
+```text
+recorded review for APP-1
+receipt: receipts/APP-1/20261228T095323249Z-review-c9a4a021.json
+```
+
+With `--json`, read the same path from `"receipt": "receipts/APP-1/20261228T095323249Z-review-c9a4a021.json"`. Give the coordinator the path and the finding ID. To accept `F1`, the coordinator can use them in separate fields in the file for `hb task record APP-1 adjudication --file decision.json --as <coordinator>`.
+
+```json
+{
+  "subject": "code",
+  "dispositions": [{
+    "receipt": "receipts/APP-1/20261228T095323249Z-review-c9a4a021.json",
+    "finding": "F1",
+    "disposition": "accepted"
+  }]
+}
+```
+
 **Reading an older finding.** In a local project checkout, run `hb task findings APP-1 --subject task --json` for the card or use `--subject code` for the delivered work. For a blocker or advice item without usable text, the plain answer points to the local receipt and finding ID. The severity and its effect on the task stay the same.
 
 1. In JSON, show `findings[].displayText` when present, otherwise `findings[].text`. The original selection's `text` and `hash` still bind the decision. For advice, read `advice[].text`.

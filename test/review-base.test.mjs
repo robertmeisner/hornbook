@@ -6,7 +6,7 @@ import { advance, fixtures, git, ledgerTip, run, stageOf, task, tmp, writeJsonFi
 
 // A task branch that merged a newer main: the range a reviewer reads, origin/main...origin/hb/task/DH-1, starts after the batch baseline.
 function merged() {
-  const { project } = fixtures.at('REVIEW');
+  const { project, remote } = fixtures.at('REVIEW');
   const batch = task(project, ['status', 'DH-1', '--json']).batchBaseline;
   git(project, 'checkout', '-q', '--detach', 'origin/main');
   git(project, 'commit', '-q', '--allow-empty', '-m', 'main moves on');
@@ -16,20 +16,34 @@ function merged() {
   git(project, 'push', '-q', 'origin', 'HEAD:hb/task/DH-1');
   const [start, head] = [git(project, 'merge-base', 'origin/main', 'HEAD'), git(project, 'rev-parse', 'HEAD')];
   assert.notEqual(start, batch);
-  return { project, batch, start, head };
+  return { project, remote, batch, start, head };
 }
 const record = (project, review, { as = 'claude:reviewer', json = false, dry = false } = {}) => run(project,
   ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', review), ...(json ? ['--json'] : []), ...(dry ? ['--dry-run'] : [])], { as });
+function reviewFile(remote, ledger) {
+  const file = git(remote, 'diff-tree', '--no-commit-id', '--name-only', '--diff-filter=A', '-r', ledger, '--', 'receipts/DH-1');
+  assert.match(file, /^receipts\/DH-1\/[^/]+-review-[^/]+\.json$/);
+  return file;
+}
 
 test('a review file without a base takes the batch baseline and counts', () => {
   for (const none of [{}, { base: '' }, { base: null }]) {
-    const { project, batch, head } = merged();
+    const { project, remote, batch, head } = merged();
     const note = `the file names no base, so it is recorded as a review of the whole change since ${batch}, the commit DH-1 was claimed on`;
     const json = 'base' in none;
-    const res = record(project, { ...none, head, findings: [] }, { json });
+    const findings = [{ id: 'N1', severity: 'nit', text: 'Keep the marigold caption private' }];
+    const res = record(project, { ...none, head, findings }, { json });
     assert.equal(res.status, 0, res.stderr);
-    if (json) assert.equal(JSON.parse(res.stdout).note, note);
-    else assert.equal(res.stdout.split('\n')[0], `recorded review for DH-1: ${note}`);
+    assert.doesNotMatch(res.stdout + res.stderr, /marigold|"findings"/);
+    const ledger = ledgerTip(remote);
+    const receipt = reviewFile(remote, ledger);
+    if (json) assert.deepEqual(JSON.parse(res.stdout), { id: 'DH-1', type: 'review', ledger, note, receipt });
+    else {
+      const [answer, path, next] = res.stdout.split('\n');
+      assert.equal(answer, `recorded review for DH-1: ${note}`);
+      assert.equal(path, `receipt: ${receipt}`);
+      assert.match(next, /^next: /);
+    }
     assert.equal(stageOf(project, 'DH-1'), 'VERIFY', JSON.stringify(none));
   }
 });
@@ -60,9 +74,9 @@ test('a saved review by a claimant or run implementer needs an independent revie
     const res = record(project, review, { as, json: true });
     assert.equal(res.status, 0, res.stderr);
     const ledger = ledgerTip(remote);
-    assert.deepEqual(JSON.parse(res.stdout), { id: 'DH-1', type: 'review', ledger });
+    const file = reviewFile(remote, ledger);
+    assert.deepEqual(JSON.parse(res.stdout), { id: 'DH-1', type: 'review', ledger, receipt: file });
     assert.equal(stageOf(project, 'DH-1'), stage);
-    const file = git(remote, 'diff-tree', '--no-commit-id', '--name-only', '-r', ledger).split('\n').find((f) => f.includes('-review-'));
     const { at, harness, caller, actor, ...data } = JSON.parse(git(remote, 'show', `${ledger}:${file}`));
     assert.equal(actor.id, as);
     assert.deepEqual(data, { ...review, type: 'review', task: 'DH-1', role: 'reviewer' });
@@ -81,8 +95,9 @@ test('a saved review by a claimant or run implementer needs an independent revie
 test('a missing head, and a missing base on a task nobody claimed, stay errors', () => {
   const missing = record(fixtures.at('REVIEW').project, { findings: [] }, { as: 'codex:w1' });
   assert.equal(missing.status, 1);
+  assert.equal(missing.stdout, '');
   assert.match(missing.stderr, /missing head/);
-  assert.doesNotMatch(missing.stderr, /saved|independent/i);
+  assert.doesNotMatch(missing.stderr, /saved|independent|recorded review|receipt: receipts\/|"receipt"/i);
   assert.match(record(fixtures.ready().project, { head: '1'.repeat(40), findings: [] }).stderr, /missing base/);
 });
 

@@ -147,6 +147,27 @@ test('a refused push with the ledger unmoved, or one that never reached the remo
   assert.equal(tries, 1);
 });
 
+test('competing single reviews each report the receipt added by their own commit after a retry', (t) => {
+  const { root, remote, project } = fixtures.at('REVIEW');
+  const other = clone(root, remote, 'rival');
+  const { batchBaseline: base, inputs: { taskBranch: head } } = task(project, ['status', 'DH-1', '--json']);
+  const file = writeJsonFile(root, 'review.json', { base, head, findings: [] });
+  const args = ['record', 'DH-1', 'review', '--file', file, '--json'];
+  let rival;
+  const retried = withFirstPush((spec) => {
+    rival = task(other, args, { as: 'claude:rival', cli: true });
+    return cp.spawnSync('git', ['push', '--porcelain', 'origin', spec], { cwd: project, encoding: 'utf8', windowsHide: true });
+  }, () => task(project, args, { as: 'codex:reviewer' }));
+  assert.equal(git(remote, 'rev-parse', `${retried.ledger}^`), rival.ledger);
+  t.diagnostic(`rival: ${JSON.stringify(rival)}\nretry: ${JSON.stringify(retried)}`);
+  for (const [actor, result] of [['claude:rival', rival], ['codex:reviewer', retried]]) {
+    const added = git(remote, 'diff-tree', '--no-commit-id', '--name-only', '--diff-filter=A', '-r', result.ledger, '--', 'receipts/DH-1');
+    const saved = JSON.parse(git(remote, 'show', `${result.ledger}:${added}`));
+    assert.deepEqual([saved.actor.id, saved.head], [actor, head]);
+    assert.equal(result.receipt, added);
+  }
+});
+
 test('hb task record-batch records its receipts once when another writer moves the ledger before its push', () => {
   const { root, remote, project } = fixtures.tasks(1);
   const other = clone(root, remote, 'record-race');

@@ -901,6 +901,10 @@ export function laneCheck(project, request = null) {
               if (progress?.cleanupConfirmed === false) {
                 cleanupConfirmed = false;
                 fs.writeFileSync(path.join(dir, 'setup-check.json'), JSON.stringify({ cleanupConfirmed, results }));
+                const group = progress.zombieGroup;
+                if (Number.isSafeInteger(group) && group > 0) {
+                  notes.push(`  check group ${group} has only exited children (state Z) waiting for PID 1 to collect them. In a container, start a fresh one with an init (docker run --init).`);
+                }
                 // DH-2350: the bisect this failure would start is skipped, since stray processes may still use the worktree; it is said.
                 const file = progress.confirmed ?? progress.retries?.find(([, x]) => repeatFailure(x))?.[0];
                 if (file && singleTest && !k && steps.length > 1) bisectSkipped = { file, reason: 'the check process cleanup is unconfirmed, so nothing more runs in its worktree' };

@@ -1,7 +1,7 @@
-// hb clean: lists merged run branches, the worktrees of finished, checked runs, of failed runs hb recorded blocked or
-// interrupted (or passed after a groom repaired its refused proposals), of finished integrations whose journal,
-// receipt and merged candidate agree, and of integrations refused for good before they chose a candidate (their branch
-// stays), and removes them on --yes. A task's branch on the fetched backlog and any branch its receipts name
+// hb clean lists merged run branches and the worktrees of checked runs. Failed runs recorded blocked or interrupted
+// can retire unless kept for coordinator recovery. It also lists grooms that repaired refused proposals, integrations whose journal,
+// receipt and merged candidate agree, and integrations refused for good before they chose a candidate (their branch
+// stays), and removes eligible items on --yes. A task's branch on the fetched backlog and any branch its receipts name
 // are always kept. Run records (Archon's artifacts, logs, runs.jsonl, last-run logs) are never touched, except as hb
 // clean --records archives a finished task's old runs (src/records-archive.mjs, DH-1651); the workflow copies of
 // finished runs go on --yes (src/clean-workflow-copies.mjs, DH-2320). On a private workflow route only the folders of
@@ -28,6 +28,7 @@ import { RELEASE_KINDS, releaseChanged, releasePlan, releaseRemove, runNeeds } f
 import { COPY_KIND, copyChanged, copyPlan, copyRemove } from './clean-workflow-copies.mjs';
 import { engineLines, engineReport } from './clean-engines.mjs';
 import { primaryOf } from './changes.mjs';
+import { recoveryCheck } from './clean-recovery.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
@@ -66,6 +67,8 @@ function newest(dir, top = true) {
 // How a listed worktree will be retired, kept out of the item so its JSON shape stays the same: { mode, run, evidence },
 // or { mode: 'archive', tips } for one --archive saves and then removes.
 const RETIRE = new WeakMap();
+// Sharing runs whose recovery eligibility must be checked against the locked ledger.
+const RECOVERY = new WeakMap();
 
 export const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 const heldStops = (project) => [...operatorStops(project).values()].filter((row) => !row.operatorStopResolution);
@@ -145,12 +148,15 @@ export function archonRuns(project, listings = () => engineListings(project, { l
   if (rows < total) throw new Error(`Archon returned ${rows} of ${total} runs`);
   return runs;
 }
-// Why a fallback row may be another repository's run, or null: its recorded checkout must be this repository's.
-function foreignRun(r, own) {
+// A fallback row must belong to this repository. Even a scoped build cannot prove recovery
+// or retirement here when its recorded origin positively identifies a different repository.
+function foreignRun(r, own, recovery = false) {
   const origin = r.metadata?.workflow_source?.origin;
-  if (!r._fallback || origin === undefined) return null;
-  return own && repositoryOf(origin) === own ? null
-    : `run ${r.id} names another repository (${origin}) in a run list Archon could not limit to this project`;
+  if (origin === undefined || !r._fallback && !recovery) return null;
+  const repo = repositoryOf(origin);
+  if (own && repo === own) return null;
+  if (!r._fallback) return own && repo ? `run ${r.id} names another repository` : null;
+  return `run ${r.id} names another repository (${origin}) in a run list Archon could not limit to this project`;
 }
 
 // A run is checked only by a verification line, passed or blocked, and the last one wins. Launch, stop and paused
@@ -205,19 +211,16 @@ function outcomes(latest, runs) {
 }
 
 const owners = used => JSON.stringify(used.map(r => r.id).sort());
-function completionChanged(project, item, expected) {
-  try {
-    const runs = archonRuns(project, () => engineListings(project, { limit: LIST_LIMIT, fresh: true }));
-    const used = runs.filter(r => r.working_path && key(r.working_path) === key(item.path));
-    const hold = heldReason(holdsOf(project, runs), item.path, item.branch);
-    if (hold) return hold;
-    const latest = new Map();
-    verdicts(project, latest);
-    if (owners(used) !== expected || outcomes(latest, runs)(used) !== 'successful' || used.some(r => journal(project, r.id))) {
-      return 'sharing runs or completion evidence changed since the listing';
-    }
-    return null;
-  } catch (e) { return e.message; }
+function completionChanged(project, item, expected, runs) {
+  const used = runs.filter(r => r.working_path && key(r.working_path) === key(item.path));
+  const hold = heldReason(holdsOf(project, runs), item.path, item.branch);
+  if (hold) return hold;
+  const latest = new Map();
+  verdicts(project, latest);
+  if (owners(used) !== expected || outcomes(latest, runs)(used) !== 'successful' || used.some(r => journal(project, r.id))) {
+    return 'sharing runs or completion evidence changed since the listing';
+  }
+  return null;
 }
 
 // Why Archon's record of a run does not prove no owner process is active, or null when it does. An absent owner is
@@ -771,6 +774,8 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   };
 
   const own = repositoryOf(path.resolve(project));
+  const recovery = recoveryCheck(project, { ledger, receipts: tasks?.receipts ?? [], runs, holds, key, foreign: r => foreignRun(r, own, true), ownerProblem });
+  const recoveryBranches = new Map();
   // Why --archive may not take a worktree: a task that is not DONE or CLOSED, or a branch other than an unprotected
   // hb/ run branch. An unmerged branch is no bar: its commits go into the bundle, and the branch stays.
   const stageBar = (ids) => (tasks ? stageBarAt(tasks.stages, ids) : 'no backlog');
@@ -812,11 +817,20 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       continue;
     }
     const used = byPath.get(key(wt.path));
+    const foreign = used?.map((r) => foreignRun(r, own)).find(Boolean);
+    const { watch, why, branch } = foreign || landings ? {} : recovery(wt, used ?? []);
+    if (wt.branch && (foreign || why)) recoveryBranches.set(wt.branch, foreign || why);
+    if (branch && why) recoveryBranches.set(branch, why);
     if (!used) {
+      if (why) {
+        keep.push({ kind: 'worktree', name: wt.path, reason: why, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null });
+        continue;
+      }
       // A worktree in an Archon home that no run of this project names: listed, so it does not stay unseen. Under
       // --archive it goes once nothing changed in it for 6 hours (a run Archon does not list yet may still use it).
       if (!ARCHON_WORKTREE.test(wt.path) || isBaseline(wt) || isTemp(wt)) continue;
       const item = { kind: 'worktree', name: wt.path, reason: 'has no run record', path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null };
+      if (watch) RECOVERY.set(item, owners([]));
       const bar = !archive ? null : inside(project, wt.path) || inside(cwd, wt.path) ? 'contains the project folder or the current directory'
         : now.getTime() - newest(wt.path) < NO_OWNER_MS ? 'it changed in the last 6 hours'
           : archiveBranchBar(wt.branch) ?? stageBar(wt.branch ? branchTasks(wt.branch) : []) ?? statusBar(wt.path);
@@ -840,7 +854,6 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       if (r.status === 'completed') return checked.has(r.id) && !['interrupted', 'retired'].includes(checked.get(r.id)) ? null : `hb has not checked run ${r.id}; run hb run --check ${r.id}`;
       return `run ${r.id} is ${r.status}`;
     };
-    const foreign = used.map((r) => foreignRun(r, own)).find(Boolean);
     const unsafe = foreign ?? used.map(problem).find(Boolean);
     // A refused-for-good integration's own evidence wins over the blocked verdict hb run --check records for that run.
     const refused = used.filter((r) => evidence.get(r.id)?.refused);
@@ -881,6 +894,12 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     }
     const item = { kind: 'worktree', name: wt.path, reason, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null };
     if (reason === GONE) { gone.push(item); continue; }
+    if (why) {
+      item.reason = reason ? `${reason}; ${why}` : why;
+      keep.push(item);
+      continue;
+    }
+    if (watch) RECOVERY.set(item, owners(used));
     if (reason && archive) {
       // Only the five reasons a saved archive answers: the worktree's own commits, its changes, its ignored media, an
       // unfinished journal and several failed runs on it (no run is abandoned here, so none has to be chosen), and only for
@@ -951,7 +970,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const holder = new Map(others.filter((w) => w.branch).map((w) => [w.branch, w.path]));
   for (const [name, sha] of [...local].sort()) {
     if (!CANDIDATE.test(name) || !planned('branch', name) || removedBranches.has(name) || decidedBranches.has(name)) continue;
-    const why = heldReason(holds, holder.get(name), name) ?? mainRule(name) ?? (holder.has(name) ? `checked out by worktree ${holder.get(name)}${exists(holder.get(name)) ? '' : ', whose folder is gone'}` : branchRule(name, sha));
+    const why = heldReason(holds, holder.get(name), name) ?? mainRule(name) ?? (holder.has(name) ? `checked out by worktree ${holder.get(name)}${exists(holder.get(name)) ? '' : ', whose folder is gone'}` : recoveryBranches.get(name) ?? branchRule(name, sha));
     (why ? keep : remove).push({ kind: 'branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   const originPath = url.stdout.trim();
@@ -960,7 +979,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const localRemote = isPath && inside(path.resolve(project, originPath), path.join(storeDir(), 'remotes'));
   for (const [name, sha] of [...origin].sort()) {
     if (!CANDIDATE.test(name) || !planned('origin-branch', name)) continue;
-    const why = heldReason(holds, holder.get(name), name) ?? branchRule(name, sha) ?? (localRemote ? null : 'origin is not the local remote');
+    const why = heldReason(holds, holder.get(name), name) ?? recoveryBranches.get(name) ?? branchRule(name, sha) ?? (localRemote ? null : 'origin is not the local remote');
     (why ? keep : remove).push({ kind: 'origin-branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   phase('branches');
@@ -1064,7 +1083,7 @@ function completeWorktree(project, item) {
 
 // Why an item may no longer be removed as planned, or null. Re-read before each removal: checkouts, run records and
 // origins change too.
-function changed(project, item) {
+function changed(project, item, ledger, receipts, fresh) {
   const now = worktrees(project);
   const branch = ['branch', 'origin-branch'].includes(item.kind) ? item.name : item.branch;
   const hold = heldReason(heldStops(project), item.path ?? now.find((wt) => wt.branch === branch)?.path, branch);
@@ -1083,6 +1102,25 @@ function changed(project, item) {
     const wt = now.find((w) => key(w.path) === key(item.path));
     if (!wt || wt.branch !== item.branch || wt.sha !== item.sha) return 'moved or changed checkout since the listing';
     const retire = RETIRE.get(item);
+    if (fresh) {
+      const users = fresh.filter(r => r.working_path && key(r.working_path) === key(wt.path));
+      const holds = holdsOf(project, fresh);
+      const own = repositoryOf(path.resolve(project));
+      const check = recoveryCheck(project, { ledger, receipts, runs: fresh, holds, key, foreign: r => foreignRun(r, own, true), ownerProblem });
+      const { watch, why } = check(wt, users);
+      const reason = heldReason(holds, wt.path, wt.branch) ?? why;
+      if (reason) return reason;
+      // Attribution appeared after planning an ordinary, unlocked abandonment. Its ledger was never fenced.
+      if (watch && !RECOVERY.has(item)) return 'coordinator recovery evidence changed since the listing';
+      if (RECOVERY.has(item)) {
+        if (owners(users) !== RECOVERY.get(item)) return 'sharing runs changed since the listing';
+        for (const r of users) {
+          if (!['completed', 'failed', 'cancelled'].includes(r.status)) return `run ${r.id} is ${r.status} since the listing`;
+          const problem = ownerProblem(r) ?? foreignRun(r, own);
+          if (problem) return problem;
+        }
+      }
+    }
     // An archive item's changes go into its diff before removal.
     if (retire?.mode === 'archive') return null;
     const st = worktreeGit(item.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
@@ -1092,13 +1130,10 @@ function changed(project, item) {
     if (retire?.mode === 'abandon') {
       const got = journal(project, retire.run);
       if (got) return got.problem ?? `an integration journal for run ${retire.run} appeared since the listing`;
-      let runs;
-      try { runs = archonRuns(project); } catch (e) { return e.message; }
-      const stop = runs.find((r) => isOperatorStop(r) && (r.id === retire.run ||
-        (typeof r.working_path === 'string' && key(r.working_path) === key(wt.path))));
-      if (stop) return `run ${stop.id} has an unresolved operator stop; inspect it with hb run --check ${stop.id}`;
-      const run = runs.find((r) => r.id === retire.run);
+      const run = fresh.find((r) => r.id === retire.run);
       if (!run) return `run ${retire.run} is no longer listed by Archon`;
+      if (isOperatorStop(run)) return `run ${run.id} has an unresolved operator stop; inspect it with hb run --check ${run.id}`;
+      if (!run.working_path || key(run.working_path) !== key(wt.path)) return `run ${run.id} changed checkout since the listing`;
       if (run.status !== 'failed') return `run ${retire.run} is ${run.status} since the listing`;
       if (!failedRecorded(verdicts(project).get(retire.run))) return `run ${retire.run} has no blocked verdict since the listing`;
       const owner = ownerProblem(run);
@@ -1159,6 +1194,7 @@ const FREE_MS = 1000;
 // reason for. A landing on a private route has its proofs there, so origin's ledger does not judge it.
 const needsLock = (item) => {
   if (item.kind !== 'worktree') return ['branch', 'origin-branch'].includes(item.kind);
+  if (RECOVERY.has(item)) return true;
   const retire = RETIRE.get(item);
   return retire ? retire.mode === 'archive' || (retire.mode === 'integration' && !retire.evidence.route) : !!item.branch;
 };
@@ -1448,16 +1484,23 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
   try {
     while (pending.length) {
       const item = pending[0];
-      const judge = () => (completedWorktreesOnly ? completionChanged(project, item, plan.successful.get(item)) : null);
+      let fresh;
+      const judge = () => {
+        if (!completedWorktreesOnly && !RECOVERY.has(item) && RETIRE.get(item)?.mode !== 'abandon') return null;
+        try {
+          fresh = archonRuns(project, () => engineListings(project, { limit: LIST_LIMIT, fresh: true }));
+          return completedWorktreesOnly ? completionChanged(project, item, plan.successful.get(item), fresh) : null;
+        } catch (e) { return e.message; }
+      };
       const locked = needsLock(item);
-      if (!locked || completedWorktreesOnly || performance.now() - since >= HOLD_MS) unlock();
+      if (!locked || completedWorktreesOnly || RECOVERY.has(item) || performance.now() - since >= HOLD_MS) unlock();
       let why = locked && barred ? barred : locked && !release ? lock(judge) : judge();
       // The ledger moved, and the recheck kept this item.
       if (pending[0] !== item) continue;
       pending = pending.slice(1);
       progress(`clean: remove ${remove.indexOf(item) + 1}/${remove.length} ${item.kind} ${item.name}`, item);
       why ??= RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds())
-        : item.kind === COPY_KIND ? copyChanged(project, item, copyState ??= readCopyState()) : changed(project, item);
+        : item.kind === COPY_KIND ? copyChanged(project, item, copyState ??= readCopyState()) : changed(project, item, ledger, remote.view.receipts, fresh);
       let files = null;
       if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
       if (!why) {

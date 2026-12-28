@@ -78,7 +78,7 @@ Keep a dated entry in an access-restricted project record and sensitive details 
 
 The [guide](guide/runs.md) says what each form removes and what stays. Here this rule is the owner's grant for the removals that page leaves to the person in other projects.
 
-Both `--yes` forms also remove the clean worktree of a failed run whose blocked verdict is recorded, for any task. When a listing shows one the coordinator still means to resume or adopt, it runs neither until that run is resumed, adopted or given up. Look into a removal hb reports as failed instead of forcing it.
+Both `--yes` forms keep a [claimed coordinator stop](guide/runs.md#cleanup-after-a-coordinator-stop) while recovery is outstanding, even after an answer. Other clean worktrees with recorded blocked verdicts can still go. If either listing shows any failed run the coordinator still means to resume or adopt, the coordinator runs neither form until that run is resumed, adopted or given up. Look into a removal hb reports as failed instead of forcing it.
 
 ## Legacy integration retirement
 

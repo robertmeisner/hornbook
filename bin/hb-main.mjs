@@ -53,10 +53,8 @@ import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { modelPlanLines } from '../src/start-models.mjs';
-import { savePreview } from '../src/clean-preview.mjs';
 import { cleanFinished } from '../src/clean-finished.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
-import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
 import { noteWarnings } from '../src/doctor-warnings.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { extractRoute } from '../src/extract.mjs';
@@ -499,7 +497,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // The check leaves these to hb clean: a blocked task run (for hb run --resume or --adopt), a blocked groom, a groom
     // Archon failed only for refused proposals a later round repaired (passed, but still failed in Archon), and a run
     // whose proposal still waits (an unconfirmed adjudication or recheck, a groom proposal that was not applied). hb clean
-    // --yes applies its own rules to them, and those retire a failed run once hb recorded its blocked or repaired verdict.
+    // --yes can retire recorded failures but keeps a current claim's coordinator stop while recovery is outstanding.
     if ((r.verdict === 'blocked' && ['hornbook-task', 'hornbook-groom'].includes(currentWorkflow(r.workflow))) || r.outcome === 'refusal-repaired') return;
     if (r.proposal || r.recorded?.refused) return;
     try { for (const line of retireRun(project, r.run, r.workingPath)) console.error(`run ${r.run.slice(0, 8)}: ${line}`); }
@@ -952,9 +950,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (opts.json) show(data);
       else process.stdout.write(renderReport(data));
     },
-    clean() {
+    async clean() {
       if (opts.records) {
         if (opts.yes && process.env.HB_READONLY) throw new Error('hb clean --records --yes cannot run inside a workflow run (HB_READONLY is set)');
+        const { archiveRecords, formatRecords, publicRuns, recordsPlan } = await import('../src/records-archive.mjs');
         const o = { olderThan: Number(opts['older-than']) };
         const r = opts.yes ? archiveRecords(project, o) : recordsPlan(project, o);
         if (opts.json) show(publicRuns(r)); else console.log(formatRecords(r));
@@ -966,7 +965,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const options = { archive: opts.archive, completedWorktreesOnly: opts['completed-worktrees-only'], progress };
       const r = opts.yes ? cleanRemove(project, { ...options, print: opts.json ? undefined : (s) => console.log(s) })
         : { ...cleanPlan(project, options), removed: [], failed: [] };
-      if (opts['save-preview']) savePreview(project, r.estimates);
+      if (opts['save-preview']) (await import('../src/clean-preview.mjs')).savePreview(project, r.estimates);
       if (opts.json) show(r);
       else if (!opts.yes) console.log(formatClean(r));
       if (r.failed.length) process.exitCode = 1;

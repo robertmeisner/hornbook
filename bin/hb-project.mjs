@@ -136,7 +136,8 @@ export async function forwardTask(taskAt) {
   const env = { ...process.env, HB_PROJECT: projectDir };
   // hb task direct refuses a task in a run that has not ended, which only Archon knows. The list goes to the verified
   // script in this process, as an option no environment variable can set.
-  if (process.argv[taskAt + 1] === 'direct' && !process.argv.includes('--help')) {
+  // Its --preflight judges no run, so it needs no Archon.
+  if (process.argv[taskAt + 1] === 'direct' && !process.argv.includes('--help') && !process.argv.includes('--preflight')) {
     const { listRuns } = await import('../src/pump.mjs');
     let live;
     try { live = [...new Set(listRuns(projectDir).filter((r) => !['completed', 'failed', 'cancelled'].includes(r.status)).map((r) => r.task).filter(Boolean))]; }

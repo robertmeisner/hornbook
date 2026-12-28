@@ -8,7 +8,7 @@ export function parseTaskArgs(argv, older) {
   return opts._[0] === 'goals' ? parse(argv, { answer: [], addTo: [] }, older) : opts;
 }
 
-const SWITCHES = new Set(['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift', 'unlessHeld', 'yes', 'sameTree', 'prospective']);
+const SWITCHES = new Set(['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift', 'unlessHeld', 'yes', 'sameTree', 'prospective', 'preflight']);
 
 // The options as they were typed, for checkTaskArgs; a symbol, so code that lists the keys of opts does not meet it.
 const TYPED = Symbol('typed');
@@ -59,7 +59,7 @@ const READS = {
   'groom-hold': [1, 'reason clear'], override: [1, 'dependency reason channel role'], groom: [ANY, ''],
   // delivery
   claim: [1, 'on'], next: [0, 'parallel economyPlaces'], heartbeat: [1, ''], release: [1, 'reason'], refresh: [1, 'drift noPush'],
-  direct: [1, 'range from implementer checks channel repo branch', 'direct <id> --range <base>..<head> --implementer <actor> --checks <file> --channel "<words>"'],
+  direct: [ANY, 'range from implementer checks channel repo branch preflight', 'direct <id> --range <base>..<head> --implementer <actor> --checks <file> --channel "<words>" | direct --preflight <id>...'],
   'land-yes': [ANY, ''], landed: [ANY, 'on commit pr channel sameTree'], pause: [1, 'reason role'], resume: [1, `channel role ${DECIDED}`], 'start-hold': [1, 'reason until clear'], 'still-waits': [1, 'reason'],
   'integration-fence': [0, 'base attempt'], 'integration-check': [1, 'base head batch'], evidence: [1, 'file show'],
   // closing
@@ -128,6 +128,8 @@ function writes(args, older) {
   if (cmd === 'rejoin') return opts.confirm !== undefined;
   if (cmd === 'init') return !opts.adopt || opts.prefix !== undefined;
   if (cmd === 'refresh') return !opts.noPush;
+  // A script from before --preflight never records without --checks.
+  if (cmd === 'direct' && opts.preflight) return opts.checks !== undefined;
   if (cmd === 'next') return opts.parallel === undefined;
   if (cmd === 'record') return opts.example === undefined;
   if (cmd === 'fast-lane-diff') return opts.attest !== undefined || opts.digest !== undefined;

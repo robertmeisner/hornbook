@@ -79,4 +79,6 @@ test('an equals sign gives an option its value and a double dash ends the option
   assert.equal(taskWritesWorkflowRefs([...retarget, '--confirm=digest']), true);
   assert.equal(taskWritesWorkflowRefs([...retarget, '--confirm', 'digest', '--dry-run']), false);
   assert.equal(taskWritesWorkflowRefs(['lesson', 'Slow.', '--task=DH-1', '--dry-run']), true);
+  assert.equal(taskWritesWorkflowRefs(['direct', '--preflight', 'DH-1', 'DH-2']), false);
+  assert.equal(taskWritesWorkflowRefs(['direct', '--preflight', 'DH-1', '--checks', 'c.json']), true, 'an older script could record it');
 });

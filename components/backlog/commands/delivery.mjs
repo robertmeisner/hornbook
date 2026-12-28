@@ -20,6 +20,50 @@ const retiredNote = (model, t) => {
   return fields.length ? `note: ${t.id} names the retired branch ${model.hb.legacyIntegration} as ${fields.join(' and ')}; using ${model.hb.integration}` : null;
 };
 
+// --- tasks delivered outside the workflows ---
+
+// What the ledger alone says about recording a task directly: whether the actor may, and what stands in the way. The
+// record and its --preflight share it, so both give the same answer (issue #461).
+function directStanding(model, id, actor) {
+  const t = model.tasks.get(id);
+  if (!t) return { gaps: ['there is no such task'] };
+  const role = roleFor(model, t, 'po', actor.id) ? 'po' : roleFor(model, withOwner(model, t), 'owner', actor.id) ? 'owner' : null;
+  const kids = model.children.get(id);
+  if (kids) {
+    const open = kids.filter((k) => !ended(model.derived(k).stage));
+    return { t, role, parent: true, gaps: [open.length ? `it is a parent with children not done (${open.join(', ')}); record those instead` : 'it is a parent whose children have all ended'] };
+  }
+  const { valid } = countedReceipts(model, id), d = model.derived(id), gaps = [];
+  if (!role) gaps.push(`${actor.id} may not record it; only its PO (${holderOf(model, t, 'po') || 'none'}), its owner (${ownerHolder(model, t) || 'none'}) or a delegate either recorded may`);
+  if (d.stage === CLOSED) gaps.push('it is CLOSED');
+  else if (STAGE[d.stage] >= STAGE.ACCEPTANCE) gaps.push(`it is already ${d.stage}`);
+  if (d.condition === 'PAUSED') gaps.push('it is paused; it is resumed first');
+  if (d.claim && d.claim.actor.id !== actor.id) gaps.push(`it is claimed by ${d.claim.actor.id}; that claim is released first`);
+  return { t, d, valid, role, gaps };
+}
+// Whoever the ledger names as a builder of the task.
+const recordedBuilders = (valid) => [...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean);
+
+// hb task direct --preflight: the standing of each task before a range, a review or checks exist. It reads the ledger only.
+function directPreflight(opts, actor) {
+  const model = load(opts);
+  const tasks = [...new Set(opts._)].map((id) => {
+    const { t, d, valid, role = null, parent, gaps } = directStanding(model, id, actor);
+    if (d) {
+      gaps.push(...directGaps(t, valid, new Set(recordedBuilders(valid)), undefined, d.settled));
+      gaps.push(...d.unmetDependencies());
+    }
+    return { id, eligible: !!role && !parent, role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, gaps };
+  });
+  const eligible = tasks.every((x) => x.eligible);
+  print(opts, { actor: actor.id, eligible, ledger: model.commit ?? null, tasks }, [
+    ...tasks.flatMap((x) => [`${x.id}: ${x.eligible ? `${actor.id} may record it as ${x.role}` : x.gaps[0]}`, ...x.gaps.slice(x.eligible ? 0 : 1).map((g) => `  open: ${g}`)]),
+    ...(tasks.some((x) => x.po !== null && !x.role) ? ['Ask a holder named above to record it. Another actor may only once a person with that role appoints it, by a handover or a delegation.'] : []),
+    'Nothing was written and no permission is given. The record itself still needs each task\'s range on its integration branch, who built it, an independent approving review of that range, passed checks, the owner\'s authorisation and no unfinished run.',
+  ].join('\n'));
+  if (!eligible) call.status = 1;
+}
+
 // --- refreshing a task branch after a release ---
 
 // The release a commit's ledger.json names, in either state folder; null when the ref or file is missing or says none.
@@ -448,6 +492,12 @@ export default {
   direct(opts) {
     const actor = makeActor(opts, call.env);
     const usage = 'usage: direct <id> --range <base>..<head> --implementer <actor>[,<actor>] [--repo <sibling checkout> --branch <branch>] | direct --from <file of "<id> <base> <head> <implementer>[,<implementer>]" lines>, with --checks <file> --channel "<the owner\'s authorisation and where it was given>" --as <PO, owner or a delegate>';
+    if (opts.preflight) {
+      if (!opts._.length || ['range', 'from', 'implementer', 'checks', 'channel', 'repo', 'branch'].some((k) => opts[k] !== undefined)) throw new Error('usage: direct --preflight <id>... --as <who would record it>; it takes no range, checks or channel');
+      const undeclared = checksNoneDeclaration();
+      if (undeclared) throw refuse(checksNoneRefusal(undeclared));
+      return directPreflight(opts, actor);
+    }
     if ((opts.range === undefined) === (opts.from === undefined) || (opts.range !== undefined ? opts._.length !== 1 : opts._.length > 0 || opts.implementer !== undefined)
       || !opts.checks || !String(opts.channel ?? '').trim() || opts.review !== undefined || opts.integrated !== undefined
       || ((opts.repo !== undefined || opts.branch !== undefined) && (opts.range === undefined || !String(opts.repo ?? '').trim() || !String(opts.branch ?? '').trim()))) throw new Error(usage);
@@ -493,27 +543,12 @@ export default {
       const problems = [], changes = [];
       for (const [id, baseRev, headRev, built] of entries) {
         const no = (why) => problems.push(`${id}: ${why}`);
-        const t = model.tasks.get(id);
-        if (!t) { no('there is no such task'); continue; }
-        const kids = model.children.get(id);
-        if (kids) {
-          const open = kids.filter((k) => !ended(model.derived(k).stage));
-          no(open.length ? `it is a parent with children not done (${open.join(', ')}); record those instead` : 'it is a parent whose children have all ended');
-          continue;
-        }
-        const { valid } = countedReceipts(model, id);
-        const all = [...(model.receipts.get('*') ?? []), ...valid];
-        const owned = withOwner(model, t);
-        const role = roleFor(model, t, 'po', actor.id) ? 'po' : roleFor(model, owned, 'owner', actor.id) ? 'owner' : null;
-        if (!role) no(`${actor.id} may not record it; only its PO (${holderOf(model, t, 'po') || 'none'}), its owner (${ownerHolder(model, t) || 'none'}) or a delegate either recorded may`);
-        const d = model.derived(id);
-        if (d.stage === CLOSED) no('it is CLOSED');
-        else if (STAGE[d.stage] >= STAGE.ACCEPTANCE) no(`it is already ${d.stage}`);
-        if (d.condition === 'PAUSED') no('it is paused; it is resumed first');
-        if (d.claim && d.claim.actor.id !== actor.id) no(`it is claimed by ${d.claim.actor.id}; that claim is released first`);
+        const { t, d, valid, role, parent, gaps } = directStanding(model, id, actor);
+        gaps.forEach(no);
+        if (!t || parent) continue;
         if (call.live.includes(id)) no('it is in a run that has not ended; let the run end or cancel it first');
         const named = [...new Set(built.split(','))];
-        const implementers = new Set([...named, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
+        const implementers = new Set([...named, ...recordedBuilders(valid)]);
         // DH-1723's classification: a sibling record is for a task whose every path lies outside this repository.
         if (repository && !(t.meta.paths?.length && t.meta.paths.every((p) => outsideRepository(root, p)))) { no(`it is not external: --repo records only a task whose every path lies outside this repository, and ${t.meta.paths?.length ? 'its paths do not' : 'it names no paths'}`); continue; }
         const integration = repository ? opts.branch : liveBranch(model.hb, t.meta.integration) || defaultBranch(model);

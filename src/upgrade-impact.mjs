@@ -5,9 +5,10 @@ import { readLedger } from '../components/backlog/lib/ledger.mjs';
 import { builderIdentity } from './identity.mjs';
 import { assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
-import { integrationBranch, releaseGate } from './session.mjs';
+import { targetBranch } from './release-target.mjs';
+import { releaseGate } from './session.mjs';
 import { refuseShared } from './source-release.mjs';
-import { exists, git, sha256, userHome } from './util.mjs';
+import { exists, sha256, userHome } from './util.mjs';
 import { checkLedger, ledgerInputs } from './upgrade.mjs';
 import { checkConversions, previewGit, readerScratch } from './upgrade-preview-git.mjs';
 import { installedReader, prospectiveReader } from './upgrade-readers.mjs';
@@ -40,9 +41,11 @@ export async function previewUpgrade(project, opts = {}) {
       report.ledger = commit;
       reason = 'ledger or integration history unavailable';
       snapshot.ledger = readLedger(project, commit, null);
+      reason = 'ledger integration settings unavailable or invalid';
       const settings = snapshot.ledger.files.find(([name]) => name === 'hb.json');
-      const branch = (settings && JSON.parse(settings[2]).integration) ?? integrationBranch(project);
-      if (!branch || !git(project, 'check-ref-format', 'refs/heads/' + branch).ok) throw new Error();
+      const branch = targetBranch(project, route, settings ? JSON.parse(settings[2]) : null);
+      if (!branch) throw new Error();
+      reason = 'integration history unavailable';
       report.integration = refs.get(route.ref(branch)) ?? (route.key ? null : refs.get('refs/heads/' + branch) ?? null);
       if (!report.integration) throw new Error();
       await readerScratch(project, async scratch => {

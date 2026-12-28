@@ -7,7 +7,7 @@ import test from 'node:test';
 import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
 import { activate, install, readActive } from '../src/project.mjs';
 import { sha256, treeHash, walk, writeJson } from '../src/util.mjs';
-import { commitOnTaskBranch, fixtures, git, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, importCommits, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { hostRelease } from '../src/host.mjs';
 import { previewUpgrade } from '../src/upgrade-impact.mjs';
 import { runRoute } from '../src/archon.mjs';
@@ -291,6 +291,24 @@ test('a candidate must have been activated on the first-parent line before impor
   const merge = git(p, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-p', 'side', '-m', 'unchanged integration tree');
   git(p, 'update-ref', 'refs/remotes/origin/main', merge);
   refused();
+
+  // Only the checked-out branch's tracking ref contains the edited activation on its first-parent line.
+  git(p, 'checkout', '-qb', 'topic');
+  git(p, 'update-ref', 'refs/remotes/origin/topic', 'side');
+  const ref = 'refs/remotes/origin/hb/backlog';
+  const settings = JSON.parse(git(p, 'show', ref + ':hb.json'));
+  delete settings.integration;
+  const tips = importCommits(p, ref, [settings, { integration: null }, ['topic'], { integration: ['topic'] }, null]
+    .map(value => ({ files: { 'hb.json': value && JSON.stringify(value) } })));
+  for (const tip of tips) {
+    git(p, 'update-ref', ref, tip);
+    const r = await previewUpgrade(p, { candidate: edited.id });
+    assert.equal(r.integration, tip === tips[0] ? merge : null);
+    assert.equal(r.status, 'unavailable');
+    assert.equal(r.active?.id ?? null, tip === tips[0] ? built.id : null);
+    assert.equal(r.candidate, null);
+    assert.ok(!fs.existsSync(sentinel));
+  }
 });
 
 test('CLI refuses incompatible options and unsafe Git evidence without leaking private inputs or invoking helpers', async () => {

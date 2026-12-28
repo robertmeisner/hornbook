@@ -14,7 +14,7 @@ Omit `--json` for one line per task. Check the version, stored baseline and inte
 
 - **Move** applies to an idle leaf at IDEA, REFINING or READY whose stored and effective integration both match `main`. A baseline of `main` moves too. A separate starting point stays exactly as recorded. Leave a task out if it should still land on the old branch.
 - **Skip** explains an existing destination, another source, a retired target, a parent, a hold, a pause, a claim (even an expired lease), unfinished task branch commits, an unfinished run or launch, or a later or closed stage. Keep work on hold until its original reason is resolved.
-- **Blocker** on any proposed move stops the whole write. Check the destination head on the workflow remote, including a [private route](tasks.md#private-workflow-remote). Its manifest must be readable, protection must be valid and permit the branch, and [the landing list](landing-gap.md) must name a coordinator or product owner (PO) in force on **each** moving task. Recorded delegates count. Pools do not.
+- **Blocker** on any proposed move stops the whole write. Check the destination head on the workflow remote, including a [private route](tasks.md#private-workflow-remote). Its manifest must be valid JSON without a byte order mark. The branch must permit landing and any `integration.mergeMessageSuffix` must pass the landing checks. [The landing list](landing-gap.md) must name a coordinator or product owner (PO) in force on **each** moving task. Recorded delegates count. Pools do not.
 
 ## Confirm the reviewed list
 

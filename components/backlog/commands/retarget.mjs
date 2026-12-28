@@ -5,6 +5,7 @@ import { parseTask, setField, sha256, taskVersion } from '../lib/format.mjs';
 import { parallelSettings, pathHolders, runRows } from '../lib/groom.mjs';
 import { landers } from '../lib/landing-gap.mjs';
 import { BRANCH, fetchLedger, git } from '../lib/ledger.mjs';
+import { checkMergeSuffix } from '../lib/merge-suffix.mjs';
 import { MANIFEST_NAMES } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { liveBranch, makeActor } from '../lib/state.mjs';
@@ -39,7 +40,7 @@ function activity(ids) {
   return busy;
 }
 
-const local = args => git(call.project, args, { allowFail: true, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } });
+const local = args => git(call.project, args, { raw: true, allowFail: true, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } });
 const taskRef = id => `refs/heads/hb/task/${id}`;
 
 // As for a groom split, a released task can still have work of its own.
@@ -69,6 +70,8 @@ function destination(branch, heads) {
   if (!shown.ok) return { tip, ...unknown };
   let integration;
   try { integration = JSON.parse(shown.out).integration; } catch { return { tip, ...unknown }; }
+  const suffix = checkMergeSuffix(integration?.mergeMessageSuffix);
+  if (!suffix.ok) return { tip, error: suffix.reason };
   // Match protectedTarget in src/integrate.mjs on the same manifest as the landing list.
   const list = integration?.protected;
   if (list !== undefined) {

@@ -16,6 +16,7 @@ import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { stoodStill } from '../components/backlog/lib/quiet-picture.mjs';
 import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
+import { checkMergeSuffix } from '../components/backlog/lib/merge-suffix.mjs';
 import { settingsFault } from '../components/backlog/lib/settings-fault.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, NEVER_STARTED_MS, routeId, runHomeFor, runRoute, taskScript, verifyRun, withRunHome } from './archon.mjs';
@@ -162,6 +163,8 @@ export function permission(project, commit, branch, actor) {
   return { ok: true, reason: `integration.allow names ${actor} for ${branch}` };
 }
 
+export { checkMergeSuffix };
+
 // The optional subject suffix for the integration merge, read from the manifest at the pinned target commit beside
 // integration.allow. The value is opaque text; absent, null or empty means none. A missing or unparsable file yields
 // none too, so the permission read decides that launch. A present value must be a short string whose percent-encoding
@@ -172,17 +175,6 @@ export function mergeSuffix(project, commit) {
   let value;
   try { value = JSON.parse(shown.stdout)?.integration?.mergeMessageSuffix; } catch { return { ok: true, suffix: '' }; }
   return checkMergeSuffix(value);
-}
-
-// The rules of integration.mergeMessageSuffix for a value from any source: absent, null or empty means none.
-export function checkMergeSuffix(value) {
-  if (value === undefined || value === null || value === '') return { ok: true, suffix: '' };
-  const bad = (reason) => ({ ok: false, reason });
-  if (typeof value !== 'string') return bad('integration.mergeMessageSuffix is not a string');
-  if (/[\u0000-\u001f\u007f]/.test(value)) return bad('integration.mergeMessageSuffix contains a control character');
-  if (value.length > 200) return bad('integration.mergeMessageSuffix is longer than 200 characters');
-  try { encodeURIComponent(value); } catch { return bad('integration.mergeMessageSuffix cannot be percent-encoded'); }
-  return { ok: true, suffix: value };
 }
 
 // Whether the manifest at `commit` declares `branch` protected: a list of exact branch names in integration.protected,

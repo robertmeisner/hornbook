@@ -1,5 +1,6 @@
 // hb task commands for reading the backlog: brief, start, next-step, list, sizes, report, show, status, who and history (DH-2298).
 // Shared state and helpers come from task.mjs, which imports this module: read them only inside functions, never at load.
+import { roleSources } from '../lib/role-sources.mjs';
 import { declinesOf } from '../lib/declines.mjs';
 import { authorizationForm } from '../lib/handover.mjs';
 import { fastLaneSettings } from '../lib/fast-lane.mjs';
@@ -818,7 +819,7 @@ export default {
     const related = opts.related ? relatedTasks(model, t) : null;
     const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, aims: taskAims(model.hb, t.meta), raw: t.raw, landings, accepted: accepted ?? null, acceptedChange: acceptedChangeOf(model, t.id), ...((v) => v.length ? { continuesFrom: v.map((x) => x.slice(0, 12)) } : {})(continuingVersions(model, t.id)), ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...((list) => list.length ? { declines: list } : {})(declinesOf(model, t.id)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${movedRoles(model, t, roles)}${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, roleSources: roleSources(model.files, t.id), coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, aims: taskAims(model.hb, t.meta), raw: t.raw, landings, accepted: accepted ?? null, acceptedChange: acceptedChangeOf(model, t.id), ...((v) => v.length ? { continuesFrom: v.map((x) => x.slice(0, 12)) } : {})(continuingVersions(model, t.id)), ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...((list) => list.length ? { declines: list } : {})(declinesOf(model, t.id)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${movedRoles(model, t, roles)}${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
   },
 
   status(opts) {

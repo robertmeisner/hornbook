@@ -12,6 +12,7 @@ import os from 'node:os';
 import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, loadAverage, processIdentity, retryRefused, withSlotGuard, WORKERS_ENV, writeAtomic } from './heavy-checks.mjs';
 import { quietPicture } from './quiet-picture.mjs';
 import { landingWorkers } from './landing-workers.mjs';
+import { exitedGroup } from './lane-cleanup.mjs';
 
 const [lockFile, heldJson, handoff, command, watchJson, limitSeconds, quietSeconds] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
@@ -197,7 +198,10 @@ function finish(code, ended = false) {
       const elapsed = performance.now() - start;
       gentle();
       if (!left?.length && !watch.busy && !outside?.left()) return done(!!left && !watch.state.retryUnconfirmed && !fs.existsSync(draining));
-      if (elapsed >= 10000) return done(false);
+      if (elapsed >= 10000) {
+        watch.state.zombieGroup = exitedGroup({ left, watch, draining, outside });
+        return done(false);
+      }
       if (left && elapsed >= 1000 && !fs.existsSync(draining)) {
         if (performance.now() - gentleAt >= 1000) outside?.send('SIGKILL');
         for (const pid of left) { try { process.kill(pid, 'SIGKILL'); } catch {} }

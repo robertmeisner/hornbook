@@ -1387,7 +1387,7 @@ export function refreshCover(ask, { reviewed, head, integrationTip, batchBaselin
 // claim renews it: made after a new task version was approved, it is the claim that counts for that version. The holder
 // stays as first recorded, so the session guard names the same session. The batch baseline stays the first claim's, and
 // `hb task claim` gives a renewing claim the same baseline.
-// A finished release ends the claim but keeps it as `released`, which only the IMPLEMENTING gate reads.
+// A finished release ends the claim but keeps it as `released` for implementation and review independence.
 export function activeClaim(valid, legacy) {
   let claim = null;
   let superseded = [];
@@ -1406,6 +1406,13 @@ export function activeClaim(valid, legacy) {
     else if (lastRelease.finished) released ??= old;
   }
   return { claim, superseded, released };
+}
+
+// Review independence follows counted evidence, including a migrated claim, regardless of today's role assignments.
+export function implementersOf(valid, legacy, { claim, released } = activeClaim(valid, legacy)) {
+  const held = claim ?? released;
+  return new Set([held?.actor?.id, ...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id),
+    ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
 }
 
 // The command that brings back the history a clone made with --depth lacks, from the remote the ledger is on.
@@ -1827,7 +1834,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   // VERIFY
   const verify = last(of('verify'));
-  const implementers = new Set([held?.actor?.id, ...claims.map((c) => c.actor.id), ...of('run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
+  const implementers = implementersOf(valid, legacy, { claim, released });
   // Every independent review of the whole batch counts, so a second reviewer's findings are adjudicated too.
   const batchReviews = of('review', (r) => r.base === batchBaseline);
   const reviews = batchReviews.filter((r) => !implementers.has(r.actor.id));

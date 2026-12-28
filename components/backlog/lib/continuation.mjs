@@ -5,6 +5,7 @@ import path from 'node:path';
 import { git } from './ledger.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 import { creditsLine, creditsOf } from './provider-credits.mjs';
+import { codexRefresh } from './codex-refresh.mjs';
 import { refusalOf, refusalRoutes } from './provider-refusal.mjs';
 
 // The error of a failed step without Archon's beginning: "Bash node 'x' failed [exit 1]: ..." or, since Archon 0.20.2,
@@ -107,12 +108,17 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     return blocked('the build is paused on a provider usage limit', run, quotaWays(run, 'hornbook-task', actor));
   }
   if (attempt >= 0 && !since.some((r) => r.verdict || r.state === 'failed')) return blocked('a continuation attempt is already recorded; wait or check it before another continuation', run, `hb run --wait ${run} --as ${actor}`);
+  // A provider can reject the very first turn, before there is an implementation report.
+  const refresh = codexRefresh(record);
+  const errors = refresh?.source.nodeErrors ?? record.nodeErrors;
   // A refused source is never retried by delivery itself: the coordinator picks a route (DH-1721).
-  const refusal = refusalOf(record.nodeErrors);
+  const refusal = refusalOf(errors);
   if (refusal) return blocked(`the source run stopped on a provider refusal at ${refusal.step}: "${refusal.message}"; ${refusalRoutes({ task: id, actor })}`, run, `hb run hornbook-task --task ${id} --as ${actor}`);
   // A source that found no credits is blocked on the account, not on its stop evidence, which it never wrote (DH-2421).
-  const credits = creditsOf(record.nodeErrors);
+  const credits = creditsOf(errors);
   if (credits) return blocked(`the source run stopped because the ${creditsLine(credits, actor)}`, run, `hb run hornbook-task --task ${id} --as ${actor}`);
+  const spent = record.stopped || rows.some((r) => r.run === run && r.stopped);
+  if (refresh && record.status === 'failed' && !spent) return blocked(refresh.reason, run, refresh.nextAction);
   let stop, diagnostic;
   try {
     diagnostic = read(path.join(artifacts, 'implement-diagnostic.json'));
@@ -124,7 +130,6 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     : provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint
       || provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint
       ? `the source started on release ${release}, whose builder or lock fingerprint differs from the active release` : null;
-  const spent = record.stopped || rows.some((r) => r.run === run && r.stopped);
   // Why hb run --resume would refuse this source, or null. A moved release comes as { moved }, because an answered stop
   // names its open items before it.
   const sourceRefusal = () => {

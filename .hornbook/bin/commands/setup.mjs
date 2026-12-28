@@ -9,6 +9,7 @@ import { BRANCH, assertCheckoutFree, assertNotElsewhere, checkLastSeen, clearRef
 import { commonDir } from '../lib/cache.mjs';
 import { byOrdinal, PARALLEL_DEFAULTS, parallelSettings, refuse, runRows } from '../lib/groom.mjs';
 import { defaultsSplit, defaultsWarning } from '../lib/build-split.mjs';
+import { settingAdvice } from '../lib/landing-gap.mjs';
 import { CLOSED, ROLE_DEFAULTS, STAGE, projectOwner, starHandoverCoordinator, ended, makeActor, roleDefaults } from '../lib/state.mjs';
 import { CHANNEL_SUMMARY, DEFAULT } from '../lib/next-step.mjs';
 import { showState, statePath, stateRel } from '../lib/names.mjs';
@@ -409,6 +410,7 @@ export default {
     if (key === 'admission' && !['declared', 'auto'].includes(value)) throw new Error('admission must be declared or auto');
     if (key === 'maxRunChars' && (!Number.isInteger(value) || value <= 0)) throw new Error('maxRunChars needs a positive integer');
     const sub = key.split('.')[1];
+    let settingModel;
     const res = write(opts, actor, (model) => {
       // Admission first, in the ledger write, so the role defaults and delegations are read from the commit written on.
       const defaults = model.defaults ?? {};
@@ -498,6 +500,8 @@ export default {
       }
       if (['integration', 'legacyIntegration', 'taskSize', 'goalFit', 'admission'].includes(key)) {
         if (call.route.key && ['integration', 'legacyIntegration'].includes(key)) assertRemoteBranch(value);
+        // Keep the last attempt's snapshot even on a repeat, where write returns no after model.
+        if (key === 'integration') settingModel = model;
         if (model.hb[key] === value) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
@@ -532,6 +536,7 @@ export default {
     const dropped = key === 'parallel.exclusive' ? PARALLEL_DEFAULTS.exclusive.filter((f) => !value.includes(f)) : [];
     const exclusiveText = key !== 'parallel.exclusive' ? '' : `\nparallel.exclusive replaces the default list; the resulting list is ${JSON.stringify(value)}${dropped.length ? `; it drops the default${dropped.length > 1 ? 's' : ''} ${dropped.join(', ')}` : '; it keeps every default'}`;
     print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged, ...(key === 'parallel.exclusive' && { replacesDefaults: true, dropped }) }, (res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`) + exclusiveText + (key === 'parallel.sequences' && value.length ? `\n${sequencesText(value)}` : ''));
+    if (settingModel) out('stderr', `${settingAdvice(settingModel, value)}\n`);
   },
   // A groom hold (DH-1627): the pump, hb deliver and the brief's refine plan leave a held REFINING task alone until --clear.
   // hb task redact (DH-2191): each string of --strings replaced by <private-n> in every commit of the ledger, with every

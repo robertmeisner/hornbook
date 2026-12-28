@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { setup } from './backlog-helpers.mjs';
+import { importCommits, setup } from './backlog-helpers.mjs';
 import { brief, briefText, recentRuns } from '../src/brief.mjs';
 import { doctor, printDoctor, pushState } from '../src/doctor.mjs';
 import { hostRelease } from '../src/host.mjs';
@@ -98,14 +98,14 @@ function checkout(bare) {
   return dir;
 }
 
-test('pushState: origin holds only the integration branch', () => {
+test('pushState: a sole branch without a backlog ledger is only a local fallback', () => {
   const dir = checkout(originWith(['hb/task/DH-2']));
   git(dir, 'fetch', '-q', 'origin');
-  assert.equal(pushState(dir, 'r1'), 'pushed to origin/hb/task/DH-2');
-  assert.equal(pushState(dir, 'r2'), 'not pushed: origin/hb/task/DH-2 has r1');
+  assert.match(pushState(dir, 'r1'), /integration branch is unavailable.*local fallback origin\/hb\/task\/DH-2 has r1/);
+  assert.match(pushState(dir, 'r2'), /integration branch is unavailable.*local fallback origin\/hb\/task\/DH-2 has r1/);
 });
 
-test('pushState: origin/HEAD is unset, so the branch this checkout tracks is read', () => {
+test('pushState: the fetched ledger wins over an unset or misleading default and upstream', () => {
   const dir = checkout(originWith(['dev', 'feature']));
   git(dir, 'fetch', '-q', 'origin');
   assert.match(pushState(dir, 'r1'), /integration branch is unavailable;.*inspect the ledger/);
@@ -118,22 +118,30 @@ test('pushState: origin/HEAD is unset, so the branch this checkout tracks is rea
   git(dir, 'update-ref', 'refs/remotes/origin/hb/backlog', 'refs/heads/hb/backlog');
   git(dir, 'checkout', '-q', '--orphan', 'local');
   git(dir, 'update-ref', '-d', 'refs/heads/hb/backlog');
-  assert.match(pushState(dir, 'r1'), /integration branch.*feature.*git remote set-head origin feature/);
+  assert.match(pushState(dir, 'r1'), /origin\/feature has r1.*activation unknown/);
   git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/missing');
-  assert.match(pushState(dir, 'r1'), /integration branch.*feature.*git remote set-head origin feature/);
+  assert.match(pushState(dir, 'r1'), /origin\/feature has r1.*activation unknown/);
   git(dir, 'checkout', '-q', '-b', 'hb/backlog', 'origin/hb/backlog');
   writeJson(path.join(dir, 'hb.json'), { integration: 'other' });
   git(dir, 'add', 'hb.json');
   git(dir, ...GIT_ID, 'commit', '-q', '-m', 'change integration');
   git(dir, 'checkout', '-q', '--orphan', 'local');
-  assert.match(pushState(dir, 'r1'), /integration branch.*feature.*git remote set-head origin feature/);
+  assert.match(pushState(dir, 'r1'), /origin\/feature has r1.*activation unknown/);
   git(dir, 'update-ref', 'refs/remotes/origin/hb/backlog', 'refs/heads/hb/backlog');
-  assert.match(pushState(dir, 'r1'), /git fetch origin 'refs\/heads\/other:refs\/remotes\/origin\/other' and git remote set-head origin other/);
+  assert.match(pushState(dir, 'r1'), /git fetch origin 'refs\/heads\/other:refs\/remotes\/origin\/other'/);
   git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/dev');
-  assert.equal(pushState(dir, 'r1'), 'pushed to origin/dev');
+  assert.match(pushState(dir, 'r1'), /origin\/other.*git fetch origin/);
   git(dir, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
   git(dir, 'checkout', '-q', '-b', 'tracking', 'origin/dev');
-  assert.equal(pushState(dir, 'r1'), 'pushed to origin/dev');
+  assert.match(pushState(dir, 'r1'), /origin\/other.*git fetch origin/);
+  git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(dir, 'remote', 'set-head', 'origin', 'main');
+  const ledger = 'refs/remotes/origin/hb/backlog';
+  importCommits(dir, ledger, [{ files: { 'hb.json': '{"integration":"hb/integration"}' } }]);
+  importCommits(dir, 'refs/remotes/origin/hb/integration', [{ files: { '.harness/ledger.json': '{"release":"r0"}', '.harness/active.json': '{"release":"r0"}' } }]);
+  assert.match(pushState(dir, 'r1'), /origin\/hb\/integration has r0/);
+  importCommits(dir, ledger, [{ files: { 'hb.json': '{' } }]);
+  assert.match(pushState(dir, 'r1'), /integration branch is unavailable.*local fallback origin\/main has r1/);
 });
 
 test('pushState quotes an integration branch with an apostrophe for both Bash and PowerShell', () => {
@@ -149,18 +157,18 @@ test('pushState quotes an integration branch with an apostrophe for both Bash an
   const result = pushState(dir, 'r1');
   const commands = result.match(/Bash: (.+); PowerShell: (.+)$/);
   assert.ok(commands, result);
-  assert.ok(commands[2].includes("'feat''oops'"), commands[2]);
+  assert.doesNotMatch(result, /remote set-head/);
   assert.ok(commands[2].includes("'refs/heads/feat''oops:refs/remotes/origin/feat''oops'"), commands[2]);
   if (process.platform !== 'win32') {
     const bash = spawnSync('sh', ['-c', commands[1]], { cwd: dir, encoding: 'utf8', windowsHide: true });
     assert.equal(bash.status, 0, bash.stderr);
-    assert.equal(git(dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), `origin/${branch}`);
+    assert.equal(git(dir, 'rev-parse', `origin/${branch}`), git(dir, 'rev-parse', 'origin/dev'));
   }
 });
 
 test('pushState: origin is configured but nothing is fetched', () => {
   const dir = checkout(originWith(['main']));
-  assert.match(pushState(dir, 'r1'), /^not pushed: origin is configured but none of its branches is fetched; run git fetch origin$/);
+  assert.match(pushState(dir, 'r1'), /^integration unknown: origin is configured but none of its branches is fetched; run git fetch origin$/);
 });
 
 test('pushState: no origin at all is the only case that says no git remote', () => {

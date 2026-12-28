@@ -8,7 +8,7 @@ import { privateEmails } from '../lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from '../lib/fixes.mjs';
 import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normalizeText, normativeValues, parseTask, renderSkeleton, SECTIONS, setField, taskFileName, taskVersion, validHead, withExactWords } from '../lib/format.mjs';
 import { RECOVERY, assertCheckoutRoute, assertNotElsewhere, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
-import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, refuse, withAdditive } from '../lib/groom.mjs';
+import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, patternReservation, refuse, withAdditive } from '../lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from '../lib/split.mjs';
 import { CLOSED, ROLE_FIELDS, STAGE, countedReceipts, effectiveRoles, makeActor, matchesResponsibility, ownerOf, roleDefaults, snapshotFile, versionSnapshot, withOwner } from '../lib/state.mjs';
 import { MAX_REQUEST_CHARS, callJev, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from '../lib/jev.mjs';
@@ -18,6 +18,7 @@ import { guardWorkflowWrite } from '../lib/remotes.mjs';
 import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
 import { joinEdit, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { unknownGoals } from '../lib/goals.mjs';
+import { roleSourceFile } from '../lib/role-sources.mjs';
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
 // The value a split child takes for a role its parent handed over, or null when none is independently authorized.
@@ -287,7 +288,8 @@ export default {
           const card = parseTask(text);
           // A complete card needs no save before its review, so filing records its drafter; `filed` keeps it an idea.
           const complete = card.sections.scope && card.sections.acceptance.length;
-          return [[`tasks/${taskFileName(meta.id, meta.title)}`, text], ...(complete ? [newReceipt('draft', meta.id, { taskVersion: taskVersion(card), filed: true }, actor, 'drafter')] : [])];
+          return [[`tasks/${taskFileName(meta.id, meta.title)}`, text], roleSourceFile(meta, opts),
+            ...(complete ? [newReceipt('draft', meta.id, { taskVersion: taskVersion(card), filed: true }, actor, 'drafter')] : [])];
         });
         return { message: `New ${result.join(', ')}${words}`, result, changes };
       });
@@ -314,7 +316,9 @@ export default {
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? defaults.po ?? '', owner: opts.owner ?? defaults.owner ?? '', coordinator: opts.coordinator ?? defaults.coordinator ?? '', implementer: opts.implementer ?? defaults.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
       if (!opts.noFetch) assertRemoteBranch(meta.integration, opts.sourceTask);
       if (opts.priority !== undefined) meta.priority = opts.priority;
-      return { message: `New ${id}${words}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, { description })]] };
+      return { message: `New ${id}${words}`, result: id, changes: [
+        [`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, { description })], roleSourceFile(meta, opts),
+      ] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
     // Text only: where the file is and which roles the project's defaults filled in.
@@ -717,7 +721,7 @@ export default {
     const head = checkoutHead(call.project, dir);
     const snap = cache().snapshot(head);
     const saved = new Map([[rel, typedText]]);
-    let taken = [];
+    let taken = [], savedPaths;
     const tellTaken = () => { if (taken.length) out('stderr', `note: ${id}: taken over from the ledger: ${taken.join(', ')}\n`); };
     const prepare = (model) => {
       const current = model.tasks.get(id);
@@ -739,6 +743,7 @@ export default {
       // A card nobody edited keeps its bytes; every other one is stored with a head that each YAML reader accepts.
       if (ledger !== content) content = validHead(content);
       if (current && ledger === content && current.file === rel) {
+        savedPaths = current.meta.paths;
         // An unchanged file gets only the copies the ledger does not hold yet: its status, and its ticks and record where
         // the receipts differ (an older release may have left them). The view runs in write(), so a changed tick is noted.
         const stage = model.derived(id).stage;
@@ -750,6 +755,7 @@ export default {
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
       const parsed = parseTask(content);
+      savedPaths = parsed.meta.paths;
       for (const field of TARGET_FIELDS) {
         const value = parsed.meta[field];
         if (blankTaskTarget(value)) continue;
@@ -828,6 +834,10 @@ export default {
     let res;
     try { res = write(opts, actor, prepare, saved, fetched); } catch (e) { if (e.dryRun) tellTaken(); throw e; }
     tellTaken();
+    for (const raw of Array.isArray(savedPaths) ? savedPaths : []) {
+      const note = patternReservation(raw);
+      if (note) out('stderr', `note: ${id}: ${note}\n`);
+    }
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
     if (!res.unchanged) printNext(opts, [id], actor, res.after ?? undefined);

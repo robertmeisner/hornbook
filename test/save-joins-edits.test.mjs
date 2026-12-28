@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { joinEdit, sectionInner, setSection } from '../components/backlog/lib/merge-card.mjs';
 import { parseTask, setField } from '../components/backlog/lib/format.mjs';
+import { setMetaField } from '../components/backlog/task.mjs';
 import { clone, fixtures, git, ledgerTip, run, snapshot, task, taskPath } from './backlog-helpers.mjs';
 
 const ME = 'claude:coord';
@@ -83,12 +84,13 @@ test('saving two joinable edits one after the other brings backlog/ to the ledge
   const { project, remote, other } = twoFolders();
   edit(other, (t) => t.replace('Do DH-2.', 'Do DH-2 their way.'), 'DH-2');
   save(other, 'DH-2', 'claude:other');
-  theirs(other, (t) => t.replace('- [ ] Which colour?', '- [x] Which colour? Blue.'));
+  theirs(other, (t) => setMetaField(t.replace('- [ ] Which colour?', '- [x] Which colour? Blue.'), 'paths', ['docs/*.md']));
   edit(project, (t) => t.replace('- [ ] Which size?', '- [x] Which size? Large.'));
   edit(project, (t) => setSection(t, 'notes', '\n- My note.\n'), 'DH-2');
   const typed = read(project, 'DH-2');
   const first = run(project, ['save', 'DH-1'], { as: ME });
   assert.match(first.stderr, /To update: hb task save DH-2 --as /);
+  assert.match(first.stderr, /docs\/\*\.md would reserve docs\./);
   assert.equal(read(project, 'DH-2'), typed);
   const second = run(project, ['save', 'DH-2'], { as: ME });
   assert.equal(second.status, 0, second.stderr);

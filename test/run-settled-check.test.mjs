@@ -5,13 +5,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { groomCheckLine } from '../src/archon.mjs';
+import { groomCheckLine, verifyRun } from '../src/archon.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
 import { recentRuns } from '../src/brief.mjs';
-import { report } from '../src/runs.mjs';
+import { blockCause, report } from '../src/runs.mjs';
 import { treeHash, walk, writeJson } from '../src/util.mjs';
 import { hbHere } from './hb-here.mjs';
-import { BUILDER, HB, ROOT, RUN, archon, git, node, stage } from './run-retrospective-helpers.mjs';
+import { BUILDER, HB, ROOT, RUN, archon, git, node, stage, useArchon } from './run-retrospective-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const caseEnv = (s) => ({ ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' });
@@ -273,4 +273,35 @@ test('run-record.json keeps nodeErrors: one line of at most 1,000 characters per
   assert.equal(nodeErrors.multi, "Bash node 'multi' failed [exit 1]: line one line two");
   assert.equal(nodeErrors.long, long.slice(0, 1000));
   assert.equal(nodeErrors.long.length, 1000);
+
+  const s = stage({ status: 'failed', implementState: 'failed', gate: 'failed', seed: false });
+  const detail = JSON.parse(read(s.detail));
+  // The rejection is beyond both the gate's echo and the host's normal error limit.
+  const error = `Loop iteration 1 failed: provider reported auth: dummy-account\n dummy-token ${'payload '.repeat(130)}{"code":"refresh_token_invalidated"}`;
+  const echo = `GATE FAILED: implement failed: ${error.replace(/\s+/g, ' ').trim().slice(0, 300)}`;
+  const [implement] = detail.nodes;
+  implement.execution.binding = { provider: 'codex' };
+  implement.error = error;
+  implement.outputPreview = error;
+  detail.nodes.splice(1, 0, { ...failed('implement-result', `Bash node 'implement-result' failed [exit 1]: ${echo}`), outputPreview: echo, execution: { node: { kind: 'bash' } } });
+  writeJson(s.detail, detail);
+  const restore = useArchon(s.detail);
+  try { verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }); } finally { restore(); }
+  const saved = JSON.parse(read(s.artifacts, 'run-record.json'));
+  assert.equal(blockCause(saved), 'provider');
+  assert.equal(saved.steps.implement.provider, 'codex');
+  assert.ok(!/dummy-account|dummy-token|payload|refresh_token_invalidated/.test(JSON.stringify(saved)), 'saved record contains provider payload');
+  assert.match(saved.nodeErrors.implement, /Codex rejected the session refresh/);
+
+  // A failure before binding can still have a recorded profile that rules Codex out.
+  delete implement.execution.binding;
+  implement.error = 'Loop iteration 1 failed: provider reported auth: refresh token expired';
+  implement.outputPreview = null;
+  detail.nodes.splice(1, 1);
+  writeJson(s.detail, detail);
+  writeJson(path.join(s.artifacts, 'provenance.json'), { ...saved.provenance, profile: { id: 'claude-only', accounts: [{ provider: 'claude' }] } });
+  const reset = useArchon(s.detail);
+  try {
+    assert.equal(verifyRun(s.p, RUN, 'hornbook-task', { actor: 'claude:tester' }).nodeErrors.implement, implement.error);
+  } finally { reset(); }
 });

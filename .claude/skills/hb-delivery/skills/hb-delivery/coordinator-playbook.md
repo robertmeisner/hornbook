@@ -44,7 +44,7 @@ A coordinating session also loads the `hb-coordinator` skill, which holds the co
   - **labels:** free tags that help people find the task. Example: `labels: [export, api]`.
   - **dependencies:** the ids of tasks this task builds on: it can be groomed and claimed once each has landed (ACCEPTANCE or DONE) or is overridden, and waits again if one is sent back before ACCEPTANCE. With `hb task claim APP-4 --on APP-3` it starts on the reviewed branch of the one dependency that has not landed, and lands after it. Example: `dependencies: [APP-3]`.
   - **po:** the product owner, whose approval with `hb task ready` makes the task READY. Example: `po: human:pat`.
-  - **owner:** the person who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
+  - **owner:** the person or appointed agent who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
   - **coordinator:** the actor that adjudicates review findings, integrates the task branch and verifies the integrated result. Example: `coordinator: claude:coord`.
   - **implementer:** the actor that may claim the task to build it, or a comma-separated list of actors; `pool:any` lets any actor claim it and `pool:agents` any agent. Example: `implementer: codex:worker-1`.
   - **baseline:** the revision used for grooming. Use a literal Git branch name or a revision that resolves locally to a commit. A full object ID in the repository's object format must resolve to a local commit or match a branch already known locally. Example: `baseline: main`.

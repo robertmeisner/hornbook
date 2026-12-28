@@ -57,7 +57,9 @@ test('a lane check that hangs is ended at the check limit, with everything it st
   // Each process records its own number and start time, so a number that another program gets later is not taken for it.
   const recordSelf = (file) => `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => require('fs').writeFileSync(${JSON.stringify(file)}, JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })))`;
   // The child outlives the limit and the wait below together, so it is gone in time only when hb ended it.
-  const child = `${recordSelf(childFile)}; setTimeout(() => {}, ${HANG_MS * 3});`;
+  const markers = ['LANE_CHECK_COUNTER', ADMITTED_ENV, 'HB_HEAVY_WORKERS', CUSTODY_ENV, 'HB_TEST_RESULTS'];
+  const child = `require('fs').writeFileSync(${JSON.stringify(childFile + '.flags')}, JSON.stringify(${JSON.stringify(markers)}.map(k => Object.hasOwn(process.env, k))));
+${recordSelf(childFile)}; setTimeout(() => {}, ${HANG_MS * 3});`;
   // Called with a file it is the solo run of that file, which passes. The ready file starts the limit once both records
   // exist, and the check's own end counts from there.
   const p = limited(['DH-1', 'DH-2'], (ready) => `const fs = require('fs'), id = 'app.mjs';
@@ -74,6 +76,7 @@ const recorded = setInterval(() => {
   setTimeout(() => process.exit(0), ${HANG_MS});
 }, 20);
 `);
+  fs.writeFileSync(path.join(p.shared, 'host-check-omit-env.json'), JSON.stringify({ test: ['LANE_CHECK_COUNTER'] }));
   const checked = p.check();
   const text = checked.lines.join('\n'), [record] = checked.checks;
   assert.equal(checked.ok, false, text);
@@ -94,6 +97,9 @@ const recorded = setInterval(() => {
   assert.match(log, /checkLimitSeconds/);
   assert.doesNotMatch(log, /hang\.cjs/);
   saysTimeLimit(p, checked, record.output);
+  assert.deepEqual(JSON.parse(fs.readFileSync(childFile + '.flags')), [false, true, true, process.platform === 'linux', true]);
+  const results = path.join(p.project, path.dirname(record.output), record.timing.results);
+  assert.deepEqual(JSON.parse(fs.readFileSync(results)), [{ id: 'app.mjs', status: 'failed' }]);
 });
 
 // DH-2852: a runner that prints every file it starts names each task's files, which says nothing about why it hung.

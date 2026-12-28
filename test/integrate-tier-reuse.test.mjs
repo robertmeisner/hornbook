@@ -14,6 +14,9 @@ test('integration reuse requires the full tier key even when quick commands matc
   const record = { verdict: 'passed', provenance: { release }, nodes: { 'final-gate': 'completed' }, outputs: { 'final-gate': `checks key ${key} reused from verify` }, checks: [{ name: 'test', command: checks.test, exitCode: 0, reused: true, head, tree, key, execution, log: 'readable' }] };
   const options = { tree, head, release, checks, tiers, execution, readable: () => true };
   assert.equal(integrationReuse(record, options)?.length, 1);
+  const reuse = hostCheckOmitEnv => integrationReuse(record, { ...options, execution: { ...execution, hostCheckOmitEnv } });
+  assert.equal(reuse({ report: ['DEMO_SERVICE'] })?.length, 1);
+  assert.equal(reuse({ test: ['DEMO_SERVICE'] }), null);
   const quickKey = checksKey(tree, { tier: 'quick', contract: tiers }, release);
   assert.equal(integrationReuse({ ...record, outputs: { 'final-gate': `checks key ${quickKey} reused from implement` }, checks: [{ ...record.checks[0], key: quickKey }] }, options), null);
   assert.equal(integrationReuse(record, { ...options, tiers: { ...tiers, full: { test: 'other' } } }), null);

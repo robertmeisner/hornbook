@@ -125,6 +125,8 @@ A task's file starts with front matter, the lines between the two `---` lines at
 - **source:** the link of the outside event a task was filed from; `hb task intake` writes it, and it is not part of the task's version. It marks the event as filed, so keep it when you rewrite the task. See [filing outside events](#filing-outside-events). Example: `source: 'https://github.com/acme/app/issues/7'`.
 - **permissions:** additional authority beyond ordinary local implementation, committing on the task branch and running checks. Notes do not grant authority; external, sensitive and spending actions require actual owner authorization. Example: `permissions: network access to the staging API for the checks`.
 
+For an unclaimed IDEA, REFINING or READY task, [preview current overlaps](parallel.md#preview-a-claim-before-approval) with `hb task path-ownership APP-1 book/p.txt --prospective`. This advisory check leaves claims and approvals unchanged. Once you claim the task, omit `--prospective` when checking new paths before edits.
+
 `hb task list --json` gives one row per task with its stage, condition, claimant, parent and children, and the task's recorded `parent_task_id`, `dependencies` and `references` as written (a list is empty when the task records none); `--all` adds closed tasks. `stageSince` is the time of the receipt that opened the present stage, or of an IDEA's creation, and `null` when nothing shows it or the task is a parent; `paused` holds the `at` and `reason` of a paused task's pause, and is `null` for any other.
 
 READY requires current holders for `po`, `coordinator` and `implementer`. A counted handover on this task supplies a holder even when the saved field is blank or names a predecessor. Fill in `baseline`, `integration`, `environment`, `permissions` and `paths`. The full route also needs Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan. Acceptance requires the owner in force. `title`, `labels` and `dependencies` are not required.
@@ -151,6 +153,8 @@ The reviewer adds `replace` to a finding of a Grill or a task recheck, a list of
   ]
 }
 ```
+
+A manual grill or review needs a nonblank string in each finding’s `text`. For an older finding with a missing explanation, [look up the receipt locally](findings.md#weighing-findings).
 
 The reviewer records it with `hb task record <id> grill --file grill.json --as <reviewer>` (or `recheck`, with `"subject": "task"` in the file). Then `hb task findings <id> --subject task` names the findings whose words can go in together now and prints the command that puts them in:
 

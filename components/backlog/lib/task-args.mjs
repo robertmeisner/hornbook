@@ -8,7 +8,7 @@ export function parseTaskArgs(argv, older) {
   return opts._[0] === 'goals' ? parse(argv, { answer: [], addTo: [] }, older) : opts;
 }
 
-const SWITCHES = new Set(['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift', 'unlessHeld', 'yes', 'sameTree']);
+const SWITCHES = new Set(['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift', 'unlessHeld', 'yes', 'sameTree', 'prospective']);
 
 // The options as they were typed, for checkTaskArgs; a symbol, so code that lists the keys of opts does not meet it.
 const TYPED = Symbol('typed');
@@ -49,7 +49,7 @@ const READS = {
   // editing
   new: [ANY, 'batch sourceTask priority po owner coordinator implementer description ordinal channel'], split: [1, 'run'],
   improvement: [0, 'title body cause run sourceTask judge'], intake: [0, 'events'], lesson: [ANY, 'task sourceTask answers'],
-  answer: [1, `question decision ${DECIDED}`], 'goal-fit': [ANY, ''], fixes: [ANY, ''], save: [1, 'channel'], edit: [1, 'file apply expectVersion'], paths: [ANY, ''], 'path-ownership': [ANY, ''],
+  answer: [1, `question decision ${DECIDED}`], 'goal-fit': [ANY, ''], fixes: [ANY, ''], save: [1, 'channel'], edit: [1, 'file apply expectVersion'], paths: [ANY, ''], 'path-ownership': [ANY, 'prospective'],
   // grooming and review
   record: [2, 'file example role'], 'record-batch': [0, 'file'], findings: [1, 'subject'], 'jev-check': [1, 'for subject image'],
   adjudicate: [1, 'run subject proposal digest artifacts'], 'fast-lane': [1, 'full attest'], 'fast-lane-diff': [1, 'attest digest reason'],

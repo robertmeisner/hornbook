@@ -394,6 +394,14 @@ test('a claim uses the private integration tip and updates both private refs in 
   const worktree = path.join(root, 'claim-worktree');
   git(project, 'worktree', 'add', '-q', '--detach', worktree, 'origin/main');
   writeJsonFile(worktree, 'hornbook.json', { workflowRemote: 'origin' });
+  const preview = trace(root, 'preview.trace');
+  const plan = task(worktree, ['path-ownership', 'DH-1', 'book/p.txt', '--prospective', '--json'], { cli: true, env: { ...preview.env, HB_FETCH_WINDOW: '0' } });
+  assert.equal(plan.ledger, before);
+  assert.equal(plan.stage, 'READY');
+  const contacts = preview.contacts();
+  assert.equal(contacts.length, 1);
+  assert.match(contacts[0], /git-upload-pack.*private\.git/);
+  assert.equal(ledgerTip(privateRepo), before);
   claim(worktree);
   const after = ledgerTip(privateRepo);
   assert.equal(git(privateRepo, 'rev-parse', BRANCH), privateTip);

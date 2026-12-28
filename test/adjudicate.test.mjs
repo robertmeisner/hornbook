@@ -11,7 +11,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
 import { hbHere } from './hb-here.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { commitOnTaskBranch, fixtures, gate, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, gate, git, importCommits, receiptFile, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { placeStandIn, standInBytes } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -71,7 +71,7 @@ function toReview(p, findings) {
 
 describe('hornbook-adjudicate selection', () => {
   test('subjects default by stage, carry receipt hashes and heads, and an invalid subject is refused', () => {
-    const { project: p } = fixtures.tasks(1);
+    const { project: p, remote } = fixtures.tasks(2);
     const g = grill(p, [{ id: 'F1', severity: 'should', text: 'tighten' }, { id: 'F2', severity: 'blocker', text: 'wrong' }, { id: 'F3', severity: 'nit', text: 'typo' }]);
     const sel = task(p, ['findings', 'DH-1', '--json']);
     assert.equal(sel.stage, 'REFINING');
@@ -93,6 +93,21 @@ describe('hornbook-adjudicate selection', () => {
     assert.equal(JSON.parse(prop.bytes).findings[0].head, head);
     taskCopy(p, prop);
     confirm(p, prop, 'claude:coord', { subject: 'code' });
+    assert.equal(status(p).stage, 'VERIFY');
+
+    const receipt = receiptFile('DH-1', 'review', 'claude:reviewer', 1, {
+      base: status(p).batchBaseline, head, findings: [{ id: 'old', severity: 'blocker', text: '  ' }],
+    }, 'reviewer');
+    importCommits(remote, 'refs/heads/hb/backlog', [{ files: Object.fromEntries([receipt]) }]);
+    const legacy = propose(p, 'code', 'old-review', () => ({ disposition: 'rejected', reason: 'already covered', evidence: [`${head}:src/x.txt:1`] }));
+    assert.equal(legacy.res.status, 0, legacy.res.stderr);
+    const [saved] = JSON.parse(legacy.bytes).findings;
+    assert.deepEqual([saved.receipt, saved.hash, saved.text], [receipt[0], sha(receipt[1]), '  ']);
+    task(p, ['lesson', 'clarify the outline', '--task', 'DH-2'], { as: 'claude:coord' });
+    assert.notEqual(tip(p), legacy.selection.ledger);
+    const checked = gateRun(p, ['check-adjudication', legacy.art]);
+    assert.equal(checked.status, 0, checked.stderr);
+    confirm(p, legacy, 'claude:coord', { subject: 'code' });
     assert.equal(status(p).stage, 'VERIFY');
   });
 });

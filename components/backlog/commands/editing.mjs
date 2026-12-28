@@ -15,7 +15,7 @@ import { MAX_REQUEST_CHARS, callJev, improvementAnswers, improvementRequest, jud
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
-import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, LEDGER_COMMIT, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
 import { joinEdit, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { unknownGoals } from '../lib/goals.mjs';
 import { roleSourceFile } from '../lib/role-sources.mjs';
@@ -895,12 +895,17 @@ export default {
     if (process.platform === 'win32' && keys.some((p) => p.split('/').some((part) => /[:]|[ .]$/.test(part)))) throw new Error('path-ownership cannot resolve ambiguous Windows file names');
     const commit = fetchLedger(call.project, call.route);
     if (!commit) throw new Error('path-ownership cannot read the current ledger');
-    const model = load({ ...opts, ref: commit });
+    const model = load({ ...opts, [LEDGER_COMMIT]: commit });
     if (model.errors.length) throw new Error(`path-ownership cannot determine all claims: ${model.errors.join('; ')}`);
     task(model, id);
     const holders = pathHolders(model);
     const own = model.derived(id);
-    if (!holders.some((h) => h.id === id) && !(own.stage === 'VERIFY' && own.claim)) throw new Error(`path-ownership cannot find an active path claim for ${id}`);
+    const eligible = !own.claim && ['IDEA', 'REFINING', 'READY'].includes(own.stage);
+    if (opts.prospective) {
+      if (!eligible) throw new Error('--prospective needs an unclaimed task at IDEA, REFINING or READY');
+    } else if (!holders.some((h) => h.id === id) && !(own.stage === 'VERIFY' && own.claim)) {
+      throw new Error(`path-ownership cannot find an active path claim for ${id}${eligible ? '. Add --prospective to preview planned paths' : ''}`);
+    }
     const { exclusive } = parallelSettings(model.hb);
     const root = fs.realpathSync(call.project);
     const inside = (list) => list.filter((p) => !outsideRepository(root, p));
@@ -909,14 +914,22 @@ export default {
     for (const p of [...keys, ...compared.flatMap((h) => h.paths), ...exclusive]) checkOwnershipPath(call.project, p);
     const rows = keys.map((p) => {
       const matches = compared.filter((h) => h.id !== id).flatMap((h) => {
-        const overlap = ownershipOverlap([p], h.paths, exclusive);
-        return overlap.blocking.length ? [{ task: h.id, status: 'blocked' }] : overlap.shared.length ? [{ task: h.id, status: 'shared' }] : [];
+        // A preview names each matching entry in its original spelling. Claimed reads group by holder.
+        const groups = opts.prospective ? h.paths.map((path) => [path]) : [h.paths];
+        return groups.flatMap((entries) => {
+          const { blocking, shared } = ownershipOverlap([p], entries, exclusive);
+          if (!blocking.length && !shared.length) return [];
+          return [{ task: h.id, status: blocking.length ? 'blocked' : 'shared', ...(opts.prospective && { path: entries[0] }) }];
+        });
       });
       const status = matches.some((h) => h.status === 'blocked') ? 'blocked' : matches.length ? 'shared' : 'clear';
       return { path: p || '.', status, holders: matches, reason: null };
     });
-    print(opts, { ledger: model.commit, task: id, advisory: true, paths: rows, outside }, () => [
-      ...rows.map((r) => `${r.path}: ${r.status}${r.reason ? ` (${r.reason})` : ''}${r.holders.length ? ` ${r.holders.map((h) => `${h.task}:${h.status}`).join(', ')}` : ''}`),
+    const preview = opts.prospective && { prospective: true, stage: own.stage };
+    const holder = (h) => `${h.task}:${h.status}${preview ? ' ' + h.path : ''}`;
+    print(opts, { ledger: model.commit, task: id, advisory: true, ...preview, paths: rows, outside }, () => [
+      ...(preview ? [`Advisory preview for ${id} (${own.stage}) at ${model.commit}`] : []),
+      ...rows.map((r) => `${r.path}: ${r.status}${r.reason ? ` (${r.reason})` : ''}${r.holders.length ? ` ${r.holders.map(holder).join(', ')}` : ''}`),
       ...outside.map((p) => `note: ${p} is outside the repository and is not compared`),
     ].join('\n'));
   },

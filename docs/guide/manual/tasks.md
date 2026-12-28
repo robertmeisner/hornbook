@@ -1,6 +1,6 @@
 # Tasks
 
-For a remote backlog, Tasks opens in List. Choose a row to read the recorded history and **Stable link** to bookmark the task. The layouts and run information below are for local projects.
+For a remote backlog, Tasks opens in List. Choose a row to read the card, criteria and notes. Use **Stable link** to bookmark the task. The History pane, layouts and run information below are for local projects. In a checkout, `hb task history <id> --json` lists the receipt paths.
 
 The local Tasks view shows every task of the project and says for each open one what comes next and who does it. Pick a task to read its whole page: what it is for, what the reviews said and when it landed. You look here and decide in the chat; nothing on these pages changes a task.
 

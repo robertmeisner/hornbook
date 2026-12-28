@@ -36,7 +36,7 @@ hb ui --project ./shop --project ./lab --remote team-host:west/shop.git --remote
 
 With only `--remote`, even an installed project in the current folder stays out. With neither option, `hb ui` uses the current project. Each `--project` names an installed local project and keeps its usual checks and workflow route.
 
-- **One remote** opens the Tasks List. Choose a row to read the card, criteria and recorded history. Use **Stable link** to return to the task on this dashboard. Keep the same repository address when restarting so the link keeps its key.
+- **One remote** opens the Tasks List. Choose a row to read the card, criteria and notes. The History pane is available only in a local project. From a checkout, you can [look up the original receipt](findings.md#weighing-findings). Use **Stable link** to return to the task on this dashboard. Keep the same repository address when restarting so the link keeps its key.
 - **Several sources** open **All projects**. Under **Backlogs**, follow a name or use the **Project** menu. Each entry says Local or Remote and shows its read status. Short suffixes distinguish matching remote names.
 - **One local project** opens [Live](ui-fun-mode.md). Its [Tasks](ui-tasks.md) view starts on Links. Live activity, counters, run details, artifacts and Metrics cover local projects only. A remote offers the List, task details and Help.
 

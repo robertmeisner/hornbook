@@ -224,6 +224,12 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   assert.doesNotMatch(unknown.lines.join('\n'), /private detail|unwritable/);
   writeFile(config, 'sqlite_home = "relative"\n');
   assert.ok(report().lines.includes('Codex state directory: unknown'));
+  writeFile(config, `sqlite_home = ${JSON.stringify(override)}\nsqlite_home = ${JSON.stringify(w.home)}\n`);
+  assert.ok(report().lines.includes('Codex state directory: unknown'));
+  writeFile(config, '# No home override\n');
+  // An untrusted checkout must not redirect a configuration read to another folder.
+  fs.symlinkSync(override, path.join(w.project, '.codex'), 'junction');
+  assert.ok(report().lines.includes('Codex state directory: unknown'));
   assert.deepEqual(targets, [w.home], 'only a known absolute setting overrides the environment');
 
   const absent = preflightReport(w.project, 'demo', { env: { CODEX_HOME: w.home }, auth: () => ({ claude: false, codex: false }) });

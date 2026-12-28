@@ -5,10 +5,11 @@ import path from 'node:path';
 // profile's setting or the contents of a multiline string for this run's path.
 // undefined means absent, null means we cannot establish the setting.
 function sqliteHome(folder) {
+  if (fs.lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) return null;
   const file = path.join(folder, 'config.toml');
   const info = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!info) return undefined;
-  if (!info.isFile() || info.size > 1024 * 1024) return null;
+  if (!info.isFile() || info.nlink > 1 || info.size > 1024 * 1024) return null;
   const config = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(file));
   let value, table = false;
   for (const raw of config.split(/\r?\n/)) {

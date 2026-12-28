@@ -253,6 +253,43 @@ test('direct refuses, naming each gap, a task with no Description, an unadjudica
   assert.match(direct(p, ['DH-9', ...range(p, 9)]).stderr, /DH-9: it is already ACCEPTANCE/);
 });
 
+// Issue #461: who may record a direct delivery is asked before a range, a review or checks exist.
+test('direct --preflight names, for each task, whether the actor may record it and what is open, and writes nothing', () => {
+  const p = project(5);
+  task(p.project, ['role-default', 'po=claude:other', '--channel', 'chat: "other decides"'], { as: OWNER });
+  refine(p.project, 'DH-1', OWNER, { po: 'codex:coord' });
+  task(p.project, ['delegate', 'DH-2', '--role', 'owner', '--delegate', 'codex:coord', '--channel', 'chat: "record this one"'], { as: OWNER });
+  refine(p.project, 'DH-4', 'claude:coord', { description: '', dependencies: '[DH-3]' });
+  task(p.project, ['pause', 'DH-4', '--reason', 'waiting'], { as: OWNER });
+  link(p.project, 'DH-5', 'DH-3');
+  const before = ledgerCommits(p);
+  // The script alone answers: no list of runs, checks file, range or channel is asked for.
+  const ask = (args, as = 'codex:coord') => runSync(['direct', '--preflight', ...args, '--as', as], { project: p.project, cwd: p.project, env: ENV });
+  const mixed = ask(['DH-1', 'DH-2', 'DH-4', '--json']);
+  assert.equal(mixed.status, 1, mixed.stderr);
+  const { actor, eligible, tasks } = JSON.parse(mixed.stdout);
+  assert.deepEqual([actor, eligible], ['codex:coord', false]);
+  assert.deepEqual(tasks.map((t) => [t.id, t.eligible, t.role, t.po, t.owner]), [
+    ['DH-1', true, 'po', 'codex:coord', OWNER], ['DH-2', true, 'owner', OWNER, OWNER], ['DH-4', false, null, OWNER, OWNER]]);
+  assert.deepEqual([tasks[0].gaps, tasks[1].gaps], [[], []]);
+  for (const gap of [/codex:coord may not record it; only its PO \(human:robert\)/, /it is paused/, /its Description is empty/, /dependency DH-3 is REFINING/]) assert.ok(tasks[2].gaps.some((g) => gap.test(g)), JSON.stringify(tasks[2].gaps));
+
+  const allowed = ask(['DH-1', 'DH-2']);
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.match(allowed.stdout, /^DH-1: codex:coord may record it as po$/m);
+  // Being allowed is not being finished: a PO's paused task still exits 0, with the gap named.
+  const open = ask(['DH-4'], PO);
+  assert.equal(open.status, 0, open.stderr);
+  assert.match(open.stdout, /^ {2}open: it is paused/m);
+  // A parent is never recorded itself, and neither is a task that does not exist.
+  assert.match(ask(['DH-3']).stdout, /it is a parent with children not done \(DH-5\)/);
+  assert.match(ask(['DH-99']).stdout, /DH-99: .*there is no such task/);
+  // Evidence is not judged here, so none is taken: no one reads a preflight as a record.
+  assert.match(ask(['DH-1', '--checks', p.checks]).stderr, /usage: direct --preflight <id>\.\.\./);
+  assert.match(ask([]).stderr, /usage: direct --preflight <id>\.\.\./);
+  assert.equal(ledgerCommits(p), before);
+});
+
 test('direct refuses a range off the integration branch, empty or reversed, a review that is missing, the actor\'s or an implementer\'s, and checks that failed or ran elsewhere', () => {
   const p = project(2);
   const refused = (args, re, opts) => { const r = direct(p, args, opts); assert.equal(r.status, 1, r.stdout); assert.match(r.stderr, re); };

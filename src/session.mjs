@@ -430,7 +430,7 @@ export function readsOnly(cmd, args, opts = {}) {
     if (sub === 'retarget') return !taskWritesWorkflowRefs(args);
     // An option with a value is written --file x or --file=x; --dry-run takes none.
     const has = (name) => rest.some((a) => a === name || String(a).startsWith(`${name}=`));
-    return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && has('--example')) || (sub === 'next' && has('--parallel')) || (sub === 'evidence' && !has('--file')) || rest.includes('--dry-run');
+    return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && has('--example')) || (sub === 'next' && has('--parallel')) || (sub === 'direct' && !taskWritesWorkflowRefs(args)) || (sub === 'evidence' && !has('--file')) || rest.includes('--dry-run');
   }
   if (cmd === 'events' && args[0] === 'listen') return args[1] === 'status' || !!opts.help;
   if (READS.has(cmd) || opts.help || opts.version) return true;

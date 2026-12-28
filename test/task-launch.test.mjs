@@ -289,16 +289,17 @@ test('Windows preserves uncertain owners and takes over only absence or exact PI
   const file = path.join(root, 'delivery.lock');
   for (const identity of [null, '', 'bad', creation.replace('Z', '')])
     assert.ok(lockRecord(file, 'DH-2', 'codex:w2', () => ({ ...windows, identity })).blocked);
-  const { current, body } = lockRecord(file, 'DH-2', 'codex:w2', () => windows);
+  const { current, body, release } = lockRecord(file, 'DH-2', 'codex:w2', () => windows);
   const held = { ...JSON.parse(body), task: 'DH-1', pid: process.ppid, kind: 'launch' };
   const dead = { platform: 'win32', state: 'dead' };
   const legacy = { pid: held.pid, host: held.host };
   const check = (record, live, expected) => {
     const raw = JSON.stringify(record);
     fs.writeFileSync(file, raw);
-    const result = acquireDeliveryLock(file, 'DH-2', 'codex:w2', body, { current, readProcess: pid => pid === held.pid && live });
+    const readProcess = typeof live === 'function' ? live : pid => pid === held.pid && live;
+    const result = acquireDeliveryLock(file, 'DH-2', 'codex:w2', body, { current, readProcess });
     assert.equal(result.busy, expected === 'take' ? undefined : expected);
-    if (expected === 'take') assert.deepEqual(result.tookOver, record);
+    if (expected === 'take') assert.deepEqual(result.tookOver, record, result.blocked?.reason);
     else assert.ok(result.blocked);
     assert.equal(fs.readFileSync(file, 'utf8'), expected === 'take' ? body : raw);
   };
@@ -313,6 +314,27 @@ test('Windows preserves uncertain owners and takes over only absence or exact PI
   check(legacy, dead, 'take');
   check(held, dead, 'take');
   check(held, { ...windows, identity: creation.replace('7Z', '8Z') }, 'take');
+
+  const traces = [];
+  for (const code of [null, 'EPERM', 'ESRCH']) {
+    const calls = [];
+    traces.push(calls);
+    const kill = t.mock.method(process, 'kill', (pid, signal) => {
+      calls.push([pid, signal]);
+      if (calls.length > 1 && code) throw Object.assign(new Error(code), { code });
+      return true;
+    });
+    const probe = (exe, args) => {
+      calls.push(args.at(-1).match(/GetProcessById\(\d+\)/)?.[0]);
+      return { status: 1 };
+    };
+    check(held, pid => lockProcess(pid, { ...winOptions, probe }), code === 'ESRCH' ? 'take' : undefined);
+    kill.mock.restore();
+  }
+  release(file);
+  assert.equal(fs.existsSync(file), false);
+  for (const calls of traces)
+    assert.deepEqual(calls, [[held.pid, 0], `GetProcessById(${held.pid})`, [held.pid, 0]]);
 });
 
 test('Windows holder probes share the launch wait budget', async t => {

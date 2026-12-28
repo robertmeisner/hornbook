@@ -5,10 +5,10 @@ import { TEST_TMP } from './temp-root.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
+import { laneCheck, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
 import { git } from './backlog-helpers.mjs';
 import { sweepLaneCheckTemps } from '../src/clean.mjs';
-import { lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
+import { ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
@@ -25,6 +25,11 @@ function check(mode) {
     const result = process.env.HB_TEST_RESULTS, id = 'app.mjs';
     const report = status => JSON.stringify([{id, status}]);
     const log = line => fs.appendFileSync(events, line + '\\n');
+    if (mode === 'pass') {
+      log('passed');
+      fs.writeFileSync(result, report('passed'));
+      process.exit(0);
+    }
     const clock = events + '.clock';
     const advance = seconds => fs.writeFileSync(clock, String(Number(fs.readFileSync(clock)) + seconds));
     if (process.argv[2]) {
@@ -167,26 +172,89 @@ fi
   assert.match(fs.readFileSync(path.join(p.project, result.checks[0].output), 'utf8'), /leaked Node process .*stopped\)/);
 });
 
+// Only the supervisor sees a synthetic group. Advance its clock past the cleanup deadline
+// on each listing, and never deliver a signal for the made-up member or its group.
+function fakeGroup(home, state) {
+  const preload = path.join(home, 'group.cjs');
+  fs.writeFileSync(preload, `
+    if (process.argv[1]?.endsWith('/heavy-check-run.mjs')) {
+      const fs = require('node:fs'), read = fs.readFileSync, list = fs.readdirSync;
+      const state = ${JSON.stringify(state)}, pid = '12345678';
+      const fields = read('/proc/self/stat', 'utf8').split(') ').pop().split(' ');
+      const stat = [pid, '(child)', state, 1, process.pid, ...fields.slice(3)].join(' ');
+      let now = 0;
+      performance.now = () => now;
+      fs.readdirSync = (dir, ...args) => {
+        if (dir !== '/proc') return list(dir, ...args);
+        now += 11000;
+        return state ? [String(process.pid), pid] : [String(process.pid)];
+      };
+      fs.readFileSync = (file, ...args) => file === '/proc/' + pid + '/stat' ? stat : read(file, ...args);
+      process.kill = (target, signal) => {
+        if ((target === -process.pid && signal === 'SIGTERM') || (target === Number(pid) && signal === 'SIGKILL')) return true;
+        process.exit(2);
+      };
+    }
+  `);
+  process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ');
+}
+
 test('unconfirmed cleanup keeps custody and survives a later sweep without bisect', liveOnly, t => {
-  const prior = process.env.HB_HEAVY_CHECKS;
-  process.env.HB_HEAVY_CHECKS = '1';
-  t.after(() => { process.env.HB_HEAVY_CHECKS = prior; });
-  const { prep, r, lines, events } = check('unconfirmed');
-  assert.equal(r.ok, false, lines);
-  assert.deepEqual(events, ['failure', 'retry']);
-  // DH-2350: the skipped bisect is said, with the file and the lane's base, and the verdict points to it.
-  const skipped = r.lines.filter((l) => l.startsWith('bisect not run:'));
-  assert.equal(skipped.length, 1, lines);
-  assert.ok(skipped[0].includes('app.mjs') && skipped[0].includes(prep.steps[0].base.slice(0, 12)), skipped[0]);
-  assert.equal(r.bisectSkipped?.file, 'app.mjs', lines);
-  assert.doesNotMatch(lines, /No single task is named by the failing output/);
-  assert.ok(fs.existsSync(path.join(lockDirectory(), 'slot-1.lock')), lines);
-  const wt = lines.match(/cleanup unconfirmed; worktree retained at (.+)/)?.[1];
-  assert.ok(wt, lines);
-  const dir = path.dirname(wt);
-  fs.writeFileSync(path.join(dir, 'owner.json'), JSON.stringify({ pid: 2147483647, host: 'gone' }));
-  sweepLaneCheckTemps(path.dirname(dir));
-  assert.ok(fs.existsSync(wt));
+  // Bun does not load NODE_OPTIONS preloads. The pending registry case needs no preload.
+  for (const state of process.versions.bun ? ['registry'] : ['registry', '', 'S', 'Z']) {
+    const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-cleanup-'));
+    const proc = path.join(home, 'proc');
+    fs.mkdirSync(proc);
+    const prior = process.env;
+    try {
+      process.env = { ...prior, HB_HOME: home, HB_TEST_PROC_ROOT: proc, HB_HEAVY_CHECKS: '1', TMPDIR: home };
+      delete process.env[ADMITTED_ENV];
+      delete process.env[CUSTODY_ENV];
+      const pending = state === 'registry';
+      if (!pending) fakeGroup(home, state);
+      const { p, prep, r, lines, events } = check(pending ? 'unconfirmed' : 'pass');
+      const status = laneStatus(p.project);
+      assert.equal(status.head, r.head);
+      assert.deepEqual(status.checkLines, r.lines);
+      assert.deepEqual(events, pending ? ['failure', 'retry'] : ['passed']);
+      assert.equal(r.bisect, undefined);
+      if (state !== 'Z') assert.doesNotMatch(lines, /--init|PID 1/);
+      const lock = path.join(lockDirectory(), 'slot-1.lock');
+      if (!state) {
+        assert.ok(r.ok, lines);
+        assert.equal(r.checks[0].exitCode, 0);
+        assert.doesNotMatch(lines, /cleanup unconfirmed|worktree retained/);
+        assert.ok(!fs.existsSync(lock));
+        continue;
+      }
+      assert.equal(r.ok, false, lines);
+      assert.equal(r.checks[0].exitCode, 1);
+      if (pending) {
+        // DH-2350: the skipped bisect is said, with the file and the lane's base, and the verdict points to it.
+        const skipped = r.lines.filter((l) => l.startsWith('bisect not run:'));
+        assert.equal(skipped.length, 1, lines);
+        assert.ok(skipped[0].includes('app.mjs') && skipped[0].includes(prep.steps[0].base.slice(0, 12)), skipped[0]);
+        assert.equal(r.bisectSkipped?.file, 'app.mjs', lines);
+        assert.doesNotMatch(lines, /No single task is named by the failing output/);
+      }
+      assert.ok(fs.existsSync(lock), lines);
+      const wt = lines.match(/cleanup unconfirmed; worktree retained at (.+)/)?.[1];
+      assert.ok(wt, lines);
+      const dir = path.dirname(wt);
+      fs.writeFileSync(path.join(dir, 'owner.json'), JSON.stringify({ pid: 2147483647, host: 'gone' }));
+      sweepLaneCheckTemps(path.dirname(dir));
+      assert.ok(fs.existsSync(wt));
+      assert.ok(fs.existsSync(lock));
+      if (state === 'Z') {
+        const group = JSON.parse(fs.readFileSync(lock)).supervisor.pid;
+        t.diagnostic(lines);
+        assert.match(lines, new RegExp('check group ' + group + ' .*exited children.*state Z.*PID 1.*container.*docker run --init'));
+      }
+    } finally {
+      process.env = prior;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  }
 });
 
 test('end-only failure keeps the completed suite exit code', () => {

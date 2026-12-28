@@ -115,7 +115,7 @@ test('profile account: the run environment carries the selected account, never t
   assert.equal(logins.length, 1);
   assert.deepEqual(directories, [launch.env.CODEX_HOME]);
   assert.equal(report.ok, true, report.lines.join('\n'));
-  assert.ok(report.lines.includes('Codex state directory: writable'));
+  assert.ok(report.lines.includes(`Codex state directory: ${process.platform === 'win32' ? 'unknown' : 'writable'}`));
 });
 
 // DH-2626: a second workflow of the release whose one step runs a saved command. No profile records a model for it.

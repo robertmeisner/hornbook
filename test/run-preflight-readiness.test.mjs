@@ -7,6 +7,7 @@ import test from 'node:test';
 import { parseArgs } from 'node:util';
 import { preflightReport, readRunInput, workflowSteps } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, estimateFromCosts } from '../src/build.mjs';
+import { codexState } from '../src/codex-state.mjs';
 import { agentAuth } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
 import { LIMITS_FILE } from '../src/limits.mjs';
@@ -21,6 +22,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const REPO = path.resolve(import.meta.dirname, '..');
 const plat = `${process.platform}-${process.arch}`;
+const accessibleState = process.platform === 'win32' ? 'unknown' : 'writable';
 const RELEASE = 'dev-harness-1.0.0';
 
 // Two renderings of the same one-node workflow: a mapped release writes provider/model next to the node, an unmapped
@@ -202,7 +204,7 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   const ready = report();
   assert.equal(ready.ok, true);
   assert.ok(ready.lines.includes('step plan: claude/claude-sonnet-5-5; Claude login present'));
-  assert.ok(ready.lines.includes('Codex state directory: writable'), ready.lines.join('\n'));
+  assert.ok(ready.lines.includes(`Codex state directory: ${accessibleState}`), ready.lines.join('\n'));
   assert.ok(ready.lines.includes('step write: codex/gpt-5-codex; local Codex login present'));
   assert.ok(ready.lines.includes('step check: claude/deepseek-flash; DEEPSEEK_API_KEY present'));
   assert.ok(ready.lines.includes('launch checks: Archon run-state checks unknown without an Archon process'));
@@ -237,6 +239,21 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   assert.ok(absent.lines.includes('unmet: Claude login is missing; run claude auth login'));
   assert.ok(absent.lines.includes('unmet: local Codex login is missing or unconfirmed; run codex login for this profile'));
   assert.ok(absent.lines.includes('unmet: DEEPSEEK_API_KEY is missing; set DEEPSEEK_API_KEY in the environment, not in a file'));
+});
+
+test('Windows Codex state stays unknown without creating a directory that cannot be removed', (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  t.mock.method(path, 'isAbsolute', path.win32.isAbsolute);
+  t.mock.method(fs, 'lstatSync', () => undefined);
+  t.mock.method(fs, 'statSync', () => ({ isDirectory: () => true }));
+  const access = t.mock.method(fs, 'accessSync', () => {});
+  const create = t.mock.method(fs, 'mkdtempSync', (prefix) => prefix + 'fixture');
+  t.mock.method(fs, 'rmdirSync', () => { throw Object.assign(new Error('denied'), { code: 'EPERM' }); });
+  assert.equal(codexState('C:/project', { CODEX_HOME: 'C:/codex' }), 'unknown');
+  assert.deepEqual(access.mock.calls.map((call) => call.arguments), [['C:/codex', fs.constants.W_OK | fs.constants.X_OK]]);
+  assert.equal(create.mock.callCount(), 0);
 });
 
 test('AC 9: an unmapped release takes each step provider from the file top level', async () => {
@@ -279,7 +296,7 @@ test('AC 9: an unmapped release takes each step provider from the file top level
     assert.ok(report.lines.includes('Codex network: untested'));
     assert.doesNotMatch(report.lines.join('\n'), /Claude login|private detail/);
   }
-  assert.ok(results[0].report.lines.includes('Codex state directory: writable'));
+  assert.ok(results[0].report.lines.includes(`Codex state directory: ${accessibleState}`));
   assert.ok(results[1].report.lines.includes('warning: Codex state directory: unwritable. Ask the operator to provide writable state for this profile.'));
   const absent = preflightReport(w.project, 'demo', { env: { HOME: w.home, USERPROFILE: w.home }, auth: agentAuth });
   assert.equal(absent.ok, false);

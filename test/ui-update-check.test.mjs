@@ -155,6 +155,7 @@ test('safe: one credential-free bounded https ls-remote', async (t) => {
     GIT_CONFIG_GLOBAL: rejectedGitConfig(t), GIT_CONFIG_PARAMETERS: "'url.git@github.com:.insteadof'='https://github.com/'",
     Git_Config_Count: 'invalid', Git_AskPass: 'prompt', Ssh_AskPass: 'prompt', Git_Allow_Protocol: 'file',
   };
+  let emptyConfig;
   for (const origin of ['https://github.com/acme/hb.git', 'git@github.com:acme/hb.git']) {
     const r = rig({ env, origin: () => origin });
     await r.tick(T0);
@@ -166,12 +167,13 @@ test('safe: one credential-free bounded https ls-remote', async (t) => {
     assert.equal(options.timeout, LOOKUP_MS);
     assert.equal(LOOKUP_MS, 10000);
     assert.equal(options.env.GIT_CONFIG_NOSYSTEM, '1');
-    assert.ok(options.env.GIT_CONFIG_GLOBAL);
-    if (origin.startsWith('https:')) {
+    if (!emptyConfig) {
+      emptyConfig = options.env.GIT_CONFIG_GLOBAL;
+      assert.ok(emptyConfig);
       const config = spawnSync(file, ['config', '--global', '--list'], { ...options, encoding: 'utf8' });
       assert.equal(config.status, 0, config.error?.message ?? config.stderr);
       assert.equal(config.stdout, '');
-    }
+    } else assert.equal(options.env.GIT_CONFIG_GLOBAL, emptyConfig);
     assert.equal(options.env.GIT_TERMINAL_PROMPT, '0');
     assert.equal(options.env.GIT_ALLOW_PROTOCOL, 'https');
     for (const name of ['GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'Git_Config_Count', 'Git_AskPass', 'Ssh_AskPass', 'Git_Allow_Protocol']) {

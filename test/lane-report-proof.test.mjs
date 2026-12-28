@@ -9,16 +9,19 @@ import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-hel
 import { preparedOnce } from './rewind.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
+process.env.REPORT_OPT_IN = '1';
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value));
 const readers = { guide: 'npm test -- test/guide-links.test.mjs', bun: 'npm test -- test/bun-files.test.mjs' };
 const reportOnly = { directory: 'docs/investigations', checks: readers };
+const omissions = { test: ['REPORT_OPT_IN'], guide: ['REPORT_OPT_IN'] };
 const pass = r => assert.equal(r.ok, true, r.lines.join('\n'));
 
 function prepare(whole) {
   const p = fixture({ base: {
     'package.json': JSON.stringify({ scripts: { test: 'node trace.cjs', 'test:quick': 'node trace.cjs quick', 'test:changed': 'node trace.cjs changed' } }),
     'trace.cjs': `const fs = require('fs');
+if (${!whole} && Object.hasOwn(process.env, 'REPORT_OPT_IN') !== ['setup', 'test/bun-files.test.mjs'].includes(process.argv[2])) process.exit(9);
 if (process.argv[2] === 'quick') {
   fs.writeFileSync(process.env.HB_TEST_RESULTS + '.expected', JSON.stringify(['test/q.test.mjs']));
   if (!process.env.REPORT_MISSING) fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'test/q.test.mjs', status: 'passed' }]));
@@ -36,6 +39,7 @@ fs.appendFileSync(process.env.LANE_CHECK_COUNTER, (process.argv[2] || 'full') + 
   assert.deepEqual(tiers.reportOnly, reportOnly);
   write(path.join(shared, 'check-tiers.json'), tiers);
   write(path.join(shared, 'checks.json'), tiers.full);
+  if (!whole) write(path.join(shared, 'host-check-omit-env.json'), omissions);
   write(path.join(shared, 'check-setup.json'), [process.execPath, 'trace.cjs', 'setup']);
   const trace = () => fs.readFileSync(process.env.LANE_CHECK_COUNTER, 'utf8').trim().split('\n');
   // Rollback reader: the fixture installs the unchanged claim-baseline backlog CLI.
@@ -70,21 +74,27 @@ const preparedFull = preparedOnce(() => prepare(false), { env: LANE_ENV });
 const prepared = (whole = false) => (whole ? prepare(true) : preparedFull());
 
 test('a landed full pass covers the base, only quick and report checks run fresh', () => {
-  const { p, project, current, trace, verified, base, lane, tiers } = prepared();
+  const { p, project, current, trace, verified, base, lane, tiers, shared } = prepared();
   const checked = laneCheck(project);
   pass(checked);
   const expected = ['setup', 'quick', 'test/guide-links.test.mjs', 'test/bun-files.test.mjs'];
   assert.deepEqual(trace(), expected);
   const { result } = read(current);
+  assert.equal(result.setup.execution.hostCheckOmitEnv, undefined);
   assert.deepEqual(result.reportBase, { lane, commit: base.head, release: 'test' });
   assert.ok(checked.lines.some(l => l.includes(lane) && l.includes(base.head)));
   assert.deepEqual(result.records.map(c => c.command), [tiers.quick.test, ...Object.values(readers)]);
   assert.equal(laneCheck(project).reused, true);
   assert.deepEqual(trace(), expected);
+  const policy = path.join(shared, 'host-check-omit-env.json');
+  write(policy, { test: ['OTHER'] });
+  assert.equal(reportProof(project, read(current), checked.head, 'test', closedLanes, true), null);
+  write(policy, omissions);
   pass(laneLand(project, { actor: COORD }));
   const receipt = receipts(p, 'DH-2', 'verify')[0];
   assert.deepEqual(receipt.reportBase, result.reportBase);
   assert.deepEqual(receipt.checks, result.records);
+  assert.deepEqual(receipt.checks[0].execution.hostCheckOmitEnv, omissions);
   verified('DH-1');
   verified('DH-2');
 });

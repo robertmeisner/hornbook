@@ -1,6 +1,6 @@
 # Hornbook guide: checks
 
-This page covers check tiers, lane cleanup in Linux containers, check setup, checks that fall silent, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
+This page covers check tiers, lane cleanup in Linux containers, check setup, offline landing checks, checks that fall silent, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
 
 ## Check tiers
 
@@ -26,7 +26,7 @@ Optionally configure `checkTiers` in `hornbook.json`:
 
 **Quick proof in a lane.** Every quick command must pass directly: exit 0, within its time limit, with no rerun alone recovering it. It then proves its part in one of three ways. A command that writes neither a plan nor results, such as a lint or typecheck, proves it by passing. A test command that writes no plan proves it with a nonempty results list at `HB_TEST_RESULTS`, in the format below, whose every entry passed. A test command may also write its intended test IDs to `<HB_TEST_RESULTS>.expected` before testing, as a nonempty JSON array of unique strings such as `["test/a.test.mjs"]`; its results must then report exactly those IDs, all passed. A skipped command, a solo recovery, a plan without results, an unreadable plan or results file, an empty results list, a duplicate ID or an entry that did not pass leaves the tier unproved. The withheld line names the quick check, as `quick tier <name>:`, and the missing or unreadable file, relative to the project.
 
-Within that lane check, the lane supplies `HB_QUICK_PASS_TREE` only to `afterFix` commands while the release, check contract, first merge base and clean candidate commit and tree still match. Each command starts anyway. Its lane line says whether the lane supplied proof or why it withheld it. A command that sees its current tree ID may omit the quick selection while keeping every independently selected test. Otherwise run the usual selection. Projects can ignore the signal. It never replaces whole-suite evidence, and this repository ignores it in a lane, where it runs the whole suite except [3D world tests](../testing.md#the-3d-world-tests) that nothing in the change concerns.
+Within that lane check, the lane supplies `HB_QUICK_PASS_TREE` only to `afterFix` commands while the release, check contract, first merge base and clean candidate commit and tree still match. Each `afterFix` command must also omit the same [environment variables](#offline-landing-checks) as every quick command. If the sets differ, that command runs without quick proof. Its lane line says whether the lane supplied proof or why it withheld it. A command that sees its current tree ID may omit the quick selection while keeping every independently selected test. Otherwise run the usual selection. Projects can ignore the signal. It never replaces whole-suite evidence, and this repository ignores it in a lane, where it runs the whole suite except [3D world tests](../testing.md#the-3d-world-tests) that nothing in the change concerns.
 
 For early lane retries, start a fresh `<HB_TEST_RESULTS>.live` array for each command and replace it with a snapshot in the same format as files finish. Publish the final array at `HB_TEST_RESULTS` only after completion. An interruption leaves no final list. Live results alone never permit recovery. Each full check receives an absolute `HB_TEST_RESULTS` path to a fresh file. The project's full check should write a JSON array of unique objects such as `[{"id":"test identity","status":"passed"}]`, with nonempty stable identities and status `passed` or `failed`. When a command finds nothing to run, it writes an empty list (`[]`) to `HB_TEST_RESULTS` so the final gate can accept the result. Missing, invalid or duplicate results are unavailable evidence.
 
@@ -128,6 +128,34 @@ if (!existsSync('node_modules')) {
 This assumes the worktrees are on the same filesystem and that `node_modules` is ignored by the pattern `node_modules` or `/node_modules`, with no trailing slash: Git treats the link as a file, so `node_modules/` does not match it, the setup would leave the worktree dirty. Running `checks` directly can still execute setup and checks: it prints `checks key none` and records `key: null`, which cannot be reused. Task completion (`implement-complete`) and post-fix gates still require a clean, current tree. If your `.gitignore` uses the trailing-slash form, change it or add the link name to `.git/info/exclude`. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
 
 A check or `checkSetup` can also run a script a domain harness ships in a skills component; see [Checking a domain harness before tagging](customising.md#checking-a-domain-harness-before-tagging) for its installed path and for projects that disable or replace that component.
+
+## Offline landing checks
+
+Suppose your shell enables a service with `DEMO_SERVICE`. Your offline check should see that variable as absent, even when it has an empty value. A second check needs to inherit it. In a project without tiers, put these settings in `hornbook.json` and use your own check commands.
+
+```json
+{
+  "checks": {
+    "offline": "node scripts/check-offline.mjs",
+    "other": "node scripts/check-other.mjs"
+  },
+  "hostCheckOmitEnv": {
+    "offline": ["DEMO_SERVICE"]
+  }
+}
+```
+
+Run `hb build --bump patch` and then `hb apply` to activate the change in an existing project. On a prepared lane, run `hb lane check --json`. Find the check named `offline` in `checks` and look for `execution.hostCheckOmitEnv.offline` with the list `["DEMO_SERVICE"]`. The host keeps the map in its JSON records beside the logs under `.hornbook/integration/host-checks/<lane-or-run>/`. Only the check's own entry applies.
+
+Names are visible in records and verify receipts. Supply names only and keep secrets out of names and commands. The map records no values. Programs can still print values to their logs or contact the network.
+
+Use exact check names from `checks`, or, with tiers, from `checkTiers.quick`, `afterFix`, `full` or `reportOnly.checks`. One entry covers that name in every tier. The last layer that sets the map replaces it in full. An empty map `{}` clears inherited rules. Without a rule, including on older releases, checks inherit their usual environment.
+
+Each list must contain at least one variable name. Use ASCII letters, digits and underscores, starting with a letter or underscore. Windows ignores case for variable names. Other systems match the spelling exactly. Hornbook protects `HB_*`, `GIT_CONFIG_*`, `GIT_LFS_SKIP_SMUDGE`, `PATH`, `PATHEXT`, `COMSPEC`, `SYSTEMROOT`, `SYSTEMDRIVE`, `WINDIR`, `HOME`, `HOMEDRIVE`, `HOMEPATH`, `USERPROFILE`, `TEMP`, `TMP`, `TMPDIR`, `BUN_BE_BUN`, `NODE_OPTIONS` and `NODE_V8_COVERAGE`, regardless of case.
+
+The lane uses the release selected for its check. Single-task integration uses the release pinned at launch. A named check keeps its rule for live and later retries, including comparisons at the lane base, each merge and the integration target. An earlier checkout need not contain the setting. The rule leaves your shell, unrelated checks, standalone probes of changed test files, setup, Git, workflow gates, groom baselines, manual commands and release checks alone.
+
+A retained host pass must match the omission map. A reviewed build cannot prove host omissions, so a rule on any full check makes the host run checks even for [one unchanged task](parallel.md#integrating-several-tasks-in-one-batch).
 
 ## Checks that fall silent
 

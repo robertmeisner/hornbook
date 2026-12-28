@@ -25,6 +25,7 @@ function check(mode) {
     const result = process.env.HB_TEST_RESULTS, id = 'app.mjs';
     const report = status => JSON.stringify([{id, status}]);
     const log = line => fs.appendFileSync(events, line + '\\n');
+    if (['repeat', 'end-only'].includes(mode) && Object.hasOwn(process.env, 'LANE_CHECK_COUNTER')) log(process.argv[2] ? 'solo probe' : 'suite probe');
     if (mode === 'pass') {
       log('passed');
       fs.writeFileSync(result, report('passed'));
@@ -74,6 +75,7 @@ function check(mode) {
   `);
   const full = { test: `"${process.execPath}" "${script}"` };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
+  if (['repeat', 'end-only'].includes(mode)) fs.writeFileSync(path.join(shared, 'host-check-omit-env.json'), JSON.stringify({ test: ['LANE_CHECK_COUNTER'] }));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, script, '{test}'] }));
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
@@ -261,9 +263,10 @@ test('unconfirmed cleanup keeps custody and survives a later sweep without bisec
 });
 
 test('end-only failure keeps the completed suite exit code', () => {
-  const { r, lines } = check('end-only');
+  const { r, lines, events } = check('end-only');
   assert.match(lines, /bisected: app.mjs .*DH-2/);
   assert.equal(r.checks[0].exitCode, 2);
+  assert.ok(events.includes('retry') && !events.some(e => e.endsWith('probe')), events.join(', '));
 });
 
 test('SIGTERM stops the suite and the held live retry before its deadline', liveOnly, async () => {

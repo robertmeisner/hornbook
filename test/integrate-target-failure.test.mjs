@@ -19,13 +19,14 @@ const { results, flaky = [] } = JSON.parse(process.env.FAKE_SUITE || '{}');
 for (const id of flaky) { fs.mkdirSync(path.dirname(id), { recursive: true }); fs.writeFileSync(id, process.env.FAKE_FLAKY_TEXT); }
 if (results && process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify(results));
 console.log('suite says: Error: the suite is red');
+console.log('suite probe', Object.hasOwn(process.env, 'FAKE_CHECK_COUNTER'));
 process.exit(1);
 `;
 // A file that, run alone, logs its run and fails when FAKE_ALONE_FAIL is 1, or is 'candidate' and the task's change is present.
 const FLAKY_TEXT = `import fs from 'node:fs';
 const id = ${JSON.stringify(FLAKY)}, mode = process.env.FAKE_ALONE_FAIL;
 const status = mode === '1' || (mode === 'candidate' && fs.existsSync(${JSON.stringify(OWN)})) ? 'failed' : 'passed';
-fs.appendFileSync(process.env.FAKE_ALONE_LOG, JSON.stringify({ id, cwd: process.cwd() }) + '\\n');
+fs.appendFileSync(process.env.FAKE_ALONE_LOG, JSON.stringify({ id, cwd: process.cwd(), probe: Object.hasOwn(process.env, 'FAKE_CHECK_COUNTER') }) + '\\n');
 fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id, status }]));
 process.exit(status === 'passed' ? 0 : 1);
 `;
@@ -33,8 +34,8 @@ const hostCheck = `node "${fixedFile('target-suite.cjs', SUITE).replaceAll('\\',
 // A setup that passes at the candidate and fails at the target, where the task's change is absent.
 const targetSetupFails = ['node', '-e', `process.exit(require('fs').existsSync(${JSON.stringify(OWN)}) ? 0 : 5)`];
 
-function prepared({ checkSetup, onTarget = true } = {}) {
-  const p = fixture({ hostCheck, tiers: true, ...(checkSetup && { checkSetup }) });
+function prepared({ checkSetup, onTarget = true, hostCheckOmitEnv } = {}) {
+  const p = fixture({ hostCheck, tiers: true, hostCheckOmitEnv, ...(checkSetup && { checkSetup }) });
   const st = useArchon(p);
   Object.assign(process.env, { FAKE_ALONE_LOG: path.join(st.state, 'alone.jsonl'), FAKE_FLAKY_TEXT: FLAKY_TEXT });
   if (onTarget) {
@@ -77,7 +78,7 @@ const tmpWorktrees = (p) => git(p.project, 'worktree', 'list', '--porcelain').sp
   .map((l) => l.slice(9)).filter((w) => path.basename(path.dirname(w)).startsWith('hb-integrate-'));
 
 test('a file that fails alone on the candidate and on the target', async () => {
-  const p = prepared();
+  const p = prepared({ hostCheckOmitEnv: { test: ['FAKE_CHECK_COUNTER'] } });
   const result = await refused(p, '1'), { j, target, record } = result;
   speaks(result, 'suite says: Error: the suite is red', p);
   assert.equal(j.target, target);
@@ -91,6 +92,9 @@ test('a file that fails alone on the candidate and on the target', async () => {
   assert.deepEqual(runs.map((x) => x.id), [FLAKY, FLAKY]);
   assert.notEqual(runs[0].cwd, runs[1].cwd);
   assert.deepEqual(tmpWorktrees(p), []);
+  const suite = fs.readFileSync(path.join(p.project, record.output), 'utf8').match(/suite probe (\w+)/);
+  assert.ok(process.env.FAKE_CHECK_COUNTER);
+  assert.deepEqual([suite?.[1], ...runs.map(x => x.probe)], ['false', false, false]);
 });
 
 test('a file that passes alone on the target, or that the target does not contain', async () => {

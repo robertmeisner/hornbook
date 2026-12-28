@@ -13,6 +13,7 @@ import { bareFileName, exists, readJson, writeJson } from './util.mjs';
 import { builderRoot } from './identity.mjs';
 import { toolBinPath } from './tools.mjs';
 import { agentPoolProblem } from './agent-pool.mjs';
+import { validateHostCheckOmitEnv } from './host-check-env.mjs';
 
 const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules', 'worlds']);
 const GIT = 'git:';
@@ -681,6 +682,7 @@ export function validate(m, MANIFEST = 'the manifest') {
     }
   }
   if (m.checkTiers !== undefined) validateTiers(m.checkTiers, fail);
+  validateHostCheckOmitEnv(m, fail);
   if (m.checkLimitSeconds !== undefined && !(typeof m.checkLimitSeconds === 'number' && m.checkLimitSeconds > 0)) fail('checkLimitSeconds must be a positive number of seconds');
   if (m.checkQuietSeconds !== undefined) validateQuiet(m, fail);
   if (m.release !== undefined) checkRelease(m.release, fail);

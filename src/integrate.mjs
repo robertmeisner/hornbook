@@ -22,6 +22,7 @@ import { builderRoot, startEnv } from './identity.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, NEVER_STARTED_MS, routeId, runHomeFor, runRoute, taskScript, verifyRun, withRunHome } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
+import { hostCheckEnv, validateHostCheckOmitEnv } from './host-check-env.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { dropBacklog } from './task-reads.mjs';
@@ -218,6 +219,24 @@ const rolesOf = (show) => (show.roles ? [...show.roles.coordinator.actors, ...sh
 export const leadsText = ({ roles, meta }) => `coordinator (${(roles ? roles.coordinator.holder : meta?.coordinator) || 'none'}) or PO (${(roles ? roles.po.holder : meta?.po) || 'none'})`;
 
 export const checksOf = (project, release) => readJson(sharedWorkflowFile(releasePath(project, release), 'checks.json'), {});
+
+// Older releases have no map. A damaged one must never silently restore inherited settings.
+function omissionsOf(project, release) {
+  const shared = sharedWorkflowFile(releasePath(project, release), '');
+  const file = path.join(shared, 'host-check-omit-env.json');
+  let hostCheckOmitEnv;
+  try {
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })) return;
+    hostCheckOmitEnv = readJson(file);
+  } catch {
+    throw new Error(`release ${release}: cannot read hostCheckOmitEnv`);
+  }
+  validateHostCheckOmitEnv({
+    hostCheckOmitEnv, checks: checksOf(project, release), checkTiers: readJson(path.join(shared, 'check-tiers.json'), null),
+  }, message => { throw new Error(`release ${release}: ${message}`); });
+  if (Object.keys(hostCheckOmitEnv).length) return hostCheckOmitEnv;
+}
+
 export const setupOf = (project, release) => {
   const file = sharedWorkflowFile(releasePath(project, release), 'check-setup.json');
   if (!fs.existsSync(file)) return null;
@@ -295,6 +314,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const waits = toolWaits(project, { target, head: d.reviewedHead, release: readJson(path.join(releasePath(project, release), 'release.json'), null) });
     if (waits.length) throw new Refusal('tool-not-installed', `${task}: ${waits.map(toolWaitLine).join('; ')}; launch again once it is installed`);
     const checks = checksOf(project, release);
+    const hostCheckOmitEnv = omissionsOf(project, release);
     const checkSetup = setupOf(project, release);
     if (!validSetup(checkSetup)) throw new Refusal('no-checks', `release ${release} has malformed checkSetup`);
     if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks, so the host has nothing to re-run before it updates ${integration}; ${NO_CHECK_FINISHED}`);
@@ -315,6 +335,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const j = {
       v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
       ledger: show.ledger, integration, route: routeId(route), target, release, workflow: INTEGRATE, checks, checkSetup, fastLaneDigest: d.fastLane?.digest ?? null,
+      ...(hostCheckOmitEnv && { hostCheckOmitEnv }),
       ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
@@ -496,6 +517,8 @@ const hook = (point, cwd) => {
 export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, checkSetup = null, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } }, digest = (file) => { try { return sha256(fs.readFileSync(file)); } catch { return null; } } }) {
   if (tiers && JSON.stringify(tiers.full) !== JSON.stringify(checks)) return null;
   const list = Object.entries(checks ?? {}), key = checksKey(tree, tiers ? { tier: 'full', contract: tiers } : checks, release);
+  // Workflow gates inherit the shell. Their passes cannot prove a host-only omission.
+  if (!execution || list.some(([name]) => Object.hasOwn(execution.hostCheckOmitEnv ?? {}, name))) return null;
   if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
   const lines = String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/);
   const chain = lines.some((line) => line.startsWith(`checks key ${key} reused from `));
@@ -539,11 +562,16 @@ export function quietLimit(project, release, name) {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
-// The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
-// rule sourceChecks() applies, so a groom gate can hold a reused check to it.
+// Acceptance commands also use the runtime and limit, without any landing policy.
 export function checkExecution(project, release) {
   const limitSeconds = checkLimit(project, release);
   return limitSeconds === null ? null : { node: nodeVersion(), platform: process.platform, arch: process.arch, limitSeconds };
+}
+
+export function landingExecution(project, release) {
+  const runtime = checkExecution(project, release);
+  const hostCheckOmitEnv = omissionsOf(project, release);
+  return runtime && hostCheckOmitEnv ? { ...runtime, hostCheckOmitEnv } : runtime;
 }
 
 // The one-minute load a check ran under, for its failure text (DH-1452): one decimal, none when the record holds none.
@@ -564,7 +592,7 @@ export const hostCheckRecord = (fields) => ({
 // host checks. The review, task and release pins below hold a fast-lane task to the same evidence. A reviewed build that
 // is not reused is named with one fixed reason (DH-2737), by console.error because a finish may run outside withProgress;
 // `quiet` leaves that line out. hb lane asks the same rule for a lane of one task (DH-2738).
-export function sourceChecks(project, j, candidate, { quiet = false } = {}) {
+export function sourceChecks(project, j, candidate, { quiet = false, execution } = {}) {
   let why = null;
   try {
     const release = releasePath(project, j.release);
@@ -588,7 +616,7 @@ export function sourceChecks(project, j, candidate, { quiet = false } = {}) {
       // A passed build gives its worktree back, so a missing one leaves the decision to the check records.
       const wtHead = exists(record.workingPath) ? git(record.workingPath, 'rev-parse', 'HEAD') : null;
       if (wtHead && (!wtHead.ok || wtHead.stdout.trim() !== j.reviewedHead)) { why = "the build's worktree is not at the reviewed commit"; continue; }
-      const execution = checkExecution(project, j.release);
+      if (execution === undefined) execution = landingExecution(project, j.release);
       // Under checkSetup only records carrying the run's intact successful setup proof are reused (DH-1576).
       const reused = execution && integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution, checkSetup: j.checkSetup ?? null });
       if (reused) return reused;
@@ -632,7 +660,7 @@ export const admittedEnv = (holder, note = null) => holds(holder) ? { [ADMITTED_
 // DH-2693: with `limitSeconds` the supervisor ends a check that runs longer; the result then says timedOut and never passes.
 // DH-2909: with `quietSeconds` it ends one that prints nothing for that long too; `quiet` then holds the seconds and the
 // text of the picture the supervisor left beside the handoff, null when it could not.
-export function runHostCheck(command, { cwd, project, run, env = process.env, slot = null, wait: withWait = true, watch, limitSeconds, quietSeconds, kind = 'landing', then = (result) => result }) {
+export function runHostCheck(command, { cwd, project, run, env = process.env, name, hostCheckOmitEnv, slot = null, wait: withWait = true, watch, limitSeconds, quietSeconds, kind = 'landing', then = (result) => result }) {
   dropBacklog();
   const holder = slot ?? acquireHeavyCheckSync({ project, run, env, kind });
   const wait = withWait ? admissionOf(holder) : null;
@@ -645,6 +673,8 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
   const t = performance.now();
   let status = 1;
   try {
+    // Admission used the original environment. The supervisor also hands this copy to live retries.
+    env = hostCheckEnv(env, hostCheckOmitEnv, name);
     if (process.platform === 'linux') {
       env = { ...env };
       delete env[CUSTODY_ENV];
@@ -697,6 +727,9 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
   }
 }
 
+// Setup has no originating check. Its proof covers the runtime and limit alone.
+const setupExecution = ({ hostCheckOmitEnv, ...runtime }) => runtime;
+
 // The existing bounded setup supervisor, also used by lane checks. Raw output travels with the check records.
 export function keptHostSetup(project, run, { command, cwd, candidate, execution, env = process.env }) {
   dropBacklog();
@@ -708,7 +741,7 @@ export function keptHostSetup(project, run, { command, cwd, candidate, execution
   const result = readJson(resultFile, null), output = stateRel(project, `integration/host-checks/${run}/${id}.log`);
   const bytes = Buffer.from(`${res.stdout ?? ''}${res.stderr ?? ''}`);
   fs.writeFileSync(path.join(project, output), bytes, { flag: 'wx' });
-  const setup = { command, candidate, execution, exitCode: res.error ? 1 : result?.status ?? 1, timedOut: result?.timedOut === true, cleanupConfirmed: result?.cleanupConfirmed === true, durationMs: Math.round(performance.now() - t), output, outputSha256: sha256(bytes) };
+  const setup = { command, candidate, execution: setupExecution(execution), exitCode: res.error ? 1 : result?.status ?? 1, timedOut: result?.timedOut === true, cleanupConfirmed: result?.cleanupConfirmed === true, durationMs: Math.round(performance.now() - t), output, outputSha256: sha256(bytes) };
   fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(setup, null, 2)}\n`, { flag: 'wx' });
   if (setup.cleanupConfirmed) fs.rmSync(resultFile, { force: true });
   return setup;
@@ -721,7 +754,7 @@ const hostLog = (project, run) => new RegExp(`^${stateName(project).replace('.',
 export function keptSetup(project, run, setup, { command, candidate, execution }) {
   if (command === null) return !setup;
   if (!validSetup(command) || !setup || JSON.stringify(setup.command) !== JSON.stringify(command)
-    || setup.candidate !== candidate || JSON.stringify(setup.execution) !== JSON.stringify(execution)
+    || setup.candidate !== candidate || JSON.stringify(setup.execution) !== JSON.stringify(setupExecution(execution))
     || setup.exitCode !== 0 || setup.timedOut || setup.cleanupConfirmed !== true
     || !Number.isFinite(setup.durationMs) || setup.durationMs < 0
     || typeof setup.output !== 'string' || !hostLog(project, run).test(setup.output)) return false;
@@ -762,7 +795,7 @@ export function coverageDigest(results) {
 // or afterFix record (DH-1455, DH-2341).
 // DH-1797: `slot` and `wait` pass through to runHostCheck, for checks run under a slot their caller holds.
 export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null, bindResults = false, slot = null, watch, wait = true }) {
-  return runHostCheck(command, { cwd, project, run, env, slot, watch, wait, limitSeconds: execution?.limitSeconds, quietSeconds: release && quietLimit(project, release, name), then: ({ progress, exitCode, timedOut, quiet: silent, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
+  return runHostCheck(command, { cwd, project, run, env, name, hostCheckOmitEnv: execution?.hostCheckOmitEnv, slot, watch, wait, limitSeconds: execution?.limitSeconds, quietSeconds: release && quietLimit(project, release, name), then: ({ progress, exitCode, timedOut, quiet: silent, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
     const { folder, id, output } = keepOutput(project, run, outputBytes);
     const picture = silent?.text ? output.replace(/\.log$/, '.quiet.txt') : null, quiet = silent && { seconds: silent.seconds, picture };
     if (picture) fs.writeFileSync(path.join(project, picture), silent.text, { flag: 'wx' });
@@ -799,12 +832,11 @@ export function keptRecord(project, run, c, { command, candidate, execution }) {
 }
 
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
-function hostChecks(project, at, candidate) {
+function hostChecks(project, at, candidate, execution) {
   const { j } = at;
   if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks; ${NO_CHECK_FINISHED}`, at);
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
   if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
-  const execution = checkExecution(project, j.release);
   const env = runGitEnv(project, j.release);
   const wt = path.join(markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-'))), 'wt');
   const added = run('git', ['worktree', 'add', '-q', '--detach', wt, candidate], { cwd: project, allowFail: true, env });
@@ -825,7 +857,7 @@ function hostChecks(project, at, candidate) {
     const singleTest = singleTestOf(project, j.release), folder = path.resolve(dir(project), 'host-checks', j.run);
     // DH-1420: the file that still fails alone runs once alone at the pinned target, in a worktree made on first need. A
     // file the target lacks, a target that cannot run it or a pass there leaves the record as it is; the verdict never reads it.
-    const atTarget = (rec, results, admitted) => {
+    const atTarget = (rec, results, retryEnv) => {
       const id = rec.failedAlone;
       if (!run('git', ['cat-file', '-e', `${j.target}:${id}`], { cwd: project, allowFail: true }).ok) return rec;
       if (target.wt === undefined) {
@@ -841,7 +873,7 @@ function hostChecks(project, at, candidate) {
         } else target.ready = !!target.wt;
       }
       if (!target.ready) return rec;
-      const r = soloRun(project, j.run, id, { results, singleTest, cwd: target.wt, execution, keepOutput, env: { ...env, ...admitted } });
+      const r = soloRun(project, j.run, id, { results, singleTest, cwd: target.wt, execution, keepOutput, env: retryEnv });
       return r.passed || r.timedOut ? rec : { ...rec, targetFailure: { id, target: j.target, durationMs: r.durationMs, output: r.output, outputSha256: r.outputSha256 } };
     };
     return Object.entries(j.checks).map(([name, command], index) => {
@@ -850,8 +882,9 @@ function hostChecks(project, at, candidate) {
       const settle = (rec, admitted) => {
         let log;
         try { log = fs.readFileSync(path.join(project, rec.output), 'utf8'); } catch { return rec; }
-        const out = rerunAlone(project, j.run, rec, { results, singleTest, cwd: wt, execution, notes: [], log, keepOutput, env: { ...env, ...admitted } });
-        return out.exitCode !== 0 && out.failedAlone ? atTarget(out, results, admitted) : out;
+        const retryEnv = hostCheckEnv({ ...env, ...admitted }, execution.hostCheckOmitEnv, name);
+        const out = rerunAlone(project, j.run, rec, { results, singleTest, cwd: wt, execution, notes: [], log, keepOutput, env: retryEnv });
+        return out.exitCode !== 0 && out.failedAlone ? atTarget(out, results, retryEnv) : out;
       };
       return integrationProgress(`check ${index + 1}`, () => keptHostCheck(project, j.run, {
         name, command, cwd: wt, candidate, execution, setup: j.hostSetup,
@@ -1006,10 +1039,12 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     // A retry of the same candidate reuses the passed host checks the journal holds (DH-697). keptPass compares the
     // release's check commands with the launch pins again and each retained log with its recorded hash; when the
     // commands differ nothing is reused and hostChecks refuses checks-altered.
-    const kept = keptPass(project, j.run, j.hostChecks, { checks: j.checks, candidate, release: j.release, execution: checkExecution(project, j.release) }) ? j.hostChecks : null;
-    const reused = kept ?? sourceChecks(project, j, candidate);
+    const execution = landingExecution(project, j.release);
+    if (JSON.stringify(execution?.hostCheckOmitEnv) !== JSON.stringify(j.hostCheckOmitEnv)) fail('checks-altered', `the hostCheckOmitEnv of release ${j.release} differs from the one pinned at launch`);
+    const kept = keptPass(project, j.run, j.hostChecks, { checks: j.checks, candidate, release: j.release, execution }) ? j.hostChecks : null;
+    const reused = kept ?? sourceChecks(project, j, candidate, { execution });
     if (reused) integrationProgress(kept ? 'reused retained host checks' : 'reused source checks');
-    const checks = reused ?? hostChecks(project, at, candidate);
+    const checks = reused ?? hostChecks(project, at, candidate, execution);
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     const onTarget = (c) => (c.targetFailure ? `; ${c.targetFailure.id} also fails alone on ${j.integration} at ${c.targetFailure.target.slice(0, 12)}, so the target needs the fix` : '');

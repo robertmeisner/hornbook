@@ -16,7 +16,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { lockFingerprint } from './resolve.mjs';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
-import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, leadsText, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, sourceChecks, targetLock, targetTip, withLock } from './integrate.mjs';
+import { admittedEnv, atLoad, landingExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, leadsText, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, sourceChecks, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
 import { freshChecks, quickCoverage, reportProof, tierDigest } from './lane-report-proof.mjs';
 import { landingOrder, renumberMerge, sequencesAt } from './lane-numbers.mjs';
@@ -37,6 +37,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { failureReason, shortReason } from './failure-reason.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
+import { hostCheckEnv, hostCheckOmissions } from './host-check-env.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { dropBacklog } from './task-reads.mjs';
@@ -572,7 +573,7 @@ function forecast(project, lane, tip) {
   const candidate = head(lane), release = readActive(project).release;
   let tiers, passed = false;
   try { tiers = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {}); } catch { /* unreadable tiers have no short route */ }
-  try { passed = reusable(project, lane, candidate, release, checkExecution(project, release), tip); } catch { /* hb lane check names what it cannot read */ }
+  try { passed = reusable(project, lane, candidate, release, landingExecution(project, release), tip); } catch { /* hb lane check names what it cannot read */ }
   if (!passed) {
     lane.selection = selectChecks(project, lane, { candidate, release, tiers, tip, closed: closedLanes }).selection;
     save(project, lane);
@@ -671,7 +672,7 @@ const fromBuild = (result) => !!result?.records?.length && result.records.every(
 function lanePass(project, lane, candidate, release, execution) {
   const { result } = lane;
   // The build's evidence is proven again each time, and quietly: the caller says what it means.
-  if (fromBuild(result)) return isDeepStrictEqual(buildChecks(project, lane, candidate, release, { quiet: true }), result.records);
+  if (fromBuild(result)) return isDeepStrictEqual(buildChecks(project, lane, candidate, release, { quiet: true, execution }), result.records);
   if (result.reportBase) return !!reportProof(project, lane, candidate, release, closedLanes, true);
   return Array.isArray(result.records) && !result.records.some(c => c?.timing?.tier === 'report')
     && keptPass(project, lane.id, result.records, { checks: result.checks, candidate, release, execution });
@@ -743,7 +744,7 @@ export function laneCheck(project, request = null) {
       if (!list.length || list.some(([, c]) => typeof c !== 'string' || !c.trim())) throw new Error(`release ${release} configures no checks, or an empty one; the lane has nothing to run; ${NO_CHECK_FINISHED}`);
       const checkSetup = setupOf(project, release);
       if (!validSetup(checkSetup)) throw new Error(`release ${release} has malformed checkSetup`);
-      const execution = checkExecution(project, release);
+      const execution = landingExecution(project, release);
       if (!execution) throw new Error(`release ${release} has no valid check limit`);
       const env = runGitEnv(project, release);
       // DH-3013: only the pump sets it, for the check of an early landing; no check inherits it.
@@ -768,7 +769,7 @@ export function laneCheck(project, request = null) {
         const reusedSensitive = loadSensitiveOf(lane.result.records);
         return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; ${landNext(lane)}`] };
       }
-      const built = buildChecks(project, lane, candidate, release);
+      const built = buildChecks(project, lane, candidate, release, { execution });
       if (built) {
         lane.selection = reusedSelection(built[0], candidate, release);
         lines.push(selectionLine(lane.selection), `the build's checks stand for the lane head ${short(candidate)}; ${landNext(lane)}`);
@@ -823,7 +824,7 @@ export function laneCheck(project, request = null) {
           try {
             if (readActive(project).release !== release || !isDeepStrictEqual(readJson(tiersFile), tiers)
               || !isDeepStrictEqual(checksOf(project, release), checks) || !isDeepStrictEqual(setupOf(project, release), checkSetup)
-              || !isDeepStrictEqual(checkExecution(project, release), execution)) return 'check contract changed';
+              || !isDeepStrictEqual(landingExecution(project, release), execution)) return 'check contract changed';
             // A lane with no merge has no first merge to prove.
             const [head, current, parent] = out(wt, 'rev-parse', 'HEAD', 'HEAD^{tree}', ...(steps.length ? [`${steps[0].merge}^1`] : [])).split('\n');
             if (head !== candidate || !current || (tree && current !== tree)) return 'HEAD or tree changed';
@@ -845,14 +846,14 @@ export function laneCheck(project, request = null) {
         // task is, with the count in `reproduced` for its bisected: line only.
         // DH-2802: a file that also passed where it failed, at the base or on the lane head (its last merge), names no task
         // and carries `unsteady`, its passed and all runs alone there; `ranAlone` holds one line per run that gave an answer.
-        const bisectOf = (file, admitted) => {
+        const bisectOf = (file, admitted, checkEnv = env) => {
           // The run's output, with whether it failed; null where the file is missing at the commit.
           const at = (commit, task) => {
             // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
             const co = run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env });
             if (!co.ok) throw new Error(`cannot check out ${short(commit)}: ${String(co.stderr || co.stdout || '').trim().split('\n').pop() || 'git checkout failed'}`);
             if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return null;
-            const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } });
+            const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...checkEnv, ...admitted } });
             // Only a run that reports the file failed counts; a timeout or a run that listed nothing proves no failure (DH-2350).
             if (!r.passed && !repeatFailure(r)) throw new Error(`the run of ${file} alone at ${short(commit)} ${r.timedOut ? 'timed out' : `exited ${r.exitCode ?? 'without a status'} and listed no failure`}; output ${r.output}`);
             ranAlone.push(`  run alone: ${file} at ${task ? `the merge of ${task}` : "the lane's base"} (${short(commit)}): ${r.passed ? 'passed' : 'failed'} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`);
@@ -916,9 +917,10 @@ export function laneCheck(project, request = null) {
                 return rec;
               }
               if (report) return rec;
-              const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, progress, env: { ...cmdEnv, ...admitted } });
+              const retryEnv = hostCheckEnv(cmdEnv, execution.hostCheckOmitEnv, name);
+              const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, progress, env: { ...retryEnv, ...admitted } });
               // A failed check ends the checks, so at most one settle bisects.
-              if (out.failedAlone && singleTest && !k && steps.length > 1) bisectOf(out.failedAlone, admitted);
+              if (out.failedAlone && singleTest && !k && steps.length > 1) bisectOf(out.failedAlone, admitted, hostCheckEnv(env, execution.hostCheckOmitEnv, name));
               return out;
             },
           });
@@ -1026,11 +1028,16 @@ export function laneCheck(project, request = null) {
           if (failure !== null) { records.push(r); quickFailed = true; break; }
           if (r.timing?.wholeSuite && Object.hasOwn(checks, name)) quickWhole.set(name, r);
         }
+        const omissions = name => hostCheckOmissions(execution.hostCheckOmitEnv, name);
         for (const [name, command] of !report && failure === null ? afterFix : []) {
           if (quickWhole.has(name)) { lines.push(`changed check ${name}: the quick tier ran the whole check; not run again`); continue; }
           withheld ??= proofProblem();
-          lines.push(`changed check ${name}: quick proof ${withheld ? 'withheld: ' + withheld : 'supplied'}`);
-          changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: base, ...(!withheld && { HB_QUICK_PASS_TREE: tree }) }));
+          // The tree proves the whole quick tier, but each recipient can require different omissions.
+          const required = omissions(name);
+          const mismatch = quick.find(([check]) => !isDeepStrictEqual(omissions(check), required));
+          const reason = withheld ?? (mismatch && `quick tier ${mismatch[0]}: different environment omissions`);
+          lines.push(`changed check ${name}: quick proof ${reason ? 'withheld: ' + reason : 'supplied'}`);
+          changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: base, ...(!reason && { HB_QUICK_PASS_TREE: tree }) }));
           if (failure !== null) { records.push(...changed); changedFailed = true; break; }
         }
         for (const [name, command] of !report && failure === null ? list : []) {
@@ -1287,9 +1294,9 @@ export function laneLand(project, { actor }) {
       const release = readActive(project).release, result = lane.result;
       if (!result || result.head !== T) throw new Error(`the checks have not run on ${at}; run hb lane check`);
       const stale = result.release !== release ? `the active release changed to ${release} since the checks ran on ${result.release}; run hb lane check again`
-        : !lanePass(project, lane, T, release, checkExecution(project, release))
+        : !lanePass(project, lane, T, release, landingExecution(project, release))
           ? fromBuild(result) ? `the passed checks of build ${result.records[0].sourceRun} no longer prove ${at}; nothing is pushed or recorded; run hb lane check`
-            : `the checks did not pass on ${at}, the release's check commands changed, the \`node\` on PATH or the check time limit changed, or a retained log no longer matches its record; run hb lane check` : null;
+            : `the checks did not pass on ${at}, the release's check commands or environment omissions changed, the \`node\` on PATH or the check time limit changed, or a retained log no longer matches its record; run hb lane check` : null;
       if (stale) {
         // Origin holds the head now, and this lane's own push proof names it: the pass that push stood on (checked
         // under this lock before it) stays the evidence, so a release or a retained log changed later asks for no new run.

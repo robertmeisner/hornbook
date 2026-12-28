@@ -1,7 +1,7 @@
-// hb clean: lists merged run branches, the worktrees of finished, checked runs, of failed runs hb recorded blocked or
-// interrupted unless kept for coordinator recovery (or passed after a groom repaired its refused proposals), of finished integrations whose journal,
-// receipt and merged candidate agree, and of integrations refused for good before they chose a candidate (their branch
-// stays), and removes them on --yes. A task's branch on the fetched backlog and any branch its receipts name
+// hb clean lists merged run branches and the worktrees of checked runs. Failed runs recorded blocked or interrupted
+// can retire unless kept for coordinator recovery. It also lists grooms that repaired refused proposals, integrations whose journal,
+// receipt and merged candidate agree, and integrations refused for good before they chose a candidate (their branch
+// stays), and removes eligible items on --yes. A task's branch on the fetched backlog and any branch its receipts name
 // are always kept. Run records (Archon's artifacts, logs, runs.jsonl, last-run logs) are never touched, except as hb
 // clean --records archives a finished task's old runs (src/records-archive.mjs, DH-1651); the workflow copies of
 // finished runs go on --yes (src/clean-workflow-copies.mjs, DH-2320). On a private workflow route only the folders of
@@ -67,6 +67,7 @@ function newest(dir, top = true) {
 // How a listed worktree will be retired, kept out of the item so its JSON shape stays the same: { mode, run, evidence },
 // or { mode: 'archive', tips } for one --archive saves and then removes.
 const RETIRE = new WeakMap();
+// Sharing runs whose recovery eligibility must be checked against the locked ledger.
 const RECOVERY = new WeakMap();
 
 export const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
@@ -1105,9 +1106,19 @@ function changed(project, item, ledger, fresh) {
       const holds = holdsOf(project, fresh);
       const own = repositoryOf(path.resolve(project));
       const check = recoveryCheck(project, { ledger, runs: fresh, holds, key, foreign: r => foreignRun(r, own), ownerProblem });
-      const reason = heldReason(holds, wt.path, wt.branch) ?? check(wt, users).why;
+      const { watch, why } = check(wt, users);
+      const reason = heldReason(holds, wt.path, wt.branch) ?? why;
       if (reason) return reason;
-      if (owners(users) !== RECOVERY.get(item)) return 'sharing runs changed since the listing';
+      // Attribution appeared after planning an ordinary, unlocked abandonment. Its ledger was never fenced.
+      if (watch && !RECOVERY.has(item)) return 'coordinator recovery evidence changed since the listing';
+      if (RECOVERY.has(item)) {
+        if (owners(users) !== RECOVERY.get(item)) return 'sharing runs changed since the listing';
+        for (const r of users) {
+          if (!['completed', 'failed', 'cancelled'].includes(r.status)) return `run ${r.id} is ${r.status} since the listing`;
+          const problem = ownerProblem(r) ?? foreignRun(r, own);
+          if (problem) return problem;
+        }
+      }
     }
     // An archive item's changes go into its diff before removal.
     if (retire?.mode === 'archive') return null;
@@ -1118,13 +1129,10 @@ function changed(project, item, ledger, fresh) {
     if (retire?.mode === 'abandon') {
       const got = journal(project, retire.run);
       if (got) return got.problem ?? `an integration journal for run ${retire.run} appeared since the listing`;
-      let runs;
-      try { runs = fresh ?? archonRuns(project, () => engineListings(project, { limit: LIST_LIMIT, fresh: true })); } catch (e) { return e.message; }
-      const stop = runs.find((r) => isOperatorStop(r) && (r.id === retire.run ||
-        (typeof r.working_path === 'string' && key(r.working_path) === key(wt.path))));
-      if (stop) return `run ${stop.id} has an unresolved operator stop; inspect it with hb run --check ${stop.id}`;
-      const run = runs.find((r) => r.id === retire.run);
+      const run = fresh.find((r) => r.id === retire.run);
       if (!run) return `run ${retire.run} is no longer listed by Archon`;
+      if (isOperatorStop(run)) return `run ${run.id} has an unresolved operator stop; inspect it with hb run --check ${run.id}`;
+      if (!run.working_path || key(run.working_path) !== key(wt.path)) return `run ${run.id} changed checkout since the listing`;
       if (run.status !== 'failed') return `run ${retire.run} is ${run.status} since the listing`;
       if (!failedRecorded(verdicts(project).get(retire.run))) return `run ${retire.run} has no blocked verdict since the listing`;
       const owner = ownerProblem(run);
@@ -1478,7 +1486,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
       let fresh;
       const judge = () => {
         if (completedWorktreesOnly) return completionChanged(project, item, plan.successful.get(item));
-        if (RECOVERY.has(item)) {
+        if (RECOVERY.has(item) || RETIRE.get(item)?.mode === 'abandon') {
           try { fresh = archonRuns(project, () => engineListings(project, { limit: LIST_LIMIT, fresh: true })); }
           catch (e) { return e.message; }
         }

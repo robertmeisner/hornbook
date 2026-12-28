@@ -103,9 +103,13 @@ test('automatic retirement keeps the claimed stop in both the sweep and targeted
   intact(f, s);
 });
 
-for (const change of ['artifacts', 'claim']) test('recovery after listing protects the checkout and branches on a change of ' + change, () => {
+for (const change of ['artifacts', 'claim', 'attribution']) test('recovery after listing protects the checkout and branches on a change of ' + change, () => {
   const f = fixture(), s = f.build(1, { stop: change === 'claim' });
   git(f.p, 'push', '-q', 'origin', branch);
+  if (change === 'attribution') {
+    f.rows.splice(0, 2, { run: source, verdict: 'blocked' });
+    f.runs[0] = { id: source, status: 'failed', working_path: s.wt };
+  }
   f.save();
   const ref = 'refs/heads/hb/backlog', claimed = git(f.remote, 'rev-parse', ref);
   if (change === 'claim') git(f.remote, 'update-ref', ref, claimed + '^', claimed);
@@ -113,7 +117,14 @@ for (const change of ['artifacts', 'claim']) test('recovery after listing protec
     assert.ok(remove.some(i => i.path === s.wt));
     assert.ok(remove.some(i => i.kind === 'branch' && i.name === branch));
     if (change === 'claim') git(f.remote, 'update-ref', ref, claimed, claimed + '^');
-    else s.block();
+    else {
+      s.block();
+      if (change === 'attribution') {
+        f.rows.splice(0, 1, { run: source, workflow, deliveryLaunch: s.launch }, s.verdict);
+        f.runs[0] = s.row;
+        f.save();
+      }
+    }
   } }));
   assert.match(result.failed.find(i => i.path === s.wt)?.reason ?? '', /coordinator|recovery/i);
   assert.ok(result.failed.some(i => i.kind === 'branch' && i.name === branch));

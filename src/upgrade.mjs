@@ -95,7 +95,7 @@ export async function checkLedger(project, active, candidate) {
         const d = reader.state.deriveTask(model, id, { repo: project, memo });
         if (typeof d.stage !== 'string') throw new Error(`${id}: missing stage`);
         // Only the stage is every reader's; the rest is for the refusal, so another version may lack it.
-        return [id, { stage: d.stage, claimant: d.claim?.actor?.id ?? null, paused: d.condition === 'PAUSED', blocking: Array.isArray(d.open?.code) ? d.open.code.map((e) => `${e.receipt}#${e.finding}`) : [] }];
+        return [id, { stage: d.stage, claimant: d.claim?.actor?.id ?? null, paused: d.condition === 'PAUSED', blocking: Array.isArray(d.open?.task) && Array.isArray(d.open?.code) ? [...d.open.task, ...d.open.code].map((e) => `${e.receipt}#${e.finding}`) : null }];
       }));
     } catch (e) { throw new Error(`${reader.label} backlog reader: ${e.message}`); }
   };
@@ -107,11 +107,11 @@ export async function checkLedger(project, active, candidate) {
   const tasks = [...new Set([...a.keys(), ...b.keys()])].filter((id) => a.get(id)?.stage !== b.get(id)?.stage).map((id) => {
     const was = a.get(id), will = b.get(id);
     return { id, active: was?.stage ?? null, candidate: will?.stage ?? null, claimant: was?.claimant ?? null, paused: was?.paused ?? false,
-      noLongerBlocking: will ? (was?.blocking ?? []).filter((f) => !will.blocking.includes(f)) : [] };
+      noLongerBlocking: was?.blocking && will?.blocking ? was.blocking.filter((f) => !will.blocking.includes(f)) : null }; // null: a reader names none
   });
   if (!tasks.length) return;
   // Every task at once, so a coordinator can settle them all before the next try (issue #459).
-  const lines = tasks.map((t) => `backlog task ${t.id}: active stage ${t.active ?? 'missing'}, candidate stage ${t.candidate ?? 'missing'}${t.claimant ? `; claimed by ${t.claimant}` : ''}${t.paused ? '; paused' : ''}${t.noLongerBlocking.length ? `; findings that would no longer block: ${t.noLongerBlocking.join(', ')}` : ''}`);
+  const lines = tasks.map((t) => `backlog task ${t.id}: active stage ${t.active ?? 'missing'}, candidate stage ${t.candidate ?? 'missing'}${t.claimant ? `; claimed by ${t.claimant}` : ''}${t.paused ? '; paused' : ''}${t.noLongerBlocking?.length ? `; findings that would no longer block: ${t.noLongerBlocking.join(', ')}` : ''}`);
   throw Object.assign(new Error(`${lines.join('\n')}\nThe new release would read ${tasks.length} task(s) at another stage, so nothing was activated. Finish or settle each under the active release, then run hb upgrade again.`),
     { stageChanges: { ledger: commit, active: active.release, candidate: path.basename(candidate), tasks } });
 }

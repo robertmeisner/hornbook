@@ -50,10 +50,11 @@ test('a task survives: the conflict keeps the "after this lane lands" wording', 
 test('a new lane that every task was left out of names its inspection, its drop and the next step of the task at another stage', () => {
   const p = fixture();
   task(p.project, ['new', 'Task 3'], { as: COORD });
-  const prep = lanePrep(p.project, ['DH-3']);
-  assert.deepEqual([prep.ok, prep.steps, prep.missing, prep.createdEmpty], [false, [], ['DH-3'], true]);
+  const prep = lanePrep(p.project, ['DH-3', 'DH-3']);
+  assert.deepEqual([prep.ok, prep.steps, prep.missing, prep.createdEmpty], [false, [], ['DH-3', 'DH-3'], true]);
   const advice = prep.lines.at(-1);
   for (const part of ['hb lane status', 'hb lane drop', 'hb task next-step DH-3']) assert.ok(advice.includes(part), advice);
+  assert.equal(advice.split('hb task next-step').length, 2, 'each task once');
   assert.equal(laneStatus(p.project).lane, prep.lane, 'the lane stays open');
 
   // The lane exists now, so this call did not create it; then a task joins it and it holds something to land.
@@ -62,5 +63,18 @@ test('a new lane that every task was left out of names its inspection, its drop 
   assert.equal(laneDrop(p.project).ok, true);
   const mixed = lanePrep(p.project, ['DH-1', 'DH-3']);
   assert.deepEqual([mixed.added, mixed.missing, mixed.createdEmpty, mixed.lines.some((l) => l.includes('hb lane drop'))], [['DH-1'], ['DH-3'], undefined, false]);
+  assert.equal(laneDrop(p.project).ok, true);
+});
+
+test('a task left out for another reason than its stage is not sent to its next step', () => {
+  const p = fixture({ side: 'side' });
+  // The lane is for main, the first task's branch once DH-1 has left it to a task on another branch.
+  task(p.project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'human:robert' });
+  git(p.project, 'push', '-q', 'origin', '+HEAD:refs/heads/hb/task/DH-1');
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.createdEmpty, true, prep.lines.join('\n'));
+  assert.match(prep.lines.join('\n'), /DH-2: left out: it integrates into side, not main/);
+  assert.ok(prep.lines.at(-1).includes('hb lane drop'));
+  assert.ok(!prep.lines.at(-1).includes('next-step DH-2'), prep.lines.at(-1));
   assert.equal(laneDrop(p.project).ok, true);
 });

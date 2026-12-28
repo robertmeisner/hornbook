@@ -39,26 +39,29 @@ function directStanding(model, id, actor) {
   else if (STAGE[d.stage] >= STAGE.ACCEPTANCE) gaps.push(`it is already ${d.stage}`);
   if (d.condition === 'PAUSED') gaps.push('it is paused; it is resumed first');
   if (d.claim && d.claim.actor.id !== actor.id) gaps.push(`it is claimed by ${d.claim.actor.id}; that claim is released first`);
-  return { t, d, valid, role, gaps };
+  return { t, d, valid, role, over: d.stage === CLOSED || STAGE[d.stage] >= STAGE.ACCEPTANCE, gaps };
 }
 // Whoever the ledger names as a builder of the task.
 const recordedBuilders = (valid) => [...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean);
 
 // hb task direct --preflight: the standing of each task before a range, a review or checks exist. It reads the ledger only.
 function directPreflight(opts, actor) {
-  const model = load(opts);
-  const tasks = [...new Set(opts._)].map((id) => {
-    const { t, d, valid, role = null, parent, gaps } = directStanding(model, id, actor);
+  const model = load(opts), ids = [...new Set(opts._)];
+  let ask = false; // whether another actor could record one of them
+  const tasks = ids.map((id) => {
+    const { t, d, valid, role = null, parent, over, gaps } = directStanding(model, id, actor);
+    if (d && !role && !over) ask = true;
     if (d) {
       gaps.push(...directGaps(t, valid, new Set(recordedBuilders(valid)), undefined, d.settled));
-      gaps.push(...d.unmetDependencies());
+      // One record covers the whole batch, so a dependency inside it is met by that write.
+      gaps.push(...d.unmetDependencies().filter((r) => !ids.includes(/^dependency (\S+) is (?!in a cycle)/.exec(r)?.[1])));
     }
-    return { id, eligible: !!role && !parent, role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, gaps };
+    return { id, eligible: !!role && !parent && !over, role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, gaps };
   });
   const eligible = tasks.every((x) => x.eligible);
   print(opts, { actor: actor.id, eligible, ledger: model.commit ?? null, tasks }, [
     ...tasks.flatMap((x) => [`${x.id}: ${x.eligible ? `${actor.id} may record it as ${x.role}` : x.gaps[0]}`, ...x.gaps.slice(x.eligible ? 0 : 1).map((g) => `  open: ${g}`)]),
-    ...(tasks.some((x) => x.po !== null && !x.role) ? ['Ask a holder named above to record it. Another actor may only once a person with that role appoints it, by a handover or a delegation.'] : []),
+    ...(ask ? ['Ask a holder named above to record it. Another actor may only once a person with that role appoints it, by a handover or a delegation.'] : []),
     'Nothing was written and no permission is given. The record itself still needs each task\'s range on its integration branch, who built it, an independent approving review of that range, passed checks, the owner\'s authorisation and no unfinished run.',
   ].join('\n'));
   if (!eligible) call.status = 1;

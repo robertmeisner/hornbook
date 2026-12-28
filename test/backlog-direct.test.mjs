@@ -262,9 +262,9 @@ test('direct --preflight names, for each task, whether the actor may record it a
   refine(p.project, 'DH-4', 'claude:coord', { description: '', dependencies: '[DH-3]' });
   task(p.project, ['pause', 'DH-4', '--reason', 'waiting'], { as: OWNER });
   link(p.project, 'DH-5', 'DH-3');
-  const before = ledgerCommits(p);
   // The script alone answers: no list of runs, checks file, range or channel is asked for.
   const ask = (args, as = 'codex:coord') => runSync(['direct', '--preflight', ...args, '--as', as], { project: p.project, cwd: p.project, env: ENV });
+  const before = ledgerCommits(p);
   const mixed = ask(['DH-1', 'DH-2', 'DH-4', '--json']);
   assert.equal(mixed.status, 1, mixed.stderr);
   const { actor, eligible, tasks } = JSON.parse(mixed.stdout);
@@ -281,13 +281,23 @@ test('direct --preflight names, for each task, whether the actor may record it a
   const open = ask(['DH-4'], PO);
   assert.equal(open.status, 0, open.stderr);
   assert.match(open.stdout, /^ {2}open: it is paused/m);
+  assert.equal(ledgerCommits(p), before);
   // A parent is never recorded itself, and neither is a task that does not exist.
   assert.match(ask(['DH-3']).stdout, /it is a parent with children not done \(DH-5\)/);
   assert.match(ask(['DH-99']).stdout, /DH-99: .*there is no such task/);
+  assert.doesNotMatch(ask(['DH-3']).stdout, /Ask a holder named above/, 'no holder can record a parent');
+  // One record covers a whole batch, so a dependency inside it is not open.
+  refine(p.project, 'DH-2', OWNER, { dependencies: '[DH-1]' });
+  assert.match(ask(['DH-2']).stdout, /open: dependency DH-1 is REFINING/);
+  assert.doesNotMatch(ask(['DH-1', 'DH-2']).stdout, /dependency/);
+  // A task nobody can record any more is refused to its PO too.
+  task(p.project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'Gone.'], { as: 'codex:coord' });
+  const closed = ask(['DH-1', '--json']);
+  assert.deepEqual([closed.status, JSON.parse(closed.stdout).tasks[0].eligible], [1, false]);
+  assert.match(ask(['DH-1']).stdout, /^DH-1: it is CLOSED$/m);
   // Evidence is not judged here, so none is taken: no one reads a preflight as a record.
   assert.match(ask(['DH-1', '--checks', p.checks]).stderr, /usage: direct --preflight <id>\.\.\./);
   assert.match(ask([]).stderr, /usage: direct --preflight <id>\.\.\./);
-  assert.equal(ledgerCommits(p), before);
 });
 
 test('direct refuses a range off the integration branch, empty or reversed, a review that is missing, the actor\'s or an implementer\'s, and checks that failed or ran elsewhere', () => {

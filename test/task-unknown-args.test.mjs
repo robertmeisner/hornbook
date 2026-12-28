@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { readsOnly } from '../src/session.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { commands, runSync } from '../components/backlog/task.mjs';
 import { ledgerTip, run, setup, stageOf, task, taskPath } from './backlog-helpers.mjs';
@@ -80,5 +81,6 @@ test('an equals sign gives an option its value and a double dash ends the option
   assert.equal(taskWritesWorkflowRefs([...retarget, '--confirm', 'digest', '--dry-run']), false);
   assert.equal(taskWritesWorkflowRefs(['lesson', 'Slow.', '--task=DH-1', '--dry-run']), true);
   assert.equal(taskWritesWorkflowRefs(['direct', '--preflight', 'DH-1', 'DH-2']), false);
+  assert.deepEqual([['direct', '--preflight', 'DH-1'], ['direct', 'DH-1', '--checks', 'c.json']].map((args) => readsOnly('task', args)), [true, false]);
   assert.equal(taskWritesWorkflowRefs(['direct', '--preflight', 'DH-1', '--checks', 'c.json']), true, 'an older script could record it');
 });

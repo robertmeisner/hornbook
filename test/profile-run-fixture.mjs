@@ -23,15 +23,15 @@ function profile(id, workflow, model, accounts) {
 
 // A project with one active release. `runtime` undefined makes it roster-only: the roster is readable but the host
 // cannot select a profile at run time.
-function project({ runtime = 'profile-selection', capable = true, workflow = 'demo' } = {}) {
-  const root = fs.mkdtempSync(path.join(TEST_TMP, 'profile-run-'));
+function project({ runtime = 'profile-selection', capable = true, workflow = 'demo', subId = 'sub',
+  root = fs.mkdtempSync(path.join(TEST_TMP, 'profile-run-')), id = 'test' } = {}) {
   const p = path.join(root, 'p');
-  const rel = path.join(p, '.harness/releases/test');
+  const rel = path.join(p, '.harness/releases', id);
   const subFolder = path.join(root, 'claude-sub');
   fs.mkdirSync(subFolder, { recursive: true });
   writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic-token-1' } }));
   writeFile(path.join(subFolder, '.claude.json'), JSON.stringify({ numStartups: 1, oauthAccount: { accountUuid: 'uuid-sub-account' } }));
-  const sub = profile('sub', workflow, SUB_MODEL, { claude: { claudeConfigDir: subFolder } });
+  const sub = profile(subId, workflow, SUB_MODEL, { claude: { claudeConfigDir: subFolder } });
   const work = profile('work', workflow, WORK_MODEL, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'WORK_CLAUDE_KEY' } } } });
   for (const [def, model] of [[sub, SUB_MODEL], [work, WORK_MODEL]]) {
     writeFile(variantFile(rel, def.id, workflow), variant(model, workflow));
@@ -40,8 +40,8 @@ function project({ runtime = 'profile-selection', capable = true, workflow = 'de
   const roster = { ...(capable ? { runtime } : {}), failover: false, profiles: [sub, work] };
   writeJson(path.join(rel, 'provider-profiles.json'), roster);
   const archon = { provider: 'claude', effort: 'high', models: { [workflow]: { plan: SUB_MODEL } } };
-  writeJson(path.join(rel, 'release.json'), { id: 'test', gates: { [workflow]: ['final-gate'] }, sessions: { [workflow]: {} }, tools: { archon: ARCHON }, archon, providerProfiles: roster });
-  writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
+  writeJson(path.join(rel, 'release.json'), { id, gates: { [workflow]: ['final-gate'] }, sessions: { [workflow]: {} }, tools: { archon: ARCHON }, archon, providerProfiles: roster });
+  writeJson(path.join(p, '.harness/active.json'), { release: id });
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   // The conventional installed tree a launch and preflight read for the workflow's shape, plus a model-free workflow.
   for (const [name, text] of [[workflow, variant(SUB_MODEL, workflow)], ['noai', 'name: noai\nnodes:\n  - id: go\n    bash: echo hi\n']]) {

@@ -5,7 +5,7 @@ description: "Required: load this skill whenever you act as reviewer in a projec
 
 # Reviewing a change you did not build
 
-A review by the task's implementer is recorded but does not count, and `hb task status <id>` then says `review by an implementer`. Use your own `--as` name, such as `claude:reviewer-1`, never the builder's.
+Use your own `--as` name. If a counted claim or run names you as claimant or implementer, `hb task record` saves your review and warns on stderr that it cannot count as independent.
 
 ## What you are asked
 
@@ -64,7 +64,7 @@ APP-3 adds a retry to `hb deliver`. Its status names the batch baseline `4f1c...
 
 ## Refusals and gates you will meet
 
-- **`review by an implementer`** in `hb task status`: you built it or share its name. Another reviewer records it.
+- If `hb task status` says **`review by an implementer`**, ask an independent reviewer to read and record the same range under their own name.
 - **`no review covering the batch from <baseline>`**: your `base` is not the batch baseline the status prints, or the head moved. Once you have read the whole change up to the current head, record it without `base`.
 - **`invalid review receipt: ...`**: the file lacks `head` or `findings`, or `base` on an unclaimed task; see `hb task record --example review`.
 - **A recheck** of a repaired task version or code head (or of a lane merge whose patch differs) is recorded by a reviewer who did not build it, with `hb run hornbook-recheck --task <id> --subject task|code [--head <sha>] --as <you>` or `hb task record <id> recheck --file recheck.json --as <you>` (`hb task record --example recheck` prints the file; a code recheck names `"subject": "code"` and the `head`). If you know the right words for a task's text, add `"replace": [{ "old": "...", "new": "..." }]` to the finding, each `old` standing once in its `section`: once put in, they need no second check.

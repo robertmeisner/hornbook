@@ -4,14 +4,20 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { setMetaField } from '../components/backlog/task.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BUILTIN, PARALLEL_DEFAULTS, claimChecks, parallelSettings, pathHolders, pathOverlap, proposeSet, withAdditive } from '../components/backlog/lib/groom.mjs';
 import { taskSize } from '../components/backlog/lib/format.mjs';
-import { git, ledgerTip, makeProject, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
+import { proposalOf } from '../src/pump.mjs';
+import { git, ledgerTip, makeProject, makeReady, refine, run, setup, task, taskPath } from './backlog-helpers.mjs';
 
 const COORD = 'claude:coord';
 const PERSON = 'human:robert';
+const PATTERN = 'src/forms/Entry*.test.tsx';
+const NAV = 'src/forms/Navigation.tsx';
+const ROOT_NOTE = '*.md would reserve the repository root. List exact files to narrow the claim.';
+const FORMS_NOTE = `${PATTERN} would reserve src/forms. List exact files to narrow the claim.`;
 const agent = (id) => ({ id, kind: 'agent', session: 'unknown' });
 const person = (id) => ({ id, kind: 'human', session: 'unknown' });
 
@@ -162,12 +168,21 @@ describe('graded overlap', () => {
       assert.throws(() => claimChecks(m, m.tasks.get('B'), agent('codex:b'), holders, ['src/a.mjs']), /B paths overlap A, claimed by codex:a/, `${a} vs ${b}`);
     }
     // AC 1: the refusal names each blocking pair, every pair against one holder joined by '; '.
-    const pair = (paths) => {
-      const m = model([{ id: 'A', paths: ['src/shared'], stage: 'IMPLEMENTING', by: 'codex:a' }, { id: 'B', paths }]);
-      return () => claimChecks(m, m.tasks.get('B'), agent('codex:b'), [{ id: 'A', paths: ['src/shared'], by: 'claimed by codex:a' }], PARALLEL_DEFAULTS.exclusive);
+    const pair = (paths, held = 'src/shared') => {
+      const m = model([{ id: 'A', paths: [held], stage: 'IMPLEMENTING', by: 'codex:a' }, { id: 'B', paths }]);
+      return () => claimChecks(m, m.tasks.get('B'), agent('codex:b'), [{ id: 'A', paths: [held], by: 'claimed by codex:a' }], PARALLEL_DEFAULTS.exclusive);
     };
     assert.throws(pair(['src/shared/a.mjs']), { message: 'B paths overlap A, claimed by codex:a: src/shared/a.mjs (B) and src/shared (A)' });
     assert.throws(pair(['src/shared/a.mjs', 'src/shared/b.mjs']), { message: 'B paths overlap A, claimed by codex:a: src/shared/a.mjs (B) and src/shared (A); src/shared/b.mjs (B) and src/shared (A)' });
+    assert.deepEqual(pair(['src/forms/Entry.test.tsx'], NAV)(), []);
+    for (const [own, held, verb] of [[PATTERN, NAV, 'would reserve'], [NAV, PATTERN, 'reserves']]) {
+      assert.throws(pair([own], held), (e) => {
+        assert.deepEqual(e.held, [own]);
+        assert.deepEqual(proposalOf({ tasks: [], skipped: [{ id: 'B', reason: e.message }] }).holds, [{ id: 'B', other: 'A', paths: [own] }]);
+        assert.equal(e.message, `B paths overlap A, claimed by codex:a: ${own} (B) and ${held} (A); ${FORMS_NOTE.replace('would reserve', verb)}`);
+        return true;
+      });
+    }
     const paths = ['README.md', 'docs/guide.md'];
     const m = model([{ id: 'A', paths: [...paths, 'src/a.mjs'], stage: 'IMPLEMENTING', by: 'codex:w1' }, { id: 'B', paths }, { id: 'S', paths: ['src/a.mjs'] }]);
     const holders = [{ id: 'A', paths: [...paths, 'src/a.mjs'], by: 'claimed by codex:w1' }];
@@ -188,8 +203,11 @@ describe('graded overlap', () => {
 
   test('coarse-paths flags the root, `*`, single folders and lowercase single segments of unclaimed tasks up to READY', () => {
     const rule = BUILTIN.find((r) => r.id === 'coarse-paths');
-    const paths = ['test', 'components', 'src/', '.github/', '*.md', '.', './', '', 'README.md', 'package.json', 'LICENSE', 'Makefile', 'components/new-thing/', 'src/a.mjs'];
-    const flagged = ['test', 'components', 'src/', '.github/', '*.md', '.', './', ''].map((e) => `${e} covers a whole folder; list the files the task changes and adds`);
+    const paths = ['test', 'components', 'src/', '.github/', '.', './', '', 'README.md', 'package.json', 'LICENSE', 'Makefile', 'components/new-thing/', 'src/a.mjs',
+      '*.md', PATTERN, 'src/*/widgets/*.tsx', '.\\docs\\draft*.md'];
+    const flagged = ['test', 'components', 'src/', '.github/', '.', './', ''].map((e) => `${e} covers a whole folder; list the files the task changes and adds`);
+    flagged.push(ROOT_NOTE, FORMS_NOTE, 'src/*/widgets/*.tsx would reserve src. List exact files to narrow the claim.',
+      '.\\docs\\draft*.md would reserve docs. List exact files to narrow the claim.');
     for (const stage of ['REFINING', 'READY']) assert.deepEqual(rule.check(model([{ id: 'T', paths, stage }]).tasks.get('T'), model([{ id: 'T', paths, stage }])), flagged);
     for (const spec of [{ id: 'T', paths, stage: 'READY', by: 'codex:a' }, { id: 'T', paths, stage: 'REVIEW' }]) assert.deepEqual(rule.check(model([spec]).tasks.get('T'), model([spec])), []);
   });
@@ -258,7 +276,19 @@ describe('the task script', () => {
     const b = addTask(project, 'B', ['src/b.mjs', 'docs/guide.md', 'README.md']);
     const pkg = addTask(project, 'Pkg', ['package.json']);
     const src = addTask(project, 'Src', ['src/a.mjs']);
-    const draft = addTask(project, 'Draft', ['test', 'src/', '*.md', 'Makefile', 'src/a.mjs'], false);
+    const draft = addTask(project, 'Draft', ['src/a.mjs'], false);
+    const file = taskPath(project, draft);
+    const save = (paths) => {
+      fs.writeFileSync(file, setMetaField(fs.readFileSync(file, 'utf8'), 'paths', paths));
+      const saved = run(project, ['save', draft, '--json'], { as: COORD });
+      assert.equal(saved.status, 0, saved.stderr);
+      const { version, ...result } = JSON.parse(saved.stdout);
+      assert.ok(version);
+      assert.deepEqual(result, { id: draft, ledger: ledgerTip(remote), unchanged: false });
+      return saved.stderr;
+    };
+    assert.doesNotMatch(save([NAV]), /reserve|exact files/i);
+    const notes = save(['test', 'src/', '*.md', 'Makefile', 'src/a.mjs', PATTERN]);
     task(project, ['claim', a], { as: 'codex:w1' });
     // AC 7: no actor, HB_READONLY set, nothing written; AC 4: the defaults apply with no parallel key.
     let tip = ledgerTip(remote);
@@ -319,7 +349,9 @@ describe('the task script', () => {
     const findings = task(project, ['groom', '--json', '--no-fetch']).findings;
     const of = (rule) => findings.filter((f) => f.rule === rule).map((f) => `${f.task}: ${f.message}`).sort();
     assert.deepEqual(of('overlap'), [`${a}: claimed paths overlap ${b}`, `${b}: claimed paths overlap ${a}`]);
-    assert.deepEqual(of('coarse-paths'), ['test', 'src/', '*.md'].map((e) => `${draft}: ${e} covers a whole folder; list the files the task changes and adds`).sort());
+    const coarse = ['test', 'src/'].map((e) => `${draft}: ${e} covers a whole folder; list the files the task changes and adds`);
+    assert.deepEqual(of('coarse-paths'), [...coarse, `${draft}: ${ROOT_NOTE}`, `${draft}: ${FORMS_NOTE}`].sort());
+    for (const note of [ROOT_NOTE, FORMS_NOTE]) assert.ok(notes.includes(`note: ${draft}: ${note}`), notes);
   });
 
   for (const [bad, message] of [[{ max: 0 }, /hb\.json parallel\.max must be a positive integer/], [null, /hb\.json parallel must be an object/]]) {

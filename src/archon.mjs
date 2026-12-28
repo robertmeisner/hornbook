@@ -1,5 +1,6 @@
 import { operatorCli, refusal, refusalCode, runSelector, toolVersion, workflowArgs } from './archon-cli.mjs';
 import { piCatalog } from './pi-catalog.mjs';
+import { preflightRoles } from './preflight-roles.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { appendJournal } from './run-journal-append.mjs';
 import { runStep } from './run-step.mjs';
@@ -18,6 +19,7 @@ import { fetchLedger, fetchRouteBranches, git as routeGit, routeBranches, staleR
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
 import { refusalOf, refusalRoutes } from '../components/backlog/lib/provider-refusal.mjs';
 import { creditsLine, creditsOf } from '../components/backlog/lib/provider-credits.mjs';
+import { codexRefresh } from '../components/backlog/lib/codex-refresh.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
@@ -1428,7 +1430,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     if (verdict?.limit) { outcome = 'limit-reached'; limit = verdict.limit; }
     else if (verdict) problems.push(...verdict.problems);
   }
-  const nodeErrors = nodeErrorsOf(detail.nodes);
+  const steps = stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {});
+  const { nodeErrors, outputs } = nodeDiagnostics(detail.nodes ?? [], steps, hostProfile ?? provenanceProfile);
   // A provider content-policy refusal leads the problems, so the implement-limit row below no longer reads it as tries run out (DH-1721).
   const providerRefusal = refusalOf(nodeErrors);
   if (providerRefusal) {
@@ -1497,7 +1500,6 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
   // attempt failed still records under that attempt, so the failure and a later success never merge.
   const continuation = kind === 'hornbook-task' ? latestAttemptOf(project, runId) : null;
-  const steps = stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {});
   // Tool calls are recorded for the groom only (DH-1053): reading each step's transcript costs time, and the measured
   // problem is the groom's free exploration. The folder is the launch's own, as evidence.mjs reads it.
   const groomTools = kind === 'hornbook-groom' ? {
@@ -1524,7 +1526,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     ...(repaired && { outcome: 'refusal-repaired', archonStatus: detail.status, refusals: refused }),
     artifacts: exists(artifacts) ? artifacts : null,
     problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), ...(implementChecks && { implementChecks }), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
-    outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
+    outputs,
     ...(decisionWait && { decisionWait: { node: decisionWait.nodeId, form: decisionWait.form ?? null, items: decisionItems(artifacts) } }),
     ...(bindings && { bindings }),
     steps,
@@ -3090,7 +3092,7 @@ export function launchEstimateLines(project, release, workflow, { task, deepseek
   const usd = workflowEstimate(release.estimate, workflow)?.usd;
   const heavy = !free && !deepseek && typeof usd === 'number' && usd >= limits.runUsd * ESTIMATE_SHARE;
   if (!first && !heavy) return free ? [modelFreeLine(workflow)] : [];
-  const lines = estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free });
+  const lines = estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(estimateTask(project, task)), deepseek, free });
   if (heavy) lines.push(`estimate: this run is estimated at about $${usd.toFixed(2)}, ${Math.round((usd / limits.runUsd) * 100)}% of the $${limits.runUsd} run limit (limits.runUsd); hb prints the estimate for a run that reaches ${ESTIMATE_SHARE * 100}% of the limit and for a project's first run, and never stops a run for it`);
   return lines;
 }
@@ -3158,6 +3160,8 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   }
   for (const warning of piCatalog(steps, env).warnings) lines.push(`warning: ${warning}`);
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
+  const shown = estimateTask(project, task);
+  if (task) lines.push(...preflightRoles(shown));
   // A launch asks for every key variable of the release, whichever workflow it runs, except a model-free one (launchEnv skips
   // it), so the variables no step of this workflow names are reported too. A profiled run asks for its variant's.
   const free = modelFree(project, workflow, archonForRun?.models);
@@ -3173,7 +3177,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
-  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
+  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(shown), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
   // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));
   const gap = spendGapLine(steps, limits);
@@ -3227,14 +3231,15 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   return { ok: launchOk && !refusal && !providers && (disk?.ok ?? true) && [...needs.values()].every((n) => n.present), lines };
 }
 
-// The task's size class, when the ledger records one; a preflight without --task has none.
-function taskSizeClass(project, task) {
+// The estimate and the advisory role lines share one optional read. Launch checks do their own required reads.
+function estimateTask(project, task) {
   if (!task) return null;
-  try {
-    const shown = taskScript(project, ['show', task, '--json']);
-    const cls = shown?.size?.class;
-    return typeof cls === 'string' && /^[A-Z]+$/.test(cls) ? cls : null;
-  } catch { return null; }
+  try { return taskScript(project, ['show', task, '--json']); } catch { return null; }
+}
+
+function taskSizeClass(shown) {
+  const cls = shown?.size?.class;
+  return typeof cls === 'string' && /^[A-Z]+$/.test(cls) ? cls : null;
 }
 
 // The environment of the Archon process a run starts. HB_CLI is the absolute entry point of the CLI that started the
@@ -6416,8 +6421,17 @@ export function integrityProblems(provenance, detail) {
 // What Archon says each failed node died of, on one line of at most 1,000 characters (300 before DH-2897), so the runs
 // report can tell a provider failure from the others. A failed node with no error text is left out.
 export function nodeErrorsOf(nodes) {
-  return Object.fromEntries((nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string')
-    .map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 1000)]).filter(([, text]) => text));
+  return nodeDiagnostics(nodes ?? [], stepRecords(nodes ?? [])).nodeErrors;
+}
+
+function nodeDiagnostics(nodes, steps, profile) {
+  const nodeErrors = Object.fromEntries(nodes.filter((n) => n.state === 'failed' && typeof n.error === 'string' && n.error.trim())
+    .map((n) => [n.nodeId, n.error]));
+  const outputs = Object.fromEntries(nodes.map((n) => [n.nodeId, n.outputPreview ?? null]));
+  const raw = { steps, nodeErrors, outputs, profile };
+  const safe = codexRefresh(raw)?.source ?? raw;
+  for (const [id, error] of Object.entries(safe.nodeErrors)) safe.nodeErrors[id] = error.replace(/\s+/g, ' ').trim().slice(0, 1000);
+  return safe;
 }
 
 // What a failed groom run's problem list means: a clean limit outcome applies the final proposal, every other recorded

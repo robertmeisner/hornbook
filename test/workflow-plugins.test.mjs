@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { importCommits } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { workflowPluginWarnings } from '../src/doctor.mjs';
@@ -219,7 +220,7 @@ test('doctor warns while a listed plugin folder is missing from the origin base 
   const release = { archon: { provider: 'claude', workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'hb-read-guard' }] };
   const p = repo();
   const dir = '.claude/skills/hb-read-guard';
-  const warning = 'workflow plugin hb-read-guard@skills-dir is not on origin/main: commit and push .claude/skills/hb-read-guard; Claude workflow steps run in worktrees made from origin/main, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: hb-read-guard@skills-dir"';
+  const warning = 'Local fallback only (integration unknown): workflow plugin hb-read-guard@skills-dir is not on origin/main: verify the integration branch before including .claude/skills/hb-read-guard there. Claude steps naming it fail with "Claude plugin not installed: hb-read-guard@skills-dir"';
   writeFile(path.join(p, dir, '.claude-plugin/plugin.json'), '{"name":"hb-read-guard"}\n');
   assert.deepEqual(workflowPluginWarnings(p, release), [warning], 'not committed');
   const legacy = { ...release, plugins: [{ ...release.plugins[0], name: 'read-guard' }] };
@@ -245,6 +246,11 @@ test('doctor workflow plugin warnings follow the current origin upstream and sol
   warnsOnIntegration();
   git(p, 'update-ref', 'refs/remotes/origin/other', 'HEAD');
   assert.deepEqual(workflowPluginWarnings(p, release), [], 'an ambiguous base remains for pushState to diagnose');
+  importCommits(p, 'refs/remotes/origin/hb/backlog', [{ files: { 'hb.json': '{"integration":"hb/integration"}' } }]);
+  git(p, 'update-ref', 'refs/remotes/origin/hb/integration', 'HEAD');
+  importCommits(p, 'refs/remotes/origin/main', [{ files: { '.claude/skills/hb-read-guard/plugin.json': '{}' } }]);
+  git(p, 'remote', 'set-head', 'origin', 'main');
+  assert.match(workflowPluginWarnings(p, release)[0] ?? '', /read-guard is not on origin\/hb\/integration:/);
 });
 
 test('on a private workflow route doctor checks workflow plugins on the private integration branch, not origin (DH-1076)', () => {
@@ -256,7 +262,7 @@ test('on a private workflow route doctor checks workflow plugins on the private 
   const settings = input(['hash-object', '-w', '--stdin'], '{"integration":"main"}');
   git(p, 'update-ref', route.ref('hb/backlog'), git(p, 'commit-tree', input(['mktree'], `100644 blob ${settings}\thb.json\n`), '-m', 'ledger'));
   git(p, 'update-ref', route.ref('main'), 'HEAD');
-  assert.deepEqual(workflowPluginWarnings(p, release, route), ['workflow plugin hb-read-guard@skills-dir is not on hb-private/main: commit and push to hb-private .claude/skills/hb-read-guard; Claude workflow steps run in worktrees made from hb-private/main, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: hb-read-guard@skills-dir"']);
+  assert.deepEqual(workflowPluginWarnings(p, release, route), ['workflow plugin hb-read-guard@skills-dir is not on hb-private/main: ask the coordinator to include .claude/skills/hb-read-guard on hb-private/main. Claude steps naming it fail with "Claude plugin not installed: hb-read-guard@skills-dir"']);
   writeFile(path.join(p, '.claude/skills/hb-read-guard/.claude-plugin/plugin.json'), '{"name":"hb-read-guard"}\n');
   git(p, 'add', '-A');
   git(p, 'commit', '-qm', 'plugin');

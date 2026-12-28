@@ -1,8 +1,16 @@
 # Hornbook guide: When no one can land a change (a landing gap)
 
-A role handover can give a project's tasks to an agent that may not land changes on the branch those tasks go to. The work is then built, checked and reviewed, and only the landing refuses it. `hb task handover` warns about this at once, and `hb brief` repeats the warning until it is solved.
+Check who can land work before the team spends time building and reviewing it. When you choose a branch, hb checks the defaults for new tasks. After a handover and in the brief, hb checks who holds the roles on open tasks.
 
-The warning changes nothing else. The handover is recorded and exits 0, who may land stays as it was, and the check at landing is the same.
+## When you choose a branch
+
+After `hb task set integration <branch>` succeeds, even if the value is unchanged, hb compares the recorded coordinator and product owner (PO) defaults with the branch's `integration.allow` list. This works before the first task targets that branch. The usual confirmation or `--json` result stays on stdout. Look on stderr for one of three results.
+
+- **A match** names each listed default role and actor. For example, `note: As last fetched, origin/team lists default coordinator claude:new in hornbook.json (integration.allow).`
+- **A warning** names the defaults that missed the list, who is listed and [how to correct the manifest](#the-way-out).
+- **Unknown** means hb lacks the evidence to compare them. Check missing defaults with `hb task who`. If hb cannot read the branch or its objects, verify the branch on the workflow remote, fetch it and repeat the setting command.
+
+The comparison uses the branch as last fetched from the workflow remote, including a [private route](tasks.md#private-workflow-remote). It adds no fetch. A warning or an unknown result leaves the selection in effect. Existing tasks, roles and permissions stay the same. A match describes the allow list only. Branch protection and all landing checks still apply.
 
 ## What a landing gap is
 
@@ -11,6 +19,8 @@ Each project lists who may land on each integration branch in `integration.allow
 Nobody may land when the manifest is missing or unreadable, when the list is malformed or holds a pattern such as `claude:*`, or when the branch has no entry or more than one. This is the rule the landing itself uses.
 
 ## The warning lines
+
+A successful handover stays recorded and exits 0 even if it leaves a gap. The warning grants no permission, and `hb brief` repeats it while the gap remains.
 
 After a successful `hb task handover`, each branch with a gap gets one line on stderr:
 
@@ -38,7 +48,7 @@ With `--json` the output carries `landingGap`, a list of `{ branch, leads, lande
 
 ## The way out
 
-- **An agent on the list is available.** It lands a reviewed change that adds the new coordinator to the branch's entry in `integration.allow`, through the ordinary route for a change. The best moment is before the old coordinator leaves.
+- **An agent on the list is available.** It lands a reviewed change that adds the coordinator or PO to the branch's entry in `integration.allow`, through the ordinary route for a change. The best moment is before the old coordinator leaves.
 - **Nobody on the list is available, or the list is empty.** The project's owner commits that change to the branch.
 
 A handover grants no landing permission by itself, and an agent that is not on the list never adds itself. Handing coordinator or PO to an agent already on the list closes the gap too (see [tasks](tasks.md)).

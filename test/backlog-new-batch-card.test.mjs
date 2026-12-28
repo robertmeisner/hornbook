@@ -3,8 +3,11 @@ import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTask } from '../components/backlog/lib/format.mjs';
-import { fixtures, gate, git, ledgerTip, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { pathToFileURL } from 'node:url';
+import { parseTask, taskVersion } from '../components/backlog/lib/format.mjs';
+import { extractGitTree } from './archive-fixture.mjs';
+import { historicalRevision } from './historical-revision.mjs';
+import { fixtures, gate, git, importCommits, ledgerTip, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const CO = 'claude:coord';
 let p;
@@ -112,6 +115,73 @@ test('a batch card names what it depends on and who works on it', () => {
   assert.equal(JSON.parse(git(p.remote, 'show', `hb/backlog:${draft}`)).taskVersion, task(p.project, ['status', ids[1], '--json']).version);
 });
 
+test('single and batch cards keep their original role choices across defaults and reader versions', async () => {
+  const { project, remote } = fixtures.tasks(0);
+  const as = 'human:ann';
+  const defaults = (...pairs) => task(project, ['role-default', ...pairs], { as });
+  defaults('coordinator=claude:lead', 'po=codex:po', 'owner=claude:owner', 'implementer=pool:agents');
+  const flags = ['--coordinator', 'codex:lead', '--po', 'codex:po', '--json'];
+  const single = task(project, ['new', 'Single', ...flags], { as });
+  const group = task(project, ['new', '--batch', batch([{ title: 'First' }, { title: 'Second' }]), ...flags], { as });
+  assert.deepEqual(single, { id: 'DH-1', ledger: git(remote, 'rev-parse', 'hb/backlog^') });
+  assert.deepEqual(group, { ids: ['DH-2', 'DH-3'] });
+  defaults('coordinator=codex:other', 'po=claude:other', 'owner=human:ann', 'implementer=codex:other');
+
+  const repo = path.resolve(import.meta.dirname, '..'), previous = tmp();
+  const revision = historicalRevision(repo, {
+    original: 'f0a06e0edd28f48839652708e092efb259fd50db', timestamp: 1798420469, subject: 'Record the costs of the finished batch',
+    pins: { '.hornbook/bin': '1380e05fbceea5ff371b0dce10c09de17bf0a7f5' },
+  });
+  extractGitTree(repo, revision, '.hornbook/bin', previous);
+  const { runSync } = await import(pathToFileURL(path.join(previous, '.hornbook/bin/task.mjs')));
+  const old = (args) => {
+    const r = runSync(args, { project, cwd: project, env: process.env });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    return JSON.parse(r.stdout);
+  };
+  const ledger = ledgerTip(remote);
+  const check = ['verify', '--json'];
+  for (const result of [old(check), task(project, check)]) {
+    assert.deepEqual([result.ledger, result.ok, result.problems], [ledger, true, []]);
+  }
+  const version = taskVersion(parseTask(fs.readFileSync(taskPath(project, single.id), 'utf8')));
+  const sources = {
+    coordinator: { source: 'flag', value: 'codex:lead' }, po: { source: 'flag', value: 'codex:po' },
+    owner: { source: 'default', value: 'claude:owner' }, implementer: { source: 'default', value: 'pool:agents' },
+  };
+  const cards = [single.id, ...group.ids].map((id) => {
+    const args = ['show', id, '--json'];
+    const before = old(args), now = task(project, args);
+    assert.equal(before.roleSources, undefined);
+    for (const shown of [before, now]) {
+      assert.deepEqual([shown.ledger, shown.id, shown.version], [ledger, id, version]);
+      for (const [role, { value }] of Object.entries(sources)) assert.equal(shown.roles[role].holder, value);
+    }
+    assert.deepEqual(now.roles, before.roles);
+    return now;
+  });
+  for (const shown of cards) assert.deepEqual(shown.roleSources, sources);
+  defaults('owner', '--clear');
+  const { id } = task(project, ['new', 'Awaiting an owner', '--json'], { as });
+  defaults('owner=human:ann');
+  const later = task(project, ['show', id, '--json']);
+  assert.equal(later.roles.owner.holder, as);
+  assert.deepEqual(later.roleSources.owner, { source: 'unset', value: '' });
+
+  // An unrelated, malformed or missing record cannot change the holder or prove an origin.
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: {
+    'role-sources/DH-1.json': JSON.stringify({ id: 'DH-2', roles: sources }),
+    'role-sources/DH-2.json': '{',
+    'role-sources/DH-3.json': null,
+  } }]);
+  for (const card of cards) {
+    const shown = task(project, ['show', card.id, '--json'], { env: { HB_FETCH_WINDOW: '0' } });
+    assert.equal(shown.roleSources, undefined);
+    assert.deepEqual(shown.roles, card.roles);
+    assert.equal(shown.version, version);
+  }
+});
+
 test('an unknown dependency refuses the whole batch and names the entry', () => {
   const before = ledgerTip(p.remote);
   const res = run(p.project, ['new', '--batch', batch([FIX, { ...FIX, dependencies: ['DH-999'] }]), '--json'], { as: CO });
@@ -157,6 +227,9 @@ test('a complete batch card is approved after a review by somebody else, with no
   const second = approve(moved);
   assert.equal(second.status, 0, second.stderr);
   assert.equal(stageOf(p.project, moved), 'READY');
+  const shown = task(p.project, ['show', moved, '--json']);
+  assert.equal(shown.roles.implementer.holder, 'codex:builder');
+  assert.deepEqual(shown.roleSources?.implementer, { source: 'default', value: 'pool:agents' });
 });
 
 test('a batch card stays an idea, and a review by its writer does not count', () => {

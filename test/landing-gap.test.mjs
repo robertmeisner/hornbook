@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { permission } from '../src/integrate.mjs';
-import { clone, fixtures, git, refine, run, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, fixtures, git, ledgerTip, refine, run, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { PRIVATE, privateRoute } from './private-route-fixture.mjs';
 // Cases read the remotes right after a write made by the task script, so no read may reuse a fetch.
 process.env.HB_FETCH_WINDOW = '0';
@@ -40,6 +40,52 @@ function handover(p) {
 }
 const has = (line, ...parts) => { for (const part of parts) assert.ok(line?.includes(part), `${part} in: ${line}`); };
 const brief = (p) => task(p.project, ['brief', '--json']);
+
+const defaults = (p) => task(p.project, ['role-default', `coordinator=${NEW}`, `po=${DEPUTY}`], { as: 'human:owner' });
+// Every branch and commit but the ledger's, here and on the remote, with the manifest in the checkout.
+const state = (p) => [...[p.project, p.remote].map((dir) => git(dir, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((l) => !/hb\/backlog |refs\/hb\//.test(l))),
+  fs.readFileSync(path.join(p.project, 'hornbook.json'), 'utf8')];
+
+// Only the integration field may change, even when the list is empty or unavailable.
+function select(p, branch, json = false) {
+  const remote = p.privateRepo ?? p.remote, before = ledgerTip(remote);
+  const settings = (tip) => JSON.parse(git(remote, 'show', `${tip}:hb.json`));
+  const previous = settings(before), unchanged = previous.integration === branch;
+  const r = run(p.project, ['set', 'integration', branch, ...(json ? ['--json'] : [])], { as: 'human:owner' });
+  assert.equal(r.status, 0, r.stderr);
+  const after = ledgerTip(remote);
+  assert.deepEqual(settings(after), { ...previous, integration: branch });
+  if (unchanged) assert.equal(after, before);
+  else assert.equal(git(remote, 'diff', '--name-only', before, after), 'hb.json');
+  if (json) assert.deepEqual(JSON.parse(r.stdout), { key: 'integration', value: branch, ledger: after, unchanged });
+  else assert.equal(r.stdout.trim(), unchanged ? 'integration unchanged' : `set integration to "${branch}"`);
+  return r.stderr;
+}
+
+test('set integration checks only the defaults on a fetched target with no tasks', () => {
+  const p = project();
+  const push = (...branches) => git(p.project, 'push', '-q', 'origin', ...branches.map((b) => `main:refs/heads/${b}`));
+  push('bare');
+  manifest(p, JSON.stringify({ integration: { allow: [
+    { target: 'team', actors: [NEW] }, { target: 'review', actors: [DEPUTY] }, { target: 'release', actors: [OLD] },
+  ] } }));
+  push('team', 'review', 'release', 'empty');
+  manifest(p, allow(NEW, DEPUTY));
+  const noRoles = select(p, 'main');
+  defaults(p);
+  const before = state(p);
+  const team = select(p, 'team'), review = select(p, 'review'), gap = select(p, 'release');
+  const repeat = select(p, 'release', true), empty = select(p, 'empty'), bare = select(p, 'bare');
+  assert.deepEqual(state(p), before);
+  has(team, 'origin/team', 'last fetched', 'integration.allow', `coordinator ${NEW}`);
+  assert.ok(!team.includes(DEPUTY), team);
+  has(review, 'origin/review', 'last fetched', `PO ${DEPUTY}`);
+  assert.ok(!review.includes(NEW), review);
+  has(gap, 'warning:', 'origin/release', NEW, DEPUTY, OLD, 'reviewed change of integration.allow in hornbook.json', "owner commits it");
+  assert.equal(repeat, gap);
+  for (const warning of [empty, bare]) has(warning, 'warning:', 'nobody', 'owner commits a change of integration.allow in hornbook.json');
+  has(noRoles, 'unknown', 'defaults', 'hb task who');
+});
 
 test('handover: a new coordinator the branch does not name is recorded and warned about once', () => {
   const p = project();
@@ -83,6 +129,8 @@ test('private route: only the private branch counts, and the public list is neve
   const routed = privateRoute(p);
   const list = (...actors) => JSON.stringify({ ...JSON.parse(allow(...actors)), workflowRemote: PRIVATE });
   manifest(routed, list(OLD), { remote: PRIVATE, name: 'harness.json' });
+  defaults(routed);
+  const setting = select(routed, 'main');
   const { warnings, notes } = handover(routed);
   assert.equal(warnings.length, 1, warnings.join('\n'));
   has(warnings[0], 'main', `${OLD} may`, PRIVATE, 'harness.json');
@@ -92,6 +140,8 @@ test('private route: only the private branch counts, and the public list is neve
   assert.doesNotMatch(text + warnings[0], /codex:public|gone\/1: /);
   manifest(routed, list(OLD, NEW), { remote: PRIVATE, name: 'harness.json' });
   assert.equal(brief(routed).landingGap, undefined);
+  has(setting, 'warning:', `${PRIVATE}/main`, 'harness.json', OLD);
+  assert.doesNotMatch(setting, /origin|codex:public/);
 });
 
 test('unknown: a branch this checkout has not fetched claims no gap, and nothing but the ledger changes', () => {
@@ -102,10 +152,9 @@ test('unknown: a branch this checkout has not fetched claims no gap, and nothing
   const roles = Object.fromEntries(ROLES.map((role) => [role, OLD]));
   refine(p.project, 'DH-1', OLD, { ...roles, integration: 'release/1' });
   refine(p.project, 'DH-2', OLD, { ...roles, integration: 'hb/gone' });
-  // Every branch and commit but the ledger's, here and on the remote, with the manifest in the checkout.
-  const state = () => [...[p.project, p.remote].map((dir) => git(dir, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((l) => !/hb\/backlog |refs\/hb\//.test(l))),
-    fs.readFileSync(path.join(p.project, 'hornbook.json'), 'utf8')];
-  const before = state();
+  defaults(p);
+  const before = state(p);
+  const setting = select(p, 'release/1');
   const { warnings, notes, json } = handover(p);
   assert.deepEqual([warnings, json.landingGap], [[], []]);
   assert.deepEqual(json.landingUnknown, [{ branch: 'release/1', remote: 'origin' }], 'a missing hb/ branch no longer exists: every ledger fetch copies those');
@@ -114,9 +163,19 @@ test('unknown: a branch this checkout has not fetched claims no gap, and nothing
   const text = task(p.project, ['brief']);
   assert.match(text, /\nlanding gaps\n  release\/1: .*unknown/);
   assert.doesNotMatch(text, /hb\/gone: /);
-  assert.deepEqual(state(), before);
+  assert.deepEqual(state(p), before);
   git(p.project, 'fetch', '-q', 'origin');
   assert.equal(brief(p).landingUnknown, undefined);
+  // The tracking ref and tree exist, but the manifest blob is only available on the remote.
+  const blob = git(p.project, 'rev-parse', 'origin/main:hornbook.json');
+  const file = path.join(p.project, '.git', 'objects', blob.slice(0, 2), blob.slice(2));
+  git(p.project, 'config', 'remote.origin.promisor', 'true');
+  fs.rmSync(file);
+  const partial = select(p, 'main');
+  assert.equal(fs.existsSync(file), false, 'the diagnostic must not fetch the missing manifest');
+  has(partial, 'origin/main', 'unknown', 'fetch');
+  has(setting, 'origin/release/1', 'unknown', 'fetch', 'hb task set integration');
+  assert.doesNotMatch(setting, /warning:|nobody/);
 });
 
 test('the rule gives the answer permission() gives at landing', async () => {

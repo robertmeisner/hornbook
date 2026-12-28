@@ -2,7 +2,7 @@
 // another range is told that it does not count, and the texts a reviewer reads name it.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fixtures, git, run, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, ledgerTip, run, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // A task branch that merged a newer main: the range a reviewer reads, origin/main...origin/hb/task/DH-1, starts after the batch baseline.
 function merged() {
@@ -18,14 +18,15 @@ function merged() {
   assert.notEqual(start, batch);
   return { project, batch, start, head };
 }
-const record = (project, review, ...args) => run(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', review), ...args], { as: 'claude:reviewer' });
+const record = (project, review, { as = 'claude:reviewer', json = false, dry = false } = {}) => run(project,
+  ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', review), ...(json ? ['--json'] : []), ...(dry ? ['--dry-run'] : [])], { as });
 
 test('a review file without a base takes the batch baseline and counts', () => {
   for (const none of [{}, { base: '' }, { base: null }]) {
     const { project, batch, head } = merged();
     const note = `the file names no base, so it is recorded as a review of the whole change since ${batch}, the commit DH-1 was claimed on`;
     const json = 'base' in none;
-    const res = record(project, { ...none, head, findings: [] }, ...(json ? ['--json'] : []));
+    const res = record(project, { ...none, head, findings: [] }, { json });
     assert.equal(res.status, 0, res.stderr);
     if (json) assert.equal(JSON.parse(res.stdout).note, note);
     else assert.equal(res.stdout.split('\n')[0], `recorded review for DH-1: ${note}`);
@@ -42,13 +43,46 @@ test('a review of another range is recorded, and the answer says it does not cou
   assert.ok(next.some((l) => l.startsWith('next: DH-1 needs an independent review') && l.endsWith(`; base ${batch}, head ${head}`)), res.stdout);
   assert.equal(stageOf(project, 'DH-1'), 'REVIEW');
   assert.equal(task(project, ['history', 'DH-1', '--json']).history.filter((r) => r.type === 'review').length, 1, 'hb task direct reads such a review');
-  assert.match(JSON.parse(record(project, { base: start, head, findings: [] }, '--json').stdout).note, /^it does not count for this batch/);
+  assert.match(JSON.parse(record(project, { base: start, head, findings: [] }, { json: true }).stdout).note, /^it does not count for this batch/);
   assert.match(record(project, { base: batch, head, findings: [] }).stdout, /^recorded review for DH-1\n/);
   assert.equal(stageOf(project, 'DH-1'), 'VERIFY');
 });
 
+test('a saved review by a claimant or run implementer needs an independent reviewer of the same change', () => {
+  const { project, remote } = fixtures.claimed();
+  advance(project, 'DH-1', 'REVIEW', { runs: false });
+  const { batchBaseline: base, inputs: { taskBranch: head }, claim } = task(project, ['status', 'DH-1', '--json']);
+  const review = { base, head, findings: [] };
+  const dry = record(project, review, { as: claim.actor.id, dry: true });
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.doesNotMatch(dry.stderr, /saved|independent/i);
+  const save = (as, stage) => {
+    const res = record(project, review, { as, json: true });
+    assert.equal(res.status, 0, res.stderr);
+    const ledger = ledgerTip(remote);
+    assert.deepEqual(JSON.parse(res.stdout), { id: 'DH-1', type: 'review', ledger });
+    assert.equal(stageOf(project, 'DH-1'), stage);
+    const file = git(remote, 'diff-tree', '--no-commit-id', '--name-only', '-r', ledger).split('\n').find((f) => f.includes('-review-'));
+    const { at, harness, caller, actor, ...data } = JSON.parse(git(remote, 'show', `${ledger}:${file}`));
+    assert.equal(actor.id, as);
+    assert.deepEqual(data, { ...review, type: 'review', task: 'DH-1', role: 'reviewer' });
+    return res.stderr;
+  };
+  const claimant = 'codex:runner', builder = 'claude:builder';
+  const notes = [save(claim.actor.id, 'REVIEW')];
+  const evidence = { run: 'run-1', head, verdict: 'pass', claimant, implementers: [builder] };
+  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', evidence)], { as: 'claude:coord' });
+  notes.push(save(claimant, 'REVIEW'), save(builder, 'REVIEW'));
+  assert.equal(save('claude:reviewer', 'VERIFY'), '');
+  assert.deepEqual(notes, [claim.actor.id, claimant, builder].map((as) =>
+    `note: DH-1: saved the review by ${as}. It cannot count as independent because ${as} helped implement this change. A separate reviewer must review the same change and record it under their own identity.\n`));
+});
+
 test('a missing head, and a missing base on a task nobody claimed, stay errors', () => {
-  assert.match(record(fixtures.at('REVIEW').project, { findings: [] }).stderr, /missing head/);
+  const missing = record(fixtures.at('REVIEW').project, { findings: [] }, { as: 'codex:w1' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /missing head/);
+  assert.doesNotMatch(missing.stderr, /saved|independent/i);
   assert.match(record(fixtures.ready().project, { head: '1'.repeat(40), findings: [] }).stderr, /missing base/);
 });
 

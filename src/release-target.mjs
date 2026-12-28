@@ -1,0 +1,156 @@
+// The last locally observed task base and the checkout's activation are independent evidence.
+import { bashQuote, powershellQuote } from '../components/backlog/lib/git-objects.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { STATE_DIRS, stateRel } from './names.mjs';
+import { run } from './util.mjs';
+
+export function routeOf(project) {
+  try {
+    const config = workflowConfig(project, routeGit);
+    if (config.manifestError) return { error: config.manifestError.message };
+    return { route: resolveWorkflowRoute(project, config, routeGit) };
+  } catch (e) { return { error: e.message }; }
+}
+
+// Even a blob read in a partial clone can otherwise start a fetch.
+export const localGit = (project) => (...args) => run('git', args, {
+  cwd: project, allowFail: true, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0' },
+});
+
+function json(git, spec) {
+  const blob = git('cat-file', 'blob', spec);
+  try { return blob.ok && !blob.stdout.includes('\uFFFD') ? JSON.parse(blob.stdout) : null; } catch { return null; }
+}
+
+export function ledgerBranch(project, route, omitted = null) {
+  const git = localGit(project);
+  const settings = json(git, `${route.ref('hb/backlog')}:hb.json`);
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
+  if (!Object.hasOwn(settings, 'integration')) return omitted;
+  const branch = settings.integration;
+  return typeof branch === 'string' && !branch.includes('\0') &&
+    git('check-ref-format', `refs/heads/${branch}`).ok ? branch : null;
+}
+
+const releaseId = (value) => typeof value === 'string' && value.trim() && !/[\\/\p{Cc}]/u.test(value) ? value : null;
+const line = (result) => result.ok ? result.stdout.replace(/\r?\n$/, '') : '';
+const tipOf = (git, ref) => line(git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`)) || null;
+
+// Pin both reads to one commit. A missing or unreadable activation cannot certify its ledger.
+function records(git, tip) {
+  const paths = STATE_DIRS.flatMap((dir) => ['active.json', 'ledger.json'].map((f) => `${dir}/${f}`));
+  const tree = git('ls-tree', '--full-tree', tip, '--', ...paths);
+  if (!tree.ok) return { unavailable: 'an unreadable release tree' };
+  const entries = new Map(tree.stdout.trimEnd().split('\n').map((line) => {
+    const [object, file] = line.split('\t');
+    return [file, object];
+  }));
+  function read(file) {
+    const entry = STATE_DIRS.map((dir) => entries.get(`${dir}/${file}.json`)).find(Boolean);
+    const blob = /^100(?:644|755) blob ([a-f0-9]+)$/.exec(entry)?.[1];
+    return blob ? releaseId(json(git, blob)?.release) : null;
+  }
+  const release = read('ledger'), active = read('active');
+  const unavailable = !release ? 'no ledger or unreadable release' : !active ? 'activation unknown'
+    : active !== release ? `ledger and activation (${active}) disagree` : null;
+  return { release, active, unavailable };
+}
+
+// Older installations may still have a useful origin ref. It never substitutes for the ledger target.
+function fallback(git, defaultBranch) {
+  const refs = git('for-each-ref', '--format=%(refname:strip=3)', 'refs/remotes/origin').stdout.split(/\r?\n/).filter((r) => r && r !== 'HEAD');
+  if (!refs.length) return { unavailable: git('remote', 'get-url', 'origin').ok
+    ? 'integration unknown: origin is configured but none of its branches is fetched; run git fetch origin'
+    : 'no git remote: worktree runs need one (or --no-worktree)' };
+  const upstream = git('rev-parse', '--symbolic-full-name', '@{upstream}').stdout.trim();
+  const branch = [defaultBranch, 'main', upstream.replace(/^refs\/remotes\/origin\//, '')].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : null);
+  const tip = branch && tipOf(git, `refs/remotes/origin/${branch}`);
+  return tip ? { fallback: { name: `origin/${branch}`, tip, ...records(git, tip) } } : {};
+}
+
+export function releaseTarget(project, route = routeOf(project).route) {
+  if (!route) return { unavailable: 'workflow route unavailable' };
+  const git = localGit(project);
+  const remote = route.alias;
+  const head = line(git('symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`));
+  const prefix = `refs/remotes/${remote}/`;
+  const defaultBranch = head.startsWith(prefix) && tipOf(git, head) ? head.slice(prefix.length) : null;
+  const setting = ledgerBranch(project, route, 'main');
+  const branch = setting?.startsWith('-') || setting === 'HEAD' ? null : setting;
+  const target = { remote, defaultBranch, branch, cached: true };
+  if (!branch) return { ...target, unavailable: `${remote} integration branch is unavailable; inspect the ledger`,
+    ...(!route.key && fallback(git, defaultBranch)) };
+  const ref = route.ref(branch), name = `${remote}/${branch}`;
+  const tip = tipOf(git, ref);
+  return { ...target, ref, name, tip, ...(tip ? records(git, tip) : { unavailable: 'no readable tracking ref' }) };
+}
+
+export function verifyTarget(target) {
+  if (!target.remote) return 'verify the workflow remote with hb doctor';
+  if (!target.tip && target.name && target.remote === 'origin') {
+    const ref = `refs/heads/${target.branch}:${target.ref}`;
+    const command = (quote) => `git fetch origin ${quote(ref)}`;
+    const bash = command(bashQuote), ps = command(powershellQuote);
+    return bash === ps ? bash : `Bash: ${bash}; PowerShell: ${ps}`;
+  }
+  return `verify ${target.name ?? target.remote} with hb task list and hb brief`;
+}
+
+function contains(git, commit, tip) {
+  if (!commit || !tip) return null;
+  const result = git('merge-base', '--is-ancestor', commit, tip);
+  if (result.ok) return true;
+  return result.status === 1 && line(git('rev-parse', '--is-shallow-repository')) === 'false' ? false : null;
+}
+
+function activationCommit(git) {
+  const [commit, parent] = line(git('log', '-1', '--format=%H %P', 'HEAD', '--', ...STATE_DIRS.map((dir) => `${dir}/active.json`))).split(' ');
+  if (!commit) return null;
+  if (parent) return commit;
+  // Git log also presents shallow boundaries as roots. Only a real root has no parent in the stored commit.
+  const raw = git('cat-file', 'commit', commit);
+  return raw.ok && /^tree [0-9a-f]+\n(?!parent )/.test(raw.stdout) ? commit : null;
+}
+
+export function releaseComparison(project, id, route = routeOf(project).route) {
+  const git = localGit(project);
+  const head = git('symbolic-ref', '--quiet', 'HEAD');
+  const branch = line(head).replace(/^refs\/heads\//, '') || null;
+  const [up, remote] = branch ? line(git('for-each-ref', '--format=%(upstream)%00%(upstream:remotename)', line(head))).split('\0') : [];
+  const upstream = up ? up.replace(/^refs\/(remotes|heads)\//, '') : null;
+  const localUpstream = remote === '.';
+  const privateWork = route?.key && branch;
+  const pushBranch = privateWork ? `${route.alias}/${branch}` : localUpstream ? null : upstream;
+  const pushRef = privateWork ? route.ref(branch) : localUpstream ? null : up;
+  const path = stateRel(project, 'active.json');
+  const status = git('status', '--porcelain', '--', path);
+  const saved = releaseId(json(git, `HEAD:${path}`)?.release);
+  const committed = !status.ok || (!saved && !status.stdout.trim()) ? null : saved === id && !status.stdout.trim();
+  const activation = saved && activationCommit(git);
+  const target = releaseTarget(project, route);
+  const pushTip = !route || !pushRef ? null : pushRef === target.ref ? target.tip : tipOf(git, pushRef);
+  const reached = contains(git, activation, pushTip);
+  const pushed = !pushRef && !upstream ? 'no upstream' : reached === null ? 'unknown' : reached ? 'pushed' : 'not pushed';
+  target.containsActivation = pushTip === target.tip ? reached : contains(git, activation, target.tip);
+  const next = target.unavailable ? verifyTarget(target)
+    : !committed || !target.containsActivation || target.release !== id
+      ? `ask the coordinator to compare the activation with ${target.name} before updating it` : null;
+  return { id, branch, detached: head.status === 1, upstream, localUpstream, pushBranch, pushTip, committed, saved, activation, pushed, target, next };
+}
+
+export function comparisonLine({ id, branch, detached, upstream, localUpstream, pushBranch, committed, saved, pushed, target, next }) {
+  const here = branch ?? (detached ? 'detached HEAD' : 'branch unknown');
+  const state = committed === null ? 'commit unknown' : committed ? 'committed' : 'uncommitted';
+  const work = `${here} ${id} (${state}`;
+  const up = localUpstream ? `, local upstream ${upstream}` : upstream && (!saved || upstream !== pushBranch) ? `, upstream ${upstream}` : '';
+  const stateOfPush = pushed === 'unknown' ? 'push unknown' : pushed;
+  const push = saved ? `, ${committed ? '' : `last saved ${saved} `}${stateOfPush}${pushBranch ? ` on ${pushBranch}` : ''}` : '';
+  if (!next && pushed === 'pushed' && pushBranch === target.name && !up && (!target.defaultBranch || target.defaultBranch === target.branch)) {
+    return `${work}, pushed). Default task has the same release on ${target.name} (cached ${target.tip.slice(0, 10)})`;
+  }
+  const base = target.name ? `${target.name} ${target.release ?? 'unknown'}${target.tip ? ` at ${target.tip.slice(0, 10)}` : ''}` : '';
+  const reason = target.unavailable ?? (target.containsActivation === false ? 'activation absent' : target.containsActivation === null ? 'activation ancestry unknown' : '');
+  const head = target.defaultBranch && target.defaultBranch !== target.branch ? `, remote default ${target.remote}/${target.defaultBranch}` : '';
+  return `${work}${up}${push}). Default task (cached) ${base}${base && reason ? ', ' : ''}${reason}${head}${next ? `. Next: ${next}` : ''}`;
+}

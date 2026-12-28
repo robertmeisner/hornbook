@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.845",
+  "version": "0.12.846",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"

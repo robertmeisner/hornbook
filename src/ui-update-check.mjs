@@ -10,6 +10,7 @@ import path from 'node:path';
 import { builderRoot, compiled } from './identity.mjs';
 import { githubTarget } from './outdated.mjs';
 import { compareVersions, latestStable } from './resolve.mjs';
+import { isolatedGitEnv } from './ui-git-env.mjs';
 import { git, readJson, storeDir, writeJsonAtomic } from './util.mjs';
 
 export const COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -37,13 +38,6 @@ const readOrigin = (root) => git(root, 'config', '--get', 'remote.origin.url').s
 // 128 the commit is not held locally.
 async function isAncestor(root, commit) {
   try { await execFileP('git', ['-C', root, 'merge-base', '--is-ancestor', commit, 'HEAD'], { timeout: LOOKUP_MS, windowsHide: true }); return 0; } catch (e) { return typeof e.code === 'number' ? e.code : null; }
-}
-
-// The lookup's environment: no system or global Git config (so no insteadOf rewrite or credential helper), no config
-// from the environment, no repository, no prompt or askpass program, and https only.
-function safeEnv(env) {
-  const out = Object.fromEntries(Object.entries(env).filter(([k]) => !/^(GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_INDEX_FILE|GIT_CONFIG|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|GIT_ASKPASS|SSH_ASKPASS)$/.test(k)));
-  return { ...out, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'https' };
 }
 
 function reasonOf(e) {
@@ -82,7 +76,7 @@ export function updateChecker({
     let stdout;
     try {
       ({ stdout } = await runner('git', ['ls-remote', url, 'HEAD', 'refs/tags/*'], {
-        cwd: path.parse(os.tmpdir()).root, env: safeEnv(env), timeout: LOOKUP_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal,
+        cwd: path.parse(os.tmpdir()).root, env: isolatedGitEnv(env, 'https'), timeout: LOOKUP_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal,
       }));
     } catch (e) { return { reason: reasonOf(e) }; }
     const head = /^([0-9a-f]{40})\s+HEAD$/m.exec(String(stdout))?.[1];

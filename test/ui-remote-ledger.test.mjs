@@ -6,6 +6,7 @@ import { handoverRequest } from '../components/backlog/lib/handover.mjs';
 import { gitEnv } from '../components/backlog/lib/ledger.mjs';
 import { readRemoteLedger } from '../src/ui-remote-ledger.mjs';
 import { gitRun, makeLedgerFixture } from './ledger-history-fixture.mjs';
+import { rejectedGitConfig } from './ui-git-config-fixture.mjs';
 
 test('a bare ledger supplies one historical list and pane without project scripts or code', (t) => {
   const { root, project, ledger, ledgerRef, baseCommit, makeCodeCommit } = makeLedgerFixture('remote-ui');
@@ -58,8 +59,16 @@ test('a bare ledger supplies one historical list and pane without project script
   assert.equal(gitRun(store, ['cat-file', '--batch-check'], { input: head + '\n' }), head + ' missing');
 
   const previous = gitEnv();
+  const global = process.env.GIT_CONFIG_GLOBAL;
   let snapshot;
-  assert.doesNotThrow(() => { snapshot = readRemoteLedger(store, pinned); });
+  try {
+    process.env.GIT_CONFIG_GLOBAL = rejectedGitConfig(t);
+    assert.doesNotThrow(() => { snapshot = readRemoteLedger(store, pinned); });
+    assert.equal(gitEnv(), previous);
+  } finally {
+    if (global === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = global;
+  }
   const row = snapshot.tasks.find((r) => r.id === id);
   const detail = snapshot.show(id);
   assert.equal(snapshot.ledger, pinned);

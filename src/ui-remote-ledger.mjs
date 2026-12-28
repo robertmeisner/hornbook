@@ -1,5 +1,5 @@
 // The dashboard's historical read of a caller-prepared bare ledger. Only the bundled backlog reads its contents.
-import { devNull } from 'node:os';
+import { isolatedGitEnv } from './ui-git-env.mjs';
 import { isId } from '../components/backlog/lib/cache.mjs';
 import { byOrdinal, priorityOf } from '../components/backlog/lib/groom.mjs';
 import { git, gitEnv, pointReader, readLedger, setGitEnv } from '../components/backlog/lib/ledger.mjs';
@@ -97,10 +97,8 @@ export function readRemoteLedger(store, ledger) {
 export function readRemoteLedgerData(store, ledger) {
   if (!isId(ledger)) throw new Error('expected a full ledger commit id');
   const previous = gitEnv();
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   setGitEnv({
-    ...env, GIT_DIR: '.', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull,
-    GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0',
+    ...isolatedGitEnv(process.env, ''), GIT_DIR: '.', GIT_NO_LAZY_FETCH: '1',
     GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', GIT_LITERAL_PATHSPECS: '1',
   });
   try {

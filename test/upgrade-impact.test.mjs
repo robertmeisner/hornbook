@@ -103,7 +103,7 @@ function cli(p, args, expected = 0, project = p) {
 }
 
 test('claimed review and binding on a pinned preview without an installed candidate', async () => {
-  const { project: p, head, claim, receipt, reader } = await reviewed();
+  const { project: p, head, claim, receipt, reader, remote } = await reviewed();
   git(p, 'remote', 'set-url', 'origin', path.join(p, marker));
   const args = ['--preview', '--json'];
   const json = cli(p, args);
@@ -138,6 +138,15 @@ test('claimed review and binding on a pinned preview without an installed candid
   const moved = await previewUpgrade(p);
   assert.notEqual(moved.refsDigest, result.refsDigest);
   assert.deepEqual({ ...moved, refsDigest: result.refsDigest }, result);
+  // An accepted should remains owed even when the candidate stops requiring adjudication.
+  const decision = { subject: 'code', dispositions: [{ receipt, finding: 'F1', disposition: 'accepted' }] };
+  git(p, 'remote', 'set-url', 'origin', remote);
+  task(p, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'decision.json', decision)], { as: 'claude:coord' });
+  git(p, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const owed = await previewUpgrade(p);
+  assert.equal(owed.status, 'changes', owed.reason);
+  assert.deepEqual(owed.changes[0].findings, findings.slice(1));
+  assert.equal(owed.changes[0].after.stage, 'REVIEW');
 });
 
 test('linked checkout reads the private ledger and task tip, and refuses an older unsplit reader', async () => {
@@ -202,6 +211,9 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   assert.deepEqual([missing.gaps[0].before.stage, missing.gaps[0].after.stage], ['VERIFY', 'VERIFY']);
   git(p, 'update-ref', '-d', 'refs/heads/hb/backlog');
   assert.equal(JSON.parse(cli(p, ['--preview', '--json'])).status, 'no backlog');
+  const fresh = tmp();
+  manifest(fresh, '1.0.0');
+  assert.equal((await previewUpgrade(fresh)).status, 'no backlog');
 });
 
 test('a candidate must have been activated on the first-parent line before import', async () => {

@@ -12,7 +12,7 @@ export async function previewGit(project, action) {
   guardWorkflowGitContext(process.env);
   if (['GIT_EXTERNAL_DIFF', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_REPLACE_REF_BASE', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE'].some(k => process.env[k] !== undefined)) throw new Error();
   if (/core\.fsmonitor|log\.showsignature/i.test(process.env.GIT_CONFIG_PARAMETERS ?? '')) throw new Error();
-  let env = { GIT_CONFIG_COUNT: process.env.GIT_CONFIG_COUNT ?? '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
+  let env = { LC_ALL: 'C', GIT_CONFIG_COUNT: process.env.GIT_CONFIG_COUNT ?? '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
     GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1', GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRACE2_PERF: '0' };
   for (const k of Object.keys(process.env)) if (/^GIT_TRACE/i.test(k)) env[k] = '0';
   for (const key of ['core.fsmonitor', 'log.showSignature', 'maintenance.auto', 'submodule.recurse']) env = withConfigEntry(env, key, 'false');
@@ -39,6 +39,7 @@ export async function readerScratch(project, action) {
   const found = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   if (!found.ok) throw new Error();
   const common = fs.realpathSync(found.stdout.trimEnd());
+  if (fs.existsSync(path.join(common, 'info/grafts'))) throw new Error();
   for (const dir of [fs.realpathSync(project), common, prospectiveRealpath(storeDir())]) {
     const rel = path.relative(dir, temp);
     if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) throw new Error();

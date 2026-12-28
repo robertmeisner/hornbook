@@ -17,15 +17,18 @@ const hold = (h) => h == null ? null : { at: time(h.at), by: token(h.by), until:
 function taskFacts(state, model, id, d) {
   checked(d.stage, typeof d.stage === 'string' && Object.hasOwn(STAGE, d.stage));
   checked(d, d.id === id && Object.hasOwn(d, 'claim') && d.inputs && typeof d.inputs === 'object');
-  const tip = d.inputs?.taskBranch;
+  const tip = d.inputs.taskBranch;
   const facts = {
     stage: d.stage, condition: d.condition == null ? null : token(d.condition),
     claim: d.claim == null ? null : { holder: token(d.claim.actor.id), receipt: receipt(d.claim.receipt, id) },
     pause: d.paused == null ? null : time(d.paused.at), groomHold: hold(d.groomHold), startHold: hold(d.startHold),
     taskTip: tip == null ? null : checked(tip, isId(tip)),
   };
-  const gap = d.historyFetch || optional(d.historicalGaps).length || list(d.gates).some(g =>
-    list(g.reasons).some(r => /cannot (compare|compute|list|read)|history is cut off|diff unavailable|missing object/i.test(r)));
+  const gap = d.inputs.integration === null || d.historyFetch || optional(d.historicalGaps).length || list(d.gates).some(g =>
+    list(g.reasons).some(r => {
+      checked(r, typeof r === 'string');
+      return /cannot (compare|compute|list|read)|history is cut off|diff unavailable|missing object/i.test(r);
+    }));
   const ref = (file, finding) => receipt(file, id) + '#' + token(finding);
   const owed = d.open.owed === undefined ? optional(d.repairs).filter(f => !f.repair) : list(d.open.owed);
   const blocking = new Set([...list(d.open.task), ...list(d.open.code), ...owed].map(f => ref(f.receipt, f.finding)));

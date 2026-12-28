@@ -26,7 +26,7 @@ import { markUpgrade } from './upgrade-mark.mjs';
 import { commonDir, openCache, readAnswers } from '../components/backlog/lib/cache.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
-import { guardSplitRouting, pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
+import { guardSplitRouting, pushWorkflowRefs, resolveWorkflowRoute } from '../components/backlog/lib/remotes.mjs';
 
 // Whether two folders hold the same files with the same bytes.
 function sameFiles(a, b) {
@@ -35,13 +35,13 @@ function sameFiles(a, b) {
   return names.join('\0') === list(b).join('\0') && names.every((f) => fs.readFileSync(path.join(a, f)).equals(fs.readFileSync(path.join(b, f))));
 }
 
-export function ledgerInputs(project, preview = false) {
+export function ledgerInputs(project, preview = false, config) {
   // On a private workflow route the ledger is the one the route tracks, never origin's (DH-1076).
-  const route = runRoute(project);
+  const route = config ? resolveWorkflowRoute(project, config, routeGit) : runRoute(project);
   const listed = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin', ...(route.prefix ? [route.prefix] : []));
-  if (!preview && !listed.ok && /not a git repository/.test(listed.stderr)) return;
+  if (!listed.ok && /not a git repository/.test(listed.stderr)) return { route };
   if (!listed.ok) throw new Error(`cannot read backlog refs: ${listed.stderr.trim()}`);
-  const refs = new Map(listed.stdout.trim().split('\n').filter(Boolean).map((line) => { const [sha, ref] = line.split(' '); return [ref, sha]; }));
+  const refs = new Map(listed.stdout.trim().split(/\r?\n/).filter(Boolean).map((line) => { const [sha, ref] = line.split(' '); return [ref, sha]; }));
   const commit = refs.get(route.ref(BRANCH)) ?? refs.get(`refs/heads/${route.branch}`);
   if (preview && listed.stderr.trim()) throw new Error('incomplete refs');
   return { route, refs, commit };

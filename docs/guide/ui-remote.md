@@ -14,13 +14,13 @@ Open the printed address on this computer. The dashboard listens on `127.0.0.1`,
 
 Use the same Git access you already have. For HTTPS, sign in through your Git credential manager first. For SSH, make sure your key is available to your agent and the host is known. The background reader cannot answer prompts. Keep passwords, tokens, query strings and fragments out of addresses. Command lines can appear in shell history.
 
-You can also use SSH, including scp syntax, or a file URL for a local Git store. Use forward slashes and encode spaces as `%20` in file URLs.
+You can also use SSH, including scp syntax, or a file URL for a local Git store. Use forward slashes and encode spaces as `%20` in file URLs. In the Windows example, replace `C:` with your drive and `...` with the folders leading to the store.
 
 ```sh
 hb ui --remote ssh://git.example.org/team/work.git
 hb ui --remote team-host:team/work.git
 hb ui --port 0 --remote file:///srv/team%20work.git
-hb ui --remote file:///C:/repos/team%20work.git
+hb ui --remote file:///C:/.../team%20work.git
 ```
 
 ## Switch between backlogs

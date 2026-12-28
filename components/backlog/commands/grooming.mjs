@@ -71,6 +71,10 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
     fields = { ...rest, ...([0, 1].includes(ancestry?.status) && { branch: ancestry.ok }) };
   }
   if (fields.coverage === undefined) return fields;
+  if (type === 'recheck' && fields.subject === 'task') {
+    throw new Error(`Use coverage only for a code review or code recheck. For a task recheck, omit coverage and retry on the amended task version. The coordinator or PO can link the original finding in Implementation Notes with hb task lesson "<Grill receipt>#<finding> <old version> to <amended version>" --task ${id} --as <your actor>. The note leaves the finding open.`);
+  }
+  if (type !== 'review' && !(type === 'recheck' && fields.subject === 'code')) throw new Error('coverage requires a code review or recheck');
   if (!Array.isArray(fields.coverage)) throw new Error('coverage must be a list');
   const valid = countedReceipts(model, id).valid;
   const sources = [...valid, ...earlier.filter((r) => r.task === id)];
@@ -325,7 +329,6 @@ export default {
         data.repairedTaskHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.reviewedHead], { allowFail: true }).ok);
         data.repairedIntegrationHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.integrated], { allowFail: true }).ok);
       }
-      if (data.coverage !== undefined && !(type === 'review' || (type === 'recheck' && data.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
       return { message: `${type} ${id}`, changes: [newReceipt(type, id, attestCoverage(model, id, data, actor, [], type), actor, opts.role ?? fields.role ?? 'reviewer')] };
     });
     if (type === 'review') {
@@ -469,7 +472,6 @@ export default {
         const previous = earlier.findLast((x) => sameNode(x, r)) ?? exists(r);
         if (previous && !retry(previous, r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
-        if (fields.coverage !== undefined && !(type === 'review' || (type === 'recheck' && fields.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
         const receipt = newReceipt(type, id, attestCoverage(model, id, fields, a, earlier, type, dropped), a, role, new Date(batchTime + earlier.length).toISOString());
         changes.push(receipt);
         earlier.push({ ...JSON.parse(receipt[1]), file: receipt[0] });

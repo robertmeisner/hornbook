@@ -6416,8 +6416,8 @@ export function integrityProblems(provenance, detail) {
 
 // What Archon says each failed node died of, on one line of at most 1,000 characters (300 before DH-2897), so the runs
 // report can tell a provider failure from the others. A failed node with no error text is left out.
-export function nodeErrorsOf(nodes = []) {
-  return nodeDiagnostics(nodes, stepRecords(nodes)).nodeErrors;
+export function nodeErrorsOf(nodes) {
+  return nodeDiagnostics(nodes ?? [], stepRecords(nodes ?? [])).nodeErrors;
 }
 
 function nodeDiagnostics(nodes, steps) {

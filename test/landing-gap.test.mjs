@@ -167,6 +167,14 @@ test('unknown: a branch this checkout has not fetched claims no gap, and nothing
   assert.deepEqual(state(p), before);
   git(p.project, 'fetch', '-q', 'origin');
   assert.equal(brief(p).landingUnknown, undefined);
+  // The tracking ref and tree exist, but the manifest blob is only available on the remote.
+  const blob = git(p.project, 'rev-parse', 'origin/main:hornbook.json');
+  const file = path.join(p.project, '.git', 'objects', blob.slice(0, 2), blob.slice(2));
+  git(p.project, 'config', 'remote.origin.promisor', 'true');
+  fs.rmSync(file);
+  const partial = select(p, 'main');
+  assert.equal(fs.existsSync(file), false, 'the diagnostic must not fetch the missing manifest');
+  has(partial, 'origin/main', 'unknown', 'fetch');
   has(setting, 'origin/release/1', 'unknown', 'fetch', 'hb task set integration');
   assert.doesNotMatch(setting, /warning:|nobody/);
 });

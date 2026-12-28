@@ -47,12 +47,8 @@ export function codexState(project, env) {
 
   try {
     fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
-    // Windows access() ignores ACLs. Verify creation with a private empty directory.
-    if (process.platform === 'win32') {
-      const probe = fs.mkdtempSync(path.join(dir, '.hb-'));
-      try { fs.rmdirSync(probe); } catch { return 'unknown'; }
-    }
-    return 'writable';
+    // Windows access() ignores ACLs, and permission to create does not guarantee cleanup.
+    return process.platform === 'win32' ? 'unknown' : 'writable';
   } catch (error) {
     return ['EROFS', 'EACCES', 'EPERM'].includes(error.code) ? 'unwritable' : 'unknown';
   }

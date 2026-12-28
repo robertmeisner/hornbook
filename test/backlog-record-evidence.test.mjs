@@ -4,13 +4,23 @@ import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
-import { commitOnTaskBranch, dropLane, fixtures, git, laneCandidate, ledgerTip, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, dropLane, fixtures, git, laneCandidate, ledgerTip, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const history = (p) => task(p, ['history', '--task', 'DH-1', '--json']).history;
 const lastReceipt = (p, type) => history(p).filter((r) => r.type === type).at(-1).receipt;
 const blob = (p, file) => spawnSync('git', ['cat-file', 'blob', `origin/hb/backlog:${file}`], { cwd: p, windowsHide: true }).stdout;
 const evidenceOf = (p, file) => ({ path: file, sha256: createHash('sha256').update(blob(p, file)).digest('hex') });
-const recheckAt = (p, head, coverage, as = 'claude:reviewer', fail = false) => task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), `recheck-${head.slice(0, 8)}.json`, { subject: 'code', head, findings: [], coverage })], { as, fail });
+function refused(p, args, as) {
+  const res = run(p, args, { as });
+  assert.notEqual(res.status, 0);
+  assert.equal(res.stdout, '');
+  assert.doesNotMatch(res.stderr, /recorded (review|recheck) for|receipt: receipts\/|"receipt"/);
+  return res.stderr;
+}
+const recheckAt = (p, head, coverage, as = 'claude:reviewer', fail = false) => {
+  const args = ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), `recheck-${head.slice(0, 8)}.json`, { subject: 'code', head, findings: [], coverage })];
+  return fail ? refused(p, args, as) : task(p, args, { as });
+};
 // Exact blob text, since a receipt's hash is the sha256 of its file.
 const ledgerFiles = (p) => new Map(git(p, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n').map((name) => [name, blob(p, name).toString('utf8')]));
 // The task derived from the receipts alone, as a release classification reads it; `edit` may rewrite a receipt first.
@@ -28,14 +38,15 @@ test('an independent recheck at the finding\'s own head repairs it from record e
   const { project: p, remote } = fixtures.claimed();
   const base = task(p, ['status', 'DH-1', '--json']).batchBaseline;
   const first = commitOnTaskBranch(p, 'DH-1');
-  task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head: first, findings: [
+  const { receipt: source } = task(p, ['record', 'DH-1', 'review', '--json', '--file', writeJsonFile(tmp(), 'review.json', { base, head: first, findings: [
     { id: 'F1', severity: 'blocker', text: 'the code differs from a criterion' }, { id: 'F3', severity: 'blocker', text: 'a point declined' }] })], { as: 'claude:reviewer' });
-  const source = lastReceipt(p, 'review');
+  assert.ok(source, 'record must return the review receipt for adjudication');
   task(p, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'decide.json', { subject: 'code', dispositions: [
     { receipt: source, finding: 'F1', disposition: 'accepted' }, { receipt: source, finding: 'F3', disposition: 'rejected' }] })], { as: 'claude:coord' });
   // The repair is in the record: a receipt written after the adjudication.
-  task(p, ['record', 'DH-1', 'draft', '--file', writeJsonFile(tmp(), 'draft.json', {})], { as: 'claude:coord' });
+  const draft = task(p, ['record', 'DH-1', 'draft', '--json', '--file', writeJsonFile(tmp(), 'draft.json', {})], { as: 'claude:coord' });
   const evidence = evidenceOf(p, lastReceipt(p, 'draft'));
+  assert.equal(draft.receipt, evidence.path);
   const owed = { receipt: source, finding: 'F1', result: 'resolved', evidence };
   for (const state of bothStates(p)) {
     assert.match(reasons(state), OWED);
@@ -57,7 +68,7 @@ test('an independent recheck at the finding\'s own head repairs it from record e
   refuse(owed, /independent/, 'codex:w1');
   // Only a code recheck records it, not a review.
   const tip = ledgerTip(remote);
-  assert.match(task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'again.json', { base, head: first, findings: [], coverage: [owed] })], { as: 'claude:reviewer', fail: true }), /only a code recheck may record it/);
+  assert.match(refused(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'again.json', { base, head: first, findings: [], coverage: [owed] })], 'claude:reviewer'), /only a code recheck may record it/);
   assert.equal(ledgerTip(remote), tip, 'nothing is recorded');
   // Record evidence never stands in for a newer descendant at another head.
   assert.match(recheckAt(p, base, [owed], 'claude:reviewer', true), /cannot prove newer descendant head/);

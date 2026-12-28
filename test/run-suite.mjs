@@ -605,6 +605,7 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example
 // started its run.
 const TEST_OPT_INS = new Set(['HB_DH1131_REAL_ARCHON_TEST']);
 export const CHAT_NAMES = ['CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID'];
+export const CODEX_DIRS = ['CODEX_HOME', 'CODEX_SQLITE_HOME'];
 const LAUNCHER_NAMES = new Set(['PI_CODING_AGENT_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'NODE_COMPILE_CACHE',
   // An agent's chat: a test's command is cut off from it, so hb start would end with a failure (DH-2960).
   ...CHAT_NAMES]);
@@ -663,9 +664,8 @@ export function isolatedEnv(env, dir, kernel = os.release()) {
     // From the input env, before the filter: the store the launching HB_HOME names, and the one a nested call keeps (DH-1183).
     HB_TEST_SOURCE_STORE: env.HB_TEST_SOURCE_STORE ?? storeDir(env),
   };
-  // The provider folders belong to the person; a test that needs one names it itself, so no test reads this machine's
-  // real subscription quota or Claude configuration.
-  for (const key of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HB_CLAUDE_CONFIG_DIR']) delete out[key];
+  // Tests that need a provider folder supply their own, including the Codex state override.
+  for (const key of ['CLAUDE_CONFIG_DIR', ...CODEX_DIRS, 'HB_CLAUDE_CONFIG_DIR']) delete out[key];
   return out;
 }
 

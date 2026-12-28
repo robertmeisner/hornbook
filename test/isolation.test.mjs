@@ -53,10 +53,13 @@ test('DH-1726: the backlog fixture cache stays on disk when a test process has i
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'fixtures-home-'));
   const caller = path.join(TEST_TMP, 'fixtures-caller-root');
   const script = `const t = await import(${JSON.stringify(new URL('./temp-root.mjs', import.meta.url).href)});
+import assert from 'node:assert/strict';
+assert.equal(process.env.CODEX_SQLITE_HOME, undefined);
+assert.equal(process.env.CODEX_HOME, undefined);
 const b = await import(${JSON.stringify(new URL('./backlog-helpers.mjs', import.meta.url).href)});
 console.log(JSON.stringify({ root: path.dirname(t.TEST_TMP), fixtures: b.fixturesRoot() }));`;
   const probe = (extra) => {
-    const env = { ...process.env, HOME: home, USERPROFILE: home };
+    const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, 'codex'), CODEX_SQLITE_HOME: path.join(home, 'state') };
     for (const k of ['NODE_TEST_CONTEXT', 'HB_TEST_FIXTURES', 'HB_TEST_TMP']) delete env[k];
     Object.assign(env, extra);
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import path from 'node:path';\n${script}`], { env, encoding: 'utf8', windowsHide: true });
@@ -190,10 +193,10 @@ test('isolatedEnv removes the launching shell\'s hb, Claude and provider variabl
     HB_CLAUDE_CONFIG_DIR: 'C:/claude-work', HB_ACTOR: 'claude:someone', HB_READONLY: '1', HB_HOME: 'C:/hb-home', HB_DH1131_REAL_ARCHON_TEST: '1',
     CLAUDE_CONFIG_DIR: 'C:/claude', ANTHROPIC_API_KEY: 'made-up', ANTHROPIC_BASE_URL: 'https://example.invalid',
     CLAUDE_API_KEY: 'made-up', CLAUDE_CODE_OAUTH_TOKEN: 'made-up', DEEPSEEK_API_KEY: 'made-up', OPENAI_API_KEY: 'made-up', GEMINI_API_KEY: 'made-up',
-    NODE_COMPILE_CACHE: 'C:/compiled',
+    CODEX_HOME: 'C:/codex', CODEX_SQLITE_HOME: 'C:/state', NODE_COMPILE_CACHE: 'C:/compiled',
   }, dir);
   for (const k of ['HB_CLAUDE_CONFIG_DIR', 'HB_ACTOR', 'HB_READONLY', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL',
-    'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'NODE_COMPILE_CACHE']) {
+    'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'CODEX_HOME', 'CODEX_SQLITE_HOME', 'NODE_COMPILE_CACHE']) {
     assert.equal(env[k], undefined, k);
   }
   assert.equal(env.HB_HOME, path.join(dir, 'iso-hb-home'), 'the launcher HB_HOME is replaced by the isolated one');

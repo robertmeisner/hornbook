@@ -7,10 +7,12 @@ import test from 'node:test';
 import { parseArgs } from 'node:util';
 import { preflightReport, readRunInput, workflowSteps } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, estimateFromCosts } from '../src/build.mjs';
+import { agentAuth } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
 import { LIMITS_FILE } from '../src/limits.mjs';
 import { OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT } from '../src/names.mjs';
-import { writeFile, writeJson } from '../src/util.mjs';
+import { codexState } from '../src/profile-status.mjs';
+import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { hbHere } from './hb-here.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, makeProject, makeReady, refine, task } from './backlog-helpers.mjs';
@@ -20,6 +22,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const REPO = path.resolve(import.meta.dirname, '..');
 const plat = `${process.platform}-${process.arch}`;
+const accessibleState = process.platform === 'win32' ? 'unknown' : 'writable';
 const RELEASE = 'dev-harness-1.0.0';
 
 // Two renderings of the same one-node workflow: a mapped release writes provider/model next to the node, an unmapped
@@ -152,10 +155,25 @@ const lines = (result) => result.stdout.trim().split(/\r?\n/);
 const authStub = path.join(TEST_TMP, 'auth-stub.cjs');
 writeFile(authStub, `
 const cp = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const access = fs.accessSync;
+fs.accessSync = (dir, mode) => {
+  if (process.env.HB_TEST_PROBES && mode & fs.constants.W_OK) {
+    const state = path.join(process.env.HOME, '.codex');
+    fs.appendFileSync(process.env.HB_TEST_PROBES, dir === state ? 'state\\n' : 'other folder\\n');
+    if (dir === state && process.env.HB_TEST_DENY) throw Object.assign(new Error('fixture'), { code: 'EROFS' });
+  }
+  return access(dir, mode);
+};
 const original = cp.spawnSync;
 cp.spawnSync = function spawnSync(file, args, options) {
   if ((file === 'claude' && args.join(' ') === 'auth status') ||
       (file === 'codex' && args.join(' ') === 'login status')) {
+    if (options.env.HB_TEST_PROBES) {
+      fs.appendFileSync(options.env.HB_TEST_PROBES, file + ' ' + args.join(' ') + '\\n');
+      if (file === 'codex' && !options.env.CODEX_HOME) return { status: 0, stdout: '', stderr: 'Logged in using ChatGPT (private detail)' };
+    }
     if (process.env.HB_TEST_SIGNED_IN) return { status: 0, stdout: file === 'claude' ? '{"loggedIn":true}' : 'Logged in', stderr: '' };
     return { status: 1, stdout: '', stderr: '' };
   }
@@ -189,19 +207,59 @@ test('workflowSteps reads a mapped release per node and falls back to the unmapp
   assert.deepEqual(workflowSteps(world({ yaml: UNMAPPED }).project, 'demo'), [{ node: 'only', provider: 'codex', model: 'gpt-5-codex', loop: false, capped: false }]);
 });
 
-test('AC 9: a mapped release names every AI step provider and the sign-in or key it needs, and reports when one is absent', () => {
+test('AC 9: a mapped release names every AI step provider and the sign-in or key it needs, and reports when one is absent', (t) => {
   const w = world({ yaml: MAPPED });
-  const ready = preflightReport(w.project, 'demo', { env: { DEEPSEEK_API_KEY: 'key' }, auth: () => ({ claude: true, codex: true }) });
+  const override = path.join(w.root, 'state');
+  fs.mkdirSync(override);
+  const env = { CODEX_HOME: w.home, CODEX_SQLITE_HOME: override, DEEPSEEK_API_KEY: 'key' };
+  const report = () => preflightReport(w.project, 'demo', { env, auth: () => ({ claude: true, codex: true }) });
+  const ready = report();
   assert.equal(ready.ok, true);
   assert.ok(ready.lines.includes('step plan: claude/claude-sonnet-5-5; Claude login present'));
-  assert.ok(ready.lines.includes('step write: codex/gpt-5-codex; Codex login present'));
+  assert.ok(ready.lines.includes(`Codex state directory: ${accessibleState}`), ready.lines.join('\n'));
+  assert.ok(ready.lines.includes('step write: codex/gpt-5-codex; local Codex login present'));
   assert.ok(ready.lines.includes('step check: claude/deepseek-flash; DEEPSEEK_API_KEY present'));
   assert.ok(ready.lines.includes('launch checks: Archon run-state checks unknown without an Archon process'));
 
-  const absent = preflightReport(w.project, 'demo', { env: {}, auth: () => ({ claude: false, codex: false }) });
+  const stat = fs.statSync;
+  const blocked = t.mock.method(fs, 'statSync', (dir, ...args) => {
+    if (dir === override) throw Object.assign(new Error('cannot traverse parent'), { code: 'EACCES' });
+    return stat(dir, ...args);
+  });
+  const denied = report();
+  blocked.mock.restore();
+  assert.equal(denied.ok, true);
+  assert.ok(denied.lines.includes('warning: Codex state directory: unwritable. Ask the operator to provide writable state for this profile.'), denied.lines.join('\n'));
+
+  const config = path.join(w.home, 'config.toml');
+  writeFile(config, `sqlite_home = '${w.home}'\n[features]\nexample = true\n`);
+  const access = fs.accessSync;
+  const targets = [];
+  t.mock.method(fs, 'accessSync', (dir, mode) => {
+    if (mode & fs.constants.W_OK) {
+      targets.push(dir);
+      throw Object.assign(new Error('private detail'), { code: 'EIO' });
+    }
+    return access(dir, mode);
+  });
+  const unknown = report();
+  assert.equal(unknown.ok, true);
+  assert.ok(unknown.lines.includes('Codex state directory: unknown'));
+  assert.doesNotMatch(unknown.lines.join('\n'), /private detail|unwritable/);
+  writeFile(config, 'sqlite_home = "relative"\n');
+  assert.ok(report().lines.includes('Codex state directory: unknown'));
+  writeFile(config, `sqlite_home = ${JSON.stringify(override)}\nsqlite_home = ${JSON.stringify(w.home)}\n`);
+  assert.ok(report().lines.includes('Codex state directory: unknown'));
+  writeFile(config, '# No home override\n');
+  // An untrusted checkout must not redirect a configuration read to another folder.
+  fs.symlinkSync(override, path.join(w.project, '.codex'), 'junction');
+  assert.ok(report().lines.includes('Codex state directory: unknown'));
+  assert.deepEqual(targets, [w.home], 'only a known absolute setting overrides the environment');
+
+  const absent = preflightReport(w.project, 'demo', { env: { CODEX_HOME: w.home }, auth: () => ({ claude: false, codex: false }) });
   assert.equal(absent.ok, false);
   assert.ok(absent.lines.includes('unmet: Claude login is missing; run claude auth login'));
-  assert.ok(absent.lines.includes('unmet: Codex login is missing; run codex login'));
+  assert.ok(absent.lines.includes('unmet: local Codex login is missing or unconfirmed; run codex login for this profile'));
   assert.ok(absent.lines.includes('unmet: DEEPSEEK_API_KEY is missing; set DEEPSEEK_API_KEY in the environment, not in a file'));
 
   const roles = {
@@ -219,12 +277,12 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
     HB_TEST_SIGNED_IN: '1', DEEPSEEK_API_KEY: 'test-key',
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  const report = JSON.parse(result.stdout);
-  assert.equal(report.ok, true);
+  const taskReport = JSON.parse(result.stdout);
+  assert.equal(taskReport.ok, true);
   assert.equal(fs.readFileSync(calls, 'utf8'), 'show\n');
   const steps = (r) => r.lines.filter((l) => l.startsWith('step '));
-  assert.deepEqual(steps(report), steps(ready));
-  const output = report.lines.join('\n');
+  assert.deepEqual(steps(taskReport), steps(ready));
+  const output = taskReport.lines.join('\n');
   assert.match(output, /^coordinator: codex:lead .*--coordinator/m);
   assert.match(output, /^product owner \(PO\): human:po .*codex:delegate.*--po/m);
   assert.match(output, /^acceptance owner: claude:owner .*default/m);
@@ -232,22 +290,78 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   assert.match(output, /role hosts and step providers are independent.*hb task new --owner.*hb task role-default owner=/i);
 });
 
-test('AC 9: an unmapped release takes each step provider from the file top level', () => {
-  const w = world({ yaml: UNMAPPED });
-  const ready = preflightReport(w.project, 'demo', { env: {}, auth: () => ({ claude: false, codex: true }) });
-  assert.equal(ready.ok, true);
-  assert.ok(ready.lines.includes('step only: codex/gpt-5-codex; Codex login present'));
-  assert.equal(ready.lines.some((line) => line.includes('Claude login')), false);
-  const absent = preflightReport(w.project, 'demo', { env: {}, auth: () => ({ claude: false, codex: false }) });
-  assert.equal(absent.ok, false);
-  assert.ok(absent.lines.includes('unmet: Codex login is missing; run codex login'));
+test('Windows Codex state stays unknown without creating a directory that cannot be removed', (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  t.mock.method(path, 'isAbsolute', path.win32.isAbsolute);
+  t.mock.method(fs, 'lstatSync', () => undefined);
+  t.mock.method(fs, 'statSync', () => ({ isDirectory: () => true }));
+  const access = t.mock.method(fs, 'accessSync', () => {});
+  const create = t.mock.method(fs, 'mkdtempSync', (prefix) => prefix + 'fixture');
+  t.mock.method(fs, 'rmdirSync', () => { throw Object.assign(new Error('denied'), { code: 'EPERM' }); });
+  assert.equal(codexState('C:/project', { CODEX_HOME: 'C:/codex' }), 'unknown');
+  assert.deepEqual(access.mock.calls.map((call) => call.arguments), [['C:/codex', fs.constants.W_OK | fs.constants.X_OK]]);
+  assert.equal(create.mock.callCount(), 0);
 });
 
-test('AC 9: a workflow with no AI step reports none and needs no sign-in', () => {
+test('AC 9: an unmapped release takes each step provider from the file top level', async () => {
+  const w = world({ yaml: UNMAPPED });
+  const state = path.join(w.home, '.codex');
+  writeFile(path.join(state, 'state_5.sqlite'), 'untouched');
+  const probes = path.join(TEST_TMP, 'codex-probes');
+  const shim = path.join(w.root, 'probe.cjs');
+  writeFile(shim, PROBE);
+  const env = {
+    // Keep hb's ordinary identity cache and project registry outside the provider and project snapshot.
+    HB_HOME: path.join(TEST_TMP, 'cli-store'), HOME: w.home, USERPROFILE: w.home, CODEX_HOME: undefined, CODEX_SQLITE_HOME: undefined,
+    ARCHON_HOME: path.join(w.root, 'archon'), HB_TEST_PROBES: probes,
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require "${shim.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
+    HB_ARCHON_MARKER: path.join(w.root, 'started'), HB_FETCH_LOG: path.join(w.root, 'fetch.log'),
+  };
+  const snapshot = () => [fs.readdirSync(w.root, { recursive: true }).sort(), treeHash(w.root),
+    process.env.HOME, process.env.USERPROFILE, process.env.CODEX_HOME, process.env.CODEX_SQLITE_HOME];
+  const before = snapshot();
+  const args = ['demo', '--no-worktree', '--preflight'];
+  const results = [];
+  for (const deny of [undefined, '1']) {
+    const settings = { ...env, HB_TEST_DENY: deny };
+    writeFile(probes, '');
+    const result = cli(w, [...args, '--json'], settings);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ok, true);
+    assert.deepEqual(snapshot(), before);
+    const calls = fs.readFileSync(probes, 'utf8').trim().split('\n').sort();
+    const plain = await here(w, args, settings);
+    assert.equal(plain.status, result.status, plain.stderr);
+    assert.deepEqual(lines(plain), report.lines);
+    assert.deepEqual(snapshot(), before);
+    results.push({ calls, report });
+  }
+  for (const { calls, report } of results) {
+    assert.deepEqual(calls, ['codex login status', 'state'], JSON.stringify(results));
+    assert.ok(report.lines.includes('step only: codex/gpt-5-codex; local Codex login present'));
+    assert.ok(report.lines.includes('Codex network: untested'));
+    assert.doesNotMatch(report.lines.join('\n'), /Claude login|private detail/);
+  }
+  assert.ok(results[0].report.lines.includes(`Codex state directory: ${accessibleState}`));
+  assert.ok(results[1].report.lines.includes('warning: Codex state directory: unwritable. Ask the operator to provide writable state for this profile.'));
+  const absent = preflightReport(w.project, 'demo', { env: { HOME: w.home, USERPROFILE: w.home }, auth: agentAuth });
+  assert.equal(absent.ok, false);
+  assert.ok(absent.lines.includes('unmet: local Codex login is missing or unconfirmed; run codex login for this profile'));
+});
+
+test('AC 9: a workflow with no AI step reports none and needs no sign-in', (t) => {
   const w = world({ yaml: NO_AI });
-  const report = preflightReport(w.project, 'demo', { env: {}, auth: () => ({ claude: false, codex: false }) });
+  fs.mkdirSync(w.home);
+  const probes = path.join(w.root, 'probes');
+  const access = t.mock.method(fs, 'accessSync');
+  const report = preflightReport(w.project, 'demo', { env: { CODEX_HOME: w.home, HB_TEST_PROBES: probes }, auth: agentAuth });
   assert.equal(report.ok, true);
   assert.ok(report.lines.includes('steps: none; this workflow has no AI step that needs a sign-in or key'));
+  assert.deepEqual(access.mock.calls.filter(({ arguments: [, mode] }) => mode & fs.constants.W_OK), []);
+  assert.equal(fs.existsSync(probes) ? fs.readFileSync(probes, 'utf8') : '', '');
 });
 
 test('DH-2626: a step that runs a saved command is listed with its model and the sign-in it needs, and is never called free', () => {
@@ -261,7 +375,7 @@ test('DH-2626: a step that runs a saved command is listed with its model and the
   const own = world({ yaml: `${SAVED}    provider: codex\n    model: gpt-5-codex\n` });
   const ready = preflightReport(own.project, 'demo', { env: {}, auth: () => ({ codex: true }) });
   assert.equal(ready.ok, true, ready.lines.join('\n'));
-  assert.ok(ready.lines.includes('step review: codex/gpt-5-codex; Codex login present'), 'the lines of the step win over the top level');
+  assert.ok(ready.lines.includes('step review: codex/gpt-5-codex; local Codex login present'), 'the lines of the step win over the top level');
 });
 
 test('DH-2626: a saved command with no provider named anywhere passes, and hb says it cannot check its sign-in', () => {

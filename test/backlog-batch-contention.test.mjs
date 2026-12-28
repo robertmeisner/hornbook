@@ -10,7 +10,7 @@ import { ledgerPush, lostLock, withFirstPush } from './lock-race.mjs';
 const tipOf = (p) => git(p, 'rev-parse', 'refs/remotes/origin/hb/backlog');
 const ok = (r) => { assert.equal(r.status, 0, r.stderr); return r; };
 test('batch creation validates all entries and writes ordered IDs in one commit', () => {
-  const { project, root } = fixtures.tasks(1);
+  const { project, root, remote } = fixtures.tasks(1);
   const file = path.join(root, 'batch.json');
   const before = tipOf(project);
   for (const value of ['{', '[]', '[{"title":"valid"},{"title":" "}]', '[{"title":"x","extra":1}]', '[{"title":"x","description":null}]']) {
@@ -30,10 +30,38 @@ test('batch creation validates all entries and writes ordered IDs in one commit'
   try { r = ok(run(project, ['new', '--batch', file, '--json'], { as: 'claude:coord' })); }
   finally { cp.spawnSync = originalSpawn; syncBuiltins(); }
   assert.equal(pushes, 1);
-  assert.deepEqual(JSON.parse(r.stdout), { ids: ['DH-2', 'DH-3'] });
   assert.equal(git(project, 'rev-parse', `${tipOf(project)}^`), before);
   assert.equal(task(project, ['show', 'DH-2', '--json']).sections.description, 'Details');
   assert.equal(task(project, ['show', 'DH-3', '--json']).meta.title, 'Second');
+
+  const other = clone(root, remote, 'rival');
+  git(project, 'push', '-q', 'origin', 'main:refs/heads/hb/integration');
+  let moved;
+  const retried = withFirstPush((spec) => {
+    moved = casWrite(other, (base) => {
+      const settings = JSON.parse(git(other, 'show', `${base}:hb.json`));
+      assert.equal(settings.integration, 'main');
+      settings.integration = 'hb/integration';
+      return { message: 'Change default', changes: new Map([['hb.json', JSON.stringify(settings)]]) };
+    }).commit;
+    return cp.spawnSync('git', ['push', '--porcelain', 'origin', spec], { cwd: project, encoding: 'utf8', windowsHide: true });
+  }, () => ok(run(project, ['new', '--batch', file, '--json'], { as: 'claude:coord' })));
+  assert.equal(git(remote, 'rev-parse', 'hb/backlog^'), moved);
+  const expected = (ids, defaultBranch) => ({ ids, targets: ids.map((id) => {
+    const { meta } = task(project, ['show', id, '--json']);
+    assert.deepEqual([meta.baseline, meta.integration], [defaultBranch, defaultBranch]);
+    return { id, defaultBranch, baseline: { value: meta.baseline, origin: 'default' }, integration: { value: meta.integration, origin: 'default' } };
+  }) });
+  assert.deepEqual(JSON.parse(retried.stdout), expected(['DH-4', 'DH-5'], 'hb/integration'));
+  assert.deepEqual(JSON.parse(r.stdout), expected(['DH-2', 'DH-3'], 'main'));
+
+  const plain = task(project, ['new', '--batch', file], { as: 'claude:coord' });
+  assert.match(plain, /^created DH-6, DH-7\n/);
+  for (const id of ['DH-6', 'DH-7']) {
+    const { meta } = task(project, ['show', id, '--json']);
+    assert.ok(plain.includes(`${id} grooming baseline: ${meta.baseline} (project default)`), plain);
+    assert.ok(plain.includes(`${id} integration branch: ${meta.integration} (project default)`), plain);
+  }
 });
 
 test('ledger contention retries three races, stops at its limit, and reports hook rejection', () => {

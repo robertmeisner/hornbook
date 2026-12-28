@@ -204,22 +204,54 @@ test('branch configuration, creation and source failures', () => {
   const p = fixtures.tasks(1), { project } = p;
   assert.equal(JSON.parse(git(p.remote, 'show', 'hb/backlog:hb.json')).integration, 'main');
   // `new` refuses an integration origin lacks, so the branches the test names exist there.
-  for (const branch of ['feature/target', 'target/source']) git(project, 'push', '-q', 'origin', `main:refs/heads/${branch}`);
-  task(project, ['set', 'integration', 'feature/target'], actor);
+  for (const branch of ['hb/integration', 'target/source']) git(project, 'push', '-q', 'origin', `main:refs/heads/${branch}`);
+  task(project, ['set', 'integration', 'hb/integration'], actor);
   const before = ledgerTip(p.remote);
   for (const value of ['""', '"bad branch"', '"-option"', '"@{1}"']) {
     assert.match(task(project, ['set', 'integration', value], { ...actor, fail: true }), /valid nonempty Git branch/);
     assert.equal(ledgerTip(p.remote), before);
   }
-  const id = task(project, ['new', 'Default branches', '--json'], actor).id;
-  assert.equal(meta(project, id).baseline, 'feature/target');
-  assert.equal(meta(project, id).integration, 'feature/target');
+  const coordinator = { as: 'claude:coord' };
+  task(project, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], actor);
   const sourceFile = taskPath(project, 'DH-1');
+  const source = fs.readFileSync(sourceFile, 'utf8');
+  const plain = task(project, ['new', 'Default branches'], coordinator);
+  const created = meta(project, 'DH-2');
+  assert.equal(created.baseline, 'hb/integration');
+  assert.equal(created.integration, 'hb/integration');
+  assert.equal(created.coordinator, coordinator.as);
+  assert.match(plain, /file: backlog\/tasks\//);
+  assert.match(plain, /roles from the project's defaults: .*coordinator claude:coord/);
+  const follow = task(project, ['new', 'Follow up', '--source-task', 'DH-1'], { ...coordinator, cli: true });
+  const copiedMain = meta(project, 'DH-3');
+  assert.deepEqual([copiedMain.baseline, copiedMain.integration], ['main', 'main']);
+  const description = 'Source DH-1. Explain the change.';
+  const reference = task(project, ['new', 'Follow up', '--description', description, '--json'], coordinator);
+  const shown = task(project, ['show', reference.id, '--json']);
+  assert.equal(shown.sections.description, description);
+  assert.deepEqual([shown.meta.baseline, shown.meta.integration], ['hb/integration', 'hb/integration']);
+  assert.equal(fs.readFileSync(sourceFile, 'utf8'), source);
   fs.writeFileSync(sourceFile, fs.readFileSync(sourceFile, 'utf8').replace(/^baseline:.*$/m, 'baseline: base/source').replace(/^integration:.*$/m, 'integration: target/source'));
   task(project, ['save', 'DH-1'], actor);
-  const copied = task(project, ['new', 'Copied branches', '--source-task', 'DH-1', '--json'], actor).id;
-  assert.equal(meta(project, copied).baseline, 'base/source');
-  assert.equal(meta(project, copied).integration, 'target/source');
+  const out = path.join(p.root, 'new.json');
+  const result = run(project, ['new', 'Copied branches', '--source-task', 'DH-1', '--json', '--out', out], actor);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  const copied = JSON.parse(fs.readFileSync(out, 'utf8'));
+  const saved = meta(project, copied.id);
+  assert.equal(saved.baseline, 'base/source');
+  assert.equal(saved.integration, 'target/source');
+  assert.equal(JSON.parse(git(p.remote, 'show', 'hb/backlog:hb.json')).integration, 'hb/integration');
+  assert.ok(plain.includes(`DH-2 grooming baseline: ${created.baseline} (project default)`), plain);
+  assert.ok(plain.includes(`DH-2 integration branch: ${created.integration} (project default)`), plain);
+  const advice = follow.indexOf('next: ');
+  assert.ok(advice > 0, follow);
+  assert.match(follow.slice(0, advice), /warning: DH-3 grooming baseline: main \(from DH-1\).*project default is hb\/integration/);
+  assert.match(follow.slice(0, advice), /warning: DH-3 integration branch: main \(from DH-1\).*project default is hb\/integration/);
+  assert.deepEqual(copied, { id: 'DH-5', ledger: ledgerTip(p.remote), targets: [{
+    id: 'DH-5', defaultBranch: 'hb/integration', sourceTask: 'DH-1',
+    baseline: { value: saved.baseline, origin: 'source' }, integration: { value: saved.integration, origin: 'source' },
+  }] });
   const body = path.join(p.root, 'body.txt'); fs.writeFileSync(body, 'Details');
   const imp = task(project, ['improvement', '--title', 'A finding', '--body', body, '--cause', 'example', '--run', 'one,two', '--source-task', 'DH-1', '--json'], actor);
   assert.equal(meta(project, imp.task).baseline, 'base/source');
@@ -228,10 +260,10 @@ test('branch configuration, creation and source failures', () => {
   assert.equal(meta(project, copiedLesson).baseline, 'base/source');
   assert.equal(meta(project, copiedLesson).integration, 'target/source');
   const defaultImp = task(project, ['improvement', '--title', 'Other finding', '--body', body, '--cause', 'other', '--run', 'DH-1', '--json'], actor);
-  assert.equal(meta(project, defaultImp.task).baseline, 'feature/target');
-  assert.equal(meta(project, defaultImp.task).integration, 'feature/target');
+  assert.equal(meta(project, defaultImp.task).baseline, 'hb/integration');
+  assert.equal(meta(project, defaultImp.task).integration, 'hb/integration');
   const lesson = task(project, ['lesson', 'A lesson', '--json'], actor).id;
-  assert.equal(meta(project, lesson).integration, 'feature/target');
+  assert.equal(meta(project, lesson).integration, 'hb/integration');
   const tip = ledgerTip(p.remote);
   assert.match(task(project, ['new', 'Unknown source', '--source-task', 'DH-999'], { ...actor, fail: true }), /no task DH-999/);
   assert.equal(ledgerTip(p.remote), tip);

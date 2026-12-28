@@ -123,8 +123,10 @@ test('single and batch cards keep their original role choices across defaults an
   const flags = ['--coordinator', 'codex:lead', '--po', 'codex:po', '--json'];
   const single = task(project, ['new', 'Single', ...flags], { as });
   const group = task(project, ['new', '--batch', batch([{ title: 'First' }, { title: 'Second' }]), ...flags], { as });
-  assert.deepEqual(single, { id: 'DH-1', ledger: git(remote, 'rev-parse', 'hb/backlog^') });
-  assert.deepEqual(group, { ids: ['DH-2', 'DH-3'] });
+  const branch = { value: 'main', origin: 'default' };
+  const target = (id) => ({ id, defaultBranch: 'main', baseline: branch, integration: branch });
+  assert.deepEqual(single, { id: 'DH-1', ledger: git(remote, 'rev-parse', 'hb/backlog^'), targets: [target('DH-1')] });
+  assert.deepEqual(group, { ids: ['DH-2', 'DH-3'], targets: [target('DH-2'), target('DH-3')] });
   defaults('coordinator=codex:other', 'po=claude:other', 'owner=human:ann', 'implementer=codex:other');
 
   const repo = path.resolve(import.meta.dirname, '..'), previous = tmp();

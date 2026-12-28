@@ -47,7 +47,7 @@ export function ledgerInputs(project, preview = false, config) {
   return { route, refs, commit };
 }
 
-export async function checkLedger(project, active, candidate, { preview = false, snapshot, activeDir } = {}) {
+export async function checkLedger(project, active, candidate, { preview = false, snapshot, activeDir, patches } = {}) {
   const { route, refs, commit } = snapshot ?? ledgerInputs(project, preview) ?? {};
   if (!commit) return;
   if (!active.release) throw new Error('existing backlog has no active reader; restore the previous release before upgrading');
@@ -100,7 +100,7 @@ export async function checkLedger(project, active, candidate, { preview = false,
       // A reader that exports a point reader reads old commits through its own; an older one gets whole snapshots.
       if (typeof reader.ledger.pointReader === 'function') model.point = reader.ledger.pointReader(project);
       else model.history = (at) => reader.ledger.readLedger(project, at, null);
-      if (preview) return deriveFacts(reader.state, model, project);
+      if (preview) return deriveFacts(reader.state, model, project, patches);
       const memo = new Map();
       return new Map([...model.tasks.keys()].map((id) => {
         const stage = reader.state.deriveTask(model, id, { repo: project, memo }).stage;

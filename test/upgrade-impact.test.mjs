@@ -81,6 +81,7 @@ function cli(p, args, expected = 0, project = p, config = {}) {
       const env = opts.env || process.env;
       if (command !== 'git' || ['fetch','push','clone'].includes(args[0]) || env.GIT_ALLOW_PROTOCOL !== '' || env.GIT_OPTIONAL_LOCKS !== '0') refuse();
       if (env.GIT_NO_LAZY_FETCH !== '1' || env.GIT_TRACE !== '0' || env.GIT_TRACE2_EVENT !== '0') refuse();
+      if (env.TEST_SYSTEM_ATTRIBUTES && ['diff', 'diff-tree'].includes(args[0]) && env.GIT_ATTR_NOSYSTEM !== '1') refuse();
       if (opts.windowsHide !== true) refuse();
       opts = { ...opts, env: { ...env, GIT_TRACE2_EVENT: ${JSON.stringify(children)} } };
       const result = start.call(this, command, args, opts);
@@ -219,7 +220,10 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents);
   assert.deepEqual(withDrivers(), result);
   fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents + '*.txt diff=astextplain\n');
-  assert.match(withDrivers(1).reason, /conversion/);
+  const converted = withDrivers(1);
+  assert.match(converted.reason, /conversion/);
+  assert.equal(converted.changes, null);
+  assert.equal(converted.ledger, ledger);
   fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents);
   windows.GIT_ATTR_NOSYSTEM = '1';
   assert.deepEqual(withDrivers(), result);

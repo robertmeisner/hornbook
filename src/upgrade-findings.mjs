@@ -43,13 +43,18 @@ function taskFacts(state, model, id, d) {
 
 // Git can answer an ancestry question negatively when an object is missing. Check the commits
 // actually used by either reader together, independently of its verdict.
-export function deriveFacts(state, model, repo) {
+export function deriveFacts(state, model, repo, patches) {
   const memo = new Map(), tasks = new Map();
   let commits;
   for (const [key, ask] of Object.entries(model.ask)) {
     if (typeof ask !== 'function') continue;
     model.ask[key] = (...args) => {
       for (const arg of args) if (isId(arg)) commits.add(arg);
+      if (patches && (key === 'patchId' || key === 'contextPatchId')) {
+        const [base, head] = args;
+        checked(args, isId(base) && isId(head));
+        patches.add(head + ' ' + base);
+      }
       return ask(...args);
     };
   }

@@ -9,7 +9,7 @@ import { integrationBranch, releaseGate } from './session.mjs';
 import { refuseShared } from './source-release.mjs';
 import { exists, git, sha256, userHome } from './util.mjs';
 import { checkLedger, ledgerInputs } from './upgrade.mjs';
-import { previewGit, readerScratch } from './upgrade-preview-git.mjs';
+import { checkConversions, previewGit, readerScratch } from './upgrade-preview-git.mjs';
 import { installedReader, prospectiveReader } from './upgrade-readers.mjs';
 
 export async function previewUpgrade(project, opts = {}) {
@@ -17,7 +17,7 @@ export async function previewUpgrade(project, opts = {}) {
     active: null, candidate: null, changes: null, gaps: [] };
   let reason = 'unsafe or unavailable local Git configuration';
   try {
-    await previewGit(project, async () => {
+    await previewGit(project, async conversions => {
       reason = 'project, actor or release check refused';
       assertStoreSeparate(project, userHome());
       guardActor(project, 'upgrade', process.argv.slice(2), true);
@@ -52,7 +52,11 @@ export async function previewUpgrade(project, opts = {}) {
         reason = opts.candidate ? 'candidate release or committed activation unavailable' : 'pinned backlog reader unavailable or different from this hb';
         report.candidate = opts.candidate ? installedReader(project, opts.candidate, report.integration, next) : prospectiveReader(project, builder, next);
         reason = route.key ? 'incompatible reader or unreadable evidence on private workflow route' : 'incompatible reader or unreadable backlog evidence';
-        Object.assign(report, await checkLedger(project, active, next, { preview: true, snapshot, activeDir: old }));
+        const patches = conversions.size ? new Set() : null;
+        const comparison = await checkLedger(project, active, next, { preview: true, snapshot, activeDir: old, patches });
+        reason = 'cannot rule out system conversion of a compared patch';
+        checkConversions(project, conversions, patches);
+        Object.assign(report, comparison);
         if (report.gaps.length) report.reason = report.gaps[0].reason;
         else report.status = report.changes.length ? 'changes' : 'agreement';
       });

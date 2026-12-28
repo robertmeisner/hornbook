@@ -4,12 +4,12 @@ import os from 'node:os';
 import { guardWorkflowGitContext } from '../components/backlog/lib/remotes.mjs';
 import { builderRoot } from './identity.mjs';
 import { prospectiveRealpath } from './names.mjs';
-import { git, storeDir } from './util.mjs';
+import { git, run, storeDir } from './util.mjs';
 import { withConfigEntry } from './git-longpaths.mjs';
 
 // Git for Windows registers these drivers even in projects that never select them. Check the
 // attribute sources before status or diff can use a driver. Keep Git's route and identity settings.
-function checkAttributes(cwd) {
+function checkAttributes(cwd, conversions) {
   const top = git(cwd, 'rev-parse', '--show-toplevel');
   if (!top.ok && /not a git repository/.test(top.stderr)) return;
   if (!top.ok || process.env.GIT_ATTR_SOURCE || process.env.GIT_LITERAL_PATHSPECS) throw new Error();
@@ -22,14 +22,24 @@ function checkAttributes(cwd) {
   const check = text => {
     if (/diff=astextplain|filter=lfs/i.test(text)) throw new Error();
   };
-  const file = name => {
+  const file = (name, system = false) => {
     const target = path.resolve(root, name);
     const stat = fs.lstatSync(target, { throwIfNoEntry: false });
     if (!stat) return;
     if (!stat.isFile()) throw new Error();
-    check(fs.readFileSync(target, 'utf8'));
+    const text = fs.readFileSync(target, 'utf8');
+    if (!system || !/diff=astextplain/i.test(text)) return check(text);
+    // Only isolate a system file made entirely of the Windows document rules. Other attributes
+    // could affect the patch even when no document changed.
+    for (const line of text.split('\n').map(s => s.trim())) {
+      if (!line || line.startsWith('#')) continue;
+      const rule = /^(\*\.[a-z0-9]+)\s+diff=astextplain$/i.exec(line);
+      if (!rule) throw new Error();
+      conversions.add(':(glob,icase)**/' + rule[1].toLowerCase());
+    }
   };
-  for (const key of ['GIT_ATTR_SYSTEM', 'GIT_ATTR_GLOBAL']) file(read('var', key));
+  if (!/^(1|true|yes|on)$/i.test(process.env.GIT_ATTR_NOSYSTEM)) file(read('var', 'GIT_ATTR_SYSTEM'), true);
+  file(read('var', 'GIT_ATTR_GLOBAL'));
   file(read('rev-parse', '--git-path', 'info/attributes'));
   // Include ignored files and the index fallback for attributes absent from the working tree.
   const entries = read('ls-files', '-z', '--stage', '--cached', '--others', '--', ':(icase,glob)**/.gitattributes');
@@ -38,6 +48,14 @@ function checkAttributes(cwd) {
     if (match) check(read('cat-file', 'blob', match[1]));
     file(entry.slice(match?.[0].length ?? 0));
   }
+}
+
+// Check both readers' patch ranges in one Git call, including deleted paths and unreferenced commits.
+export function checkConversions(project, conversions, patches) {
+  if (!patches?.size) return;
+  const result = run('git', ['diff-tree', '--stdin', '-r', '--name-only', '--no-commit-id', '--no-renames',
+    '--no-textconv', '--no-ext-diff', '--', ...conversions], { cwd: project, input: [...patches].join('\n') + '\n' });
+  if (result.stdout || result.stderr) throw new Error();
 }
 
 // The readers load asynchronously and start Git themselves. Keep the restrictions until both finish.
@@ -52,6 +70,7 @@ export async function previewGit(project, action) {
   const saved = new Map(Object.keys(env).map(k => [k, process.env[k]]));
   Object.assign(process.env, env);
   try {
+    const conversions = new Set();
     for (const cwd of new Set([project, builderRoot])) {
       const keys = git(cwd, 'config', '--show-scope', '--null', '--name-only', '--list');
       // Silently bypassing a conversion driver would judge a different patch. Older Git may also try
@@ -66,10 +85,14 @@ export async function previewGit(project, action) {
       }
       if (drivers) {
         if (pairs.includes('attr.tree') || pairs.includes('merge.renormalize')) throw new Error();
-        checkAttributes(cwd);
+        checkAttributes(cwd, conversions);
       }
     }
-    return await action();
+    if (conversions.size) {
+      saved.set('GIT_ATTR_NOSYSTEM', process.env.GIT_ATTR_NOSYSTEM);
+      process.env.GIT_ATTR_NOSYSTEM = '1';
+    }
+    return await action(conversions);
   } finally {
     for (const [k, value] of saved) {
       if (value === undefined) delete process.env[k];

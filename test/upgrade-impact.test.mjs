@@ -7,10 +7,13 @@ import test from 'node:test';
 import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
 import { activate, install, readActive } from '../src/project.mjs';
 import { sha256, treeHash, walk, writeJson } from '../src/util.mjs';
-import { commitOnTaskBranch, fixtures, git, importCommits, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, importCommits, receiptFile, snapshot, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import * as state from '../components/backlog/lib/state.mjs';
+import { readLedger } from '../components/backlog/lib/ledger.mjs';
 import { hostRelease } from '../src/host.mjs';
 import { previewUpgrade } from '../src/upgrade-impact.mjs';
-import { compareTasks } from '../src/upgrade-findings.mjs';
+import { compareTasks, deriveFacts } from '../src/upgrade-findings.mjs';
+import { ledgerInputs } from '../src/upgrade.mjs';
 import { runRoute } from '../src/archon.mjs';
 import { snapshotDir } from '../src/resolve.mjs';
 
@@ -275,6 +278,34 @@ test('only tasks finished on both sides can omit missing evidence', () => {
   assert.deepEqual(result.gaps.map(g => g.id), ['DH-4']);
   assert.deepEqual(result.changes.map(c => c.id), ['DH-3']);
   assert.equal(patches.size, 0);
+});
+
+test('recursive evidence stays with the dependency in either traversal order', () => {
+  const { project: p } = fixtures.at('VERIFY');
+  const { refs, commit } = ledgerInputs(p);
+  const snap = readLedger(p, commit, null);
+  const order = new Map(snap.order.map(([file, index, commit]) => [file, { index, commit }]));
+  const [file, text] = taskFile('DH-2');
+  const files = new Map(snap.files.map(([name, , content]) => [name, content]));
+  files.set(file, text.replace('dependencies: []', 'dependencies: [DH-1]'));
+  files.set(...receiptFile('DH-2', 'migrated', 'claude:coord', 1, { legacyStage: 'READY', history: 'approved' }));
+  files.set(...receiptFile('DH-1', 'recheck', 'claude:reviewer', 2, { subject: 'code', head: 'f'.repeat(40), findings: [] }, 'reviewer'));
+  const results = [];
+  for (const closed of ['DH-2', 'DH-1']) {
+    const close = receiptFile(closed, 'close', 'human:robert', 3, { kind: 'obsolete', reason: 'superseded' }, 'po');
+    const model = state.buildModel(new Map([...files, close]), order);
+    assert.deepEqual(model.errors, []);
+    model.refs = refs;
+    for (const reverse of [false, true]) {
+      if (reverse) model.tasks = new Map([...model.tasks].reverse());
+      model.ask = state.asker(p);
+      const tasks = deriveFacts(state, model, p, true);
+      assert.equal(tasks.get(closed).facts.stage, 'CLOSED');
+      results.push(compareTasks(p, tasks, tasks, new Set()).gaps.map(g => [g.id, g.before.stage, g.reason]));
+    }
+  }
+  const missing = [['DH-1', 'VERIFY', 'history unavailable']];
+  assert.deepEqual(results, [missing, missing, [], []]);
 });
 
 test('a candidate must have been activated on the first-parent line before import', async () => {

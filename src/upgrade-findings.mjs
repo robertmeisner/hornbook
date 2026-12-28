@@ -45,10 +45,16 @@ function taskFacts(state, model, id, d) {
 // actually used by either reader together, independently of its verdict.
 export function deriveFacts(state, model, repo, trackPatches) {
   const memo = new Map(), tasks = new Map();
-  let commits, patches;
+  for (const id of model.tasks.keys()) {
+    checked(id, typeof id === 'string' && /^[\w-]+-\d+$/.test(id));
+    tasks.set(id, { commits: new Set(), patches: trackPatches ? new Set() : null });
+  }
+  let stack, current;
   for (const [key, ask] of Object.entries(model.ask)) {
     if (typeof ask !== 'function') continue;
     model.ask[key] = (...args) => {
+      // A child or dependency can make all its queries before its own turn in the shared memo.
+      const { commits, patches } = stack.size > 1 ? tasks.get([...stack].at(-1)) : current;
       for (const arg of args) if (isId(arg)) commits.add(arg);
       if (patches && (key === 'patchId' || key === 'contextPatchId')) {
         const [base, head] = args;
@@ -58,16 +64,14 @@ export function deriveFacts(state, model, repo, trackPatches) {
       return ask(...args);
     };
   }
-  for (const id of model.tasks.keys()) {
-    checked(id, typeof id === 'string' && /^[\w-]+-\d+$/.test(id));
-    commits = new Set();
-    patches = trackPatches ? new Set() : null;
+  for (const [id, task] of tasks) {
+    current = task;
+    stack = new Set();
     try {
-      const d = state.deriveTask(model, id, { repo, memo });
-      const result = taskFacts(state, model, id, d);
-      for (const tip of [d.inputs.taskBranch, d.inputs.integration, d.reviewedHead, d.batchBaseline]) if (isId(tip)) commits.add(tip);
-      tasks.set(id, { ...result, commits, patches });
-    } catch { tasks.set(id, { facts: null, commits, patches }); }
+      const d = state.deriveTask(model, id, { repo, memo, stack });
+      Object.assign(task, taskFacts(state, model, id, d));
+      for (const tip of [d.inputs.taskBranch, d.inputs.integration, d.reviewedHead, d.batchBaseline]) if (isId(tip)) task.commits.add(tip);
+    } catch { task.facts = null; }
   }
   return tasks;
 }

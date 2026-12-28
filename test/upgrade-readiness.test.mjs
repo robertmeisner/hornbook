@@ -60,6 +60,7 @@ const saveSetup = (dir, setup) => {
 };
 
 const entry = (actor, target = 'main') => ({ allow: [{ target, actors: [actor] }] });
+const changeCheck = (dir) => writeJson(manifestPath(dir), { ...readJson(manifestPath(dir)), checks: { test: 'echo ready' } });
 
 // The local-origin project the tests below take through allow, push and journal repair in order.
 let local;
@@ -69,6 +70,7 @@ test('AC 1: an upgrade given --as records one main entry and lists the manifest 
   local = fixture({ origin: 'local', backlog: true });
   await applyTrunk(local);
   setIntegration(local, undefined);
+  changeCheck(local);
   const before = git(local, 'rev-parse', 'HEAD');
   const first = await upgrade(local, { ...pass, actor: 'claude:ready', bump: 'patch' });
   firstSetup = first.setup;
@@ -158,6 +160,7 @@ test('AC 2: any other origin, a tracked upstream included, is never pushed and t
   assert.equal(result.upToDate, true);
   assert.equal(git(bare, 'rev-parse', 'refs/heads/main'), setupHead, 'the other origin is not pushed');
   assert.equal(git(bare, 'rev-parse', 'refs/heads/work'), setupHead);
+  changeCheck(dir);
   const activated = await upgrade(dir, { ...pass, bump: 'patch' });
   assert.equal(activated.activated, true);
   assert.match(formatUpgrade(activated), /commit only the reviewed setup on work/);

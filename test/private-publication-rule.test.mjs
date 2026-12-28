@@ -8,6 +8,10 @@ test('hb apply ends a private-route setup with the publication rule, not the old
   const lines = applyNext({ setup: { branch: 'main', commands: ['git add -- x'] }, privatePush: { alias: 'hb-private', branch: 'main' } });
   assert.ok(lines.includes('next: commit the setup and push it to the private route only: git push hb-private main; hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)'), lines.join('\n'));
   assert.ok(!lines.some((line) => line.includes('never push Hornbook files or refs to origin')), lines.join('\n'));
+  const branch = "team/$odd'branch";
+  const literal = applyNext({ setup: { branch, commands: ['git add -- x'] }, privatePush: { alias: 'hb-private', branch } }).join('\n');
+  assert.ok(literal.includes(`hb-private/${branch}`));
+  assert.doesNotMatch(literal, /git push/);
 });
 
 test('the origin role on a private route says only the owner publishes there', () => {

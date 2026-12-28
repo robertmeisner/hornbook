@@ -4,7 +4,7 @@ import { commonDir, isId } from '../lib/cache.mjs';
 import { parseTask, setField, sha256, taskVersion } from '../lib/format.mjs';
 import { parallelSettings, pathHolders, runRows } from '../lib/groom.mjs';
 import { landers } from '../lib/landing-gap.mjs';
-import { fetchLedger, git } from '../lib/ledger.mjs';
+import { BRANCH, fetchLedger, git } from '../lib/ledger.mjs';
 import { MANIFEST_NAMES } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { liveBranch, makeActor } from '../lib/state.mjs';
@@ -39,15 +39,27 @@ function activity(ids) {
   return busy;
 }
 
-// Read only the exact workflow head. A destination outside the usual ledger fetch
+const local = args => git(call.project, args, { allowFail: true, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } });
+const taskRef = id => `refs/heads/hb/task/${id}`;
+
+// As for a groom split, a released task can still have work of its own.
+function unfinished(heads, id, from, derived) {
+  const head = heads.get(taskRef(id));
+  if (!head) return derived.inputs.taskBranch ? 'unknown task branch head' : null;
+  const base = derived.batchBaseline ?? heads.get('refs/heads/' + from);
+  if (head === base) return null;
+  const comparison = base && local(['merge-base', '--is-ancestor', head, base]);
+  if (comparison?.ok) return null;
+  return comparison?.status === 1 ? 'unfinished task branch commits' : 'unknown task branch history';
+}
+
+// A destination outside the usual ledger fetch
 // may need its objects, but no tracking ref or FETCH_HEAD needs to move.
-function destination(branch) {
+function destination(branch, heads) {
   const ref = 'refs/heads/' + branch;
   const unknown = { error: `unknown destination evidence for ${call.route.alias}/${branch}` };
-  const heads = remoteGit(['ls-remote', '--heads'], [ref]);
-  const tip = heads.ok && listedHeads(heads.out).get(ref);
+  const tip = heads.get(ref);
   if (!tip) return unknown;
-  const local = args => git(call.project, args, { allowFail: true, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } });
   if (!local(['cat-file', '-e', tip]).ok &&
       !remoteGit(['fetch', '-q', '--no-tags', '--no-write-fetch-head', '--refmap=', '--recurse-submodules=no'], [ref]).ok) return { tip, ...unknown };
   const files = local(['ls-tree', '--name-only', tip, '--', ...MANIFEST_NAMES]);
@@ -72,11 +84,14 @@ function plan(model, { _: ids, from, to, expectLedger }) {
   if (model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
   const cards = ids.map(id => task(model, id));
   const holders = pathHolders(model), { exclusive } = parallelSettings(model.hb);
-  const dest = destination(to);
+  const remote = remoteGit(['ls-remote', '--heads'], ['refs/heads/' + from, 'refs/heads/' + to, ...ids.map(taskRef)]);
+  const heads = remote.ok ? listedHeads(remote.out) : new Map();
+  const dest = destination(to, heads);
   const busy = activity(ids);
   const tasks = cards.map(({ id, version, meta }) => {
     const { baseline, integration, dependencies = [] } = meta;
-    const { stage, roles, condition, paused, startHold, groomHold } = model.derived(id);
+    const derived = model.derived(id);
+    const { stage, roles, condition, paused, startHold, groomHold } = derived;
     const effective = liveBranch(model.hb, integration);
     const claim = model.lease(id);
     const runs = busy.get(id);
@@ -91,6 +106,10 @@ function plan(model, { _: ids, from, to, expectLedger }) {
     if (condition === 'PAUSED') reasons.push(`paused ${paused?.reason ?? ''}`.trim());
     if (claim) reasons.push(`claimed by ${claim.actor}${claim.expired ? ' (expired)' : ''}`);
     reasons.push(...runs);
+    if (!reasons.length && remote.ok) {
+      const work = unfinished(heads, id, from, derived);
+      if (work) reasons.push(work);
+    }
     const conflicts = holders.filter(h => h.id !== id).flatMap(h => {
       const overlap = ownershipOverlap(meta.paths ?? [], h.paths, exclusive);
       return overlap.blocking.length || overlap.shared.length ? [{ task: h.id, ...overlap }] : [];
@@ -176,6 +195,7 @@ export default {
       return {
         message: `Retarget ${moves.map(t => t.id).join(', ')} from ${from} to ${to}`,
         changes: moves.flatMap(row => changesFor(model, row, actor, reason)),
+        leases: call.route.key ? [] : [`refs/heads/${BRANCH}:${model.commit}`],
         check(after) {
           for (const row of moves) if (after.derived(row.id).stage !== row.nextStage) throw new Error(`unexpected stage for ${row.id}`);
         },

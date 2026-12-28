@@ -226,7 +226,11 @@ test('contention or a different selection invalidates the plan with no partial m
   const winner = ledgerTip(remote);
   assert.equal(git(remote, 'rev-parse', winner + '^'), rev);
   assert.match(task(project, ['show', 'DH-1', '--json'], { env }).raw, /Winner edit/);
-  assert.ok(preview(project, args(winner)).tasks.every(t => t.move));
+  const idle = preview(project, args(winner));
+  assert.ok(idle.tasks.every(t => t.move));
+  git(remote, 'update-ref', 'refs/heads/hb/task/DH-1', 'refs/heads/main');
+  importCommits(remote, 'refs/heads/hb/task/DH-1', [{ files: { 'draft.md': 'Work in progress' } }]);
+  refused(project, remote, confirm(args(winner), idle.digest), /stale.*DH-1.*unfinished/);
   const settings = { integration: 'new-default', legacyIntegration: 'main', legacyRetiredHead: git(remote, 'rev-parse', 'main') };
   const [retired] = importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': JSON.stringify(settings) } }]);
   const row = preview(project, args(retired)).tasks[0];

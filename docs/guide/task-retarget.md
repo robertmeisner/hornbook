@@ -13,7 +13,7 @@ hb task retarget APP-3 APP-4 --from main --to release/next --expect-ledger REV -
 Omit `--json` for one line per task. Check the version, stored baseline and integration, effective target, proposed fields and next stage. Dependencies and path conflicts help you plan the order of work. They do not prevent a move or waive later claim checks.
 
 - **Move** applies to an idle leaf at IDEA, REFINING or READY whose stored and effective integration both match `main`. A baseline of `main` moves too. A separate starting point stays exactly as recorded. Leave a task out if it should still land on the old branch.
-- **Skip** explains an existing destination, another source, a retired target, a parent, a hold, a pause, a claim (even an expired lease), an unfinished run or launch, or a later or closed stage. Keep work on hold until its original reason is resolved.
+- **Skip** explains an existing destination, another source, a retired target, a parent, a hold, a pause, a claim (even an expired lease), unfinished task branch commits, an unfinished run or launch, or a later or closed stage. Keep work on hold until its original reason is resolved.
 - **Blocker** on any proposed move stops the whole write. Check the destination head on the workflow remote, including a [private route](tasks.md#private-workflow-remote). Its manifest must be readable, protection must be valid and permit the branch, and [the landing list](landing-gap.md) must name a coordinator or product owner (PO) in force on **each** moving task. Recorded delegates count. Pools do not.
 
 ## Confirm the reviewed list

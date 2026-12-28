@@ -103,14 +103,17 @@ test('automatic retirement keeps the claimed stop in both the sweep and targeted
   intact(f, s);
 });
 
-test('recovery after listing refuses abandonment and dependent branches even with archive', () => {
-  const f = fixture(), s = f.build(1, { stop: false });
+for (const change of ['artifacts', 'claim']) test('recovery after listing protects the checkout and branches on a change of ' + change, () => {
+  const f = fixture(), s = f.build(1, { stop: change === 'claim' });
   git(f.p, 'push', '-q', 'origin', branch);
   f.save();
-  const result = inProcess(f, () => cleanRemove(f.p, { archive: true, beforeRemove({ remove }) {
+  const ref = 'refs/heads/hb/backlog', claimed = git(f.remote, 'rev-parse', ref);
+  if (change === 'claim') git(f.remote, 'update-ref', ref, claimed + '^', claimed);
+  const result = inProcess(f, () => cleanRemove(f.p, { archive: change === 'artifacts', beforeRemove({ remove }) {
     assert.ok(remove.some(i => i.path === s.wt));
     assert.ok(remove.some(i => i.kind === 'branch' && i.name === branch));
-    s.block();
+    if (change === 'claim') git(f.remote, 'update-ref', ref, claimed, claimed + '^');
+    else s.block();
   } }));
   assert.match(result.failed.find(i => i.path === s.wt)?.reason ?? '', /coordinator|recovery/i);
   assert.ok(result.failed.some(i => i.kind === 'branch' && i.name === branch));
@@ -149,7 +152,7 @@ test('replacement attempt must settle the same claim before the earlier source c
   f.save();
   kept(f.plan(), s);
   f.rows.push(later.verdict);
-  later.write('run-record', { ...later.record, unfinished: true });
+  later.write('run-record', { ...later.record, unfinished: 'delivery or receipts refused' });
   f.save();
   kept(f.plan(), s);
   later.write('run-record', later.record);
@@ -158,6 +161,13 @@ test('replacement attempt must settle the same claim before the earlier source c
   kept(f.plan(), s);
   f.rows.push({ ...later.verdict, attempt: 1 });
   f.save();
+  kept(f.plan(), s);
+  later.write('run-record', { ...later.record, attempt: 1 });
+  later.launch.claimReceipt = old.launch.claimReceipt;
+  f.save();
+  kept(f.plan(), s);
+  later.launch.claimReceipt = s.launch.claimReceipt;
+  f.save();
   const result = inProcess(f, () => cleanRemove(f.p, { only: i => i.path === s.wt || i.name === branch }));
   assert.ok(result.removed.some(i => i.path === s.wt), JSON.stringify(result.failed));
   assert.ok(!fs.existsSync(s.wt));
@@ -165,7 +175,7 @@ test('replacement attempt must settle the same claim before the earlier source c
 
 test('replacement attempt by adoption directs only a bound successor on this checkout', () => {
   const f = fixture(), s = f.build(1);
-  const continuation = { mode: 'adopt', sourceRun: source, attempt: 1 };
+  const continuation = { mode: 'adopt', sourceRun: source };
   f.rows.push({ run: source, recovery: 'adopt', state: 'starting', attempt: 1 },
     { workflow, deliveryLaunch: { ...s.launch, continuation } });
   f.save();

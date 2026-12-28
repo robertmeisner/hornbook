@@ -4,13 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
-import { journalLines, listedArtifactsOf, routeChange, runRoute, settledRunLine, taskScript } from './archon.mjs';
+import { journalLines, listedArtifactsOf, quotaCustodyRefusal, routeChange, runRoute, settledRunLine, taskScript } from './archon.mjs';
 import { currentWorkflow } from './names.mjs';
 import { taskIdInRun } from './task-launch.mjs';
 
 const build = name => currentWorkflow(name) === 'hornbook-task';
 const uuid = value => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 const fullVersion = value => /^[0-9a-f]{64}$/.test(value);
+const matchesLaunch = (p, run, proof) => p?.run === run && build(p.workflow) && taskIdInRun(p.task) === proof.task
+  && p.criteriaSnapshot?.id === proof.task && p.criteriaSnapshot.version === proof.version.slice(0, 12)
+  && ['branch', 'baseline', 'claimBaseline', 'release'].every(k => p[k] === proof[k]);
 const unreadable = Symbol('unreadable');
 function artifact(dir, name) {
   if (!dir) return null;
@@ -36,6 +39,30 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     return tasks.get(id);
   }
 
+  // A resume opens the same run again. A verdict from before it, a held recording or a refused
+  // delivery cannot release the earlier checkout, even if Archon already says completed.
+  function settled(row) {
+    const { run, deliveryLaunch: proof } = row;
+    const listed = runs.filter(other => other.id === run);
+    const next = listed[0];
+    if (listed.length !== 1 || next.status !== 'completed' || !build(next.workflow_name) || taskIdInRun(next.user_message) !== proof.task
+      || foreign(next) || ownerProblem(next) || holds.some(h => h.run === run || h.branch === proof.branch || same(h.workingPath, next.working_path))) return false;
+    const history = rows.filter(item => item.run === run);
+    if (history.find(item => item.deliveryLaunch) !== row) return false;
+    const last = history.findLast(item => item.verdict || item.retired || item.recovery || item.deliveryLaunch);
+    if (settledRunLine(last)?.verdict !== 'passed' || !Number.isFinite(Date.parse(last.at)) || last.stopped || last.outcome
+      || history.some(item => item.recovery && item.attempt > (last.attempt ?? 0))) return false;
+    const listedDir = listedArtifactsOf(next);
+    const dir = last.artifacts ?? listedDir;
+    if (listedDir && !same(dir, listedDir)) return false;
+    const result = artifact(dir, 'run-record');
+    return result?.run === run && result.status === 'completed' && result.verdict === 'passed' && !result.unfinished
+      && !result.stopped && !result.operatorStop && matchesLaunch(result.provenance, run, proof)
+      && (result.attempt ?? 0) === (last.attempt ?? 0) && (!result.workingPath || same(result.workingPath, next.working_path))
+      && [next.completed_at, result.completedAt].every(time => time == null || Date.parse(time) === Date.parse(last.at))
+      && !quotaCustodyRefusal(project, run, { settlement: true });
+  }
+
   let rows;
   function reason(wt, r) {
     const run = r.id;
@@ -50,9 +77,9 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     const id = taskIdInRun(r.user_message) ?? launch?.task ?? record?.provenance?.criteriaSnapshot?.id ?? taskIdInRun(record?.provenance?.task);
     const prefix = `coordinator recovery for ${id ?? 'unknown task'}, run ${run}`;
     const inspect = why => `${prefix}: ${why}. Inspect the run journal and original artifacts before continuing`;
-    const signal = stop || diagnostic?.coordinatorItems || history.some(row => row.stopCause === 'question')
-      || record?.problems?.some?.(p => /^review not started: coordinator/.test(p));
-    if (!signal && diagnostic !== unreadable && (!launch || diagnostic || !artifacts)) return null;
+    const signal = stop || diagnostic === unreadable || diagnostic?.coordinatorItems || diagnostic?.pendingDecision
+      || history.some(row => row.stopCause === 'question') || record?.problems?.some(p => /^review not started: coordinator/.test(p));
+    if (!signal && (!launch || diagnostic || !history.some(row => row.verdict === 'blocked'))) return null;
     const show = taskAt(id);
     if (!show) return inspect('current claim evidence is unavailable');
     const { version, derived, interpretations = [] } = show;
@@ -62,8 +89,7 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     const actor = claim.actor.id;
     if (launch?.task === id && (launch.claimReceipt && launch.claimReceipt !== claim.receipt
       || fullVersion(launch.version) && launch.version !== version)) return null;
-    if (!signal && diagnostic !== unreadable && !interpretations.some(d => d.run === run)
-      && !history.some(row => row.verdict === 'blocked')) return null;
+    if (!signal && record && record !== unreadable && !interpretations.some(d => d.run === run)) return null;
     const matches = proof => proof?.task === id && proof.version === version && proof.actor === actor
       && proof.claimReceipt === claim.receipt && proof.claimBaseline === claim.baseline && proof.branch && proof.baseline && proof.release;
     if (!matches(launch)) return inspect('managed launch or claim proof is missing or inconsistent');
@@ -74,31 +100,10 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     const route = runRoute(project);
     if (routeChange(route, launch)) return inspect('workflow route changed');
     try { readRunJournal(project); } catch { return inspect('run journal proof is unavailable'); }
-    const proven = (p, run, proof) => p?.run === run && build(p.workflow) && taskIdInRun(p.task) === id
-      && p.criteriaSnapshot?.id === id && p.criteriaSnapshot.version === version.slice(0, 12)
-      && ['branch', 'baseline', 'claimBaseline', 'release'].every(k => p[k] === proof[k]);
-
-    // A resume opens the same run again. A verdict from before it, a held recording or a refused
-    // delivery cannot release the earlier checkout, even if Archon already says completed.
+    if (quotaCustodyRefusal(project, run)) return inspect('quota custody is unresolved');
     const later = rows.slice(rows.findIndex(row => row.run === run && row.deliveryLaunch) + 1);
-    for (const row of later) {
-      const proof = row.deliveryLaunch;
-      if (!row.run || row.run === run || !build(row.workflow) || !matches(proof) || routeChange(route, proof)) continue;
-      const listed = runs.filter(other => other.id === row.run);
-      const next = listed[0];
-      if (listed.length !== 1 || next.status !== 'completed' || !build(next.workflow_name) || taskIdInRun(next.user_message) !== id
-        || foreign(next) || ownerProblem(next) || holds.some(h => h.run === row.run || h.branch === proof.branch || same(h.workingPath, next.working_path))) continue;
-      const attempt = later.filter(item => item.run === row.run);
-      const last = attempt.findLast(item => item.verdict || item.retired || item.recovery || item.deliveryLaunch);
-      if (settledRunLine(last)?.verdict !== 'passed' || !Number.isFinite(Date.parse(last.at)) || last.stopped || last.outcome
-        || attempt.some(item => item.recovery === 'resume' && item.attempt > (last.attempt ?? 0))) continue;
-      const dir = last.artifacts ?? listedArtifactsOf(next);
-      const result = artifact(dir, 'run-record');
-      if (result?.run === row.run && result.status === 'completed' && result.verdict === 'passed' && !result.unfinished
-        && !result.stopped && !result.operatorStop && proven(result.provenance, row.run, proof)
-        && (!result.attempt || result.attempt === last.attempt) && (!result.workingPath || same(result.workingPath, next.working_path))
-        && (!listedArtifactsOf(next) || same(dir, listedArtifactsOf(next)))) return null;
-    }
+    if (later.some(row => uuid(row.run) && row.run !== run && build(row.workflow) && matches(row.deliveryLaunch)
+      && !routeChange(route, row.deliveryLaunch) && settled(row))) return null;
 
     const adoption = later.findLast(row => row.deliveryLaunch?.continuation?.mode === 'adopt' && row.deliveryLaunch.continuation.sourceRun === run);
     const started = history.findLast(row => row.recovery === 'adopt' && row.state === 'started' && row.continuedBy);
@@ -121,7 +126,8 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     if (record?.run !== run || record.status !== r.status || !same(record.workingPath, wt.path)
       || record.provenance?.criteriaSnapshot?.id !== id || record.verdict !== 'blocked' || record.unfinished)
       return inspect('the run record is missing, unfinished or inconsistent');
-    if (!proven(artifact(artifacts, 'provenance'), run, launch)) return inspect('provenance and launch disagree');
+    if (!matchesLaunch(artifact(artifacts, 'provenance'), run, launch) || !matchesLaunch(record.provenance, run, launch))
+      return inspect('provenance and launch disagree');
     if (r.status !== 'failed' || !['IMPLEMENTING', 'REVIEW'].includes(stage) || !derived.gates?.some(g => g.into === 'IMPLEMENTING' && g.ok)
       || ownerProblem(r) || !/^Backlog task /.test(r.user_message)) return inspect('the source is not ready to continue');
     const advice = stoppedContinuation(project, { id, version, claim, decisions: interpretations });

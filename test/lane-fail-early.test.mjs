@@ -205,9 +205,9 @@ test('unconfirmed cleanup keeps custody and survives a later sweep without bisec
     const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-cleanup-'));
     const proc = path.join(home, 'proc');
     fs.mkdirSync(proc);
-    const prior = process.env;
+    const prior = { ...process.env };
     try {
-      process.env = { ...prior, HB_HOME: home, HB_TEST_PROC_ROOT: proc, HB_HEAVY_CHECKS: '1', TMPDIR: home };
+      Object.assign(process.env, { HB_HOME: home, HB_TEST_PROC_ROOT: proc, HB_HEAVY_CHECKS: '1', TMPDIR: home });
       delete process.env[ADMITTED_ENV];
       delete process.env[CUSTODY_ENV];
       const pending = state === 'registry';
@@ -251,7 +251,10 @@ test('unconfirmed cleanup keeps custody and survives a later sweep without bisec
         assert.match(lines, new RegExp('check group ' + group + ' .*exited children.*state Z.*PID 1.*container.*docker run --init'));
       }
     } finally {
-      process.env = prior;
+      for (const key of ['HB_HOME', 'HB_TEST_PROC_ROOT', 'HB_HEAVY_CHECKS', 'TMPDIR', 'NODE_OPTIONS', 'LANE_CHECK_COUNTER', ADMITTED_ENV, CUSTODY_ENV]) {
+        if (prior[key] === undefined) delete process.env[key];
+        else process.env[key] = prior[key];
+      }
       fs.rmSync(home, { recursive: true, force: true });
     }
   }

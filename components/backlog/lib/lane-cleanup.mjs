@@ -7,6 +7,7 @@ export function exitedGroup({ left, watch, draining, outside, files = fs, platfo
   const group = process.pid;
   try {
     const expected = new Set([group, ...left]);
+    if (expected.size !== left.length + 1) return;
     const starts = new Map();
     for (let pass = 0; pass < 2; pass++) {
       if (files.statSync(draining, { throwIfNoEntry: false }) || outside?.left()) return;
@@ -19,7 +20,8 @@ export function exitedGroup({ left, watch, draining, outside, files = fs, platfo
         if (!stat.startsWith(name + ' (') || end < 0 || stat[end + 1] !== ' ') return;
         const fields = stat.slice(end + 2).trim().split(/\s+/);
         const [state, parent, pgid] = fields, start = fields[19];
-        if (!/^\d+$/.test(pgid) || !/^\d+$/.test(start)) return;
+        if (!/^[A-Za-z]$/.test(state) || !/^\d+$/.test(parent) || !/^\d+$/.test(pgid)
+          || fields.slice(3, 19).some(value => !/^-?\d+$/.test(value)) || !/^\d+$/.test(start)) return;
         if (Number(pgid) !== group) continue;
         const pid = Number(name);
         if (!missing.delete(pid) || (pid !== group && (state !== 'Z' || parent !== '1'))) return;

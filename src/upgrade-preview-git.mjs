@@ -7,8 +7,8 @@ import { prospectiveRealpath } from './names.mjs';
 import { git, run, storeDir } from './util.mjs';
 import { withConfigEntry } from './git-longpaths.mjs';
 
-// Git for Windows registers these drivers even in projects that never select them. Check the
-// attribute sources before status or diff can use a driver. Keep Git's route and identity settings.
+// Git for Windows registers these drivers for the system, and git lfs install for a person, even where no project
+// selects them. Check the attribute sources before status or diff can use a driver. Keep Git's route and identity settings.
 function checkAttributes(cwd, conversions) {
   const top = git(cwd, 'rev-parse', '--show-toplevel');
   if (!top.ok && /not a git repository/.test(top.stderr)) return;
@@ -80,7 +80,7 @@ export async function previewGit(project, action) {
       let drivers = false;
       for (let i = 0; i < pairs.length - 1; i += 2) {
         const key = pairs[i + 1];
-        if (pairs[i] === 'system' && /^(diff\.astextplain\.textconv|filter\.lfs\.(clean|process|smudge))$/.test(key)) drivers = true;
+        if (/^(system|global)$/.test(pairs[i]) && /^(diff\.astextplain\.textconv|filter\.lfs\.(clean|process|smudge))$/.test(key)) drivers = true;
         else if (/^(diff\.(external|.+\.(command|textconv))|merge\..+\.driver|filter\..+\.(clean|process|smudge)|remote\..*\.promisor|extensions\.partialclone)$/is.test(key)) throw new Error();
       }
       if (drivers) {

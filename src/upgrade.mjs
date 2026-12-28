@@ -26,7 +26,7 @@ import { markUpgrade } from './upgrade-mark.mjs';
 import { commonDir, openCache, readAnswers } from '../components/backlog/lib/cache.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
-import { guardSplitRouting, pushWorkflowRefs, resolveWorkflowRoute } from '../components/backlog/lib/remotes.mjs';
+import { pushWorkflowRefs, resolveWorkflowRoute, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 
 // Whether two folders hold the same files with the same bytes.
 function sameFiles(a, b) {
@@ -61,7 +61,10 @@ export async function checkLedger(project, active, candidate, { preview = false,
     } catch (e) { throw new Error(`${label} backlog reader unavailable or incompatible: ${e.message}`); }
   };
   activeDir ??= releasePath(project, active.release);
-  if (route.key) for (const dir of [activeDir, candidate]) guardSplitRouting(path.join(dir, 'bin/lib/remotes.mjs'), 'backlog reader');
+  // An upgrade is the way off a release older than private routing. Neither reader is given the route there, as such a
+  // release knows only origin and the stages would differ for that alone. A preview cannot judge the task tips that way.
+  const unsplit = route.key ? [activeDir, candidate].map((dir) => splitRoutingRefusal(path.join(dir, 'bin/lib/remotes.mjs'), 'backlog reader')).find(Boolean) : null;
+  if (preview && unsplit) throw unsplit;
   const old = await load(activeDir, 'active');
   const next = await load(candidate, 'candidate');
   // Loaded here, not at the top: a retained host (host.mjs) holds only components/backlog/lib.
@@ -93,7 +96,7 @@ export async function checkLedger(project, active, candidate, { preview = false,
       const parsed = [...model.tasks.values()].map((t) => t.file);
       if (parsed.length !== expected.length || expected.some((f) => !parsed.includes(f))) throw new Error('missing or duplicate task files');
       if (!derive) return null;
-      model.route = route;
+      if (!unsplit) model.route = route;
       model.refs = new Map(refs);
       model.commit = commit;
       model.ask = kept ? reader.state.asker(project, kept) : reader.state.asker(project);

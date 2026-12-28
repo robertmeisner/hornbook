@@ -10,6 +10,8 @@ function checked(value, ok) {
   return value;
 }
 const token = (s) => checked(s, typeof s === 'string' && /^[\w.-][\w.:-]*$/.test(s) && !s.includes('..'));
+// The ledger takes any text as a finding's ID, such as S1+S2 or a/b.
+const findingId = (s) => encodeURIComponent(String(checked(s, s != null)).toWellFormed()).replace(/%(3A|2B)/g, decodeURIComponent);
 const receipt = (s, id) => checked(s, typeof s === 'string' && s.startsWith(`receipts/${id}/`) && /^receipts\/[\w-]+\/[\w.-]+\.json$/.test(s));
 const list = (a) => checked(a, Array.isArray(a));
 const optional = (a) => a === undefined ? [] : list(a);
@@ -17,7 +19,6 @@ const time = (s) => checked(s, typeof s === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]
 const hold = (h) => h == null ? null : { at: time(h.at), by: token(h.by), until: h.until == null ? null : token(h.until) };
 
 function taskFacts(id, d, valid) {
-  checked(d.stage, typeof d.stage === 'string' && Object.hasOwn(STAGE, d.stage));
   checked(d, d.id === id && Object.hasOwn(d, 'claim') && d.inputs && typeof d.inputs === 'object');
   const tip = d.inputs.taskBranch;
   const facts = {
@@ -31,7 +32,7 @@ function taskFacts(id, d, valid) {
       checked(r, typeof r === 'string');
       return /cannot (compare|compute|list|read)|history is cut off|diff unavailable|missing object/i.test(r);
     }));
-  const ref = (file, finding) => receipt(file, id) + '#' + token(finding);
+  const ref = (file, finding) => receipt(file, id) + '#' + findingId(finding);
   const owed = d.open.owed === undefined ? optional(d.repairs).filter(f => !f.repair) : list(d.open.owed);
   const blocking = new Set([...list(d.open.task), ...list(d.open.code), ...owed].map(f => ref(f.receipt, f.finding)));
   const advice = new Set(optional(d.advice).map(f => ref(f.receipt, f.id)));
@@ -104,6 +105,8 @@ export function deriveFacts(state, model, repo, trackPatches) {
     stack = new Set();
     try {
       const d = state.deriveTask(model, id, { repo, memo, stack });
+      // Kept apart from the facts, so what a finished task's receipts hold can never make it count as active.
+      task.stage = checked(d.stage, typeof d.stage === 'string' && Object.hasOwn(STAGE, d.stage));
       const valid = state.countedReceipts ? state.countedReceipts(model, id).valid : [];
       Object.assign(task, taskFacts(id, d, valid));
       const start = valid.findLast(r => r.type === 'start-hold');
@@ -126,7 +129,7 @@ export function deriveFacts(state, model, repo, trackPatches) {
 export function compareTasks(project, a, b, patches) {
   const changes = [], gaps = [];
   const ids = [...new Set([...a.keys(), ...b.keys()])]
-    .filter(id => !ended(a.get(id)?.facts?.stage) || !ended(b.get(id)?.facts?.stage)).sort();
+    .filter(id => !ended(a.get(id)?.stage) || !ended(b.get(id)?.stage)).sort();
   const commits = new Set(), denied = new Set();
   for (const id of ids) for (const task of [a.get(id), b.get(id)]) {
     if (!task) continue;

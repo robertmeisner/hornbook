@@ -59,7 +59,6 @@ function select(p, branch, json = false) {
   else assert.equal(git(remote, 'diff', '--name-only', before, after), 'hb.json');
   if (json) assert.deepEqual(JSON.parse(r.stdout), { key: 'integration', value: branch, ledger: after, unchanged });
   else assert.equal(r.stdout.trim(), unchanged ? 'integration unchanged' : `set integration to "${branch}"`);
-  if (!json) console.log(branch, JSON.stringify([r.status, r.stdout.trim(), r.stderr.trim()]));
   return r.stderr;
 }
 

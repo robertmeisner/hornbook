@@ -221,6 +221,16 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   assert.ok(ready.lines.includes('step check: claude/deepseek-flash; DEEPSEEK_API_KEY present'));
   assert.ok(ready.lines.includes('launch checks: Archon run-state checks unknown without an Archon process'));
 
+  const stat = fs.statSync;
+  const blocked = t.mock.method(fs, 'statSync', (dir, ...args) => {
+    if (dir === override) throw Object.assign(new Error('cannot traverse parent'), { code: 'EACCES' });
+    return stat(dir, ...args);
+  });
+  const denied = report();
+  blocked.mock.restore();
+  assert.equal(denied.ok, true);
+  assert.ok(denied.lines.includes('warning: Codex state directory: unwritable. Ask the operator to provide writable state for this profile.'), denied.lines.join('\n'));
+
   const config = path.join(w.home, 'config.toml');
   writeFile(config, `sqlite_home = '${w.home}'\n[features]\nexample = true\n`);
   const access = fs.accessSync;

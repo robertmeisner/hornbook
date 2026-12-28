@@ -145,10 +145,10 @@ export function codexState(project, env) {
     // Whether Codex will trust a project override in the run's checkout is unknown here.
     if (configured === null || sqliteHome(path.join(project, '.codex')) !== undefined) return 'unknown';
     dir = configured ?? env.CODEX_SQLITE_HOME ?? home;
-    if (!local(dir) || !fs.statSync(dir).isDirectory()) return 'unknown';
   } catch { return 'unknown'; }
 
   try {
+    if (!local(dir) || !fs.statSync(dir).isDirectory()) return 'unknown';
     fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
     // Windows access() ignores ACLs, and permission to create does not guarantee cleanup.
     return process.platform === 'win32' ? 'unknown' : 'writable';

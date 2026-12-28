@@ -1,8 +1,10 @@
 # Hornbook guide: Watch remote backlogs
 
-With hb, Git and read access to the team's backlog, you can follow tasks from any folder. Ask for the Git address of the repository that holds the `hb/backlog` branch (`refs/heads/hb/backlog`). If the team uses a [private workflow remote](getting-started.md#a-private-workflow-remote), use that store's address directly. The dashboard does no discovery through the project repository.
+Use `hb ui --remote <URL>` to follow one or more backlogs from any folder. You need Git and read access to each backlog. You can include local projects in the same window.
 
 ## Open the page
+
+Ask for the Git address of the repository that holds the `hb/backlog` branch (`refs/heads/hb/backlog`). If the team uses a [private workflow remote](getting-started.md#a-private-workflow-remote), use that store's address directly. The dashboard cannot discover it from the project repository.
 
 Replace the example address with yours and run this in a terminal.
 

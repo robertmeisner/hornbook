@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { routeIntegration } from './app-worktrees.mjs';
+import { targetBranch } from './release-target.mjs';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
 import { planLines, projectPlan } from './diff.mjs';
@@ -28,9 +29,8 @@ export function adoptBacklog(dir) {
 }
 
 // The lines hb sync ends with: a backlog refused by the route mismatch (DH-2224) is fixed in the primary checkout (DH-2235).
-export const syncNext = (backlog) => [backlog?.refused
-  ? 'next: move the primary checkout to the commit that sets the workflow route, such as the private integration branch, and run hb sync there'
-  : 'next: hb doctor'];
+const syncRoute = 'move the primary checkout to the commit that sets the workflow route, such as the private integration branch, and run hb sync there';
+export const syncNext = (backlog) => [backlog?.refused ? `next: ${syncRoute}` : 'next: hb doctor'];
 
 function prefix(name) {
   const parts = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -416,7 +416,8 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const noop = Boolean(activation.noop && allow.status !== 'written' && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || Boolean(held) || !exists(script)));
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;
-  const privatePush = privatePushOf(route, setup);
+  const destination = setupRoute(project, setup, { config, route, integration });
+  const privatePush = destination?.key ? { alias: destination.alias, branch: setup.target } : null;
   return { ...activation, noop, replaced, ...(plan && { plan }), remotes: remoteRoles(route), ...(privatePush && { privatePush }), tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, checks, setup };
 }
 
@@ -436,16 +437,27 @@ function firstRoles(project, script, name) {
     : [`Roles for new tasks: coordinator and product owner ${name}, implementer pool:agents. The owner is a person, still to be named: ask "Under what name do you accept the work?" and record the answer: hb task role-default owner=human:<name> --channel "<their words and where>" --as ${name}.`, `Then ${change}.`] };
 }
 
-// Where a private route's saved setup is pushed; null when the project's work goes to origin.
-const privatePushOf = (route, setup) => (route.key ? { alias: route.alias, branch: setup.branch } : null);
+// The primary checkout's route can still be readable when the manifest forbids writes.
+export function setupRoute(project, setup, { config = workflowConfig(project, routeGit), route, integration } = {}) {
+  if (config.manifestError) {
+    setup.target = null;
+    setup.routeError = config.routeMismatch
+      ? `Keep the setup local. The workflow routes disagree. To resolve this, ${syncRoute}.`
+      : 'Keep the setup local. Correct the workflow route in the project manifest and verify it with hb doctor.';
+    return null;
+  }
+  route ??= resolveWorkflowRoute(project, config, routeGit);
+  setup.target = integration ?? targetBranch(project, route);
+  return route;
+}
 
-// What hb rollback and hb activate end with (DH-2853): the setup files to save, their Git commands, and to commit and push them.
+// What hb rollback and hb activate end with (DH-2853): the setup files to save, their Git commands and delivery advice.
 // They name no hb apply for the full list, because it would activate the release the person has just left.
 export function switchSetupLines(project) {
   if (!git(project, 'rev-parse', '--git-dir').ok) return [];
   const setup = applySetup(project);
-  const route = resolveWorkflowRoute(project, workflowConfig(project, routeGit), routeGit);
-  return [...setupLines(setup, 'git status lists them once they are staged'), ...applyNext({ setup, privatePush: privatePushOf(route, setup) })];
+  const route = setupRoute(project, setup);
+  return [...setupLines(setup, 'git status lists them once they are staged'), ...applyNext({ setup, privatePush: route?.key && { alias: route.alias, branch: setup.target } })];
 }
 
 export function setupLines(setup, listedBy = 'hb apply --json lists them') {
@@ -476,16 +488,41 @@ const printSetup = (setup) => { for (const line of setupLines(setup)) console.lo
 
 const checkLines = (checks) => [
   ...(checks?.changed.length ? [`next: run ${checks.changed.length === 1 ? 'the new or changed check' : 'the new or changed checks'} once now, on the project as it is, and repair what fails: old texts and code often have faults already, and a red check stops every landing: ${checks.changed.map(([name, command]) => `${name}: ${command}`).join('; ')}`] : []),
-  ...(checks?.scripts ?? []).map((file) => `next: Git does not hold the check script ${printedArg(file)} yet, so a run would not find it: git add -- ${printedArg(file)}, then git commit -m "Add the check script" -- ${printedArg(file)}, and push it with the setup`),
+  ...(checks?.scripts ?? []).map((file) => `next: Git does not hold the check script ${printedArg(file)} yet, so a run would not find it: git add -- ${printedArg(file)}, then git commit -m "Add the check script" -- ${printedArg(file)}, and include it in the reviewed setup`),
 ];
 
-// The lines hb apply ends with: try new checks and save their scripts, then save, commit and push the setup when there is some, then check the project.
+const publication = 'hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)';
+
+// Return guidance in place of a direct push. Keep shell-sensitive names as data in both Bash and PowerShell.
+export function setupTransfer({ branch, target }, alias, pending) {
+  const save = !branch ? 'preserve the setup on a named branch first'
+    : pending ? `commit only the reviewed setup on ${branch}` : `compare the setup on ${branch} with integration`;
+  const privacy = alias === 'origin' ? '' : `. Use only the private route ${alias} for setup. ${publication}`;
+  const destination = target ? `${alias}/${target}` : alias;
+  let step;
+  if (!branch || !target) step = `Ask the coordinator to verify the integration branch on ${destination} with hb task list and hb brief before pushing`;
+  else if (branch !== target) step = `Have an authorized maintainer bring only the missing setup changes to ${destination} through review, leaving unrelated commits behind`;
+  else if (!/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(branch)) step = `If authorized, deliver only the reviewed setup to ${destination}`;
+  else return null;
+  return `${save}. ${step}${privacy}. Refresh the workflow refs and confirm the default task release`;
+}
+
+function setupNext({ setup, privatePush }) {
+  if (setup?.routeError) return [`next: ${setup.routeError}`];
+  const pending = Boolean(setup?.commands?.length || setup?.paths?.length);
+  const target = privatePush ? privatePush.branch : setup?.target;
+  if (!pending && (!target || target === setup.branch)) return [];
+  const transfer = setupTransfer({ branch: setup.branch, target }, privatePush?.alias ?? 'origin', pending);
+  if (transfer) return [`next: ${transfer}`];
+  return [privatePush
+    ? `next: commit the setup and push it to the private route only: git push ${privatePush.alias} ${target}; ${publication}`
+    : `next: commit only the reviewed setup on ${target} and, if authorized, run git push origin ${target}`];
+}
+
 export const applyNext = (result) => [
   ...checkLines(result.checks),
   ...(result.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []),
-  // On a private route the saved setup goes to the private integration branch only (DH-1076); only the owner publishes to origin (DH-2230).
-  ...(result.privatePush ? [`next: commit the setup and push it to the private route only: git push ${result.privatePush.alias} ${result.privatePush.branch ?? '<branch>'}; hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)`]
-    : result.setup?.commands?.length ? ['next: commit the setup and push it: runs start from what is pushed'] : []),
+  ...setupNext(result),
   'next: hb doctor',
 ];
 
@@ -502,7 +539,7 @@ export function printApply(result) {
   }
   if (result.backlog?.skipped) console.log(`Backlog: ${result.backlog.skipped}.`);
   if (result.remotes?.length > 1) console.log(`Remotes: ${result.remotes.map((r) => `${r.alias}: ${r.role}`).join('; ')}`);
-  if (result.integration) console.log(`Integration branch recorded: ${result.integration}; change it with hb task set integration <branch>`);
+  if (result.integration) console.log(`Integration branch recorded: ${result.integration}; change it with hb task set integration <branch> --as <owner> (agents add --channel)`);
   if (result.integrationAllow) console.log(result.integrationAllow);
   if (result.restartWarning) console.log(result.restartWarning);
   if (result.claudeTrust) console.log(result.claudeTrust);

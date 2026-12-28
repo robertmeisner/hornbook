@@ -271,6 +271,16 @@ test('a project behind this hb: gate 1 refuses no command', () => {
   ]) {
     assert.equal(gate(cmd, args).refuse, undefined, `${cmd} ${args[0] ?? ''}`);
   }
+  env.HB_HOME = tmp('notice');
+  const retained = (...opts) => releaseGate({
+    project, active: { release: 'fx-1.0.0', builder: { ...OLD, version: '0.12.304' } },
+    cmd: 'task', args: ['next-step', 'DH-1', ...opts], me: { version: '0.12.841' }, env, terminal: () => true,
+  }).lines.join('\n');
+  assert.doesNotMatch(retained('--json'), /handover/);
+  const help = retained();
+  for (const term of ['handover', 'hb doctor', 'hb task show', 'meta', 'roles', 'hb task status', 'task script', 'READY',
+    'host', 'workflow', 'coordinator', 'main checkout', 'hb upgrade --bump patch', 'base', 'recheck']) assert.ok(help.includes(term), term + ' missing from ' + help);
+  assert.doesNotMatch(help, NEWER_NOTICE);
   const landing = gate('lane', ['land']);
   assert.equal(landing.state, 'landing');
   assert.equal(landing.refuse, undefined);

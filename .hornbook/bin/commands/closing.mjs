@@ -1,6 +1,7 @@
 // hb task commands for acceptance and roles: accept, backfill-acceptance, reject, close, reopen, handover, appoint-coordinator and delegate (DH-2298).
 // Shared state and helpers come from task.mjs, which imports this module: read them only inside functions, never at load.
-import { SUMMARY_HANDOVER, authorizationForm, authorizationProblems, authorizationStatement, freezeSelection, handoverRequest, recordTasks, selectionRecord } from '../lib/handover.mjs';
+import { authorizationForm, authorizationProblems, authorizationStatement, freezeSelection, handoverRequest, handoverType, isOpenSelection, recordTasks, selectionRecord } from '../lib/handover.mjs';
+import { openPreview, openPreviewText, reviewOpen } from '../lib/handover-open.mjs';
 import { STATUSES, canonical } from '../lib/format.mjs';
 import { refuse } from '../lib/groom.mjs';
 import { buildSplits, splitWarning } from '../lib/build-split.mjs';
@@ -206,8 +207,9 @@ export default {
     // Read at the commit this write made, not the tracking ref another fetch may have moved since (DH-1864).
     const at = { ...opts, _: [id], [LEDGER_COMMIT]: res.commit };
     commands.status(at);
-    printNext(opts, [id], actor);
-    const short = shortOfDone(load(at).derived(id));
+    const accepted = load(at);
+    printNext(opts, [id], actor, accepted);
+    const short = shortOfDone(accepted.derived(id));
     if (short) throw new Error(short);
   },
 
@@ -249,53 +251,75 @@ export default {
   },
   handover(opts) {
     const actor = makeActor(opts, call.env);
-    const authorization = readJson(opts.authorization, 'authorization');
+    const open = isOpenSelection(opts._);
+    const invalid = (message) => refuse(message + (open ? '. Preview again with hb task handover open --authorization FILE --as AGENT --dry-run' : ''));
+    if (!open && (opts._.includes('open') || opts.confirm !== undefined)) throw refuse('only handover open takes --confirm, and open must be the only selector');
+    if (open && (opts.dryRun ? opts.confirm !== undefined : !opts.confirm)) throw invalid('use either --dry-run or --confirm TOKEN');
+    let authorization;
+    try { authorization = readJson(opts.authorization, 'authorization'); }
+    catch (error) {
+      // JSON.parse can quote part of the private decision in its diagnostic.
+      if (!open) throw error;
+      throw invalid(error.code ? error.message : '--authorization needs a valid JSON file');
+    }
     const problems = authorizationProblems(authorization);
-    if (problems.length) throw refuse(problems.join('; '));
-    if (actor.kind !== 'agent' || actor.id !== authorization.delegate) throw refuse('only the appointed agent records its own handover');
-    // The first prepare fixes both the IDs and their source revision for every CAS retry.
+    if (problems.length) throw invalid(problems.join('; '));
+    if (open !== isOpenSelection(authorization.tasks)) throw invalid('handover open requires tasks: ["open"] in the authorization and vice versa');
+    if (actor.kind !== 'agent' || actor.id !== authorization.delegate) throw invalid('only the appointed agent records its own handover');
     let selection = null;
     const request = handoverRequest(authorization, opts._);
+    const statement = authorizationStatement(authorization);
     const res = write(opts, actor, (model) => {
       // Retrying an already committed request is a no-op, including after another task was created.
       const recorded = [...model.receipts.values()].flat().find((r) => r.type === 'handover'
-        && !validateReceipt(r).length && authorizationStatement(r.authorization) === authorizationStatement(authorization)
+        && !validateReceipt(r).length && authorizationStatement(r.authorization) === statement
         && countedReceipts(model, r.task).valid.some((v) => v.file === r.file));
       if (recorded) {
-        if (recorded.request !== request) throw refuse('this owner statement already has a frozen selection and roles; use the original request, or a new decision of the owner with its own words or summary and source');
+        if (recorded.request !== request) throw invalid('this owner statement already has a frozen selection and roles; use the original request, or a new decision of the owner with its own words or summary and source');
+        if (open && recorded.confirmation !== opts.confirm) throw invalid('handover already recorded, use its original confirmation or a new owner decision');
         // A receipt that names a stored list is compared by its list and revision, an inline one by its whole selection.
         const { list, ledger } = recorded.selection, frozen = canonical(recorded.selection);
         const same = list === undefined ? (r) => canonical(r.selection) === frozen : (r) => r.selection.list === list && r.selection.ledger === ledger;
         const tasks = list === undefined ? recorded.selection.tasks : recordTasks(list, model.handoverLists.get(list))?.tasks ?? [];
         const missing = tasks.filter((id) => !model.tasks.has(id) || !countedReceipts(model, id).valid.some((r) =>
-          r.type === 'handover' && r.request === request && same(r)));
-        if (missing.length) throw refuse('handover has missing or ineffective evidence for ' + missing.join(', ') + '; nothing recorded; inspect the frozen batch without recreating historical appointments');
+          r.type === 'handover' && r.request === request && same(r) && (!open || r.confirmation === opts.confirm && r.commit === recorded.commit)));
+        if (missing.length) throw invalid('handover has missing or ineffective evidence for ' + missing.join(', ') + '; nothing recorded; inspect the frozen batch without recreating historical appointments');
         selection = { ...recorded.selection, tasks }; return null;
       }
       const form = quotesProblem(model, authorizationForm(authorization));
-      if (form) throw refuse(form);
-      selection ??= freezeSelection(model, opts._);
-      // Every task of an all-task handover names the list, stored once (DH-2140); explicit task IDs stay inline.
-      const record = selection.requested[0] === '*' ? selectionRecord(selection.tasks) : null;
+      if (form) throw invalid(form);
+      // Recompute open on every CAS attempt. Explicit lists and * retain the first attempt's selection.
+      if (open && model.taskErrors.length) throw invalid(model.taskErrors.join('\n'));
+      const review = open && reviewOpen(model, request);
+      if (open && !opts.dryRun && review.token !== opts.confirm) throw invalid('invalid confirmation or changed open tasks');
+      selection = open ? review.selection : selection ?? freezeSelection(model, opts._);
+      const record = open ? review.record : selection.requested[0] === '*' ? selectionRecord(selection.tasks) : null;
       if (record) selection.list = record.hash;
       for (const id of selection.tasks) {
         const t = withOwner(model, task(model, id));
-        if (!authorization.tasks.includes('*') && !authorization.tasks.includes(id)) throw refuse('owner authorization does not cover ' + id + '; nothing recorded');
-        if (!handoverAuthority(roleReceipts(model, t), t, authorization)) throw refuse('owner authorization for ' + id + ' does not name its human owner; nothing recorded');
+        if (!open && !authorization.tasks.includes('*') && !authorization.tasks.includes(id)) throw refuse('owner authorization does not cover ' + id + '; nothing recorded');
+        if (!handoverAuthority(roleReceipts(model, t), t, authorization)) throw invalid('owner authorization for ' + id + ' does not name its human owner; nothing recorded');
       }
-      const receipts = selection.tasks.map((id) => newReceipt(authorizationForm(authorization) === 'summary' ? SUMMARY_HANDOVER : 'handover', id, { scope: id, authorization, selection: record ? { ...selection, tasks: [id] } : selection, request }, actor, 'appointee'));
+      const receipts = selection.tasks.map((id) => newReceipt(handoverType(authorization), id, {
+        scope: id, authorization, selection: record ? { ...selection, tasks: [id] } : selection, request,
+        ...(open && { confirmation: review.token }),
+      }, actor, 'appointee'));
       // A list already on the ledger under its hash is reused; one whose text does not match makes the receipts not count.
       const changes = record && !model.handoverLists.has(record.hash) ? [...receipts, [record.path, record.text]] : receipts;
-      return { message: 'Owner-authorized handover of ' + selection.tasks.join(', ') + ' to ' + actor.id, changes, check: (after) => {
+      const plan = { message: 'Owner-authorized handover of ' + (open ? selection.tasks.length + ' open tasks' : selection.tasks.join(', ')) + ' to ' + actor.id, changes, check: (after) => {
         for (const [file, text] of receipts) {
           const id = JSON.parse(text).task;
           if (!countedReceipts(after, id).valid.some((r) => r.file === file)) throw refuse('handover of ' + id + ' did not count; nothing recorded');
           const beforeState = model.derived(id), afterState = after.derived(id);
           const changed = ['stage', 'condition', 'version'].filter((key) => beforeState[key] !== afterState[key]);
+          if (open && canonical(beforeState.claim) !== canonical(afterState.claim)) changed.push('claim');
           if (changed.length) throw refuse('handover of ' + id + ' would change ' + changed.join(', ') + '; nothing recorded');
         }
+        if (open && opts.dryRun) plan.preview = openPreview(model, after, review, authorization);
       } };
+      return plan;
     });
+    if (open && opts.dryRun) return print(opts, res, openPreviewText);
     // Recorded either way; a result that leaves no one able to build (DH-2153) or to land (DH-2564) is named at once.
     const after = res.after ?? load({ ...opts, noFetch: true });
     const buildSplit = buildSplits(after, selection.tasks), { landingGap, landingUnknown } = landingGaps(after, openTasks(after));

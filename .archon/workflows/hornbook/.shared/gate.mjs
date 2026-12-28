@@ -2716,7 +2716,8 @@ async function loadTask(outDir, args) {
   const task = JSON.parse(res.stdout);
   // A proposal must keep the task's po, so a task without one can never settle: stop before any model step. The owner
   // may still be unnamed (acceptance waits for it, not the groom); the proposal keeps the field as it is.
-  if (!task.meta?.po) die(`${id} has no product owner yet, and a groom proposal must keep the one it has. No model step started. Its product owner (by default the agent that set the harness up) sets po in this task's file and saves it under its own name: hb task save ${id} --as <the product owner>. If the product owner is a person, they save it as themselves; an agent uses its own assigned role and actor. If authority is missing, ask the authorized role holder or the person who must supply it; never appoint yourself or act as that person. This per-task repair needs no change to role defaults. An unnamed owner does not block grooming; acceptance still needs an owner in force through the existing onboarding rules. hb task next-step ${id} shows the existing role recovery. Then run again`);
+  const po = task.roles === undefined ? task.meta?.po : task.roles?.po?.holder;
+  if (typeof po !== 'string' || !po.trim()) die(`${id} has no product owner yet, and a groom proposal must keep the one it has. No model step started. Its product owner (by default the agent that set the harness up) sets po in this task's file and saves it under its own name: hb task save ${id} --as <the product owner>. If the product owner is a person, they save it as themselves; an agent uses its own assigned role and actor. If authority is missing, ask the authorized role holder or the person who must supply it; never appoint yourself or act as that person. This per-task repair needs no change to role defaults. An unnamed owner does not block grooming; acceptance still needs an owner in force through the existing onboarding rules. hb task next-step ${id} shows the existing role recovery. Then run again`);
   console.log(`${id} version ${task.version.slice(0, 12)} at ledger ${task.ledger.slice(0, 12)}`);
   carryOpenFindings(outDir, task);
 }
@@ -2890,7 +2891,7 @@ const DEFAULT_PERMISSIONS = "ordinary local implementation and the project's che
 // Each round starts when a proposal passes the format check; reviews of that round attach to it.
 async function proposal(outDir, raw) {
   const n = roundCall('check-proposal', raw);
-  const { parseTask, taskVersion, proposalProblems, setField, dropHintLines } = await format();
+  const { parseTask, taskVersion, proposalProblems, proposalRoleProblem, setField, dropHintLines } = await format();
   const task = readJson(path.join(outDir, 'task.json'));
   budgetOf(outDir);
   const file = path.join(outDir, 'proposal.md');
@@ -2915,7 +2916,8 @@ async function proposal(outDir, raw) {
     fs.writeFileSync(file, text);
   }
   if (parsed.meta.id !== task.id) die(`proposal.md has id ${parsed.meta.id}, expected ${task.id}`);
-  if (parsed.meta.po !== task.meta.po || parsed.meta.owner !== task.meta.owner) die('the proposal must keep the task\'s po and owner');
+  const problem = proposalRoleProblem(task.meta, task.roles, parsed.meta);
+  if (problem) die(problem);
   // A proposal that would lose text when read back is refused before anything is written.
   const problems = proposalProblems(text);
   if (problems.length) die(`proposal.md refused: ${problems.join('; ')}`);

@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
+import { canonical, parseTask, runMessage, shownHolder, taskVersion } from '../components/backlog/lib/format.mjs';
 import { uncollected, waitOf } from '../components/backlog/lib/heavy-checks.mjs';
 import { runRows, taskRuns } from '../components/backlog/lib/groom.mjs';
 import { fetchLedger, fetchRouteBranches, git as routeGit, routeBranches, staleRefs, tip as routeLedgerTip } from '../components/backlog/lib/ledger.mjs';
@@ -42,6 +42,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
+import { taskSourceLines } from './release-target.mjs';
 import { readInProcess } from './task-reads.mjs';
 import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
@@ -2357,12 +2358,13 @@ const STATE_DIRS_EXPORT = /^export const STATE_DIRS\b/m;
 // `behind: 'allow'` (hornbook-conflict only) it also returns `{ ref, release, behind: true }` for a branch on any older
 // release when origin/<integration> holds the active one: that run uses the active release's conflict workflow, merges the
 // integration branch and checks the merged tree, not the stale one (DH-1701, DH-2198).
-export function checkTaskBranch(project, id, { integration = 'main', actor, route = originRoute, behind } = {}) {
+export function checkTaskBranch(project, id, { integration = 'main', actor, route = originRoute, behind, source } = {}) {
   const active = readActive(project).release;
   if (!active) throw new Error('no active harness in this project');
   const branch = `hb/task/${id}`;
   const remote = route.alias;
   const task = originRelease(project, branch, route);
+  if (source) source.fetched = task;
   if (task.invalid) throw new Error(`${branch} is not a valid refs/heads/ name; the run is cut from it, so correct the task id`);
   if (task.missing) throw new Error(`${remote} has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
   if (task.error) throw new Error(`cannot read ${branch} from ${remote}: ${task.error}`);
@@ -2601,8 +2603,9 @@ const originMissing = (branch, id, route = originRoute) => route.key ? `${route.
 
 // The task's integration branch must exist on origin and not be declared protected there (integration.protected, read
 // at the ref the fetch just made), so both are refused before any paid step. An unreachable origin adds no refusal.
-function refuseOrigin(project, branch, id, route) {
+function refuseOrigin(project, branch, id, route, source) {
   const fetched = fetchBranch(project, branch, route);
+  if (source) source.fetched = fetched;
   if (fetched.invalid) throw new Error(`the integration branch ${JSON.stringify(branch)} is not a valid refs/heads/ name, so a run cannot be cut from it. ${integrationFix(id)}`);
   if (fetched.missing) throw new Error(originMissing(branch, id, route));
   const guarded = fetched.ref ? protectedTarget(project, fetched.ref, branch, id, (route ?? originRoute).alias) : { ok: true };
@@ -2632,7 +2635,7 @@ function requireRunActor(kind, task, actor) {
   }
 }
 
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false, refreshStale = true, reserveRefresh, profile, profileSelection, profileResolved = false } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false, refreshStale = true, reserveRefresh, profile, profileSelection, profileResolved = false, source } = {}) {
   const kind = currentWorkflow(workflow);
   requireRunActor(kind, task, actor);
   // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
@@ -2675,6 +2678,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     integration = show.liveIntegration || show.meta.integration || 'main';
     if (show.liveIntegration || show.liveBaseline) warnings.push(retiredNote(show));
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
+    if (source) Object.assign(source, { route, branch: `hb/task/${task}`, target: integration, baseline: sourceFacts.claimBaseline });
     // The card's optional effort; a hand-edited value outside the levels is refused before any Archon process.
     effortCard = cardEffort(show);
     if (env.HB_AGENT_POOL_ECONOMY === '1') economyTask = { meta: show.meta, size: show.size };
@@ -2687,7 +2691,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
       if (!branch) readRunJournal(project, task);
       const result = !branch && refreshStale
         ? checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh, profile })
-        : { checked: checkTaskBranch(project, task, { integration, actor, route }) };
+        : { checked: checkTaskBranch(project, task, { integration, actor, route, source }) };
       const { checked } = result;
       if (result.warning) warnings.push(result.warning);
       refuseUnsaved(project, checked.ref);
@@ -2734,7 +2738,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (unwanted) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} no longer waits for a groom: ${unwanted.text}; nothing launched` } };
     // A closed task takes no groom until its PO reopens it.
     if (shown.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
-    if (!shown.meta?.po) throw refused(`${task} has no product owner yet, and a groom proposal must keep the one it has. Nothing launched. Its product owner (by default the agent that set the harness up) sets po in this task's file and saves it under its own name: hb task save ${task} --as <the product owner>. If the product owner is a person, they save it as themselves; an agent uses its own assigned role and actor. If authority is missing, ask the authorized role holder or the person who must supply it; never appoint yourself or act as that person. This per-task repair needs no change to role defaults. An unnamed owner does not block grooming; acceptance still needs an owner in force through the existing onboarding rules. hb task next-step ${task} shows the existing role recovery. Then run again`, 'roles-missing');
+    if (!shownHolder(shown, 'po')) throw refused(`${task} has no product owner yet, and a groom proposal must keep the one it has. Nothing launched. Its product owner (by default the agent that set the harness up) sets po in this task's file and saves it under its own name: hb task save ${task} --as <the product owner>. If the product owner is a person, they save it as themselves; an agent uses its own assigned role and actor. If authority is missing, ask the authorized role holder or the person who must supply it; never appoint yourself or act as that person. This per-task repair needs no change to role defaults. An unnamed owner does not block grooming; acceptance still needs an owner in force through the existing onboarding rules. hb task next-step ${task} shows the existing role recovery. Then run again`, 'roles-missing');
     // A groom changes the task version a claim was made for, so a claimed task is groomed only on the explicit word of
     // its coordinator or PO; the result is then applied and noted on the task. Refused here, before any model step.
     const claimant = shown.derived?.claim?.actor?.id;
@@ -2744,7 +2748,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
     const groomBranch = shown.liveIntegration || shown.meta?.integration || 'main';
     if (shown.liveIntegration || shown.liveBaseline) warnings.push(retiredNote(shown));
-    refuseOrigin(project, groomBranch, task, route);
+    if (source) Object.assign(source, { route, branch: groomBranch });
+    refuseOrigin(project, groomBranch, task, route, source);
     // The groom is cut from that branch, whatever this checkout is on, so its release files are read there (DH-1127).
     base = groomBranch;
     if (!noWorktree) refuseUnsaved(project, route.ref(groomBranch));
@@ -2781,8 +2786,10 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   const baseMissing = (alias, detail) => refused(`the run base ${JSON.stringify(base)} cannot be read on ${alias}${detail}; push it to ${alias} under existing authority or run from a branch it has. Nothing launched.`, 'base-missing');
   if (route.key && !noWorktree) {
     const fetched = task && kind === 'hornbook-task' ? { ref: route.ref(base) } : fetchBranch(project, base, route);
+    if (source && kind === 'hornbook-groom') source.fetched = fetched;
     if (!fetched.ref) throw baseMissing(route.alias, fetched.missing ? ': the branch does not exist there' : fetched.error ? `: ${fetched.error}` : '');
     baseTip = git(project, 'rev-parse', '--verify', `${fetched.ref}^{commit}`).stdout.trim() || null;
+    if (source) source.tip = baseTip;
     if (!baseTip) throw refused(`cannot resolve ${fetched.ref}; nothing launched`, 'base-missing');
   } else if (!noWorktree && !ownBase && base && !base.startsWith('-') && git(project, 'check-ref-format', `refs/heads/${base}`).ok) {
     // Archon refuses a base origin lacks only after it starts; ask origin read-only first, writing no ref. Only its
@@ -3198,6 +3205,8 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const stop = !refusal && quotaStop(release, selection, steps, claude.env);
   if (stop) lines.push(`${overrideQuota ? 'warning' : 'unmet'}: ${stop}`);
   let launchOk = !stop || overrideQuota === true;
+  // Preserve the observations even when a later check throws, without changing the launch result or error.
+  const source = task && !noWorktree && (kind === 'hornbook-task' || kind === 'hornbook-groom') ? {} : null;
   try {
     refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
@@ -3216,7 +3225,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     } else {
       // The read-only report changes nothing, so a stale task branch is reported, never refreshed here (DH-1182).
-      const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env, refreshStale: false, profileSelection: selection, profileResolved: true });
+      const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env, refreshStale: false, source, profileSelection: selection, profileResolved: true });
       // The same line a launch prints when a groom the pump started finds the task no longer waiting (DH-2241).
       if (checked.noWork) lines.push(checked.noWork.message);
       // The same line the run preparation prints: the effort this task's hornbook-task run would apply and its source.
@@ -3227,6 +3236,10 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     launchOk = false;
     // The unusable-folder refusal is printed above; the launch check throws the same text with the brief pointer after it.
     if (!(refusal && err.message.startsWith(refusal))) lines.push(`unmet: ${err.message}`);
+  }
+  if (source?.branch) {
+    const at = lines.findIndex(line => line.startsWith('unmet: ') || line.startsWith('launch checks: '));
+    lines.splice(at < 0 ? lines.length : at, 0, ...taskSourceLines(project, release.id, source));
   }
   return { ok: launchOk && !refusal && !providers && (disk?.ok ?? true) && [...needs.values()].every((n) => n.present), lines };
 }

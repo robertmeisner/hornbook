@@ -78,14 +78,14 @@ To use a copy of your own, put its address or folder in place of the one above. 
 
 - It checks that Node and Git are installed and asks you to install what is missing.
 - Before it installs anything, it asks you once: hb for the whole machine or kept in this project, what name it uses for itself, under what name you accept the work, what the project is for and what should get better first, whether the AI steps run on Claude Code or on Codex, and whether small changes may take a shorter, cheaper route.
-- It installs hb, sets up the project, shows you the checks it found (a project of texts needs one too, and a link check is enough) and asks you what to do if others can read your Git remote. Then it commits the files that hb made and pushes your branch.
+- It installs hb, sets up the project, shows you the checks it found (a project of texts needs one too, and a link check is enough) and asks you what to do if others can read your Git remote. It saves the setup files and helps you get them onto the branch new tasks will use, with your permission.
 - It asks you only for what only you can do, such as signing in or accepting the tool's trust prompt. The message tells it to ask you before the first AI run and before anything costs money; hb itself does not ask.
 - It offers to open the Hornbook UI, so you can watch the work.
 - It records the goal and refines a first task. Unless you change roles or delegate, the agent approves READY before the build and you decide whether to accept the integrated result.
 
 Know four things before you start, whether an agent sets hb up or you do it yourself:
 
-- **Your own unfinished work.** An agent that sets hb up commits the files that hb made and pushes your branch with every commit on it. Put your own unfinished changes away first, for example with `git stash`, or commit them on another branch, and check that Git ignores files with passwords.
+- **Your own unfinished work.** A push includes every outgoing commit on the branch. Review them before authorizing it. Put your own unfinished changes away first, for example with `git stash`, or commit them on another branch, and check that Git ignores files with passwords.
 - **The agents are not fenced in.** The agents in a workflow have your rights and run commands without asking you. Their own copy of the project keeps the work apart, but it is not a sandbox: an agent can reach your other files too. After the setup, hb also gives its rules to every Claude Code chat in the project, and to Codex in the terminal once you trust the project there. A chat in the Codex app gets one sentence instead: work goes through hb. It sends the agent to hb's guide.
 - **The dollar limits are not a firm ceiling.** A new project starts with 10 dollars a run and 25 a day, but by default work on a subscription does not count toward them, and work on Codex never does, because Codex reports no prices.
 - **`hb upgrade` needs Claude Code installed**, even if your agents run on another tool. It need not be signed in for that.
@@ -109,12 +109,15 @@ node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder
 # Check who can access origin's push destinations before applying.
 node ../hornbook/bin/hb.mjs apply --as codex:builder
 node ../hornbook/bin/hb.mjs start --as codex:builder
+# Save the listed setup and deliver it to the recorded branch as described below.
 node ../hornbook/bin/hb.mjs doctor
 ```
 
-Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there, unless you first set up [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote). hb merges into your project's main branch, whatever its name: `init` writes it into the line with `"target"`, which is also where you change it before `apply`. If that branch goes live by itself or takes changes only by pull request, use [another one](docs/guide/landing.md#landing-on-a-protected-branch). Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
+Use `--local-remote` only when the project has no remote yet. Before `apply`, review `checks`, `modelSet` and who can read the remote. Choose [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote) first if the ledger and task branches must stay off `origin`.
 
-`apply` ends with the commands that stage exactly its files: run them, then commit and push, because workflows see only what has been pushed.
+[Choose a writable integration branch](docs/guide/overview.md#where-work-goes-branches-and-releases). Use `main` directly if permitted. If it requires a pull request, use a separate branch such as `hb/integration`. `apply` reports the ledger default on creation. `integration.allow` controls who may land there.
+
+[Save only the listed setup](docs/guide/getting-started.md#commit-and-push) and get it onto that target under your project's rules. A push of `work` alone can leave new tasks on an older release. Check the target with `doctor`. The owner accepts verified work on integration before any [later pull request to protected `main`](docs/guide/landing.md#landing-on-a-protected-branch).
 
 Then choose a workflow with [which workflow for which job](docs/guide/runs.md#which-workflow-for-which-job), and see what each one does in the [workflow reference](docs/workflows.md).
 

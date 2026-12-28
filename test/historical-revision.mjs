@@ -69,6 +69,13 @@ export const handover = {
   },
 };
 
+export const beforeOpenHandover = {
+  original: 'f0a06e0edd28f48839652708e092efb259fd50db',
+  timestamp: 1798420469,
+  subject: 'Record the costs of the finished batch',
+  pins: { 'components/backlog': '1380e05fbceea5ff371b0dce10c09de17bf0a7f5' },
+};
+
 export const legacy = {
   original: '97fe0b6bf2b7fb1cadcc04714055bd4ff1caa8bc',
   timestamp: 1794112135,

@@ -69,6 +69,11 @@ function fallback(git, defaultBranch) {
   return tip ? { fallback: { name: `origin/${branch}`, tip, ...records(git, tip) } } : {};
 }
 
+export function targetBranch(project, route) {
+  const setting = ledgerBranch(project, route, 'main');
+  return setting?.startsWith('-') || setting === 'HEAD' ? null : setting;
+}
+
 export function releaseTarget(project, route = routeOf(project).route) {
   if (!route) return { unavailable: 'workflow route unavailable' };
   const git = localGit(project);
@@ -76,14 +81,38 @@ export function releaseTarget(project, route = routeOf(project).route) {
   const head = line(git('symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`));
   const prefix = `refs/remotes/${remote}/`;
   const defaultBranch = head.startsWith(prefix) && tipOf(git, head) ? head.slice(prefix.length) : null;
-  const setting = ledgerBranch(project, route, 'main');
-  const branch = setting?.startsWith('-') || setting === 'HEAD' ? null : setting;
+  const branch = targetBranch(project, route);
   const target = { remote, defaultBranch, branch, cached: true };
   if (!branch) return { ...target, unavailable: `${remote} integration branch is unavailable; inspect the ledger`,
     ...(!route.key && fallback(git, defaultBranch)) };
   const ref = route.ref(branch), name = `${remote}/${branch}`;
+  return { ...target, ref, name, ...releaseAtRef(git, ref) };
+}
+
+function releaseAtRef(git, ref) {
   const tip = tipOf(git, ref);
-  return { ...target, ref, name, tip, ...(tip ? records(git, tip) : { unavailable: 'no readable tracking ref' }) };
+  return { tip, ...(tip ? records(git, tip) : { unavailable: 'no readable tracking ref' }) };
+}
+
+// Preview the exact route and branch the checks reached. A private run may already have pinned its tip.
+// Only a groom can proceed on a tracking ref after a failed fetch. A confirmed missing branch has no source.
+export function taskSourceLines(project, active, { route, branch, target, baseline, fetched, tip }) {
+  const name = `${route.alias}/${branch}`;
+  const label = target ? 'build' : 'groom';
+  const claim = target ? `, target ${route.alias}/${target}, claim baseline ${baseline ?? 'unavailable'}` : '';
+  const cached = !target && !!fetched?.error;
+  const ref = fetched?.ref ?? (cached && route.ref(branch));
+  const evidence = ref && tip !== null ? releaseAtRef(localGit(project), tip ?? ref) : {};
+  const where = evidence.tip ? ` at ${evidence.tip.slice(0, 10)}` : '';
+  const state = evidence.tip ? (cached ? 'cached, fetch failed' : 'verified ref')
+    : cached ? 'fetch failed' : 'ref unavailable';
+  const details = [state, evidence.unavailable].filter(Boolean).join(', ');
+  const lines = [`${label} source: ${name}${where}, release ${evidence.release ?? 'unavailable'} (${details})${claim}`];
+  if (cached) lines.push(`Verify ${name} when the remote is reachable and retry preflight.`);
+  else if (!target && evidence.release && evidence.release !== active) {
+    lines.push(`Launch requires active release ${active}. Use a matching checkout or ask the coordinator to save only the intended activation on ${name}.`);
+  }
+  return lines;
 }
 
 export function verifyTarget(target) {

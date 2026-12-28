@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { fixtures, task, taskPath } from './backlog-helpers.mjs';
+import { fixtures, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const COORD = 'claude:coord', PO = 'human:robert';
 const choose = (project, opts) => task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: COORD, ...opts });
@@ -47,6 +47,27 @@ test('filled fields need one choice', () => {
   task(project, ['save', 'DH-1'], { as: COORD });
   choose(project);
   task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: PO });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
+  assert.equal(selections(project).length, 1);
+});
+
+for (const attest of ['observable', 'signs']) test('filled fields need one choice after handover with ' + attest, () => {
+  const { project } = fixtures.tasks(1);
+  task(project, ['set', 'fastLane', '{"enabled":true,"auto":true}'], { as: PO });
+  const file = taskPath(project, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^(po|coordinator|implementer):.*$/gm, "$1: ''"));
+  task(project, ['save', 'DH-1'], { as: PO });
+  const appoint = (roles) => {
+    const auth = { owner: PO, delegate: COORD, roles, tasks: ['DH-1'], words: 'Appoint the coordinator for ' + roles.join(', '), source: 'fixture instruction' };
+    task(project, ['handover', 'DH-1', '--authorization', writeJsonFile(tmp(), 'auth.json', auth)], { as: COORD });
+  };
+  appoint(['po', 'coordinator']);
+  const args = ['fast-lane', 'DH-1', '--attest', attest];
+  assert.match(task(project, args, { as: COORD, fail: true }), /required fields are empty: .*implementer/);
+  assert.deepEqual(selections(project), []);
+  appoint(['implementer']);
+  task(project, args, { as: COORD });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: COORD });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
   assert.equal(selections(project).length, 1);
 });

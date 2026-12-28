@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fetchFailure, git, isLockRace, lockRetry, refs, staleRefs } from '../lib/ledger.mjs';
-import { claimChecks, parallelSettings, outsideRepository, passedOver, pathHolders, proposalOrder, proposeSet, refuse, runningTasks, taskRuns, withId } from '../lib/groom.mjs';
+import { claimChecks, parallelSettings, outsideRepository, passedOver, pathHolders, proposalOrder, refuse, taskRuns, withId } from '../lib/groom.mjs';
 import { CLOSED, STAGE, activeClaim, approves, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, landed, liveBranch, makeActor, validateReceipt, withOwner } from '../lib/state.mjs';
 import { scrub } from '../lib/jev.mjs';
 import { decisionOf } from '../lib/acceptance.mjs';
@@ -13,7 +13,7 @@ import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.m
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
-import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, out, ownerHolder, ownerInForce, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
+import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
 
 const retiredNote = (model, t) => {
   const fields = TARGET_FIELDS.filter((field) => liveBranch(model.hb, t.meta[field]) !== t.meta[field]);
@@ -97,12 +97,8 @@ function proposeParallel(opts) {
     }
   }
   const model = load(opts);
-  const settings = parallelSettings(model.hb);
   const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
-  // The runs in progress are read here from hb's own run records, kept in the main checkout's state folder (a linked
-  // worktree has none); never from the environment, which can be stale or forged.
-  const running = runningTasks(mainCheckout());
-  const { max, inFlight, noRun, free, reason, tasks, skipped, heldBack } = proposeSet(model, actor, n, { ...settings, running, places });
+  const { max, inFlight, noRun, free, reason, tasks, skipped, heldBack } = parallelProposal(model, actor, n, places);
   for (const c of noRun ?? []) out('stderr', `note: ${c.id} claimed by ${c.actor}, no run, quiet for ${c.quietMinutes} min${c.holds ? '' : ' (over 6 hours, so it holds no build place; its claim and paths stay)'}: heartbeat, resume or release it\n`);
   if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
   // The line says why the task is proposed: what it unblocks, its written priority and the size of its run text.

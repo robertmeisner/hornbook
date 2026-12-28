@@ -4,8 +4,11 @@
 import { canonical, sha256 } from './format.mjs';
 
 export const HANDOVER_ROLES = ['po', 'owner', 'coordinator', 'implementer'];
-// The stored type of a handover that rests on a summary. A model entry of it reads as a handover (see receiptEntry).
+// Older readers must skip an open appointment rather than grant the authorizing person project-wide authority.
 export const SUMMARY_HANDOVER = 'handover-summary';
+export const OPEN_HANDOVERS = ['handover-open', 'handover-open-summary'];
+export const HANDOVER_TYPES = ['handover', SUMMARY_HANDOVER, ...OPEN_HANDOVERS];
+export const isOpenSelection = (tasks) => Array.isArray(tasks) && tasks.length === 1 && tasks[0] === 'open';
 const text = (x) => typeof x === 'string' && !!x.trim();
 const actor = (x) => typeof x === 'string' && /^[a-z]+:[^\s*,]+$/.test(x);
 const taskId = (x) => typeof x === 'string' && /^[A-Za-z][A-Za-z0-9_-]*-\d+$/.test(x);
@@ -36,6 +39,7 @@ function idList(xs) {
 
 // What the authorization rests on: the owner's exact `words`, or the recipient's `summary` of the decision.
 export const authorizationForm = (a) => (a.summary === undefined ? 'words' : 'summary');
+export const handoverType = (a) => (isOpenSelection(a.tasks) ? 'handover-open' : 'handover') + (authorizationForm(a) === 'summary' ? '-summary' : '');
 
 export function authorizationProblems(a) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return ['authorization must be an object'];
@@ -45,7 +49,7 @@ export function authorizationProblems(a) {
   if (!actor(a.delegate) || ['human', 'pool'].includes(a.delegate.split(':')[0])) problems.push('authorization delegate must name one agent');
   if (!Array.isArray(a.roles) || !a.roles.length || !unique(a.roles) || a.roles.some((r) => !HANDOVER_ROLES.includes(r))) problems.push('authorization roles must be a nonempty unique list of po, owner, coordinator or implementer');
   const tasks = idList(a.tasks);
-  if (!tasks || !a.tasks.length || !tasks.unique || !(a.tasks.length === 1 && a.tasks[0] === '*') && !tasks.ids) problems.push('authorization tasks must be an explicit task list or ["*"]');
+  if (!tasks || !a.tasks.length || !tasks.unique || !(a.tasks.length === 1 && a.tasks[0] === '*') && !isOpenSelection(a.tasks) && !tasks.ids) problems.push('authorization tasks must be an explicit task list, ["*"] or ["open"]');
   if ((a.words === undefined) === (a.summary === undefined) || !text(a[authorizationForm(a)]) || !text(a.source)) problems.push('authorization needs its source and one of words (the human owner\'s own) or summary (your account of what the owner decided), never both');
   return problems;
 }
@@ -65,18 +69,23 @@ export const handoverRequest = (authorization, requested) => {
 
 export function handoverProblems(r) {
   const problems = authorizationProblems(r.authorization);
-  // Each form has its own stored type, so an older hb never reads a summary as the owner's words.
-  if (!problems.length && (authorizationForm(r.authorization) === 'summary') !== ((r.storedType ?? r.type) === SUMMARY_HANDOVER)) problems.push(`a ${SUMMARY_HANDOVER} receipt carries a summary, and a handover receipt the owner's words`);
+  const type = r.type === 'handover' ? r.storedType ?? r.type : r.type;
+  if (!problems.length && type !== handoverType(r.authorization)) problems.push('handover type does not match the authorization form and selection');
   const selection = r.selection, tasks = idList(selection?.tasks), requested = idList(selection?.requested);
   if (!taskId(r.task) || r.scope !== r.task) problems.push('handover must be bound to one task');
   if (!selection || !/^[0-9a-f]{40,64}$/.test(selection.ledger ?? '') || !tasks || !selection.tasks.length || !tasks.unique || !tasks.ids || !tasks.set.has(r.task)) problems.push('handover needs a frozen task selection and ledger revision');
   // A selection that names a stored list holds only its own task inline; the model checks the list itself (DH-2140).
   else if ('list' in selection && (!/^[0-9a-f]{64}$/.test(selection.list ?? '') || selection.tasks.length !== 1)) problems.push('a handover that names a stored task list holds only its own task');
-  if (!requested || !selection.requested.length || !requested.idsOrStar || requested.set.has('*') && selection.requested.length !== 1) problems.push('handover needs its original selectors');
-  if (!problems.length && !requested.set.has('*') && tasks.sorted !== requested.sorted) problems.push('frozen selection does not match the explicit selectors');
+  const open = OPEN_HANDOVERS.includes(type);
+  if (open) {
+    if (!isOpenSelection(selection?.requested) || !selection.list || typeof r.confirmation !== 'string' || !/^[0-9a-f]{64}$/.test(r.confirmation)) problems.push('open handover needs its selector, stored list and confirmation');
+  } else {
+    if (!requested || !selection.requested.length || !requested.idsOrStar || requested.set.has('*') && selection.requested.length !== 1) problems.push('handover needs its original selectors');
+    if (!problems.length && !requested.set.has('*') && tasks.sorted !== requested.sorted) problems.push('frozen selection does not match the explicit selectors');
+  }
   if (!problems.length && r.request !== handoverRequest(r.authorization, selection.requested)) problems.push('handover request does not match its authorization and selectors');
   const covered = !problems.length && idList(r.authorization.tasks).set;
-  if (covered && !covered.has('*') && selection.tasks.some((id) => !covered.has(id))) problems.push('authorization does not cover the frozen selection');
+  if (covered && !open && !covered.has('*') && selection.tasks.some((id) => !covered.has(id))) problems.push('authorization does not cover the frozen selection');
   if (r.actor?.kind !== 'agent' || r.actor?.id !== r.authorization?.delegate) problems.push('only the appointed agent records its own handover');
   return problems;
 }
@@ -90,7 +99,7 @@ export function freezeSelection(model, requested) {
   return { ledger: model.commit, tasks, requested: [...new Set(requested)].sort() };
 }
 
-// An all-task handover stores its frozen list once, as handover-selections/<sha256 of the text>.json, and each receipt
+// A bulk handover stores its frozen list once, as handover-selections/<sha256 of the text>.json, and each receipt
 // names it in selection.list, so a handover adds a fixed amount per task instead of the whole list per task (DH-2140).
 export const selectionRecord = (tasks) => { const text = canonical({ tasks }); return { hash: sha256(text), text, path: `handover-selections/${sha256(text)}.json` }; };
 export const SELECTION_RECORD = /^handover-selections\/([0-9a-f]{64})\.json$/;

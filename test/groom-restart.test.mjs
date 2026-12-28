@@ -167,6 +167,65 @@ test('load-task permits either owner state when PO is present: acceptance still 
   }
 });
 
+test('load-task trusts the saved PO only when an older reader omits roles', () => {
+  const { project } = setup(1);
+  const art = tmp();
+  const shown = task(project, ['show', 'DH-1', '--json', '--related']);
+  delete shown.roles;
+  const load = () => {
+    fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), [
+      "import assert from 'node:assert/strict';",
+      "assert.deepEqual(process.argv.slice(2), ['show', 'DH-1', '--ref', 'origin/hb/backlog', '--json', '--related']);",
+      'console.log(' + JSON.stringify(JSON.stringify(shown)) + ');',
+    ].join('\n'));
+    return gate(project, ['load-task', art, 'DH-1']);
+  };
+  const legacy = load();
+  assert.equal(legacy.status, 0, legacy.stderr);
+  for (const roles of [{ po: { holder: '' } }, {}, null, { po: { holder: '  ' } }]) {
+    shown.roles = roles;
+    assert.match(load().stderr, /has no product owner yet/);
+  }
+});
+
+for (const po of ['human:robert', "''"]) test('load-task and proposal keep handed-over fields with original PO ' + po, () => {
+  const { project } = setup(1);
+  const art = tmp();
+  const next = 'codex:next';
+  refine(project, 'DH-1', 'human:robert', { po, implementer: "''" });
+  const auth = { owner: 'human:robert', roles: ['po', 'coordinator', 'implementer'], delegate: next, tasks: ['DH-1'],
+    words: 'Appoint codex:next to refine and build DH-1.', source: 'fixture owner instruction' };
+  task(project, ['handover', 'DH-1', '--authorization', writeJsonFile(art, 'auth.json', auth)], { as: next });
+  const res = gate(project, ['load-task', art, 'DH-1']);
+  assert.equal(res.status, 0, res.stderr);
+  const card = readJson(path.join(art, 'task.json'));
+  assert.equal(card.meta.po, po === "''" ? '' : po);
+  assert.equal(card.meta.implementer, '');
+  assert.equal(card.meta.coordinator, 'claude:coord');
+  for (const role of auth.roles) assert.equal(card.roles[role].holder, next);
+  const content = card.raw.replace('The change.', 'A clearer change.');
+  const proposal = (text) => {
+    fs.writeFileSync(path.join(art, 'proposal.md'), text);
+    return gate(project, ['proposal', art, '1'], as('check-proposal-r1'));
+  };
+  const batch = (text, fail = false) => task(project, ['record-batch', '--file', writeJsonFile(art, 'batch.json', {
+    receipts: [], proposal: { task: card.id, expectVersion: card.version, loaded: card.raw, content: text },
+  })], { as: next, fail });
+  const replacement = content.replace(/^implementer:.*$/m, 'implementer: ' + next);
+  if (po === "''") assert.match(batch(replacement, true), /implementer/);
+  else {
+    assert.match(proposal(replacement).stderr, /GATE FAILED: .*implementer/);
+    assert.match(proposal(content.replace(/^coordinator:.*$/m, 'coordinator: ' + next)).stderr, /GATE FAILED: .*coordinator/);
+  }
+  const check = proposal(content);
+  assert.equal(check.status, 0, check.stderr);
+  batch(content);
+  const saved = task(project, ['show', card.id, '--json']);
+  assert.match(saved.raw, /A clearer change\./);
+  assert.deepEqual(saved.roles, card.roles);
+  for (const role of auth.roles) assert.equal(saved.meta[role], card.meta[role]);
+});
+
 test('load-task saves task.json with its related tasks and prints the same two lines; the draft prompt tells the drafter what to do with them (DH-928)', () => {
   const p = setup(2);
   refine(p.project, 'DH-1', 'claude:coord', { dependencies: "['DH-2']" });

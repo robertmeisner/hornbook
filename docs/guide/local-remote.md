@@ -31,7 +31,7 @@ Moving or renaming the checkout folder keeps:
 It changes:
 
 - `hb doctor` reads `origin: other-path`, naming the old bare and the new canonical folder and pointing here;
-- `hb upgrade` no longer pushes the activation: it prints `origin push: <old folder> is not the local bare repository hb init --local-remote makes; nothing was pushed` and the `git push` to run by hand;
+- `hb upgrade` no longer pushes the activation: it prints `origin push: <old folder> is not the local bare repository hb init --local-remote makes; nothing was pushed` and the [steps to reach integration](updating.md#upgrade-readiness).
 - `hb uninstall --all` treats origin as another origin: it keeps the folder and prints `git push origin --delete <branch>` lines instead ([Taking it out again](uninstall.md#taking-it-out-again));
 - `hb clean` still treats any folder under the store's `remotes/` as the local remote, so it still removes merged `hb/` branches there.
 

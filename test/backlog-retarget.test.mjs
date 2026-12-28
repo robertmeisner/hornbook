@@ -5,7 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { setField } from '../components/backlog/lib/format.mjs';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
-import { beginTaskAttempt } from '../src/task-launch.mjs';
+import { appendRunsLine } from '../src/archon.mjs';
+import { beginTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixtures, git, importCommits, ledgerTip, link, makeReady, refine, run, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { armRace, second } from './backlog-optimisation-helpers.mjs';
 import { groomRun } from './groom-split-fixture.mjs';
@@ -183,6 +184,11 @@ test('linked worktree reads primary paused groom and leaves an unnamed launch in
   const plan = preview(dir, spec);
   assert.match(plan.tasks[0].reason, /waiting.*paused/);
   assert.ok(plan.tasks[1].move);
+  const release = takeTaskLaunchLock(p.project, 'DH-2', coord, 'launch');
+  try {
+    refused(dir, p.remote, confirm(spec, plan.digest), /stale.*DH-2.*launch/i);
+    assert.match(preview(dir, spec).tasks[1].reason, /launch/);
+  } finally { release(); }
   const attempt = beginTaskAttempt(p.project, 'DH-2', 'hornbook-groom', 'Groom', [], path.join(p.root, 'launch.log'));
   const before = fs.readFileSync(attempt.file, 'utf8');
   refused(dir, p.remote, confirm(spec, plan.digest), /stale.*DH-2.*launch/i);
@@ -193,6 +199,19 @@ test('linked worktree reads primary paused groom and leaves an unnamed launch in
   assert.match(preview(dir, spec).tasks[0].reason, /unknown/);
   fs.writeFileSync(journal, '{');
   refused(dir, p.remote, confirm(spec, plan.digest), /damaged|unknown/i);
+});
+
+test('a groom named in a linked worktree still blocks a move from the primary checkout', () => {
+  const p = pair(), dir = linked(p), spec = args(ledgerTip(p.remote));
+  const plan = preview(p.project, spec);
+  const attempt = beginTaskAttempt(dir, 'DH-1', 'hornbook-groom', 'Groom', [], path.join(p.root, 'launch.log'));
+  appendRunsLine(dir, { task: 'DH-1', run: 'linked', workflow: 'hornbook-groom' });
+  fs.unlinkSync(attempt.file);
+  appendRunsLine(dir, { run: 'linked', verdict: 'paused' });
+  refused(p.project, p.remote, confirm(spec, plan.digest), /stale.*DH-1.*linked.*paused/i);
+  assert.match(preview(p.project, spec).tasks[0].reason, /linked.*paused/);
+  appendRunsLine(dir, { run: 'linked', verdict: 'passed' });
+  assert.equal(preview(p.project, spec).digest, plan.digest);
 });
 
 test('authority comes from each task PO or their recorded delegate', () => {
@@ -258,6 +277,7 @@ test('contention or a different selection invalidates the plan with no partial m
   refused(project, remote, [...spec, '--to', 'main'], /different/);
   refused(project, remote, [...spec, '--to', 'bad branch'], /branch/);
   refused(project, remote, [...spec, '--confirm', digest], /reason/);
+  refused(project, remote, [...spec, '--confirm', digest, '--reason', '--dry-run'], /reason/);
   refused(project, remote, confirm(args(rev, ['DH-1']), digest), /stale/);
   const dry = task(project, [...confirm(spec, digest), '--dry-run'], { as: po });
   assert.equal(dry.dryRun, true);
@@ -279,4 +299,11 @@ test('contention or a different selection invalidates the plan with no partial m
   assert.equal(row.effective, settings.integration);
   assert.match(row.reason, /retired/);
   assert.equal(row.move, false);
+});
+
+test('retarget distinguishes absent ledger settings from unreadable retirement settings', () => {
+  const { project, remote } = pair();
+  const settings = text => args(importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': text } }])[0]);
+  assert.ok(preview(project, settings(null)).tasks.every(t => t.move));
+  refused(project, remote, settings('{'), /hb\.json/);
 });

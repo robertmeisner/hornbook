@@ -96,7 +96,10 @@ const retired = () => snapshot('retired branch targets', () => {
 
 test('creation: new, lesson and improvement with --source-task take main for a source naming the retired branch', () => {
   const { project } = retired();
-  task(project, ['new', 'Copied task', '--source-task', 'DH-3'], { as: COORD });
+  const claim = show(project, 'DH-4').derived.claim;
+  const plain = task(project, ['new', 'Copied task', '--source-task', 'DH-3'], { as: COORD });
+  assert.ok(plain.includes(`DH-5 grooming baseline: main (project default replaces retired ${LEGACY} from DH-3)`), plain);
+  assert.ok(plain.includes(`DH-5 integration branch: main (project default replaces retired ${LEGACY} from DH-3)`), plain);
   task(project, ['lesson', 'a lesson copied from DH-3', '--source-task', 'DH-3'], { as: COORD });
   const body = path.join(path.dirname(project), 'improvement-body.txt');
   fs.writeFileSync(body, 'an improvement copied from DH-3\n');
@@ -106,6 +109,12 @@ test('creation: new, lesson and improvement with --source-task take main for a s
     assert.deepEqual([meta.baseline, meta.integration], ['main', 'main'], id);
   }
   assert.deepEqual([show(project, 'DH-3').meta.baseline, show(project, 'DH-3').meta.integration], [LEGACY, LEGACY], 'the source keeps its stored fields');
+  const mixed = task(project, ['new', 'One retired field', '--source-task', 'DH-1', '--json'], { as: COORD });
+  assert.deepEqual(mixed.targets, [{
+    id: mixed.id, defaultBranch: 'main', sourceTask: 'DH-1',
+    baseline: { value: 'main', origin: 'source' }, integration: { value: 'main', origin: 'retired', retiredValue: LEGACY },
+  }]);
+  assert.deepEqual(show(project, 'DH-4').derived.claim, claim);
 });
 
 test('claim: a READY task naming the retired branch records origin/main\'s tip with one note', () => {

@@ -83,7 +83,12 @@ function cli(p, args, expected = 0, project = p, config = {}) {
       if (env.GIT_NO_LAZY_FETCH !== '1' || env.GIT_TRACE !== '0' || env.GIT_TRACE2_EVENT !== '0') refuse();
       if (opts.windowsHide !== true) refuse();
       opts = { ...opts, env: { ...env, GIT_TRACE2_EVENT: ${JSON.stringify(children)} } };
-      return start.call(this, command, args, opts);
+      const result = start.call(this, command, args, opts);
+      // Git has no override for its compiled-in system attributes path.
+      if (env.TEST_SYSTEM_ATTRIBUTES && args.join(' ') === 'var GIT_ATTR_SYSTEM' && result.status === 0) {
+        result.stdout = env.TEST_SYSTEM_ATTRIBUTES + '\\n';
+      }
+      return result;
     };
     require('node:module').syncBuiltinESMExports();
   `);
@@ -209,6 +214,16 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   const windows = { GIT_CONFIG_NOSYSTEM: '0', GIT_CONFIG_SYSTEM: system };
   const withDrivers = (exit = 0) => JSON.parse(cli(p, ['--preview', '--json'], exit, p, windows));
   assert.deepEqual(withDrivers(), result);
+  windows.TEST_SYSTEM_ATTRIBUTES = path.join(tmp(), 'gitattributes');
+  const documents = '# System document conversions\n*.doc diff=astextplain\n*.DOC diff=astextplain\n*.docx diff=astextplain\n';
+  fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents);
+  assert.deepEqual(withDrivers(), result);
+  fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents + '*.txt diff=astextplain\n');
+  assert.match(withDrivers(1).reason, /conversion/);
+  fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents);
+  windows.GIT_ATTR_NOSYSTEM = '1';
+  assert.deepEqual(withDrivers(), result);
+  delete windows.GIT_ATTR_NOSYSTEM;
   fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=astextplain\n');
   assert.match(withDrivers(1).reason, /Git configuration/);
   fs.writeFileSync(path.join(p, '.git/info/attributes'), '* filter=lfs\n');

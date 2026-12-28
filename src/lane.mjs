@@ -37,7 +37,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { failureReason, shortReason } from './failure-reason.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
-import { hostCheckEnv } from './host-check-env.mjs';
+import { hostCheckEnv, hostCheckOmissions } from './host-check-env.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { dropBacklog } from './task-reads.mjs';
@@ -1028,11 +1028,16 @@ export function laneCheck(project, request = null) {
           if (failure !== null) { records.push(r); quickFailed = true; break; }
           if (r.timing?.wholeSuite && Object.hasOwn(checks, name)) quickWhole.set(name, r);
         }
+        const omissions = name => hostCheckOmissions(execution.hostCheckOmitEnv, name);
         for (const [name, command] of !report && failure === null ? afterFix : []) {
           if (quickWhole.has(name)) { lines.push(`changed check ${name}: the quick tier ran the whole check; not run again`); continue; }
           withheld ??= proofProblem();
-          lines.push(`changed check ${name}: quick proof ${withheld ? 'withheld: ' + withheld : 'supplied'}`);
-          changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: base, ...(!withheld && { HB_QUICK_PASS_TREE: tree }) }));
+          // The tree proves the whole quick tier, but each recipient can require different omissions.
+          const required = omissions(name);
+          const mismatch = quick.find(([check]) => !isDeepStrictEqual(omissions(check), required));
+          const reason = withheld ?? (mismatch && `quick tier ${mismatch[0]}: different environment omissions`);
+          lines.push(`changed check ${name}: quick proof ${reason ? 'withheld: ' + reason : 'supplied'}`);
+          changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: base, ...(!reason && { HB_QUICK_PASS_TREE: tree }) }));
           if (failure !== null) { records.push(...changed); changedFailed = true; break; }
         }
         for (const [name, command] of !report && failure === null ? list : []) {

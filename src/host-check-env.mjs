@@ -16,14 +16,19 @@ export function validateHostCheckOmitEnv({ hostCheckOmitEnv: map, checks, checkT
   }
 }
 
+export function hostCheckOmissions(map, name, platform = process.platform) {
+  if (!map || !Object.hasOwn(map, name)) return;
+  return new Set(platform === 'win32' ? map[name].map(key => key.toUpperCase()) : map[name]);
+}
+
 export function hostCheckEnv(env, map, name, platform = process.platform) {
-  if (!map || !Object.hasOwn(map, name)) return env;
+  const omit = hostCheckOmissions(map, name, platform);
+  if (!omit) return env;
   const child = { ...env };
   if (platform === 'win32') {
-    const omit = new Set(map[name].map(key => key.toUpperCase()));
     for (const key of Object.keys(child)) if (omit.has(key.toUpperCase())) delete child[key];
   } else {
-    for (const key of map[name]) delete child[key];
+    for (const key of omit) delete child[key];
   }
   return child;
 }

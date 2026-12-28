@@ -12,21 +12,37 @@ import { countedReceipts, liveBranch, makeActor, versionContinues } from '../lib
 import { ownershipOverlap } from './editing.mjs';
 import { assertTaskTarget, call, decides, LEDGER_COMMIT, listedHeads, load, newReceipt, print, remoteGit, task, write } from '../task.mjs';
 
-// Read the shared attempt before the journal so a handoff to a named run stays visible.
-// Unlike launch recovery this inspection must never settle or remove the attempt.
+// Follow the handoff from reservation to attempt to named run without settling any of them.
 function activity(ids) {
-  const common = commonDir(call.project);
+  const dir = path.join(commonDir(call.project), 'hb');
   const busy = new Map(ids.map(id => [id, []]));
   for (const [id, reasons] of busy) {
+    const key = id.replace(/[^\w.-]/g, '_');
     try {
-      const file = path.join(common, 'hb', `launch-${id.replace(/[^\w.-]/g, '_')}.json`);
+      if (fs.lstatSync(path.join(dir, `start-${key}.lock`), { throwIfNoEntry: false }))
+        reasons.push('launch reserved');
+      const file = path.join(dir, `launch-${key}.json`);
       const attempt = JSON.parse(fs.readFileSync(file, 'utf8'));
       reasons.push(attempt?.task === id && attempt.workflow ? `pending launch ${attempt.workflow}` : 'unknown launch state');
     } catch (e) {
       if (e.code !== 'ENOENT') reasons.push('unknown launch state');
     }
   }
-  const rows = readRunJournal(call.primary);
+  // The host writes the named run in the checkout that launched it. The first entry
+  // can be a bare repository or separate Git directory, so use the resolved primary.
+  const { out } = git(call.project, ['worktree', 'list', '--porcelain', '-z'], { raw: true });
+  if (!out.startsWith('worktree ') || !out.endsWith('\0\0')) throw new Error('unknown worktree list');
+  const projects = new Set([call.primary]);
+  for (const record of out.split('\0\0').slice(1, -1)) {
+    const root = /^worktree ([^\0]+)/.exec(record)?.[1];
+    if (!root || !path.isAbsolute(root) || root.includes('\uFFFD')) throw new Error('unknown worktree journal location');
+    projects.add(path.normalize(root));
+  }
+  for (const project of projects) journalActivity(readRunJournal(project), busy);
+  return busy;
+}
+
+function journalActivity(rows, busy) {
   for (const row of rows) {
     const id = row.deliveryLaunch?.task ?? row.task;
     if (busy.has(id) && !row.deliveryLaunch && !(typeof row.run === 'string' && row.run))
@@ -37,7 +53,6 @@ function activity(ids) {
   for (const [run, state] of runs) {
     if (state.started && !state.ended) busy.get(state.task)?.push(`run ${run} ${state.paused ? 'paused' : 'unfinished'}`);
   }
-  return busy;
 }
 
 const local = args => git(call.project, args, { raw: true, allowFail: true, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } });

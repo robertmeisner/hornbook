@@ -20,7 +20,11 @@ function merged() {
 }
 const record = (project, review, { as = 'claude:reviewer', json = false, dry = false } = {}) => run(project,
   ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', review), ...(json ? ['--json'] : []), ...(dry ? ['--dry-run'] : [])], { as });
-const reviewFile = (remote, ledger) => git(remote, 'diff-tree', '--no-commit-id', '--name-only', '--diff-filter=A', '-r', ledger, '--', 'receipts/DH-1');
+function reviewFile(remote, ledger) {
+  const file = git(remote, 'diff-tree', '--no-commit-id', '--name-only', '--diff-filter=A', '-r', ledger, '--', 'receipts/DH-1');
+  assert.match(file, /^receipts\/DH-1\/[^/]+-review-[^/]+\.json$/);
+  return file;
+}
 
 test('a review file without a base takes the batch baseline and counts', () => {
   for (const none of [{}, { base: '' }, { base: null }]) {

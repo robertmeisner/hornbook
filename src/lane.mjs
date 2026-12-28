@@ -514,6 +514,7 @@ function byNumber(project, lane, typed, lines) {
 function prepare(project, tasks, earlier = [], start = null, bootstrap = null, marks = {}) {
   const lines = [];
   let lane = readJson(stateFile(project), null);
+  const created = !lane && !earlier.length;
   makeRoom(lane, marks.beforeYes);
   if (lane?.mergeSuffix?.source === 'bootstrap') throw new Error(`${BOOTSTRAPPED(lane)} and takes no other task; nothing is added. Land it with hb lane check and hb lane land, or remove it with hb lane drop`);
   if (lane && bootstrap !== null) throw new Error(`--bootstrap-merge-suffix starts a new lane only, and lane ${lane.id} exists; nothing is added. Land it, or remove it with hb lane drop`);
@@ -558,13 +559,15 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, m
     handOff(project, lane, { ...c, empty: true });
     lines[c.line] = `${leftOut(c.task, c.left)}. Nothing lands: no task joined the lane, so the conflict is with ${on(lane)} itself. Run hb lane drop (it keeps ${c.record} in the lane's record), then hb run hornbook-conflict --task ${c.task} --as <actor> against the unchanged ${lane.integration} (hb pump --land does both), as ${c.record} says`;
   }
+  const createdEmpty = created && !holdsTask(lane) && !left.length; // a conflict names its own route above
   const contained = containedOf(lane);
   const missing = tasks.filter((t) => ![...lane.steps, ...contained].some((s) => s.task === t));
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
   const merged = lane.steps.map((s) => s.task).join(' ');
   if (holdsTask(lane)) lines.push(forecast(project, lane, read.tip));
   lines.push(`lane head ${short(head(lane))}: ${merged || (contained.length ? 'no merge' : 'no task')}${contained.length ? `; contained ${contained.map((c) => c.task).join(' ')}` : ''}${holdsTask(lane) ? '; next: hb lane check' : ''}`);
-  return { ok: !missing.length, lane: lane.id, integration: lane.integration, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, otherBranch, lines };
+  if (createdEmpty) lines.push(`no task joined the new lane ${lane.id}, and it stays open: hb lane status shows it. If no other task is to join it with hb lane prep <task>, remove it with hb lane drop; ${on(lane)} is unchanged. What a task left out needs: ${missing.map((t) => `hb task next-step ${t}`).join('; ')}`);
+  return { ok: !missing.length, lane: lane.id, integration: lane.integration, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, otherBranch, ...(createdEmpty && { createdEmpty }), lines };
 }
 
 // The line saying which checks hb lane check will run on the lane head and why (DH-2615), decided at the integration tip prep

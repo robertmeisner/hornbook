@@ -478,13 +478,15 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
 }
 
 // Absolute directory and file list of a resolved component's content.
-export function componentContent(id, c, entry) {
+export function componentContent(id, c, entry, { offline = false } = {}) {
   if (c.source.type === 'local') {
     const root = localPath(c.source, id);
     return { root, files: selectFiles(root, c.include, id, c.kind) };
   }
   const sub = remotePath(undefined, c.source);
-  const snapshot = snapshotGit(c.source, entry.commit);
+  if (offline && !COMMIT.test(entry.commit ?? '')) throw new Error('invalid offline component pin');
+  const snapshot = offline ? storedSnapshot(entry.commit) : snapshotGit(c.source, entry.commit);
+  if (!snapshot) throw new Error('component snapshot unavailable offline');
   const root = checkedRoot(path.join(snapshot, sub), [snapshot], id);
   return { root, files: selectFiles(root, c.include, id, c.kind) };
 }

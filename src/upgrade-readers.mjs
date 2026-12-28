@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isId } from '../components/backlog/lib/cache.mjs';
+import { checkLockedComponents } from './build.mjs';
 import { hostRelease } from './host.mjs';
 import { builderRoot } from './identity.mjs';
 import { loadManifest } from './manifest.mjs';
 import { lockPath, STATE_DIRS, statePath } from './names.mjs';
 import { readLedger, releasePath } from './project.mjs';
-import { componentContent, selectFiles } from './resolve.mjs';
+import { checkSourceUrl, componentContent, selectFiles } from './resolve.mjs';
 import { copyTree, git, readJson, treeHash } from './util.mjs';
 
 export const releaseId = id => typeof id === 'string' && /^[\w+-][\w.+-]*$/.test(id);
@@ -65,17 +66,22 @@ export function installedReader(project, id, integration, dest, current) {
 
 export function prospectiveReader(project, builder, dest) {
   const manifest = loadManifest(project, { locked: true, offline: true });
-  const entries = Object.entries(manifest.components).filter(([, c]) => c.kind === 'backlog');
+  const entries = Object.entries(manifest.components).filter(([, c]) => c.kind === 'backlog' && c.enabled !== false);
   if (entries.length !== 1) throw new Error();
   const [[id, component]] = entries;
   const lock = readJson(lockPath(project));
-  if (component.source.type !== 'local' || lock.components?.[id]?.kind !== 'backlog') throw new Error();
-  const { root, files } = componentContent(id, component);
+  checkLockedComponents(manifest, lock.components);
+  checkSourceUrl(id, component.source);
+  const pin = lock.components[id];
+  const { root, files } = componentContent(id, component, pin, { offline: true });
+  const local = component.source.type === 'local';
+  if (!local && (component.source.type !== 'git' || treeHash(root, files) !== pin.treeSha256 ||
+      (component.source.commit && component.source.commit !== pin.commit))) throw new Error();
   const trusted = path.join(builderRoot, 'components/backlog');
   const shipped = selectFiles(trusted);
   if (!isDeepStrictEqual(files, shipped) || files.some(f => !fs.readFileSync(path.join(root, f)).equals(fs.readFileSync(path.join(trusted, f))))) throw new Error();
   copyTree(trusted, path.join(dest, 'bin'), shipped);
   const hash = treeHash(trusted, shipped);
   if (treeHash(path.join(dest, 'bin')) !== hash) throw new Error();
-  return identity(null, builder, hash, null, manifest.bases[manifest.componentBases[id]]?.commit ?? null);
+  return identity(null, builder, hash, null, local ? manifest.bases[manifest.componentBases[id]]?.commit ?? null : pin.commit);
 }

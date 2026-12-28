@@ -260,7 +260,7 @@ Every hb command an agent session runs (Claude Code or Codex, found by the progr
 
 [Preview task changes before upgrading](guide/updating.md#preview-task-changes-before-upgrading) with `hb upgrade --preview [--candidate <release-id>] [--json]`. It uses local evidence and writes nothing to the project.
 
-Both upgrade forms refresh pins by default or retain matching external pins with `--locked`. For a changed release, both build, validate and install. Only the activating form replays, switches releases, reports readiness and can run probes.
+Both upgrade forms refresh pins by default or retain matching external pins with `--locked`. During a refresh, a moved release is refused. For a changed release, both build, validate and install. Only the activating form replays, switches releases, reports readiness and can run probes.
 
 ```bash
 hb upgrade [--locked] [--no-activate]

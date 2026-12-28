@@ -77,11 +77,13 @@ function cli(p, args, expected = 0, project = p) {
     }
     const start = cp.spawnSync;
     cp.exec = cp.execFile = cp.execSync = cp.execFileSync = cp.spawn = cp.fork = refuse;
-    cp.spawnSync = (command, args, opts) => {
+    cp.spawnSync = function spawnSync(command, args, opts) {
       const env = opts.env || process.env;
       if (command !== 'git' || ['fetch','push','clone'].includes(args[0]) || env.GIT_ALLOW_PROTOCOL !== '' || env.GIT_OPTIONAL_LOCKS !== '0') refuse();
       if (env.GIT_NO_LAZY_FETCH !== '1' || env.GIT_TRACE !== '0' || env.GIT_TRACE2_EVENT !== '0') refuse();
-      return start(command, args, { ...opts, env: { ...env, GIT_TRACE2_EVENT: ${JSON.stringify(children)} } });
+      if (opts.windowsHide !== true) refuse();
+      opts = { ...opts, env: { ...env, GIT_TRACE2_EVENT: ${JSON.stringify(children)} } };
+      return start.call(this, command, args, opts);
     };
     require('node:module').syncBuiltinESMExports();
   `);

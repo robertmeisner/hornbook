@@ -1,5 +1,6 @@
 import { operatorCli, refusal, refusalCode, runSelector, toolVersion, workflowArgs } from './archon-cli.mjs';
 import { piCatalog } from './pi-catalog.mjs';
+import { preflightRoles } from './preflight-roles.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { appendJournal } from './run-journal-append.mjs';
 import { runStep } from './run-step.mjs';
@@ -3090,7 +3091,7 @@ export function launchEstimateLines(project, release, workflow, { task, deepseek
   const usd = workflowEstimate(release.estimate, workflow)?.usd;
   const heavy = !free && !deepseek && typeof usd === 'number' && usd >= limits.runUsd * ESTIMATE_SHARE;
   if (!first && !heavy) return free ? [modelFreeLine(workflow)] : [];
-  const lines = estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free });
+  const lines = estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(estimateTask(project, task)), deepseek, free });
   if (heavy) lines.push(`estimate: this run is estimated at about $${usd.toFixed(2)}, ${Math.round((usd / limits.runUsd) * 100)}% of the $${limits.runUsd} run limit (limits.runUsd); hb prints the estimate for a run that reaches ${ESTIMATE_SHARE * 100}% of the limit and for a project's first run, and never stops a run for it`);
   return lines;
 }
@@ -3158,6 +3159,8 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   }
   for (const warning of piCatalog(steps, env).warnings) lines.push(`warning: ${warning}`);
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
+  const shown = estimateTask(project, task);
+  if (task) lines.push(...preflightRoles(shown));
   // A launch asks for every key variable of the release, whichever workflow it runs, except a model-free one (launchEnv skips
   // it), so the variables no step of this workflow names are reported too. A profiled run asks for its variant's.
   const free = modelFree(project, workflow, archonForRun?.models);
@@ -3173,7 +3176,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
-  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
+  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(shown), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
   // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));
   const gap = spendGapLine(steps, limits);
@@ -3227,14 +3230,15 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   return { ok: launchOk && !refusal && !providers && (disk?.ok ?? true) && [...needs.values()].every((n) => n.present), lines };
 }
 
-// The task's size class, when the ledger records one; a preflight without --task has none.
-function taskSizeClass(project, task) {
+// The estimate and the advisory role lines share one optional read. Launch checks do their own required reads.
+function estimateTask(project, task) {
   if (!task) return null;
-  try {
-    const shown = taskScript(project, ['show', task, '--json']);
-    const cls = shown?.size?.class;
-    return typeof cls === 'string' && /^[A-Z]+$/.test(cls) ? cls : null;
-  } catch { return null; }
+  try { return taskScript(project, ['show', task, '--json']); } catch { return null; }
+}
+
+function taskSizeClass(shown) {
+  const cls = shown?.size?.class;
+  return typeof cls === 'string' && /^[A-Z]+$/.test(cls) ? cls : null;
 }
 
 // The environment of the Archon process a run starts. HB_CLI is the absolute entry point of the CLI that started the

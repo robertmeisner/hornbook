@@ -18,6 +18,7 @@ import { guardWorkflowWrite } from '../lib/remotes.mjs';
 import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
 import { joinEdit, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { unknownGoals } from '../lib/goals.mjs';
+import { roleSourceFile } from '../lib/role-sources.mjs';
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
 // The value a split child takes for a role its parent handed over, or null when none is independently authorized.
@@ -287,7 +288,8 @@ export default {
           const card = parseTask(text);
           // A complete card needs no save before its review, so filing records its drafter; `filed` keeps it an idea.
           const complete = card.sections.scope && card.sections.acceptance.length;
-          return [[`tasks/${taskFileName(meta.id, meta.title)}`, text], ...(complete ? [newReceipt('draft', meta.id, { taskVersion: taskVersion(card), filed: true }, actor, 'drafter')] : [])];
+          return [[`tasks/${taskFileName(meta.id, meta.title)}`, text], roleSourceFile(meta, opts),
+            ...(complete ? [newReceipt('draft', meta.id, { taskVersion: taskVersion(card), filed: true }, actor, 'drafter')] : [])];
         });
         return { message: `New ${result.join(', ')}${words}`, result, changes };
       });
@@ -314,7 +316,9 @@ export default {
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? defaults.po ?? '', owner: opts.owner ?? defaults.owner ?? '', coordinator: opts.coordinator ?? defaults.coordinator ?? '', implementer: opts.implementer ?? defaults.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
       if (!opts.noFetch) assertRemoteBranch(meta.integration, opts.sourceTask);
       if (opts.priority !== undefined) meta.priority = opts.priority;
-      return { message: `New ${id}${words}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, { description })]] };
+      return { message: `New ${id}${words}`, result: id, changes: [
+        [`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, { description })], roleSourceFile(meta, opts),
+      ] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
     // Text only: where the file is and which roles the project's defaults filled in.

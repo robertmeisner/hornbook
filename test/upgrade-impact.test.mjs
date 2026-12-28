@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
-import { activate, install, readActive } from '../src/project.mjs';
+import { activate, install, readActive, releasePath } from '../src/project.mjs';
 import { sha256, treeHash, walk, writeJson } from '../src/util.mjs';
 import { commitOnTaskBranch, fixtures, git, importCommits, receiptFile, snapshot, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import * as state from '../components/backlog/lib/state.mjs';
@@ -13,7 +13,7 @@ import { readLedger } from '../components/backlog/lib/ledger.mjs';
 import { hostRelease } from '../src/host.mjs';
 import { previewUpgrade } from '../src/upgrade-impact.mjs';
 import { compareTasks, deriveFacts } from '../src/upgrade-findings.mjs';
-import { ledgerInputs } from '../src/upgrade.mjs';
+import { checkLedger, ledgerInputs } from '../src/upgrade.mjs';
 import { runRoute } from '../src/archon.mjs';
 import { snapshotDir } from '../src/resolve.mjs';
 
@@ -165,7 +165,8 @@ test('linked checkout reads the private ledger and task tip, and refuses an olde
   const { project: p, head, reader } = await reviewed();
   const ledger = git(p, 'rev-parse', 'origin/hb/backlog');
   const remotes = path.join(reader, 'lib/remotes.mjs');
-  fs.writeFileSync(remotes, fs.readFileSync(remotes, 'utf8').replace('export const SPLIT_ROUTING = 1;', 'export const SPLIT_ROUTING = 0;'));
+  fs.writeFileSync(remotes, fs.readFileSync(remotes, 'utf8').replace('export const SPLIT_ROUTING = 1;', 'export const SPLIT_ROUTING = 0;')
+    .replace('(model.route ?? originRoute).ref(branch)', 'originRoute.ref(branch)'));
   manifest(p, '1.0.2', reader);
   const old = await buildRelease(p);
   install(p, old.dir);
@@ -196,6 +197,11 @@ test('linked checkout reads the private ledger and task tip, and refuses an olde
   const incompatible = await previewUpgrade(link, { candidate: old.id });
   assert.equal(incompatible.status, 'unavailable');
   assert.match(incompatible.reason, /incompatible.*private/);
+  // An ordinary upgrade is the way off that reader, which knows only origin. From a current one it judges the private tip.
+  await checkLedger(p, { release: old.id }, releasePath(p, 'fixture-1.0.0'));
+  const current = tmp();
+  fs.cpSync(shipped, path.join(current, 'bin'), { recursive: true });
+  await assert.rejects(checkLedger(p, readActive(p), current), /DH-1: active stage REVIEW, candidate stage VERIFY/);
 });
 
 test('evidence distinguishes agreement, no local backlog and equal VERIFY stages with unavailable history', async () => {
@@ -217,8 +223,11 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
     git(p, 'config', '--file', system, key, helper);
   }
   const windows = { GIT_CONFIG_NOSYSTEM: '0', GIT_CONFIG_SYSTEM: system };
-  const withDrivers = (exit = 0) => JSON.parse(cli(p, ['--preview', '--json'], exit, p, windows));
+  const withDrivers = (exit = 0, config = windows) => JSON.parse(cli(p, ['--preview', '--json'], exit, p, config));
   assert.deepEqual(withDrivers(), result);
+  // What git lfs install writes for a person, whether or not a project uses LFS.
+  const personal = { GIT_CONFIG_GLOBAL: system };
+  assert.deepEqual(withDrivers(0, personal), result);
   windows.TEST_SYSTEM_ATTRIBUTES = path.join(tmp(), 'gitattributes');
   const documents = '# System document conversions\n*.doc diff=astextplain\n*.DOC diff=astextplain\n*.docx diff=astextplain\n';
   fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents);
@@ -235,7 +244,7 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=astextplain\n');
   assert.match(withDrivers(1).reason, /Git configuration/);
   fs.writeFileSync(path.join(p, '.git/info/attributes'), '* filter=lfs\n');
-  assert.match(withDrivers(1).reason, /Git configuration/);
+  for (const config of [windows, personal]) assert.match(withDrivers(1, config).reason, /Git configuration/);
   git(p, 'config', 'diff.fixture.textconv', helper);
   fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=fixture\n');
   assert.match(cli(p, ['--preview'], 1), /Git configuration/);
@@ -272,7 +281,7 @@ test('evidence cut at the task tip hides no advance, and a cut below the task st
   const record = (type, body, as) => task(p, ['record', 'DH-1', type, '--file', writeJsonFile(tmp(), type + '.json', body)], { as });
   // Only a recheck needs Git to place it on the branch, so its finding is the one a cut can hide.
   record('adjudication', { subject: 'code', dispositions: ['F1', 'F2', 'F3'].map(finding => ({ receipt, finding, disposition: 'rejected', reason: 'not needed' })) }, 'claude:coord');
-  record('recheck', { subject: 'code', head, coverage: [], findings: [{ id: 'S1', severity: 'should', text: marker }] }, 'claude:reviewer');
+  record('recheck', { subject: 'code', head, coverage: [], findings: [{ id: 'S1+a/b%', severity: 'should', text: marker }] }, 'claude:reviewer');
   const recheck = task(p, ['history', '--task', 'DH-1', '--json']).history.find(r => r.type === 'recheck').receipt;
   const tip = commitOnTaskBranch(p, 'DH-1');
   record('review', { base, head: tip, findings: [] }, 'claude:reviewer');
@@ -280,7 +289,7 @@ test('evidence cut at the task tip hides no advance, and a cut below the task st
   git(p, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   const full = await previewUpgrade(p);
   assert.deepEqual(full.changes?.map(c => [c.before.stage, c.after.stage, c.advancesWhileClaimed, c.findings.map(f => f.ref)]),
-    [['REVIEW', 'VERIFY', true, [recheck + '#S1']]], full.reason);
+    [['REVIEW', 'VERIFY', true, [recheck + '#S1+a%2Fb%25']]], full.reason);
   const cut = commit => fs.writeFileSync(path.join(p, '.git/shallow'), git(p, 'rev-parse', commit) + '\n');
   cut(tip);
   const hidden = JSON.parse(cli(p, ['--preview', '--json'], 1));
@@ -328,7 +337,7 @@ test('evidence from each kind of ancestry question counts only when no cut can h
 });
 
 test('only tasks finished on both sides can omit missing evidence', () => {
-  const task = stage => ({ facts: { stage }, blocking: new Set(), commits: new Set(), denied: new Set() });
+  const task = stage => ({ stage, facts: { stage }, blocking: new Set(), commits: new Set(), denied: new Set() });
   const absent = 'f'.repeat(40);
   const closed = { ...task('CLOSED'), commits: new Set([absent]), patches: [absent + ' ' + absent] };
   const done = { ...task('DONE'), gap: true };
@@ -339,6 +348,15 @@ test('only tasks finished on both sides can omit missing evidence', () => {
   assert.deepEqual(result.gaps.map(g => g.id), ['DH-4']);
   assert.deepEqual(result.changes.map(c => c.id), ['DH-3']);
   assert.equal(patches.size, 0);
+  // The stage alone decides that, also where a receipt cannot be shown.
+  const derived = stage => {
+    const open = { task: [], code: [{ receipt: 'elsewhere', finding: 'S1' }], owed: [] };
+    const d = { id: 'DH-1', stage, claim: null, inputs: {}, gates: [], open };
+    return deriveFacts({ deriveTask: () => d }, { tasks: new Map([['DH-1', {}]]), ask: {} }, root, false);
+  };
+  const reasons = (a, b) => compareTasks(root, derived(a), derived(b), patches).gaps.map(g => g.reason);
+  assert.deepEqual(reasons('CLOSED', 'DONE'), []);
+  assert.deepEqual(reasons('DONE', 'VERIFY'), ['incompatible reader evidence']);
 });
 
 test('recursive evidence stays with the dependency or start hold target in either traversal order', () => {

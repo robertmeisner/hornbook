@@ -3,17 +3,20 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { setField } from '../components/backlog/lib/format.mjs';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { beginTaskAttempt } from '../src/task-launch.mjs';
 import { fixtures, git, importCommits, ledgerTip, link, makeReady, refine, run, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { armRace, second } from './backlog-optimisation-helpers.mjs';
+import { groomRun } from './groom-split-fixture.mjs';
 import { privateRoute } from './private-route-fixture.mjs';
 
 const coord = 'claude:coord', po = 'human:robert', target = 'release/next';
 const env = { HB_FETCH_WINDOW: '0' };
 const manifest = (actors = [coord], extra) => ({ integration: { allow: [{ target, actors }], ...extra } });
 function destination(remote, data = manifest()) {
-  return importCommits(remote, `refs/heads/${target}`, [{ files: { 'harness.json': JSON.stringify(data) } }])[0];
+  const text = typeof data === 'string' ? data : JSON.stringify(data);
+  return importCommits(remote, `refs/heads/${target}`, [{ files: { 'harness.json': text } }])[0];
 }
 function linked({ project, root }) {
   const dir = path.join(root, 'linked');
@@ -136,6 +139,43 @@ test('mixed preview and confirmation move only idle leaves and reopen review for
   assert.equal(stage(), 'READY');
 });
 
+test('retarget skips declared and groom split parents before their first child exists', () => {
+  const p = pair();
+  const file = taskPath(p.project, 'DH-1');
+  fs.writeFileSync(file, setField(fs.readFileSync(file, 'utf8'), 'expected_children', 'DH-3'));
+  task(p.project, ['save', 'DH-1'], { as: coord });
+  groomRun(p.project, { id: 'DH-2' });
+  const dir = linked(p), ledger = ledgerTip(p.remote), spec = args(ledger);
+  const plan = preview(dir, spec);
+  assert.deepEqual(plan.tasks.map(t => t.move), [false, false]);
+  for (const row of plan.tasks) assert.match(row.reason, /parent/);
+  apply(dir, spec, plan.digest);
+  assert.equal(ledgerTip(p.remote), ledger);
+});
+
+test('retarget back to a fast-lane version still requires independent review', () => {
+  const { project, remote, root } = pair();
+  const id = 'DH-1';
+  const main = { integration: { allow: [{ target: 'main', actors: [coord] }] } };
+  importCommits(remote, 'refs/heads/main', [{ files: { 'harness.json': JSON.stringify(main) } }]);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: po });
+  task(project, ['fast-lane', id, '--attest', 'observable'], { as: coord });
+  const status = () => task(project, ['status', id, '--json']);
+  const original = status();
+  assert.ok(original.fastLane);
+  for (const [from, to] of [['main', target], [target, 'main']]) {
+    const spec = ['retarget', id, '--from', from, '--to', to, '--expect-ledger', ledgerTip(remote)];
+    apply(project, spec, preview(project, spec).digest);
+  }
+  assert.equal(status().version, original.version);
+  const ready = ['ready', id, '--channel', 'Approval'];
+  refused(project, remote, ready, /grill|review/i);
+  task(project, ['record', id, 'grill', '--file', writeJsonFile(root, 'review.json', { findings: [] })], { as: 'claude:independent' });
+  task(project, ready, { as: po });
+  assert.equal(status().stage, 'READY');
+  assert.deepEqual(task(project, ['verify', '--json']).problems, []);
+});
+
 test('linked worktree reads primary paused groom and leaves an unnamed launch intact', () => {
   const p = pair(), dir = linked(p), spec = args(ledgerTip(p.remote));
   const journal = path.join(p.project, '.harness/runs.jsonl');
@@ -180,6 +220,8 @@ test('private route checks protection and each landing permission, including bef
     [manifest([coord, 'claude:other'], { protected: ['*'] }), /malformed/],
     [manifest(), /DH-2.*lander/],
     [null, /unknown/],
+    ['\uFEFF' + JSON.stringify(both), /unknown/],
+    [manifest([coord, 'claude:other'], { mergeMessageSuffix: 3 }), /integration\.mergeMessageSuffix/],
   ]) {
     destination(privateRepo, data);
     const plan = preview(dir, spec);

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { BRIEF_POINTER, archonBin, checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
+import { BRIEF_POINTER, archonJson, checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { afterRun, recordSteps, underRecordLockSync } from '../src/retrospect.mjs';
 import { hostPath } from '../src/host.mjs';
@@ -87,7 +87,8 @@ test('hb run --check writes retrospective.json and prints the summary field; a t
   assert.deepEqual(command, ['archon', 'workflow', 'get', RUN, '--verbose', '--json']);
   const restore = useArchon(detail);
   try {
-    const inspected = JSON.parse(execFileSync(archonBin(p), command.slice(1), { cwd: p, windowsHide: true }));
+    // archonJson selects the project's pinned binary and engine home and supplies the final --json.
+    const inspected = archonJson(p, command.slice(1, -1));
     assert.equal(inspected.nodes.find((n) => n.nodeId === 'implement').durationMs, 40 * MIN);
   } finally { restore(); }
 });

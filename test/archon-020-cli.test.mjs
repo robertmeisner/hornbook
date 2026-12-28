@@ -11,6 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { uncollected } from './uncollected.mjs';
 import { standInSource } from './archon-stand-in.mjs';
+import { COORD, fixture, integrate, journal, journalDir, journalFiles } from './integrate-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { writeFile, writeJson, writeJsonAtomic } from '../src/util.mjs';
@@ -296,11 +297,40 @@ test('start refusal exits 2 and preserves its code', async t => {
   put(t, 'refuse', rename.replaceAll('/', '\\'));
   await assert.rejects(start, { message: 'Archon refused: not_permitted: ' + hint });
   fs.unlinkSync(path.join(TEST_TMP, 'refuse'));
+  put(t, 'pending', '');
+  put(t, 'pending.refuse', rename);
+  await assert.rejects(start, { message: 'Archon refused: EXDEV: ' + hint });
   put(t, 'start.fails', JSON.stringify({ ok: false, error: { message: rename } }));
   await assert.rejects(start, error => {
     assert.match(error.message, /cannot tell which run this was \(0 new runs\); see .*last-run-/);
     assert.ok(error.message.includes(hint), error.message);
     assert.doesNotMatch(error.message, /private-marker|cross-device/);
+    return true;
+  });
+});
+
+test('a foreground integration keeps its pending journal and recovery command with the storage remedy', async t => {
+  const p = fixture();
+  const file = path.join(p.project, '.harness/releases/test/release.json');
+  const release = JSON.parse(fs.readFileSync(file, 'utf8'));
+  release.tools.archon.version = engine;
+  writeJsonAtomic(file, release);
+  writeJson(path.join(TEST_TMP, 'state.json'), { runs: [] });
+  writeFile(log, '');
+  put(t, 'start.fails', JSON.stringify({ ok: false, error: rename }));
+  await assert.rejects(integrate(p), error => {
+    assert.equal(error.code, 'ambiguous-launch', error.message);
+    const [name] = journalFiles(p);
+    const pending = journal(p, path.basename(name, '.json'));
+    assert.equal(pending.run, null);
+    assert.equal(pending.refusal.code, error.code);
+    const start = commands().find(([, verb]) => verb === 'run' || verb === 'try');
+    assert.equal(start[start.indexOf('--workflow') + 1], 'hornbook-integrate');
+    assert.equal(start[start.indexOf('--message') + 1], pending.message);
+    assert.ok(error.message.includes(`hb run --recover-launch ${pending.launch} --as ${COORD}`), error.message);
+    assert.ok(error.message.includes(path.join(journalDir(p), name)), error.message);
+    assert.doesNotMatch(error.message, /private-marker|cross-device/);
+    assert.ok(error.message.includes(hint), error.message);
     return true;
   });
 });

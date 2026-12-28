@@ -331,7 +331,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     a task's timeline: each stage stay's working, waiting and person-wait time, each run step's wall time, tokens,
     checks and tool-call time by kind; --since gives per-stage medians over tasks first DONE since then; read only
   guide [<page>[#<section>]]            print the hb-guide skill for the active release, or one page or section of the guide
-  ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with the named projects' backlog, stable task links and an Archon console link
+  ui [--project <dir>]... [--remote <URL>]... [--port <n>] [--legacy-console]  open one page for local projects and read-only remote backlogs
+    Repeat either option. Give the Git address that holds refs/heads/hb/backlog, including a separate private store.
+    Use existing Git access without embedding secrets. With neither option, use the current folder. See hb guide ui-remote.
   ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json]
     draw one page of a running hb ui at 1440 and 390 px in Light, Dark and Green, save a screenshot of each and list
     what is cut off, scrolls sideways, overlaps or lies under another element; exit 1 with any finding; read only
@@ -427,6 +429,7 @@ const invocationStarted = Math.floor(performance.timeOrigin);
 let opts, positionals;
 try {
   const options = {
+    remote: { type: 'string', multiple: true },
     'expect-journal': { type: 'string' }, 'confirm-reconciled': { type: 'boolean' },
     'expect-lock': { type: 'string' }, 'confirm-inactive-everywhere': { type: 'boolean' },
     version: { type: 'boolean' }, 'validation-only': { type: 'boolean' },
@@ -455,6 +458,7 @@ try {
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' }, source: { type: 'string' } });
   if (benchCommand && argv.includes('bench-replay')) Object.assign(options, { arms: { type: 'string' }, 'cross-class': { type: 'boolean' }, plan: { type: 'boolean' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
+  if (opts.remote && (positionals[0] !== 'ui' || positionals.length !== 1)) throw new Error("unknown option '--remote'");
   if (opts.simulate && (positionals[0] !== 'events' || positionals[1] !== 'wake')) throw new Error('--simulate requires hb events wake');
   if (positionals[0] !== 'recover' && (opts['expect-journal'] !== undefined || opts['confirm-reconciled'])) throw new Error('journal options require hb recover');
   if (positionals[0] !== 'recover' && (opts['expect-lock'] !== undefined || opts['confirm-inactive-everywhere'])) throw new Error('delivery lock options require hb recover');
@@ -503,8 +507,8 @@ const namedProjects = opts.project === undefined ? [] : Array.isArray(opts.proje
 const project = path.resolve(namedProjects.at(-1) ?? '.');
 const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help', 'trust'].includes(cmd);
 const plainHelp = !cmd && opts.help;
-// hb metrics and hb profile only read, so they skip the project-wide gates and run their own per project below.
-const metricsRead = cmd === 'metrics' || cmd === 'profile';
+// Metrics and profile run their own gates per project. A remote-only dashboard has no local project to check or register.
+const skipProjectGates = cmd === 'metrics' || cmd === 'profile' || (cmd === 'ui' && opts.remote && !namedProjects.length);
 
 function printVersion() {
   const line = versionLine(builderIdentity({ writeCache: false }));
@@ -542,9 +546,9 @@ if (main && opts.startup !== undefined) {
   } catch (e) { console.error('hb: ' + e.message); process.exit(1); }
 }
 if (main) await main.beforeProject(cmd, args, opts);
-if (!plainHelp && !metricsRead) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
+if (!plainHelp && !skipProjectGates) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 let invocationGate;
-if (!metricsRead) {
+if (!skipProjectGates) {
   if ((versionProbe && !exists(statePath(project, 'active.json'))) || !cmd || opts.version || cmd === 'trust') withLocalGit(() => guardActor(project, cmd, process.argv.slice(2)));
   else {
     const { guardStagedGitContext, guardStagedWorkflow, orientationGate, noHarnessProject } = await import('./hb-project.mjs');

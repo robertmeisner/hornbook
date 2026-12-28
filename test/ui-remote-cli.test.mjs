@@ -76,7 +76,8 @@ test('remote alone opens List from an empty folder and ignores even an installed
     await dashboard(cwd, ['--remote', remote], (url, html, registry) => {
       assert.match(url.pathname, /^\/p\/remote-[\w-]+\/tasks$/);
       assert.match(html, /West inventory/);
-      assert.doesNotMatch(html, /Unrequested inventory|id="project-switcher"/);
+      assert.doesNotMatch(html, /Unrequested inventory/);
+      assert.deepEqual([...html.matchAll(/<option value="(\/p\/[^"]+)"/g)].map(m => m[1]), [url.pathname]);
       assert.ok(!fs.existsSync(pageRecordPath(cwd)));
       assert.ok(!fs.existsSync(registry));
     });

@@ -2,7 +2,6 @@ import path from 'node:path';
 import { guardActor } from '../bin/hb-gates.mjs';
 import { checkWorkflow } from '../bin/hb-project.mjs';
 import { readLedger } from '../components/backlog/lib/ledger.mjs';
-import { guardSplitRouting } from '../components/backlog/lib/remotes.mjs';
 import { builderIdentity } from './identity.mjs';
 import { assertStoreSeparate } from './names.mjs';
 import { readActive } from './project.mjs';
@@ -50,9 +49,7 @@ export async function previewUpgrade(project, opts = {}) {
         report.active = installedReader(project, active.release, report.integration, old, active);
         reason = opts.candidate ? 'candidate release or committed activation unavailable' : 'pinned backlog reader unavailable or different from this hb';
         report.candidate = opts.candidate ? installedReader(project, opts.candidate, report.integration, next) : prospectiveReader(project, builder, next);
-        reason = 'incompatible reader for private workflow route';
-        if (route.key) for (const dir of [old, next]) guardSplitRouting(path.join(dir, 'bin/lib/remotes.mjs'), 'backlog reader');
-        reason = 'incompatible reader or unreadable backlog evidence';
+        reason = route.key ? 'incompatible reader or unreadable evidence on private workflow route' : 'incompatible reader or unreadable backlog evidence';
         Object.assign(report, await checkLedger(project, active, next, { preview: true, snapshot, activeDir: old }));
         if (report.gaps.length) report.reason = report.gaps[0].reason;
         else report.status = report.changes.length ? 'changes' : 'agreement';
@@ -66,14 +63,17 @@ export async function previewUpgrade(project, opts = {}) {
 }
 
 export function formatImpact(r) {
-  const reader = x => x ? `${x.id ?? x.kind} revision ${x.revision ?? 'unknown'} source ${x.sourceRevision ?? 'unknown'} builder ${x.builderHash ?? 'unknown'} reader ${x.readerHash} activation ${x.activation ?? 'none'}` : 'unavailable';
+  const reader = x => x ? [
+    x.id ?? x.kind, '  Builder revision ' + (x.revision ?? 'unknown'), '  Source revision  ' + (x.sourceRevision ?? 'unknown'),
+    '  Builder hash     ' + (x.builderHash ?? 'unknown'), '  Reader hash      ' + x.readerHash, '  Activation       ' + (x.activation ?? 'none'),
+  ].join('\n') : 'unavailable';
   return [
     'Upgrade preview — ' + r.status + (r.reason ? ' (' + r.reason + ')' : ''),
-    'Active ' + reader(r.active), 'Candidate ' + reader(r.candidate),
-    'Local route ' + (r.route ?? 'unknown') + ' ledger ' + (r.ledger ?? 'unavailable') + ' integration ' + (r.integration ?? 'unavailable'),
-    'Refs ' + (r.refsDigest ?? 'unavailable'),
     r.changes && formatChanges(r.changes),
     ...r.gaps.map(g => `${g.id} ${g.reason}\n  before ${describe(g.before)}\n  after ${describe(g.after)}`),
+    'Active ' + reader(r.active), 'Candidate ' + reader(r.candidate),
+    'Local route ' + (r.route ?? 'unknown'), 'Ledger ' + (r.ledger ?? 'unavailable'),
+    'Integration ' + (r.integration ?? 'unavailable'), 'Refs ' + (r.refsDigest ?? 'unavailable'),
   ].filter(Boolean).join('\n');
 }
 
@@ -86,7 +86,8 @@ function describe(facts) {
 
 export function formatChanges(changes) {
   return changes.flatMap(c => [
-    `${c.id} ${c.before.stage} -> ${c.after.stage} (${c.direction}${c.advancesWhileClaimed ? ', advances while claimed' : ''})  before ${describe(c.before)}`,
+    `${c.id} ${c.before.stage} -> ${c.after.stage} (${c.direction}${c.advancesWhileClaimed ? ', advances while claimed' : ''})`,
+    '  before ' + describe(c.before),
     '  after ' + describe(c.after),
     ...c.findings.map(f => `  ${f.ref} ${f.change}`),
   ]).join('\n');

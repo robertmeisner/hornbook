@@ -63,6 +63,7 @@ async function buildReview() {
 const stamp = dir => treeHash(dir, walk(dir, new Set()), file => fs.statSync(file).mtimeMs + ':' + sha256(fs.readFileSync(file)));
 function cli(p, args, expected = 0, project = p) {
   const home = tmp(), scratch = tmp(), trace = path.join(tmp(), 'trace.cjs');
+  const children = trace + '.events';
   fs.writeFileSync(trace, `
     const fs = require('node:fs'), cp = require('node:child_process');
     const refuse = () => { console.trace('UNSAFE_ATTEMPT'); process.exit(91); };
@@ -75,10 +76,12 @@ function cli(p, args, expected = 0, project = p) {
       };
     }
     const start = cp.spawnSync;
+    cp.exec = cp.execFile = cp.execSync = cp.execFileSync = cp.spawn = cp.fork = refuse;
     cp.spawnSync = (command, args, opts) => {
       const env = opts.env || process.env;
       if (command !== 'git' || ['fetch','push','clone'].includes(args[0]) || env.GIT_ALLOW_PROTOCOL !== '' || env.GIT_OPTIONAL_LOCKS !== '0') refuse();
-      return start(command, args, opts);
+      if (env.GIT_NO_LAZY_FETCH !== '1' || env.GIT_TRACE !== '0' || env.GIT_TRACE2_EVENT !== '0') refuse();
+      return start(command, args, { ...opts, env: { ...env, GIT_TRACE2_EVENT: ${JSON.stringify(children)} } });
     };
     require('node:module').syncBuiltinESMExports();
   `);
@@ -89,6 +92,10 @@ function cli(p, args, expected = 0, project = p) {
   const r = spawnSync(process.execPath, ['--import', pathToFileURL(trace).href, path.join(root, 'bin/hb.mjs'), 'upgrade', ...args, '--project', project],
     { cwd: p, encoding: 'utf8', env, windowsHide: true });
   assert.deepEqual(snapshot(), before, r.stderr);
+  if (fs.existsSync(children)) {
+    const events = fs.readFileSync(children, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(events.filter(e => e.event === 'child_start').map(e => e.child_class), []);
+  }
   assert.doesNotMatch(r.stdout + r.stderr, /PRIVATE_MARK|UNSAFE_ATTEMPT|https?:\/\//);
   assert.ok(!(r.stdout + r.stderr).includes(p));
   assert.equal(r.status, expected, r.stderr + r.stdout);
@@ -239,6 +246,7 @@ test('CLI refuses incompatible options and unsafe Git evidence without leaking p
   const args = ['--preview', '--json'];
   for (const options of [['--candidate', 'fixture-1.0.0'], [...args, '--no-activate'], [...args, '--bump', 'patch'], [...args, 'backlog']]) cli(p, options, 2);
   assert.equal(JSON.parse(cli(p, args, 1, path.join(p, marker))).status, 'unavailable');
+  assert.match(cli(p, ['--preview'], 1, path.join(p, marker)), /unavailable/);
   const sentinel = path.join(tmp(), marker);
   const helper = 'echo attempted > "' + sentinel.replaceAll('\\', '/') + '"';
   git(p, 'config', 'remote.origin.promisor', 'true');

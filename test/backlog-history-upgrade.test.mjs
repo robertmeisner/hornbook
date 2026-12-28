@@ -151,7 +151,7 @@ test('a candidate with the same reader files derives no stage; one changed byte 
   const { formatChanges } = await import('../src/upgrade-impact.mjs');
   const text = formatChanges(changes);
   assert.match(text, /DH-1 .* -> READY/);
-  assert.match(text, /DH-2 REFINING -> REFINING.*groom/);
+  assert.match(text, /DH-2 REFINING -> REFINING.*\n  before .*groom hold claude:coord/);
   assert.ok(text.includes(receipt + '#F2'));
   assert.doesNotMatch(text, /#F1|DH-4/);
 });

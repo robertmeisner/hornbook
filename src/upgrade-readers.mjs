@@ -7,36 +7,34 @@ import { hostRelease } from './host.mjs';
 import { builderRoot } from './identity.mjs';
 import { loadManifest } from './manifest.mjs';
 import { lockPath, STATE_DIRS, statePath } from './names.mjs';
-import { readLedger, releasePath } from './project.mjs';
+import { ledgerProblems, readLedger, releasePath } from './project.mjs';
 import { checkSourceUrl, componentContent, selectFiles } from './resolve.mjs';
-import { copyTree, git, readJson, treeHash } from './util.mjs';
+import { copyTree, git, hashFile, readJson, treeHash } from './util.mjs';
 
-export const releaseId = id => typeof id === 'string' && /^[\w+-][\w.+-]*$/.test(id);
+const releaseId = id => typeof id === 'string' && /^[\w+-][\w.+-]*$/.test(id);
 
 function identity(id, builder, hash, commit, source = null) {
   return { kind: id ? 'installed' : 'prospective', id, revision: isId(builder.revision) ? builder.revision : null,
-    sourceRevision: source, builderHash: /^[a-f0-9]{64}$/.test(builder.hostFingerprint) ? builder.hostFingerprint : null,
+    sourceRevision: source, builderHash: typeof builder.hostFingerprint === 'string' && /^[a-f0-9]{64}$/.test(builder.hostFingerprint) ? builder.hostFingerprint : null,
     readerHash: hash, activation: commit };
 }
 
-// The committed setup ledger covers every reader file. Check the private copy again before importing it.
-function installedAt(project, id, commit, dest, current) {
-  const { dir, release, builder } = hostRelease(project, { baseline: commit, query: true });
-  if (release.id !== id || !isDeepStrictEqual(builder, release.builder)) throw new Error();
-  const read = file => {
-    const blob = git(project, 'cat-file', 'blob', commit + ':' + file);
-    if (!blob.ok) throw new Error();
-    return JSON.parse(blob.stdout);
-  };
-  const folder = STATE_DIRS.find(name => git(project, 'cat-file', '-e', commit + ':' + name + '/active.json').ok);
-  const ledger = read(folder + '/ledger.json');
-  if (current && (!isDeepStrictEqual(current, read(folder + '/active.json')) || !isDeepStrictEqual(readLedger(project), ledger))) throw new Error();
-  const files = selectFiles(path.join(dir, 'bin'));
-  const hash = treeHash(path.join(dir, 'bin'), files);
-  if (hash !== release.backlog?.scriptHash) throw new Error();
-  copyTree(path.join(dir, 'bin'), path.join(dest, 'bin'), files);
-  if (treeHash(path.join(dest, 'bin')) !== hash) throw new Error();
-  return identity(id, builder, hash, commit);
+function record(project, commit, file) {
+  const blob = git(project, 'cat-file', 'blob', commit + ':' + file);
+  return blob.ok ? JSON.parse(blob.stdout) : null;
+}
+
+// A checkout can be on a task branch. Its records must match HEAD as well as the independently trusted release.
+function checkCheckout(project, current, release, dir) {
+  const head = git(project, 'rev-parse', '--verify', 'HEAD').stdout.trim();
+  if (!isId(head)) throw new Error();
+  const state = path.basename(statePath(project));
+  const ledger = readLedger(project);
+  if (!isDeepStrictEqual(current, record(project, head, state + '/active.json')) ||
+      !isDeepStrictEqual(ledger, record(project, head, state + '/ledger.json')) ||
+      ledger.release !== release.id || ledgerProblems(release, dir, ledger, project).length ||
+      current.content !== release.content || current.lockFingerprint !== release.lockFingerprint ||
+      !isDeepStrictEqual(current.builder, release.builder)) throw new Error();
 }
 
 export function installedReader(project, id, integration, dest, current) {
@@ -47,19 +45,29 @@ export function installedReader(project, id, integration, dest, current) {
   }
   // An installed folder proves no authority on its own. Only an activation on the integration line does.
   const paths = STATE_DIRS.flatMap(d => [d + '/active.json', d + '/ledger.json']);
-  const log = git(project, 'rev-list', '--first-parent', integration, '--', ...paths);
-  if (!log.ok) throw new Error();
-  for (const commit of new Set([integration, ...log.stdout.trim().split('\n').filter(Boolean)])) {
-    const active = STATE_DIRS.map(d => git(project, 'cat-file', 'blob', commit + ':' + d + '/active.json')).find(r => r.ok);
-    if (!active || JSON.parse(active.stdout).release !== id) continue;
-    const verified = installedAt(project, id, commit, dest);
-    if (current) {
-      const head = git(project, 'rev-parse', '--verify', 'HEAD').stdout.trim();
-      if (!isId(head)) throw new Error();
-      const checked = installedAt(project, id, head, dest, current);
-      if (checked.readerHash !== verified.readerHash) throw new Error();
-    }
-    return verified;
+  function* history() {
+    yield integration;
+    const log = git(project, 'rev-list', '--first-parent', integration, '--', ...paths);
+    if (!log.ok) throw new Error();
+    for (const sha of log.stdout.split('\n')) if (sha && sha !== integration) yield sha;
+  }
+  for (const commit of history()) {
+    const state = STATE_DIRS.find(d => record(project, commit, d + '/active.json')?.release === id);
+    if (!state) continue;
+    const { release, builder } = hostRelease(project, { baseline: commit, query: true });
+    if (release.id !== id || !isDeepStrictEqual(builder, release.builder)) throw new Error();
+    if (current) checkCheckout(project, current, release, dir);
+    // Verify the exact private copy against the committed file list, including every dependency.
+    const ledger = record(project, commit, state + '/ledger.json');
+    if (ledger?.release !== id) throw new Error();
+    const prefix = state + '/bin/';
+    const hashes = { ...ledger.files, ...ledger.preexisting };
+    const files = selectFiles(path.join(dir, 'bin'));
+    const bin = path.join(dest, 'bin');
+    copyTree(path.join(dir, 'bin'), bin, files);
+    if (files.length !== Object.keys(hashes).filter(f => f.startsWith(prefix)).length ||
+        files.some(f => hashFile(path.join(bin, f)) !== hashes[prefix + f])) throw new Error();
+    return identity(id, builder, treeHash(bin), commit);
   }
   throw new Error();
 }

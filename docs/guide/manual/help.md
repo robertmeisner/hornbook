@@ -1,6 +1,6 @@
 # Help
 
-Help is the short guide to the page. It says in one sentence what each view is for and what to do when something looks wrong.
+Help is a short guide to the dashboard. For local projects, it explains each view and what to do when something looks wrong. For a remote backlog, it explains the List, the status of the last read and automatic retries.
 
 - The page: `/p/<project>/help`, reached from the sidebar footer
 
@@ -19,4 +19,6 @@ Help is written from the views the page has: each view gives its own help text, 
 
 ### How to use it
 
-Read Help for a quick tour, and this manual for what a panel means and the rule behind it. When a view looks stale or wrong, follow Help's steps: run `hb doctor` to check the setup, or stop `hb ui` and run it again to read everything afresh.
+Read Help for a quick tour, and this manual for what a panel means and the rule behind it. When a local view looks stale or wrong, run `hb doctor` to check the setup, or stop `hb ui` and run it again to read everything afresh.
+
+If a remote read fails, check your Git access in a separate terminal. The dashboard retries while you look. When restarting by hand, replace each `<URL>` in the command with the original repository address.

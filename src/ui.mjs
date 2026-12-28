@@ -425,7 +425,7 @@ export async function openUi(named = [], options = {}) {
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, reportRead = spawnScript, fetchNewest = fetchAside, runList, runRead,
     restart = null, updateCheck = {}, updateMs = 60000, startWaitMs, hostLoad = null, pump = null,
   } = options;
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--remote <URL>]... [--port <n>] [--legacy-console]');
   // A bad or repeated view is refused before anything else starts.
   const views = buildViews(extraViews, PAGE_IDS);
   const projects = !named.length && remotes.length ? [] : resolveProjects(named, cwd);

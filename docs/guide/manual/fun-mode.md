@@ -1,6 +1,6 @@
 # Live
 
-Live shows all work as it happens: what every agent is doing now, what needs you and how tasks move on. It is the page `hb ui` opens on and the first in the menu, at `/p/<project>/live` for one project and at `/live` for all of them; choose another project in the menu and you stay on Live. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+Live shows work in local projects as it happens: what every agent is doing now, what needs you and how tasks move on. One local project opens at `/p/<project>/live`. Several sources open All projects at `/live`. When you include remotes, **Backlogs** lists every source. Choose a remote to open its [Tasks List](tasks.md). Live and its counters cover only local projects. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## The sentence and what to look at first
 
@@ -64,7 +64,7 @@ Many tasks at one station show where work piles up. Point at a task to read its 
 
 ### What it shows
 
-With all projects shown, one row for each: the tasks that wait for a person, the runs and the open landing, the paused runs, what was finished in the last 24 hours, and the tasks at each open stage with `piles up here` and its reason. The row also says what runs on the project's other systems with the age of that report, and how many failed runs are still open. A connected project that this panel does not list has a row with its report alone.
+With all projects shown, one row for each local project: the tasks that wait for a person, the runs and the open landing, the paused runs, what was finished in the last 24 hours, and the tasks at each open stage with `piles up here` and its reason. The row also says what runs on the project's other systems with the age of that report, and how many failed runs are still open. A connected project that this panel does not list has a row with its report alone.
 
 ### The rule
 

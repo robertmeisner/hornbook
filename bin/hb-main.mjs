@@ -1535,7 +1535,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const { openUi } = await import('../src/ui.mjs');
       // DH-1599: the restart facts let the page's Restart dashboard button replace this process with the same hb program.
       const restart = { execve: process.execve, execPath: process.execPath, execArgv: process.execArgv, entry: process.argv[1] };
-      process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']), restart, startWaitMs: 1000, hostLoad: readHostLoad, pump: readPump });
+      process.exitCode = await openUi(namedProjects, { remotes: opts.remote, port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']), restart, startWaitMs: 1000, hostLoad: readHostLoad, pump: readPump });
     },
     // Read only: the state a new session needs. Every part either answers or says why it could not.
     async brief() {

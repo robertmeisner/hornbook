@@ -1,6 +1,6 @@
 # Hornbook guide: Where the Overview went
 
-This page says where you find each part of the former Overview page. `hb ui` now opens on [Live](ui-fun-mode.md), the first entry of the menu, and Overview is gone. Nothing it told is lost, and its old addresses lead to the page that tells it now.
+This page says where you find each part of the former Overview page. For local projects, `hb ui` now opens on [Live](ui-fun-mode.md), the first entry of the menu, and Overview is gone. The old addresses lead to the views listed below. A [remote backlog](ui-remote.md) opens in List.
 
 <a id="where-else-you-find-each-part"></a>
 <a id="projects-on-your-other-system"></a>

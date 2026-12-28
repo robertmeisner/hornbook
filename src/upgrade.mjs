@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { routeIntegration } from './app-worktrees.mjs';
-import { applySetup, setupLines, stageSetup as runStageSetup } from './apply.mjs';
+import { applySetup, setupLines, setupTransfer, stageSetup as runStageSetup } from './apply.mjs';
+import { targetBranch } from './release-target.mjs';
 import { observeUi, registerProviders, runRoute, taskScript, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { componentChanges } from './component-changes.mjs';
@@ -129,27 +130,35 @@ function pushTarget(project) {
 // The project's origin is pushed only when it is exactly the local bare repository hb init --local-remote makes; any
 // other origin, a branch's configured upstream included, is never pushed by an upgrade. Uncommitted setup comes first.
 function pushReadiness(project, setup) {
-  const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   let route;
-  try { route = runRoute(project); } catch (e) { return `push: the workflow route cannot be read (${e.message.split('\n')[0]}); nothing was pushed`; }
+  try { route = runRoute(project); } catch (e) { return `push: the workflow route cannot be read (${e.message.split('\n')[0]}); nothing was pushed. Preserve the setup and verify the integration branch and remote with hb doctor before pushing`; }
+  setup.target = targetBranch(project, route);
+  const pending = Boolean(setup.paths.length || setup.release || setup.olderReleases.length);
+  const guidance = setupTransfer(setup, route.alias, pending);
+  const transfer = guidance && `${guidance} with hb doctor`;
+  const name = setup.branch;
   // A private route's activation goes to the private integration branch only; hb never pushes it (DH-1076).
-  if (route.key) return `private push: commit the activation and run: git push ${route.alias} ${branch.ok ? branch.stdout.trim() : '<branch>'}; origin is not pushed`;
-  if (!branch.ok) return 'origin push: HEAD is detached; check out a branch, commit, then run: git push origin <branch>';
-  const name = branch.stdout.trim();
+  if (route.key) {
+    const save = pending ? 'commit only the reviewed setup and ' : '';
+    return transfer ? `private push: ${transfer}`
+      : `private push: ${save}if authorized, run git push ${route.alias} ${name}. Only the owner publishes to origin by hand. Verify with hb doctor`;
+  }
+  if (!name) return `origin push: HEAD is detached. ${transfer}`;
+  const next = transfer ?? `${pending ? 'commit only the reviewed setup first, then ' : ''}run: git push origin ${name}`;
   const origin = git(project, 'remote', 'get-url', 'origin');
   const url = origin.ok ? origin.stdout.trim() : '';
-  if (!url) return `origin push: no origin remote; add one, then run: git push origin ${name}`;
-  if (path.resolve(project, url) !== path.resolve(localRemotePath(project))) return `origin push: ${url} is not the local bare repository hb init --local-remote makes; nothing was pushed; run: git push origin ${name}`;
+  if (!url) return 'origin push: no origin remote. Preserve the setup and verify the integration branch and remote with hb doctor before pushing';
+  if (path.resolve(project, url) !== path.resolve(localRemotePath(project))) return `origin push: ${url} is not the local bare repository hb init --local-remote makes; nothing was pushed; ${next}`;
   const target = pushTarget(project);
-  if (!target.ok) return `origin push: ${target.why}; nothing was pushed; run: git push origin ${name}`;
-  if (setup?.paths?.length || setup?.release || setup?.olderReleases?.length) return `origin push: the setup files are not committed; commit them first, then run: git push origin ${name}`;
+  if (!target.ok) return `origin push: ${target.why}; nothing was pushed; ${transfer ?? 'verify the push destination before pushing'}`;
+  if (pending) return `origin push: the setup files are not committed; ${transfer ?? `commit them first, then run: git push origin ${name}`}`;
   const pushed = pushWorkflowRefs(project, routeGit, [], [name]);
   if (!pushed.ok) {
     const why = (pushed.err || pushed.out).split('\n').map((line) => line.trim()).filter(Boolean).join('; ');
-    return `origin push refused: ${why || `git exited ${pushed.status}`}; run: git push origin ${name}`;
+    return `origin push refused: ${why || `git exited ${pushed.status}`}; ${next}`;
   }
   const head = git(project, 'rev-parse', 'HEAD').stdout.trim();
-  return `origin push: pushed ${name} to the local bare origin; origin/${name} is ${head}`;
+  return `origin push: pushed ${name} to the local bare origin; origin/${name} is ${head}${transfer ? `. ${transfer}` : ''}`;
 }
 
 // The goal questions of docs/goals.md and their reviews, as the active task script's `goals show --json` prints them; null
@@ -203,7 +212,7 @@ function guardPluginMigrations(project, previousId, candidate, activateNow) {
     const next = candidate?.plugins?.find((plugin) => plugin.id === id);
     if (old?.name !== id || next?.name !== `hb-${id}`) continue;
     const when = activateNow ? 'With the new release active, replace' : 'Wait until the new release is active, then replace';
-    notices.push(`Claude plugin migration: ${when} ${old.name}@skills-dir with ${next.name}@skills-dir in your workflow plugins: entries. Commit and push the activation files, including .claude/skills/${next.dir}/.claude-plugin/plugin.json, to the run's actual origin/<base>. Before a worktree run, confirm the new ID is enabled with claude plugin list --json under that run's Claude configuration.`);
+    notices.push(`Claude plugin migration: ${when} ${old.name}@skills-dir with ${next.name}@skills-dir in your workflow plugins: entries. Include .claude/skills/${next.dir}/.claude-plugin/plugin.json with the activation files on the run's actual base on its workflow remote. Before a worktree run, confirm the new ID is enabled with claude plugin list --json under that run's Claude configuration.`);
   }
   return notices;
 }
@@ -355,7 +364,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       ...(releasePlanned && { plan: releasePlanned }), base: baseOf(built.dir),
       active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
-        ? `${replaced}${why ?? ''}${built.id} is active${accepted ? ` with the accepted replay difference ${accepted.fingerprint}, recorded in ${statePath(project, 'replay-accepted.jsonl')}` : ''}. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
+        ? `${replaced}${why ?? ''}${built.id} is active${accepted ? ` with the accepted replay difference ${accepted.fingerprint}, recorded in ${statePath(project, 'replay-accepted.jsonl')}` : ''}. Review the changes. hb rollback returns to ${active.release ?? 'nothing'}.`
         : `${replaced}${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
       ...(pluginMigrations.length && { pluginMigrations }),
       ...(workflowMigrations.length && { workflowMigrations }),

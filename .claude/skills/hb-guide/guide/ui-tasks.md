@@ -1,6 +1,8 @@
 # Hornbook guide: hb ui Tasks view
 
-This page describes the Tasks view at `/p/<project>/tasks`, which opens on the Links layout, its board of stage columns at `/p/<project>/tasks?layout=board`, its list layout and a task's stable address `/p/<project>/task/<id>`.
+A [remote backlog](ui-remote.md) opens in List. Choose a row to read the recorded task and **Stable link** to return to it. Run details, artifacts, Board and Links require a local project.
+
+This page describes the local Tasks view at `/p/<project>/tasks`, which opens on the Links layout, its board of stage columns at `/p/<project>/tasks?layout=board`, its list layout and a task's stable address `/p/<project>/task/<id>`.
 
 On Links cards (including finished tasks), Board cards and List rows, a picture, speaker or camera marks a recorded image, audio file or video. Hover over an icon for its label. Each kind appears once per card or row, even if nobody selected a preview. Open the task as usual to see its details.
 

@@ -1,6 +1,8 @@
 # Hornbook guide: hb ui sidebar cues
 
-In a project's menu, a pulsing dot beside a number shows how much work is in progress. Amber numbers show how many tasks need your attention. Hover over a cue to see what it counts. Screen readers announce the same description.
+Selecting a [remote backlog](ui-remote.md) opens the Tasks List. Its menu includes Help and leaves out local tools and activity counts.
+
+In a local project's menu, a pulsing dot beside a number shows how much work is in progress. Amber numbers show how many tasks need your attention. Hover over a cue to see what it counts. Screen readers announce the same description.
 
 - **Tasks** counts tasks waiting for your READY approval or acceptance. For example, `2 tasks wait for your approval or acceptance`.
 - **Decisions** counts tasks waiting for your decision. For example, `1 task waits for your decision`.
@@ -10,11 +12,11 @@ Tasks and Decisions count each task once per view. Both pages also list work wai
 
 The cues come from what the page already reads: the project's waiting items, its running count and the open landing's state, the one the landing page reads; they start no process and add no ledger read. They update with the page's live update, as the top bar counters do, without a reload and without moving the keyboard focus. They show in the phone menu too, and in Light, Dark and Green.
 
-**Live** stands first, is the page `hb ui` opens on and shows [all work as it happens](ui-fun-mode.md). Choose another project there, or All projects, and you stay on Live.
+For local projects, **Live** stands first and shows [all work as it happens](ui-fun-mode.md). Choose another local project there, or All projects, and you stay on Live.
 
 Among the sidebar's bottom links is **Star on GitHub**, a star icon that opens Hornbook's GitHub repository in a new tab, where you can star the project; its address is the `repository` field of Hornbook's `package.json`.
 
-For All projects, Live (`/live`) shows every project. The menu shows no cues there: its other entries open one project, while the top bar counts every project. A line in the menu says which project that is, as `The views below open acme`, and hovering an entry, Help, the Manual or a console link names it too. With [reports of your other systems](ui-run-sources.md) connected, Workflows there opens Runs on all systems instead and is the marked entry on that page. Live, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
+On All projects (`/live`), Live shows the local projects. When you include remotes, **Backlogs** lists all sources. The menu shows no cues there: its other entries open one project, while the top bar counts only local projects. A line in the menu says which project that is, as `The views below open acme`, and hovering an entry, Help, the Manual or a console link names it too. With [reports of your other systems](ui-run-sources.md) connected, Workflows there opens Runs on all systems instead and is the marked entry on that page. Live, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
 
 ## Fold the menu
 
@@ -30,7 +32,7 @@ The first press of Tab on any page shows **Skip to content**. Press Enter to pas
 
 ## Project name and logo
 
-When you select a project, its name and logo can appear above the Project dropdown, including in the phone menu. All projects keeps the Hornbook name and logo. The dropdown labels, project addresses, browser tab titles and Hornbook page icon stay the same.
+When you select a local project, its name and logo can appear above the Project dropdown, including in the phone menu. All projects keeps the Hornbook name and logo. The dropdown labels, project addresses, browser tab titles and Hornbook page icon stay the same.
 
 Add this section to the project's `hornbook.json`. If you already have a `ui` section, add `brand` alongside `menu`. Restart `hb ui` to see the change.
 

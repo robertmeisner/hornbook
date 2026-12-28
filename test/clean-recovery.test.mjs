@@ -134,16 +134,64 @@ for (const change of ['artifacts', 'claim', 'attribution']) test('recovery after
   intact(f, s);
 });
 
-for (const missing of ['launch', 'diagnostic', 'listing']) test('uncertain source missing ' + missing, () => {
+for (const missing of ['launch', 'diagnostic', 'listing', 'baseline']) test('uncertain source missing ' + missing, () => {
   const f = fixture(), s = f.build(1);
   if (missing === 'launch') f.rows.shift();
   else if (missing === 'listing') f.runs.pop();
-  else fs.writeFileSync(path.join(s.artifacts, 'implement-diagnostic.json'), '{');
+  else if (missing === 'baseline') {
+    delete s.row.checkout_baseline;
+    s.write('run-record', { ...s.record, baseline: null });
+  } else fs.writeFileSync(path.join(s.artifacts, 'implement-diagnostic.json'), '{');
   f.save();
+  if (missing === 'baseline') f.answer('--done', 'Migration complete.');
   const reason = kept(inProcess(f, () => cleanRemove(f.p)), s);
   assert.match(reason, new RegExp(missing, 'i'));
   assert.doesNotMatch(reason, /--resume|--adopt|hb run hornbook-task/);
   intact(f, s);
+});
+
+test('uncertain source with only a ledger answer keeps just the answered run', () => {
+  const f = fixture(), s = f.build(1), other = f.build(2, { stop: false });
+  f.save();
+  f.answer('--done', 'Migration complete.');
+  f.rows.splice(0, f.rows.length, s.verdict, other.verdict);
+  for (const run of [s, other]) fs.renameSync(run.artifacts, run.artifacts + '-missing');
+  f.save();
+  const plan = f.plan();
+  assert.match(kept(plan, s), /inspect.*artifacts/i);
+  assert.deepEqual(plan.remove.filter(i => i.kind === 'worktree').map(i => i.path), [other.wt]);
+});
+
+test('uncertain source on detached HEAD keeps both copies of its launch branch', () => {
+  const f = fixture(), s = f.build(1);
+  git(f.p, 'push', '-q', 'origin', branch);
+  git(s.wt, 'switch', '-q', '--detach');
+  f.save();
+  const result = inProcess(f, () => cleanRemove(f.p));
+  kept(result, s);
+  for (const repo of [f.p, f.remote]) assert.equal(git(repo, 'rev-parse', branch), s.launch.baseline);
+});
+
+test('recovery after listing rechecks receipt settlement for an in-place resume', () => {
+  const f = fixture(), s = f.build(1);
+  f.save();
+  f.answer('--done', 'Migration complete.');
+  s.row.status = 'completed';
+  f.rows.push({ run: source, recovery: 'resume', state: 'started', attempt: 1 }, { ...s.verdict, verdict: 'passed', attempt: 1 });
+  const passed = { ...s.record, status: 'completed', verdict: 'passed', attempt: 1 };
+  s.write('run-record', passed);
+  f.save();
+  const result = inProcess(f, () => cleanRemove(f.p, { completedWorktreesOnly: true, beforeRemove({ remove }) {
+    assert.ok(remove.some(i => i.path === s.wt));
+    s.write('run-record', { ...passed, unfinished: 'delivery or receipts refused' });
+  } }));
+  assert.match(result.failed.find(i => i.path === s.wt)?.reason ?? '', /settle|unfinished/i);
+  const preview = f.plan();
+  kept(preview, s);
+  assert.deepEqual(preview.estimates.successful, { count: 0, bytes: 0 });
+  intact(f, s);
+  s.write('run-record', passed);
+  assert.ok(inProcess(f, () => cleanRemove(f.p)).removed.some(i => i.path === s.wt));
 });
 
 test('replacement attempt must settle the same claim before the earlier source can go', () => {
@@ -213,7 +261,9 @@ test('replacement attempt cannot use a foreign pass or give up a retained checko
   const other = f.build(2, { status: 'completed', stop: false });
   other.row.metadata = { workflow_source: { origin: fixtures.claimed().project } };
   f.save();
-  kept(f.plan(), s);
+  const scoped = f.plan();
+  kept(scoped, s);
+  assert.match(kept(scoped, other), /another repository/);
   f.save(true);
   const result = f.plan();
   assert.match(kept(result, other), /another repository/);

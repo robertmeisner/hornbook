@@ -13,7 +13,8 @@ export { agentSession, cutOffFromChat, personNameRefusal, workflowStep } from '.
 import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
-import { git, run, sha256, storeDir, writeJsonAtomic } from './util.mjs';
+import { localGit } from './release-target.mjs';
+import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { releasePath, sharedUpdate } from './project.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
@@ -60,16 +61,14 @@ export function integrationBranch(project, env = process.env) {
 // contained: this checkout has that commit.
 export function upstreamReleases(project, branch, route = originRoute) {
   if (!branch) return [];
-  const localGit = (...args) => run('git', args, {
-    cwd: project, allowFail: true, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
-  });
+  const read = localGit(project);
   const out = [];
   const files = STATE_DIRS.map((dir) => `${dir}/active.json`);
   for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], [route.ref(branch), `${route.alias}/${branch}`, true]]) {
     const unavailable = () => new Error(`cannot read activation from ${name}; make its Git objects available locally and retry; nothing was written`);
-    const tree = localGit('ls-tree', '--full-tree', ref, '--', ...files);
+    const tree = read('ls-tree', '--full-tree', ref, '--', ...files);
     if (!tree.ok) {
-      if (localGit('show-ref', '--verify', '--quiet', ref).status === 1) continue;
+      if (read('show-ref', '--verify', '--quiet', ref).status === 1) continue;
       throw unavailable();
     }
     // A path in the tree can still name an object that a partial clone has never downloaded.
@@ -79,13 +78,13 @@ export function upstreamReleases(project, branch, route = originRoute) {
     }));
     const blob = files.map((file) => entries.get(file)).find(Boolean);
     if (!blob) continue;
-    const shown = localGit('cat-file', 'blob', blob);
+    const shown = read('cat-file', 'blob', blob);
     if (!shown.ok) throw unavailable();
     let a = null;
     try { a = shown.ok ? JSON.parse(shown.stdout) : null; } catch { a = null; }
     if (!a?.release) continue;
-    const commit = localGit('rev-parse', '--short', ref).stdout.trim();
-    out.push({ name, ref, commit, release: a.release, builder: a.builder ?? null, activatedBy: a.activatedBy ?? null, fetched, contained: localGit('merge-base', '--is-ancestor', ref, 'HEAD').ok });
+    const commit = read('rev-parse', '--short', ref).stdout.trim();
+    out.push({ name, ref, commit, release: a.release, builder: a.builder ?? null, activatedBy: a.activatedBy ?? null, fetched, contained: read('merge-base', '--is-ancestor', ref, 'HEAD').ok });
   }
   return out;
 }

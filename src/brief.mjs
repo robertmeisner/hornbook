@@ -3,15 +3,16 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, checksNotApplicable, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, goneNext, placeText, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, workflowSteps } from './archon.mjs';
+import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, checksNotApplicable, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, goneNext, placeText, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, settledRunLine, startRunsListing, taskOf, todaySpend, workflowSteps } from './archon.mjs';
 import { waitOf } from '../components/backlog/lib/heavy-checks.mjs';
+import { comparisonLine, releaseComparison, routeOf } from './release-target.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { noAnswer } from '../components/backlog/lib/ref-lock.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT } from '../components/backlog/lib/no-harness.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
-import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
+import { manifestName, manifestPath, showState, statePath, workflowFile, currentWorkflow } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { STOP_CAUSES } from './runs.mjs';
 import { withMergeRefusal } from './merge-refusal.mjs';
@@ -139,22 +140,9 @@ export function watchBacklog(project, { fetch, now }) {
 function releaseOf(project, route = originRoute) {
   const id = readActive(project).release;
   if (!id) throw new Error('no active harness in this project');
-  const status = git(project, 'status', '--porcelain', '--', stateRel(project, 'active.json'));
-  const committed = status.ok && status.stdout.trim() === '';
-  // On a private route an activation is pushed to the same branch there, never to origin (DH-1076).
-  const branch = route.key && git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD').stdout.trim();
-  const upstream = branch ? { ok: git(project, 'rev-parse', '--verify', '--quiet', route.ref(branch)).ok, stdout: route.ref(branch) }
-    : git(project, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}');
-  let pushed = 'no upstream';
-  if (upstream.ok && upstream.stdout.trim()) {
-    const up = upstream.stdout.trim();
-    const last = git(project, 'log', '-1', '--format=%H', 'HEAD', '--', ...STATE_DIRS.map((d) => `${d}/active.json`));
-    const sha = last.ok ? last.stdout.trim() : '';
-    pushed = sha && git(project, 'merge-base', '--is-ancestor', sha, up).status === 0 ? 'pushed' : 'not pushed';
-  }
   let drift;
   try { drift = verify(project).length; } catch (e) { drift = { unavailable: firstLine(e.message) }; }
-  return { id, committed, pushed, drift, bases: part(() => basesOf(project, id)) };
+  return { ...releaseComparison(project, id, route), drift, bases: part(() => basesOf(project, id)) };
 }
 
 // The git bases the active release was built on, from the bases.json the build writes from the lock whenever it pins one:
@@ -737,8 +725,8 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One fetch of the remote that holds the project's Hornbook refs (origin, or the private workflow route), so release
   // and branch facts read what it holds; a failure only affects those parts.
-  let route = originRoute, fetchErr = null;
-  try { route = runRoute(project); } catch (e) { fetchErr = `workflow route: ${firstLine(e.message)}`; }
+  const routed = routeOf(project), route = routed.route ?? originRoute;
+  let fetchErr = routed.error ? `workflow route: ${firstLine(routed.error)}` : null;
   if (fetch && !fetchErr && route.key) {
     try { fetchLedger(project, route); } catch (e) { fetchErr = `${route.alias} fetch: ${firstLine(e.message)}`; }
   } else if (fetch && !fetchErr) {
@@ -768,7 +756,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   }
   let listing = null, raw = null, listErr = null, listFix = null;
   try { raw = client.runs(); listing = runRows(raw); } catch (e) { listErr = firstLine(e.message); if (e.unregistered) listFix = REGISTER_FIX; }
-  const release = part(() => releaseOf(project, route));
+  const release = part(() => releaseOf(project, routed.route ?? null));
   const active = release.unavailable ? null : release.id;
   if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
   const finished = finishedTasks(read);
@@ -929,7 +917,7 @@ const unavailableRows = (value) => (value?.unavailable ? [`unavailable: ${value.
 function releaseRows(release) {
   const unavailable = unavailableRows(release);
   if (unavailable) return unavailable;
-  return [...(release.fetchUnavailable ? [`unavailable: ${release.fetchUnavailable}`] : []), `  ${release.id}`, `  activation ${release.committed ? 'committed' : 'has uncommitted changes'}`, `  ${release.pushed}`,
+  return [...(release.fetchUnavailable ? [`unavailable: ${release.fetchUnavailable}`] : []), `  ${comparisonLine(release)}`,
     `  drift: ${release.drift?.unavailable ? `unavailable: ${release.drift.unavailable}` : release.drift === 0 ? 'none' : `${release.drift} entries`}`,
     `  bases: ${release.bases?.unavailable ? `unavailable: ${release.bases.unavailable}` : release.bases?.length ? release.bases.map((b) => `${b.id} ${b.version}`).join(', ') : 'none pinned'}`];
 }

@@ -13,7 +13,8 @@ export { agentSession, cutOffFromChat, personNameRefusal, workflowStep } from '.
 import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
-import { localGit } from './release-target.mjs';
+import { bashQuote, powershellQuote } from '../components/backlog/lib/git-objects.mjs';
+import { localGit, releaseTarget, verifyTarget } from './release-target.mjs';
 import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { releasePath, sharedUpdate } from './project.mjs';
@@ -108,8 +109,21 @@ export function pendingIntegrationRelease(project, branch, release, me) {
     !upstream.contained && upstream.release !== release && releaseOrder(me, upstream) === 'same');
 }
 
+// The checkout gate and a new task may read different refs.
+export function checkoutMerge({ ref, commit }) {
+  return `git merge ${bashQuote(ref) === powershellQuote(ref) ? bashQuote(ref) : commit}`;
+}
+
+function taskBase(project) {
+  const target = releaseTarget(project);
+  if (!target.name) return `${target.unavailable}; ${verifyTarget(target)}`;
+  return `default tasks use ${target.name} (cached${target.release ? ', release ' + target.release : ''})` +
+    (target.unavailable ? `, ${target.unavailable}; ${verifyTarget(target)}` : '');
+}
+
 function upstreamHasCurrentWorkflows(project, target) {
-  const shown = showState((spec) => git(project, 'show', spec), target.ref, 'ledger.json');
+  const read = localGit(project);
+  const shown = showState((spec) => read('show', spec), target.ref, 'ledger.json');
   if (!shown.ok) return false;
   try {
     const ledger = JSON.parse(shown.stdout);
@@ -245,16 +259,15 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
     if (newer) {
       if (out) return out;
       state = 'branch';
-      lines = [`hb: this checkout is at release ${rel}, built by hb ${hbId(active.builder)}; the hb you called is ${hbId(me)}; the project is at release ${newer.release} on ${newer.name}${newer.fetched ? ' (as of the last fetch)' : ''}`,
-        `hb: this branch's skills, workflows and task script are older than the project's, so nothing runs here until the branch has them; nothing was written. Bring it up to date: git merge ${newer.name} (do not build or activate a release here: that would make a second release)`,
+      lines = [`hb: this checkout is at release ${rel}, built by hb ${hbId(active.builder)}; the hb you called is ${hbId(me)}; checkout check found release ${newer.release} on ${newer.name}${newer.fetched ? ' (as of the last fetch)' : ''}; ${taskBase(project)}`,
+        `hb: nothing runs here until this checkout includes that release; nothing was written. Confirm the checkout update with the coordinator first: ${checkoutMerge(newer)} (do not build or activate a release here: that would make a second release)`,
         `hb: who: whoever works on this branch (on a task branch, its claimant); then hb start --as ${you}`];
     } else {
       state = out?.state ?? (cmd === 'lane' && args[0] === 'land' ? 'landing' : 'behind');
       const key = projectKey(project);
       if (!writeFree && (agent() || terminal()) && alreadyToldBehind(key, me, rel, env)) return { state, lines: [] };
-      const linked = path.resolve(project, git(project, 'rev-parse', '--git-dir').stdout.trim()) !== key;
       const holder = coordinatorOf(project);
-      lines = [head, `hb: a newer hb is available. The project keeps working on its active release. The project's coordinator${holder ? ` (${holder})` : ''} can run hb upgrade --bump patch${linked ? ` in the project's main checkout${branch ? ` on ${branch}` : ''}` : ''} when ready.`];
+      lines = [head, `hb: a newer hb is available. The project keeps working on its active release. The checkout check uses ${branch ?? 'no branch'}; ${taskBase(project)}. The project's coordinator${holder ? ` (${holder})` : ''} should verify that target before planning hb upgrade --bump patch.`];
     }
     const cutover = !newer || upstreamHasCurrentWorkflows(project, newer);
     let oldLayout;

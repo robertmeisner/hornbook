@@ -573,7 +573,7 @@ test('the older-hb refusal quotes an apostrophe for both Git Bash and PowerShell
   }
 });
 
-// A project whose main worktree integrates on develop, while origin's default branch is main and old; a worktree is
+// A project whose main worktree is on develop while tasks start on hb/integration; a worktree is
 // cut from the commit of the first release. develop's release is built by `builder`.
 function longLivedBranch(builder) {
   const { project } = releasedProject(OLD);
@@ -586,12 +586,14 @@ function longLivedBranch(builder) {
   git('commit', '-qam', 'release fx-2.0.0 on develop');
   const wt = path.join(tmp('wt'), 'w');
   git('worktree', 'add', '-q', '-b', 'topic', wt, old);
-  importCommits(project, 'refs/remotes/origin/hb/backlog', [{ files: { 'hb.json': '{"integration":"hb/integration"}' } }]);
-  git('update-ref', 'refs/remotes/origin/hb/integration', old);
+  const ledger = 'refs/remotes/origin/hb/backlog';
+  const settings = JSON.parse(git('show', ledger + ':hb.json'));
+  importCommits(project, ledger, [{ files: { 'hb.json': JSON.stringify({ ...settings, integration: 'hb/integration' }) } }]);
+  git('push', '-q', 'origin', ledger + ':refs/heads/hb/backlog', old + ':refs/heads/hb/integration');
   return { project, wt };
 }
 
-test("the checkout check uses the main worktree's: a worktree behind it is told to merge it when this hb made its release", () => {
+test("the checkout check names the main worktree branch separately from the default task base", () => {
   const { wt } = longLivedBranch(thisHb());
   const res = hbIn(wt, noAgent())('task', 'list');
   assert.equal(res.status, 1);

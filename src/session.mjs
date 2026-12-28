@@ -265,9 +265,14 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
     } else {
       state = out?.state ?? (cmd === 'lane' && args[0] === 'land' ? 'landing' : 'behind');
       const key = projectKey(project);
-      if (!writeFree && (agent() || terminal()) && alreadyToldBehind(key, me, rel, env)) return { state, lines: [] };
+      // The next-step remedy stays available after the once-per-release notice.
+      const id = /^[\w-]+-\d+$/.test(args[1]) ? args[1] : '<id>';
+      const recovery = cmd === 'task' && args[0] === 'next-step' && !opts.help && !opts.json && !args.includes('--json')
+        ? [`hb: If a role seems missing after handover, compare meta with roles.<role>.holder in hb task show ${id} --json and the gates in hb task status ${id} --json. If the holder is present, keep the original fields and run hb doctor. An older installed task script (READY) or retained host or workflow (grooming) may check saved names. Ask the coordinator to verify the task base and run hb upgrade --bump patch with a fixed builder from the main checkout, then recheck before retrying.`]
+        : [];
+      if (!writeFree && (agent() || terminal()) && alreadyToldBehind(key, me, rel, env)) return { state, lines: recovery };
       const holder = coordinatorOf(project);
-      lines = [head, `hb: a newer hb is available. The project keeps working on its active release. The checkout check uses ${branch ?? 'no branch'}; ${taskBase(project)}. The project's coordinator${holder ? ` (${holder})` : ''} should verify that target before planning hb upgrade --bump patch.`];
+      lines = [head, `hb: a newer hb is available. The project keeps working on its active release. The checkout check uses ${branch ?? 'no branch'}; ${taskBase(project)}. The project's coordinator${holder ? ` (${holder})` : ''} should verify that target before planning hb upgrade --bump patch.`, ...recovery];
     }
     const cutover = !newer || upstreamHasCurrentWorkflows(project, newer);
     let oldLayout;

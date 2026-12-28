@@ -1,5 +1,5 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
-import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, settleLine, sha256, taskVersion, valueHashes, withExactWords } from './format.mjs';
+import { NORMATIVE_SECTIONS, REQUIRED_ROLES, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, settleLine, sha256, taskVersion, valueHashes, withExactWords } from './format.mjs';
 import { isId } from './cache.mjs';
 import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, HANDOVER_TYPES, OPEN_HANDOVERS } from './handover.mjs';
 import { git, gitEnv } from './ledger.mjs';
@@ -1537,6 +1537,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const globals = model.receipts.get('*') ?? [];
   const { valid, legacy, ignored, paused, rejection, closed } = countedReceipts(model, id);
   const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment' || r.type === 'handover');
+  const roles = roleProjection(delegations, withOwner(model, task));
   const V = task.version;
   const gates = [];
   const inputs = {};
@@ -1711,7 +1712,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (SECTIONS[k].list ? !v.length : !v) reasons.push(`section ${SECTIONS[k].title} is empty`);
     }
     // The owner is not asked here: the work up to acceptance goes on while the person who accepts is still to be named.
-    for (const k of ['po', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions']) if (!task.meta[k]) reasons.push(`field ${k} is empty`);
+    for (const k of REQUIRED_ROLES) if (!roles[k].holder.trim()) reasons.push(`field ${k} is empty`);
+    for (const k of ['baseline', 'integration', 'environment', 'permissions']) if (!task.meta[k]) reasons.push(`field ${k} is empty`);
     if (!task.meta.paths?.length) reasons.push('field paths is empty');
     const material = openQuestions(task).filter((q) => q.material);
     if (material.length) reasons.push(`${material.length} material question(s) open`);
@@ -2136,7 +2138,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A task imported past IDEA was refined before its first receipt here, so none shows when that began.
   const inStage = closed ? null : stageSince(valid, stage, task.meta.created_date, imported ? null : firstWork);
   const pause = closed ? null : pauseOf(valid, paused);
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: (r, f) => settled(r, f) || isApplied(r, f) });
   // The approval reads this for its note, and hb pump from the status output, which names it only when there is any (DH-3012).

@@ -11,6 +11,7 @@ import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { writeFile } from '../src/util.mjs';
 import { checkTaskBranch, preflightReport, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
+import { projectIo } from '../src/pump.mjs';
 import { fixtures, snapshot } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -787,6 +788,21 @@ test('a groom of a task with no PO is refused before any model step with per-tas
   const advice = refusal(() => preflightRun(project, 'hornbook-groom', '', { task: ID, actor: ACTOR }));
   assert.match(advice, new RegExp('^' + ID + ' has no product owner yet.*Nothing launched.*hb task save ' + ID + ' --as <the product owner>'));
   assert.doesNotMatch(advice, /hb task role-default|has no owner/);
+  const file = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stub.show.meta.po = ACTOR;
+  stub.show.sections.questions = '';
+  const pump = projectIo(project, ACTOR);
+  const launch = () => preflightRun(project, 'hornbook-groom', '', { task: ID, actor: ACTOR });
+  fs.writeFileSync(file, JSON.stringify(stub));
+  assert.equal(launch().message, ID + '\nRun input: none');
+  assert.equal(pump.roles(ID).po, ACTOR);
+  for (const roles of [{ po: { holder: '' } }, {}, null, { po: { holder: 1 } }]) {
+    stub.show.roles = roles;
+    fs.writeFileSync(file, JSON.stringify(stub));
+    assert.match(refusal(launch), /has no product owner yet/);
+    assert.equal(pump.roles(ID).po, '');
+  }
 });
 
 test('a --task run needs a well-formed actor, except hornbook-adjudicate', () => {

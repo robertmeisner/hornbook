@@ -6,13 +6,13 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.850] - 2026-12-28
+## [0.12.851] - 2026-12-28
 
 ### Watch a backlog without setting up the project
 
 Run `hb ui --remote <URL>` with the Git address of the repository that holds `hb/backlog`. Repeat `--remote` for more repositories and add `--project <folder>` for local projects. One remote opens its task list. Several sources open **All projects**.
 
-The [remote view](docs/guide/ui-remote.md) checks each watched repository every minute and pauses after five minutes without a viewer. You can read cards, criteria and history with your existing Git access. If a refresh fails, the page identifies the affected source and keeps its last successful view. Live activity and run details stay local.
+The [remote view](docs/guide/ui-remote.md) checks each watched repository every minute and pauses after five minutes without a viewer. You can read task cards, acceptance criteria and implementation notes with your existing Git access. If a refresh fails, the page identifies the affected source and keeps its last successful view. Live activity and run details stay local.
 
 ### Know where an update will take effect
 
@@ -23,9 +23,11 @@ The [remote view](docs/guide/ui-remote.md) checks each watched repository every 
 ### Get clearer advice during delivery
 
 - Preflight reports who holds the task roles alongside the provider for each step. For Codex, local sign-in and storage access have separate results. If a session refresh is rejected during delivery, the claimant gets sign-in guidance.
-- Reviewers get a warning when their own implementation makes a review ineligible. A claim preview shows the folder a wildcard reserves. The next task suggested after completion takes the named implementer into account.
+- Reviewers get a warning when their own implementation makes a review ineligible. `hb task save` and `hb task groom` show the folder a wildcard reserves. The next task suggested after completion takes the named implementer into account.
 - Cleanup protects a stopped build's working files while recovery is pending. A coordinator's answer alone does not release them. A Linux landing check that finds only exited children waiting for PID 1 explains how to check the container setup.
-- When a landing check starts before approval and fails, the pump says what needs attention before it will try the same commits again.
+- Before claiming a task, use `hb task path-ownership <id> <paths...> --prospective` to check for overlapping claims without reserving files. Manual grill and code review findings need a nonblank `text` field. Older findings with a missing explanation point to the source record.
+- If a landing check starts before approval and fails, the pump holds the tasks and explains how to release them.
+- Projects can use `hostCheckOmitEnv` to leave named shell variables out of [selected landing checks](docs/guide/checks.md#offline-landing-checks), including retries and comparisons with older commits. The policy records names only.
 - A moved workspace gets more specific guidance on Archon registration and cross-volume staging. Slow-step reports show available cache, attempt and model details. Filing a proposal again can find its existing task even after a rename.
 
 ### Before you update

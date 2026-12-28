@@ -14,7 +14,7 @@ import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
+import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner, reaches } from '../lib/state.mjs';
 import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
@@ -515,8 +515,7 @@ const ROLE_SKILLS = { coordinator: 'hb-coordinator', po: 'hb-po', owner: 'hb-own
 function dependencyWaits(model, id) {
   if (model.children.has(id)) return [];
   const overridden = new Set(countedReceipts(model, id).valid.filter((r) => r.type === 'dependency-override').map((r) => r.dependency));
-  const reaches = (from, seen = new Set()) => from === id || (!seen.has(from) && seen.add(from) && (model.tasks.get(from)?.meta.dependencies ?? []).some((d) => reaches(d, seen)));
-  return (model.tasks.get(id).meta.dependencies ?? []).filter((dep) => model.tasks.has(dep) && !overridden.has(dep) && !reaches(dep) && !(model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)))
+  return (model.tasks.get(id).meta.dependencies ?? []).filter((dep) => model.tasks.has(dep) && !overridden.has(dep) && !reaches(model, dep, id) && !(model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)))
     .map((dep) => [dep, model.derived(dep).stage]).filter(([, stage]) => !ended(stage) && !landed(stage)).map(([dep, stage]) => `dependency ${dep} is ${stage}`);
 }
 

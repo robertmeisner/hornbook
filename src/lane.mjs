@@ -355,7 +355,10 @@ function addTask(project, lane, task, lines, earlier = []) {
   // Every git call here that checks files out in the lane worktree runs with the release's run environment (DH-1527, DH-1551).
   const lfs = runGitEnv(project, readActive(project).release);
   const gitLfs = (...args) => run('git', args, { cwd: wt, allowFail: true, env: lfs });
-  if (d.stage !== 'VERIFY') return skip(`it is at ${d.stage}, not VERIFY`);
+  if (d.stage !== 'VERIFY') {
+    skip(`it is at ${d.stage}, not VERIFY`);
+    return { task, notVerify: true };
+  }
   if (integrationOf(show) !== lane.integration) {
     skip(`it integrates into ${integrationOf(show) || 'no branch'}, not ${lane.integration}`);
     return { task, otherBranch: integrationOf(show) ?? null };
@@ -514,6 +517,7 @@ function byNumber(project, lane, typed, lines) {
 function prepare(project, tasks, earlier = [], start = null, bootstrap = null, marks = {}) {
   const lines = [];
   let lane = readJson(stateFile(project), null);
+  const created = !lane && !earlier.length;
   makeRoom(lane, marks.beforeYes);
   if (lane?.mergeSuffix?.source === 'bootstrap') throw new Error(`${BOOTSTRAPPED(lane)} and takes no other task; nothing is added. Land it with hb lane check and hb lane land, or remove it with hb lane drop`);
   if (lane && bootstrap !== null) throw new Error(`--bootstrap-merge-suffix starts a new lane only, and lane ${lane.id} exists; nothing is added. Land it, or remove it with hb lane drop`);
@@ -558,13 +562,16 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, m
     handOff(project, lane, { ...c, empty: true });
     lines[c.line] = `${leftOut(c.task, c.left)}. Nothing lands: no task joined the lane, so the conflict is with ${on(lane)} itself. Run hb lane drop (it keeps ${c.record} in the lane's record), then hb run hornbook-conflict --task ${c.task} --as <actor> against the unchanged ${lane.integration} (hb pump --land does both), as ${c.record} says`;
   }
+  const notVerify = [...new Set(added.filter((c) => c?.notVerify).map((c) => c.task))];
+  const createdEmpty = created && !holdsTask(lane) && !left.length; // a conflict names its own route above
   const contained = containedOf(lane);
   const missing = tasks.filter((t) => ![...lane.steps, ...contained].some((s) => s.task === t));
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
   const merged = lane.steps.map((s) => s.task).join(' ');
   if (holdsTask(lane)) lines.push(forecast(project, lane, read.tip));
   lines.push(`lane head ${short(head(lane))}: ${merged || (contained.length ? 'no merge' : 'no task')}${contained.length ? `; contained ${contained.map((c) => c.task).join(' ')}` : ''}${holdsTask(lane) ? '; next: hb lane check' : ''}`);
-  return { ok: !missing.length, lane: lane.id, integration: lane.integration, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, otherBranch, lines };
+  if (createdEmpty) lines.push(`no task joined the new lane ${lane.id}, and it stays open: hb lane status shows it. If no other task is to join it with hb lane prep <task>, remove it with hb lane drop; ${on(lane)} is unchanged${notVerify.length ? `. For a task not at VERIFY: ${notVerify.map((t) => `hb task next-step ${t}`).join('; ')}` : ''}`);
+  return { ok: !missing.length, lane: lane.id, integration: lane.integration, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, otherBranch, ...(createdEmpty && { createdEmpty }), lines };
 }
 
 // The line saying which checks hb lane check will run on the lane head and why (DH-2615), decided at the integration tip prep

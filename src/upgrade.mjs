@@ -106,9 +106,10 @@ export async function checkLedger(project, active, candidate, { preview = false,
       if (preview) return deriveFacts(reader.state, model, project, !!patches);
       const memo = new Map();
       return new Map([...model.tasks.keys()].map((id) => {
-        const stage = reader.state.deriveTask(model, id, { repo: project, memo }).stage;
-        if (typeof stage !== 'string') throw new Error(`${id}: missing stage`);
-        return [id, stage];
+        const d = reader.state.deriveTask(model, id, { repo: project, memo });
+        if (typeof d.stage !== 'string') throw new Error(`${id}: missing stage`);
+        // Only the stage is every reader's; the rest is for the refusal, so another version may lack it.
+        return [id, { stage: d.stage, claimant: d.claim?.actor?.id ?? null, paused: d.condition === 'PAUSED', blocking: Array.isArray(d.open?.task) && Array.isArray(d.open?.code) ? [...d.open.task, ...d.open.code].map((e) => `${e.receipt}#${e.finding}`) : null }];
       }));
     } catch (e) { throw new Error(`${reader.label} backlog reader: ${e.message}`); }
   };
@@ -119,7 +120,16 @@ export async function checkLedger(project, active, candidate, { preview = false,
   // A candidate whose code that asks git differs asks it everything, so a wrong answer there shows as a different stage.
   const asks = (reader, dir) => { const file = path.join(dir, 'bin/lib/patch-id.mjs'); return `${reader.state.asker}\0${exists(file) ? fs.readFileSync(file, 'utf8') : ''}`; };
   const a = stages(old, store(activeDir)), b = stages(next, asks(old, activeDir) === asks(next, candidate) ? store(candidate) : null);
-  for (const id of new Set([...a.keys(), ...b.keys()])) if (!a.has(id) || !b.has(id) || a.get(id) !== b.get(id)) throw new Error(`backlog task ${id}: active stage ${a.get(id) ?? 'missing'}, candidate stage ${b.get(id) ?? 'missing'}`);
+  const tasks = [...new Set([...a.keys(), ...b.keys()])].filter((id) => a.get(id)?.stage !== b.get(id)?.stage).map((id) => {
+    const was = a.get(id), will = b.get(id);
+    return { id, active: was?.stage ?? null, candidate: will?.stage ?? null, claimant: was?.claimant ?? null, paused: was?.paused ?? false,
+      noLongerBlocking: was?.blocking && will?.blocking ? was.blocking.filter((f) => !will.blocking.includes(f)) : null }; // null: a reader names none
+  });
+  if (!tasks.length) return;
+  // Every task at once, so a coordinator can settle them all before the next try (issue #459).
+  const lines = tasks.map((t) => `backlog task ${t.id}: active stage ${t.active ?? 'missing'}, candidate stage ${t.candidate ?? 'missing'}${t.claimant ? `; claimed by ${t.claimant}` : ''}${t.paused ? '; paused' : ''}${t.noLongerBlocking?.length ? `; findings that would no longer block: ${t.noLongerBlocking.join(', ')}` : ''}`);
+  throw Object.assign(new Error(`${lines.join('\n')}\nThe new release would read ${tasks.length} task(s) at another stage, so nothing was activated. Finish or settle each under the active release, then run hb upgrade again.`),
+    { stageChanges: { ledger: commit, active: active.release, candidate: path.basename(candidate), tasks } });
 }
 
 const workTree = (project) => git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() === 'true';

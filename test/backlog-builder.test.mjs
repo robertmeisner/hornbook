@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -8,7 +8,7 @@ import test from 'node:test';
 import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
-import { advance, makeReady, refine, task } from './backlog-helpers.mjs';
+import { advance, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { statePath } from '../src/names.mjs';
 
@@ -577,6 +577,8 @@ test('upgrade checks an existing ledger with both release readers and restores f
   task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
   advance(p, 'DH-1', 'REVIEW');
   assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'REVIEW');
+  const { batchBaseline: base } = task(p, ['status', 'DH-1', '--json']);
+  task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head: git(p, 'rev-parse', 'origin/hb/task/DH-1'), verdict: 'request changes', findings: [{ id: 'B1', severity: 'blocker', text: 'breaks' }] })], { as: 'claude:reviewer' });
   const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
   m.policy = { append: ['A changed policy.'] };
   writeJson(path.join(p, 'harness.json'), m);
@@ -589,14 +591,29 @@ test('upgrade checks an existing ledger with both release readers and restores f
   const reader = path.join(p, 'reader-stage');
   fs.cpSync(components('backlog'), reader, { recursive: true });
   const readerState = path.join(reader, 'lib/state.mjs');
-  fs.writeFileSync(readerState, allDone(fs.readFileSync(readerState, 'utf8')));
+  // It also counts no code finding as open, as a release that turns blocking findings into advice does.
+  fs.writeFileSync(readerState, allDone(fs.readFileSync(readerState, 'utf8')).replace("stage: 'DONE' }", "stage: 'DONE', open: { task: [], code: [] } }"));
   changed.components.backlog.source.path = reader;
   writeJson(path.join(p, 'harness.json'), changed);
   const before = fs.readFileSync(path.join(p, 'harness.json'));
   const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
   const activeFile = statePath(p, 'active.json');
   const active = readActive(p);
-  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /^Error: backlog task DH-1: active stage REVIEW, candidate stage DONE$/);
+  // Every task that would change stage is named, with its claim, in the text and as data bound to what was compared.
+  task(p, ['new', 'Another task'], { as: 'claude:coord' });
+  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), (e) => {
+    assert.match(e.message, /^backlog task DH-1: active stage REVIEW, candidate stage DONE; claimed by codex:w1; findings that would no longer block: receipts\/DH-1\/\S+#B1\nbacklog task DH-2: active stage IDEA, candidate stage DONE\n.*nothing was activated/);
+    const { ledger, active: from, candidate, tasks } = e.stageChanges;
+    assert.match(ledger, /^[0-9a-f]{40}$/);
+    assert.equal(from, second.release);
+    assert.notEqual(candidate, second.release);
+    assert.match(tasks[0].noLongerBlocking.join(), /^receipts\/DH-1\/\S+#B1$/);
+    assert.deepEqual(tasks, [
+      { id: 'DH-1', active: 'REVIEW', candidate: 'DONE', claimant: 'codex:w1', paused: false, noLongerBlocking: tasks[0].noLongerBlocking },
+      { id: 'DH-2', active: 'IDEA', candidate: 'DONE', claimant: null, paused: false, noLongerBlocking: [] },
+    ]);
+    return true;
+  });
   assert.equal(readActive(p).release, second.release, 'the active release stays');
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before, 'the manifest is restored');
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock, 'the lock is restored');
@@ -619,7 +636,7 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
   const variants = {
     dropped: [(s) => s.replace('return { tasks, receipts, ', 'tasks.clear(); return { tasks, receipts, '), 'candidate backlog reader: missing or duplicate task files'],
     unparseable: [(s) => s.replace('const task = parseTask(text);', "throw new Error('cannot parse task'); const task = parseTask(text);"), 'candidate backlog reader: tasks/dh-1 - A-task.md: cannot parse task'],
-    stage: [allDone, 'backlog task DH-1: active stage IDEA, candidate stage DONE'],
+    stage: [allDone, /^backlog task DH-1: active stage IDEA, candidate stage DONE\n/],
     unavailable: [(s) => s.replace('export function buildModel(', 'function buildModel('), 'candidate backlog reader unavailable or incompatible: incompatible reader API'],
   };
   const p = gitProject();
@@ -635,6 +652,26 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
     fs.writeFileSync(state, modify(fs.readFileSync(state, 'utf8')));
     await assert.rejects(checkLedger(p, readActive(p), candidate), { message }, variant);
   }
+  // A task finding counts like a code finding, and a reader that names no findings says nothing about them.
+  refine(p, 'DH-1', 'claude:coord');
+  task(p, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'G1', severity: 'blocker', text: 'wrong' }] })], { as: 'claude:reviewer' });
+  for (const [variant, open, expected] of [['released', '{ task: [], code: [] }', [/#G1$/]], ['silent', 'undefined', null]]) {
+    const candidate = path.join(p, `candidate-${variant}`);
+    fs.cpSync(components('backlog'), path.join(candidate, 'bin'), { recursive: true });
+    const state = path.join(candidate, 'bin/lib/state.mjs');
+    fs.writeFileSync(state, allDone(fs.readFileSync(state, 'utf8')).replace("stage: 'DONE' }", `stage: 'DONE', open: ${open} }`));
+    await assert.rejects(checkLedger(p, readActive(p), candidate), (e) => {
+      const { noLongerBlocking: found } = e.stageChanges.tasks[0];
+      if (expected) { assert.equal(found.length, 1); assert.match(found[0], expected[0]); } else assert.equal(found, null);
+      assert.equal(e.message.includes('no longer block'), !!expected);
+      return true;
+    }, variant);
+  }
+  // Through hb itself the direct preflight answers in a project without Archon, whose runs a record has to read.
+  const hb = (...args) => spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'task', 'direct', ...args, '--as', 'human:nobody', '--project', p], { cwd: p, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(p, 'no-tools') } });
+  const asked = hb('--preflight', 'DH-1');
+  assert.match(asked.stdout, /^DH-1: human:nobody may not record it/, asked.stderr);
+  assert.match(hb('DH-1').stderr, /cannot read this project's runs from Archon/);
 });
 
 test('upgrade supplies both readers the complete snapshot even if the active ledger reader drops files', async () => {

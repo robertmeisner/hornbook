@@ -236,7 +236,7 @@ test('AC5: the release of a git ref is read from .harness/ledger.json when the r
   for (const folder of ['.harness', '.hornbook']) {
     const dir = refFixture(folder);
     // hb: the ledger of origin's main, and the one showState finds under either name.
-    assert.equal(pushState(dir, 'rel-1'), 'pushed to origin/main', folder);
+    assert.match(pushState(dir, 'rel-1'), /origin\/main has rel-1.*activation unknown/, folder);
     const show = (spec) => { const res = spawnSync('git', ['show', spec], { cwd: dir, encoding: 'utf8', windowsHide: true }); return { status: res.status, stdout: res.stdout }; };
     assert.equal(JSON.parse(showState(show, 'origin/main', 'ledger.json').stdout).release, 'rel-1');
     // The task script: hb task refresh reads the release of the task branch, and finds it already on the active release.
@@ -251,7 +251,7 @@ test('AC5: the release of a git ref is read from .harness/ledger.json when the r
   gitIn(bare, 'push', '-q', 'origin', 'main');
   gitIn(bare, 'push', '-q', 'origin', 'main:refs/heads/hb/task/DH-1', '--force');
   gitIn(bare, 'fetch', '-q', 'origin');
-  assert.equal(pushState(bare, 'rel-1'), 'not pushed: origin/main has no ledger');
+  assert.match(pushState(bare, 'rel-1'), /origin\/main has no ledger.*verify/);
   const refresh = node(bare, '.harness/bin/task.mjs', 'refresh', 'DH-1', '--as', 'codex:w1');
   assert.match(refresh.stderr, /has no readable \.harness\/ledger\.json/);
 });
@@ -267,7 +267,7 @@ test('DH-899 AC4: a .hornbook project reads a ref that holds only .harness/ledge
     const held = git(dir, 'ls-tree', '-r', '--name-only', ref).split('\n');
     assert.ok(held.includes('.harness/ledger.json') && !held.some((f) => f.startsWith('.hornbook/')), `${ref}: ${held}`);
   }
-  assert.equal(pushState(dir, 'rel-1'), 'pushed to origin/main');
+  assert.match(pushState(dir, 'rel-1'), /origin\/main has rel-1.*activation unknown/);
   const refresh = node(dir, '.hornbook/bin/task.mjs', 'refresh', 'DH-1', '--as', 'codex:w1', '--json');
   assert.equal(refresh.status, 0, `${refresh.stdout}${refresh.stderr}`);
   assert.deepEqual([JSON.parse(refresh.stdout).outcome, JSON.parse(refresh.stdout).release], ['no-op', 'rel-1']);

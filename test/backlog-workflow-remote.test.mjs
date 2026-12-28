@@ -251,10 +251,10 @@ test('a default-origin partial clone cannot land when newer activation evidence 
   });
   const result = land();
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /cannot read activation from origin\/main|project is at release fixture-new on origin\/main/);
+  assert.match(result.stderr, /cannot read activation from origin\/main|checkout check.*release fixture-new on origin\/main/);
   assert.deepEqual(evidence.contacts(), []);
   git(partial, 'show', `${newer}:.harness/active.json`);
-  assert.match(land().stderr, /project is at release fixture-new on origin\/main/);
+  assert.match(land().stderr, /checkout check.*release fixture-new on origin\/main/);
 });
 
 test('a local transport uses the verified checkout path even if its common directory contains another repository', () => {

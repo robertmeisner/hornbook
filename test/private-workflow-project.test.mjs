@@ -11,7 +11,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, makeReady, refine, task } from './backlog-helpers.mjs';
 import { useArchon } from './integrate-helpers.mjs';
-import { configure, COORD, HB, hb, ok, plainProject, publicPushes, publicRefs, refused, REMOTE, ROOT, saveSetup } from './private-project-fixture.mjs';
+import { commitSetup, configure, COORD, HB, hb, ok, plainProject, publicPushes, publicRefs, refused, REMOTE, ROOT, saveSetup } from './private-project-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { doctor } from '../src/doctor.mjs';
@@ -117,7 +117,19 @@ test('documented private setup, delivery, activation and landing keep every Horn
   assert.ok(changesAt >= 0 && changesAt < resultAt, upgraded.stdout);
   const release = activeOf(s).release;
   assert.equal(release, 'shop-1.0.1');
-  saveSetup(s, upgraded.stdout, 'Activate shop-1.0.1');
+  commitSetup(s, upgraded.stdout, 'Activate shop-1.0.1');
+  git(s.project, 'checkout', '-qb', 'hb/work');
+  git(s.project, 'push', '-q', REMOTE, 'hb/work');
+  git(s.project, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const work = JSON.parse(ok(hb(s, ['brief', '--json', '--as', COORD])).stdout).release;
+  assert.equal(work.pushed, 'pushed');
+  assert.equal(work.target?.name, 'hb-private/main', JSON.stringify(work));
+  assert.equal(work.target.release, 'shop-1.0.0');
+  assert.match(work.next, /hb-private\/main/);
+  assert.doesNotMatch(work.next, /origin/);
+  untouched();
+  git(s.project, 'checkout', '-q', 'main');
+  git(s.project, 'push', '-q', REMOTE, 'main');
 
   // A task that exists only on the private ledger.
   ok(hb(s, ['task', 'new', 'Private task', '--as', COORD]));

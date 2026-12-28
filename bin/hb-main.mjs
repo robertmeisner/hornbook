@@ -48,6 +48,7 @@ import { flowPerTask, formatFlowPerTask } from '../src/metrics-flow.mjs';
 import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
 import { hbOrigin, originLine } from '../src/cli-origin.mjs';
+import { comparisonLine, releaseComparison } from '../src/release-target.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
@@ -1695,6 +1696,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.stdout.write(res.stdout ?? '');
       printed += `${res.stdout ?? ''}${res.stderr ?? ''}`.length;
       if (!opts.json && res.status === 0) {
+        const active = readActive(project).release;
+        if (active) say(comparisonLine(releaseComparison(project, active)));
         for (const line of noteLines(project)) say(line);
         // DH-3017: the delivery reports whose proposals wait for a decision, as hb brief says them.
         let waiting;

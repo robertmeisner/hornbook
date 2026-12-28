@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { modelPlanLines } from '../src/start-models.mjs';
 import { hashFile, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
-import { fixtures } from './backlog-helpers.mjs';
+import { fixtures, git, importCommits } from './backlog-helpers.mjs';
 import { variant } from './profile-run-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -67,7 +67,14 @@ const MIXED = {
 
 test('hb start shows the default profile with the model and effort of build, review and groom, and no account', () => {
   const project = released({ profiles: { mixed: MIXED, other: { 'hornbook-task': { implement: OPUS, review: OPUS } } }, models: { 'hornbook-task': { implement: STALE, review: STALE } } });
+  const ledger = 'refs/remotes/origin/hb/backlog';
+  const settings = JSON.parse(git(project, 'show', ledger + ':hb.json'));
+  importCommits(project, ledger, [{ files: { 'hb.json': JSON.stringify({ ...settings, integration: 'hb/integration' }) } }]);
+  importCommits(project, 'refs/remotes/origin/hb/integration', [{ files: {
+    '.harness/ledger.json': '{"release":"fx-0.9.0"}', '.harness/active.json': '{"release":"fx-0.9.0"}',
+  } }]);
   const { stdout } = start(project);
+  assert.match(stdout, /fx-1\.0\.0.*origin\/hb\/integration.*fx-0\.9\.0/);
   assert.deepEqual(plan(stdout).slice(0, 4), [
     'model plan (release fx-1.0.0; the default, not confirmed by a run): profile mixed; --profile selects another',
     '  build, fix: codex gpt-6.3-astra, low effort',
@@ -79,7 +86,7 @@ test('hb start shows the default profile with the model and effort of build, rev
   for (const secret of [FOLDER, TEST_TMP, 'PRIVATE_KEY_NAME', 'stale-generic']) assert.ok(!shown.includes(secret), secret);
   const json = start(project, '--json');
   assert.equal(typeof JSON.parse(json.stdout), 'object');
-  assert.doesNotMatch(json.stdout + json.stderr, /model plan/);
+  assert.doesNotMatch(json.stdout + json.stderr, /model plan|default task/i);
 });
 
 test('hb start says the plan is unavailable when the release cannot give one, and still starts', () => {

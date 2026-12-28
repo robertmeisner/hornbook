@@ -8,7 +8,7 @@ import { activeRelease, archonBin, archonEnv, archonProjects, protectedAdmission
 import { claudeBinary, claudeConfigFiles, configuredClaudeBinary } from './node-env.mjs';
 import { engineHome, providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { originRoute, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 import { boundaryLine } from './step-boundary.mjs';
 import { memoryTmpDecision, memoryTmpFacts, memoryTmpLine } from './run-memory-tmp.mjs';
 import { taskReads } from './task-reads.mjs';
@@ -19,8 +19,9 @@ import { runsInProgress } from './activation.mjs';
 import { HB_VAR, claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { missingPointer, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
-import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
-import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
+import { checkoutMerge, integrationBranch, pendingIntegrationRelease } from './session.mjs';
+import { comparisonLine, localGit, releaseComparison, releaseTarget, routeOf } from './release-target.mjs';
+import { appWorktrees } from './app-worktrees.mjs';
 import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
 import { keyWarning, warningLines } from './doctor-warnings.mjs';
 import { trackedReleasesWarning, untrackedActiveWarning } from './doctor-tracked-releases.mjs';
@@ -41,7 +42,7 @@ export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, origin
 import { doctorCoverage, guidanceText, recordedCoverage } from './doctor-coverage.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
-import { bashQuote, gitObjectSigns, powershellQuote } from '../components/backlog/lib/git-objects.mjs';
+import { gitObjectSigns } from '../components/backlog/lib/git-objects.mjs';
 import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { spendLine } from './limits.mjs';
 import { recordLines, runRecords } from './run-records.mjs';
@@ -64,16 +65,6 @@ import { manifestName, manifestPath, showState, statePath, stateRel, workflowLay
 
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
 const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
-
-// The route the project's Hornbook refs live on, or why it cannot be read; the default route when none is set.
-// A write refusal of the route (an unreadable manifest, a worktree that disagrees with its primary) is the route error.
-function routeOf(project) {
-  try {
-    const config = workflowConfig(project, routeGit);
-    if (config.manifestError) return { error: config.manifestError.message };
-    return { route: resolveWorkflowRoute(project, config, routeGit) };
-  } catch (e) { return { error: e.message }; }
-}
 
 function backlogReport(project, { route, error } = routeOf(project)) {
   const script = statePath(project, 'bin/task.mjs');
@@ -343,71 +334,40 @@ export function stepLine(s) {
   return `${head}: shell ${c.shell}, rewritten ${c.rewritten}, piped ${c.piped} (rewritten part ${c.rewrittenPart}, of which partly ${c.partly}; raw ${c.raw}${align}), unmatched hook ${c.unmatchedHook}, skills ${c.skills.length ? c.skills.join(', ') : 'none'}${other}.`;
 }
 
-// Share the current origin-base lookup between release status and workflow-plugin warnings.
-function originBase(project) {
-  const refs = git(project, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').stdout.split(/\r?\n/)
-    .filter((r) => r && r !== 'refs/remotes/origin/HEAD').map((r) => r.slice('refs/remotes/'.length));
-  const head = git(project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').stdout.trim();
-  const upstream = git(project, 'rev-parse', '--abbrev-ref', '@{upstream}').stdout.trim();
-  const base = [head, 'origin/main', upstream].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : '');
-  return { refs, base };
-}
-
-// Claude workflow steps name these plugins, and a worktree sees only what is on the base branch, so a folder that is
-// not committed and pushed makes the step fail instead of running unguarded. pushState reports a missing remote.
-// A release with no Claude step has no step that names a plugin, so it gets no warning.
-// On a private route runs start from the private integration branch, so that is the base (DH-1076).
-export function workflowPluginWarnings(project, release, route = originRoute) {
+// Read the same pinned tree as the workflows row, even if a concurrent fetch moves the ref.
+export function workflowPluginWarnings(project, release, route, target = releaseTarget(project, route)) {
   const listed = release.archon?.workflowPlugins ?? [];
   if (!listed.length || !hasClaudeStep(release.archon)) return [];
-  const branch = route.key ? routeIntegration(project, route) : null;
-  const [base, name, remote] = route.key ? [branch && route.ref(branch), branch && `${route.alias}/${branch}`, route.alias] : [originBase(project).base, null, 'origin'];
-  if (!base) return [];
-  const shown = name ?? base;
+  const { tip, name: shown } = target.fallback ?? target;
+  if (!tip) return [];
+  const read = localGit(project);
   return listed.flatMap((id) => {
     const { dir, name } = release.plugins.find((p) => p.id === id) ?? {};
     if (!dir) return [];
     const pluginId = name ? `${name}@skills-dir` : id;
-    const tree = git(project, 'ls-tree', '-r', '--name-only', base, '--', `.claude/skills/${dir}/`);
-    if (!tree.ok) return []; // a base ref that cannot be read is reported by pushState
-    return tree.stdout.trim() ? [] : [`workflow plugin ${pluginId} is not on ${shown}: commit${remote === 'origin' ? ' and push' : ` and push to ${remote}`} .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${shown}, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: ${pluginId}"`];
+    const tree = read('ls-tree', '-r', '--name-only', tip, '--', `.claude/skills/${dir}/`);
+    if (!tree.ok) return [`cannot verify workflow plugin ${pluginId} on ${shown}; check the local Git objects`];
+    if (tree.stdout.trim()) return [];
+    const prefix = target.fallback ? 'Local fallback only (integration unknown): ' : '';
+    const action = target.fallback ? `verify the integration branch before including .claude/skills/${dir} there`
+      : `ask the coordinator to include .claude/skills/${dir} on ${shown}`;
+    return [`${prefix}workflow plugin ${pluginId} is not on ${shown}: ${action}. Claude steps naming it fail with "Claude plugin not installed: ${pluginId}"`];
   });
 }
 
-
-// The ref the release ledger is read on: origin's default branch, origin/main, the branch checked out here tracks, else
-// the only branch of origin that is fetched. `no git remote` means no origin at all.
-export function pushState(project, id, route = originRoute) {
-  // On a private route runs start from the private integration branch, as last fetched from the route (DH-1076).
-  if (route.key) {
-    const branch = routeIntegration(project, route);
-    if (!branch) return `not pushed: the ${route.alias} ledger names no integration branch; run hb task list to fetch it`;
-    const shown = showState((spec) => git(project, 'show', spec), route.ref(branch), 'ledger.json');
-    if (!shown.ok) return `not pushed: ${route.alias}/${branch} has no ledger; commit the activation and run git push ${route.alias} ${branch}`;
-    const release = JSON.parse(shown.stdout).release;
-    return release === id ? `pushed to ${route.alias}/${branch}` : `not pushed: ${route.alias}/${branch} has ${release}; commit the activation and run git push ${route.alias} ${branch}`;
+export function pushState(project, id, route, comparison = releaseComparison(project, id, route)) {
+  const { target, next } = comparison;
+  const { name, release, fallback, unavailable } = target;
+  if (!name) {
+    if (!target.remote) return `${unavailable}. ${next}`;
+    const local = fallback ? `; local fallback ${fallback.name} has ${fallback.release ?? 'no readable ledger'}` : '';
+    return unavailable + local;
   }
-  const { refs, base } = originBase(project);
-  if (!refs.length && !git(project, 'remote', 'get-url', 'origin').ok) return 'no git remote: worktree runs need one (or --no-worktree)';
-  if (!base) {
-    if (!refs.length) return 'not pushed: origin is configured but none of its branches is fetched; run git fetch origin';
-    const ledger = git(project, 'show', 'refs/remotes/origin/hb/backlog:hb.json');
-    let branch;
-    try { branch = ledger.ok ? JSON.parse(ledger.stdout).integration : null; } catch { /* unreadable ledger */ }
-    if (typeof branch !== 'string' || branch.startsWith('-') || !git(project, 'check-ref-format', `refs/heads/${branch}`).ok) {
-      return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is unavailable; inspect the ledger and determine the integration branch before setting the origin default`;
-    }
-    const ref = `refs/heads/${branch}:refs/remotes/origin/${branch}`;
-    const command = (quote, separator) => (refs.includes(`origin/${branch}`) ? '' : `git fetch origin ${quote(ref)}${separator}`) + `git remote set-head origin ${quote(branch)}`;
-    const bash = command(bashQuote, ' and ');
-    const powershell = command(powershellQuote, ' and ');
-    const fix = bash === powershell ? `run ${bash}`
-      : `Bash: ${command(bashQuote, '; ')}; PowerShell: ${command(powershellQuote, '; ')}`;
-    return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is ${branch}; ${fix}`;
-  }
-  const shown = showState((spec) => git(project, 'show', spec), base, 'ledger.json');
-  if (!shown.ok) return `not pushed: ${base} has no ledger`;
-  return JSON.parse(shown.stdout).release === id ? `pushed to ${base}` : `not pushed: ${base} has ${JSON.parse(shown.stdout).release}`;
+  if (!unavailable && comparison.committed && target.containsActivation && release === id) return `pushed to ${name}`;
+  const evidence = release ? `has ${release}${unavailable ? ', ' + unavailable : ''}` : `has ${unavailable}`;
+  const state = target.containsActivation === false ? 'not pushed'
+    : target.containsActivation ? 'saved activation in history' : 'verify activation';
+  return `${state}: ${name} ${evidence}. Next: ${next}`;
 }
 
 export function skillWarnings(project, ledger, claudeDir = path.join(userHome(), '.claude')) {
@@ -889,6 +849,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const routed = routeOf(project);
   const route = routed.route ?? originRoute;
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
+  if (active.release) report.release = releaseComparison(project, active.release, routed.route ?? null);
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
@@ -918,8 +879,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       try {
         const target = pendingIntegrationRelease(project, integrationBranch(project, env), active.release, me);
         if (target) {
-          report.versions.merge = `git merge ${target.name}`;
-          report.versions.note = `this checkout needs release ${target.release} from ${target.name}${target.fetched ? ' (as of the last fetch)' : ''}. Bring it up to date with ${report.versions.merge}`;
+          report.versions.merge = checkoutMerge(target);
+          report.versions.note = `checkout check: this checkout needs release ${target.release} from ${target.name}${target.fetched ? ' (as of the last fetch)' : ''}. Confirm the checkout update with the coordinator before running ${report.versions.merge}`;
         }
       } catch (e) {
         report.versions.integrationError = e.message;
@@ -1051,7 +1012,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
   if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads${release.startupRules ? `. Left out: ${release.startupRules.leftOut.join(', ')}` : ''}`);
   if (release.startupRules) report.startupRules = release.startupRules;
-  report.warnings.push(...workflowPluginWarnings(project, release, route));
+  report.warnings.push(...workflowPluginWarnings(project, release, route, report.release.target));
   const shared = (rel) => sharedWorkflowFile(releasePath(project, active.release), rel);
   const checks = readJson(shared('checks.json'), {});
   // A declared `checks: none` gets one line naming the declaration, and never the `set checks` warning an undeclared empty
@@ -1176,7 +1137,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       row.active = missing.length ? `blocked: missing ${missing.join(', ')}` : 'disabled';
     } else if (c.kind === 'workflows') {
       row.installed = exists(workflowFile(project, 'hornbook-task', 'installed'));
-      row.active = pushState(project, release.id, route);
+      row.active = pushState(project, release.id, route, report.release);
     } else if (c.kind === 'policy') {
       row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}${releaseProviders(release.archon).includes('codex') ? `, codex: ${codexPolicyText(facts)}` : ''}`;
     }
@@ -1194,6 +1155,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
 
 export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
+  if (r.release) console.log(comparisonLine(r.release));
   if (r.hb) console.log(originLine(r.hb));
   if (r.platform) console.log(`platform ${r.platform.platform}; supported ${r.platform.supported.join(', ') || 'any'}`);
   if (r.stepBoundary) console.log(boundaryLine(r.stepBoundary));
@@ -1339,9 +1301,9 @@ export function doctorNext(r) {
     else if (/^\S+ changed since \S+ was built/.test(w)) out.push('hb build --bump patch, then hb apply');
     else if (w.startsWith('this project keeps its own hb')) out.push('npx hb doctor');
   }
-  if (r.versions?.merge) out.push(`${r.versions.merge}, then hb changes and hb start --as <host>:<name>`);
+  if (r.versions?.merge) out.push(`confirm the checkout update with the coordinator before running ${r.versions.merge}, then hb changes and hb start --as <host>:<name>`);
   else if (r.versions?.integrationError) out.push(r.versions.integrationError);
-  else if (r.versions?.order === 'newer') out.push("hb upgrade --bump patch (the project's coordinator, in its main checkout), then hb changes and hb start --as <host>:<name>");
+  else if (r.versions?.order === 'newer') out.push(r.release?.next ?? `the project's coordinator can plan hb upgrade --bump patch for ${r.release?.target.name ?? 'the verified integration branch'}, then hb changes and hb start --as <host>:<name>`);
   else if (r.versions?.order === 'older') out.push('update hb itself to the hb that built this release (any hb command here prints how), then hb doctor again');
   else if (r.versions?.differs) out.push('hb changes, then hb start --as <host>:<name>');
   // One command per kind of drift, each one that works for that kind (hb apply --force replaces edited or missing

@@ -6,6 +6,16 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.854] - 2026-12-28
+
+### Pass the right review to the coordinator
+
+After a successful write, `hb task record` prints the path of the receipt it saved in the backlog. With `--json`, read the new `receipt` field alongside `ledger`. Each reviewer gets their own path even when two reviews arrive together. Give the coordinator that path and the finding ID to [act on the finding](docs/guide/findings.md#weighing-findings).
+
+### Keep nested coverage checks reliable
+
+Hornbook’s own integration checks could fail after all the inner tests passed because Node tried to copy a temporary directory as a file. The two coverage runs now keep separate working directories. Both can finish their reports, and a failing test still stops the check.
+
 ## [0.12.853] - 2026-12-28
 
 ### Watch a backlog without setting up the project

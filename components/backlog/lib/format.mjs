@@ -206,6 +206,12 @@ function parseList(body) {
     .map(([, mark, text]) => ({ checked: mark !== ' ', text: text.trim() }));
 }
 
+// Only a reader that omits the role projection needs the original fields.
+export function shownHolder({ roles, meta }, role) {
+  const name = roles === undefined ? meta?.[role] : roles?.[role]?.holder;
+  return typeof name === 'string' && name.trim() ? name : '';
+}
+
 export function parseTask(raw) {
   const text = raw.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);

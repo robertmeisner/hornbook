@@ -24,7 +24,7 @@ import { BRANCH } from '../components/backlog/lib/ledger.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { quotaWays, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { commonDir, isId } from '../components/backlog/lib/cache.mjs';
-import { openQuestions } from '../components/backlog/lib/format.mjs';
+import { openQuestions, shownHolder } from '../components/backlog/lib/format.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
@@ -347,7 +347,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let roles = read.get(id);
     if (!roles) { try { roles = io.roles(id); } catch { roles = {}; } }
     read.set(id, roles);
-    const holds = [roles?.coordinator, roles?.po, ...(roles?.coordinators ?? []), ...(roles?.leads ?? [])].includes(actor);
+    const holds = (roles?.leads ?? [roles?.coordinator, roles?.po, ...(roles?.coordinators ?? [])]).includes(actor);
     if (holds) requests.settle([`roles:${id}:`]);
     return holds;
   };
@@ -827,7 +827,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   const claims = new Map((brief.claims ?? []).map((c) => [c.task, c]));
   const waits = new Set();
   // The pump's actor is the PO of a task, or a PO delegate the task's human PO recorded.
-  const poOf = (id, roles) => roles?.po === actor || (brief.delegations ?? []).some((d) => d.role === 'po' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor === roles?.po && String(d.actor).startsWith('human:'));
+  const poOf = (id, roles) => roles?.poActors ? roles.poActors.includes(actor)
+    : roles?.po === actor || (brief.delegations ?? []).some((d) => d.role === 'po' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor === roles?.po && String(d.actor).startsWith('human:'));
   // DH-3012: the parts of a text that no independent reviewer has read (`unread` of the status; an older release names none)
   // are approved by a person or agent on purpose, never by the pump. `first` is what has to come before that approval.
   const UNREAD = 'no independent reviewer has read these parts of its text: ';
@@ -2405,7 +2406,11 @@ export function projectIo(project, actor, economy) {
   const show = (id) => ['show', id, '--no-fetch', '--json'];
   // Use effective holders after handover, falling back to file fields for older scripts.
   const rolesOf = (t) => {
-    return { ...t.meta, po: t.roles?.po?.holder ?? t.meta.po, coordinator: t.roles?.coordinator?.holder ?? t.meta.coordinator, coordinators: t.coordinators, leads: [...(t.roles?.coordinator?.actors ?? []), ...(t.roles?.po?.actors ?? [])], version: t.version, material: openQuestions(t).filter((q) => q.material).length };
+    const poActors = t.roles?.po?.actors ?? [];
+    const coordinators = t.roles?.coordinator?.actors ?? [];
+    return { ...t.meta, po: shownHolder(t, 'po'), coordinator: shownHolder(t, 'coordinator'),
+      ...(t.roles === undefined ? { coordinators: t.coordinators } : { coordinators, poActors, leads: [...coordinators, ...poActors] }),
+      version: t.version, material: openQuestions(t).filter((q) => q.material).length };
   };
   const hb = (exec, args, timeout, env, onSpawn) => exec(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, onSpawn, ...startEnv(env) });
   return {

@@ -61,7 +61,7 @@ async function buildReview() {
 }
 
 const stamp = dir => treeHash(dir, walk(dir, new Set()), file => fs.statSync(file).mtimeMs + ':' + sha256(fs.readFileSync(file)));
-function cli(p, args, expected = 0, project = p) {
+function cli(p, args, expected = 0, project = p, config = {}) {
   const home = tmp(), scratch = tmp(), trace = path.join(tmp(), 'trace.cjs');
   const children = trace + '.events';
   fs.writeFileSync(trace, `
@@ -87,7 +87,7 @@ function cli(p, args, expected = 0, project = p) {
     };
     require('node:module').syncBuiltinESMExports();
   `);
-  const env = { ...process.env, HB_HOME: home, HOME: home, USERPROFILE: home, TMPDIR: scratch, TMP: scratch, TEMP: scratch,
+  const env = { ...process.env, ...config, HB_HOME: home, HOME: home, USERPROFILE: home, TMPDIR: scratch, TMP: scratch, TEMP: scratch,
     GIT_TRACE: path.join(home, 'trace'), GIT_TRACE2_EVENT: path.join(home, 'events'), NODE_DISABLE_COMPILE_CACHE: '1' };
   const snapshot = () => [stamp(p), stamp(home), fs.readdirSync(scratch)];
   const before = snapshot();
@@ -201,7 +201,19 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   assert.equal(result.ledger, ledger);
   assert.deepEqual(result.changes, []);
   const sentinel = path.join(tmp(), marker);
-  git(p, 'config', 'diff.fixture.textconv', 'echo attempted > "' + sentinel.replaceAll('\\', '/') + '"');
+  const system = path.join(tmp(), 'gitconfig');
+  const helper = 'echo attempted > "' + sentinel.replaceAll('\\', '/') + '"';
+  for (const key of ['diff.astextplain.textconv', 'filter.lfs.clean', 'filter.lfs.smudge', 'filter.lfs.process']) {
+    git(p, 'config', '--file', system, key, helper);
+  }
+  const windows = { GIT_CONFIG_NOSYSTEM: '0', GIT_CONFIG_SYSTEM: system };
+  const withDrivers = (exit = 0) => JSON.parse(cli(p, ['--preview', '--json'], exit, p, windows));
+  assert.deepEqual(withDrivers(), result);
+  fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=astextplain\n');
+  assert.match(withDrivers(1).reason, /Git configuration/);
+  fs.writeFileSync(path.join(p, '.git/info/attributes'), '* filter=lfs\n');
+  assert.match(withDrivers(1).reason, /Git configuration/);
+  git(p, 'config', 'diff.fixture.textconv', helper);
   fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=fixture\n');
   assert.match(cli(p, ['--preview'], 1), /Git configuration/);
   assert.ok(!fs.existsSync(sentinel));
@@ -213,6 +225,8 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   assert.deepEqual([missing.gaps[0].before.stage, missing.gaps[0].after.stage], ['VERIFY', 'VERIFY']);
   git(p, 'update-ref', '-d', 'refs/heads/hb/backlog');
   assert.equal(JSON.parse(cli(p, ['--preview', '--json'])).status, 'no backlog');
+  assert.equal(withDrivers().status, 'no backlog');
+  assert.ok(!fs.existsSync(sentinel));
   const fresh = tmp();
   manifest(fresh, '1.0.0');
   assert.equal((await previewUpgrade(fresh)).status, 'no backlog');

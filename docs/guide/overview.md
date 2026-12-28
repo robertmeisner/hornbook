@@ -83,8 +83,8 @@ flowchart TD
   codex["Codex<br/>host"]
   archon["Archon<br/>workflow runner"]
   ledger["hb/backlog<br/>ledger branch"]
-  integ["integration branch<br/>landing target"]
-  main["main<br/>default branch"]
+  integ["integration branch<br/>ledger default or task override"]
+  main["main<br/>example target"]
 
   builder -->|"reads and builds"| comps
   builder -->|"builds, checks and numbers"| release
@@ -108,7 +108,7 @@ flowchart TD
   archon -->|"runs the steps of"| wf
   wf -->|"read tasks and receipts from"| ledger
   integrate -->|"merges checked work into"| integ
-  integ -->|"is main unless the task names another"| main
+  integ -->|"can be main or feed a later pull request to"| main
 ```
 
 - **hb builder:** exists so one tool builds, checks, installs and rolls back a harness from a manifest, `hornbook.json`.
@@ -137,8 +137,8 @@ flowchart TD
 - **Claude Code** and **Codex:** are the hosts where people and agents work. Both get the same skills; every Claude Code chat and Codex in the terminal get the policy, and a chat in the Codex app gets one sentence of it.
 - **Archon:** exists to run each workflow in its own git worktree and keep the run state and limits.
 - **hb/backlog:** exists to hold every task and receipt in git, shared with the remote, apart from your code.
-- **integration branch:** exists to collect checked work before it reaches main; it is `main` unless the task names another.
-- **main:** is the project's default branch, where accepted work ends up.
+- **Integration branch** receives checked work. The ledger sets the default for new tasks and a task can name another branch.
+- **`main`** can be the integration branch itself. On origin, a team using a separate integration branch can later promote accepted work to `main` through a pull request.
 
 Mechanism detail for each workflow is in [Workflows explained](../workflows.md).
 

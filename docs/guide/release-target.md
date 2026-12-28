@@ -11,11 +11,13 @@ A new task without an override would read **A** at that tip. The coordinator can
 ## What the evidence means
 
 - **Checkout.** The first name is the work branch or detached HEAD. The release comes from the working copy. When the activation has uncommitted changes, any push result refers to the last saved activation.
-- **Push.** hb checks whether the saved activation commit is in the history of the upstream. On a private workflow route it checks the same work branch on that route and names a different Git upstream separately. Only the owner publishes to public origin by hand.
+- **Push.** hb checks the remote tracking branch for the saved activation commit. A local upstream such as `main` provides no push evidence, so hb names it and reports `push unknown`. On a private workflow route hb checks the same work branch on that route and names a different Git upstream separately. Only the owner publishes to public origin by hand.
 - **Default task.** hb reads `integration` from the selected workflow remote's cached `hb/backlog` settings. A readable settings object with that field omitted means `main`. The remote's default branch and the branch of the primary checkout can both be different. The checkout check in a [version notice](updating.md) still checks its own branch.
 - **Release and history.** At the observed tip, `ledger.json` names the run release and `active.json` records the activation, under `.hornbook/` or the older `.harness/`. Matching names alone cannot prove that a particular commit arrived. A different activation can have the same name, and a later release can replace one already in the history.
 
 ## When to check again
+
+In a shallow clone, the oldest visible commit may have inherited the activation. If history ends there, hb can still show the release at the target tip, but activation ancestry stays unknown. Check again in a clone with enough history to see the activation change.
 
 The comparison uses local Git objects and adds no fetch. With `--no-fetch` or after a failed fetch, cached facts can be old. When connected, run `hb brief` again and check the named remote, branch and tip. For a missing tracking ref follow the fetch guidance. On a private route check access to the private remote and run `hb task list` first. Leave public origin alone.
 

@@ -104,37 +104,48 @@ function contains(git, commit, tip) {
   return result.status === 1 && line(git('rev-parse', '--is-shallow-repository')) === 'false' ? false : null;
 }
 
+function activationCommit(git) {
+  const [commit, parent] = line(git('log', '-1', '--format=%H %P', 'HEAD', '--', ...STATE_DIRS.map((dir) => `${dir}/active.json`))).split(' ');
+  if (!commit) return null;
+  if (parent) return commit;
+  // Git log also presents shallow boundaries as roots. Only a real root has no parent in the stored commit.
+  const raw = git('cat-file', 'commit', commit);
+  return raw.ok && /^tree [0-9a-f]+\n(?!parent )/.test(raw.stdout) ? commit : null;
+}
+
 export function releaseComparison(project, id, route = routeOf(project).route) {
   const git = localGit(project);
   const head = git('symbolic-ref', '--quiet', 'HEAD');
   const branch = line(head).replace(/^refs\/heads\//, '') || null;
-  const up = branch && line(git('for-each-ref', '--format=%(upstream)', line(head)));
+  const [up, remote] = branch ? line(git('for-each-ref', '--format=%(upstream)%00%(upstream:remotename)', line(head))).split('\0') : [];
   const upstream = up ? up.replace(/^refs\/(remotes|heads)\//, '') : null;
+  const localUpstream = remote === '.';
   const privateWork = route?.key && branch;
-  const pushBranch = privateWork ? `${route.alias}/${branch}` : upstream;
-  const pushRef = privateWork ? route.ref(branch) : up;
+  const pushBranch = privateWork ? `${route.alias}/${branch}` : localUpstream ? null : upstream;
+  const pushRef = privateWork ? route.ref(branch) : localUpstream ? null : up;
   const path = stateRel(project, 'active.json');
   const status = git('status', '--porcelain', '--', path);
   const saved = releaseId(json(git, `HEAD:${path}`)?.release);
   const committed = !status.ok || (!saved && !status.stdout.trim()) ? null : saved === id && !status.stdout.trim();
-  const activation = saved && line(git('log', '-1', '--format=%H', 'HEAD', '--', ...STATE_DIRS.map((dir) => `${dir}/active.json`))) || null;
+  const activation = saved && activationCommit(git);
   const target = releaseTarget(project, route);
   const pushTip = !route || !pushRef ? null : pushRef === target.ref ? target.tip : tipOf(git, pushRef);
   const reached = contains(git, activation, pushTip);
-  const pushed = !pushRef ? 'no upstream' : reached === null ? 'unknown' : reached ? 'pushed' : 'not pushed';
+  const pushed = !pushRef && !upstream ? 'no upstream' : reached === null ? 'unknown' : reached ? 'pushed' : 'not pushed';
   target.containsActivation = pushTip === target.tip ? reached : contains(git, activation, target.tip);
   const next = target.unavailable ? verifyTarget(target)
     : !committed || !target.containsActivation || target.release !== id
       ? `ask the coordinator to compare the activation with ${target.name} before updating it` : null;
-  return { id, branch, detached: head.status === 1, upstream, pushBranch, pushTip, committed, saved, activation, pushed, target, next };
+  return { id, branch, detached: head.status === 1, upstream, localUpstream, pushBranch, pushTip, committed, saved, activation, pushed, target, next };
 }
 
-export function comparisonLine({ id, branch, detached, upstream, pushBranch, committed, saved, pushed, target, next }) {
+export function comparisonLine({ id, branch, detached, upstream, localUpstream, pushBranch, committed, saved, pushed, target, next }) {
   const here = branch ?? (detached ? 'detached HEAD' : 'branch unknown');
   const state = committed === null ? 'commit unknown' : committed ? 'committed' : 'uncommitted';
   const work = `${here} ${id} (${state}`;
-  const up = upstream && (!saved || upstream !== pushBranch) ? `, upstream ${upstream}` : '';
-  const push = saved ? `, ${committed ? '' : `last saved ${saved} `}${pushed}${pushBranch ? ` on ${pushBranch}` : ''}` : '';
+  const up = localUpstream ? `, local upstream ${upstream}` : upstream && (!saved || upstream !== pushBranch) ? `, upstream ${upstream}` : '';
+  const stateOfPush = pushed === 'unknown' ? 'push unknown' : pushed;
+  const push = saved ? `, ${committed ? '' : `last saved ${saved} `}${stateOfPush}${pushBranch ? ` on ${pushBranch}` : ''}` : '';
   if (!next && pushed === 'pushed' && pushBranch === target.name && !up && (!target.defaultBranch || target.defaultBranch === target.branch)) {
     return `${work}, pushed). Default task has the same release on ${target.name} (cached ${target.tip.slice(0, 10)})`;
   }

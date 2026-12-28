@@ -555,6 +555,7 @@ test('a rejected Codex session blocks launch and later delivery on the same clai
   const call = () => deliver(f.project, 'DH-1', claim.actor.id, f.deps);
   const launched = await call();
   // Return through the real journal reader, with neither an implementation report nor a resumable fixture.
+  fs.mkdirSync(statePath(f.project));
   writeDeliveryLine(f.project, { run, workflow, deliveryLaunch: proof });
   writeDeliveryLine(f.project, { run, workflow, artifacts, verdict: 'blocked' });
   f.deps.deliveryRuns = deliveryLines;

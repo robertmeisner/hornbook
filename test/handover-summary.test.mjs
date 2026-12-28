@@ -131,6 +131,34 @@ test('history: a summary handover shows the owner, the summary marked as one, an
   // A handover on the owner's words prints as before: its words appear nowhere here.
   assert.deepEqual([row('DH-2').type, 'summary' in row('DH-2')], ['handover', false]);
   assert.ok(!passed(p, ['history', 'DH-2'], NEW).includes(WORDS));
+
+  const q = project();
+  for (const [type, form] of [['handover-open', { words: WORDS }], ['handover-open-summary', { summary: SUMMARY }]]) {
+    if (form.summary) keepQuotes(q, false);
+    const args = ['handover', 'open', '--authorization', file(form, { tasks: ['open'] })];
+    const before = ledgerTip(q.remote);
+    const preview = passed(q, [...args, '--dry-run', '--json'], NEW);
+    const text = passed(q, [...args, '--dry-run'], NEW);
+    for (const raw of [preview, text]) assert.ok(!raw.includes(form.words ?? form.summary));
+    assert.equal(ledgerTip(q.remote), before);
+    passed(q, [...args, '--confirm', JSON.parse(preview).token], NEW);
+    const proof = handovers(q).find((r) => r.type === type);
+    assert.equal(proof.task, 'DH-1');
+    if (form.summary) refused(q, ['record', proof.task, type, '--file', writeJsonFile(tmp(), 'open.json', proof)], NEW, /handover-open-summary has its own command/);
+    const history = passed(q, ['history', 'DH-1', '--json'], NEW);
+    const entry = JSON.parse(history).history.find((r) => r.type === type);
+    const output = passed(q, ['history', '--task', 'DH-1'], NEW);
+    for (const raw of [history, output]) assert.ok(!raw.includes(WORDS) && !raw.includes('undefined'));
+    const line = output.split('\n').find((l) => l.includes(type));
+    assert.ok(line, output);
+    if (form.summary) {
+      assert.deepEqual(entry.summary, { owner: OWNER, text: SUMMARY, source: SOURCE });
+      assert.ok(line.includes(`summary of ${OWNER}'s decision: ${JSON.stringify(SUMMARY)} (${SOURCE})`), line);
+    } else {
+      assert.equal('summary' in entry, false);
+      assert.ok(!line.includes('summary'));
+    }
+  }
 });
 
 test('new tasks: with keepQuotes off, role-default takes the owner\'s decision as a summary', () => {

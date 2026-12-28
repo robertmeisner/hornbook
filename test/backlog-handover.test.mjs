@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { extractGitTree } from './archive-fixture.mjs';
+import { beforeOpenHandover, historicalRevision } from './historical-revision.mjs';
 import { runSync } from '../components/backlog/task.mjs';
 import { launchIntegrate } from '../src/integrate.mjs';
 import { laneDrop, laneLand } from '../src/lane.mjs';
 import { fixture as laneFixture, prepared, pushedWithoutRecord, message } from './lane-fixture.mjs';
-import { fixtures, sharedSnapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone } from './backlog-helpers.mjs';
+import { fixtures, sharedSnapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone, ledgerTip } from './backlog-helpers.mjs';
 import { lostLock, withFirstPush } from './lock-race.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
@@ -40,6 +43,11 @@ function handover(p, ids = ['DH-1'], changes = {}, options = {}) {
   return run(p, ['handover', ...ids, '--authorization', file, '--json'], { as: next, ...options });
 }
 const passed = (r) => { assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
+const openArgs = (changes = {}) => ['handover', 'open', '--authorization', writeJsonFile(tmp(), 'authorization.json',
+  authorization({ tasks: ['open'], words: 'Private decision on unfinished work.', ...changes }))];
+const preview = (p, args) => task(p, [...args, '--dry-run', '--json'], { as: next });
+const confirm = (p, args, token) => run(p, [...args, '--confirm', token, '--json'], { as: next });
+const close = (p, id) => task(p, ['close', id, '--kind', 'obsolete', '--reason', 'superseded'], { as: old });
 const actor = (id) => ({ id, kind: 'agent', host: id.split(':')[0], session: 'earlier-session', model: 'test' });
 function readyAgents() {
   return sharedSnapshot('handover agents ready', () => {
@@ -87,6 +95,71 @@ test('agent-owned READY tasks keep their version and approvals while planner and
   assert.equal(status(p.project).claim.actor.id, next);
   for (const [file, bytes] of original) assert.equal(git(p.remote, 'show', 'refs/heads/hb/backlog:' + file), bytes);
   assert.equal(show(p.project, 'DH-2').roles.po.holder, old);
+});
+
+test('open preview and confirmation keep the claimant, the pause and both approvals in one batch', () => {
+  const { project: p, remote } = readyAgents(), args = openArgs();
+  task(p, ['claim', 'DH-1'], { as: old });
+  task(p, ['pause', 'DH-2', '--reason', 'hold'], { as: old });
+  const ids = ['DH-1', 'DH-2'], before = ids.map((id) => show(p, id));
+  const text = task(p, [...args, '--dry-run'], { as: next });
+  const raw = run(p, [...args, '--dry-run', '--json'], { as: next });
+  for (const output of [text, raw.stdout, raw.stderr]) assert.doesNotMatch(output, /Private decision|owner chat/);
+  const report = passed(raw);
+  assert.deepEqual(report.stages, { IMPLEMENTING: 1, READY: 1 });
+  assert.deepEqual(report.tasks.map((t) => [t.id, t.stage, t.paused, t.claimant]),
+    [['DH-1', 'IMPLEMENTING', false, old], ['DH-2', 'READY', true, null]]);
+  assert.deepEqual(report.changes, Object.fromEntries(allRoles.map((role) => [role, 2])));
+  assert.match(report.token, /^[a-f0-9]{64}$/);
+  assert.ok(report.confirm.includes('--confirm ' + report.token));
+  for (const part of ['2 open', 'IMPLEMENTING 1', 'READY 1', 'DH-1 IMPLEMENTING', 'claim stays with ' + old,
+    'DH-2 READY paused', 'po 2', '--confirm ' + report.token]) assert.ok(text.includes(part), text);
+  assert.deepEqual(ids.map((id) => show(p, id)), before);
+  const result = passed(confirm(p, args, report.token));
+  assert.equal(git(remote, 'rev-parse', result.ledger + '^'), before[0].ledger);
+  assert.deepEqual(result.selection.tasks, ids);
+  assert.deepEqual(result.selection.requested, ['open']);
+  assert.deepEqual(JSON.parse(git(remote, 'show', result.ledger + ':handover-selections/' + result.selection.list + '.json')).tasks, ids);
+  const files = git(remote, 'diff', '--name-status', before[0].ledger, result.ledger).split('\n');
+  assert.equal(files.length, 3);
+  for (const line of files) assert.match(line, /^A\s+(handover-selections|receipts)\//);
+  for (const [i, id] of ids.entries()) {
+    const after = show(p, id);
+    for (const key of ['stage', 'condition', 'claim', 'version']) assert.deepEqual(after.derived[key], before[i].derived[key]);
+    assert.equal(after.raw, before[i].raw);
+    for (const role of allRoles) assert.equal(after.roles[role].holder, next);
+    const file = after.roles.po.via[next];
+    const proof = JSON.parse(git(remote, 'show', result.ledger + ':' + file));
+    assert.deepEqual([proof.type, proof.task, proof.scope, proof.confirmation], ['handover-open', id, id, report.token]);
+    assert.deepEqual(proof.selection, { ...result.selection, tasks: [id] });
+    assert.deepEqual(proof.authorization.tasks, ['open']);
+    assert.equal(proof.request, handoverRequest(proof.authorization, ['open']));
+    for (const changes of [{ type: 'handover' }, { confirmation: '' }, { selection: { ...proof.selection, list: undefined } }])
+      assert.ok(validateReceipt({ ...proof, ...changes }).length);
+  }
+});
+
+test('DONE and CLOSED are outside even an otherwise empty open selection', () => {
+  const { project: p, remote } = atAcceptance(), args = openArgs();
+  task(p, ['accept', 'DH-1', '--channel', 'accepted'], { as: old });
+  close(p, 'DH-2');
+  const tip = ledgerTip(remote);
+  const empty = preview(p, args), text = task(p, [...args, '--dry-run'], { as: next });
+  assert.deepEqual([empty.count, empty.tasks], [0, []]);
+  assert.match(text, /0 open/);
+  assert.doesNotMatch(text + JSON.stringify(empty), /--confirm|token|Private decision/);
+  assert.notEqual(confirm(p, args, '0'.repeat(64)).status, 0);
+  assert.equal(ledgerTip(remote), tip);
+  task(p, ['new', 'Later idea'], { as: old });
+  const mixed = preview(p, args);
+  assert.deepEqual(mixed.tasks.map((t) => t.id), ['DH-3']);
+  passed(confirm(p, args, mixed.token));
+  for (const [id, stage] of [['DH-1', 'DONE'], ['DH-2', 'CLOSED']]) {
+    const card = show(p, id);
+    assert.equal(card.derived.stage, stage);
+    assert.equal(card.roles.po.holder, old);
+    assert.equal(git(remote, 'diff', tip, ledgerTip(remote), '--', card.file, 'receipts/' + id), '');
+  }
 });
 
 test('handover preserves an active claim, exact verification and prior legitimate acceptance without granting its claim to the recipient', () => {
@@ -156,6 +229,76 @@ test('malformed or mismatched evidence, another recipient and an unauthorized ba
   assert.equal(git(q.remote, 'rev-parse', 'refs/heads/hb/backlog'), prior);
 });
 
+test('open confirmation refuses changed authorization, selectors or reviewed state without a write', () => {
+  const { project: p, remote } = readyAgents(), args = openArgs();
+  const stale = (args) => {
+    const tip = ledgerTip(remote);
+    assert.match(task(p, args, { as: next, fail: true }), /--dry-run/);
+    assert.equal(ledgerTip(remote), tip);
+  };
+  const { token } = preview(p, args);
+  stale(args);
+  stale([...args, '--confirm', 'f'.repeat(64)]);
+  for (const change of [{ roles: ['po'] }, { source: 'other' }, { words: 'Other decision' }, { owner: 'human:other' }])
+    stale([...openArgs(change), '--confirm', token]);
+  const tip = ledgerTip(remote);
+  for (const invalid of [[...args, '--confirm', token, '--dry-run'], [...args, 'DH-1', '--dry-run'], [...args, '*', '--dry-run'],
+    ...[['*'], ['DH-1'], ['open', 'DH-1']].map((tasks) => [...openArgs({ tasks }), '--dry-run']),
+    ...['*', 'DH-1'].flatMap((id) => [['handover', id, ...args.slice(2), '--dry-run'],
+      ['handover', id, ...openArgs({ tasks: [id] }).slice(2), '--confirm', token]])])
+    assert.notEqual(run(p, invalid, { as: next }).status, 0);
+  assert.equal(ledgerTip(remote), tip);
+  for (const change of [
+    () => task(p, ['new', 'Later idea'], { as: old }),
+    () => close(p, 'DH-2'),
+    () => task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: old }),
+    () => passed(handover(p, ['DH-1'], { roles: ['po'] })),
+    () => refine(p, 'DH-3', old),
+  ]) {
+    const prior = preview(p, args);
+    change();
+    stale([...args, '--confirm', prior.token]);
+  }
+});
+
+test('a different active claimant alone invalidates confirmation, as does a new delegate', () => {
+  const { project: p, remote } = fixtures.claimed(), args = openArgs();
+  for (const change of [
+    () => {
+      task(p, ['release', 'DH-1', '--reason', 'restart'], { as: old });
+      task(p, ['claim', 'DH-1'], { as: 'codex:w2' });
+    },
+    () => task(p, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'codex:other', '--channel', 'chat'], { as: 'human:robert' }),
+  ]) {
+    const prior = preview(p, args);
+    change();
+    const tip = ledgerTip(remote);
+    const current = preview(p, args);
+    assert.deepEqual(current.stages, prior.stages);
+    assert.deepEqual(current.changes, prior.changes);
+    const res = confirm(p, args, prior.token);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /--dry-run/);
+    assert.equal(ledgerTip(remote), tip);
+  }
+});
+
+test('open confirmation rechecks the selection after losing the first push', () => {
+  const p = readyAgents(), args = openArgs(), { token } = preview(p.project, args);
+  const other = clone(p.root, p.remote, 'contender');
+  const raw = show(p.project, 'DH-2').raw.replaceAll('DH-2', 'DH-3');
+  let competing;
+  const result = withFirstPush((spec) => {
+    importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { 'tasks/dh-3 - Concurrent.md': raw } }]);
+    competing = ledgerTip(p.remote);
+    return lostLock(other, spec);
+  }, () => confirm(p.project, args, token));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /--dry-run/);
+  assert.equal(ledgerTip(p.remote), competing);
+  for (const id of ['DH-1', 'DH-2', 'DH-3']) assert.equal(show(p.project, id).roles.po.holder, old);
+});
+
 test('wildcard expands once and CAS retry never grants authority to a task created during contention', () => {
   const p = readyAgents(), before = show(p.project);
   const other = clone(p.root, p.remote, 'contender');
@@ -186,6 +329,12 @@ test('wildcard expands once and CAS retry never grants authority to a task creat
 });
 
 test('omitted roles, pauses, permissions and independent review remain binding', () => {
+  const subset = readyAgents().project, args = openArgs({ roles: ['owner'] });
+  const prior = show(subset).roles;
+  passed(confirm(subset, args, preview(subset, args).token));
+  const current = show(subset).roles;
+  assert.equal(current.owner.holder, next);
+  for (const role of ['po', 'coordinator', 'implementer']) assert.deepEqual(current[role], prior[role]);
   const p = readyAgents();
   passed(handover(p.project, ['DH-1'], { roles: ['owner'] }));
   assert.match(task(p.project, ['ready', 'DH-1', '--channel', 'not PO'], { as: next, fail: true }), /may not decide/);
@@ -330,6 +479,48 @@ test('the owner authority pointer names its own delegation, not a later PO deleg
   assert.equal(show(p.project).roles.po.via[next], poProof);
 });
 
+test('open replay needs the original complete evidence and older readers skip both new types', () => {
+  const { project: p, remote } = readyAgents(), args = openArgs();
+  const { token } = preview(p, args);
+  const first = passed(confirm(p, args, token));
+  const proof = show(p).roles.po.via[next];
+  const receipt = JSON.parse(git(remote, 'show', first.ledger + ':' + proof));
+  assert.match(task(p, ['record', 'DH-1', 'handover-open', '--file', writeJsonFile(tmp(), 'proof.json', receipt)], { as: next, fail: true }), /handover-open has its own command/);
+  assert.equal(ledgerTip(remote), first.ledger);
+  task(p, ['new', 'Unrelated later task'], { as: old });
+  const tip = ledgerTip(remote);
+  const replay = passed(confirm(p, args, token));
+  assert.equal(replay.unchanged, true);
+  assert.deepEqual(replay.selection, first.selection);
+  assert.notEqual(show(p, 'DH-3').roles.po.holder, next);
+  for (const res of [confirm(p, args, '0'.repeat(64)), confirm(p, openArgs({ roles: ['po'] }), token)]) {
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /--dry-run/);
+  }
+  assert.equal(ledgerTip(remote), tip);
+  task(p, ['set', 'keepQuotes', 'false', '--channel', 'privacy'], { as: 'human:robert' });
+  const summary = openArgs({ words: undefined, summary: 'Appoint the new agent.', roles: ['owner'] });
+  passed(confirm(p, summary, preview(p, summary).token));
+  const root = path.resolve(import.meta.dirname, '..'), dir = tmp();
+  extractGitTree(root, historicalRevision(root, beforeOpenHandover), 'components/backlog', dir);
+  const call = (...args) => {
+    const res = spawnSync(process.execPath, [path.join(dir, 'components/backlog/task.mjs'), ...args, '--json'],
+      { cwd: p, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_PROJECT: p }, windowsHide: true });
+    assert.equal(res.status, 0, res.stderr + res.stdout);
+    return JSON.parse(res.stdout);
+  };
+  const verify = call('verify');
+  assert.deepEqual(verify.problems, []);
+  for (const type of ['handover-open', 'handover-open-summary'])
+    assert.ok(verify.warnings.some((w) => w.includes('receipt type ' + type + ' ') && w.includes('not counted')), verify.warnings.join('\n'));
+  const earlier = call('show', 'DH-1');
+  for (const role of allRoles) assert.equal(earlier.roles[role].holder, old);
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: { [proof]: null } }]);
+  const damaged = ledgerTip(remote);
+  assert.match(task(p, [...args, '--confirm', token], { as: next, fail: true }), /missing.*DH-1/);
+  assert.equal(ledgerTip(remote), damaged);
+});
+
 test('wildcard grant identity survives set reordering and rejects a changed request reusing the same owner statement', () => {
   const p = readyAgents();
   const auth = { tasks: ['*'] };
@@ -414,6 +605,15 @@ test('owner-only handover preserves an established coordinator until the coordin
   assert.deepEqual(show(p.project).roles.coordinator, before, 'an unselected coordinator role keeps its holder and appointment evidence');
   task(p.project, ['goal-fit', 'DH-1', 'yes', 'continue existing coordination'], { as: appointed });
 
+  const args = openArgs({ roles: ['coordinator'], delegate: before.holder });
+  const report = task(p.project, [...args, '--dry-run', '--json'], { as: before.holder });
+  assert.equal(report.changes.coordinator, 0);
+  assert.deepEqual(report.tasks[0].roles.coordinator, { holder: before.holder, source: 'field', proposed: before.holder, lost: [appointed] });
+  const text = task(p.project, [...args, '--dry-run'], { as: before.holder });
+  for (const part of ['coordinator 0', 'DH-1', before.holder, 'loses coordinator: ' + appointed]) assert.ok(text.includes(part), text);
+  task(p.project, [...args, '--confirm', report.token], { as: before.holder });
+  assert.deepEqual(show(p.project).roles.coordinator.actors, [before.holder]);
+
   passed(handover(p.project, ['DH-1'], { roles: ['coordinator'], words: 'Appoint codex:new as coordinator for DH-1.', source: 'owner chat 2026-11-15 message 43' }));
   assert.equal(show(p.project).roles.coordinator.actors.includes(appointed), false);
   assert.notEqual(run(p.project, ['goal-fit', 'DH-1', 'yes', 'retired coordinator'], { as: appointed }).status, 0);
@@ -450,6 +650,14 @@ for (const paused of [false, true]) test('handover preserves ' + (paused ? 'an a
   assert.equal(before.derived.stage, 'IDEA');
   assert.equal(before.meta.status, 'IDEA');
   assert.equal(before.derived.condition, paused ? 'PAUSED' : null);
+  if (paused) {
+    const raw = run(p.project, [...openArgs(), '--dry-run', '--json'], { as: next, cli: true });
+    assert.doesNotMatch(raw.stdout + raw.stderr, /Private decision|owner chat/);
+    const report = passed(raw);
+    assert.deepEqual(report.stages, { IDEA: 1 });
+    assert.equal(report.tasks[0].paused, true);
+    assert.equal(report.tasks[0].id, 'DH-1');
+  }
   const file = writeJsonFile(tmp(), 'idea-handover.json', authorization());
   const preview = passed(run(p.project, ['handover', 'DH-1', '--authorization', file, '--dry-run', '--json'], { as: next }));
   assert.equal(show(p.project).ledger, before.ledger, 'preview writes nothing');
@@ -491,6 +699,15 @@ test('the text of show names each holder of separate handovers and only the role
   const first = lastHandover(p);
   passed(handover(p, ['DH-1'], { delegate: third, roles: ['owner'], words: 'Appoint codex:third as owner of DH-1.' }, { as: third }));
   assert.equal(underStage(p), `roles now: codex:new is po, coordinator by ${first}; codex:third is owner by ${lastHandover(p)}${COUNTS}`);
+  const args = openArgs(), report = preview(p, args), { roles } = show(p);
+  const output = task(p, [...args, '--dry-run'], { as: next });
+  assert.deepEqual(report.changes, { po: 1, coordinator: 1, owner: 2, implementer: 2 });
+  for (const role of allRoles) {
+    const { holder, via } = roles[role], source = via[holder] ?? 'field';
+    const row = report.tasks[0].roles[role];
+    assert.deepEqual([row.holder, row.source, row.proposed], [holder, source, next]);
+    assert.ok(output.includes(`${role} ${holder} (${source}) -> ${next}`), output);
+  }
   passed(handover(p, ['DH-1'], { delegate: old, roles: ['po', 'owner', 'coordinator'], words: 'Give the three roles of DH-1 back to claude:coord.' }, { as: old }));
   assert.equal(text(p), before);
 });
@@ -501,6 +718,9 @@ test('the text of show prints nothing new for an empty owner field that the proj
   task(p, ['role-default', 'owner=human:robert'], { as: 'human:robert' });
   const { meta, roles } = show(p);
   assert.deepEqual([meta.owner || '', roles.owner.holder], ['', 'human:robert']);
+  const args = openArgs();
+  assert.equal(preview(p, args).tasks[0].roles.owner.source, 'default');
+  assert.match(task(p, [...args, '--dry-run'], { as: next }), /owner human:robert \(default\)/);
   assert.match(underStage(p), /^ {2}(ok {2}|todo) READY/);
 });
 

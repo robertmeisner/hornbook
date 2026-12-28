@@ -86,7 +86,7 @@ test('hb start shows the default profile with the model and effort of build, rev
   for (const secret of [FOLDER, TEST_TMP, 'PRIVATE_KEY_NAME', 'stale-generic']) assert.ok(!shown.includes(secret), secret);
   const json = start(project, '--json');
   assert.equal(typeof JSON.parse(json.stdout), 'object');
-  assert.doesNotMatch(json.stdout + json.stderr, /model plan|default task/);
+  assert.doesNotMatch(json.stdout + json.stderr, /model plan|default task/i);
 });
 
 test('hb start says the plan is unavailable when the release cannot give one, and still starts', () => {

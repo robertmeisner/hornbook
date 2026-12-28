@@ -20,7 +20,7 @@ export const localGit = (project) => (...args) => run('git', args, {
 
 function json(git, spec) {
   const blob = git('cat-file', 'blob', spec);
-  try { return blob.ok ? JSON.parse(blob.stdout) : null; } catch { return null; }
+  try { return blob.ok && !blob.stdout.includes('\uFFFD') ? JSON.parse(blob.stdout) : null; } catch { return null; }
 }
 
 export function ledgerBranch(project, route, omitted = null) {
@@ -29,12 +29,13 @@ export function ledgerBranch(project, route, omitted = null) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
   if (!Object.hasOwn(settings, 'integration')) return omitted;
   const branch = settings.integration;
-  return typeof branch === 'string' && !branch.startsWith('-') && !branch.includes('\0') &&
+  return typeof branch === 'string' && !branch.includes('\0') &&
     git('check-ref-format', `refs/heads/${branch}`).ok ? branch : null;
 }
 
-const releaseId = (value) => typeof value === 'string' && /^[\w+-][\w.+-]*$/.test(value) ? value : null;
-const tipOf = (git, ref) => git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`).stdout.trim() || null;
+const releaseId = (value) => typeof value === 'string' && value.trim() && !/[\\/\p{Cc}]/u.test(value) ? value : null;
+const line = (result) => result.ok ? result.stdout.replace(/\r?\n$/, '') : '';
+const tipOf = (git, ref) => line(git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`)) || null;
 
 // Pin both reads to one commit. A missing or unreadable activation cannot certify its ledger.
 function records(git, tip) {
@@ -72,10 +73,11 @@ export function releaseTarget(project, route = routeOf(project).route) {
   if (!route) return { unavailable: 'workflow route unavailable' };
   const git = localGit(project);
   const remote = route.alias;
-  const head = git('symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`).stdout.trim();
+  const head = line(git('symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`));
   const prefix = `refs/remotes/${remote}/`;
   const defaultBranch = head.startsWith(prefix) && tipOf(git, head) ? head.slice(prefix.length) : null;
-  const branch = ledgerBranch(project, route, 'main');
+  const setting = ledgerBranch(project, route, 'main');
+  const branch = setting?.startsWith('-') || setting === 'HEAD' ? null : setting;
   const target = { remote, defaultBranch, branch, cached: true };
   if (!branch) return { ...target, unavailable: `${remote} integration branch is unavailable; inspect the ledger`,
     ...(!route.key && fallback(git, defaultBranch)) };
@@ -98,39 +100,46 @@ export function verifyTarget(target) {
 function contains(git, commit, tip) {
   if (!commit || !tip) return null;
   const result = git('merge-base', '--is-ancestor', commit, tip);
-  return result.ok ? true : result.status === 1 ? false : null;
+  if (result.ok) return true;
+  return result.status === 1 && line(git('rev-parse', '--is-shallow-repository')) === 'false' ? false : null;
 }
 
 export function releaseComparison(project, id, route = routeOf(project).route) {
   const git = localGit(project);
-  const branch = git('symbolic-ref', '--quiet', 'HEAD').stdout.trim().replace(/^refs\/heads\//, '') || null;
-  const up = branch && git('rev-parse', '--symbolic-full-name', '@{upstream}');
-  const upstream = up?.ok ? up.stdout.trim().replace(/^refs\/(remotes|heads)\//, '') : null;
+  const head = git('symbolic-ref', '--quiet', 'HEAD');
+  const branch = line(head).replace(/^refs\/heads\//, '') || null;
+  const up = branch && line(git('for-each-ref', '--format=%(upstream)', line(head)));
+  const upstream = up ? up.replace(/^refs\/(remotes|heads)\//, '') : null;
   const privateWork = route?.key && branch;
   const pushBranch = privateWork ? `${route.alias}/${branch}` : upstream;
-  const pushRef = privateWork ? route.ref(branch) : upstream && up.stdout.trim();
+  const pushRef = privateWork ? route.ref(branch) : up;
   const path = stateRel(project, 'active.json');
   const status = git('status', '--porcelain', '--', path);
   const saved = releaseId(json(git, `HEAD:${path}`)?.release);
-  const committed = status.ok && !status.stdout.trim() && saved === id;
-  const activation = saved && git('log', '-1', '--format=%H', 'HEAD', '--', ...STATE_DIRS.map((dir) => `${dir}/active.json`)).stdout.trim() || null;
+  const committed = !status.ok || (!saved && !status.stdout.trim()) ? null : saved === id && !status.stdout.trim();
+  const activation = saved && line(git('log', '-1', '--format=%H', 'HEAD', '--', ...STATE_DIRS.map((dir) => `${dir}/active.json`))) || null;
   const target = releaseTarget(project, route);
-  const pushTip = pushRef === target.ref ? target.tip : pushRef && tipOf(git, pushRef);
+  const pushTip = !route || !pushRef ? null : pushRef === target.ref ? target.tip : tipOf(git, pushRef);
   const reached = contains(git, activation, pushTip);
-  const pushed = !pushTip ? 'no upstream' : reached === null ? 'unknown' : reached ? 'pushed' : 'not pushed';
+  const pushed = !pushRef ? 'no upstream' : reached === null ? 'unknown' : reached ? 'pushed' : 'not pushed';
   target.containsActivation = pushTip === target.tip ? reached : contains(git, activation, target.tip);
   const next = target.unavailable ? verifyTarget(target)
     : !committed || !target.containsActivation || target.release !== id
       ? `ask the coordinator to compare the activation with ${target.name} before updating it` : null;
-  return { id, branch, upstream, pushBranch, committed, saved, activation, pushed, target, next };
+  return { id, branch, detached: head.status === 1, upstream, pushBranch, pushTip, committed, saved, activation, pushed, target, next };
 }
 
-export function comparisonLine({ id, branch, upstream, pushBranch, committed, saved, pushed, target, next }) {
-  const work = `${branch ?? 'detached HEAD'} ${id} (${committed ? 'committed' : 'uncommitted'}`;
-  const up = upstream && upstream !== pushBranch ? `, upstream ${upstream}` : '';
+export function comparisonLine({ id, branch, detached, upstream, pushBranch, committed, saved, pushed, target, next }) {
+  const here = branch ?? (detached ? 'detached HEAD' : 'branch unknown');
+  const state = committed === null ? 'commit unknown' : committed ? 'committed' : 'uncommitted';
+  const work = `${here} ${id} (${state}`;
+  const up = upstream && (!saved || upstream !== pushBranch) ? `, upstream ${upstream}` : '';
   const push = saved ? `, ${committed ? '' : `last saved ${saved} `}${pushed}${pushBranch ? ` on ${pushBranch}` : ''}` : '';
+  if (!next && pushed === 'pushed' && pushBranch === target.name && !up && (!target.defaultBranch || target.defaultBranch === target.branch)) {
+    return `${work}, pushed). Default task has the same release on ${target.name} (cached ${target.tip.slice(0, 10)})`;
+  }
   const base = target.name ? `${target.name} ${target.release ?? 'unknown'}${target.tip ? ` at ${target.tip.slice(0, 10)}` : ''}` : '';
   const reason = target.unavailable ?? (target.containsActivation === false ? 'activation absent' : target.containsActivation === null ? 'activation ancestry unknown' : '');
   const head = target.defaultBranch && target.defaultBranch !== target.branch ? `, remote default ${target.remote}/${target.defaultBranch}` : '';
-  return `${work}${up}${push}); default task (cached) ${base}${base && reason ? ', ' : ''}${reason}${head}${next ? `. Next: ${next}` : ''}`;
+  return `${work}${up}${push}). Default task (cached) ${base}${base && reason ? ', ' : ''}${reason}${head}${next ? `. Next: ${next}` : ''}`;
 }

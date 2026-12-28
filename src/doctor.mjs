@@ -359,6 +359,7 @@ export function pushState(project, id, route, comparison = releaseComparison(pro
   const { target, next } = comparison;
   const { name, release, fallback, unavailable } = target;
   if (!name) {
+    if (!target.remote) return `${unavailable}. ${next}`;
     const local = fallback ? `; local fallback ${fallback.name} has ${fallback.release ?? 'no readable ledger'}` : '';
     return unavailable + local;
   }

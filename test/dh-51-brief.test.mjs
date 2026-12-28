@@ -536,7 +536,14 @@ describe('hb brief: the whole project', () => {
     importCommits(project, target, [{ files: { '.harness/active.json': '{"release":"rel-C"}' } }]);
     assert.match(releaseOf(project).target.unavailable, /disagree/);
     git(project, 'update-ref', target, b);
-    assert.equal(releaseOf(project).target.containsActivation, true);
+    const caughtUp = releaseOf(project);
+    assert.deepEqual([caughtUp.target.release, caughtUp.target.containsActivation, caughtUp.next], ['rel-B', true, null]);
+    writeJsonFile(project, 'harness.json', { workflowRemote: 'missing-private' });
+    const unknown = releaseOf(project);
+    assert.match(unknown.target.unavailable, /workflow route/);
+    assert.equal(unknown.pushed, 'unknown');
+    assert.equal(unknown.target.release, undefined);
+    writeJsonFile(project, 'harness.json', {});
     setActive(project, 'rel-C');
     assert.match(briefText(brief(project, { fetch: false, now: NOW, archon: emptyArchon })), /rel-C.*uncommitted.*rel-B.*pushed/);
     assert.equal(releaseOf(project).committed, false);

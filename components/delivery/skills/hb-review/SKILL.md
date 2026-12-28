@@ -53,21 +53,20 @@ hb task record <id> review --file review.json --as <you>
 
 ## Worked example
 
-APP-3 adds a retry to `hb deliver`. Its status names the batch baseline `4f1c...`, the `base` below; the head of `origin/hb/task/APP-3` is `9a7e...`. The change pushes and then writes a journal line. The question about a crash between two steps finds the defect. `review.json`:
+APP-3 adds a retry to `hb deliver`. In `review.json`, use the batch baseline from `hb task status` and the head you reviewed.
 
 ```json
 { "base": "4f1c...", "head": "9a7e...", "findings": [
   { "id": "F1", "severity": "blocker", "text": "src/deliver.mjs:212 pushes before the journal records the attempt; a crash between them makes a rerun push a second time. Record first, push second, and test a rerun after the push." } ] }
 ```
 
-`hb task record APP-3 review --file review.json --as claude:reviewer-1` prints these lines before the next step.
-
-```text
+```console
+$ hb task record APP-3 review --file review.json --as claude:reviewer-1
 recorded review for APP-3
 receipt: receipts/APP-3/20261228T095323249Z-review-c9a4a021.json
 ```
 
-Pass the path after `receipt:` and the finding ID `F1` to the coordinator. With `--json`, read the path from `receipt`.
+The path appears after `receipt:` before the next step. With `--json`, read `receipt`. Give the coordinator that path and `F1`.
 
 ## Refusals and gates you will meet
 

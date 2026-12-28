@@ -218,7 +218,8 @@ export async function collectLeaks(dir) {
 // V8 already knows the test file's destination. Stage its descendants separately so a killed
 // child cannot leave a partial file in the directory Node merges after the test files exit.
 function stageChildCoverage(raw) {
-  const dir = fs.mkdtempSync(path.join(raw, 'children-'));
+  // Node copies every entry in raw as a file when a parent collects coverage. The run removes this sibling after leak collection.
+  const dir = fs.mkdtempSync(path.join(path.dirname(raw), 'children-'));
   process.env.NODE_V8_COVERAGE = dir;
   process.once('exit', () => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

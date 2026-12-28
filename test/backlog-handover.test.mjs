@@ -237,6 +237,11 @@ test('open confirmation refuses changed authorization, selectors or reviewed sta
     assert.equal(ledgerTip(remote), tip);
   };
   const { token } = preview(p, args);
+  const malformed = openArgs();
+  fs.writeFileSync(malformed.at(-1), 'Private decision text');
+  const error = task(p, [...malformed, '--dry-run'], { as: next, fail: true });
+  assert.match(error, /authorization.*JSON/);
+  assert.doesNotMatch(error, /Private/);
   stale(args);
   stale([...args, '--confirm']);
   stale([...args, '--confirm', 'f'.repeat(64)]);

@@ -254,7 +254,13 @@ export default {
     const invalid = (message) => refuse(message + (open ? '. Preview again with hb task handover open --authorization FILE --as AGENT --dry-run' : ''));
     if (!open && (opts._.includes('open') || opts.confirm !== undefined)) throw refuse('only handover open takes --confirm, and open must be the only selector');
     if (open && (opts.dryRun ? opts.confirm !== undefined : !opts.confirm)) throw invalid('use either --dry-run or --confirm TOKEN');
-    const authorization = readJson(opts.authorization, 'authorization');
+    let authorization;
+    try { authorization = readJson(opts.authorization, 'authorization'); }
+    catch (error) {
+      // JSON.parse can quote part of the private decision in its diagnostic.
+      if (!open) throw error;
+      throw invalid(error.code ? error.message : '--authorization needs a valid JSON file');
+    }
     const problems = authorizationProblems(authorization);
     if (problems.length) throw invalid(problems.join('; '));
     if (open !== isOpenSelection(authorization.tasks)) throw invalid('handover open requires tasks: ["open"] in the authorization and vice versa');

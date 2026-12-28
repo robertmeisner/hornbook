@@ -280,32 +280,44 @@ test('only tasks finished on both sides can omit missing evidence', () => {
   assert.equal(patches.size, 0);
 });
 
-test('recursive evidence stays with the dependency in either traversal order', () => {
+test('recursive evidence stays with the dependency or start hold target in either traversal order', () => {
   const { project: p } = fixtures.at('VERIFY');
   const { refs, commit } = ledgerInputs(p);
   const snap = readLedger(p, commit, null);
   const order = new Map(snap.order.map(([file, index, commit]) => [file, { index, commit }]));
   const [file, text] = taskFile('DH-2');
   const files = new Map(snap.files.map(([name, , content]) => [name, content]));
-  files.set(file, text.replace('dependencies: []', 'dependencies: [DH-1]'));
   files.set(...receiptFile('DH-2', 'migrated', 'claude:coord', 1, { legacyStage: 'READY', history: 'approved' }));
   files.set(...receiptFile('DH-1', 'recheck', 'claude:reviewer', 2, { subject: 'code', head: 'f'.repeat(40), findings: [] }, 'reviewer'));
-  const results = [];
-  for (const closed of ['DH-2', 'DH-1']) {
-    const close = receiptFile(closed, 'close', 'human:robert', 3, { kind: 'obsolete', reason: 'superseded' }, 'po');
-    const model = state.buildModel(new Map([...files, close]), order);
+  const missing = [['DH-1', 'VERIFY', 'history unavailable']];
+  for (const [closed, hold, expected, ownRecheck] of [
+    ['DH-2', false, missing], ['DH-1', false, []],
+    ['DH-1', true, []], [null, true, missing],
+    ['DH-1', true, [['DH-2', 'READY', 'history unavailable']], true],
+  ]) {
+    const snapshot = new Map(files);
+    snapshot.set(file, hold ? text : text.replace('dependencies: []', 'dependencies: [DH-1]'));
+    if (hold) snapshot.set(...receiptFile('DH-2', 'start-hold', 'claude:coord', 3, { reason: 'wait', until: 'DH-1' }));
+    if (closed) snapshot.set(...receiptFile(closed, 'close', 'human:robert', 4, { kind: 'obsolete', reason: 'superseded' }, 'po'));
+    if (ownRecheck) snapshot.set(...receiptFile('DH-2', 'recheck', 'claude:reviewer', 5, { subject: 'code', head: 'e'.repeat(40), findings: [] }, 'reviewer'));
+    const model = state.buildModel(snapshot, order);
     assert.deepEqual(model.errors, []);
-    model.refs = refs;
+    model.refs = new Map(refs);
+    if (ownRecheck) model.refs.set('refs/remotes/origin/hb/task/DH-2', refs.get('refs/remotes/origin/main'));
     for (const reverse of [false, true]) {
       if (reverse) model.tasks = new Map([...model.tasks].reverse());
       model.ask = state.asker(p);
       const tasks = deriveFacts(state, model, p, true);
-      assert.equal(tasks.get(closed).facts.stage, 'CLOSED');
-      results.push(compareTasks(p, tasks, tasks, new Set()).gaps.map(g => [g.id, g.before.stage, g.reason]));
+      if (closed) assert.equal(tasks.get(closed).facts.stage, 'CLOSED');
+      if (hold) {
+        const { stage, startHold } = tasks.get('DH-2').facts;
+        assert.equal(stage, 'READY');
+        assert.equal(startHold?.until ?? null, closed ? null : 'DH-1');
+      }
+      const { gaps } = compareTasks(p, tasks, tasks, new Set());
+      assert.deepEqual(gaps.map(g => [g.id, g.before.stage, g.reason]), expected, JSON.stringify({ closed, hold, reverse, ownRecheck }));
     }
   }
-  const missing = [['DH-1', 'VERIFY', 'history unavailable']];
-  assert.deepEqual(results, [missing, missing, [], []]);
 });
 
 test('a candidate must have been activated on the first-parent line before import', async () => {

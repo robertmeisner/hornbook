@@ -14,7 +14,7 @@ const optional = (a) => a === undefined ? [] : list(a);
 const time = (s) => checked(s, typeof s === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(s));
 const hold = (h) => h == null ? null : { at: time(h.at), by: token(h.by), until: h.until == null ? null : token(h.until) };
 
-function taskFacts(state, model, id, d) {
+function taskFacts(id, d, valid) {
   checked(d.stage, typeof d.stage === 'string' && Object.hasOwn(STAGE, d.stage));
   checked(d, d.id === id && Object.hasOwn(d, 'claim') && d.inputs && typeof d.inputs === 'object');
   const tip = d.inputs.taskBranch;
@@ -34,7 +34,7 @@ function taskFacts(state, model, id, d) {
   const blocking = new Set([...list(d.open.task), ...list(d.open.code), ...owed].map(f => ref(f.receipt, f.finding)));
   const advice = new Set(optional(d.advice).map(f => ref(f.receipt, f.id)));
   // As in the findings command, only this reader's counted reviews and code rechecks establish code advice.
-  if (state.countedReceipts) for (const r of state.countedReceipts(model, id).valid) {
+  for (const r of valid) {
     if (r.type !== 'review' && !(r.type === 'recheck' && r.subject === 'code')) continue;
     for (const f of [...optional(r.advice), ...optional(r.findings).filter(f => f.severity !== 'blocker')]) advice.add(ref(r.file, f.id));
   }
@@ -69,7 +69,18 @@ export function deriveFacts(state, model, repo, trackPatches) {
     stack = new Set();
     try {
       const d = state.deriveTask(model, id, { repo, memo, stack });
-      Object.assign(task, taskFacts(state, model, id, d));
+      const valid = state.countedReceipts ? state.countedReceipts(model, id).valid : [];
+      Object.assign(task, taskFacts(id, d, valid));
+      const start = valid.findLast(r => r.type === 'start-hold');
+      if (start?.until && !start.cleared && start.until !== id && tasks.has(start.until) && ['REFINING', 'READY'].includes(d.stage)) {
+        // Hold checks copy the stack. Keep the original verdict and replay only this task's queries with the target already on the stack.
+        const local = new Map(memo);
+        local.delete(id);
+        task.commits.clear();
+        task.patches?.clear();
+        stack = new Set([start.until]);
+        state.deriveTask(model, id, { repo, memo: local, stack });
+      }
       for (const tip of [d.inputs.taskBranch, d.inputs.integration, d.reviewedHead, d.batchBaseline]) if (isId(tip)) task.commits.add(tip);
     } catch { task.facts = null; }
   }

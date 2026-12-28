@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { beginTaskAttempt } from '../src/task-launch.mjs';
 import { fixtures, git, importCommits, ledgerTip, link, makeReady, refine, run, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { armRace, second } from './backlog-optimisation-helpers.mjs';
@@ -147,6 +149,8 @@ test('linked worktree reads primary paused groom and leaves an unnamed launch in
   assert.equal(fs.readFileSync(attempt.file, 'utf8'), before);
   fs.writeFileSync(attempt.file, 'null');
   assert.match(preview(dir, spec).tasks[1].reason, /unknown/i);
+  fs.writeFileSync(journal, JSON.stringify({ task: 'DH-1', run: 42 }));
+  assert.match(preview(dir, spec).tasks[0].reason, /unknown/);
   fs.writeFileSync(journal, '{');
   refused(dir, p.remote, confirm(spec, plan.digest), /damaged|unknown/i);
 });
@@ -161,7 +165,7 @@ test('authority comes from each task PO or their recorded delegate', () => {
   assert.equal(apply(project, fresh, preview(project, fresh).digest, coord).commit, ledgerTip(remote));
 });
 
-test('private route checks protection and each landing permission, including before send', t => {
+test('private route checks protection and each landing permission, including before send', () => {
   const p = pair();
   refine(p.project, 'DH-2', coord, { coordinator: 'claude:other' });
   const both = manifest([coord, 'claude:other']);
@@ -186,15 +190,19 @@ test('private route checks protection and each landing permission, including bef
   destination(privateRepo, both);
   refused(dir, privateRepo, confirm(spec, plan.digest), /stale/);
   const fresh = preview(dir, spec);
-  const read = fs.readFileSync;
-  let reads = 0;
-  const hook = t.mock.method(fs, 'readFileSync', (file, ...rest) => {
-    if (String(file).endsWith('launch-DH-1.json') && ++reads === 2) git(privateRepo, 'update-ref', '-d', 'refs/heads/' + target);
-    return read(file, ...rest);
-  });
-  refused(dir, privateRepo, confirm(spec, fresh.digest), /unknown|stale/);
-  hook.mock.restore();
-  assert.ok(reads >= 2);
+  // Lose the destination after the local ledger commit is built, before its push.
+  let built = false;
+  setGitSpawn({ spawn(command, words, options, start) {
+    const result = spawnSync(start.command, start.args, { ...options, windowsHide: true });
+    if (words[0] === 'fast-import' && result.status === 0) {
+      git(privateRepo, 'update-ref', '-d', 'refs/heads/' + target);
+      built = true;
+    }
+    return result;
+  } });
+  try { refused(dir, privateRepo, confirm(spec, fresh.digest), /unknown|stale/); }
+  finally { setGitSpawn(); }
+  assert.ok(built);
   destination(privateRepo, both);
   assert.equal(apply(dir, spec, preview(dir, spec).digest).commit, ledgerTip(privateRepo));
 });
@@ -203,13 +211,15 @@ test('contention or a different selection invalidates the plan with no partial m
   const p = pair(), { project, remote } = p;
   const rev = ledgerTip(remote), spec = args(rev);
   const { digest } = preview(project, spec);
-  for (const ids of [[], ['*'], ['DH-99']]) refused(project, remote, args(rev, ids), /task|selection/);
+  for (const ids of [[], ['*'], ['DH-99']]) refused(project, remote, args(rev, ids), /select distinct task IDs|no task DH-99/);
   refused(project, remote, spec.slice(0, -2), /expect-ledger/);
   refused(project, remote, [...spec, '--to', 'main'], /different/);
   refused(project, remote, [...spec, '--to', 'bad branch'], /branch/);
   refused(project, remote, [...spec, '--confirm', digest], /reason/);
   refused(project, remote, confirm(args(rev, ['DH-1']), digest), /stale/);
-  task(project, [...confirm(spec, digest), '--dry-run'], { as: po });
+  const dry = task(project, [...confirm(spec, digest), '--dry-run'], { as: po });
+  assert.equal(dry.dryRun, true);
+  assert.equal(dry.receipts.length, 4);
   assert.equal(ledgerTip(remote), rev);
   armRace(second(p, 'winner'), p, ['lesson', 'Winner edit', '--task', 'DH-1', '--as', coord]);
   assert.match(task(project, confirm(spec, digest), { as: po, fail: true, env }), /stale.*preview/);
@@ -217,4 +227,10 @@ test('contention or a different selection invalidates the plan with no partial m
   assert.equal(git(remote, 'rev-parse', winner + '^'), rev);
   assert.match(task(project, ['show', 'DH-1', '--json'], { env }).raw, /Winner edit/);
   assert.ok(preview(project, args(winner)).tasks.every(t => t.move));
+  const settings = { integration: 'new-default', legacyIntegration: 'main', legacyRetiredHead: git(remote, 'rev-parse', 'main') };
+  const [retired] = importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': JSON.stringify(settings) } }]);
+  const row = preview(project, args(retired)).tasks[0];
+  assert.equal(row.effective, settings.integration);
+  assert.match(row.reason, /retired/);
+  assert.equal(row.move, false);
 });

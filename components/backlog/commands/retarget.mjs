@@ -25,7 +25,13 @@ function activity(ids) {
       if (e.code !== 'ENOENT') reasons.push('unknown launch state');
     }
   }
-  const { runs, intents } = runRows(readRunJournal(call.primary));
+  const rows = readRunJournal(call.primary);
+  for (const row of rows) {
+    const id = row.deliveryLaunch?.task ?? row.task;
+    if (busy.has(id) && !row.deliveryLaunch && !(typeof row.run === 'string' && row.run))
+      busy.get(id).push('unknown run state');
+  }
+  const { runs, intents } = runRows(rows);
   for (const id of intents.values()) busy.get(id)?.push('pending delivery launch');
   for (const [run, state] of runs) {
     if (state.started && !state.ended) busy.get(state.task)?.push(`run ${run} ${state.paused ? 'paused' : 'unfinished'}`);
@@ -65,9 +71,9 @@ function plan(model, { _: ids, from, to, expectLedger }) {
   if (model.commit !== expectLedger) throw new Error('stale ledger, preview again with the current revision');
   if (model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
   const cards = ids.map(id => task(model, id));
-  const busy = activity(ids);
   const holders = pathHolders(model), { exclusive } = parallelSettings(model.hb);
   const dest = destination(to);
+  const busy = activity(ids);
   const tasks = cards.map(({ id, version, meta }) => {
     const { baseline, integration, dependencies = [] } = meta;
     const { stage, roles, condition, paused, startHold, groomHold } = model.derived(id);
@@ -94,10 +100,14 @@ function plan(model, { _: ids, from, to, expectLedger }) {
     const proposed = move ? { baseline: baseline === from ? to : baseline, integration: to } : null;
     const leads = move ? [...roles.coordinator.actors, ...roles.po.actors] : [];
     const lander = dest.actors?.find(a => !a.startsWith('pool:') && leads.includes(a));
-    const blocker = move && (dest.error || (liveBranch(model.hb, to) !== to ? 'retired destination' : !lander && 'no eligible lander'));
+    let blocker = null;
+    if (move) {
+      if (liveBranch(model.hb, to) !== to) blocker = 'retired destination';
+      else if (!lander) blocker = dest.error ?? 'no eligible lander';
+    }
     const reason = move ? (stage === 'IDEA' ? 'await selection' : 'fresh review and PO approval required') : reasons.join(', ');
     return { id, version, stage, stored: { baseline, integration }, effective, proposed, nextStage, move, reason,
-      dependencies, conflicts, claim, runs, groomHold, startHold, paused, lander, blocker: blocker || null };
+      dependencies, conflicts, claim, runs, groomHold, startHold, paused, lander, blocker };
   });
   const report = { ledger: model.commit, from, to, remote: call.route.alias, destinationTip: dest.tip ?? null, tasks };
   return { ...report, digest: sha256(JSON.stringify(report)) };
@@ -162,7 +172,7 @@ export default {
     const result = write(opts, actor, model => {
       report = checked(model);
       const moves = report.tasks.filter(t => t.move);
-      if (!moves.length && !opts.dryRun) return null;
+      if (!moves.length) return null;
       return {
         message: `Retarget ${moves.map(t => t.id).join(', ')} from ${from} to ${to}`,
         changes: moves.flatMap(row => changesFor(model, row, actor, reason)),
@@ -170,10 +180,9 @@ export default {
           for (const row of moves) if (after.derived(row.id).stage !== row.nextStage) throw new Error(`unexpected stage for ${row.id}`);
         },
         beforeSend: () => checked(model),
-        preview: report,
       };
     });
-    if (!opts.dryRun && !result.unchanged) report.commit = result.commit;
+    if (!result.unchanged) report.commit = result.commit;
     print(opts, report, describe);
   },
 };

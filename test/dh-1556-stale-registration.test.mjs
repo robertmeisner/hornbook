@@ -63,7 +63,7 @@ function report(projects, { relocation = () => PARTS, project = CHECKOUT } = {})
 const version = '0.20.2';
 const main = path.join(TEST_TMP, "team's new checkout");
 const worktree = path.join(TEST_TMP, 'team worktree');
-git(TEST_TMP, 'clone', '-q', '--local', CHECKOUT, main);
+git(TEST_TMP, 'clone', '-q', '--shared', CHECKOUT, main);
 git(main, 'remote', 'remove', 'origin');
 git(main, 'worktree', 'add', '-q', '--detach', worktree);
 const old = path.join(TEST_TMP, 'old');

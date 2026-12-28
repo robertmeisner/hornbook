@@ -1430,7 +1430,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     else if (verdict) problems.push(...verdict.problems);
   }
   const steps = stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {});
-  const { nodeErrors, outputs } = nodeDiagnostics(detail.nodes ?? [], steps);
+  const { nodeErrors, outputs } = nodeDiagnostics(detail.nodes ?? [], steps, hostProfile ?? provenanceProfile);
   // A provider content-policy refusal leads the problems, so the implement-limit row below no longer reads it as tries run out (DH-1721).
   const providerRefusal = refusalOf(nodeErrors);
   if (providerRefusal) {
@@ -6420,11 +6420,11 @@ export function nodeErrorsOf(nodes) {
   return nodeDiagnostics(nodes ?? [], stepRecords(nodes ?? [])).nodeErrors;
 }
 
-function nodeDiagnostics(nodes, steps) {
+function nodeDiagnostics(nodes, steps, profile) {
   const nodeErrors = Object.fromEntries(nodes.filter((n) => n.state === 'failed' && typeof n.error === 'string' && n.error.trim())
     .map((n) => [n.nodeId, n.error]));
   const outputs = Object.fromEntries(nodes.map((n) => [n.nodeId, n.outputPreview ?? null]));
-  const raw = { steps, nodeErrors, outputs };
+  const raw = { steps, nodeErrors, outputs, profile };
   const safe = codexRefresh(raw)?.source ?? raw;
   for (const [id, error] of Object.entries(safe.nodeErrors)) safe.nodeErrors[id] = error.replace(/\s+/g, ' ').trim().slice(0, 1000);
   return safe;

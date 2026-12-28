@@ -64,7 +64,7 @@ function handedOver(project, root, po) {
   refine(project, id, PO, { po, coordinator: "''", implementer: "''" });
   const auth = writeJsonFile(root, 'authorization.json', {
     owner: PO, delegate: next, roles: ['po', 'owner', 'coordinator', 'implementer'], tasks: [id],
-    words: 'Appoint codex:next to all four roles for this task.', source: 'fixture owner instruction',
+    words: 'Appoint codex:next to all four roles for ' + id, source: 'fixture owner instruction',
   });
   task(project, ['handover', id, '--authorization', auth], { as: next });
   return id;

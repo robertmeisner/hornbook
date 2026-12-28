@@ -109,6 +109,10 @@ test('after a handover the refusals of integrating and of grooming a claimed tas
   task(project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', batch)], { as: next });
   assert.match(show(project).raw, /The larger change\./);
   assert.equal(show(project).meta.implementer, old);
+  const current = show(project);
+  batch.proposal.expectVersion = current.version;
+  batch.proposal.content = current.raw.replace(/^implementer:.*$/m, 'implementer: ' + next);
+  assert.match(refused(project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', batch)], next), /implementer/);
   // An older release's script gives no roles: the task's fields are named, as before.
   assert.equal(leadsText({ meta: { coordinator: old } }), 'coordinator (claude:coord) or PO (none)');
 });

@@ -10,6 +10,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
+import { projectIo } from '../src/pump.mjs';
 import { fixtures, snapshot } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -768,13 +769,17 @@ test('a groom of a task with no PO is refused before any model step with per-tas
   const file = path.join(project, '.harness/stub.json');
   const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
   stub.show.meta.po = ACTOR;
+  stub.show.sections.questions = '';
+  const pump = projectIo(project, ACTOR);
   const launch = () => preflightRun(project, 'hornbook-groom', '', { task: ID, actor: ACTOR });
   fs.writeFileSync(file, JSON.stringify(stub));
   assert.equal(launch().message, ID + '\nRun input: none');
+  assert.equal(pump.roles(ID).po, ACTOR);
   for (const roles of [{ po: { holder: '' } }, {}, null, { po: { holder: 1 } }]) {
     stub.show.roles = roles;
     fs.writeFileSync(file, JSON.stringify(stub));
     assert.match(refusal(launch), /has no product owner yet/);
+    assert.equal(pump.roles(ID).po, '');
   }
 });
 

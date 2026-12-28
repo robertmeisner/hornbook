@@ -244,13 +244,18 @@ const RECORD_EXAMPLES = {
 
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 
-// Why a hand-recorded grill, recheck or review would be lost on every gate, or null (DH-2701). It is checked here and not in
-// validateReceipt, which also decides whether an old receipt counts. A missing or malformed field is left to that check.
-function lostReview({ findings, verdict, coverage }) {
+const hasExplanation = (text) => typeof text === 'string' && text.trim() !== '';
+
+// Check new manual submissions here. validateReceipt also decides whether an old receipt counts.
+function lostReview(type, { findings, verdict, coverage }) {
   const list = Array.isArray(findings) ? findings.filter(Boolean) : [];
   const unknown = list.filter((f) => f.severity && unknownSeverity(f));
   const words = `${SEVERITIES.slice(0, -1).join(', ')} or ${SEVERITIES.at(-1)}`;
   if (unknown.length) return `${unknown.map((f) => `finding ${f.id} has severity ${JSON.stringify(f.severity)}`).join('; ')}; no gate counts any word but ${words}: write one of these`;
+  if (type !== 'recheck') {
+    const missing = list.find((f) => !hasExplanation(f.text));
+    if (missing) return `finding ${missing.id} needs a nonblank string in text`;
+  }
   if (approvingVerdict(verdict) || list.some((f) => f.severity === 'blocker') || (Array.isArray(coverage) && coverage.some((c) => c?.result === 'unresolved'))) return null;
   return `the verdict ${JSON.stringify(verdict)} would hold nothing back, because no finding is a blocker; mark what must change as a blocker, or write the verdict approve`;
 }
@@ -295,7 +300,7 @@ export default {
     if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} ${yours} --as <you>`, landing: `: hb task landed <id>... --on <branch> --commit <sha> ${yours} --as <coordinator>`, evidence: `: hb task evidence ${id} --file <path> --as <the coordinator, PO, owner or a delegate they recorded>`, 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
     const fields = readJson(opts.file, 'file');
-    const lost = ['grill', 'recheck', 'review'].includes(type) ? lostReview(fields) : null;
+    const lost = ['grill', 'recheck', 'review'].includes(type) ? lostReview(type, fields) : null;
     if (lost) throw refuse(`${id} ${type}: ${lost}; nothing recorded`);
     let note = '';
     let filled = false;
@@ -481,22 +486,35 @@ export default {
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
     const subject = selectSubject(d.stage, opts.subject);
-    const findings = selectionOf(d, subject).map(({ deferred, ...f }) => f);
+    const lookup = (receipt, id) => `Missing explanation. Look up #${id} in the local receipt ${model.commit}:${receipt}`;
+    // Adjudication binds text and hash even when the ledger advances between proposal and confirmation.
+    const findings = selectionOf(d, subject).map(({ deferred, ...f }) =>
+      hasExplanation(f.text) ? f : { ...f, displayText: lookup(f.receipt, f.finding) });
+    const adviceEntry = (receipt, { id, severity, text }) => ({
+      receipt, id, text: adviceText({ severity, text: hasExplanation(text) ? text : lookup(receipt, id) }),
+    });
     // Code advice: a counted code receipt's advice and every finding but its blockers, which never block (DH-1282); a
     // finding already listed (an accepted one owed repair) is not repeated.
     const listed = new Set(findings.map((f) => `${f.receipt}#${f.finding}`));
     const advice = subject === 'code'
       ? countedReceipts(model, t.id).valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
-        .flatMap((r) => [...(r.advice ?? []), ...(r.findings ?? []).filter((f) => f.severity !== 'blocker').map((f) => ({ ...f, text: adviceText(f) }))].map((f) => ({ receipt: r.file, id: f.id, text: f.text })))
+        .flatMap((r) => [
+          ...(r.advice ?? []).map(({ id, text }) => ({ receipt: r.file, id, text })),
+          ...(r.findings ?? []).filter((f) => f.severity !== 'blocker').map((f) => adviceEntry(r.file, f)),
+        ])
         .filter((f) => !listed.has(`${f.receipt}#${f.id}`))
-      : (d.advice ?? []).map(({ severity, ...f }) => f);
+      : (d.advice ?? []).map((f) => {
+        // The derived task advice already includes the severity notice. Check the original explanation first.
+        const source = unknownSeverity(f) && model.receipts.get(t.id).find((r) => r.file === f.receipt);
+        return adviceEntry(f.receipt, source ? source.findings.find((item) => item.id === f.id) : f);
+      });
     // Observations are listed with the task findings as information: they are not findings and need no disposition.
     const observations = subject === 'task' ? taskObservations(model, t.id) : [];
     const words = subject === 'task' ? wordsToPutIn(t, d) : [];
     // The list stands in double quotes, because PowerShell splits a bare a,b into two arguments.
     const exactWords = words.length ? { findings: words, command: `hb task edit ${t.id} --apply "${words.map((w) => `${w.receipt}#${w.finding}`).join(',')}" --as <actor>` } : null;
     print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings, advice, observations, ...(subject === 'task' && { exactWords }) },
-      (x) => [[...x.findings.map((e) => e.severity.padEnd(8) + ' ' + e.receipt + '#' + e.finding + ' ' + e.text), ...x.advice.map((e) => 'advice   ' + e.receipt + '#' + e.id + ' ' + e.text)].join('\n') || 'no open material ' + subject + ' findings', ...(exactWords ? [`exact words ready to go in (${words.map((w) => w.finding).join(", ")}): ${exactWords.command}`] : []), ...observationLines(x.observations)].join('\n'));
+      (x) => [[...x.findings.map((e) => e.severity.padEnd(8) + ' ' + e.receipt + '#' + e.finding + ' ' + (e.displayText ?? e.text)), ...x.advice.map((e) => 'advice   ' + e.receipt + '#' + e.id + ' ' + e.text)].join('\n') || 'no open material ' + subject + ' findings', ...(exactWords ? [`exact words ready to go in (${words.map((w) => w.finding).join(", ")}): ${exactWords.command}`] : []), ...observationLines(x.observations)].join('\n'));
   },
 
   // Asks Jev for a second opinion on the open findings or on acceptance. It advises and writes nothing.

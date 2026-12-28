@@ -61,7 +61,7 @@ const READS = {
   'integration-fence': [0, 'base attempt'], 'integration-check': [1, 'base head batch'], evidence: [1, 'file show'],
   // closing
   close: [ANY, 'kind reason of'], reopen: [ANY, 'channel'], accept: [1, `batch expectVersion expectVerify expectIntegrated channel scope residuals ${DECIDED}`],
-  'backfill-acceptance': [0, ''], reject: [1, `to reason channel ${DECIDED}`], handover: [ANY, 'authorization'],
+  'backfill-acceptance': [0, ''], reject: [1, `to reason channel ${DECIDED}`], handover: [ANY, 'authorization confirm'],
   'appoint-coordinator': [1, 'delegate channel'], delegate: [1, `role delegate channel ${DECIDED}`],
   // reading
   reads: [0, ''], brief: [0, 'short'], start: [0, ''], 'next-step': [ANY, ''], list: [0, 'closed all status'], sizes: [0, 'counts'], report: [0, 'since'],

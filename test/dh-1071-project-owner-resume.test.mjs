@@ -45,16 +45,16 @@ test("the project's human owner lifts an agent-owned pause by their own command 
 });
 
 test('open authority stays on the handed tasks, even without a human owner default', () => {
-  const { project: p } = fixtures.tasks(1);
+  const p = fixtures.tasks(1);
   const person = 'human:robert', as = 'claude:coord';
-  task(p, ['role-default', 'coordinator=' + as], { as: person });
-  handover({ project: p }, { ids: ['open'], roles: ['po', 'owner'] });
-  assert.equal(task(p, ['show', 'DH-1', '--json']).roles.owner.holder, as);
+  task(p.project, ['role-default', 'coordinator=' + as], { as: person });
+  handover(p, { ids: ['open'], roles: ['po', 'owner'] });
+  assert.equal(task(p.project, ['show', 'DH-1', '--json']).roles.owner.holder, as);
   assertRefused(refused(p, ['role-default', 'po=codex:new', '--person', person, '--words', 'Move PO to codex:new', '--source', 'chat'], as), /limit \(b\).*none named/);
-  task(p, ['new', 'Later work'], { as });
-  refine(p, 'DH-2', as, { po: as, owner: as, coordinator: as });
-  for (const id of ['DH-1', 'DH-2']) task(p, ['pause', id, '--reason', 'hold'], { as });
-  task(p, resumeArgs('DH-1'), { as: person });
+  task(p.project, ['new', 'Later work'], { as });
+  refine(p.project, 'DH-2', person, { po: as, owner: as, coordinator: as });
+  for (const id of ['DH-1', 'DH-2']) task(p.project, ['pause', id, '--reason', 'hold'], { as });
+  task(p.project, resumeArgs('DH-1'), { as: person });
   assertRefused(refused(p, resumeArgs('DH-2'), person), /may not resume/);
   assert.equal(condition(p, 'DH-2'), 'PAUSED');
 });

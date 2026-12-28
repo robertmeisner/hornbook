@@ -266,6 +266,7 @@ test('a different active claimant alone invalidates confirmation, as does a new 
   for (const change of [
     () => {
       task(p, ['release', 'DH-1', '--reason', 'restart'], { as: old });
+      task(p, ['ready', 'DH-1', '--channel', 'readmit'], { as: 'human:robert' });
       task(p, ['claim', 'DH-1'], { as: 'codex:w2' });
     },
     () => task(p, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'codex:other', '--channel', 'chat'], { as: 'human:robert' }),
@@ -290,8 +291,9 @@ test('open confirmation rechecks the selection after losing the first push', () 
   let competing;
   const result = withFirstPush((spec) => {
     importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { 'tasks/dh-3 - Concurrent.md': raw } }]);
-    competing = ledgerTip(p.remote);
-    return lostLock(other, spec);
+    const rejection = lostLock(other, spec);
+    competing = rejection.moved;
+    return rejection;
   }, () => confirm(p.project, args, token));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /--dry-run/);

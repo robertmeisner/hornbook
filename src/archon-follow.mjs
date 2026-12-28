@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
-import { failure, oneLine, registeredProject, refusal, startReason, workflowArgs } from './archon-cli.mjs';
+import { failure, oneLine, registeredProject, refusal, startReason, STORAGE_HINT, workflowArgs } from './archon-cli.mjs';
 
 delete process.env.BUN_BE_BUN;
 const [bin, version, ...args] = process.argv.slice(2);
@@ -44,7 +44,8 @@ async function preparedRun(receiptId) {
       throw new Error('Archon did not confirm the requested start receipt');
     const { disposition, refusal: rejected } = receipt.bindings[0];
     if (rejected || disposition?.status === 'refused') {
-      console.error('Archon refused: ' + (startReason(rejected?.reason ?? disposition?.reason) || 'unknown'));
+      const reason = startReason(rejected?.reason ?? disposition?.reason) || 'unknown';
+      console.error('Archon refused: ' + (reason === STORAGE_HINT ? 'EXDEV: ' + reason : reason));
       process.exit(2);
     }
     if (disposition?.status === 'admitted') return disposition.runId;

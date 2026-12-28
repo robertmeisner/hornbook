@@ -3781,11 +3781,13 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const engine = { home: plain.ARCHON_HOME, bin };
   // DH-1731: this process waits for the Archon process, so it owns the run's temp folder in memory and removes it below.
   let memory = null;
+  let splitStorage = false;
   try {
     memory = memoryTmpFor(project);
     return await withArchonHome(engine, startRun);
   } catch (e) {
     if (launch) await withArchonHome(engine, () => settleFailedLaunch(project, launch, workflow, e));
+    if (splitStorage && e.code === 'ambiguous-launch') e.message = appendAdvice(e.message, STORAGE_HINT);
     throw e;
   } finally {
     removeTempDir(memory?.dir);
@@ -3867,7 +3869,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       named(result.row.id);
     }
   };
-  let refused, splitStorage = false;
+  let refused;
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],

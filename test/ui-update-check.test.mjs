@@ -170,7 +170,7 @@ test('safe: one credential-free bounded https ls-remote', async (t) => {
     if (!emptyConfig) {
       emptyConfig = options.env.GIT_CONFIG_GLOBAL;
       assert.ok(emptyConfig);
-      const config = spawnSync(file, ['config', '--global', '--list'], { ...options, encoding: 'utf8' });
+      const config = spawnSync(file, ['config', '--global', '--list'], { ...options, encoding: 'utf8', windowsHide: true });
       assert.equal(config.status, 0, config.error?.message ?? config.stderr);
       assert.equal(config.stdout, '');
     } else assert.equal(options.env.GIT_CONFIG_GLOBAL, emptyConfig);

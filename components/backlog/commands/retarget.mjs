@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, isId } from '../lib/cache.mjs';
 import { parseTask, setField, sha256, taskVersion } from '../lib/format.mjs';
-import { parallelSettings, pathHolders, runRows } from '../lib/groom.mjs';
+import { expectedChildren, parallelSettings, pathHolders, runRows } from '../lib/groom.mjs';
 import { landers } from '../lib/landing-gap.mjs';
 import { BRANCH, fetchLedger, git } from '../lib/ledger.mjs';
 import { checkMergeSuffix } from '../lib/merge-suffix.mjs';
-import { MANIFEST_NAMES } from '../lib/names.mjs';
+import { MANIFEST_NAMES, statePath } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
-import { liveBranch, makeActor } from '../lib/state.mjs';
+import { lastGroomSplit } from '../lib/split.mjs';
+import { countedReceipts, liveBranch, makeActor, versionContinues } from '../lib/state.mjs';
 import { ownershipOverlap } from './editing.mjs';
 import { assertTaskTarget, call, decides, LEDGER_COMMIT, listedHeads, load, newReceipt, print, remoteGit, task, write } from '../task.mjs';
 
@@ -91,7 +92,11 @@ function plan(model, { _: ids, from, to, expectLedger }) {
   const heads = remote.ok ? listedHeads(remote.out) : new Map();
   const dest = destination(to, heads);
   const busy = activity(ids);
-  const tasks = cards.map(({ id, version, meta }) => {
+  const runsFile = statePath(call.primary, 'runs.jsonl');
+  let journal;
+  const read = () => (journal ??= fs.readFileSync(runsFile, 'utf8'));
+  const tasks = cards.map(card => {
+    const { id, version, meta } = card;
     const { baseline, integration, dependencies = [] } = meta;
     const derived = model.derived(id);
     const { stage, roles, condition, paused, startHold, groomHold } = derived;
@@ -102,7 +107,8 @@ function plan(model, { _: ids, from, to, expectLedger }) {
     if (effective !== integration) reasons.push(`retired target ${integration}`);
     else if (integration === to) reasons.push('already targeted');
     else if (integration !== from) reasons.push('different source');
-    if (model.children.has(id)) reasons.push('parent');
+    if (model.children.has(id) || expectedChildren(card) ||
+        lastGroomSplit(countedReceipts(model, id).valid, id, version, runsFile, read)) reasons.push('parent');
     if (!['IDEA', 'REFINING', 'READY'].includes(stage)) reasons.push(stage);
     if (groomHold) reasons.push(`groom-hold ${groomHold.reason}`);
     if (startHold) reasons.push(`start-hold ${startHold.reason}`);
@@ -156,7 +162,13 @@ function changesFor(model, row, actor, reason) {
   const draft = { taskVersion: taskVersion(parseTask(text)) };
   const changes = [[card.file, text]];
   if (stage === 'IDEA') Object.assign(draft, { filed: true, reason });
-  else changes.push(newReceipt('scope-change', id, { reason, regrill: true }, actor, 'po'));
+  else {
+    changes.push(newReceipt('scope-change', id, { reason, regrill: true }, actor, 'po'));
+    // A regrill leaves lane selections intact, even when a return move restores an old version.
+    const lane = countedReceipts(model, id).valid.findLast(r => r.type === 'fast-lane' && versionContinues(model, id, r.taskVersion, draft.taskVersion));
+    if (lane?.attestation === 'observable')
+      changes.push(newReceipt('fast-lane', id, { taskVersion: draft.taskVersion, attestation: 'full' }, actor, 'po'));
+  }
   changes.push(newReceipt('draft', id, draft, actor, 'drafter'));
   return changes;
 }

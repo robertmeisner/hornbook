@@ -92,16 +92,17 @@ test('profile account: the run environment carries the selected account, never t
   assert.equal(launch.env.CODEX_HOME, selected);
   const calls = stand.calls();
   const logins = [], directories = [];
-  const spawn = cp.spawnSync;
-  t.mock.method(cp, 'spawnSync', (cmd, args, opts) => {
-    if (!['claude', 'codex'].includes(cmd)) return spawn(cmd, args, opts);
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(cmd, args, opts) {
+    if (!['claude', 'codex'].includes(cmd)) return original.call(this, cmd, args, opts);
+    assert.equal(opts.windowsHide, true);
     logins.push([cmd, args, opts.env.CODEX_HOME]);
     return cmd === 'codex' && opts.env.CODEX_HOME === selected
       ? { status: 0, stdout: '', stderr: 'Logged in using ChatGPT' }
       : { status: 1, stdout: '', stderr: 'Not logged in' };
-  });
+  };
+  t.after(() => { cp.spawnSync = original; syncBuiltinESMExports(); });
   syncBuiltinESMExports();
-  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   const access = fs.accessSync;
   t.mock.method(fs, 'accessSync', (dir, mode) => {
     if (mode & fs.constants.W_OK) directories.push(dir);

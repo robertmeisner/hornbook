@@ -118,8 +118,8 @@ test('documented private setup, delivery, activation and landing keep every Horn
   const release = activeOf(s).release;
   assert.equal(release, 'shop-1.0.1');
   commitSetup(s, upgraded.stdout, 'Activate shop-1.0.1');
-  git(s.project, 'checkout', '-qb', 'work');
-  git(s.project, 'push', '-q', REMOTE, 'work');
+  git(s.project, 'checkout', '-qb', 'hb/work');
+  git(s.project, 'push', '-q', REMOTE, 'hb/work');
   git(s.project, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   const work = JSON.parse(ok(hb(s, ['brief', '--json', '--as', COORD])).stdout).release;
   assert.equal(work.pushed, 'pushed');

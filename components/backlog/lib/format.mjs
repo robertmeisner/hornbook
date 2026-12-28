@@ -206,6 +206,8 @@ function parseList(body) {
     .map(([, mark, text]) => ({ checked: mark !== ' ', text: text.trim() }));
 }
 
+export const REQUIRED_ROLES = ['po', 'coordinator', 'implementer'];
+
 // Only a reader that omits the role projection needs the original fields.
 export function shownHolder({ roles, meta }, role) {
   const name = roles === undefined ? meta?.[role] : roles?.[role]?.holder;

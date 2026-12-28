@@ -664,7 +664,7 @@ export default {
         if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
         // Every problem in one line, so one pass fixes the card: a choice made before the fields are filled is dropped
         // when they are, since filling them makes a new task version (DH-2149).
-        const empty = fastLaneEmptyFields(t);
+        const empty = fastLaneEmptyFields(t, status.roles);
         const problems = [fastLaneCriteriaProblem(t, settings.maxCriteria), empty.length && `required fields are empty: ${empty.join(', ')}`, fastLaneHarnessProblem(t, call.project)].filter(Boolean);
         if (problems.length) throw refuse(problems.join('; ') + (empty.length ? `; fill them, save the task with hb task save ${id}, then run this command again` : ''));
       }

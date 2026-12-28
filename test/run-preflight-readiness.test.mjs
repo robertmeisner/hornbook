@@ -121,9 +121,21 @@ const ESTIMATE = {
   workflows: { demo: { runs: 3, seconds: 930, usd: 7.33 }, solo: { runs: 1, seconds: 60, usd: 1.5 } },
   classes: { S: { tasks: 20, seconds: 1860, usd: 7.33 } },
 };
-const TASK_STUB = "console.log(JSON.stringify({ size: { class: 'S' } }));\n";
+function stubShow(w, data) {
+  const calls = path.join(w.root, 'calls');
+  writeFile(path.join(w.project, '.harness/bin/task.mjs'), `
+    import fs from 'node:fs';
+    import assert from 'node:assert/strict';
+    fs.appendFileSync(${JSON.stringify(calls)}, 'show\\n');
+    assert.deepEqual(process.argv.slice(2), ['show', 'DH-1', '--json']);
+    console.log(JSON.stringify(${JSON.stringify({ id: 'DH-1', size: { class: 'S' }, ...data })}));
+  `);
+  return calls;
+}
 
-function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['codex'], taskStub = false, limits } = {}) {
+const role = (holder, proof = null) => ({ holder, actors: [holder], via: { [holder]: proof } });
+
+function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['codex'], limits } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'preflight-'));
   const project = path.join(root, 'project');
   const home = path.join(root, 'home');
@@ -133,7 +145,6 @@ function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['code
   writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
   if (limits) writeJson(path.join(project, `.harness/releases/${RELEASE}`, LIMITS_FILE), limits);
   writeFile(path.join(project, '.archon/workflows/hornbook/demo/demo.yaml'), yaml);
-  if (taskStub) writeFile(path.join(project, '.harness/bin/task.mjs'), TASK_STUB);
   return { root, project, home, release };
 }
 
@@ -145,6 +156,7 @@ const original = cp.spawnSync;
 cp.spawnSync = function spawnSync(file, args, options) {
   if ((file === 'claude' && args.join(' ') === 'auth status') ||
       (file === 'codex' && args.join(' ') === 'login status')) {
+    if (process.env.HB_TEST_SIGNED_IN) return { status: 0, stdout: file === 'claude' ? '{"loggedIn":true}' : 'Logged in', stderr: '' };
     return { status: 1, stdout: '', stderr: '' };
   }
   return original.call(this, file, args, options);
@@ -191,6 +203,33 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   assert.ok(absent.lines.includes('unmet: Claude login is missing; run claude auth login'));
   assert.ok(absent.lines.includes('unmet: Codex login is missing; run codex login'));
   assert.ok(absent.lines.includes('unmet: DEEPSEEK_API_KEY is missing; set DEEPSEEK_API_KEY in the environment, not in a file'));
+
+  const roles = {
+    coordinator: role('codex:lead'),
+    po: { holder: 'human:po', actors: ['human:po', 'codex:delegate'], via: { 'human:po': null, 'codex:delegate': 'receipts/DH-1/20260101T000000000Z-delegation-abcd1234.json' } },
+    owner: role('claude:owner'), implementer: role('pool:agents'),
+  };
+  const roleSources = {
+    coordinator: { source: 'flag', value: 'codex:lead' }, po: { source: 'flag', value: 'human:po' },
+    owner: { source: 'default', value: 'claude:owner' }, implementer: { source: 'default', value: 'pool:agents' },
+  };
+  const calls = stubShow(w, { roles, roleSources });
+  const result = cli(w, ['demo', '--task', 'DH-1', '--as', 'human:test', '--no-worktree', '--preflight', '--json'], {
+    HOME: w.home, USERPROFILE: w.home, CODEX_HOME: path.join(w.home, '.codex'), CLAUDE_CONFIG_DIR: path.join(w.home, '.claude'),
+    HB_TEST_SIGNED_IN: '1', DEEPSEEK_API_KEY: 'test-key',
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.ok, true);
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'show\n');
+  const steps = (r) => r.lines.filter((l) => l.startsWith('step '));
+  assert.deepEqual(steps(report), steps(ready));
+  const output = report.lines.join('\n');
+  assert.match(output, /^coordinator: codex:lead .*--coordinator/m);
+  assert.match(output, /^product owner \(PO\): human:po .*codex:delegate.*--po/m);
+  assert.match(output, /^acceptance owner: claude:owner .*default/m);
+  assert.match(output, /^implementer: pool:agents .*default/m);
+  assert.match(output, /role hosts and step providers are independent.*hb task new --owner.*hb task role-default owner=/i);
 });
 
 test('AC 9: an unmapped release takes each step provider from the file top level', () => {
@@ -246,12 +285,23 @@ test('AC 11: the worktree statement names the default and the --no-worktree requ
 });
 
 test('AC 10: the estimate is labelled, names its source and sample, and a task preflight adds its class', () => {
-  const w = world({ yaml: UNMAPPED, estimate: ESTIMATE, taskStub: true });
+  const w = world({ yaml: UNMAPPED, estimate: ESTIMATE });
+  const calls = stubShow(w, { roles: { owner: role('claude:old') } });
   const report = preflightReport(w.project, 'demo', {});
+  assert.equal(fs.existsSync(calls), false);
   assert.ok(report.lines.includes('estimate: demo about 16m per run, about $7.33 per run (sample: 3 completed runs; source: docs/costs.md)'));
   const withTask = preflightReport(w.project, 'demo', { task: 'DH-1', actor: 'human:test' });
   assert.ok(withTask.lines.includes('preflight demo for DH-1'));
   assert.ok(withTask.lines.includes('estimate: task class S about 31m per task, about $7.33 per task over all its runs, not this run (sample: 20 tasks; source: docs/costs.md)'));
+  assert.match(withTask.lines.join('\n'), /^acceptance owner: claude:old .*origin unknown/m);
+  stubShow(w, {
+    roles: { owner: role('codex:new', 'receipts/DH-1/20260101T000000000Z-handover-abcd1234.json'), po: role('human:now') },
+    roleSources: { owner: { source: 'default', value: 'claude:old' }, po: { source: 'flag', value: 'human:first' } },
+  });
+  const moved = preflightReport(w.project, 'demo', { task: 'DH-1', actor: 'human:test' }).lines.join('\n');
+  assert.match(moved, /^acceptance owner: codex:new .*handover.*default.*claude:old/m);
+  assert.match(moved, /^product owner \(PO\): human:now .*--po.*human:first/m);
+  assert.doesNotMatch(moved, /^product owner .*handover/m);
 });
 
 test('DH-2569: the preflight of a workflow with no AI step shows no price for the run and says it uses no model', () => {

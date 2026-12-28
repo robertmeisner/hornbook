@@ -40,7 +40,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     --dry-run checks the whole build in a scratch folder, such as a project's own workflows before landing,
     and lists what setup would add, change and remove; writes nothing in the project
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
-    update pins, build, validate, replay recent runs, activate; one step; a replay difference stops it unless its fingerprint is accepted with a reason
+    refresh pins (keep external pins with --locked), build, validate and check stages. Activation also replays recent runs
+    --no-activate installs a checked candidate without replay, readiness or probes. It can write files and download tools
+  upgrade --preview [--candidate <release-id>] [--json]
+    compare active tasks offline against this hb with the project's pins, or a previously activated installed release
+    local refs can be stale. Changes, agreement and no backlog exit 0. Unavailable evidence exits 1. See hb guide updating
   release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
     in a Hornbook source checkout with its own hb or a downstream project: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
   update [component...]                 re-resolve remote versions and show the diff

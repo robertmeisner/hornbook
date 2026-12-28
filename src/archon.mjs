@@ -1,4 +1,4 @@
-import { operatorCli, refusal, refusalCode, runSelector, toolVersion, workflowArgs } from './archon-cli.mjs';
+import { operatorCli, refusal, refusalCode, runSelector, STORAGE_HINT, toolVersion, workflowArgs } from './archon-cli.mjs';
 import { piCatalog } from './pi-catalog.mjs';
 import { preflightRoles } from './preflight-roles.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
@@ -3867,7 +3867,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       named(result.row.id);
     }
   };
-  let refused;
+  let refused, splitStorage = false;
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],
@@ -3878,10 +3878,14 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         out.write(d);
         // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
         const text = carry[name] + d.toString();
-        carry[name] = text.slice(-120);
+        carry[name] = text.slice(-Math.max(120, STORAGE_HINT.length));
         // An accepted receipt can outlive the naming bound while its host holds it.
         if (operatorCli(prep.engine) && name === 'stdout' && /^hb archon pending$/m.test(text)) clearTimeout(namingBound);
-        if (operatorCli(prep.engine)) refused = text.match(/Archon refused: [\w-]+/)?.[0] ?? refused;
+        if (operatorCli(prep.engine)) {
+          refused = text.match(/Archon refused: [\w-]+/)?.[0] ?? refused;
+          // Only repeat the fixed advice. The rest of the diagnostic can contain private paths.
+          if (name === 'stderr' && text.includes(STORAGE_HINT)) splitStorage = true;
+        }
         const id = runId ? null : text.match(RUN_ID)?.[1];
         if (id) { nameRun(id); confirmVisibility(); }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -3986,14 +3990,17 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (operatorCli(prep.engine) && !runId && code === 2) {
     if (launch) launch.started = false;
     dropBranch();
-    throw new Error(refused ?? 'Archon refused the start');
+    throw new Error((refused ?? 'Archon refused the start') + (splitStorage ? ': ' + STORAGE_HINT : ''));
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
   if (!runId && id) { writeFoundRunLine(id); if (!attempt) named(id); }
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (namedError) throw namedError;
-  if (!id) { dropBranch(); throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`); }
+  if (!id) {
+    dropBranch();
+    throw new Error(appendAdvice(`cannot tell which run this was (${candidates.length} new runs); see ${log}`, splitStorage && STORAGE_HINT));
+  }
   await settle(project, id);
   await quota.done();
   if (launch) {

@@ -60,7 +60,7 @@ const REPRO = {
   'final-gate-failed': 'Run hornbook-task on a task whose final-gate command fails, for example a task whose tests fail at the final gate. The run record then has nodes["final-gate"] set to "failed", and hb reports the verdict "blocked".',
   'provider-error': 'Start a hornbook-task run whose review-r1 node stops on a provider problem: a usage or credit limit, an HTTP 429 rate limit, a content filter or a cost cap. The run record then lists that node in nodeErrors with the provider wording, and retrospective.json lists provider-error:<class> instead of final-gate-failed.',
   'review-cycle-limit': 'Run hornbook-task on a task whose review-r1, review-r2 and review-r3 nodes all complete with findings. The run record then has review-cycle set to "failed".',
-  'slow-step': 'Add three earlier rows for the workflow and node named in the cause to steps.jsonl in the state folder of the project, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
+  'slow-step': 'Add three earlier rows for the same workflow and exact step in the evidence to steps.jsonl in the state folder of the project, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes. retrospective.json then lists the cause.',
 };
 const REFUSAL_REPRO = {
   'stale-task-branch': 'Claim a task whose hb/task/<id> branch on origin holds an older harness release than the active one, then start a run of that task with --task. hb refuses the run before any paid work.',
@@ -232,8 +232,13 @@ export function groups(events) {
   for (const e of events) {
     if (!out.has(e.cause)) out.set(e.cause, { evidence: [], judged: null, filed: null });
     const g = out.get(e.cause);
-    if (e.kind === 'run' || e.kind === 'refusal') { if (!g.evidence.some((x) => x.evidence === e.evidence)) g.evidence.push({ evidence: e.evidence, at: e.at, detail: e.detail }); }
-    else if (e.kind === 'judged') g.judged ??= e;
+    if (e.kind === 'run' || e.kind === 'refusal') {
+      if (g.evidence.some((x) => x.evidence === e.evidence)) continue;
+      // Older slow-step events hold just the numeric comparison. The normalized cause cannot recover the round.
+      const legacy = e.kind === 'run' && /^slow-step:/.test(e.cause) && /^\d/.test(e.detail);
+      const detail = legacy ? slowStepDetail({ run: e.evidence }, null, oneLine(e.detail)) : e.detail;
+      g.evidence.push({ evidence: e.evidence, at: e.at, detail });
+    } else if (e.kind === 'judged') g.judged ??= e;
     else if (e.kind === 'filed') g.filed ??= e;
   }
   return out;
@@ -432,7 +437,11 @@ export function afterRun(project, { record, runTask }) {
     }
     const findings = detect(record, { history: (wf, node) => history(project, wf, node, record.run) });
     const at = record.completedAt ?? new Date().toISOString();
-    appendFriction(project, findings.map((f) => ({ kind: 'run', cause: f.cause, evidence: record.run, at, detail: f.detail })));
+    // Review rounds share a cause. Keep every comparison together before the store deduplicates by run.
+    const byCause = Map.groupBy(findings, (f) => f.cause);
+    appendFriction(project, [...byCause].map(([cause, matches]) => ({
+      kind: 'run', cause, evidence: record.run, at, detail: matches.map((f) => f.detail).join('\n  '),
+    })));
     const res = fileImprovements(project, { findings, config, jev: record.settings.jev === true, runTask, sourceTask: taskIdOf(record) });
     const out = { line: summaryLine(findings, res), findings, filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
     if (record.artifacts && exists(record.artifacts)) writeJson(path.join(record.artifacts, 'retrospective.json'), out);

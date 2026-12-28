@@ -1139,6 +1139,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     if (manifest.lfs !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/lfs.json'), needs ? { runs: 'pointers', needs } : manifest.lfs);
     if (manifest.disk !== undefined) writeJson(path.join(tmp, 'archon/hornbook/.shared/disk.json'), manifest.disk);
     if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/hornbook/.shared/check-tiers.json'), manifest.checkTiers);
+    if (Object.keys(manifest.hostCheckOmitEnv ?? {}).length) writeJson(path.join(tmp, 'archon/hornbook/.shared/host-check-omit-env.json'), manifest.hostCheckOmitEnv);
     writeJson(path.join(tmp, 'archon/hornbook/.shared/test-budget.json'), manifest.testBudget ?? {});
     writeJson(path.join(tmp, 'archon/hornbook/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest), quiet: manifest.checkQuietSeconds });
     writeJson(path.join(tmp, 'archon/hornbook/.shared/identity.json'), {

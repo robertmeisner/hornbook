@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
+import { withLongPaths } from '../src/git-longpaths.mjs';
+import { hostCheckEnv } from '../src/host-check-env.mjs';
 import { checkExecution, keptPass } from '../src/integrate.mjs';
 import { lanePrep } from '../src/lane.mjs';
 import { loadManifest } from '../src/manifest.mjs';
@@ -33,6 +35,11 @@ test('release policy replaces the inherited map and uses the effective tiers', a
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
   const output = path.join(built.dir, file);
   assert.deepEqual(fs.existsSync(output) && JSON.parse(fs.readFileSync(output)), selected);
+  const controls = withLongPaths({ GIT_LFS_SKIP_SMUDGE: '1', Path: 'tools', HB_TEST_RESULTS: 'results' }, 'win32');
+  const parent = Object.freeze({ ...controls, DEMO_SERVICE: '', Demo_Service: 'on' });
+  assert.deepEqual(hostCheckEnv(parent, selected, 'offline', 'win32'), controls);
+  assert.deepEqual(hostCheckEnv(parent, selected, 'offline', 'linux'), { ...controls, Demo_Service: 'on' });
+  assert.deepEqual(hostCheckEnv(parent, selected, 'constructor'), parent);
 });
 
 test('invalid policy identifies the position and reason without echoing input', () => {

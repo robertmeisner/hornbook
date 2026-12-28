@@ -9,7 +9,9 @@ In a container that a service makes for one session, most of hb works without an
 | Run a workflow without a model, such as `hornbook-selftest` | Yes | The same, with plain `hb tools` instead (about 325 MB more on disk) |
 | Run a workflow with a model, such as `hornbook-task` | No | All of that, the AI tool the project uses (Claude Code or Codex) and a login to it |
 
-**Before the first run with a model, ask the person.** Such a run uses somebody's account and may cost money. This also holds when the service already put a login into the session. In the project's folder, `node ../hornbook/bin/hb.mjs run <workflow> --task <task> --preflight` starts nothing and lists what is still missing.
+**Before the first run with a model, ask the person.** Such a run uses somebody's account and may cost money. This also holds when the service already put a login into the session. In the project's folder, `node ../hornbook/bin/hb.mjs run <workflow> --task <task> --preflight` lists what is still missing without starting a run. Include the same `--profile <id>` you plan to use. Omitting it selects the first allowed profile on a release with profile selection.
+
+For Codex, read the local login and state directory results separately. A signed-in worker can still have read-only storage. Preflight leaves the network untested, so a proxy can still deny access and the service can still reject the session.
 
 ## From an empty folder to a landed task
 
@@ -78,6 +80,9 @@ A project that keeps its backlog on a private remote needs that remote in the ne
 | `... is not the coordinator (...) or PO (...) of <task>` or `integration.allow does not name ... for main` | Nothing was pushed. Ask the person which name may land here. |
 | `providers: the Archon home ... holds no ... provider for ...` | A workflow run needs more than `--validation-only`. Run `node ../hornbook/bin/hb.mjs tools`. |
 | `Claude login is missing; run claude auth login` | Only a person can sign in. Ask them, and ask whether this session may use their account. |
+| `local Codex login is missing or unconfirmed` | Ask the operator to confirm the selected Codex home and sign in there with `codex login` before retrying. |
+| `Codex state directory: unwritable` | Ask the operator to supply a writable directory for this profile on the worker. Check [which setting selects it](models.md#provider-profiles) before changing a mount. This warning alone leaves preflight successful. |
+| `Codex state directory: unknown` | Check that the selected directory exists and its location is unambiguous. Preflight could not establish write access. |
 | `its Claude account folder ... does not exist` (for Codex: `its Codex home ... does not exist`) | The project's [provider profile](models.md) names a login folder that this container lacks. Ask the person to sign in to that folder here, or to name another profile for `--profile`. |
 | `Workflow plugins are not ready: ...` | The rest of the line names what hb found. `is missing, disabled or reports errors` for a plugin: often Claude Code does not trust this folder yet, so the person starts `claude` in the project's folder and accepts the trust question once. If the person trusts it already, the plugin is switched off or broken: `claude plugin list` shows it. `claude plugin list --json is unreadable` means that Claude Code is missing or gave no usable answer; if the line says that it only timed out, run the same command again. `has no readable files on ...` means that the named folder under `.claude/skills/` is not on the project's main branch: commit and push it there. |
 

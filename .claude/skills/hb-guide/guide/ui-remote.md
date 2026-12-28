@@ -14,7 +14,9 @@ hb ui --remote https://git.example.org/team/work.git
 
 Open the printed address on this computer. The dashboard listens on `127.0.0.1`, normally on port 3090. Add `--port 0` to let the system choose a free port. Leave the terminal running.
 
-Use the same Git access you already have. For HTTPS, sign in through your Git credential manager first. For SSH, make sure your key is available to your agent and the host is known. The background reader cannot answer prompts. Keep passwords, tokens, query strings and fragments out of addresses. Command lines can appear in shell history.
+The dashboard downloads the backlog using your usual Git access rules. For HTTPS, sign in through your Git credential manager first. For SSH, make sure your key is available to your agent and the host is known. The background reader cannot answer prompts. Keep passwords, tokens, query strings and fragments out of addresses. Command lines can appear in shell history.
+
+On Windows and Unix, the dashboard reads the downloaded revision locally with an empty global Git configuration. It ignores system Git settings and Git options from your environment. You don't need to change your settings. The List and task details come from the same revision.
 
 You can also use SSH, including scp syntax, or a file URL for a local Git store. Use forward slashes and encode spaces as `%20` in file URLs. In the Windows example, replace `C:` with your drive and `...` with the folders leading to the store.
 

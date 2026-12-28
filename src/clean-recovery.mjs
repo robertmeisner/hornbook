@@ -85,12 +85,14 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     const id = launch?.task ?? named ?? record?.provenance?.criteriaSnapshot?.id ?? taskIdInRun(record?.provenance?.task);
     const prefix = `coordinator recovery for ${id ?? 'unknown task'}, run ${run}`;
     const inspect = why => `${prefix}: ${why}. Inspect the run journal and original artifacts before continuing`;
-    const signal = stop || diagnostic === unreadable || diagnostic?.coordinatorItems || diagnostic?.pendingDecision
+    const signal = stop || diagnostic === unreadable || diagnostic?.coordinatorItems?.length || diagnostic?.pendingDecision
       || history.some(row => row.stopCause === 'question') || record?.problems?.some(p => /^review not started: coordinator/.test(p));
     if (launch && dir && listed && !same(dir, listed)) return inspect('the journal and run listing name different artifacts');
     if (!signal && (!launch || diagnostic || !history.some(row => row.verdict === 'blocked'))) return null;
     if (damaged) return inspect('run journal proof is unavailable');
     if (named && named !== id) return inspect('task and launch disagree');
+    if (history.some(row => row.deliveryLaunch && ['task', 'version', 'claimReceipt', 'claimBaseline', 'actor', 'branch'].some(k => row.deliveryLaunch[k] !== launch?.[k])))
+      return inspect('the journal contains conflicting launch proofs');
     const show = taskAt(id);
     if (!show) return inspect('current claim evidence is unavailable');
     const { version, derived, interpretations = [] } = show;
@@ -98,7 +100,7 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     if (claim === null || ['DONE', 'CLOSED'].includes(stage)) return null;
     if (!claim?.receipt || !claim.actor?.id || !claim.baseline) return inspect('claim evidence is incomplete');
     const actor = claim.actor.id;
-    if (launch?.task === id && (launch.claimReceipt && launch.claimReceipt !== claim.receipt
+    if (launch?.task === id && (typeof launch.claimReceipt === 'string' && launch.claimReceipt.trim() && launch.claimReceipt !== claim.receipt
       || fullVersion(launch.version) && launch.version !== version)) return null;
     if (!signal && record && record !== unreadable && !interpretations.some(d => d.run === run)) return null;
     const matches = proof => proof?.task === id && proof.version === version && proof.actor === actor
@@ -133,10 +135,11 @@ export function recoveryCheck(project, { ledger, runs, holds, key, foreign, owne
     if (diagnostic === unreadable || !diagnostic) return inspect('implement-diagnostic.json is missing or unreadable');
     if (!stop || stop === unreadable || !Array.isArray(stop.remaining)) return inspect('implement-stop.json is missing or unreadable');
     const items = stop.coordinatorItems ?? diagnostic.coordinatorItems;
-    if (!Array.isArray(items) || !items.length || items.some(q => typeof q !== 'string' || !q.trim())
+    if (!Array.isArray(items) || !items.length || items.some(q => typeof q !== 'string' || !q.trim() || !stop.remaining.includes(q))
+      || stop.remaining.some(q => /^coordinator:/i.test(q) && !items.includes(q))
       || diagnostic.coordinatorItems?.some(q => !items.includes(q))) return inspect('the exact pending items are inconsistent');
     if (record?.run !== run || record.status !== r.status || !same(record.workingPath, wt.path)
-      || record.provenance?.criteriaSnapshot?.id !== id || record.verdict !== 'blocked' || record.unfinished)
+      || record.verdict !== 'blocked' || record.unfinished || history.findLast(row => row.verdict)?.verdict !== 'blocked')
       return inspect('the run record is missing, unfinished or inconsistent');
     if (!matchesLaunch(artifact(artifacts, 'provenance'), run, launch) || !matchesLaunch(record.provenance, run, launch))
       return inspect('provenance and launch disagree');

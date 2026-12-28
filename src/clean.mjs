@@ -148,12 +148,15 @@ export function archonRuns(project, listings = () => engineListings(project, { l
   if (rows < total) throw new Error(`Archon returned ${rows} of ${total} runs`);
   return runs;
 }
-// Why a fallback row may be another repository's run, or null: its recorded checkout must be this repository's.
-function foreignRun(r, own) {
+// A fallback row must belong to this repository. Even a scoped build cannot prove recovery
+// or retirement here when its recorded origin positively identifies a different repository.
+function foreignRun(r, own, recovery = false) {
   const origin = r.metadata?.workflow_source?.origin;
-  if (!r._fallback || origin === undefined) return null;
-  return own && repositoryOf(origin) === own ? null
-    : `run ${r.id} names another repository (${origin}) in a run list Archon could not limit to this project`;
+  if (origin === undefined || !r._fallback && !recovery) return null;
+  const repo = repositoryOf(origin);
+  if (own && repo === own) return null;
+  if (!r._fallback) return own && repo ? `run ${r.id} names another repository` : null;
+  return `run ${r.id} names another repository (${origin}) in a run list Archon could not limit to this project`;
 }
 
 // A run is checked only by a verification line, passed or blocked, and the last one wins. Launch, stop and paused
@@ -774,7 +777,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   };
 
   const own = repositoryOf(path.resolve(project));
-  const recovery = recoveryCheck(project, { ledger, runs, holds, key, foreign: r => foreignRun(r, own), ownerProblem });
+  const recovery = recoveryCheck(project, { ledger, runs, holds, key, foreign: r => foreignRun(r, own, true), ownerProblem });
   const recoveryBranches = new Map();
   // Why --archive may not take a worktree: a task that is not DONE or CLOSED, or a branch other than an unprotected
   // hb/ run branch. An unmerged branch is no bar: its commits go into the bundle, and the branch stays.
@@ -1105,7 +1108,7 @@ function changed(project, item, ledger, fresh) {
       const users = fresh.filter(r => r.working_path && key(r.working_path) === key(wt.path));
       const holds = holdsOf(project, fresh);
       const own = repositoryOf(path.resolve(project));
-      const check = recoveryCheck(project, { ledger, runs: fresh, holds, key, foreign: r => foreignRun(r, own), ownerProblem });
+      const check = recoveryCheck(project, { ledger, runs: fresh, holds, key, foreign: r => foreignRun(r, own, true), ownerProblem });
       const { watch, why } = check(wt, users);
       const reason = heldReason(holds, wt.path, wt.branch) ?? why;
       if (reason) return reason;

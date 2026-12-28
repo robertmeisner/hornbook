@@ -36,7 +36,7 @@ function fixture() {
     runs.push(row);
     rows.push({ run, workflow, deliveryLaunch: launch });
     const verdict = { run, workflow, artifacts, verdict: status === 'completed' ? 'passed' : 'blocked', at };
-    const record = { ...verdict, status, completedAt: at, workingPath: wt, provenance };
+    const record = { run, workflow, artifacts, verdict: verdict.verdict, status, completedAt: at, workingPath: wt, provenance };
     const write = (file, value) => writeJsonFile(artifacts, file + '.json', value);
     write('provenance', provenance);
     if (status !== 'running') {
@@ -153,7 +153,7 @@ test('replacement attempt must settle the same claim before the earlier source c
   const old = f.build(3, { proof: { claimReceipt: 'receipts/DH-1/older.json' } });
   const stale = f.build(4, { proof: { version: 'a'.repeat(64) } });
   const ordinary = f.build(5, { stop: false });
-  const launched = f.build(2, { stop: false });
+  f.build(2, { stop: false });
   f.rows.at(-1).verdict = 'launch-failed';
   f.save();
   const preview = f.plan();
@@ -212,6 +212,8 @@ test('replacement attempt cannot use a foreign pass or give up a retained checko
   const f = fixture(), s = f.build(1);
   const other = f.build(2, { status: 'completed', stop: false });
   other.row.metadata = { workflow_source: { origin: fixtures.claimed().project } };
+  f.save();
+  kept(f.plan(), s);
   f.save(true);
   const result = f.plan();
   assert.match(kept(result, other), /another repository/);

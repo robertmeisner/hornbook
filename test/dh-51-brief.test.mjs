@@ -544,6 +544,8 @@ describe('hb brief: the whole project', () => {
     assert.equal(unknown.pushed, 'unknown');
     assert.equal(unknown.target.release, undefined);
     writeJsonFile(project, 'harness.json', {});
+    fs.appendFileSync(activeFile(project), ' ');
+    assert.equal(releaseOf(project).committed, false);
     setActive(project, 'rel-C');
     assert.match(briefText(brief(project, { fetch: false, now: NOW, archon: emptyArchon })), /rel-C.*uncommitted.*rel-B.*pushed/);
     assert.equal(releaseOf(project).committed, false);

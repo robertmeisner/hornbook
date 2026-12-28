@@ -43,9 +43,9 @@ function taskFacts(state, model, id, d) {
 
 // Git can answer an ancestry question negatively when an object is missing. Check the commits
 // actually used by either reader together, independently of its verdict.
-export function deriveFacts(state, model, repo, patches) {
+export function deriveFacts(state, model, repo, trackPatches) {
   const memo = new Map(), tasks = new Map();
-  let commits;
+  let commits, patches;
   for (const [key, ask] of Object.entries(model.ask)) {
     if (typeof ask !== 'function') continue;
     model.ask[key] = (...args) => {
@@ -61,21 +61,27 @@ export function deriveFacts(state, model, repo, patches) {
   for (const id of model.tasks.keys()) {
     checked(id, typeof id === 'string' && /^[\w-]+-\d+$/.test(id));
     commits = new Set();
+    patches = trackPatches ? new Set() : null;
     try {
       const d = state.deriveTask(model, id, { repo, memo });
       const result = taskFacts(state, model, id, d);
       for (const tip of [d.inputs.taskBranch, d.inputs.integration, d.reviewedHead, d.batchBaseline]) if (isId(tip)) commits.add(tip);
-      tasks.set(id, { ...result, commits });
-    } catch { tasks.set(id, { facts: null, commits }); }
+      tasks.set(id, { ...result, commits, patches });
+    } catch { tasks.set(id, { facts: null, commits, patches }); }
   }
   return tasks;
 }
 
-export function compareTasks(project, a, b) {
+export function compareTasks(project, a, b, patches) {
   const changes = [], gaps = [];
-  const ids = [...new Set([...a.keys(), ...b.keys()])].sort();
+  const ids = [...new Set([...a.keys(), ...b.keys()])]
+    .filter(id => !ended(a.get(id)?.facts?.stage) || !ended(b.get(id)?.facts?.stage)).sort();
   const commits = new Set();
-  for (const tasks of [a, b]) for (const task of tasks.values()) for (const sha of task.commits) commits.add(sha);
+  for (const id of ids) for (const task of [a.get(id), b.get(id)]) {
+    if (!task) continue;
+    for (const sha of task.commits) commits.add(sha);
+    if (patches) for (const range of task.patches ?? []) patches.add(range);
+  }
   if (commits.size) {
     const input = [...commits].join('\n') + '\n';
     const result = run('git', ['cat-file', '--batch-check=%(objectname) %(objecttype)'], { cwd: project, input });
@@ -92,7 +98,6 @@ export function compareTasks(project, a, b) {
       gaps.push({ id, before, after, reason: history ? 'history unavailable' : 'incompatible reader evidence' });
       continue;
     }
-    if (ended(before.stage) && ended(after.stage)) continue;
     const findings = [];
     for (const ref of [...new Set([...old.blocking, ...next.blocking])].sort()) {
       if (old.blocking.has(ref) === next.blocking.has(ref)) continue;

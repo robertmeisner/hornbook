@@ -100,7 +100,7 @@ export async function checkLedger(project, active, candidate, { preview = false,
       // A reader that exports a point reader reads old commits through its own; an older one gets whole snapshots.
       if (typeof reader.ledger.pointReader === 'function') model.point = reader.ledger.pointReader(project);
       else model.history = (at) => reader.ledger.readLedger(project, at, null);
-      if (preview) return deriveFacts(reader.state, model, project, patches);
+      if (preview) return deriveFacts(reader.state, model, project, !!patches);
       const memo = new Map();
       return new Map([...model.tasks.keys()].map((id) => {
         const stage = reader.state.deriveTask(model, id, { repo: project, memo }).stage;
@@ -110,7 +110,7 @@ export async function checkLedger(project, active, candidate, { preview = false,
     } catch (e) { throw new Error(`${reader.label} backlog reader: ${e.message}`); }
   };
   // Preview needs evidence even for identical readers. A cached Git answer could hide missing local history.
-  if (preview) return compareTasks(project, stages(old), stages(next));
+  if (preview) return compareTasks(project, stages(old), stages(next), patches);
   // Readers with the same bin/lib bytes cannot derive different stages, so the list is only read and built (DH-1986).
   if (sameFiles(path.join(activeDir, 'bin/lib'), path.join(candidate, 'bin/lib'))) return void stages(next, null, false);
   // A candidate whose code that asks git differs asks it everything, so a wrong answer there shows as a different stage.

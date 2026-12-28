@@ -10,6 +10,7 @@ import { sha256, treeHash, walk, writeJson } from '../src/util.mjs';
 import { commitOnTaskBranch, fixtures, git, importCommits, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { hostRelease } from '../src/host.mjs';
 import { previewUpgrade } from '../src/upgrade-impact.mjs';
+import { compareTasks } from '../src/upgrade-findings.mjs';
 import { runRoute } from '../src/archon.mjs';
 import { snapshotDir } from '../src/resolve.mjs';
 
@@ -260,6 +261,20 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   const fresh = tmp();
   manifest(fresh, '1.0.0');
   assert.equal((await previewUpgrade(fresh)).status, 'no backlog');
+});
+
+test('only tasks finished on both sides can omit missing evidence', () => {
+  const task = stage => ({ facts: { stage }, blocking: new Set(), commits: new Set() });
+  const absent = 'f'.repeat(40);
+  const closed = { ...task('CLOSED'), commits: new Set([absent]), patches: [absent + ' ' + absent] };
+  const done = { ...task('DONE'), gap: true };
+  const before = new Map([['DH-1', closed], ['DH-2', done], ['DH-3', task('REVIEW')], ['DH-4', done]]);
+  const after = new Map([['DH-1', closed], ['DH-2', closed], ['DH-3', task('VERIFY')], ['DH-4', { facts: null, commits: new Set() }]]);
+  const patches = new Set();
+  const result = compareTasks(root, before, after, patches);
+  assert.deepEqual(result.gaps.map(g => g.id), ['DH-4']);
+  assert.deepEqual(result.changes.map(c => c.id), ['DH-3']);
+  assert.equal(patches.size, 0);
 });
 
 test('a candidate must have been activated on the first-parent line before import', async () => {

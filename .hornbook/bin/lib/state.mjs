@@ -37,7 +37,7 @@ const MATERIAL = new Set(['blocker', 'should']);
 // advice with that word named (DH-2701).
 export const SEVERITIES = ['blocker', 'should', 'nit'];
 export const unknownSeverity = (f) => !SEVERITIES.includes(f.severity);
-export const adviceText = (f) => (unknownSeverity(f) ? `${f.text ?? ''} (severity ${JSON.stringify(f.severity)}, which no gate counts)`.trimStart() : f.text);
+export const adviceText = (f) => (unknownSeverity(f) ? `${typeof f.text === 'string' ? f.text : ''} (severity ${JSON.stringify(f.severity)}, which no gate counts)`.trimStart() : f.text);
 // The four role fields: a save that changes only these keeps the task's version evidence through a role-change receipt.
 export const ROLE_FIELDS = ['po', 'owner', 'coordinator', 'implementer'];
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];

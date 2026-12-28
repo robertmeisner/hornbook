@@ -17,7 +17,7 @@ For the coordinator of a project (the `coordinator` field of its tasks). One tas
    hb lane check                  # runs the checks once on the batch head
    hb lane land --as <you>        # pushes it, records a verify receipt per task
    ```
-   For a lane of one task whose files are the ones its build checked and had reviewed, `hb lane check` runs no suite: it names that build and `land` uses its result. A project with `afterFix` checks always runs its own.
+   A lane of one task can reuse its build's full pass when the files match the reviewed tree and the evidence still holds under the same release. The lane runs its own checks if the project has an `afterFix` tier or any full check lists variables in `hostCheckOmitEnv`. On reuse, `hb lane check` names the build and `land` verifies its result again.
    `hb lane check --detach` runs in the background. To wait, look at `hb lane status` first, as a watch reports only later news, then run `hb watch --as <you>`. Read the line it prints: it exits 0 for a pass, a failure or other news, and after 30 minutes with `nothing new`; start it again if the check still runs.
    `hb lane status` shows where it stands; `hb lane drop` removes a lane without pushing. The lane accepts no task: `land` ends with each task's acceptance command for its owner, with the real version and receipt.
 

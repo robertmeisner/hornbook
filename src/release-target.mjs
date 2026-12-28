@@ -23,9 +23,9 @@ function json(git, spec) {
   try { return blob.ok && !blob.stdout.includes('\uFFFD') ? JSON.parse(blob.stdout) : null; } catch { return null; }
 }
 
-export function ledgerBranch(project, route, omitted = null) {
+export function ledgerBranch(project, route, omitted = null, settings) {
   const git = localGit(project);
-  const settings = json(git, `${route.ref('hb/backlog')}:hb.json`);
+  if (settings === undefined) settings = json(git, `${route.ref('hb/backlog')}:hb.json`);
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
   if (!Object.hasOwn(settings, 'integration')) return omitted;
   const branch = settings.integration;
@@ -69,8 +69,8 @@ function fallback(git, defaultBranch) {
   return tip ? { fallback: { name: `origin/${branch}`, tip, ...records(git, tip) } } : {};
 }
 
-export function targetBranch(project, route) {
-  const setting = ledgerBranch(project, route, 'main');
+export function targetBranch(project, route, settings) {
+  const setting = ledgerBranch(project, route, 'main', settings);
   return setting?.startsWith('-') || setting === 'HEAD' ? null : setting;
 }
 

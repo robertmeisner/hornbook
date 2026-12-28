@@ -88,17 +88,20 @@ function guardInstalledScript(project, config) {
 }
 
 export function guardStagedWorkflow(project, command, writesRefs = false) {
-  try {
-    const config = workflowConfig(project, routeGit);
-    if (writesRefs) guardWorkflowWrite(config);
-    guardWorkflowRemote(config.alias, command, !unroutedCommand(command));
-    // The task script works from the checkout root on a private route; a project below it would get another state folder.
-    if (config.alias !== 'origin' && fs.realpathSync(project) !== fs.realpathSync(config.checkout)) {
-      throw new Error(`workflowRemote routing refused: hb ${command} runs from the checkout root on a private workflow route; select it with --project ${config.checkout}`);
-    }
-    if (!RELEASE_WAY_OUT.has(command)) guardInstalledScript(project, config);
-  }
+  try { checkWorkflow(project, command, writesRefs); }
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+}
+
+export function checkWorkflow(project, command, writesRefs) {
+  const config = workflowConfig(project, routeGit);
+  if (writesRefs) guardWorkflowWrite(config);
+  guardWorkflowRemote(config.alias, command, !unroutedCommand(command));
+  // The task script works from the checkout root on a private route; a project below it would get another state folder.
+  if (config.alias !== 'origin' && fs.realpathSync(project) !== fs.realpathSync(config.checkout)) {
+    throw new Error(`workflowRemote routing refused: hb ${command} runs from the checkout root on a private workflow route; select it with --project ${config.checkout}`);
+  }
+  if (!RELEASE_WAY_OUT.has(command)) guardInstalledScript(project, config);
+  return config;
 }
 
 // Why hb start and hb task find no task script: no release is active yet, or the active one has no backlog component.

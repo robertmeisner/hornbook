@@ -40,7 +40,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     --dry-run checks the whole build in a scratch folder, such as a project's own workflows before landing,
     and lists what setup would add, change and remove; writes nothing in the project
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
-    update pins, build, validate, replay recent runs, activate; one step; a replay difference stops it unless its fingerprint is accepted with a reason
+    refresh pins (keep external pins with --locked), build, validate and check stages. Activation also replays recent runs
+    --no-activate installs a checked candidate without replay, readiness or probes. It can write files and download tools
+  upgrade --preview [--candidate <release-id>] [--json]
+    compare active tasks offline against this hb with the project's pins, or a previously activated installed release
+    local refs can be stale. Changes, agreement and no backlog exit 0. Unavailable evidence exits 1. See hb guide updating
   release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
     in a Hornbook source checkout with its own hb or a downstream project: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
   update [component...]                 re-resolve remote versions and show the diff
@@ -429,6 +433,7 @@ const invocationStarted = Math.floor(performance.timeOrigin);
 let opts, positionals;
 try {
   const options = {
+    preview: { type: 'boolean' }, candidate: { type: 'string' },
     remote: { type: 'string', multiple: true },
     'expect-journal': { type: 'string' }, 'confirm-reconciled': { type: 'boolean' },
     'expect-lock': { type: 'string' }, 'confirm-inactive-everywhere': { type: 'boolean' },
@@ -458,6 +463,11 @@ try {
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' }, source: { type: 'string' } });
   if (benchCommand && argv.includes('bench-replay')) Object.assign(options, { arms: { type: 'string' }, 'cross-class': { type: 'boolean' }, plan: { type: 'boolean' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
+  if (opts.preview || opts.candidate !== undefined) {
+    if (positionals.length !== 1 || positionals[0] !== 'upgrade' || !opts.preview ||
+        Object.keys(opts).some(k => !['preview', 'candidate', 'project', 'as', 'json'].includes(k)) ||
+        (opts.candidate !== undefined && !/^[\w+-][\w.+-]*$/.test(opts.candidate))) throw new Error();
+  }
   if (opts.remote && (positionals[0] !== 'ui' || positionals.length !== 1)) throw new Error("unknown option '--remote'");
   if (opts.simulate && (positionals[0] !== 'events' || positionals[1] !== 'wake')) throw new Error('--simulate requires hb events wake');
   if (positionals[0] !== 'recover' && (opts['expect-journal'] !== undefined || opts['confirm-reconciled'])) throw new Error('journal options require hb recover');
@@ -498,13 +508,25 @@ try {
     throw new Error('usage: hb clean --records --older-than <days> [--yes] [--json], <days> a positive whole number, without --archive');
   }
 } catch (err) {
-  console.error(`hb: ${usageFailure(err)}; run: hb --help`);
+  if (process.argv.slice(2).some(a => /^--(preview|candidate)(=|$)/.test(a))) {
+    const reason = 'Use hb upgrade --preview [--candidate <release-id>] [--json] without upgrade actions';
+    if (process.argv.includes('--json')) console.log(JSON.stringify({ status: 'unavailable', reason }));
+    else console.error(reason);
+  } else console.error(`hb: ${usageFailure(err)}; run: hb --help`);
   process.exit(2);
 }
 const [cmd, ...args] = positionals;
 // `--project` repeats for `hb ui` and `hb metrics`; other commands use the last one given.
 const namedProjects = opts.project === undefined ? [] : Array.isArray(opts.project) ? opts.project : [opts.project];
 const project = path.resolve(namedProjects.at(-1) ?? '.');
+// Dispatch before registration, session cleanup, probes or any ordinary upgrade action.
+if (opts.preview) {
+  const { previewUpgrade, formatImpact } = await import('../src/upgrade-impact.mjs');
+  const result = await previewUpgrade(project, opts);
+  const output = opts.json ? JSON.stringify(result) : formatImpact(result);
+  await new Promise(resolve => process.stdout.write(output + '\n', resolve));
+  process.exit(result.status === 'unavailable' ? 1 : 0);
+}
 const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help', 'trust'].includes(cmd);
 const plainHelp = !cmd && opts.help;
 // Metrics and profile run their own gates per project. A remote-only dashboard has no local project to check or register.

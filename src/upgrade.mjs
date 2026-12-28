@@ -26,7 +26,7 @@ import { markUpgrade } from './upgrade-mark.mjs';
 import { commonDir, openCache, readAnswers } from '../components/backlog/lib/cache.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
-import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
+import { pushWorkflowRefs, resolveWorkflowRoute, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 
 // Whether two folders hold the same files with the same bytes.
 function sameFiles(a, b) {
@@ -35,14 +35,20 @@ function sameFiles(a, b) {
   return names.join('\0') === list(b).join('\0') && names.every((f) => fs.readFileSync(path.join(a, f)).equals(fs.readFileSync(path.join(b, f))));
 }
 
-export async function checkLedger(project, active, candidate) {
+export function ledgerInputs(project, preview = false, config) {
   // On a private workflow route the ledger is the one the route tracks, never origin's (DH-1076).
-  const route = runRoute(project);
+  const route = config ? resolveWorkflowRoute(project, config, routeGit) : runRoute(project);
   const listed = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin', ...(route.prefix ? [route.prefix] : []));
-  if (!listed.ok && /not a git repository/.test(listed.stderr)) return;
+  if (!listed.ok && /not a git repository/.test(listed.stderr)) return { route };
   if (!listed.ok) throw new Error(`cannot read backlog refs: ${listed.stderr.trim()}`);
-  const refs = new Map(listed.stdout.trim().split('\n').filter(Boolean).map((line) => { const [sha, ref] = line.split(' '); return [ref, sha]; }));
+  const refs = new Map(listed.stdout.trim().split(/\r?\n/).filter(Boolean).map((line) => { const [sha, ref] = line.split(' '); return [ref, sha]; }));
   const commit = refs.get(route.ref(BRANCH)) ?? refs.get(`refs/heads/${route.branch}`);
+  if (preview && listed.stderr.trim()) throw new Error('incomplete refs');
+  return { route, refs, commit };
+}
+
+export async function checkLedger(project, active, candidate, { preview = false, snapshot, activeDir, patches } = {}) {
+  const { route, refs, commit } = snapshot ?? ledgerInputs(project, preview) ?? {};
   if (!commit) return;
   if (!active.release) throw new Error('existing backlog has no active reader; restore the previous release before upgrading');
   const load = async (dir, label) => {
@@ -54,19 +60,25 @@ export async function checkLedger(project, active, candidate) {
       return { state, ledger, label };
     } catch (e) { throw new Error(`${label} backlog reader unavailable or incompatible: ${e.message}`); }
   };
-  const activeDir = releasePath(project, active.release);
+  activeDir ??= releasePath(project, active.release);
+  // An upgrade is the way off a release older than private routing. Neither reader is given the route there, as such a
+  // release knows only origin and the stages would differ for that alone. A preview cannot judge the task tips that way.
+  const unsplit = route.key ? [activeDir, candidate].map((dir) => splitRoutingRefusal(path.join(dir, 'bin/lib/remotes.mjs'), 'backlog reader')).find(Boolean) : null;
+  if (preview && unsplit) throw unsplit;
   const old = await load(activeDir, 'active');
   const next = await load(candidate, 'candidate');
   // Loaded here, not at the top: a retained host (host.mjs) holds only components/backlog/lib.
-  const { answerMark, readMark } = await import('../components/backlog/task.mjs');
+  let answerMark, readMark, compareTasks, deriveFacts;
+  if (preview) ({ compareTasks, deriveFacts } = await import('./upgrade-findings.mjs'));
+  else ({ answerMark, readMark } = await import('../components/backlog/task.mjs'));
   // An older release may lack a file a mark names; without a mark nothing is lent.
   const markOf = (mark, dir) => { try { return mark(path.join(dir, 'bin')); } catch { return null; } };
   const hashOf = (dir) => treeHash(path.join(dir, 'bin')); // The task script's own hash, which names its cache folder.
   // The list ordinary commands keep, read only, while the code that reads it is this hb's own (DH-2630).
-  const list = markOf(readMark, activeDir) === readMark() ? openCache(commonDir(project), hashOf(activeDir), route.key, { readOnly: true }) : null;
-  const snap = readLedger(project, commit, list);
+  const list = !preview && markOf(readMark, activeDir) === readMark() ? openCache(commonDir(project), hashOf(activeDir), route.key, { readOnly: true }) : null;
+  const snap = snapshot?.ledger ?? readLedger(project, commit, list);
   const files = new Map(snap.files.map(([p, , content]) => [p, content]));
-  const order = new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
+  const order = () => new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
   const expected = [...files.keys()].filter((p) => /^tasks\/[^/]+\.md$/.test(p));
   // The answers kept on disk, read only: a reader's own, or another version's (DH-2000, DH-2004), whose `o` and `v` answers
   // (state.mjs, pointKey) are lent only by the same deciding code (DH-2333), and its `d` answers by the same read mark
@@ -78,18 +90,20 @@ export async function checkLedger(project, active, candidate) {
   };
   const stages = (reader, kept = null, derive = true) => {
     try {
-      const model = reader.state.buildModel(new Map(files), new Map(order));
+      const model = reader.state.buildModel(new Map(files), order());
       if (!(model.tasks instanceof Map) || !Array.isArray(model.errors)) throw new Error('incompatible model');
       if (model.errors.length) throw new Error(model.errors.join('; '));
       const parsed = [...model.tasks.values()].map((t) => t.file);
       if (parsed.length !== expected.length || expected.some((f) => !parsed.includes(f))) throw new Error('missing or duplicate task files');
       if (!derive) return null;
+      if (!unsplit) model.route = route;
       model.refs = new Map(refs);
       model.commit = commit;
       model.ask = kept ? reader.state.asker(project, kept) : reader.state.asker(project);
       // A reader that exports a point reader reads old commits through its own; an older one gets whole snapshots.
       if (typeof reader.ledger.pointReader === 'function') model.point = reader.ledger.pointReader(project);
       else model.history = (at) => reader.ledger.readLedger(project, at, null);
+      if (preview) return deriveFacts(reader.state, model, project, !!patches);
       const memo = new Map();
       return new Map([...model.tasks.keys()].map((id) => {
         const d = reader.state.deriveTask(model, id, { repo: project, memo });
@@ -99,6 +113,8 @@ export async function checkLedger(project, active, candidate) {
       }));
     } catch (e) { throw new Error(`${reader.label} backlog reader: ${e.message}`); }
   };
+  // Preview needs evidence even for identical readers. A cached Git answer could hide missing local history.
+  if (preview) return compareTasks(project, stages(old), stages(next), patches);
   // Readers with the same bin/lib bytes cannot derive different stages, so the list is only read and built (DH-1986).
   if (sameFiles(path.join(activeDir, 'bin/lib'), path.join(candidate, 'bin/lib'))) return void stages(next, null, false);
   // A candidate whose code that asks git differs asks it everything, so a wrong answer there shows as a different stage.

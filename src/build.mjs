@@ -208,16 +208,20 @@ export async function lockProject(dir, options = {}) {
   return lockManifest(dir, loadManifest(dir, { refresh: refresh && !only?.length, locked }), options);
 }
 
-async function lockManifest(dir, manifest, { refresh = false, only, write = true, locked = false } = {}) {
-  const file = lockPath(dir);
-  const saved = readJson(file, { components: {} });
-  const before = saved.components ?? {};
-  if (locked) for (const [id, c] of Object.entries(manifest.components)) {
+export function checkLockedComponents(manifest, before) {
+  for (const [id, c] of Object.entries(manifest.components)) {
     if (c.source.type === 'local') continue;
     const pin = before?.[id];
     if (!pin || pin.kind !== c.kind || JSON.stringify(pin.source) !== JSON.stringify(sourceKey(c.source)) || !/^([0-9a-f]{40})$/.test(pin.commit ?? '') || !pin.version || (c.kind === 'tool' ? !pin.assets || Object.entries(c.assets ?? {}).some(([platform, name]) => pin.assets?.[platform]?.name !== name || !pin.assets?.[platform]?.sha256) : !pin.treeSha256 || JSON.stringify(pin.include ?? null) !== JSON.stringify(c.include ?? null)))
       throw new Error(`${id}: missing or stale external lock; run hb update first`);
   }
+}
+
+async function lockManifest(dir, manifest, { refresh = false, only, write = true, locked = false } = {}) {
+  const file = lockPath(dir);
+  const saved = readJson(file, { components: {} });
+  const before = saved.components ?? {};
+  if (locked) checkLockedComponents(manifest, before);
   const components = {};
   for (const [id, c] of Object.entries(manifest.components)) {
     const reresolve = refresh && (!only?.length || only.includes(id));

@@ -22,10 +22,14 @@ export function withLocalGit(action, writeFree = false) {
   }
 }
 
-export function guardActor(projectDir, name, called) {
+export function guardActor(projectDir, name, called, readOnly = false) {
   // First, before the release gate and also with no active release: a person's name is not for an agent session.
   const session = agentSession();
   const refusal = personNameRefusal({ actor: process.env.HB_ACTOR, command: called, name, session, project: projectDir });
+  if (readOnly) {
+    if (refusal) throw new Error(refusal);
+    return session;
+  }
   if (refusal) { console.error(refusal); process.exit(1); }
   // hb start still says that the chat its environment names cannot be recorded from there.
   if (name !== 'start') forgetLeftChat(session);

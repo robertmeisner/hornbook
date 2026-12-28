@@ -26,11 +26,18 @@ function trace(mode) {
   const tiers = path.join(shared, 'check-tiers.json');
   const node = `"${process.execPath}" "${script}"`.replaceAll('\\', '/');
   const full = { test: node + ' full' };
+  const afterFix = {};
+  if (mode === 'omissions') {
+    full.offline = node + ' offline-full';
+    afterFix.offline = node + ' offline';
+    fs.writeFileSync(path.join(shared, 'host-check-omit-env.json'), JSON.stringify({ offline: ['LANE_CHECK_COUNTER'] }));
+  }
+  afterFix.test = node + ' changed';
   const quick = mode === 'lint' ? { lint: node + ' lint', test: node + ' quick' } : { test: node + ' quick' };
   if (mode === 'partial') quick.other = node + ' other';
   if (mode === 'skipped') quick.test = full.test;
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
-  fs.writeFileSync(tiers, JSON.stringify({ quick, full, afterFix: { test: node + ' changed' },
+  fs.writeFileSync(tiers, JSON.stringify({ quick, full, afterFix,
     singleTest: [process.execPath, script, 'solo', '{test}'] }));
   const { steps } = JSON.parse(fs.readFileSync(path.join(project, '.harness/integration/lane/current.json')));
   const tree = git(project, 'rev-parse', steps[1].merge + '^{tree}').stdout.trim();
@@ -54,7 +61,8 @@ if (tier === 'quick' || tier === 'other') {
   }
   if (mode === 'moved') require('node:child_process').execFileSync('git', ['checkout','-q','--detach','HEAD^'], { windowsHide: true });
 }
-if (tier === 'changed' && proof !== ${JSON.stringify(tree)}) ids.unshift('quick');
+if (tier === 'offline') fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, 'whole');
+if (['changed', 'offline'].includes(tier) && proof !== ${JSON.stringify(tree)}) ids.unshift('quick');
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({tier, ids, proof, base, head}) + '\\n');
 const fail = mode === 'retry' && tier === 'changed';
 if (mode !== 'no-report' || tier !== 'quick') fs.writeFileSync(results, JSON.stringify(ids.map(id => ({id, status: fail ? 'failed' : 'passed'}))));
@@ -92,6 +100,17 @@ test('a quick check with no plan and no results supplies quick proof', () => {
     { tier: 'full', ids: ['full'] },
   ]);
   assert.match(decision, /test.*quick proof supplied/);
+});
+
+test('quick proof only lets changed checks with matching omissions skip quick tests', () => {
+  const { calls, decision, tree, base } = trace('omissions');
+  assert.deepEqual(calls, [
+    { tier: 'quick', ids: ['quick'] },
+    { tier: 'offline', ids: ['quick', 'offline'], base },
+    { tier: 'changed', ids: ['changed'], proof: tree, base },
+    { tier: 'full', ids: ['full'] },
+  ]);
+  assert.match(decision, /offline.*quick proof withheld.*omissions/);
 });
 
 test('a withheld line names the unreadable quick plan and its check', () => {

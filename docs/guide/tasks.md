@@ -71,6 +71,21 @@ To file a task together with the one it waits for, give the first entry an `alia
 
 The second card gets the real id of the first one, and the alias is written nowhere. An alias is one line, is used once in a file and may not look like a task id. An entry can only name an alias that stands before it; otherwise the refusal says which entry to put first.
 
+#### Where the task roles came from
+
+Suppose the project defaults include `po=codex:po`, `owner=claude:owner` and `implementer=pool:agents`. A person creating tasks under their own name can choose the coordinator and PO for one card or for every card in a batch.
+
+```sh
+hb task new "Fix the guide link" --coordinator codex:lead --po codex:po --as human:ann --json
+hb task new --batch tasks.json --coordinator codex:lead --po codex:po --as human:ann --json
+```
+
+Run `hb task show APP-1 --json` with a returned ID. In `roleSources`, the coordinator and PO both have `source` set to `flag`, even though the PO matched the default. The acceptance owner and implementer have `source` set to `default`. Each `value` is the original choice. A role with neither a flag nor a default has source `unset` and an empty value.
+
+The ledger saves this history alongside the card in the same commit. It leaves the task version and approval rules unchanged. Later edits, handovers and changes to defaults leave the history intact. Read `roles` for who can act now, including delegates and the owner in force when the card's owner field is empty. If the record is missing or unreadable, `roleSources` is absent and [preflight](runs.md#checking-a-runs-requirements-before-starting-it) reports the origin as unknown.
+
+To choose a different acceptance owner with the required authority, use `hb task new --owner <actor>` when filing or `hb task role-default owner=<actor>` for future tasks. The [rules for recording the owner's decision](handover-summary.md#moving-the-default-roles) still apply.
+
 #### Change parts of a card with one command
 
 `hb task edit <id> --file changes.json --as <actor>` changes the parts of one card that a JSON file names, in one ledger commit. This file changes two parts:
@@ -96,7 +111,7 @@ A task's file starts with front matter, the lines between the two `---` lines at
   [Starting a task on a reviewed one](early-start.md) says when this is possible and what makes the task wait again.
 - **references:** optional. Backlog.md's list of the tasks this one refers to; it gates nothing and is not part of the task's version, and the Links layout of `hb ui`'s Tasks page draws each entry as a related link. Example: `references: [APP-7]`.
 - **po:** the product owner, whose approval with `hb task ready` makes the task READY. Example: `po: human:pat`.
-- **owner:** the person who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
+- **owner:** the person or appointed agent who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
 - **coordinator:** the actor that adjudicates review findings, integrates the task branch and verifies the integrated result. Example: `coordinator: claude:coord`.
 - **implementer:** the actor that may claim the task to build it, or a comma-separated list of actors; `pool:any` lets any actor claim it and `pool:agents` any agent. Example: `implementer: codex:worker-1`.
 - **baseline:** the revision used for grooming. Use a literal Git branch name or a revision that resolves locally to a commit. A full object ID in the repository's object format must resolve to a local commit or match a branch already known locally. Example: `baseline: main`.

@@ -59,7 +59,7 @@ import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFi
 import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnGated, spawnTaskArchon, startLowered, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
-import { codexState } from './codex-state.mjs';
+import { codexState } from './profile-status.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { adviceOf, lossOf, unsavedFiles } from './unsaved-files.mjs';
 import { activeDrift, releaseAnchor } from './host.mjs';

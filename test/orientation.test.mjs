@@ -12,7 +12,7 @@ import { unknownWhy } from '../src/identity.mjs';
 import { activate } from '../src/project.mjs';
 import { agentSession, clearSession, markOriented, orientation, readsOnly, releaseGate, workflowStep } from '../src/session.mjs';
 import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
-import { fixtures, makeProject } from './backlog-helpers.mjs';
+import { fixtures, importCommits, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { noHbPath } from './path-tools.mjs';
 
@@ -586,21 +586,23 @@ function longLivedBranch(builder) {
   git('commit', '-qam', 'release fx-2.0.0 on develop');
   const wt = path.join(tmp('wt'), 'w');
   git('worktree', 'add', '-q', '-b', 'topic', wt, old);
+  importCommits(project, 'refs/remotes/origin/hb/backlog', [{ files: { 'hb.json': '{"integration":"hb/integration"}' } }]);
+  git('update-ref', 'refs/remotes/origin/hb/integration', old);
   return { project, wt };
 }
 
-test("the integration branch is the main worktree's: a worktree behind it is told to merge it when this hb made its release", () => {
+test("the checkout check uses the main worktree's: a worktree behind it is told to merge it when this hb made its release", () => {
   const { wt } = longLivedBranch(thisHb());
   const res = hbIn(wt, noAgent())('task', 'list');
   assert.equal(res.status, 1);
   const lines = res.stderr.trimEnd().split('\n');
   assert.equal(lines.length, 3, res.stderr);
-  assert.match(lines[0], /^hb: this checkout is at release fx-1\.0\.0, .*; the project is at release fx-2\.0\.0 on develop$/);
-  assert.match(lines[1], /Bring it up to date: git merge develop \(do not build or activate a release here/);
+  assert.match(lines[0], /^hb: this checkout is at release fx-1\.0\.0, .*; checkout check.*fx-2\.0\.0 on develop.*origin\/hb\/integration/);
+  assert.match(lines[1], /git merge refs\/heads\/develop \(do not build or activate a release here/);
   assert.doesNotMatch(res.stderr, /hb upgrade|origin\/main/);
   const doctor = hbIn(wt, noAgent())('doctor');
-  assert.match(doctor.stdout, /^versions: .*git merge develop/m);
-  assert.match(doctor.stdout, /^next: git merge develop/m);
+  assert.match(doctor.stdout, /^versions: .*git merge refs\/heads\/develop/m);
+  assert.match(doctor.stdout, /^next: git merge refs\/heads\/develop/m);
   assert.doesNotMatch(doctor.stdout, /^next: hb upgrade --bump patch/m);
   assert.doesNotMatch(doctor.stdout, /the project keeps working on its active release/i);
 });
@@ -610,13 +612,14 @@ test('when the long-lived branch is behind this hb too, the worktree is told whe
   fs.mkdirSync(path.join(wt, '.archon/workflows/harness'), { recursive: true });
   const behind = hbIn(wt, noAgent())('task', 'list');
   assert.equal(behind.status, 0, behind.stderr);
-  assert.match(behind.stderr, /hb upgrade --bump patch in the project's main checkout on develop/);
+  assert.match(behind.stderr, /checkout check.*develop.*origin\/hb\/integration/);
+  assert.doesNotMatch(behind.stderr, /main checkout on develop/);
   assert.match(behind.stderr, /Workflow rename: finish or stop affected runs before switching releases/);
   assert.doesNotMatch(behind.stderr, /git merge|origin\/main|refuse until the project is updated/);
-  // The main checkout itself is behind as well: the upgrade runs there, with no worktree clause and no merge.
+  // The primary checkout also needs to check the ledger target before upgrading.
   const main = hbIn(project, noAgent())('task', 'list');
   assert.equal(main.status, 0, main.stderr);
-  assert.match(main.stderr, /hb upgrade --bump patch when ready/);
+  assert.match(main.stderr, /origin\/hb\/integration/);
   assert.doesNotMatch(main.stderr, /git merge|main checkout/);
 });
 

@@ -13,7 +13,7 @@ import { placeFolder } from './place-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { brief, briefText, toRecordOf } from '../src/brief.mjs';
 import {
-  advance, clone, commitOnTaskBranch, git, ledgerTip, link, makeProject, makeReady, refine, run, setup, snapshot,
+  advance, clone, commitOnTaskBranch, git, importCommits, ledgerTip, link, makeProject, makeReady, refine, run, setup, snapshot,
   task, taskPath, tmp, writeJsonFile,
 } from './backlog-helpers.mjs';
 import { statePath } from '../src/names.mjs';
@@ -497,12 +497,48 @@ describe('hb brief: the whole project', () => {
   });
 
   test('the release part reads the id, the activation commit, the upstream and the drift count', () => {
-    const { project } = releaseProject();
-    setActive(project);
-    commitAll(project, 'activate rel-A');
-    git(project, 'push', '-q', 'origin', 'main');
-    assert.deepEqual(releaseOf(project), { id: 'rel-A', committed: true, pushed: 'pushed', drift: 0, bases: { unavailable: 'release rel-A is not installed here; run hb apply' } });
-    fs.appendFileSync(activeFile(project), ' ');
+    const { project, root } = releaseProject();
+    const target = 'refs/remotes/origin/hb/integration';
+    const ledger = 'refs/remotes/origin/hb/backlog';
+    importCommits(project, ledger, [{ files: { 'hb.json': '{"integration":"hb/integration"}' } }]);
+    const activate = (release) => {
+      setActive(project, release);
+      writeJsonFile(project, '.harness/ledger.json', { release, files: {}, preexisting: {}, reused: {} });
+      return commitAll(project, `activate ${release}`);
+    };
+    const a = activate('rel-A');
+    git(project, 'push', '-q', 'origin', 'main', 'main:refs/heads/hb/integration');
+    git(project, 'remote', 'set-head', 'origin', 'main');
+    git(project, 'checkout', '-qb', 'work');
+    const b = activate('rel-B');
+    git(project, 'push', '-qu', 'origin', 'work');
+    const snapshot = () => ['rev-parse HEAD', 'symbolic-ref HEAD', 'show-ref', 'status --porcelain'].map((args) => git(project, ...args.split(' ')));
+    const before = snapshot();
+    const trace = path.join(root, 'git.trace');
+    const previous = process.env.GIT_TRACE;
+    process.env.GIT_TRACE = trace;
+    let result;
+    try { result = brief(project, { fetch: false, now: NOW, archon: emptyArchon }); }
+    finally { if (previous === undefined) delete process.env.GIT_TRACE; else process.env.GIT_TRACE = previous; }
+    assert.deepEqual(snapshot(), before);
+    const calls = fs.readFileSync(trace, 'utf8');
+    assert.match(calls, /git (?:log|merge-base)/);
+    assert.doesNotMatch(calls, /git (?:fetch|push|ls-remote|checkout|update-ref|receive-pack|upload-pack)\b/);
+    const { id, committed, pushed, drift, bases, branch, upstream, activation, target: observed } = result.release;
+    assert.deepEqual({ id, committed, pushed, drift, bases }, { id: 'rel-B', committed: true, pushed: 'pushed', drift: 0, bases: { unavailable: 'release rel-B is not installed here; run hb apply' } });
+    assert.match(briefText(result), /work.*rel-B.*pushed.*origin\/work.*origin\/hb\/integration.*rel-A/);
+    assert.deepEqual([branch, upstream, activation], ['work', 'origin/work', b]);
+    assert.deepEqual([observed.remote, observed.branch, observed.defaultBranch, observed.tip, observed.release, observed.containsActivation],
+      ['origin', 'hb/integration', 'main', a, 'rel-A', false]);
+    const [other] = importCommits(project, target, [{ files: { '.harness/active.json': '{"release":"rel-B"}', '.harness/ledger.json': '{"release":"rel-B"}' } }]);
+    const same = releaseOf(project).target;
+    assert.deepEqual([same.release, same.tip, same.containsActivation], ['rel-B', other, false]);
+    importCommits(project, target, [{ files: { '.harness/active.json': '{"release":"rel-C"}' } }]);
+    assert.match(releaseOf(project).target.unavailable, /disagree/);
+    git(project, 'update-ref', target, b);
+    assert.equal(releaseOf(project).target.containsActivation, true);
+    setActive(project, 'rel-C');
+    assert.match(briefText(brief(project, { fetch: false, now: NOW, archon: emptyArchon })), /rel-C.*uncommitted.*rel-B.*pushed/);
     assert.equal(releaseOf(project).committed, false);
     commitAll(project, 'touch the activation');
     assert.equal(releaseOf(project).pushed, 'not pushed');
@@ -1128,9 +1164,14 @@ test('a failed origin fetch is visible alongside locally available facts', () =>
   const backlog = { runs: [], next: [], claims: [{ task: 'DH-1' }], delegations: [], text: 'backlog' };
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(${JSON.stringify(JSON.stringify(backlog))});`);
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-active', history: [] }));
+  git(project, 'checkout', '-q', '--detach');
+  importCommits(project, 'refs/remotes/origin/hb/backlog', [{ files: { 'hb.json': '{}' } }]);
+  importCommits(project, 'refs/remotes/origin/main', [{ files: { '.harness/ledger.json': '{"release":"cached-A"}', '.harness/active.json': '{"release":"cached-A"}' } }]);
   git(project, 'remote', 'set-url', 'origin', path.join(root, 'missing-origin'));
   const result = brief(project, { fetch: true, now: NOW, archon: archon([runRow('run-other')]) });
   assert.match(result.release.fetchUnavailable, /^origin fetch:/);
+  assert.match(briefText(result), /detached.*cached.*origin\/main.*cached-A/);
+  assert.equal(result.release.target.release, 'cached-A');
   assert.match(result.runs.toRecord.unavailable[0], /^origin fetch:/);
   assert.equal(result.runs.toRecord.entries[0].run, 'run-other');
   assert.match(result.staleBranches.unavailable, /^origin fetch:/);

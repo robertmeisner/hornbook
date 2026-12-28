@@ -23,11 +23,12 @@ export function groomCli(p, id, { privateRoute = false } = {}) {
   activation(p, id);
   const shim = path.join(root, 'auth.cjs');
   fs.writeFileSync(shim, `
-const cp = require('node:child_process'), spawn = cp.spawnSync;
-cp.spawnSync = (file, args, opts) => {
+const cp = require('node:child_process');
+const original = cp.spawnSync;
+cp.spawnSync = function spawnSync(file, args, opts) {
   if (file === 'claude' && args.join(' ') === 'auth status') return { status: 0, stdout: '{"loggedIn":true}', stderr: '' };
   if (file === 'codex' && args.join(' ') === 'login status') return { status: 1, stdout: '', stderr: '' };
-  return spawn(file, args, opts);
+  return original.call(this, file, args, opts);
 };
 require('node:module').syncBuiltinESMExports();
 `);

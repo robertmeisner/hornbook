@@ -19,7 +19,7 @@ import { launchDetached } from '../src/detach.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
 
 const id = '01234567-0000-4000-8000-000000000001';
-const engine = '0.20.2';
+const engine = '0.20.0';
 const platform = process.platform + '-' + process.arch;
 const exe = path.basename(process.execPath);
 const bin = path.join(TEST_TMP, '.dev-harness/tools/archon', engine, exe);

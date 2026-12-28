@@ -600,11 +600,11 @@ test("the checkout check names the main worktree branch separately from the defa
   const lines = res.stderr.trimEnd().split('\n');
   assert.equal(lines.length, 3, res.stderr);
   assert.match(lines[0], /^hb: this checkout is at release fx-1\.0\.0, .*; checkout check.*fx-2\.0\.0 on develop.*origin\/hb\/integration/);
-  assert.match(lines[1], /git merge refs\/heads\/develop \(do not build or activate a release here/);
+  assert.match(lines[1], /checkout needs fx-2\.0\.0 from develop.*git merge refs\/heads\/develop \(do not build or activate a release here/);
   assert.doesNotMatch(res.stderr, /hb upgrade|origin\/main/);
   const doctor = hbIn(wt, noAgent())('doctor');
   assert.match(doctor.stdout, /^versions: .*git merge refs\/heads\/develop/m);
-  assert.match(doctor.stdout, /^next: git merge refs\/heads\/develop/m);
+  assert.match(doctor.stdout, /^next: confirm the checkout update.*git merge refs\/heads\/develop/m);
   assert.doesNotMatch(doctor.stdout, /^next: hb upgrade --bump patch/m);
   assert.doesNotMatch(doctor.stdout, /the project keeps working on its active release/i);
 });

@@ -363,10 +363,11 @@ export function pushState(project, id, route, comparison = releaseComparison(pro
     const local = fallback ? `; local fallback ${fallback.name} has ${fallback.release ?? 'no readable ledger'}` : '';
     return unavailable + local;
   }
-  if (!next) return `pushed to ${name}`;
+  if (!unavailable && comparison.committed && target.containsActivation && release === id) return `pushed to ${name}`;
   const evidence = release ? `has ${release}${unavailable ? ', ' + unavailable : ''}` : `has ${unavailable}`;
-  const state = target.containsActivation === false ? 'not pushed' : 'verify activation';
-  return `${state}: ${name} ${evidence}; ${next}`;
+  const state = target.containsActivation === false ? 'not pushed'
+    : target.containsActivation ? 'saved activation in history' : 'verify activation';
+  return `${state}: ${name} ${evidence}. Next: ${next}`;
 }
 
 export function skillWarnings(project, ledger, claudeDir = path.join(userHome(), '.claude')) {
@@ -879,7 +880,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         const target = pendingIntegrationRelease(project, integrationBranch(project, env), active.release, me);
         if (target) {
           report.versions.merge = checkoutMerge(target);
-          report.versions.note = `checkout check: this checkout needs release ${target.release} from ${target.name}${target.fetched ? ' (as of the last fetch)' : ''}. After confirming the checkout update with the coordinator: ${report.versions.merge}`;
+          report.versions.note = `checkout check: this checkout needs release ${target.release} from ${target.name}${target.fetched ? ' (as of the last fetch)' : ''}. Confirm the checkout update with the coordinator before running ${report.versions.merge}`;
         }
       } catch (e) {
         report.versions.integrationError = e.message;
@@ -1300,7 +1301,7 @@ export function doctorNext(r) {
     else if (/^\S+ changed since \S+ was built/.test(w)) out.push('hb build --bump patch, then hb apply');
     else if (w.startsWith('this project keeps its own hb')) out.push('npx hb doctor');
   }
-  if (r.versions?.merge) out.push(`${r.versions.merge}, then hb changes and hb start --as <host>:<name>`);
+  if (r.versions?.merge) out.push(`confirm the checkout update with the coordinator before running ${r.versions.merge}, then hb changes and hb start --as <host>:<name>`);
   else if (r.versions?.integrationError) out.push(r.versions.integrationError);
   else if (r.versions?.order === 'newer') out.push(r.release?.next ?? `the project's coordinator can plan hb upgrade --bump patch for ${r.release?.target.name ?? 'the verified integration branch'}, then hb changes and hb start --as <host>:<name>`);
   else if (r.versions?.order === 'older') out.push('update hb itself to the hb that built this release (any hb command here prints how), then hb doctor again');

@@ -260,7 +260,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
       if (out) return out;
       state = 'branch';
       lines = [`hb: this checkout is at release ${rel}, built by hb ${hbId(active.builder)}; the hb you called is ${hbId(me)}; checkout check found release ${newer.release} on ${newer.name}${newer.fetched ? ' (as of the last fetch)' : ''}; ${taskBase(project)}`,
-        `hb: nothing runs here until this checkout includes that release; nothing was written. Confirm the checkout update with the coordinator first: ${checkoutMerge(newer)} (do not build or activate a release here: that would make a second release)`,
+        `hb: this checkout needs ${newer.release} from ${newer.name} to pass that check. Nothing was written. Confirm the checkout update with the coordinator before running ${checkoutMerge(newer)} (do not build or activate a release here: that would make a second release)`,
         `hb: who: whoever works on this branch (on a task branch, its claimant); then hb start --as ${you}`];
     } else {
       state = out?.state ?? (cmd === 'lane' && args[0] === 'land' ? 'landing' : 'behind');

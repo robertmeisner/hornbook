@@ -41,7 +41,7 @@ const tipOf = (git, ref) => line(git('rev-parse', '--verify', '--quiet', `${ref}
 function records(git, tip) {
   const paths = STATE_DIRS.flatMap((dir) => ['active.json', 'ledger.json'].map((f) => `${dir}/${f}`));
   const tree = git('ls-tree', '--full-tree', tip, '--', ...paths);
-  if (!tree.ok) return { unavailable: 'release tree unreadable' };
+  if (!tree.ok) return { unavailable: 'an unreadable release tree' };
   const entries = new Map(tree.stdout.trimEnd().split('\n').map((line) => {
     const [object, file] = line.split('\t');
     return [file, object];
@@ -83,7 +83,7 @@ export function releaseTarget(project, route = routeOf(project).route) {
     ...(!route.key && fallback(git, defaultBranch)) };
   const ref = route.ref(branch), name = `${remote}/${branch}`;
   const tip = tipOf(git, ref);
-  return { ...target, ref, name, tip, ...(tip ? records(git, tip) : { unavailable: 'tracking ref unavailable' }) };
+  return { ...target, ref, name, tip, ...(tip ? records(git, tip) : { unavailable: 'no readable tracking ref' }) };
 }
 
 export function verifyTarget(target) {

@@ -66,7 +66,8 @@ test('#3 a hand receipt naming a blocker and a should finding clears only the sh
   const receipt = open[0].receipt;
   const bRef = `${receipt}#B1`;
   assert.deepEqual([sRef, second], [`${receipt}#S1`, `${receipt}#S2`]);
-  const { ledger, version } = task(project, ['show', 'DH-1', '--json']);
+  const { ledger, version, derived } = task(project, ['show', 'DH-1', '--json']);
+  assert.deepEqual(derived.open.task.map((f) => f.finding), ['B1']);
   const original = JSON.parse(git(project, 'show', `${ledger}:${receipt}`));
   assert.equal(original.type, 'grill');
   assert.ok(original.taskVersion && original.taskVersion !== version);
@@ -84,11 +85,11 @@ test('#3 a hand receipt naming a blocker and a should finding clears only the sh
   const noted = task(project, ['show', 'DH-1', '--json']);
   assert.ok(noted.sections.notes.includes(trace), noted.sections.notes);
   assert.equal(noted.version, version);
-  assert.deepEqual(noted.derived.open.task, open);
+  assert.deepEqual(noted.derived.open.task, derived.open.task);
   assert.deepEqual(advice(project), [sRef, second]);
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(root, 'retry.json', fields)], REV);
   assert.deepEqual(advice(project), [sRef]);
-  assert.deepEqual(status(project).open.task, open);
+  assert.deepEqual(status(project).open.task, derived.open.task);
   grill(project, [], [bRef, sRef]);
   const after = task(project, ['findings', 'DH-1', '--subject', 'task', '--json']);
   assert.deepEqual(after.advice, []);

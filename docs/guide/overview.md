@@ -137,8 +137,8 @@ flowchart TD
 - **Claude Code** and **Codex:** are the hosts where people and agents work. Both get the same skills; every Claude Code chat and Codex in the terminal get the policy, and a chat in the Codex app gets one sentence of it.
 - **Archon:** exists to run each workflow in its own git worktree and keep the run state and limits.
 - **hb/backlog:** exists to hold every task and receipt in git, shared with the remote, apart from your code.
-- **Integration branch** receives checked work. The ledger sets the default for new tasks and a task can name another branch.
-- **`main`** can be the integration branch itself. On origin, a team using a separate integration branch can later promote accepted work to `main` through a pull request.
+- The **integration branch** receives checked work. The ledger sets the default for new tasks and a task can name another branch.
+- **main** can be the integration branch itself. On origin, a team using a separate integration branch can later promote accepted work to `main` through a pull request.
 
 Mechanism detail for each workflow is in [Workflows explained](../workflows.md).
 

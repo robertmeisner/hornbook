@@ -238,6 +238,9 @@ test('the slow-step detector compares input tokens with a 1,000,000-token floor'
       /Cached unknown, uncached unknown\. Recorded attempts unknown\. Requested alias, resolved unknown, effort low\./);
   }
   assert.doesNotMatch(detail({ run: 'invalid;command' }), /archon workflow get|invalid/);
+  assert.doesNotMatch(detail({ run: 'invalid/run:1' }), /archon workflow get|invalid/);
+  const unsafe = { provider: 'pi', requestedModel: 'openai/../private-file', resolvedModel: 'openai/token:private-key' };
+  assert.match(detail({ bindings: { [node]: unsafe } }), /Requested unknown, resolved unknown/);
 });
 
 test('a median needs three earlier measurements of its own kind: a row missing a measure does not count toward the other', () => {
@@ -479,6 +482,10 @@ test('both drafts and files; project writes no draft', () => {
       assert.ok(fs.readFileSync(dest, 'utf8').includes(`- ${event.evidence} 2026-11-0${event.evidence} ${event.detail}`));
     }
   }
+  const pi = { provider: 'pi', requestedModel: 'openai/gpt-6.2-sol', resolvedModel: 'openai/gpt-6.2-sol:v2', effort: 'xhigh' };
+  const [finding] = detect({ workflow: 'hornbook-task', run: '5', bindings: { 'review-r1': pi },
+    stepUsage: { 'review-r1': { inputTokens: 3_000_000 } } }, { history: (wf, node) => history(reviews, wf, node, '5') });
+  assert.match(finding.detail, /Requested openai\/gpt-6\.2-sol, resolved openai\/gpt-6\.2-sol:v2, effort xhigh/);
 });
 
 // The claim files of the final-gate-failed cause. A claim holds its owner's pid; see fileImprovements.

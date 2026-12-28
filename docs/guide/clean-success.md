@@ -11,7 +11,7 @@ Cleanup previews and retirement messages show worktree paths with native separat
 Both this preview and ordinary `hb clean` show counts and estimated bytes. Add `--json` for `estimates.successful` and `estimates.failed`, each with `count` and `bytes`. Each eligible worktree counts once. File sizes exclude the top-level Git metadata and may differ from the disk space actually freed.
 
 - **Successful** means every run using the checkout completed in Archon and passed in hb, with ordinary completion available.
-- **Failed** means Archon reported failure and hb recorded a blocked verdict. A checkout shared with passed runs counts once as failed. The separate JSON list `failed` reports removal errors.
+- **Failed** means Archon reported failure and hb recorded a blocked verdict. An eligible checkout shared with passed runs counts once as failed. A [claimed coordinator stop](runs.md#cleanup-after-a-coordinator-stop) keeps the entire checkout out of both estimates, even after an answer, while recovery is outstanding. The separate JSON list `failed` reports removal errors.
 - Missing or conflicting evidence, cancellations, interruptions, repaired refusals, retirements and special integration cleanup fall outside both estimates. The [ordinary safeguards](runs.md) still apply.
 
 <a id="save-a-snapshot-for-overview"></a>

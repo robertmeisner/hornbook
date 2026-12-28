@@ -499,7 +499,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // The check leaves these to hb clean: a blocked task run (for hb run --resume or --adopt), a blocked groom, a groom
     // Archon failed only for refused proposals a later round repaired (passed, but still failed in Archon), and a run
     // whose proposal still waits (an unconfirmed adjudication or recheck, a groom proposal that was not applied). hb clean
-    // --yes applies its own rules to them, and those retire a failed run once hb recorded its blocked or repaired verdict.
+    // --yes can retire recorded failures but keeps a current claim's coordinator stop while recovery is outstanding.
     if ((r.verdict === 'blocked' && ['hornbook-task', 'hornbook-groom'].includes(currentWorkflow(r.workflow))) || r.outcome === 'refusal-repaired') return;
     if (r.proposal || r.recorded?.refused) return;
     try { for (const line of retireRun(project, r.run, r.workingPath)) console.error(`run ${r.run.slice(0, 8)}: ${line}`); }

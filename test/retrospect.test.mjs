@@ -182,11 +182,18 @@ test('the Jev fallback detector reads jev/route.json by cause', () => {
   assert.deepEqual(route('d', '{not json'), []);
 });
 
-// Three earlier steps of 10 minutes and 200,000 input tokens, then the step under test.
-function slow(steps, { past = 3, durationMs = 10 * MIN, inputTokens = 200_000 } = {}) {
-  const p = project();
-  const rows = Array.from({ length: past }, (_, i) => ({ run: `old-${i}`, workflow: 'hornbook-task', node: 'implement', durationMs, inputTokens, at: `2026-11-0${i + 1}T00:00:00.000Z` }));
+function stepHistory(p, nodes, { past = 3, durationMs = 10 * MIN, inputTokens = 200_000 } = {}) {
+  const rows = nodes.flatMap((node) => Array.from({ length: past }, (_, i) => ({
+    run: `old-${i}`, workflow: 'hornbook-task', node, durationMs, inputTokens, at: `2026-11-0${i + 1}T00:00:00.000Z`,
+  })));
   fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+}
+
+const reported = (node, input, cacheRead) => ({ node, state: 'completed', use: 'reported', input, cacheRead, nonCached: input - cacheRead, output: 10 });
+
+function slow(steps, options) {
+  const p = project();
+  stepHistory(p, ['implement'], options);
   const r = record(p, 'now', { verdict: 'passed', stepUsage: { implement: { ...steps, at: '2026-11-05T00:00:00.000Z' } } });
   const out = afterRun(p, { record: r, runTask: runner() });
   return out.findings.map((f) => f.cause);
@@ -203,6 +210,34 @@ test('the slow-step detector compares duration with the median of earlier steps,
 test('the slow-step detector compares input tokens with a 1,000,000-token floor', () => {
   assert.deepEqual(slow({ durationMs: 10 * MIN, inputTokens: 3_000_000 }), ['slow-step:hornbook-task:implement']);
   assert.deepEqual(slow({ durationMs: 10 * MIN, inputTokens: 900_000 }), []);
+  const node = 'review-r2';
+  const detail = (extra = {}) => {
+    const [finding] = detect({ workflow: 'hornbook-task', run: 'now', stepUsage: { [node]: { inputTokens: 3_000_000 } }, ...extra }, {
+      history(workflow, step) {
+        assert.deepEqual([workflow, step], ['hornbook-task', node]);
+        return [100_000, 200_000, 300_000].map((inputTokens) => ({ inputTokens }));
+      },
+    });
+    assert.equal(finding.cause, 'slow-step:hornbook-task:review-rn');
+    assert.match(finding.detail, /review-r2.*3000000 input tokens against a median of 200000/);
+    return finding.detail;
+  };
+  const failed = { node, state: 'failed', attempt: 'first', durationMs: MIN };
+  const done = { node, state: 'completed', startedAt: '2026-11-05T10:00:00Z', durationMs: 0 };
+  const stepTimings = [failed, { ...failed, durationMs: 2 * MIN }, done, { ...done }, { ...done, node: 'review-r1' },
+    { ...failed, attempt: 'invalid', durationMs: -1 }, { node, durationMs: MIN }];
+  const row = reported(node, 3_000_000, 2_900_000);
+  const fresh = reported(node, 3_000_000, 0);
+  const tokens = (...nodes) => ({ run: { input: 3_000_000, cacheRead: 123 }, nodes: [{ ...row, node: 'review-r1' }, ...nodes] });
+  assert.match(detail({ tokens: tokens(row), stepTimings }), /Cached 2900000, uncached 100000\. Recorded attempts 2\./);
+  assert.match(detail({ tokens: tokens(fresh) }), /Cached 0, uncached 3000000\./);
+  assert.match(detail(), /Cached unknown, uncached unknown\. Recorded attempts unknown\. Requested unknown, resolved unknown, effort unknown\./);
+  for (const partial of [tokens(), tokens(row, fresh), tokens({ ...row, use: 'unknown' }), tokens({ ...row, state: 'failed' }),
+    tokens({ ...row, cacheRead: null }), tokens(reported(node, 4_000_000, 1)), tokens(reported(node, 3_000_000, 3_000_001))]) {
+    assert.match(detail({ tokens: partial, bindings: { [node]: { requestedModel: 'alias', effort: 'low' } } }),
+      /Cached unknown, uncached unknown\. Recorded attempts unknown\. Requested alias, resolved unknown, effort low\./);
+  }
+  assert.doesNotMatch(detail({ run: 'invalid;command' }), /archon workflow get|invalid/);
 });
 
 test('a median needs three earlier measurements of its own kind: a row missing a measure does not count toward the other', () => {
@@ -405,6 +440,45 @@ test('both drafts and files; project writes no draft', () => {
   afterRun(only, { record: gateFailed(only, 'a'), runTask: task });
   afterRun(only, { record: gateFailed(only, 'b'), runTask: task });
   assert.ok(!fs.existsSync(path.join(only, '.harness/upstream')));
+
+  const reviews = project();
+  stepHistory(reviews, ['review-r1', 'review-r2']);
+  const file = runner();
+  const review = (run, rows, resolvedModel, effort) => {
+    const stepUsage = Object.fromEntries(rows.map(({ node, input }) => [node, { inputTokens: input }]));
+    const r = record(reviews, run, { file_to: 'both', stepUsage, startedAt: `2026-11-0${run}T00:00:00Z` });
+    r.tokens = { nodes: rows };
+    r.bindings = { 'review-r1': { requestedModel: 'alias', resolvedModel, effort } };
+    const result = afterRun(reviews, { record: r, runTask: file });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(r.artifacts, 'retrospective.json'))).findings, result.findings);
+    return result;
+  };
+  const cause = 'slow-step:hornbook-task:review-rn';
+  const first = review('4', [reported('review-r1', 1_000_000, 100), reported('review-r2', 2_000_000, 200)], 'model-1', 'high');
+  assert.deepEqual(first.findings.map((f) => f.cause), [cause, cause]);
+  assert.deepEqual(groups(readFriction(reviews)).get(cause).evidence.map((e) => e.evidence), ['4']);
+  assert.deepEqual(first.upstream, []);
+  assert.equal(file.calls.length, 0);
+  const second = review('5', [reported('review-r1', 3_000_000, 300)], 'model-2', 'low');
+  assert.deepEqual(second.findings.map((f) => f.cause), [cause]);
+  assert.equal(file.calls.length, 1);
+  const [args] = file.calls;
+  assert.equal(args[args.indexOf('--run') + 1], '4,5');
+  const events = readFriction(reviews).filter((e) => e.kind === 'run');
+  assert.deepEqual(events.map((e) => e.evidence), ['4', '5']);
+  const [a, b, c] = [...first.findings, ...second.findings].map((f) => f.detail);
+  assert.match(a, /review-r1.*1000000 input tokens against a median of 200000.*Cached 100, uncached 999900.*Requested alias, resolved model-1, effort high/);
+  assert.match(b, /review-r2.*2000000 input tokens against a median of 200000.*Cached 200, uncached 1999800.*Requested unknown, resolved unknown, effort unknown/);
+  assert.match(c, /review-r1.*3000000 input tokens against a median of 200000.*Cached 300, uncached 2999700.*Requested alias, resolved model-2, effort low/);
+  for (const [event, details] of [[events[0], [a, b]], [events[1], [c]]]) {
+    for (const text of details) {
+      assert.ok(text.includes(`archon workflow get ${event.evidence} --verbose --json`));
+      assert.ok(event.detail.includes(text));
+    }
+    for (const dest of [args[args.indexOf('--body') + 1], second.upstream[0]]) {
+      assert.ok(fs.readFileSync(dest, 'utf8').includes(`- ${event.evidence} 2026-11-0${event.evidence} ${event.detail}`));
+    }
+  }
 });
 
 // The claim files of the final-gate-failed cause. A claim holds its owner's pid; see fileImprovements.
@@ -614,27 +688,35 @@ test('a cause already filed or judged is reported without taking a claim', () =>
 
 test('evidence is scrubbed before it is stored, filed, drafted or judged: no secret, absolute path or e-mail address survives', () => {
   const p = project();
+  stepHistory(p, ['implement']);
   // The home paths and the address are joined at run time, so this file holds none (DH-1955).
   const [winHome, home, address] = [['C:', 'Users', 'qzdana'].join('\\'), '/' + 'home/qzdana', 'qzdana' + '@' + 'mailbox-private.org'];
   const dirty = `checks failed: ghp_0123456789abcdefghijklmnop at ${winHome}\\repo, password=hunter2 for ${address}\nsecond line`;
   const cause = `the route came from ${home}/x with key sk-proj-AAAABBBBCCCCDDDD`;
   const runs = ['a', 'b'].map((run) => {
     const r = record(p, run, { nodes: { 'final-gate': 'failed' }, outputs: { 'final-gate': dirty }, mode: 'always', file_to: 'both', jev: true });
+    r.stepUsage.implement = { inputTokens: 2_000_000 };
+    r.outputs.implement = 'private-output';
+    r.tokens = { nodes: [{ ...reported('implement', 2_000_000, 10), prompt: 'private-prompt', log: 'private-log' }] };
+    r.stepTimings = [{ node: 'implement', attempt: 'private-attempt', durationMs: MIN }];
+    r.bindings = { implement: { sessions: ['private-session'], account: 'private-account', requestedModel: 'sk-proj-AAAABBBBCCCCDDDD',
+      resolvedModel: run === 'a' ? winHome : address, effort: 'high\nprivate-text' } };
     fs.mkdirSync(path.join(r.artifacts, 'jev'), { recursive: true });
     writeJson(path.join(r.artifacts, 'jev/route.json'), { route: 'agent', cause });
     return r;
   });
   const task = runner();
-  for (const r of runs) afterRun(p, { record: r, runTask: task });
+  const findings = runs.map((r) => afterRun(p, { record: r, runTask: task }).findings);
   const read = (dir) => fs.readdirSync(path.join(p, dir)).map((f) => fs.readFileSync(path.join(p, dir, f), 'utf8'));
   const friction = fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8');
-  const written = [friction, ...read('.harness/retrospective'), ...read('.harness/upstream'), ...runs.map((r) => fs.readFileSync(path.join(r.artifacts, 'retrospective.json'), 'utf8'))];
-  const sensitive = ['ghp_', 'C:\\Users', home, 'hunter2', address, 'sk-proj-', 'AAAABBBB'];
+  const written = [JSON.stringify(findings), friction, ...read('.harness/retrospective'), ...read('.harness/upstream'), ...runs.map((r) => fs.readFileSync(path.join(r.artifacts, 'retrospective.json'), 'utf8'))];
+  const sensitive = ['ghp_', 'C:\\Users', home, 'hunter2', address, 'sk-proj-', 'AAAABBBB', 'private-'];
   for (const text of written) assert.deepEqual(sensitive.filter((s) => text.includes(s)), [], text.slice(0, 300));
   assert.match(friction, /<secret>/);
   assert.match(friction, /<path>/);
   assert.match(friction, /"cause":"jev-fallback:the-route-came-from-path-with-key-secret"/);
-  assert.equal(task.calls.length, 2);
+  assert.equal(task.calls.length, 3);
+  assert.match(friction, /Cached 10, uncached 1999990\. Recorded attempts 1\. Requested unknown, resolved unknown, effort unknown/);
 });
 
 test('a run whose starting release cannot be read writes nothing, whatever the active release says', () => {

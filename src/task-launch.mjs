@@ -15,8 +15,7 @@ import { sha256, writeJsonAtomic } from './util.mjs';
 export const ACTIVE = ['running', 'pending', 'queued'];
 export const RUN_ID = /(?:logs[\\/]|hb archon run )([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.jsonl|\r?\n)/;
 
-// True only when this process cannot check the holder. A valid pid is live on success or EPERM and gone on ESRCH;
-// any other answer stays a refusal, so an unknown holder is never removed.
+// Only ESRCH proves absence. EPERM indicates a live process on Unix, but leaves ownership uncertain on Windows.
 const liveness = (pid, platform) => {
   try { process.kill(pid, 0); return 'live'; } catch (e) {
     if (e.code === 'ESRCH') return 'dead';
@@ -56,7 +55,9 @@ export const lockProcess = (pid, { platform = process.platform, ps = readPs, det
     if (info.state !== 'live') return info;
     if (platform === 'win32') {
       const identity = windowsStart(pid, options);
-      return identity ? { ...info, identity } : { platform, state: 'unknown' };
+      if (identity) return { ...info, identity };
+      // The holder may have exited between the first PID check and the creation-time lookup.
+      return { platform, state: liveness(pid, platform) === 'dead' ? 'dead' : 'unknown' };
     }
     const result = ps('ps', ['-p', String(pid), '-o', 'state=', '-o', 'lstart=']);
     const row = result.status === 0 && result.stdout.trim().match(/^([A-Z])\S*\s+([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4})$/);

@@ -2,7 +2,7 @@
 // word is listed as advice.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { commitOnTaskBranch, fixtures, importCommits, ledgerTip, receiptFile, run, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, importCommits, ledgerTip, receiptFile, run, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 // Cases put receipts on the remote ledger and read them at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -32,6 +32,9 @@ test('a finding with an unknown severity is refused and nothing is recorded', ()
   const kinds = [['review', { base, head }], ['grill', {}], ['recheck', { subject: 'task' }], ['recheck', { subject: 'code', head }]];
   for (const [type, fields] of kinds) {
     for (const word of ['major', 'Blocker']) refused(type, { ...fields, findings: [finding('K1', 'nit'), finding('F1', word)] }, ['F1', `"${word}"`, 'blocker, should or nit']);
+    if (type !== 'recheck') for (const bad of [{ body: 'wrong field' }, { text: ' \t' }, { text: 42 }]) {
+      refused(type, { ...fields, findings: [finding('K1', 'nit'), { id: 'F2', severity: 'should', ...bad }] }, ['F2', 'text', 'nonblank string']);
+    }
   }
   // A blocker on the text of a claimed task is refused for its stage, so the task kinds take it before the claim: the
   // fixture's own grill holds one.
@@ -68,4 +71,31 @@ test('an old finding with an unknown severity is listed and marked', () => {
   assert.equal(findings('task'), 'no open material task findings');
   assert.deepEqual(task(project, ['status', 'DH-1', '--json']).answered.map((f) => f.id), ['T1']);
   assert.equal(stageOf(project, 'DH-1'), 'VERIFY');
+
+  const legacy = [
+    { id: 'B', severity: 'blocker', text: '  ', body: 'hidden' },
+    { id: 'S', severity: 'should', text: 42 },
+    { id: 'U', severity: 'major', body: 'hidden' },
+  ];
+  const sources = [['review', { base, head }], ['grill', { taskVersion: version }]]
+    .map(([type, fields], n) => receiptFile('DH-1', type, REVIEWER, n + 2, { ...fields, findings: legacy }, 'reviewer'));
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: Object.fromEntries(sources) }]);
+  assert.equal(stageOf(project, 'DH-1'), 'REVIEW');
+  const { history } = task(project, ['history', 'DH-1', '--json']);
+  for (const [subject, [receipt, original]] of [['code', sources[0]], ['task', sources[1]]]) {
+    const plain = findings(subject);
+    const result = task(project, ['findings', 'DH-1', '--subject', subject, '--json']);
+    assert.ok(history.some((r) => r.receipt === receipt));
+    assert.equal(git(project, 'show', `${result.ledger}:${receipt}`), original.trim());
+    assert.doesNotMatch(plain + JSON.stringify(result), /hidden/);
+    const [blocker] = result.findings;
+    assert.deepEqual([blocker.receipt, blocker.finding, blocker.text], [receipt, 'B', '  ']);
+    for (const { id } of legacy) {
+      const display = id === 'B' ? blocker.displayText : result.advice.find((f) => f.receipt === receipt && f.id === id).text;
+      assert.match(display, /missing.*local/i);
+      assert.ok(display.includes(`${result.ledger}:${receipt}`) && display.includes(`#${id}`), display);
+      if (id === 'U') assert.match(display, /severity "major", which no gate counts/);
+      assert.ok(plain.includes(`${receipt}#${id} ${display}`), plain);
+    }
+  }
 });

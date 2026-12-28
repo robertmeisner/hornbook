@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ownershipOverlap } from '../components/backlog/task.mjs';
 import test from 'node:test';
-import { advance, fixtures, git, makeReady, refine, run, setup, snapshot, task } from './backlog-helpers.mjs';
+import { advance, fixtures, git, ledgerTip, makeReady, refine, run, setup, snapshot, task } from './backlog-helpers.mjs';
 
 test('ownership comparison folds Windows aliases but keeps Linux case-sensitive', () => {
   assert.equal(ownershipOverlap(['PACKAGE.JSON'], ['package.json'], ['package.json'], 'win32').blocking.length, 1);
@@ -14,12 +14,41 @@ test('ownership comparison folds Windows aliases but keeps Linux case-sensitive'
 });
 
 test('current ownership reports clear, shared and blocked paths without changing claims or ledger', () => {
-  const { project } = setup(2);
+  const { project, remote } = setup(2);
   refine(project, 'DH-1', 'claude:coord', { path: "'src/own.mjs'\n  - 'package.json'" });
-  refine(project, 'DH-2', 'claude:coord', { path: "'src/shared.mjs'\n  - 'docs/shared.md'\n  - 'src/held/'\n  - 'harness.json'" });
+  refine(project, 'DH-2', 'claude:coord', { path: "'src/shared.mjs'\n  - 'docs/shared.md'\n  - 'src/held/'\n  - 'harness.json'\n  - 'art/a.csv'\n  - 'docs/a.md'\n  - 'book/'" });
   for (const id of ['DH-1', 'DH-2']) makeReady(project, id);
-  task(project, ['claim', 'DH-1'], { as: 'codex:a' });
   task(project, ['claim', 'DH-2'], { as: 'codex:b' });
+  task(project, ['start-hold', 'DH-1', '--reason', 'planning'], { as: 'claude:coord' });
+  const state = () => {
+    const { stage, startHold, groomHold, claim } = task(project, ['status', 'DH-1', '--json']);
+    return { ledger: ledgerTip(remote), stage, startHold, groomHold, claim, claims: task(project, ['who', '--json']).claims };
+  };
+  const ready = state();
+  assert.equal(ready.stage, 'READY');
+  assert.equal(ready.startHold.reason, 'planning');
+  const plan = ['path-ownership', 'DH-1', 'art/a.csv', 'docs/a.md', 'book/p.txt', 'free.txt'];
+  const preview = task(project, [...plan, '--prospective', '--json'], { cli: true });
+  assert.deepEqual([preview.advisory, preview.prospective, preview.ledger, preview.task, preview.stage], [true, true, ready.ledger, 'DH-1', 'READY']);
+  assert.deepEqual(preview.paths.map(({ path, status, holders }) => [path, status, holders]), [
+    ['art/a.csv', 'blocked', [{ task: 'DH-2', path: 'art/a.csv', status: 'blocked' }]],
+    ['docs/a.md', 'shared', [{ task: 'DH-2', path: 'docs/a.md', status: 'shared' }]],
+    ['book/p.txt', 'blocked', [{ task: 'DH-2', path: 'book/', status: 'blocked' }]],
+    ['free.txt', 'clear', []],
+  ]);
+  assert.equal(task(project, [...plan, '--prospective'], { cli: true }),
+    `Advisory preview for DH-1 (READY) at ${ready.ledger}\nart/a.csv: blocked DH-2:blocked art/a.csv\ndocs/a.md: shared DH-2:shared docs/a.md\nbook/p.txt: blocked DH-2:blocked book/\nfree.txt: clear\n`);
+  assert.deepEqual(state(), ready);
+  assert.match(task(project, plan, { fail: true }), /cannot find an active path claim for DH-1.*--prospective/);
+  fs.mkdirSync(path.join(project, 'src'), { recursive: true });
+  fs.symlinkSync(project, path.join(project, 'src', 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
+  const linked = run(project, [...plan, 'src/alias/package.json', '--prospective', '--json']);
+  assert.equal(linked.status, 1);
+  assert.match(linked.stderr, /symlink or junction: src\/alias\/package.json/);
+  assert.equal(linked.stdout, '');
+  task(project, ['start-hold', 'DH-1', '--clear', '--reason', 'planned'], { as: 'claude:coord' });
+  task(project, ['claim', 'DH-1'], { as: 'codex:a' });
+  assert.match(task(project, [...plan, '--prospective'], { fail: true }), /unclaimed/);
   const before = git(project, 'rev-parse', 'origin/hb/backlog');
   const claims = task(project, ['who', '--json']).claims;
   const res = task(project, ['path-ownership', 'DH-1', 'src/free.mjs', 'docs/shared.md', 'src/held/inner.mjs', 'package-lock.json', 'package.json', 'harness.json', 'src/shared.mjs', '--json']);
@@ -55,8 +84,6 @@ test('current ownership reports clear, shared and blocked paths without changing
   }
   assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--no-fetch']).status, 0);
   assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--ref', before]).status, 0);
-  fs.mkdirSync(path.join(project, 'src'), { recursive: true });
-  fs.symlinkSync(project, path.join(project, 'src', 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
   const alias = run(project, ['path-ownership', 'DH-1', 'src/alias/package.json', '--json']);
   assert.notEqual(alias.status, 0);
   assert.match(alias.stderr, /symlink|junction/i);

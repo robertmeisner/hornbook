@@ -19,6 +19,7 @@ import { fetchLedger, fetchRouteBranches, git as routeGit, routeBranches, staleR
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
 import { refusalOf, refusalRoutes } from '../components/backlog/lib/provider-refusal.mjs';
 import { creditsLine, creditsOf } from '../components/backlog/lib/provider-credits.mjs';
+import { codexRefresh } from '../components/backlog/lib/codex-refresh.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
@@ -1429,7 +1430,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     if (verdict?.limit) { outcome = 'limit-reached'; limit = verdict.limit; }
     else if (verdict) problems.push(...verdict.problems);
   }
-  const nodeErrors = nodeErrorsOf(detail.nodes);
+  const steps = stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {});
+  const { nodeErrors, outputs } = nodeDiagnostics(detail.nodes ?? [], steps, hostProfile ?? provenanceProfile);
   // A provider content-policy refusal leads the problems, so the implement-limit row below no longer reads it as tries run out (DH-1721).
   const providerRefusal = refusalOf(nodeErrors);
   if (providerRefusal) {
@@ -1498,7 +1500,6 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
   // attempt failed still records under that attempt, so the failure and a later success never merge.
   const continuation = kind === 'hornbook-task' ? latestAttemptOf(project, runId) : null;
-  const steps = stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {});
   // Tool calls are recorded for the groom only (DH-1053): reading each step's transcript costs time, and the measured
   // problem is the groom's free exploration. The folder is the launch's own, as evidence.mjs reads it.
   const groomTools = kind === 'hornbook-groom' ? {
@@ -1525,7 +1526,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     ...(repaired && { outcome: 'refusal-repaired', archonStatus: detail.status, refusals: refused }),
     artifacts: exists(artifacts) ? artifacts : null,
     problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), ...(implementChecks && { implementChecks }), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
-    outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
+    outputs,
     ...(decisionWait && { decisionWait: { node: decisionWait.nodeId, form: decisionWait.form ?? null, items: decisionItems(artifacts) } }),
     ...(bindings && { bindings }),
     steps,
@@ -6420,8 +6421,17 @@ export function integrityProblems(provenance, detail) {
 // What Archon says each failed node died of, on one line of at most 1,000 characters (300 before DH-2897), so the runs
 // report can tell a provider failure from the others. A failed node with no error text is left out.
 export function nodeErrorsOf(nodes) {
-  return Object.fromEntries((nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string')
-    .map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 1000)]).filter(([, text]) => text));
+  return nodeDiagnostics(nodes ?? [], stepRecords(nodes ?? [])).nodeErrors;
+}
+
+function nodeDiagnostics(nodes, steps, profile) {
+  const nodeErrors = Object.fromEntries(nodes.filter((n) => n.state === 'failed' && typeof n.error === 'string' && n.error.trim())
+    .map((n) => [n.nodeId, n.error]));
+  const outputs = Object.fromEntries(nodes.map((n) => [n.nodeId, n.outputPreview ?? null]));
+  const raw = { steps, nodeErrors, outputs, profile };
+  const safe = codexRefresh(raw)?.source ?? raw;
+  for (const [id, error] of Object.entries(safe.nodeErrors)) safe.nodeErrors[id] = error.replace(/\s+/g, ' ').trim().slice(0, 1000);
+  return safe;
 }
 
 // What a failed groom run's problem list means: a clean limit outcome applies the final proposal, every other recorded

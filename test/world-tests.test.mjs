@@ -149,7 +149,12 @@ test('only a landing check leaves the groups out: npm test, the parts of a split
     fs.rmSync(sign, { force: true });
     const r = spawnSync(process.execPath, [path.join(repo, 'test/run-suite.mjs'), ...args], { cwd: dir, encoding: 'utf8', env: { ...own, ...env, HB_TEST_RESULTS: results, ...extra }, windowsHide: true });
     assert.equal(r.status, status, r.stdout + r.stderr);
-    return status ? null : JSON.parse(fs.readFileSync(results, 'utf8')).map((x) => x.id).sort();
+    const files = JSON.parse(fs.readFileSync(results, 'utf8'));
+    if (status) {
+      assert.match(r.stdout + r.stderr, /on purpose/);
+      assert.deepEqual(files.filter((x) => x.status === 'failed').map((x) => x.id), ['test/fails.test.mjs']);
+    }
+    return files.map((x) => x.id).sort();
   };
   const landing = { HB_CHANGED_WHOLE_SUITE: sign };
   const all = [...WORLD_TESTS, ...OTHERS].sort();
@@ -166,6 +171,11 @@ test('only a landing check leaves the groups out: npm test, the parts of a split
     assert.equal(fs.readFileSync(sign, 'utf8'), `left out: 31 test files of the 3D worlds, because nothing they depend on has changed since they passed at ${base.slice(0, 10)}\n`);
     assert.deepEqual(run([]), all, 'npm test');
     assert.deepEqual([...run(['--part=1/2']), ...run(['--part=2/2'])].sort(), all, 'both parts');
-    assert.deepEqual(run(['--changed'], { ...landing, HB_TEST_COVERAGE: path.join(TEST_TMP, 'coverage.json') }), all, 'a coverage run');
+    const coverage = path.join(TEST_TMP, 'coverage.json');
+    // Even a named run must exercise Node copying raw reports back to a covering parent.
+    const raw = process.env.NODE_V8_COVERAGE || path.join(TEST_TMP, 'raw');
+    assert.deepEqual(run(['--changed'], { ...landing, HB_TEST_COVERAGE: coverage, NODE_V8_COVERAGE: raw }), all, 'a coverage run');
+    const summary = JSON.parse(fs.readFileSync(coverage, 'utf8'));
+    assert.ok(summary.files.some((file) => file.path === 'src/lazy.mjs' && file.coveredLines > 0));
   } finally { git('reset', '-q', '--hard', base); }
 });

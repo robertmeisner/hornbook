@@ -202,11 +202,11 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   const ready = report();
   assert.equal(ready.ok, true);
   assert.ok(ready.lines.includes('step plan: claude/claude-sonnet-5-5; Claude login present'));
+  assert.ok(ready.lines.includes('Codex state directory: writable'), ready.lines.join('\n'));
   assert.ok(ready.lines.includes('step write: codex/gpt-5-codex; local Codex login present'));
   assert.ok(ready.lines.includes('step check: claude/deepseek-flash; DEEPSEEK_API_KEY present'));
   assert.ok(ready.lines.includes('launch checks: Archon run-state checks unknown without an Archon process'));
 
-  assert.ok(ready.lines.includes('Codex state directory: writable'));
   const config = path.join(w.home, 'config.toml');
   writeFile(config, `sqlite_home = '${w.home}'\n[features]\nexample = true\n`);
   const access = fs.accessSync;
@@ -241,7 +241,8 @@ test('AC 9: an unmapped release takes each step provider from the file top level
   const shim = path.join(w.root, 'probe.cjs');
   writeFile(shim, PROBE);
   const env = {
-    HOME: w.home, USERPROFILE: w.home, CODEX_HOME: undefined, CODEX_SQLITE_HOME: undefined,
+    // Keep hb's ordinary identity cache and project registry outside the provider and project snapshot.
+    HB_HOME: path.join(TEST_TMP, 'cli-store'), HOME: w.home, USERPROFILE: w.home, CODEX_HOME: undefined, CODEX_SQLITE_HOME: undefined,
     ARCHON_HOME: path.join(w.root, 'archon'), HB_TEST_PROBES: probes,
     NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require "${shim.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
     HB_ARCHON_MARKER: path.join(w.root, 'started'), HB_FETCH_LOG: path.join(w.root, 'fetch.log'),

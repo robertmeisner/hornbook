@@ -62,8 +62,10 @@ function report(projects, { relocation = () => PARTS, project = CHECKOUT } = {})
 // A selected engine with no provider receipt. Only the listing is supplied, so doctor must find the installed tool.
 const version = '0.20.2';
 const main = path.join(TEST_TMP, "team's new checkout");
+const worktree = path.join(TEST_TMP, 'team worktree');
 git(TEST_TMP, 'clone', '-q', '--local', CHECKOUT, main);
 git(main, 'remote', 'remove', 'origin');
+git(main, 'worktree', 'add', '-q', '--detach', worktree);
 const old = path.join(TEST_TMP, 'old');
 const second = path.join(TEST_TMP, 'second');
 for (const alias of [old, second]) fs.symlinkSync(main, alias, 'junction');
@@ -74,7 +76,7 @@ const bin = path.join(process.env.HB_HOME, '.hornbook/tools/archon', version, ex
 const home = path.join(process.env.ARCHON_HOME, 'hornbook-engines', version);
 writeFile(bin, '');
 const platform = process.platform + '-' + process.arch;
-for (const dir of [main, LINKED]) {
+for (const dir of [main, worktree]) {
   writeJson(path.join(dir, '.harness/active.json'), { release: 'demo' });
   writeJson(path.join(dir, '.harness/releases/demo/release.json'), {
     id: 'demo', components: {}, plugins: [], skills: {},
@@ -157,12 +159,13 @@ test('no relocation line for a project registered here, in the registered clone\
   assert.deepEqual(host.archon.filter((w) => w.includes(MARK)), []);
   assert.equal(host.calls.length, 0);
   const linkedAlias = path.join(TEST_TMP, 'linked alias');
-  fs.symlinkSync(LINKED, linkedAlias, 'junction');
-  for (const lines of [
-    selected([row(old), row(main, 'p2')]), selected([row(main)]), selected([row(CHECKOUT)]),
-    selected([row(GONE)]), selected([row(null)]), selected([row(old, '')]),
-    selected([row(linkedAlias)], LINKED),
-  ]) assert.doesNotMatch(lines.join('\n'), /project move|update-project/);
+  fs.symlinkSync(worktree, linkedAlias, 'junction');
+  assert.deepEqual(selected([row(old), row(main, 'p2')]), []);
+  assert.deepEqual(selected([row(main)]), []);
+  assert.deepEqual(selected([row(linkedAlias), row(old, 'p2')], worktree), []);
+  assert.doesNotMatch(selected([row(old, '')]).join('\n'), /project move|update-project|remove it/);
+  for (const folder of [CHECKOUT, GONE, null])
+    assert.doesNotMatch(selected([row(folder)]).join('\n'), /project move|update-project/);
 });
 
 test('two registrations of this remote give one line naming both folders and no command', () => {

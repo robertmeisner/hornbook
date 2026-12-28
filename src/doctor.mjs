@@ -4,7 +4,7 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { activeRelease, archonBin, archonEnv, archonProjects, protectedAdmission, todaySpend } from './archon.mjs';
+import { archonBinFor, archonEnv, archonProjects, protectedAdmission, todaySpend } from './archon.mjs';
 import { claudeBinary, claudeConfigFiles, configuredClaudeBinary } from './node-env.mjs';
 import { engineHome, providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
@@ -443,11 +443,15 @@ export function remoteKey(url) {
 }
 
 export const quotePs = (s) => `'${String(s).replaceAll("'", "''")}'`;
-// The command that moves a registration to `checkout`; Archon's /update-project keeps the project's id.
+const movesById = version => version === '0.20.2';
+// The operator command takes an ID. Older engines take a name in a chat command.
 // shortcut: Windows PowerShell 5.1 strips the inner double quotes of a native argument, so a name or folder with spaces
 // needs PowerShell 7.3 or later there.
-export function relocationCommand({ bin, home, provider }, name, checkout, platform = process.platform) {
-  const update = `/update-project "${name}" "${checkout}"`;
+export function relocationCommand({ bin, home, provider, version }, target, checkout, platform = process.platform) {
+  if (movesById(version)) return platform === 'win32'
+    ? `$env:ARCHON_HOME=${quotePs(home)}; & ${quotePs(bin)} project move --project ${quotePs(target)} --path ${quotePs(checkout)}`
+    : `ARCHON_HOME=${shellArg(home)} ${shellArg(bin)} project move --project ${shellArg(target)} --path ${shellArg(checkout)}`;
+  const update = `/update-project "${target}" "${checkout}"`;
   return platform === 'win32'
     ? `$env:ARCHON_HOME=${quotePs(home)}; $env:DEFAULT_AI_ASSISTANT=${quotePs(provider)}; & ${quotePs(bin)} chat ${quotePs(update)}`
     : `ARCHON_HOME=${shellArg(home)} DEFAULT_AI_ASSISTANT=${shellArg(provider)} ${shellArg(bin)} chat ${shellArg(update)}`;
@@ -455,12 +459,44 @@ export function relocationCommand({ bin, home, provider }, name, checkout, platf
 
 const GUIDE_SECTION = 'see "A checkout that replaces a registered clone" in the guide';
 
+function relocationHow(relocation, target, checkout, platform) {
+  try { return `: ${relocationCommand(relocation(), target, checkout, platform)}`; }
+  catch (e) { return ` (the relocation command could not be built: ${String(e?.message ?? e).split('\n')[0].trim()}; ${GUIDE_SECTION})`; }
+}
+
+function physicalFolder(dir) {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir)) return null;
+  try { return folderKey(fs.realpathSync.native(dir)); } catch { return null; }
+}
+
+// The 0.20.2 list has paths without repository URLs. An alias still opens the checkout, so even an
+// ambiguous match must stay out of the scratch-project cleanup advice.
+function aliasWarnings(projects, [project, main], relocation, platform) {
+  const checkout = path.resolve(project);
+  const real = physicalFolder(checkout);
+  const mainRoot = physicalFolder(main);
+  const matches = projects.filter(p => {
+    const folder = physicalFolder(p.default_cwd);
+    return folder && (folder === real || folder === mainRoot);
+  });
+  const covered = new Set(matches);
+  const exact = matches.some(p => [folderKey(checkout), real].includes(folderKey(p.default_cwd)));
+  if (!matches.length || exact || real !== mainRoot) return { covered, lines: [] };
+  const named = matches.map(p => `${p.name} (${p.id || 'ID unavailable'}) at ${p.default_cwd}`).join(', ');
+  const [p] = matches;
+  if (matches.length > 1 || typeof p.id !== 'string' || !p.id.trim())
+    return { covered, lines: [`Archon project registrations for ${checkout} need an ID check before relocation: ${named}; ${GUIDE_SECTION}`] };
+  const head = `Archon project ${named} still points to this checkout through an alias. To keep its ID and runs, move the registration to ${checkout}`;
+  return { covered, lines: [head + relocationHow(relocation, p.id, checkout, platform)] };
+}
+
 // The registration that keeps Archon from running in this checkout: a project with the same remote as `origin` whose
 // folder is elsewhere, while no project is registered at one of `checkouts` (this checkout and, for a linked worktree,
 // its main checkout). One line with the relocation command for a single match, one line naming every folder and no
 // command for several. `relocation()` gives the command's parts and is called only for a single match; its failure
 // gives the line with the reason. `covered` holds the projects a line names, which get no leftover line.
-export function relocationWarnings(projects, { checkouts, origin, exists: present, relocation, platform = process.platform }) {
+export function relocationWarnings(projects, { checkouts, origin, exists: present, relocation, version, platform = process.platform }) {
+  if (movesById(version)) return aliasWarnings(projects, checkouts, relocation, platform);
   const none = { lines: [], covered: new Set() };
   const key = remoteKey(origin);
   if (!key || !checkouts.length) return none;
@@ -476,9 +512,7 @@ export function relocationWarnings(projects, { checkouts, origin, exists: presen
   }
   const [p] = matches;
   const checkout = path.resolve(checkouts[0]);
-  let how;
-  try { how = `: ${relocationCommand(relocation(), p.name, checkout, platform)}`; }
-  catch (e) { how = ` (the relocation command could not be built: ${String(e?.message ?? e).split('\n')[0].trim()}; ${GUIDE_SECTION})`; }
+  const how = relocationHow(relocation, p.name, checkout, platform);
   const head = `Archon project ${p.name} for this checkout's remote is registered at ${p.default_cwd}, which ${gone(p) ? 'is gone' : 'still exists'}, so Archon refuses runs here`;
   const line = gone(p)
     ? `${head}; relocate it to this checkout, which keeps its id and runs${how}`
@@ -832,15 +866,7 @@ export function pumpAlive(pid, holder) {
 
 // `records` (DH-1650) adds the disk the run records use; hb doctor sets it, hb apply leaves it off and pays no walk.
 export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date(), records = false } = {}) {
-  const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins, admission } = external;
-  // The relocation command's parts: the active release's Archon binary, its engine home and the provider that home holds.
-  const { relocation = () => {
-    const bin = archonBin(project);
-    const home = archonEnv(activeRelease(project)).ARCHON_HOME;
-    const provider = providerReceipts(home)[0]?.id;
-    if (!provider) throw new Error(`the Archon home ${home} holds no provider receipt`);
-    return { bin, home, provider };
-  } } = external;
+  const { spend = () => todaySpend(project), auth, plugins, admission } = external;
   const { load = () => ({ load15: os.loadavg()[2], cores: os.cpus().length }), running = () => runsInProgress(project, { fresh: false, listings: external.listings }) } = external;
   probe ??= doctorProbe(project, env, { home, versionOf });
   if (auth || plugins) probe = { ...probe, ...(auth && { auth }), ...(plugins && { plugins }) };
@@ -981,12 +1007,22 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp'), path.join(storeDir(), 'test-tmp'), path.join(storeDir({}), 'test-tmp')];
-    const list = projects();
+    // Keep the command on the release that supplied the listing, even across an activation.
+    const list = external.projects ? external.projects() : archonProjects(project, { release: manualRelease ?? undefined });
+    const version = manualRelease?.tools?.archon?.version;
+    const relocation = external.relocation ?? (() => {
+      const bin = archonBinFor(manualRelease);
+      const home = archonEnv(manualRelease).ARCHON_HOME;
+      if (movesById(version)) return { bin, home, version };
+      const provider = providerReceipts(home)[0]?.id;
+      if (!provider) throw new Error(`the Archon home ${home} holds no provider receipt`);
+      return { bin, home, provider };
+    });
     // A registration of this checkout's remote at another folder replaces those projects' leftover lines (DH-1556).
     const origin = git(project, 'remote', 'get-url', 'origin');
     const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
     const checkouts = [project, ...(common.ok ? [path.dirname(common.stdout.trim())] : [])];
-    const moved = relocationWarnings(list, { checkouts, origin: origin.ok ? origin.stdout.trim() : null, exists, relocation });
+    const moved = relocationWarnings(list, { checkouts, origin: origin.ok ? origin.stdout.trim() : null, exists, relocation, version });
     report.warnings.push(...moved.lines, ...projectWarnings(list, { roots: roots.filter(Boolean), exists, skip: moved.covered }));
   } catch (e) { report.archonProjects = { unavailable: e.message.split('\n')[0].trim() }; }
   try { report.warnings.push(...gitConfigWarnings(staleSafeDirectories(personalFiles(env)))); }

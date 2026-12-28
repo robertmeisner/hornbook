@@ -179,7 +179,7 @@ export function runChargeMode(release, env, workflow) {
 // hb tools installs only enabled tools, so advising it for a disabled Archon would not help.
 export const ARCHON_DISABLED = 'Archon is not installed: the archon component is disabled, so hb tools does not install it';
 
-function archonBinFor(release) {
+export function archonBinFor(release) {
   const archon = release.tools?.archon;
   if (!archon) throw new Error('Archon is not installed: the active release pins no Archon tool');
   if (!toolInstalled('archon', archon)) throw new Error(release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run: hb tools');
@@ -955,8 +955,7 @@ export function runRelease(project, provenance, start, { integrationRef, head } 
 // is unusable: no exit status (a timeout, a kill or no start), a non-zero exit, invalid JSON or no projects array.
 // hb doctor reads this list to name leftovers; a run's verdict never does, because a project's registration time cannot
 // show which job registered it, and another job's project must not be attributed to this run.
-export function archonProjects(project, { timeout = 60000 } = {}) {
-  const release = activeRelease(project);
+export function archonProjects(project, { timeout = 60000, release = activeRelease(project) } = {}) {
   const r = run(archonBinFor(release), ['project', 'list', '--json'], { env: archonEnv(release), cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
   if (r.status === null) throw new Error('no exit status (timed out, was killed or did not start)');
   if (operatorCli(release.tools.archon.version) && r.status === 2) throw new Error(refusal(r));

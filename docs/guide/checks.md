@@ -234,7 +234,7 @@ for (const page of pages) {
 
 3. Run `node scripts/check-links.mjs` once yourself and repair what it names. The first run on old texts often finds broken links, and until they are repaired no work can land. It prints nothing when every link is good.
 4. Save the script in Git, because a run sees only what is committed and pushed: `git add -- scripts/check-links.mjs`, then `git commit -m "Add the check script" -- scripts/check-links.mjs`.
-5. In a new project, go on with `hb apply`. In a project that has run `hb apply` before, run `hb build --bump patch` and then `hb apply`. Save and push the setup as `hb apply` prints.
+5. In a new project, go on with `hb apply`. In a project that has run `hb apply` before, run `hb build --bump patch` and then `hb apply`. [Deliver the reviewed setup and check script](getting-started.md#commit-and-push) to the selected integration branch.
 
 It reads the pages Git holds, except those in folders whose name starts with a dot, where hb and other tools keep their own files. It does not check:
 
@@ -263,7 +263,7 @@ Some projects are graded by a benchmark runner or an outside evaluator rather th
 - the refusal of a landing and of the fast lane, and the `fast lane:` line of `hb start` and `hb brief`;
 - the next step of a finished task, in place of a landing command that would be refused.
 
-The finished build is kept. Once the setup with a check is saved and pushed, the task goes on to its landing, where the new check runs.
+The finished build is kept. Once the setup with a check is on the task's integration branch, the task goes on to its landing, where the new check runs.
 
 Only that exact string is the declaration. A map of checks is a normal project, and an empty map `{}` is not a declaration: no check was found, so `hb apply` refuses with the `no checks were found` message and each check gate still fails with `set checks in <manifest>`. `"checks": "none"` cannot be combined with `checkTiers`, and any other string is refused with a message naming the two accepted forms. A project's own `none` overrides a `checks` map inherited through `extends`, and its own check map overrides an inherited `none`.
 

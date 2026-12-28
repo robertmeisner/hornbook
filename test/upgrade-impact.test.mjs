@@ -226,6 +226,11 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   git(p, 'update-ref', '-d', 'refs/heads/hb/backlog');
   assert.equal(JSON.parse(cli(p, ['--preview', '--json'])).status, 'no backlog');
   assert.equal(withDrivers().status, 'no backlog');
+  const attributes = path.join(p, '.gitattributes');
+  fs.writeFileSync(attributes, '* diff=astextplain\n');
+  git(p, 'add', '-f', '.gitattributes');
+  fs.unlinkSync(attributes);
+  assert.match(withDrivers(1).reason, /Git configuration/);
   assert.ok(!fs.existsSync(sentinel));
   const fresh = tmp();
   manifest(fresh, '1.0.0');

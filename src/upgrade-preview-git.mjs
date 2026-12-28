@@ -7,6 +7,39 @@ import { prospectiveRealpath } from './names.mjs';
 import { git, storeDir } from './util.mjs';
 import { withConfigEntry } from './git-longpaths.mjs';
 
+// Git for Windows registers these drivers even in projects that never select them. Check the
+// attribute sources before status or diff can use a driver. Keep Git's route and identity settings.
+function checkAttributes(cwd) {
+  const top = git(cwd, 'rev-parse', '--show-toplevel');
+  if (!top.ok && /not a git repository/.test(top.stderr)) return;
+  if (!top.ok || process.env.GIT_ATTR_SOURCE || process.env.GIT_LITERAL_PATHSPECS) throw new Error();
+  const root = top.stdout.replace(/\r?\n$/, '');
+  const read = (...args) => {
+    const r = git(root, ...args);
+    if (!r.ok || r.stderr || r.stdout.includes('\ufffd')) throw new Error();
+    return r.stdout.replace(/\r?\n$/, '');
+  };
+  const check = text => {
+    if (/diff=astextplain|filter=lfs/i.test(text)) throw new Error();
+  };
+  const file = name => {
+    const target = path.resolve(root, name);
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) return;
+    if (!stat.isFile()) throw new Error();
+    check(fs.readFileSync(target, 'utf8'));
+  };
+  for (const key of ['GIT_ATTR_SYSTEM', 'GIT_ATTR_GLOBAL']) file(read('var', key));
+  file(read('rev-parse', '--git-path', 'info/attributes'));
+  // Include ignored files and the index fallback for attributes absent from the working tree.
+  const entries = read('ls-files', '-z', '--stage', '--cached', '--others', '--', ':(icase,glob)**/.gitattributes');
+  for (const entry of entries.split('\0').filter(Boolean)) {
+    const match = /^\d+ ([0-9a-f]+) \d\t/.exec(entry);
+    if (match) check(read('cat-file', 'blob', match[1]));
+    file(entry.slice(match?.[0].length ?? 0));
+  }
+}
+
 // The readers load asynchronously and start Git themselves. Keep the restrictions until both finish.
 export async function previewGit(project, action) {
   guardWorkflowGitContext(process.env);
@@ -20,10 +53,21 @@ export async function previewGit(project, action) {
   Object.assign(process.env, env);
   try {
     for (const cwd of new Set([project, builderRoot])) {
-      const keys = git(cwd, 'config', '--null', '--name-only', '--list');
+      const keys = git(cwd, 'config', '--show-scope', '--null', '--name-only', '--list');
       // Silently bypassing a conversion driver would judge a different patch. Older Git may also try
       // lazy fetches despite GIT_NO_LAZY_FETCH. Decline such repositories before reading objects.
-      if (!keys.ok || keys.stdout.split('\0').some(k => /^(diff\.(external|.+\.(command|textconv))|merge\..+\.driver|filter\..+\.(clean|process|smudge)|remote\..*\.promisor|extensions\.partialclone)$/i.test(k))) throw new Error();
+      if (!keys.ok) throw new Error();
+      const pairs = keys.stdout.split('\0');
+      let drivers = false;
+      for (let i = 0; i < pairs.length - 1; i += 2) {
+        const key = pairs[i + 1];
+        if (pairs[i] === 'system' && /^(diff\.astextplain\.textconv|filter\.lfs\.(clean|process|smudge))$/.test(key)) drivers = true;
+        else if (/^(diff\.(external|.+\.(command|textconv))|merge\..+\.driver|filter\..+\.(clean|process|smudge)|remote\..*\.promisor|extensions\.partialclone)$/is.test(key)) throw new Error();
+      }
+      if (drivers) {
+        if (pairs.includes('attr.tree') || pairs.includes('merge.renormalize')) throw new Error();
+        checkAttributes(cwd);
+      }
     }
     return await action();
   } finally {

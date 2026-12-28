@@ -8,7 +8,7 @@ import { privateEmails } from '../lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from '../lib/fixes.mjs';
 import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normalizeText, normativeValues, parseTask, renderSkeleton, SECTIONS, setField, taskFileName, taskVersion, validHead, withExactWords } from '../lib/format.mjs';
 import { RECOVERY, assertCheckoutRoute, assertNotElsewhere, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
-import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, refuse, withAdditive } from '../lib/groom.mjs';
+import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, patternReservation, refuse, withAdditive } from '../lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from '../lib/split.mjs';
 import { CLOSED, ROLE_FIELDS, STAGE, countedReceipts, effectiveRoles, makeActor, matchesResponsibility, ownerOf, roleDefaults, snapshotFile, versionSnapshot, withOwner } from '../lib/state.mjs';
 import { MAX_REQUEST_CHARS, callJev, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from '../lib/jev.mjs';
@@ -721,7 +721,7 @@ export default {
     const head = checkoutHead(call.project, dir);
     const snap = cache().snapshot(head);
     const saved = new Map([[rel, typedText]]);
-    let taken = [];
+    let taken = [], savedPaths;
     const tellTaken = () => { if (taken.length) out('stderr', `note: ${id}: taken over from the ledger: ${taken.join(', ')}\n`); };
     const prepare = (model) => {
       const current = model.tasks.get(id);
@@ -743,6 +743,7 @@ export default {
       // A card nobody edited keeps its bytes; every other one is stored with a head that each YAML reader accepts.
       if (ledger !== content) content = validHead(content);
       if (current && ledger === content && current.file === rel) {
+        savedPaths = current.meta.paths;
         // An unchanged file gets only the copies the ledger does not hold yet: its status, and its ticks and record where
         // the receipts differ (an older release may have left them). The view runs in write(), so a changed tick is noted.
         const stage = model.derived(id).stage;
@@ -754,6 +755,7 @@ export default {
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
       const parsed = parseTask(content);
+      savedPaths = parsed.meta.paths;
       for (const field of TARGET_FIELDS) {
         const value = parsed.meta[field];
         if (blankTaskTarget(value)) continue;
@@ -832,6 +834,10 @@ export default {
     let res;
     try { res = write(opts, actor, prepare, saved, fetched); } catch (e) { if (e.dryRun) tellTaken(); throw e; }
     tellTaken();
+    for (const raw of Array.isArray(savedPaths) ? savedPaths : []) {
+      const note = patternReservation(raw);
+      if (note) out('stderr', `note: ${id}: ${note}\n`);
+    }
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
     if (!res.unchanged) printNext(opts, [id], actor, res.after ?? undefined);

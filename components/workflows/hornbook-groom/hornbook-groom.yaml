@@ -105,7 +105,7 @@ nodes:
             Outside the trial copy, do not edit the repository or the backlog/ folder. If you create a file to cite as evidence, such as a command's request, result or exit code, write it under $ARTIFACTS_DIR/step-evidence/draft-r{{round}}/ and cite that path, never a file in the OS temporary folder, which cleanup deletes after the run. Do not run the scripts in .archon/workflows/hornbook/.shared/; the workflow's own steps check your draft.
 
         - id: check-proposal
-          # hb:about Checks that the draft is a well formed task before reviewers spend time on it. It must be a valid task file that keeps the id, PO, owner and handed-over fields and that the task script reads back whole.
+          # hb:about Checks the draft before review. The task script must read it in full, and the draft must keep the original ID, PO, owner and handed-over fields.
           # hb:lane Drafter
           depends_on: [draft, baseline-check]
           bash: |

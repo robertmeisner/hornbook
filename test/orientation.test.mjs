@@ -174,6 +174,9 @@ test('the start check reads both ways of writing an option of a backlog command'
     [false, 'evidence', 'DH-1', '--file=x'], [false, 'evidence', 'DH-1', '--file', 'x'],
     [true, 'evidence', 'DH-1'], [true, 'evidence', 'DH-1', '--show=abc'], [true, 'evidence', 'DH-1', '--show', 'abc'],
     [true, 'next', '--parallel=2'], [true, 'next', '--parallel', '2'], [false, 'next'],
+    [true, 'retarget', 'DH-1', '--from', 'main', '--to', 'release/next', '--expect-ledger', 'REV', '--as', 'claude:coord', '--json'],
+    [false, 'retarget', 'DH-1', '--confirm=digest'], [false, 'retarget', 'DH-1', '--confirm', 'digest'],
+    [true, 'retarget', 'DH-1', '--confirm=digest', '--dry-run'],
     [true, 'record', '--example=review'], [true, 'record', '--example', 'review'], [false, 'record', 'DH-1', 'review', '--file=x'],
   ]) assert.equal(readsOnly('task', args), reads, args.join(' '));
   // A switch takes no value, so --dry-run=x is no dry run and never passes a write as a read.

@@ -29,6 +29,7 @@ function parse(argv, lists, older = false) {
     const value = eq < 0 ? argv[++i] : a.slice(eq + 1);
     if (key === 'confirm' && opts._[0] === 'handover' && (!value || value.startsWith('--'))) throw new Error('handover open needs a token after --confirm. Preview again with --dry-run');
     if (value === undefined) { checkTaskArgs(opts); throw new Error(`${name} needs a value`); }
+    if (eq < 0 && typeof value === 'string' && value.startsWith('--')) opts[TYPED].at(-1).missingValue = true;
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
   }
   return opts;
@@ -41,6 +42,7 @@ const DECIDED = 'person words summary source';
 const READS = {
   // setup
   docs: [1, 'commit'], init: [0, 'prefix initialPrefix adopt'], 'role-default': [ANY, `clear channel ${DECIDED}`],
+  retarget: [ANY, 'from to expectLedger confirm reason'],
   set: [2, 'channel minRelease'], redact: [0, 'strings yes'], verify: [0, ''], rejoin: [0, 'trustedSource trustedDestination integration confirm'],
   // no word limit: the import line hb brief prints holds a literal ... for further --stage pairs
   migrate: [ANY, 'manifest stage claim po owner coordinator integration date'],
@@ -100,6 +102,7 @@ export function checkTaskArgs(opts) {
       refuse(`${name} has no option ${o.name}; it takes ${keys.length ? `${flags(keys)} and, as every command, ` : ''}${flags(EVERY.filter((key) => !keys.includes(key)))}; a text that begins with dashes goes after a separate --`);
     }
     if (o.valued && SWITCHES.has(o.key)) refuse(`${o.name} is a switch and takes no value`);
+    if (cmd === 'retarget' && o.missingValue) refuse(`${o.name} needs a value before the next option`);
   }
   const words = opts._.slice(group ? 2 : 1);
   if (words.length > most) refuse(`${name} takes ${['no word', 'one word', 'two words'][most]} after its name, so it does not read ${words.slice(most).join(' ')}${wayOn(name, most, words)}`);
@@ -121,6 +124,7 @@ function writes(args, older) {
   try { opts = parseTaskArgs(args, older); } catch { return false; }
   const [cmd, sub] = opts._;
   if (opts.help || opts.dryRun) return false;
+  if (cmd === 'retarget') return !older && opts.confirm !== undefined;
   if (cmd === 'rejoin') return opts.confirm !== undefined;
   if (cmd === 'init') return !opts.adopt || opts.prefix !== undefined;
   if (cmd === 'refresh') return !opts.noPush;

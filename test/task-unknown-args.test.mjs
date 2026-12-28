@@ -74,5 +74,9 @@ test('an equals sign gives an option its value and a double dash ends the option
   assert.notEqual(stageOf(p.project, 'DH-1'), 'CLOSED');
   // hb also starts older task scripts, which read neither form and would write here: both calls stay guarded as writes.
   assert.equal(taskWritesWorkflowRefs(close), true);
+  const retarget = ['retarget', 'DH-1', '--expect-ledger=REV'];
+  assert.equal(taskWritesWorkflowRefs(retarget), false);
+  assert.equal(taskWritesWorkflowRefs([...retarget, '--confirm=digest']), true);
+  assert.equal(taskWritesWorkflowRefs([...retarget, '--confirm', 'digest', '--dry-run']), false);
   assert.equal(taskWritesWorkflowRefs(['lesson', 'Slow.', '--task=DH-1', '--dry-run']), true);
 });

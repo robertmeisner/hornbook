@@ -8,6 +8,7 @@ import path from 'node:path';
 import tty from 'node:tty';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
+import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { agentSession, testRun, workflowStep } from './agent-session.mjs';
 export { agentSession, cutOffFromChat, personNameRefusal, workflowStep } from './agent-session.mjs';
 import { hbId, releaseOrder } from './changes.mjs';
@@ -426,6 +427,7 @@ const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom',
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {
     const [sub, ...rest] = args;
+    if (sub === 'retarget') return !taskWritesWorkflowRefs(args);
     // An option with a value is written --file x or --file=x; --dry-run takes none.
     const has = (name) => rest.some((a) => a === name || String(a).startsWith(`${name}=`));
     return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && has('--example')) || (sub === 'next' && has('--parallel')) || (sub === 'evidence' && !has('--file')) || rest.includes('--dry-run');

@@ -6,6 +6,32 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.850] - 2026-12-28
+
+### Watch a backlog without setting up the project
+
+Run `hb ui --remote <URL>` with the Git address of the repository that holds `hb/backlog`. Repeat `--remote` for more repositories and add `--project <folder>` for local projects. One remote opens its task list. Several sources open **All projects**.
+
+The [remote view](docs/guide/ui-remote.md) checks each watched repository every minute and pauses after five minutes without a viewer. You can read cards, criteria and history with your existing Git access. If a refresh fails, the page identifies the affected source and keeps its last successful view. Live activity and run details stay local.
+
+### Know where an update will take effect
+
+- `hb brief`, `hb start` and `hb doctor` distinguish the checkout from [the branch a new task will use](docs/guide/release-target.md). A task's preflight shows its own source when available. Setup and upgrade guidance explains what remains when you saved the update on another branch.
+- Setting the integration branch reports whether its rules list the default coordinator or product owner for landing. To [move existing tasks](docs/guide/task-retarget.md), preview a selection with `hb task retarget` and confirm the eligible moves together. Active work stays on its branch.
+- An appointed agent can [preview a handover](docs/guide/handover-summary.md) of open tasks, including paused ones. Grooming and approval use the current role holders even when older cards still show an earlier assignment.
+
+### Get clearer advice during delivery
+
+- Preflight reports who holds the task roles alongside the provider for each step. For Codex, local sign-in and storage access have separate results. If a session refresh is rejected during delivery, the claimant gets sign-in guidance.
+- Reviewers get a warning when their own implementation makes a review ineligible. A claim preview shows the folder a wildcard reserves. The next task suggested after completion takes the named implementer into account.
+- Cleanup protects a stopped build's working files while recovery is pending. A coordinator's answer alone does not release them. A Linux landing check that finds only exited children waiting for PID 1 explains how to check the container setup.
+- When a landing check starts before approval and fails, the pump says what needs attention before it will try the same commits again.
+- A moved workspace gets more specific guidance on Archon registration and cross-volume staging. Slow-step reports show available cache, attempt and model details. Filing a proposal again can find its existing task even after a rename.
+
+### Before you update
+
+Use the [update guide](docs/guide/updating.md). Check the integration branch recorded in your backlog and who can land there. On a private workflow remote, keep setup and task branches on the private route.
+
 ## [0.12.841] - 2026-12-27
 
 What you will notice compared with 0.12.835:

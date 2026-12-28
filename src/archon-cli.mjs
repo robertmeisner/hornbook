@@ -32,18 +32,29 @@ export function oneLine(text) {
 }
 const answerOf = (result) => { try { return JSON.parse(result.stdout); } catch { return null; } };
 
+export const STORAGE_HINT = 'Keep staged-source and the workspace workflow-source/store on the same real volume, even behind junctions';
+
+// Inspect both ends of a start's rename before oneLine can cut off the destination.
+export function startReason(text) {
+  const rename = typeof text === 'string' && text.replaceAll('\\', '/').match(/\bEXDEV\b.*?\brename\s+(.+?)\s+->\s+(.+)/);
+  if (rename && /\/staged-source\/[^/]+$/.test(rename[1]) &&
+      /\/workspaces\/[^/]+\/[^/]+\/workflow-source\/store\/[^\s/'"]+/.test(rename[2]))
+    return STORAGE_HINT;
+  return oneLine(text);
+}
+
 // The code a decision reads; refusal() below is the text for people.
 export const refusalCode = (result) => (result.status === 2 && answerOf(result)?.refusal?.code) || null;
-export function refusal(result) {
+export function refusal(result, reason = oneLine) {
   if (result.status !== 2) return null;
   const { code, message } = answerOf(result)?.refusal ?? {};
-  const words = oneLine(message);
+  const words = reason(message);
   return 'Archon refused: ' + (/^[a-zA-Z0-9_-]+$/.test(code ?? '') ? code : 'unknown') + (words && ': ' + words);
 }
 // Any other failure: the reason in the JSON answer, else the error output, else how the command ended.
-export function failure(result) {
+export function failure(result, reason = oneLine) {
   const error = answerOf(result)?.error;
-  return 'Archon failed: ' + (oneLine(error?.message ?? error) || oneLine(result.error?.message) || oneLine(result.stderr)
+  return 'Archon failed: ' + (reason(error?.message ?? error) || reason(result.error?.message) || reason(result.stderr)
     || (result.signal ? 'ended by ' + result.signal : 'exit code ' + result.status));
 }
 

@@ -1,4 +1,4 @@
-import { operatorCli, refusal, refusalCode, runSelector, toolVersion, workflowArgs } from './archon-cli.mjs';
+import { operatorCli, refusal, refusalCode, runSelector, STORAGE_HINT, toolVersion, workflowArgs } from './archon-cli.mjs';
 import { piCatalog } from './pi-catalog.mjs';
 import { preflightRoles } from './preflight-roles.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
@@ -181,7 +181,7 @@ export function runChargeMode(release, env, workflow) {
 // hb tools installs only enabled tools, so advising it for a disabled Archon would not help.
 export const ARCHON_DISABLED = 'Archon is not installed: the archon component is disabled, so hb tools does not install it';
 
-function archonBinFor(release) {
+export function archonBinFor(release) {
   const archon = release.tools?.archon;
   if (!archon) throw new Error('Archon is not installed: the active release pins no Archon tool');
   if (!toolInstalled('archon', archon)) throw new Error(release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run: hb tools');
@@ -957,8 +957,7 @@ export function runRelease(project, provenance, start, { integrationRef, head } 
 // is unusable: no exit status (a timeout, a kill or no start), a non-zero exit, invalid JSON or no projects array.
 // hb doctor reads this list to name leftovers; a run's verdict never does, because a project's registration time cannot
 // show which job registered it, and another job's project must not be attributed to this run.
-export function archonProjects(project, { timeout = 60000 } = {}) {
-  const release = activeRelease(project);
+export function archonProjects(project, { timeout = 60000, release = activeRelease(project) } = {}) {
   const r = run(archonBinFor(release), ['project', 'list', '--json'], { env: archonEnv(release), cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
   if (r.status === null) throw new Error('no exit status (timed out, was killed or did not start)');
   if (operatorCli(release.tools.archon.version) && r.status === 2) throw new Error(refusal(r));
@@ -3808,11 +3807,13 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const engine = { home: plain.ARCHON_HOME, bin };
   // DH-1731: this process waits for the Archon process, so it owns the run's temp folder in memory and removes it below.
   let memory = null;
+  let splitStorage = false;
   try {
     memory = memoryTmpFor(project);
     return await withArchonHome(engine, startRun);
   } catch (e) {
     if (launch) await withArchonHome(engine, () => settleFailedLaunch(project, launch, workflow, e));
+    if (splitStorage && e.code === 'ambiguous-launch') e.message = appendAdvice(e.message, STORAGE_HINT);
     throw e;
   } finally {
     removeTempDir(memory?.dir);
@@ -3905,10 +3906,14 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         out.write(d);
         // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
         const text = carry[name] + d.toString();
-        carry[name] = text.slice(-120);
+        carry[name] = text.slice(-Math.max(120, STORAGE_HINT.length));
         // An accepted receipt can outlive the naming bound while its host holds it.
         if (operatorCli(prep.engine) && name === 'stdout' && /^hb archon pending$/m.test(text)) clearTimeout(namingBound);
-        if (operatorCli(prep.engine)) refused = text.match(/Archon refused: [\w-]+/)?.[0] ?? refused;
+        if (operatorCli(prep.engine)) {
+          refused = text.match(/Archon refused: [\w-]+/)?.[0] ?? refused;
+          // Only repeat the fixed advice. The rest of the diagnostic can contain private paths.
+          if (name === 'stderr' && text.includes(STORAGE_HINT)) splitStorage = true;
+        }
         const id = runId ? null : text.match(RUN_ID)?.[1];
         if (id) { nameRun(id); confirmVisibility(); }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -4013,14 +4018,17 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (operatorCli(prep.engine) && !runId && code === 2) {
     if (launch) launch.started = false;
     dropBranch();
-    throw new Error(refused ?? 'Archon refused the start');
+    throw new Error((refused ?? 'Archon refused the start') + (splitStorage ? ': ' + STORAGE_HINT : ''));
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
   if (!runId && id) { writeFoundRunLine(id); if (!attempt) named(id); }
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (namedError) throw namedError;
-  if (!id) { dropBranch(); throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`); }
+  if (!id) {
+    dropBranch();
+    throw new Error(appendAdvice(`cannot tell which run this was (${candidates.length} new runs); see ${log}`, splitStorage && STORAGE_HINT));
+  }
   await settle(project, id);
   await quota.done();
   if (launch) {

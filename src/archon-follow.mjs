@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
-import { failure, oneLine, registeredProject, refusal, workflowArgs } from './archon-cli.mjs';
+import { failure, oneLine, registeredProject, refusal, startReason, STORAGE_HINT, workflowArgs } from './archon-cli.mjs';
 
 delete process.env.BUN_BE_BUN;
 const [bin, version, ...args] = process.argv.slice(2);
@@ -19,10 +19,11 @@ function call(argv, timeout = 120000) {
     if (reply.ok && reply.runId === argv[2] && reply.result === 'deadline') return reply;
   }
   if (result.status !== 0) {
-    const refused = refusal(result);
+    const reason = argv[0] === 'workflow' && ['run', 'try'].includes(argv[1]) ? startReason : oneLine;
+    const refused = refusal(result, reason);
     // The log keeps the whole error output; the launcher reads the one line after it.
     if (!refused && result.stderr) console.error(result.stderr);
-    console.error(refused ?? failure(result));
+    console.error(refused ?? failure(result, reason));
     process.exit(result.status ?? 1);
   }
   return JSON.parse(result.stdout);
@@ -43,7 +44,8 @@ async function preparedRun(receiptId) {
       throw new Error('Archon did not confirm the requested start receipt');
     const { disposition, refusal: rejected } = receipt.bindings[0];
     if (rejected || disposition?.status === 'refused') {
-      console.error('Archon refused: ' + (oneLine(rejected?.reason ?? disposition?.reason) || 'unknown'));
+      const reason = startReason(rejected?.reason ?? disposition?.reason) || 'unknown';
+      console.error('Archon refused: ' + (reason === STORAGE_HINT ? 'EXDEV: ' + reason : reason));
       process.exit(2);
     }
     if (disposition?.status === 'admitted') return disposition.runId;

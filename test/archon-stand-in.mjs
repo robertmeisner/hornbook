@@ -105,6 +105,8 @@ if (process.argv.includes('--supervise')) {
       fs.unlinkSync(f('held'));
       reply({ receiptId: id, bindings: [{ disposition: null }] });
     }
+    if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('pending.refuse'))
+      reply({ receiptId: id, bindings: [{ disposition: { status: 'refused', reason: text('pending.refuse') } }] });
     if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1')
       reply({ receiptId: id, bindings: [{ disposition: { status: 'admitted', runId: uuid } }] });
     if (group !== 'workflow') refuse('input_invalid');

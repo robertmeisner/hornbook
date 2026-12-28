@@ -62,6 +62,21 @@ To restore a run, unpack its archive into an empty folder with `tar -xzf <run-id
 
 `hb profile`, `hb runs report`, `hb metrics` and `hb ui` read an archived run as a missing record, as they read any run whose files are gone. The Builds table of `hb runs report` still counts such a build, from its receipt in the ledger ([Why builds stopped](runs.md#why-builds-stopped)).
 
+## Workflow storage across drives
+
+If a foreground or detached start reports that `staged-source` and the workspace store need the same real volume, Archon hit `EXDEV` while renaming a staged workflow into its store. Check both ends in the selected engine home, for example `<base>/hornbook-engines/0.20.2`.
+
+- The source is `<engine home>/staged-source/<id>`.
+- The destination is `<engine home>/workspaces/<owner>/<repo>/workflow-source/store/<key>`.
+
+Check the nearest existing parent on each side. Follow every junction, symlink and mount along both paths. On Windows, inspect junction targets with PowerShell `Get-Item -Force` and compare the volumes of the resolved targets in Disk Management. On Linux, compare `findmnt -T <folder>` for each parent, including the mount points. A common drive letter or path prefix can hide a volume boundary.
+
+**On a shared engine**, changing where either folder points can disrupt every project using the home. Leave it in place and coordinate with the engine owner.
+
+**On a dedicated engine**, first reconcile any unconfirmed start against the launch log and run list. Wait for all work to finish and stop the engine before changing storage. Back up the home. Keep the workspace store in place and arrange for `staged-source` to use that same filesystem and mount, preserving its contents and permissions. Verify both targets again before restarting. Retry only after confirming the first attempt did not start a run.
+
+[Moving a checkout registration](customising.md#a-checkout-that-replaces-a-registered-clone) changes the checkout address only. A tool renaming a temporary file into a worktree has a [separate EXDEV risk](run-memory-tmp.md#risks). Changing `run.memoryTmp` leaves workflow storage where it is.
+
 ## Workflow copies of finished runs
 
 Archon keeps the workflow files each run started with in `<engine home>/workspaces/<owner>/<repo>/workflow-source/runs/<run id>`: older engines a full copy of about 2 MB, engines from 0.18.0 a small link into a `store/` folder beside it. The copies stay after the run ends. `hb clean` looks in every known engine home (the Archon base and each `<base>/hornbook-engines/<version>`) for the copies of runs a line of this project's `runs.jsonl` names, and lists each, in its own `clean: workflow-copies` progress phase, with its run id and size. A folder of a run this project never recorded belongs to another project and is never listed.

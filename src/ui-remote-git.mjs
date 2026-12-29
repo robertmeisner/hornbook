@@ -9,7 +9,7 @@ import path from 'node:path';
 import { recordFetch } from '../components/backlog/lib/cache.mjs';
 import { BRANCH } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, quietHostedTrace, remoteGit } from '../components/backlog/lib/remotes.mjs';
-import { inherited, withLongPaths } from './git-longpaths.mjs';
+import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 import { wantedDocuments } from './ui-documents.mjs';
 import { writeRecordedRuns } from './ui-remote-runs.mjs';
 import { sha256, userHome } from './util.mjs';
@@ -126,8 +126,10 @@ function storeGit({ dir, address }, { env = process.env, run = git }) {
   return {
     store, ask, bytes, protocol, query,
     list: async () => String(await run(['ls-remote', '--symref', REMOTE, 'HEAD', `refs/heads/${BRANCH}`], { cwd: dir, env: isolated })),
+    // Files asked for by name (`input`) are asked for without telling what is here: the other side takes a commit it hears
+    // of for one with all its files, and would send none.
     fetch: (flags, refs, input) => run(['fetch', '--quiet', '--no-tags', '--no-prune-tags', '--no-recurse-submodules',
-      '--no-write-fetch-head', '--refmap=', ...flags, REMOTE, ...refs], { cwd: dir, env: isolated, input }),
+      '--no-write-fetch-head', '--refmap=', ...flags, REMOTE, ...refs], { cwd: dir, env: input ? withConfigEntry(isolated, 'fetch.negotiationAlgorithm', 'noop') : isolated, input }),
     has: (ref) => ask(['rev-parse', '--quiet', '--verify', `${ref}^{commit}`]).then((out) => out.trim() || null, () => null),
   };
 }

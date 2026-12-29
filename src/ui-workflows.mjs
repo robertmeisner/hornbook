@@ -1023,10 +1023,13 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, run, sources
   const stopped = Boolean(state) && !SETTLED_OK.has(state) && !going;
   const live = !first && !paused && going && start !== null;
   const elapsed = first ? first.durationMs : start !== null && end !== null && end >= start ? end - start : null;
-  const lead = [state ? null : 'Hornbook has recorded no verdict for this run', `started ${at(start)}`,
-    paused ? null : first || stopped ? `took ${elapsed === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(elapsed))}`
+  // An address project has only what the backlog recorded, so its page names a missing value in words (DH-3071).
+  const missing = project.remote ? [start === null && 'start', elapsed === null && 'time', first?.usd === null && 'cost'].filter(Boolean) : [];
+  const lead = [state ? null : 'Hornbook has recorded no verdict for this run', missing.includes('start') ? null : `started ${at(start)}`,
+    paused || missing.includes('time') ? null : first || stopped ? `took ${elapsed === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(elapsed))}`
       : live ? `running for ${ticking(start, duration(ctx.now - start))}` : null,
-    first ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null].filter(Boolean).join(', ');
+    first && !missing.includes('cost') ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null,
+    missing.length ? `${missing.join(', ').replace(/, (?=\w+$)/, ' and ')} not recorded` : null].filter(Boolean).join(', ');
   const task = row?.task ?? first?.task ?? null;
   const waiting = nodes.find((n) => n.state === 'waiting');
   const what = quota ? QUOTA_REASON : items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;

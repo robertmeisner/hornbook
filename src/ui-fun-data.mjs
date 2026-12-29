@@ -71,7 +71,7 @@ export function nowReader(state) {
       if (list && list !== own.list) Object.assign(own, { list, whole, tasks: list.filter((t) => t.stage !== 'DONE' && t.stage !== 'CLOSED') });
     }
     const tasks = project.error ? null : own.tasks;
-    if (!tasks) unknown.push(pending ? 'its backlog is still being read' : UNREADABLE);
+    if (!tasks) unknown.push(pending && !project.error ? 'its backlog is still being read' : UNREADABLE);
     else if (pending) unknown.push('what waits for a person there is still being read');
     const ready = pending ? null : tasks; // the history of a project that is still being read is not asked for
     const titles = new Map((tasks ? own.list : []).map((t) => [t.id, t.title]));

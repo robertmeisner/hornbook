@@ -16,7 +16,8 @@ The steps of `hb doctor` and `hb init` start with who does them: `you:` for the 
 The first line of `hb doctor` says `nothing needs repair` only when none of these is open; otherwise it names each one, and a line below says why or what to do:
 
 - a warning, an installed file or setting that is not as the release has it, a plugin with an error, or a step for a person or an agent;
-- a setup that is not saved or not pushed yet, after the first `hb apply` and after every later repair or change of the release, or an active release that the integration branch is not confirmed to hold;
+- a setup that is not saved or not pushed yet, after the first `hb apply` and after every later repair or change of the release, an integration branch that this clone has not fetched yet, or an active release that this branch is not confirmed to hold;
+- a check or a remote that is missing before the first `hb apply`;
 - a damaged active release: a file in its folder changed or missing against the copy your project saved, a file added there, or a release that `hb run` would refuse ([how to repair it](#a-damaged-release));
 - a clone that holds only part of the history, so the release cannot be compared; the `next:` line holds the `git fetch --unshallow` command that brings the rest;
 - an hb older than the release or than the base that supplies the workflows, or a checkout behind a newer release;
@@ -96,6 +97,20 @@ A run is cut from the project's remote, so a setup that only your checkout has s
 ```
 the Hornbook setup is not committed yet, and origin/main needs it: run hb apply and the git add commands it lists, then git commit -m "Set up Hornbook"
 the Hornbook setup is committed but not pushed to origin/main yet: run git push origin main
+```
+
+A clone that holds only another branch cannot tell whether the setup is on `main`. `hb doctor` and `hb start` then ask for the fetch, not for a push:
+
+```
+this clone has not fetched origin/main yet, so hb cannot tell whether the Hornbook setup is on it: run git fetch origin 'refs/heads/main:refs/remotes/origin/main'
+```
+
+`hb run` and `hb deliver` fetch that branch themselves and start.
+
+Before the first `hb apply` the first line of `hb doctor` says what `hb apply` would refuse for, a missing check or remote, and the last line is the step:
+
+```
+hb doctor: no release is active yet; hb apply would refuse: no origin remote; run hb init --local-remote or git remote add origin
 ```
 
 Later the same can happen to a repair: `hb apply --force`, `hb activate` and a new build with `hb apply` change files that the remote needs too. `hb doctor` then names the files that are still to be added, the commit and the push; with more than ten files it names the hb command that lists them:

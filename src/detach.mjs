@@ -17,6 +17,7 @@ import { ABANDON_EFFECT, ACTIVE, activeRelease, otherEngineTaskRows, checkBuildC
 import { withArchonHome } from './archon-home.mjs';
 import { cleanFinished } from './clean-finished.mjs';
 import { retireRun } from './clean.mjs';
+import { TRYOUT } from './tryout.mjs';
 import { INTEGRATE, bindLaunch, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -781,7 +782,7 @@ async function recordDetached(project, runId, actor, attempt, detail, out) {
     return out(`hb: recording run ${runId} was refused: ${why}; run hb run --check ${runId} --as ${actor} to verify and record the result\n`);
   }
   const { recorded, workingPath } = result;
-  if (result.proposal || (currentWorkflow(result.workflow) === 'hornbook-groom' && !recorded?.proposalApplied)) return skip('proposal not applied');
+  if (result.proposal || currentWorkflow(result.workflow) === TRYOUT || (currentWorkflow(result.workflow) === 'hornbook-groom' && !recorded?.proposalApplied)) return skip('proposal not applied');
   if (recorded?.held || recorded?.refused || (recorded?.delivery && !['unchanged', 'pushed'].includes(recorded.delivery.outcome))) {
     return skip('receipts or delivery unsettled');
   }

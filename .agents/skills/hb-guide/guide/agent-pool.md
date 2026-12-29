@@ -35,7 +35,7 @@ Each agent step takes a place under one role, read from its workflow and step na
 |---|---|
 | `build` | hornbook-task `implement`, `implement-continue` and `fix`; hornbook-conflict `resolve` and `repair` |
 | `small-fix` | the same build steps when the task is on the [fast lane](tasks.md) |
-| `review` | hornbook-task `review`, hornbook-recheck `review`, hornbook-adjudicate `propose`, hornbook-judge `judge` |
+| `review` | hornbook-task `review`, hornbook-recheck `review`, hornbook-adjudicate `propose`, hornbook-judge `judge`, hornbook-tryout `choose`, `search-1` to `search-3` and `refute` |
 | `refine` | every agent step of hornbook-groom |
 | `other` | every other agent step; it waits only on `total` |
 

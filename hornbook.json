@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.858",
+  "version": "0.12.860",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -166,7 +166,8 @@
           "hornbook-task.implement-continue": "codex/gpt-6.3-astra low",
           "hornbook-task.fix": "codex/gpt-6.3-astra low",
           "hornbook-task.review": "codex/gpt-6.3-astra high",
-          "hornbook-recheck.review": "codex/gpt-6.3-astra high"
+          "hornbook-recheck.review": "codex/gpt-6.3-astra high",
+          "hornbook-tryout.*": "codex/gpt-6.3-astra high"
         },
         "modelClass": "frontier",
         "accounts": {
@@ -212,7 +213,8 @@
           "hornbook-task.review": "codex/gpt-6.3-astra medium",
           "hornbook-recheck.review": "codex/gpt-6.3-astra medium",
           "hornbook-adjudicate.propose": "codex/gpt-6.3-astra medium",
-          "hornbook-judge.judge": "codex/gpt-6.3-astra medium"
+          "hornbook-judge.judge": "codex/gpt-6.3-astra medium",
+          "hornbook-tryout.*": "codex/gpt-6.3-astra medium"
         },
         "modelClass": "frontier",
         "accounts": {

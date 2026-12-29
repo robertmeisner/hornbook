@@ -47,7 +47,8 @@ export function agentPoolProblem(value) {
 
 // The default role map. A build step of a fast-lane task is a small fix; an unknown workflow or node is `other`.
 const BUILD = { 'hornbook-task': ['implement', 'implement-continue', 'fix'], 'hornbook-conflict': ['resolve', 'repair'] };
-const REVIEW = { 'hornbook-task': ['review'], 'hornbook-recheck': ['review'], 'hornbook-adjudicate': ['propose'], 'hornbook-judge': ['judge'] };
+const REVIEW = { 'hornbook-task': ['review'], 'hornbook-recheck': ['review'], 'hornbook-adjudicate': ['propose'], 'hornbook-judge': ['judge'],
+  'hornbook-tryout': ['choose', 'search-1', 'search-2', 'search-3', 'refute'] };
 export function roleOf(workflow, node, fastLane) {
   if (!workflow || !node) return 'other';
   const step = node.replace(/-r\d+$/, '');

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
+import { bashQuote } from '../components/backlog/lib/git-objects.mjs';
 import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
@@ -699,8 +700,8 @@ test('an accepted change of stage activates the release and leaves a record; any
   assert.match(both.message, /^backlog task DH-1: active stage REVIEW, candidate stage VERIFY; claimed by codex:w1; findings that would no longer block: \S+#B1\nbacklog task DH-2: active stage REVIEW, candidate stage VERIFY; claimed by codex:w1; paused/);
   assert.match(both.message, /r1 hornbook-task verdict: passed -> blocked/);
   // This call does not stand in the project's folder, so the command names the project too.
-  assert.match(both.message, /hb upgrade --locked --bump patch --project \S+ --accept [0-9a-f]{64} --reason "<why>" --as <name>$/);
-  assert.equal(both.message.match(/--project (\S+)/)[1], p);
+  assert.match(both.message, /hb upgrade --locked --bump patch --project .+ --accept [0-9a-f]{64} --reason "<why>" --as <name>$/);
+  assert.equal(both.message.match(/--project (.+) --accept /)[1], bashQuote(p));
   assert.equal(both.message.match(/--accept ([0-9a-f]{64})/)[1], both.fingerprint);
   assert.equal(new Set(both.message.match(/\b[0-9a-f]{64}\b/g)).size, 1, 'one fingerprint');
   assert.doesNotMatch(both.message, /--accept-replay/);
@@ -750,7 +751,7 @@ test('an accepted change of stage activates the release and leaves a record; any
 
   // The command of the refusal with both differences, exactly as printed.
   const last = await refused({ locked: true, replay });
-  const [, lock, bump, fingerprint] = last.message.match(/hb upgrade --(locked) --bump (\S+) --project \S+ --accept (\S+) --reason/);
+  const [, lock, bump, fingerprint] = last.message.match(/hb upgrade --(locked) --bump (\S+) --project .+ --accept (\S+) --reason/);
   const printed = { ...options, replay, locked: lock === 'locked', bump, ...accept(fingerprint, 'claude:stand-in') };
 
   // A write that lands after the comparison, while the runs are replayed: nothing is recorded on a backlog nobody compared.

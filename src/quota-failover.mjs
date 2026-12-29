@@ -130,6 +130,7 @@ export function bindingOf({ workflow, task, message, proof, subject, target }) {
   if (workflow === 'hornbook-groom') return { kind: 'groom', task, input: digest(message) };
   if (workflow === 'hornbook-adjudicate') return { kind: 'adjudicate', task, subject: subject ?? null, input: digest(message) };
   if (workflow === 'hornbook-recheck') return { kind: 'recheck', task, subject: subject ?? null, target: target ?? null, input: digest(message) };
+  if (workflow === 'hornbook-tryout') return { kind: 'tryout', task, input: digest(message) };
   return null;
 }
 

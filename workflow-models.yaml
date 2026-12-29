@@ -6,3 +6,4 @@ hornbook-task.review: codex/gpt-6.3-astra medium
 hornbook-recheck.review: codex/gpt-6.3-astra medium
 hornbook-adjudicate.propose: codex/gpt-6.3-astra medium
 hornbook-judge.judge: codex/gpt-6.3-astra medium
+hornbook-tryout.*: codex/gpt-6.3-astra medium

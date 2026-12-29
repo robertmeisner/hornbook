@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.858`.
-- Lock fingerprint: `4f2dae5e71a73a31f5e5cffce5e798b2f8d073dd0a56da813af374303e0532c9`.
-- Builder version: `0.12.858`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.860`.
+- Lock fingerprint: `61892facd082b05683e7db38c45cb6db98c8530255e63e3cb8ea2593973354c7`.
+- Builder version: `0.12.860`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -93,7 +93,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `policy`: policy, version local-9d0d383582a0, enabled.
 - `backlog`: backlog, version local-d3036c278a06, enabled.
 - `delivery`: plugin, version local-9f9c7d402fad, enabled.
-- `workflows`: workflows, version local-0ae8e87b03be, enabled.
+- `workflows`: workflows, version local-5c007f989d35, enabled.
 - `authoring`: skills, version local-56995238c273, enabled.
 
 ### Workflows
@@ -118,6 +118,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
   Gates: `provenance`, `required-check`, `verdict-gate`, `final-gate`. Run: `hb run hornbook-selftest`.
 - `hornbook-task`: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
   Gates: `provenance`, `verify`, `final-gate`. Run: `hb run hornbook-task`.
+- `hornbook-tryout`: Try out one task's reviewed change from two or three points of view. Searchers use the result in throwaway copies, one refuter repeats every finding, and only confirmed faults are listed, with steps, severity and a tried repair. It is advice, records no receipt and changes nothing in the project. Start with --task <task id> --as <you>.
+  Gates: `provenance`, `final-gate`. Run: `hb run hornbook-tryout`.
 
 ### Project checks
 

@@ -13,7 +13,7 @@ export const verdicts = new Set(['passed', 'blocked', 'failed', 'cancelled', 'co
 // DH-2881: how a report names a run; the reader finds the run in a project's journal by the same hash.
 export const runHash = (run) => sha256(run);
 export const workflows = new Set(['hornbook-task', 'hornbook-groom', 'hornbook-integrate', 'hornbook-recheck',
-  'hornbook-judge', 'hornbook-maintain', 'hornbook-conflict', 'hornbook-adjudicate', 'hornbook-retro', 'hornbook-selftest']);
+  'hornbook-judge', 'hornbook-maintain', 'hornbook-conflict', 'hornbook-adjudicate', 'hornbook-retro', 'hornbook-selftest', 'hornbook-tryout']);
 
 // The CLI can start an idle server. Query only the owning home's recorded IDs in memory.
 function confirmActivity(dir, latest) {

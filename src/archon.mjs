@@ -78,6 +78,7 @@ import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, set
 import { refuseWhileConsoleLive } from './answer-console.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
 import { lessThinking } from './economy-savings.mjs';
+import { checkTryoutStart, TRYOUT } from './tryout.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -1670,7 +1671,7 @@ export function profileOf(project, runId) {
 // What a stopped run needs before a quota handoff may hold or continue it (DH-1173): a managed task workflow launched with a
 // provider profile, bound to a task, not protected or integration, and for a build with its host launch proof. `eligible`
 // false leaves the run its ordinary recovery. Shared by the custody claim and the handoff, so they cannot disagree.
-export const HANDOFF_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck'];
+export const HANDOFF_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', TRYOUT];
 export function handoffBase(project, runId, detail) {
   const workflow = currentWorkflow(detail?.workflow_name);
   const proof = deliveryLaunchOf(project, runId);
@@ -3236,6 +3237,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   try {
     refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
+    if (kind === TRYOUT) checkTryoutStart(task, (args) => taskScript(project, args));
     if (kind === RECHECK) {
       selectRecheckTarget(project, task, subject, head);
       lines.push('recheck target: checked against local refs; launch fetches current refs');
@@ -3419,7 +3421,7 @@ export function groomRunTarget(workflow, task, message) {
 
 export function positionalTaskHint(workflow, message) {
   const kind = currentWorkflow(workflow);
-  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK, CONFLICT].includes(kind)) return null;
+  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK, CONFLICT, TRYOUT].includes(kind)) return null;
   const id = leadingTaskId(message);
   return id ? `Found a positional task ID for ${workflow}. Pass --task ${id}.` : null;
 }
@@ -3592,6 +3594,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
+  if (kind === TRYOUT) checkTryoutStart(task, (args) => taskScript(project, args));
   // A missing provider refuses before the task guard, admission or a stale-run read starts Archon (issue #232).
   // A project with no readable release is refused below, where the refusal is recorded.
   let gap = null;
@@ -4871,7 +4874,7 @@ export function checkSpend(project, { runId, workflow, detail, limits, dayBefore
 // is created only when absent and deleted only while it still holds the caller's blob, so every change is a compare-and-
 // swap on the exact blob read. A holder on this machine whose process is gone is reclaimed that way; a live, other-host
 // or unreadable holder is never removed. A caller that waits longer than waitMs refuses, having recorded nothing; a live
-// local holder the caller's patient(holder) accepts is waited for up to patientMs instead.
+// local holder the caller's patient(holder) accepts is waited for up to patientMs instead, and waitMs starts again there.
 const recordRef = (runId) => `refs/hb/record/${runId}`;
 const NO_REF = '0'.repeat(40);
 // The locks this call chain holds, so a check that must re-read status under a lock can call the one recording path without
@@ -4913,6 +4916,8 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, patie
   const ref = recordRef(runId);
   const mine = run('git', ['hash-object', '-w', '--stdin'], { cwd: project, input: `${JSON.stringify({ host: os.hostname(), pid: process.pid, token: randomBytes(8).toString('hex'), at: new Date().toISOString() })}\n` }).stdout.trim();
   const start = Date.now();
+  // waitMs counts from the last look that saw the patient holder: it may free the lock between the two git calls of a look.
+  let from = start;
   let said = false;
   for (;;) {
     if (git(project, 'update-ref', ref, mine, NO_REF).ok) break;
@@ -4929,7 +4934,8 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, patie
     const who = `${holder ? `process ${holder.pid} on ${holder.host}` : 'another process'}${inWay.length ? `, git lock file ${inWay.join(' and ')} in the way` : ''}`;
     // Only a live holder on this machine that the caller names is waited for past waitMs.
     const longer = holder?.host === os.hostname() && !gone(holder.pid) && Boolean(patient?.(holder));
-    if (Date.now() - start >= (longer ? patientMs : waitMs)) throw new Error(`run ${runId} is being recorded by ${who}; waited ${longer ? '30 minutes for the run\'s own supervisor' : '60 seconds'}; nothing recorded`);
+    if (longer) from = Date.now();
+    if (longer ? from - start >= patientMs : Date.now() - from >= waitMs) throw new Error(`run ${runId} is being recorded by ${who}; waited ${longer ? '30 minutes for the run\'s own supervisor' : '60 seconds'}; nothing recorded`);
     if (!said) { say(`hb: waiting for the record lock of run ${runId}, held by ${who}`); said = true; }
     await new Promise((r) => setTimeout(r, pollMs));
   }

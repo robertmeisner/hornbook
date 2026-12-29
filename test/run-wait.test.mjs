@@ -5,8 +5,9 @@ import { after, afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import cp, { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { interrupt, spawnWait } from './interrupt-cli.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -943,6 +944,11 @@ describe('one record lock per run', () => {
     assert.ok(ok, 'the test made its holder');
     return blob;
   };
+  // A blob that is not JSON: the ref holds it, and no holder can be read from it.
+  const unreadable = () => {
+    const junk = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: 'not json\n', encoding: 'utf8', windowsHide: true }).stdout.trim();
+    spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, junk, '0'.repeat(40)], { cwd: p, windowsHide: true });
+  };
   const finished = () => runs([run('completed')]);
 
   test('a lock left by a process that is gone is reclaimed, the run is recorded once and no lock remains', async () => {
@@ -969,9 +975,7 @@ describe('one record lock per run', () => {
     await assert.rejects(checkRun(p, UUID, 'claude:check', { lock: { waitMs: 150, pollMs: 20, say: () => {} } }), /nothing recorded/);
     assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`));
     spawnSync('git', ['update-ref', '-d', `refs/hb/record/${UUID}`], { cwd: p, windowsHide: true });
-    // A blob that is not JSON: the ref holds it, and no holder can be read from it.
-    const junk = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: 'not json\n', encoding: 'utf8', windowsHide: true }).stdout.trim();
-    spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, junk, '0'.repeat(40)], { cwd: p, windowsHide: true });
+    unreadable();
     await assert.rejects(checkRun(p, UUID, 'claude:check', { lock: { waitMs: 150, pollMs: 20, say: () => {} } }), /nothing recorded/);
     assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`));
   });
@@ -994,6 +998,47 @@ describe('one record lock per run', () => {
     assert.equal(r.verdict, 'blocked');
     assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 1);
     assert.equal(RECORD_REFS(), '');
+  });
+
+  // DH-3073: each look at a held lock is a refused update-ref, then a rev-parse that names the holder. One step runs
+  // between the two of each look; the clock moves only in a step, so no case waits for its limit.
+  const atEachLook = (t, steps) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const original = cp.spawnSync;
+    cp.spawnSync = function (command, args, options) {
+      if (command === 'git' && args.includes('rev-parse') && args.at(-1) === `refs/hb/record/${UUID}`) {
+        assert.ok(steps.length, 'a look at the lock after the last step');
+        steps.shift()();
+      }
+      return original.call(this, command, args, options);
+    };
+    syncBuiltinESMExports();
+    t.after(() => { cp.spawnSync = original; syncBuiltinESMExports(); });
+  };
+  const free = (blob) => assert.equal(spawnSync('git', ['update-ref', '-d', `refs/hb/record/${UUID}`, blob], { cwd: p, windowsHide: true }).status, 0);
+
+  test('a lock the supervisor frees in the middle of a look after the first minute still ends in the recorded verdict', async (t) => {
+    const log = path.join(root, 'supervisor.log');
+    fs.writeFileSync(log, `supervisor-pid ${process.pid}\n`);
+    fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ launch: 'l-1', run: UUID, workflow: 'hornbook-selftest', host: os.hostname(), token: 't', log })}\n`);
+    const blob = holder(process.pid);
+    finished();
+    const steps = [() => {}, () => t.mock.timers.tick(61000), () => free(blob)];
+    atEachLook(t, steps);
+    const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet, lock: { pollMs: 1, ...quiet } });
+    assert.equal(r.verdict, 'blocked');
+    assert.equal(steps.length, 0, 'the lock was freed in the middle of a look');
+    assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 1);
+    assert.equal(RECORD_REFS(), '');
+  });
+
+  test('a holder nobody can name is refused one minute after the supervisor was last seen', async (t) => {
+    const blob = holder(process.pid);
+    const steps = [() => {}, () => t.mock.timers.tick(61000), () => { free(blob); unreadable(); }, () => t.mock.timers.tick(59000), () => t.mock.timers.tick(1000)];
+    atEachLook(t, steps);
+    await assert.rejects(withRecordLock(p, UUID, () => {}, { patient: (h) => h.pid === process.pid, pollMs: 1, ...quiet }), /is being recorded by another process; waited 60 seconds; nothing recorded/);
+    assert.equal(steps.length, 0, 'refused before the minute was over');
+    assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`), 'the lock is still there');
   });
 
   // DH-1347: the command line has no knob for the lock wait, so this guards the printed verdict and exit code only.

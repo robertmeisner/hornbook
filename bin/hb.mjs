@@ -229,8 +229,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     starts in the background and prints its run id (--detach is optional)
     --json prints one JSON object: the started run, or status "no-work" when nothing launched;
     hb guide run-no-work
-    pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
-    and hornbook-conflict
+    pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck,
+    hornbook-conflict and hornbook-tryout
     hornbook-groom also accepts a positional task ID: hb run hornbook-groom APP-3 --as host:name launches as
     --task APP-3, with any further words as its notes
     --profile picks an allowed provider profile on a release that supports runtime selection (default: the first)
@@ -270,6 +270,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     propose a recheck without recording it. --head applies only to code
   run hornbook-recheck --task ID --subject code --require-step-boundary
     require the Linux x64 Codex boundary for a fresh code recheck
+  run hornbook-tryout --task ID --as host:name
+    let agents use a reviewed change and list the faults that hold up; records nothing
   run --check <run-id> --as host:name [--digest sha256]
     adjudication or recheck: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name

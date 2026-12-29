@@ -244,6 +244,23 @@ test('the summary of --check, --check --json and --wait shows outcome, archonSta
   assert.deepEqual(read(record), before);
 });
 
+// DH-3069: a tryout records nothing, so its list is all a person gets from the check.
+test('the check of a tryout prints its list in plain words, also from the stored verdict and with --json', async () => {
+  const { s, detail, record } = await retired();
+  detail.workflow_name = 'hornbook-tryout';
+  writeJson(s.detail, detail);
+  writeJson(record, { ...JSON.parse(read(record)), workflow: 'hornbook-tryout' });
+  writeJson(path.join(s.artifacts, 'proposal.json'), { task: 'DH-1', title: 'Greet people', counts: { listed: 1 }, leftOut: [],
+    faults: [{ id: 'S1-1', viewpoint: 'a newcomer', title: 'The greeting is empty', severity: 'blocker', steps: ['open the page'], expected: 'a greeting', happened: 'nothing', seen: 'seen', inBase: 'no', baseNote: '', repair: { none: 'the text is not decided' } }],
+    searchers: [{ viewpoint: 'a newcomer', finished: true, used: 'the page' }] });
+  const plain = await here(s, { check: RUN });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /Tryout of DH-1, Greet people: 1 fault held up.*\n\n1\. blocker: The greeting is empty/);
+  const json = JSON.parse((await here(s, { check: RUN, json: true })).stdout);
+  assert.ok(json.tryout.some((line) => line.includes('The greeting is empty')));
+  assert.ok(json.actionable.references.some((ref) => ref.value === `${RUN}:proposal.json`));
+});
+
 test('the next: line after a passed groom distinguishes a gone worktree from one kept', () => {
   const run = { run: RUN, workingPath: import.meta.dirname };
   const kept = groomCheckLine(run, 'claude:tester');

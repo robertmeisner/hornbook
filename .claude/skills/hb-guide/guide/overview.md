@@ -76,6 +76,7 @@ flowchart TD
       retro["hornbook-retro"]
       maintain["hornbook-maintain"]
       judge["hornbook-judge"]
+      tryout["hornbook-tryout"]
       selftest["hornbook-selftest"]
     end
   end
@@ -133,6 +134,7 @@ flowchart TD
 - **hornbook-retro:** exists to write a read-only delivery retrospective of the last seven days against the seven before, with proposals the coordinator decides on; see [delivery retrospective](retro.md).
 - **hornbook-maintain:** exists to find what fills the disk and which upkeep is overdue, and to propose fixes that pass their proofs, which the coordinator applies; see [maintenance](maintain.md).
 - **hornbook-judge:** exists to have a fresh AI judge say, for each acceptance criterion of an accepted task that no test checks, whether it was met, partly met or not met, with the evidence it saw; see [workflows explained](../workflows.md#hornbook-judge-judge-the-criteria-no-test-checks).
+- **hornbook-tryout:** exists to let a few agents use a reviewed change as its users will, and to list only the faults a second agent could not refute; see [tryout](tryout.md).
 - **hornbook-selftest:** exists to check that the installed release and its workflows still run.
 - **Claude Code** and **Codex:** are the hosts where people and agents work. Both get the same skills; every Claude Code chat and Codex in the terminal get the policy, and a chat in the Codex app gets one sentence of it.
 - **Archon:** exists to run each workflow in its own git worktree and keep the run state and limits.

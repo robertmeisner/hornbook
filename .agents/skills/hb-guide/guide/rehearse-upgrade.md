@@ -49,7 +49,7 @@ In a clone of Hornbook's own source checkout, use the clone's own `node bin/hb.m
 
 **A change of the Archon pin.** The same recipe covers it: in step 4 `hb upgrade` downloads the new Archon into the scratch store and registers its providers in the scratch Archon home before it checks the release, as [Keeping the harness up to date](updating.md#keeping-the-harness-up-to-date) describes. That needs the network again and can take a few minutes.
 
-**What `hb doctor` shows in a scratch clone.** These lines are expected there and are no fault of the upgrade:
+**What `hb doctor --all` shows in a scratch clone.** These lines are expected there and are no fault of the upgrade:
 
 - The workflows row reads `not pushed: <origin branch> has <old release>`: the activation lives only in the clone, and its origin, your checkout, still holds the old release.
 - The backlog reads `backlog unavailable: <reason>` when the clone cannot read the backlog ledger.

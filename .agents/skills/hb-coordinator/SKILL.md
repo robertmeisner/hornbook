@@ -160,7 +160,7 @@ Weigh how often it recurs, its number of steps, whether a person needs to follow
 
 ### Components
 
-**The offer.** Judge every disabled component in the `hb guide` inventory against existing `hb doctor` diagnostics, the goals, planned work, host, active profile and selected workflow. Keep installed, enabled and exercised distinct; make no extra provider calls. If none would help, continue without asking. Otherwise ask once which to enable: all useful options together, each with its benefit, cost or risk, your recommendation and the choice to leave all off. Enable only what the person selects, within existing approval and spending rules.
+**The offer.** Judge every disabled component in the `hb guide` inventory against existing `hb doctor --all` diagnostics, the goals, planned work, host, active profile and selected workflow. Keep installed, enabled and exercised distinct; make no extra provider calls. If none would help, continue without asking. Otherwise ask once which to enable: all useful options together, each with its benefit, cost or risk, your recommendation and the choice to leave all off. Enable only what the person selects, within existing approval and spending rules.
 
 **The check.** See "Checking component use" on the roles page; look for bypasses too.
 

@@ -8,7 +8,7 @@ A project with no hosting service can keep its shared copy in a bare repository 
 
 On Windows, Hornbook checks the project root during local setup and the checkout when choosing the workflow remote. It accepts differences in drive letter case, folder case or slash direction only when Windows confirms that both paths identify the same directory. The primary checkout chooses the workflow remote for linked worktrees. If Hornbook cannot verify which repository owns the checkout, it refuses to choose a route. By the time `hb init --local-remote` reports a routing warning, it may already have created `origin`.
 
-`hb doctor` prints one `origin:` line beside the `remotes` line, and `hb doctor --json` the same data as `localRemote` (`status`, `actual`, `canonical`). On a private workflow route the text line says instead whether a push to `origin` is off in this clone ([Pushing to origin on a private route](origin-push.md)), and `localRemote` stays as described here:
+`hb doctor --all` prints one `origin:` line beside the `remotes` line, and `hb doctor --json` the same data as `localRemote` (`status`, `actual`, `canonical`). On a private workflow route the text line says instead whether a push to `origin` is off in this clone ([Pushing to origin on a private route](origin-push.md)), and `localRemote` stays as described here:
 
 | Status | Meaning |
 |---|---|
@@ -30,7 +30,7 @@ Moving or renaming the checkout folder keeps:
 
 It changes:
 
-- `hb doctor` reads `origin: other-path`, naming the old bare and the new canonical folder and pointing here;
+- `hb doctor --all` reads `origin: other-path`, naming the old bare and the new canonical folder and pointing here;
 - `hb upgrade` no longer pushes the activation: it prints `origin push: <old folder> is not the local bare repository hb init --local-remote makes; nothing was pushed` and the [steps to reach integration](updating.md#upgrade-readiness).
 - `hb uninstall --all` treats origin as another origin: it keeps the folder and prints `git push origin --delete <branch>` lines instead ([Taking it out again](uninstall.md#taking-it-out-again));
 - `hb clean` still treats any folder under the store's `remotes/` as the local remote, so it still removes merged `hb/` branches there.
@@ -42,10 +42,10 @@ hb never moves, renames or deletes a bare repository and never changes a remote 
 hb keeps no record of which checkout made a bare folder. The only ownership proof it has is that origin is exactly the canonical folder, and a clone of another project's local remote looks the same as a moved checkout. To make a moved checkout's bare its own again, give the bare the canonical path:
 
 1. Check that no other checkout's origin names the old folder. For each other checkout of this repository on the machine, run `git -C <checkout> remote get-url --all origin`. If one names the folder, it belongs to that checkout: stop and leave it as it is.
-2. Check that the canonical folder `hb doctor` names does not exist yet: `ls <canonical folder>` fails.
+2. Check that the canonical folder `hb doctor --all` names does not exist yet: `ls <canonical folder>` fails.
 3. Move the bare there: `mv <old folder> <canonical folder>`.
 4. Point origin at it: `git remote set-url origin <canonical folder>`.
-5. Run `hb doctor`: it reads `origin: managed`, and `hb upgrade` and `hb uninstall --all` treat the folder as this project's local remote again.
+5. Run `hb doctor --all`: it reads `origin: managed`, and `hb upgrade` and `hb uninstall --all` treat the folder as this project's local remote again.
 
 Any other checkout that cloned the old folder keeps naming it; point it at the new folder with the same `git remote set-url` in that checkout.
 

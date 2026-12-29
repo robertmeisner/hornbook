@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { maskValue, privateEmails } from './lib/private-email.mjs';
-import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskSize, BUILD_MODEL } from './lib/format.mjs';
+import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, shellArg, stamp, stringifyYaml, taskFileName, taskSize, BUILD_MODEL } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, expectedChildren, groomFailed, journalRuns, leaseOf, parallelSettings, pausedRuns, proposeSet, refuse, runningTasks } from './lib/groom.mjs';
@@ -16,11 +16,12 @@ import { admissionSetting, asker, buildModel, countedReceipts, delegated, depend
 import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait, openCheck } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
+import { nearest, rightId } from './lib/nearest.mjs';
 import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile, within } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { checkTaskArgs, parseTaskArgs } from './lib/task-args.mjs';
+import { checkTaskArgs, checkTaskId, parseTaskArgs } from './lib/task-args.mjs';
 import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
 import setupCommands from './commands/setup.mjs';
 import editingCommands from './commands/editing.mjs';
@@ -82,6 +83,8 @@ export const readMark = (dir = HERE) => filesHash(dir, ['lib/fast-lane.mjs', 'li
 
 export function harness() {
   let release = 'unknown';
+  // The script inside a release folder is that release's, active or not; the installed script has no such file beside it.
+  try { return { release: JSON.parse(fs.readFileSync(path.join(HERE, '../release.json'), 'utf8')).id, scriptHash: scriptHash() }; } catch {}
   try { release = JSON.parse(fs.readFileSync(statePath(call.project, 'active.json'), 'utf8')).release ?? 'unknown'; } catch {}
   return { release, scriptHash: scriptHash() };
 }
@@ -1183,6 +1186,8 @@ const HELP = `usage: task.mjs <command> [args]
   still-waits <id> --reason "<one sentence>"
                                        the coordinator or PO records that they checked why a paused or held task waits and
                                        that it still holds: hb brief names the task again after a week; nothing else changes
+  accept-upgrade --file <file>         hb upgrade --accept runs this: one record of who accepted that the new release moves
+                                       tasks to another stage, and why; the coordinator or PO of each moved task may
   land-yes <id>@<commit>...            the coordinator says that they read the reviewed change of each named task, so that
                                        hb pump --land may land it where pump.landAfterYes in hornbook.json is true; it counts
                                        for that commit only, accepts nothing and changes no gate
@@ -1355,11 +1360,17 @@ function prepare(args, sync) {
     out('stdout', `${one ?? HELP}\n`);
     return null;
   }
-  if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }
+  // DH-3065: the whole list is behind hb task help; a missing or mistyped word gets the way on.
+  if (!cmd) throw new Error('name a command, for example hb task list, or hb task show <id>; hb task help lists every command');
+  if (!Object.hasOwn(commands, cmd)) {
+    const near = nearest(cmd, Object.keys(commands));
+    throw new Error(`no backlog command ${cmd}; ${near ? `run hb task ${[near, ...args.slice(args.indexOf(cmd) + 1)].map(shellArg).join(' ')}; ` : ''}hb task help lists every command`);
+  }
   // Started directly in a folder that is no project, the script never works on the one it lies in (DH-2937).
   if (call.outside && noHarnessProject(call.project)) throw Object.assign(new Error(NO_HARNESS_LINE), { plain: true });
   // A word or an option the command does not read is refused before any path, remote or ledger is looked at (DH-2700).
   checkTaskArgs({ ...opts, _: [cmd, ...opts._] });
+  checkTaskId([cmd, ...opts._], opts, (id) => rightId(id, () => git(call.project, ['show', 'hb/backlog:config.yml'], { allowFail: true, raw: true }).out));
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());

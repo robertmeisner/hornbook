@@ -21,7 +21,7 @@ import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile, within } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { checkTaskArgs, checkTaskId, parseTaskArgs, taskWritesWorkflowRefs } from './lib/task-args.mjs';
+import { checkTaskArgs, checkTaskId, parseTaskArgs, retypeTask, taskWritesWorkflowRefs } from './lib/task-args.mjs';
 import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
 import setupCommands from './commands/setup.mjs';
 import editingCommands from './commands/editing.mjs';
@@ -263,6 +263,15 @@ export const otherCase = (model, id) => {
   const right = [...model.tasks.keys()].find((known) => known.toLowerCase() === String(id).toLowerCase());
   return right && right !== id ? `; this project writes it ${right}, so run the same command with ${right}` : '';
 };
+
+// Refuses a `dep` that is no dependency of the task, before anything is recorded, and names the ones there are (DH-3085).
+// `command` gives the typed command with another dependency in it; the only one there is, or the place to fill in.
+export function checkDependency(model, id, dep, command, done = 'recorded') {
+  const deps = task(model, id).meta.dependencies ?? [];
+  if (dep === undefined || deps.includes(dep)) return;
+  const known = deps.length ? `${id} depends on ${deps.join(', ')}` : `${id} has none`;
+  throw refuse(`${dep} is no dependency of ${id}, and nothing was ${done}; ${known}${command && deps.length ? `; run ${command(deps.length === 1 ? deps[0] : '<id>')}` : ''}`);
+}
 
 export const task = (model, id) => {
   const t = model.tasks.get(id);
@@ -1383,6 +1392,8 @@ function prepare(args, sync) {
   // Help is a flag, so it prints the usage in place of a command; an option value equal to --help stays a value.
   if (opts.help) { out('stdout', `${helpOf(opts._[0]) ?? HELP}\n`); return null; }
   for (const k of ['file', 'out', 'proposal', 'artifacts', 'counts', 'strings']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
+  // hb takes --project off the line before this script starts, and hands it on for a corrected command to repeat (DH-3072).
+  call.typed = call.env.HB_TYPED_PROJECT ? [...args, '--project', call.env.HB_TYPED_PROJECT] : args;
   const cmd = call.cmd = opts._.shift();
   call.sub = opts._[0];
   // help is asked for, not a mistake: it exits 0; help <command> prints that command alone.
@@ -1396,7 +1407,7 @@ function prepare(args, sync) {
   if (!cmd) throw new Error('name a command, for example hb task list, or hb task show <id>; hb task help lists every command');
   if (!Object.hasOwn(commands, cmd)) {
     const near = nearest(cmd, Object.keys(commands));
-    throw new Error(`no backlog command ${cmd}; ${near ? `run hb task ${[near, ...args.slice(args.indexOf(cmd) + 1)].map(shellArg).join(' ')}; ` : ''}hb task help lists every command`);
+    throw new Error(`no backlog command ${cmd}; ${near ? `run ${retypeTask(opts, call.typed, { 0: near })}; ` : ''}hb task help lists every command`);
   }
   // Started directly in a folder that is no project, the script never works on the one it lies in (DH-2937).
   if (call.outside && noHarnessProject(call.project)) throw Object.assign(new Error(NO_HARNESS_LINE), { plain: true });
@@ -1422,9 +1433,7 @@ function prepare(args, sync) {
   call.route = resolveWorkflowRoute(call.project, config, git, call.env);
   if (config.alias !== 'origin') call.project = config.checkout;
   // From the ref the project's workflow remote keeps here, which every copy that has read the backlog holds; no fetch.
-  // hb takes --project off the line before this script starts, and hands it on for the command to repeat (DH-3072).
-  checkTaskId([cmd, ...opts._], opts, (id) => rightId(id, () => git(call.project, ['show', `${call.route.ref(BRANCH)}:config.yml`], { allowFail: true, raw: true }).out),
-    call.env.HB_TYPED_PROJECT ? [...args, '--project', call.env.HB_TYPED_PROJECT] : args);
+  checkTaskId([cmd, ...opts._], opts, (id) => rightId(id, () => git(call.project, ['show', `${call.route.ref(BRANCH)}:config.yml`], { allowFail: true, raw: true }).out), call.typed);
   manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);
   return () => commands[cmd](opts);

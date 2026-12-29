@@ -14,6 +14,7 @@ The task needs a change that passed its review and is not finished: it is at VER
 
 | Refusal | What to do |
 |---|---|
+| the release of your project does not have this workflow yet | run the `hb upgrade` command it prints, then start the tryout again |
 | no task given | add `--task <id>` |
 | the task has no reviewed change yet | wait until its build passed the review, then start the tryout again |
 | the task is finished | put a fault you see now into a new task with `hb task new` |

@@ -127,7 +127,7 @@ the Hornbook setup has changes that are not committed yet, and origin/main needs
 
 ## Wrong turns
 
-A command that cannot work as typed is answered in at most two lines with the right command. hb runs nothing in its place, and it reads and writes nothing in the project's records. For example:
+A command that cannot work as typed is answered in at most two lines with the right command. hb runs nothing in its place and records nothing. For example:
 
 | Typed | The answer names |
 | --- | --- |
@@ -139,17 +139,25 @@ A command that cannot work as typed is answered in at most two lines with the ri
 | `hb deliver dh-1` in a project whose task ids start with `DH` | `DH-1`; the prefix the project chose decides, and it can be in small letters |
 | `hb task claim dh-1 --as claude:me --json` | the same command with `DH-1` and every option you typed |
 | `hb run hornbook-task --task dh-1 --as claude:me <message>` | the same command with `--task DH-1`; the message is not repeated |
+| `hb run hornbook-groom dh-1` or `hb lane prep dh-1` | the same command with `DH-1` |
+| `hb run hornbook-task` with neither a task nor a message | the form with `--task <id>`, and the form with a message for a build without a task; nothing is started |
+| `hb run hornbook-tryout --task DH-1` in a project that takes every shipped workflow and whose release does not have that one yet | `hb upgrade --bump patch`, then the same command again |
 | `hb deliver DH-1 DH-2`, in either case | `hb deliver --batch DH-1 DH-2`, which builds both and lands them together |
-| `hb task shwo DH-1` | `hb task show` |
+| `hb deliver DH-1 DH-2 --digest <digest>` | that a digest confirms the weighing of one task, and `hb deliver <id> --digest <digest>` |
+| `hb task shwo DH-1 --as claude:me --project shop`, or `hb lane prp DH-1` | `hb task show DH-1 --as claude:me --project shop`, or `hb lane prep DH-1` |
+| `hb task override DH-2 --dependency dh-1` or `hb task claim DH-2 --on dh-1` | the same command with `DH-1`; nothing is recorded or claimed |
+| the same with `DH-9`, which DH-2 does not depend on | the tasks DH-2 does depend on, and the command with the right one; nothing is recorded or claimed |
 | `hb component enable` without a name | `hb component enable <id>` |
 | `hb component disable nope` | the components the project has |
 | any command that needs the project, such as `hb doctor`, in a subfolder | `cd <top folder>`, then the same command again |
 | `hb init` in a subfolder of the project | the same, and `--project .` for a project of its own there |
 
-In a subfolder hb does not write your command anew. Once you are in the top folder, a file or folder in the command counts from there: `notes.json` in `docs/deep` becomes `docs/deep/notes.json`.
+A corrected command keeps every word you typed, in its place. Where `hb run` or `hb deliver` also needs to know who runs it and you did not say, `--as <host>:<name>` stands at the end for you to fill in. hb corrects only the task id, never the value of an option that has the same text, such as `--branch dh-1`.
+
+Help works in a subfolder too: `hb task --help` prints the list of commands there. For any other command, hb does not write your command anew in a subfolder. Once you are in the top folder, a file or folder in the command counts from there: `notes.json` in `docs/deep` becomes `docs/deep/notes.json`.
 
 Every `hb task` command that finds no task under the id you typed names the id as the project writes it, when only the letters' case differs.
 
-hb corrects a task id from the backlog this copy of the project has already read; it fetches nothing for that. A fresh clone has it, and on a [private workflow remote](getting-started.md#a-private-workflow-remote) the corrected id appears after the first command that reads the backlog, such as `hb task list`.
+hb corrects a task id from the backlog this copy of the project has already read; it fetches nothing for that. Only the answer about a task that is no dependency reads the backlog afresh, because dependencies change. A fresh clone has it, and on a [private workflow remote](getting-started.md#a-private-workflow-remote) the corrected id appears after the first command that reads the backlog, such as `hb task list`.
 
 hb proposes a name only when one is close to what you typed. For a component it never guesses, because following a wrong guess would switch off or remove another one; it lists the components instead.

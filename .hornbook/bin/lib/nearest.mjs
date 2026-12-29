@@ -1,3 +1,5 @@
+import { shellArg } from './format.mjs';
+
 // The id as this project writes it, when only the case of its letters differs from what was typed; else null (DH-3065).
 // The project's own prefix decides, and it can be in small letters. `config` reads the ledger's config.yml; it is asked
 // only for an id that holds a small letter, so an ordinary call starts no process for it.
@@ -7,6 +9,17 @@ export function rightId(id, config) {
   const prefix = /^task_prefix:\s*["']?([A-Za-z][A-Za-z0-9]*)/m.exec(config() ?? '')?.[1];
   return prefix && typed[1] !== prefix && typed[1].toLowerCase() === prefix.toLowerCase() ? prefix + typed[2] : null;
 }
+
+// How an answer names the ids it corrects.
+export function writesIds(ids) {
+  const all = [...new Set(ids)];
+  return `this project writes the task id${all.length > 1 ? 's' : ''} ${all.join(' and ')}`;
+}
+
+// The typed words as a command to paste. `at` holds the new text for a place among them, or null to leave that word out; an
+// option typed as --name=value keeps its name. Every other word stays, also one with the same text (DH-3085).
+export const retype = (typed, at) => typed.flatMap((word, i) => (at[i] === undefined ? [shellArg(word)]
+  : at[i] === null ? [] : [(/^--[^=]+=/.exec(word)?.[0] ?? '') + at[i]])).join(' ');
 
 // The name meant by a mistyped word, shared by hb and the task script (DH-820, DH-3065): the one within two edits, where
 // two swapped letters or the beginning of a name count as one, or null.

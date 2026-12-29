@@ -65,7 +65,8 @@ function checkAttributes(cwd, conversions) {
     file(entry.slice(match.length));
   }
   // On disk a rule counts only for files in its own folder and below, so only the folders of files Git names are opened,
-  // each after its parent. Like Git, this follows no link. Paths stay bytes (latin1).
+  // each after its parent. Like `git ls-files`, this follows no link, although a diff does read the rules behind a linked
+  // folder. Paths stay bytes (latin1).
   const opened = new Map();
   const open = folder => {
     if (!opened.has(folder)) opened.set(folder, (!folder || open(parent(folder))) && search(folder));

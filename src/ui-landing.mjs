@@ -106,7 +106,7 @@ export function landingFacts(state, now, pump, failed = '', usual = () => null) 
     'checks failed': state.quiet ? [`${QUIET_ADVICE.replace(/hb build --bump patch|hb apply/g, '<code>$&</code>')}. Then the coordinator reruns the checks.`, 'hb lane check'] : [split ? (guilty ? `The coordinator takes ${esc(guilty)} out of the lane.` : 'The coordinator splits the lane to isolate the failure.') : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
     'check interrupted': ['The coordinator reruns the checks.', 'hb lane check'],
     prepared: ['The coordinator starts the checks.'],
-    empty: [conflicts.length ? 'The coordinator drops the lane before resolving conflicts.' : 'The coordinator adds tasks to the lane.', conflicts.length ? 'hb lane drop' : next],
+    empty: conflicts.length ? ['The coordinator drops the lane before resolving conflicts.', 'hb lane drop'] : [primary === 'hb lane drop' ? 'The coordinator drops the lane.' : 'The coordinator adds tasks to the lane.'],
     pushed: ['The coordinator records the landing.'],
     'landed in part': ['The coordinator resolves outstanding issues and finishes recording the landing.'],
     landed: ['The coordinator cleans up the lane.'],

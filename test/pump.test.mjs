@@ -689,7 +689,8 @@ test('a deferred REVIEW build uses the latest findings and review gate', async (
   assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
   stages[id].open = { code: [], owed: [{}] };
   assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
-  stages[id].open.owed = [];
+  // A finding kept over a change of hands is what the build repairs, so it holds nothing back.
+  stages[id].open.owed = [{ kept: true }];
   stages[id].gates[0].reasons = ['task branch head is not covered by a review or recheck'];
   assert.deepEqual(await p.cycle(1, 0), { builds: 0, grooms: 0 });
   stages[id].gates[0].reasons = [reason];

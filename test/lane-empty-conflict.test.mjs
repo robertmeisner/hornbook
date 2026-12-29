@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { git, task } from './backlog-helpers.mjs';
-import { laneDrop, lanePrep, laneStatus } from '../src/lane.mjs';
-import { COORD, fixture } from './lane-fixture.mjs';
+import { laneCheck, laneDrop, laneLand, lanePrep, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
+import { COORD, fixture, message } from './lane-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 
@@ -63,6 +63,33 @@ test('a new lane that every task was left out of names its inspection, its drop 
   assert.equal(laneDrop(p.project).ok, true);
   const mixed = lanePrep(p.project, ['DH-1', 'DH-3']);
   assert.deepEqual([mixed.added, mixed.missing, mixed.createdEmpty, mixed.lines.some((l) => l.includes('hb lane drop'))], [['DH-1'], ['DH-3'], undefined, false]);
+  assert.equal(laneDrop(p.project).ok, true);
+
+  // A task number that does not exist stops the prep after its lane was made: the refusal says what to do with it.
+  const refusals = [1, 2].map(() => message(() => lanePrep(p.project, ['DH-3', 'DH-99'])));
+  assert.match(refusals[0], /DH-99[^]*stays open.*hb lane drop/);
+  assert.equal(refusals[1], refusals[0], 'the same words the second time, so the pump says them once');
+  assert.match(laneStatus(p.project).next, /^hb lane prep <task>\.\.\. \(.*hb lane drop/);
+  for (const refused of [() => laneCheck(p.project), () => laneLand(p.project, { actor: COORD }), () => laneRefresh(p.project)]) assert.match(message(refused), /the lane holds no task.*hb lane drop/);
+  assert.equal(laneDrop(p.project).ok, true);
+
+  // A lane that carries a bootstrap suffix takes no other task, so none is offered.
+  const single = lanePrep(p.project, ['DH-3'], { bootstrapSuffix: '[skip ci]' });
+  assert.equal(single.createdEmpty, true);
+  assert.match(single.lines.at(-1), /hb lane drop/);
+  // The lane is saved empty before its first task is merged, so a prep still at work reads the same: it is waited for.
+  assert.match(laneStatus(p.project).next, /^hb lane drop once no hb lane prep is running/);
+  for (const said of [single.lines.at(-1), laneStatus(p.project).next]) assert.doesNotMatch(said, /hb lane prep </);
+  assert.equal(laneDrop(p.project).ok, true);
+
+  // A split whose kept task has left VERIFY since builds an empty lane, after which nothing lands.
+  assert.equal(lanePrep(p.project, ['DH-1', 'DH-2']).ok, true);
+  task(p.project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'human:robert' });
+  git(p.project, 'push', '-q', 'origin', '+HEAD:refs/heads/hb/task/DH-1');
+  const split = laneSplit(p.project, ['DH-2']);
+  assert.deepEqual([split.steps, split.missing, split.left], [[], ['DH-1'], ['DH-2']]);
+  assert.match(split.lines.at(-1), /hb lane drop/);
+  assert.doesNotMatch(split.lines.join('\n'), /once this one has landed|built again with DH-1/);
   assert.equal(laneDrop(p.project).ok, true);
 });
 

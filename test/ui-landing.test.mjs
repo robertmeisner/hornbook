@@ -111,6 +111,14 @@ test('the landing page', async (t) => {
   await assert.rejects(page(project, '..'), /^Error: No such landing\.$/);
 });
 
+test('a landing without a task offers to add one only where another task may join', async (t) => {
+  const said = async (extra) => text(await page(fixture(t, { lane: checking({ steps: [], conflicts: [], checking: null, ...extra }) }), 'lane-1'));
+  assert.match(await said({}), /The coordinator adds tasks to the lane\. hb lane prep &lt;task&gt;\.\.\. /);
+  const alone = await said({ mergeSuffix: { value: '[skip ci]', source: 'bootstrap' } });
+  assert.match(alone, /What to do The coordinator drops the lane\. hb lane drop /);
+  assert.doesNotMatch(alone, /hb lane prep/);
+});
+
 test('closed lanes are recorded Landings', async (t) => {
   const project = fixture(t, {
     closed: [closedLane('lane-a', 'landed', 1, ['DH-11', 'DH-12']), closedLane('lane-b', 'landed in part', 3, ['DH-13']), closedLane('lane-c', 'dropped', 5, ['DH-14'])],

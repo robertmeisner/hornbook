@@ -209,7 +209,10 @@ export function target(model, task, subject, { head, expectVersion, repo, covere
   const branchHead = model.refs?.get(workflowRef(model, `hb/task/${task.id}`)) ?? null;
   if (!head && !branchHead) throw new Error(`${task.id} has no task branch hb/task/${task.id}; claim it and push the branch first`);
   const commit = resolveCommit(repo, head ?? branchHead);
-  const findings = selection(valid, 'code');
+  // An accepted finding kept over a change of hands is owed until an independent answer calls it repaired.
+  const kept = (derived.kept ?? []).filter((e) => e.latest?.result !== 'resolved').map(({ source: r, finding: f, decision: d }) => ({ receipt: r.file, finding: f.id, hash: r.hash,
+    severity: f.severity, text: f.text ?? '', head: r.head ?? null, taskVersion: r.taskVersion ?? null, disposition: { receipt: d.file, hash: d.hash } }));
+  const findings = [...kept, ...selection(valid, 'code')];
   const coverage = codeCoverage(valid, legacy, { head: commit, branchHead, repo, reviewedHead: derived.reviewedHead, refreshMerges: derived.inputs?.refreshMerges });
   const baseline = derived.batchBaseline;
   if (!baseline) throw new Error(`${task.id} has no batch baseline, so the merges of its code target cannot be listed; nothing is assumed covered`);

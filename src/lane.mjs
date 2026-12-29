@@ -496,6 +496,12 @@ function makeRoom(lane, beforeYes) {
 }
 // An early landing (DH-2999) of which nothing is on origin yet.
 const waitsForYes = (lane) => !!lane.beforeYes && !lane.pushed && !lane.partial && !lane.recorded;
+// A lane no other task may join: it carries a bootstrap suffix, or it is an early landing.
+const takesNoOther = (lane) => lane.mergeSuffix?.source === 'bootstrap' || waitsForYes(lane);
+// The refusal of the commands that need a task on the lane.
+const NO_TASK = 'the lane holds no task; hb lane drop removes it';
+// What an open lane without a task says.
+const staysOpen = (lane) => `no task joined lane ${lane.id}, and it stays open: hb lane status shows it. ${takesNoOther(lane) ? 'It takes no other task: remove it with hb lane drop' : 'If no other task is to join it with hb lane prep <task>, remove it with hb lane drop'}; ${on(lane)} is unchanged`;
 // The marks of a lane that a rebuilt one keeps.
 const marksOf = (lane) => ({ ...(lane.preparedBy && { preparedBy: lane.preparedBy }), ...(lane.beforeYes && { beforeYes: true }) });
 // The tasks of one call in the order they join (DH-2869): by the numbers they add where the project lists its numbered
@@ -517,9 +523,9 @@ function byNumber(project, lane, typed, lines) {
 function prepare(project, tasks, earlier = [], start = null, bootstrap = null, marks = {}) {
   const lines = [];
   let lane = readJson(stateFile(project), null);
-  const created = !lane && !earlier.length;
+  const created = !lane;
   makeRoom(lane, marks.beforeYes);
-  if (lane?.mergeSuffix?.source === 'bootstrap') throw new Error(`${BOOTSTRAPPED(lane)} and takes no other task; nothing is added. Land it with hb lane check and hb lane land, or remove it with hb lane drop`);
+  if (lane?.mergeSuffix?.source === 'bootstrap') throw new Error(`${BOOTSTRAPPED(lane)} and takes no other task; nothing is added. ${holdsTask(lane) ? 'Land it with hb lane check and hb lane land, or remove' : 'Remove'} it with hb lane drop`);
   if (lane && bootstrap !== null) throw new Error(`--bootstrap-merge-suffix starts a new lane only, and lane ${lane.id} exists; nothing is added. Land it, or remove it with hb lane drop`);
   if (!lane) {
     if (!tasks.length) throw new Error('usage: hb lane prep <task>...');
@@ -551,8 +557,14 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, m
   if (read.k) throw new Error(`${lines.join('\n')}${lines.length ? '\n' : ''}${on(lane)} holds lane commits; record their receipts with hb lane land --as <coordinator>, or give them up with hb lane drop --give-up <task> --as <coordinator>; nothing is added`);
   sound(lane);
   const before = lane.steps.length;
-  const order = earlier.length ? tasks : byNumber(project, lane, tasks, lines);
-  const added = order.map((task) => addTask(project, lane, task, lines, earlier));
+  let added;
+  try {
+    added = (earlier.length ? tasks : byNumber(project, lane, tasks, lines)).map((task) => addTask(project, lane, task, lines, earlier));
+  } catch (e) {
+    // On a line of its own, and the same for a lane left open earlier: hb pump says a refusal again when its text changes.
+    if (!holdsTask(lane)) e.message += `\n${staysOpen(lane)}`;
+    throw e;
+  }
   const left = added.filter((c) => c?.record);
   const waiting = added.flatMap((c) => c?.waiting ?? []);
   const carrying = added.filter((c) => c?.carries).map((c) => ({ task: c.task, from: c.carries }));
@@ -570,7 +582,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, m
   const merged = lane.steps.map((s) => s.task).join(' ');
   if (holdsTask(lane)) lines.push(forecast(project, lane, read.tip));
   lines.push(`lane head ${short(head(lane))}: ${merged || (contained.length ? 'no merge' : 'no task')}${contained.length ? `; contained ${contained.map((c) => c.task).join(' ')}` : ''}${holdsTask(lane) ? '; next: hb lane check' : ''}`);
-  if (createdEmpty) lines.push(`no task joined the new lane ${lane.id}, and it stays open: hb lane status shows it. If no other task is to join it with hb lane prep <task>, remove it with hb lane drop; ${on(lane)} is unchanged${notVerify.length ? `. For a task not at VERIFY: ${notVerify.map((t) => `hb task next-step ${t}`).join('; ')}` : ''}`);
+  if (createdEmpty) lines.push(`${staysOpen(lane)}${notVerify.length ? `. For a task not at VERIFY: ${notVerify.map((t) => `hb task next-step ${t}`).join('; ')}` : ''}`);
   return { ok: !missing.length, lane: lane.id, integration: lane.integration, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, carrying, otherBranch, ...(createdEmpty && { createdEmpty }), lines };
 }
 
@@ -731,7 +743,7 @@ export function laneCheck(project, request = null) {
   return locked(project, () => attempted(project, load(project), request, (lane) => {
     const lines = [];
     return keepLines(lines, () => {
-      if (!holdsTask(lane)) throw new Error('the lane holds no task');
+      if (!holdsTask(lane)) throw new Error(NO_TASK);
       // Where origin holds lane commits, the checks run on the last of them, in a fresh worktree: no lane worktree is
       // needed, so a pushed lane can be checked again after its worktree is gone. Origin unreadable: the lane head.
       const tip = originTip(project, lane);
@@ -1250,7 +1262,7 @@ export function laneLand(project, { actor }) {
     const lines = [];
     const route = routeOf(project, lane);
     return keepLines(lines, () => withLock(targetLock(project, lane.integration, route), () => {
-      if (!holdsTask(lane) && !lane.recorded) throw new Error('the lane holds no task');
+      if (!holdsTask(lane) && !lane.recorded) throw new Error(NO_TASK);
       const H = head(lane), tip = lane.recorded ? null : targetTip(project, lane.integration, route);
       // The steps are this lane's own merge commits, made in its own worktree: those origin's branch contains were pushed
       // by an earlier call (also one that died before saving that), and only their receipts are owed. They are a prefix
@@ -1480,7 +1492,7 @@ function stateOf(lane, clock = Date.now(), rows = null) {
   const next = (waitsForYes(lane) && ['checking', 'passed'].includes(checks) && earlyNext(lane, checks, c, rows)) || (lane.recorded ? 'hb lane drop (the lane is landed and recorded; only its worktree and state are left)'
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
-        : !holdsTask(lane) ? (conflicts.length ? `nothing lands, as no task joined the lane: hb lane drop (it keeps each hand-off in the lane's record), then against the unchanged ${on(lane)}: ${conflicts.map((c) => `hb run hornbook-conflict --task ${c.task} --as <actor> (hand-off ${c.record})`).join('; ')}` : 'hb lane prep <task>...')
+        : !holdsTask(lane) ? (conflicts.length ? `nothing lands, as no task joined the lane: hb lane drop (it keeps each hand-off in the lane's record), then against the unchanged ${on(lane)}: ${conflicts.map((c) => `hb run hornbook-conflict --task ${c.task} --as <actor> (hand-off ${c.record})`).join('; ')}` : takesNoOther(lane) ? 'hb lane drop once no hb lane prep is running (no task joined the lane, and it takes no other task)' : 'hb lane prep <task>... (if no other task is to join it, remove it with hb lane drop)')
           : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, started ${c.at}, with hb watch --as <you>; it records its result itself (hb lane status shows it)`
           : checks === 'interrupted' ? `hb lane check (the check pid ${c.pid} on ${short(c.head)}, started ${c.at}, stopped without a result)`
           : checks === 'passed' ? 'hb lane land --as <coordinator>'
@@ -1737,7 +1749,8 @@ export function laneSplit(project, without) {
     const dropped = drop(project, lane, { droppedBy: 'split' });
     const prep = prepare(project, keep, lane.steps, null, null, marksOf(lane));
     carryConflicts(project, lane);
-    return { ...prep, left: rest, lines: [...pre, ...dropped.lines, `the lane is built again with ${keep.join(' ')}; ${rest.join(' ')} wait${rest.length === 1 ? 's' : ''} for the next lane: hb lane prep ${rest.join(' ')} once this one has landed`, ...prep.lines] };
+    const [built, then] = prep.steps.length || prep.contained.length ? [`with ${keep.join(' ')}`, 'once this one has landed'] : [`but ${keep.join(' ')} did not join it`, 'after hb lane drop'];
+    return { ...prep, left: rest, lines: [...pre, ...dropped.lines, `the lane is built again ${built}; ${rest.join(' ')} wait${rest.length === 1 ? 's' : ''} for the next lane: hb lane prep ${rest.join(' ')} ${then}`, ...prep.lines] };
   });
 }
 
@@ -1758,7 +1771,7 @@ export function laneRefresh(project) {
     const lane = load(project);
     if (lane.recorded) throw new Error('the lane is landed and recorded; nothing is refreshed');
     if (lane.mergeSuffix?.source === 'bootstrap') throw new Error(`${BOOTSTRAPPED(lane)}, which a rebuilt lane does not carry; nothing is refreshed. Remove it with hb lane drop, then run hb lane prep ${lane.steps[0]?.task ?? '<task>'} --bootstrap-merge-suffix <text> again`);
-    if (!lane.steps.length) throw new Error('the lane holds no task; nothing is refreshed');
+    if (!lane.steps.length) throw new Error(holdsTask(lane) ? 'the lane holds only tasks whose work its branch already contains; nothing is refreshed' : `${NO_TASK}, and nothing is refreshed`);
     const pre = [];
     const { tip, k } = onOrigin(project, lane, pre);
     if (k) throw new Error([...pre, `${on(lane)} holds commits of the lane; nothing is refreshed`].join('\n'));

@@ -11,7 +11,7 @@ import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, adviceText, approvingVerdict, channelOption, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
+import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, adviceText, approvingVerdict, channelOption, codeAdvice, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
@@ -78,6 +78,8 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
   if (!Array.isArray(fields.coverage)) throw new Error('coverage must be a list');
   const valid = countedReceipts(model, id).valid;
   const sources = [...valid, ...earlier.filter((r) => r.task === id)];
+  // The accepted findings an unfinished release left owed: their receipts no longer count, a repair of them does.
+  const kept = model.derived(id).kept ?? [];
   const implementers = new Set(sources.filter((r) => r.type === 'claim').map((r) => r.actor.id));
   for (const r of sources.filter((r) => r.type === 'run')) for (const a of [r.claimant, ...(r.implementers ?? [])]) if (a) implementers.add(a);
   if (implementers.has(actor.id)) throw new Error('repair evidence must be independent of the implementer');
@@ -93,7 +95,9 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
     // An invalidated review or code recheck has its shape and finding checked first, so a genuine mistake there refuses
     // the batch instead of vanishing; an entry naming another kind of receipt keeps the existing drop (DH-775).
     const gone = sources.some(cites(c)) ? [] : (model.receipts.get(id) ?? []).filter(cites(c));
-    if (gone.length) {
+    const owed = gone.length === 1 ? kept.find((e) => e.source.file === gone[0].file && e.finding.id === c.finding) : undefined;
+    if (owed?.builders.has(actor.id)) throw new Error('repair evidence must be independent of the implementer');
+    if (gone.length && !owed) {
       if (gone.length > 1) throw new Error(`ambiguous code finding ${c?.receipt}#${c?.finding}`);
       const invalidated = gone[0];
       if (invalidated.type === 'review' || (invalidated.type === 'recheck' && invalidated.subject === 'code')) {
@@ -103,7 +107,7 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
       return null;
     }
     if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
-    const matches = sources.filter(cites(c));
+    const matches = owed ? [owed.source] : sources.filter(cites(c));
     if (matches.length > 1) throw new Error(`ambiguous code finding ${c.receipt}#${c.finding}`);
     const source = matches[0];
     if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) {
@@ -117,7 +121,7 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
     if (source.head === head && earlier.includes(source)) return null;
     // At the finding's own head only record evidence proves a repair (DH-884); any other head needs a proven descendant.
     const sameHead = source.head === head;
-    const accepted = sameHead && valid.filter((r) => r.type === 'adjudication' && r.subject === 'code').flatMap((a) => (a.dispositions ?? []).filter((d) => d.receipt === source.file && d.finding === c.finding).map((d) => ({ ...d, order: a.order }))).at(-1);
+    const accepted = sameHead && owed ? { disposition: 'accepted', order: owed.decision.order } : sameHead && valid.filter((r) => r.type === 'adjudication' && r.subject === 'code').flatMap((a) => (a.dispositions ?? []).filter((d) => d.receipt === source.file && d.finding === c.finding).map((d) => ({ ...d, order: a.order }))).at(-1);
     const lane = sameHead && source.type === 'recheck' && !workflowHolds(model, id, head);
     const missing = sameHead && (type !== 'recheck' ? 'only a code recheck may record it' : lane ? 'its head is a dropped lane candidate, repaired only by a descendant of its reviewed head' : recordEvidenceProblem(valid, c.evidence, accepted?.disposition === 'accepted' ? accepted.order : undefined));
     if (!full(source.head) || !full(head) || (sameHead ? missing : !repairsFrom(model, id, source.head, head))) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}${missing ? `; coverage at its own head needs a code recheck naming record evidence: ${missing}` : ''}`);
@@ -377,8 +381,10 @@ export default {
       const value = (key, v, id) => {
         if (key !== 'coverage' || !Array.isArray(v)) return v;
         const sources = countedReceipts(model, id).valid;
+        const owed = model.derived(id).kept ?? [];
         const kept = (c) => {
           const receipt = coverageReceipt(c?.receipt, c?.finding);
+          if (owed.some(({ source: r, finding }) => finding.id === c?.finding && (r.file === receipt || (r.run && runRef(r) === receipt)))) return true;
           const matches = sources.filter((r) => r.file === receipt || runRef(r) === receipt);
           if (matches.length > 1) return true; // attestCoverage refuses an ambiguous reference; keep it for the comparison
           const source = matches[0];
@@ -498,15 +504,11 @@ export default {
     const adviceEntry = (receipt, { id, severity, text }) => ({
       receipt, id, text: adviceText({ severity, text: hasExplanation(text) ? text : lookup(receipt, id) }),
     });
-    // Code advice: a counted code receipt's advice and every finding but its blockers, which never block (DH-1282); a
-    // finding already listed (an accepted one owed repair) is not repeated.
+    // A finding already listed (an accepted one owed repair) is not repeated as advice.
     const listed = new Set(findings.map((f) => `${f.receipt}#${f.finding}`));
     const advice = subject === 'code'
-      ? countedReceipts(model, t.id).valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
-        .flatMap((r) => [
-          ...(r.advice ?? []).map(({ id, text }) => ({ receipt: r.file, id, text })),
-          ...(r.findings ?? []).filter((f) => f.severity !== 'blocker').map((f) => adviceEntry(r.file, f)),
-        ])
+      ? codeAdvice(countedReceipts(model, t.id).valid)
+        .map(({ receipt, finding, plain }) => plain ? { receipt, id: finding.id, text: finding.text } : adviceEntry(receipt, finding))
         .filter((f) => !listed.has(`${f.receipt}#${f.id}`))
       : (d.advice ?? []).map((f) => {
         // The derived task advice already includes the severity notice. Check the original explanation first.

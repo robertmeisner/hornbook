@@ -109,6 +109,15 @@ export const noTaskScript = (project) => (readActive(project).release
   ? `this project has no backlog component; add it to ${manifestName(project)} and activate`
   : 'no active release in this project; run hb apply first');
 
+// Whether the installed task script takes direct --preflight. An older one would ask for the range and checks of a record.
+async function knowsPreflight(projectDir) {
+  try {
+    const { checkTaskArgs, parseTaskArgs } = await import(pathToFileURL(statePath(projectDir, 'bin/lib/task-args.mjs')).href);
+    checkTaskArgs(parseTaskArgs(['direct', '--preflight', 'X-1']));
+    return true;
+  } catch { return false; }
+}
+
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 export async function forwardTask(taskAt) {
   // --project may come before or after `task`; it is hb's option, so it is not passed on.
@@ -135,6 +144,10 @@ export async function forwardTask(taskAt) {
   }
   const drift = verify(projectDir).filter(inStateScripts);
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
+  if (process.argv[taskAt + 1] === 'direct' && process.argv.includes('--preflight') && !process.argv.includes('--help') && !(await knowsPreflight(projectDir))) {
+    console.error('hb: the installed task script of this project does not know hb task direct --preflight yet; nothing was asked or written. Bring the project to the current release with hb upgrade, then ask again');
+    process.exit(1);
+  }
   // HB_PROJECT pins the script to the project whose release was just verified.
   const env = { ...process.env, HB_PROJECT: projectDir };
   // hb task direct refuses a task in a run that has not ended, which only Archon knows. The list goes to the verified

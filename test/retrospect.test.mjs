@@ -11,7 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, recoverRelease } from '../src/build.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import {
-  DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun as afterRunOnly, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart,
+  DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, STEP_NAMES, afterRun as afterRunOnly, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart,
   readFriction, recordRefusal, recordSteps, safeCause, underRecordLockSync,
 } from '../src/retrospect.mjs';
 import { LEASE_MARGIN_MS, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
@@ -266,6 +266,25 @@ test('the title of a slow step says whether time or reading grew, how many times
   ];
   assert.deepEqual(rows.map(([usage, before]) => title(usage, before)), rows.map(([, , expected]) => expected));
   assert.doesNotMatch(title({ inputTokens: 1_500_000 }, { inputTokens: 0 }), /Infinity|NaN/);
+});
+
+test('no two steps share a title, and a step without a plain name shows its technical one', () => {
+  // The same step under the old workflow name, in another workflow and in two rounds: each is a step of its own.
+  const steps = [...Object.keys(STEP_NAMES), 'harness-task/implement', 'hornbook-recheck/review', 'hornbook-task/review-r1', 'hornbook-task/review-r2'];
+  const titles = Object.fromEntries(steps.map((key) => {
+    const [workflow, step] = key.split('/');
+    return [key, slowTitle(step, { durationMs: 40 * MIN }, { durationMs: 10 * MIN }, workflow)];
+  }));
+  assert.equal(new Set(Object.values(titles)).size, steps.length, JSON.stringify(titles, null, 2));
+  const grew = 'took 4 times as long as usual (40 min, usually 10)';
+  for (const [key, name] of Object.entries(STEP_NAMES)) assert.equal(titles[key], `${name} ${grew}`);
+  assert.equal(titles['hornbook-recheck/review'], `Step review of hornbook-recheck ${grew}`);
+  assert.equal(titles['hornbook-task/review-r2'], `Reviewing a task in round 2 ${grew}`);
+  // A renamed step would lose its plain name without a word, so every name belongs to a step of a shipped workflow.
+  for (const key of Object.keys(STEP_NAMES)) {
+    const [workflow, step] = key.split('/');
+    assert.match(fs.readFileSync(path.join(repoRoot, `components/workflows/${workflow}/${workflow}.yaml`), 'utf8'), new RegExp(`^\\s*- id: ${step}$`, 'm'), key);
+  }
 });
 
 test('a median needs three earlier measurements of its own kind: a row missing a measure does not count toward the other', () => {

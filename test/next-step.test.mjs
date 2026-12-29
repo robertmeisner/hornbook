@@ -207,6 +207,7 @@ const SOLO_TABLE = [
   ['IDEA, no goal fit: the one line replaces the goal-fit and groom lines', { ...SOLO, stage: 'IDEA', goalFit: false }, true, [DELIVER(), ...CLOSE('human:pat')]],
   ['REFINING with more than the approval missing', { ...SOLO, stage: 'REFINING' }, true, [DELIVER(), ...CLOSE('human:pat')]],
   ['REFINING with open grill findings, and the advice line stays', { ...SOLO, stage: 'REFINING', openTask: true, advice: 2 }, true, [DELIVER(), ...CLOSE('human:pat'), ADVICE(2)]],
+  ['REFINING, another actor holds the claim: the weighing lines, because hb deliver refuses', { ...SOLO, stage: 'REFINING', claimant: 'codex:w1', openTask: true }, true, ADJUDICATE('task').map((l) => l.replaceAll('claude:coord', 'human:pat'))],
   ['REFINING, only the PO approval missing: today\'s line', { ...SOLO, stage: 'REFINING', onlyPo: true }, true,
     ['hb task ready APP-1 --channel "<your words and where you said them>" --as human:pat', ...CLOSE('human:pat')]],
   ['READY, unclaimed', { ...SOLO, stage: 'READY' }, true, [DELIVER(), ...CLOSE('human:pat')]],
@@ -256,6 +257,9 @@ const AUTO_TABLE = [
   ['IDEA without a goal fit', { ...AUTO, stage: 'IDEA', goalFit: false }, true, [FIT, ONE]],
   ['REFINING, also the product owner', { ...AUTO, stage: 'REFINING', po: 'claude:coord', roles: ['coordinator', 'po'] }, true, [ONE, ...CLOSE('claude:coord')]],
   ['REFINING with open grill findings, which hb deliver weighs', { ...AUTO, stage: 'REFINING', openTask: true }, true, [ONE]],
+  // A groom with --claimed leaves the claim standing, and hb deliver refines only a task nobody holds.
+  ['REFINING, another actor holds the claim: as before', { ...AUTO, stage: 'REFINING', claimant: 'codex:w1', goalFit: false }, true, [FIT, ...GROOM('claude:coord')]],
+  ['REFINING with open grill findings, another actor holds the claim: the weighing lines', { ...AUTO, stage: 'REFINING', claimant: 'codex:w1', openTask: true }, true, ADJUDICATE('task')],
   ['REFINING, only the PO approval missing: as before', { ...AUTO, stage: 'REFINING', onlyPo: true }, true,
     ['ask human:pat in the chat whether APP-1 is approved READY, and record their answer under your own name:', `hb task ready APP-1 ${WORDS('human:pat')}`]],
   ['READY, may also implement', { ...AUTO, roles: ['coordinator', 'implementer'] }, true, [ONE]],

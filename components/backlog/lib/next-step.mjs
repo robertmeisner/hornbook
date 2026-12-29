@@ -227,8 +227,9 @@ function stepFor(v) {
       if (!v.coordinator) return wait(...(v.unroled && !v.po && !v.owner ? noRoles(v, as) : fillRoles(v)));
       // The hold keeps back the refining alone: open findings are still weighed and a groomed text still approved.
       if (v.groomHold && !v.openTask && !v.onlyPo) return held(groomHoldLine(id, v.groomHold));
-      // Where only the PO's approval is missing the PO's own line stays; hb deliver stops there too.
-      if ((solo(v) || drives(v)) && (v.openTask || !v.onlyPo)) return mine(...cancelLines(id, v.pausedRuns, as), ...(solo(v) || v.goalFit ? [] : [goalFitLine(v, as)]), deliver(v, as));
+      // Where only the PO's approval is missing the PO's own line stays; hb deliver stops there too. It refuses a task whose
+      // claim stands from before a claimed groom, so that one keeps the separate steps.
+      if (!v.claimant && (solo(v) || drives(v)) && (v.openTask || !v.onlyPo)) return mine(...cancelLines(id, v.pausedRuns, as), ...(solo(v) || v.goalFit ? [] : [goalFitLine(v, as)]), deliver(v, as));
       if (v.openTask) {
         return has('coordinator') ? mine(...adjudicate(id, 'task', as))
           : wait(`${id} has open grill findings; its coordinator (${v.coordinator}) weighs them`);

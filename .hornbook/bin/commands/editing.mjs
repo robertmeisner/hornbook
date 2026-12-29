@@ -15,7 +15,7 @@ import { MAX_REQUEST_CHARS, callJev, improvementAnswers, improvementRequest, jud
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
-import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, defaultBranch, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, LEDGER_COMMIT, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, defaultBranch, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, LEDGER_COMMIT, lessonPlan, load, newIdea, newReceipt, openTasks, otherCase, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
 import { joinEdit, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { unknownGoals } from '../lib/goals.mjs';
 import { roleSourceFile } from '../lib/role-sources.mjs';
@@ -177,7 +177,7 @@ function batchDependencies(model, entry, i, aliases, ids) {
     if (at >= 0 && at < i) return ids[at];
     if (at === i) throw new Error(`batch entry ${i + 1}: dependencies names ${wanted}, its own alias; nothing was written`);
     if (at > i) throw new Error(`batch entry ${i + 1}: dependencies names ${wanted}, the alias of entry ${at + 1}; put entry ${at + 1} before it; nothing was written`);
-    if (!model.tasks.has(wanted)) throw new Error(`batch entry ${i + 1}: dependencies names ${wanted}, which the backlog does not have; nothing was written`);
+    if (!model.tasks.has(wanted)) throw new Error(`batch entry ${i + 1}: dependencies names ${wanted}, which the backlog does not have${otherCase(model, wanted)}; nothing was written`);
     return wanted;
   });
 }
@@ -894,7 +894,7 @@ export default {
       if (refs) entry = wordsEntry(model, t, refs);
       for (const name of (entry.dependencies ?? []).map((d) => d.trim())) {
         if (name === id) throw new Error(`edit: dependencies names ${id} itself; nothing was written`);
-        if (!model.tasks.has(name)) throw new Error(`edit: dependencies names ${name}, which the backlog does not have; nothing was written`);
+        if (!model.tasks.has(name)) throw new Error(`edit: dependencies names ${name}, which the backlog does not have${otherCase(model, name)}; nothing was written`);
       }
       const edited = editedCard(t, entry);
       card = edited?.card ?? t;

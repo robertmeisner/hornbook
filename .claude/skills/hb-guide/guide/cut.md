@@ -35,7 +35,7 @@ hb looks for the version's entry in `CHANGELOG.md` in the project's main folder,
 
 When origin is a github.com repository, links that work inside the project also work on the release page: `[Use](docs/use.md)` leads to that file at the tag `v<version>`, and a picture such as `![Screen](docs/screen.png)` is shown. Full addresses and `#` links stay as they are. For any other origin, links stay as written. hb does not convert reference-style links, HTML tags and link targets in angle brackets, so read the notes in the output before you publish.
 
-Without text for the version the notes are the list of tasks, and when the project has a `CHANGELOG.md` one line says so. The list names each task once, by id and title, when the integrated commit of its last `verify` or `direct` receipt is reachable from the commit and not from the start of the range.
+Without text for the version the notes are the list of tasks, and when the project has a `CHANGELOG.md` one line says so. The list names each task once, by id and title, when the integrated commit of its last `verify` or `direct` receipt is reachable from the commit and not from the start of the range. When Git fails while hb reads these receipts, hb refuses and says why, so the list never lacks a task silently.
 
 **On a private workflow remote** the tasks are integrated on the private branch, and a version published as [one release commit](#publish-the-accepted-commit-first) has none of that history behind it. hb therefore lists the tasks between two commits of the private integration branch, one for the last version (or `--since`) and one for the commit to tag. Each is the commit itself when the private branch holds it, else the newest private commit with exactly the same files. When there is none:
 

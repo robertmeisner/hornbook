@@ -8,7 +8,7 @@ import { listLine, plan as decisionPlan, readDecisions } from '../lib/decisions.
 import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from '../lib/goals.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from '../lib/optimisation.mjs';
 import { manifestName } from '../lib/names.mjs';
-import { call, fileIdea, harness, HERE, lessonPlan, load, noLedger, openTasks, print, readText, task, write } from '../task.mjs';
+import { call, fileIdea, harness, HERE, lessonPlan, load, noLedger, openTasks, otherCase, print, readText, task, write } from '../task.mjs';
 
 // --- optimisation log: the rules are in lib/optimisation.mjs; each write is one ledger commit that appends one line ---
 
@@ -139,7 +139,7 @@ function goalLesson(opts, actor, id, date, text) {
   let reason = null;
   write(opts, actor, (model) => {
     const t = model.tasks.get(id);
-    reason = !t ? 'no such task' : openTasks(model).some((o) => o.id === id) ? null : 'task not open';
+    reason = !t ? `no such task${otherCase(model, id)}` : openTasks(model).some((o) => o.id === id) ? null : 'task not open';
     return reason ? null : lessonPlan(t, date, text);
   });
   return reason ? { filed: false, reason, task: id } : { filed: true, lesson: true, task: id };

@@ -17,6 +17,8 @@ One local project opens at `/p/<project>/live`. Several sources open All project
 9. The versions of hb in use and how busy the computer is; for one project also whether its pump, which starts builds and landings by itself, runs.
 10. At the foot, a strip of the last 24 hours with its landings, new versions and failures.
 
+**Remote mode.** When a project is installed here and the work happens on another computer, Live says so in its first sentence, for example `Remote mode: Shop is worked on from another computer, and 3 tasks are ready to be built.` One line below tells how long ago the shared backlog was read. Runs and landings are switched off, because `hb ui` cannot watch another computer, and nothing of this one is shown in their place. Nobody sets this mode. A project has it when the newest record of its backlog came from elsewhere and is more than a day newer than the last run or backlog change made here. It ends when somebody starts a run, opens a landing or changes a task on this computer. When `hb ui` cannot tell, it claims no remote mode and says that it knows only the runs of this computer.
+
 Only work moves on the page: tasks on their way, the signs of agents and tests at work, and a replay; the rest stands still, so the background answers only your scrolling and the strip moves on at most once a minute.
 
 The [manual page](manual/fun-mode.md) explains each part.

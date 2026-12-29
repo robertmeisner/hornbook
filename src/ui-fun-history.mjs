@@ -8,6 +8,7 @@ import { closedLanes } from './lane.mjs';
 import { landedTasks } from './metrics-landings.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { runJournalRows } from './runs.mjs';
+import { isAway } from './ui-assets/fun/now.mjs';
 import { FIRST_MS, PATIENCE_MS, within } from './ui-fun-data.mjs';
 import { OUTCOME, tasksOf } from './ui-fun-landing.mjs';
 import { SAYS } from './ui-fun-runs.mjs';
@@ -72,8 +73,8 @@ export function historyReader(state) {
     const tryTo = (fn, or, sentence) => { try { return fn(); } catch { unknown.push(sentence); return or; } };
     if (state.starting.has(project)) await within(state.starting.get(project), FIRST_MS);
     // Nothing of this computer is told of a project that is worked on from another one (DH-3077).
-    const away = Boolean((await state.remoteMode(project))?.fetched);
-    const runs = away ? [] : tryTo(() => own.runs(begin), [], 'its earlier runs are not known, as the record of its runs cannot be read');
+    const mode = await state.remoteMode(project), away = isAway(mode);
+    const runs = away && !mode.recorded ? [] : tryTo(() => own.runs(begin), [], 'its earlier runs are not known, as the record of its runs cannot be read');
     const { events: landings, landing } = away ? { events: [], landing: null } : tryTo(own.landings, { events: [], landing: null }, 'its earlier landings are not known, as their records cannot be read');
     const steps = tryTo(own.steps, [], 'the earlier steps of its tasks are not known');
     const list = project.error ? null : await within(state.read(project, allArgs(project)).then((r) => r.tasks, () => null), own.tasks ? PATIENCE_MS : FIRST_MS);

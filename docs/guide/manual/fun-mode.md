@@ -1,6 +1,6 @@
 # Live
 
-Live shows work in local projects as it happens: what every agent is doing now, what needs you and how tasks move on. One local project opens at `/p/<project>/live`. Several sources open All projects at `/live`. When you include remotes, **Backlogs** lists every source. Choose a remote to open its [Tasks List](tasks.md). Live and its counters cover only local projects. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+Live shows your work as it happens: what every agent is doing now, what needs you and how tasks move on. One project opens at `/p/<project>/live`, several open All projects at `/live`. A project opened by its address stands there too: its tasks and the builds its backlog recorded, as `hb ui` cannot watch the computer that works on it. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## The sentence and what to look at first
 
@@ -12,7 +12,7 @@ One sentence says how many agents are at work, whether something is landing, and
 
 The number of tasks ready to be built is the number at the station Ready. Agents that somebody talks to outside a workflow do not show on this page. A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. It stays among the open ones for 24 hours, until its task passes later, runs again, is done or is closed; a run somebody cancelled is never one of them. What cannot be read is named here, and nothing is guessed in its place.
 
-A project that is worked on from another computer is in remote mode, and the sentence says so in place of telling that no workflow runs. A line below says how old the reading of its shared backlog is. The parts Agents at work and Landing stay in their place and say `Switched off in remote mode.`, since `hb ui` cannot watch another computer; the load of this one is left out. The mode begins by itself when the backlog has a record from elsewhere more than a day newer than the last work here, and ends with the next run, landing or change of a task on this computer. With all projects shown, such a project is named in the sentence and marked `remote mode` in its row.
+A project that is worked on from another computer is in remote mode, and the sentence says so in place of telling that no workflow runs. A line below says how old the reading of its shared backlog is. The parts Agents at work and Landing stay in their place and say `Switched off in remote mode.`, since `hb ui` cannot watch another computer; the load of this one is left out. The mode begins by itself when the backlog has a record from elsewhere more than a day newer than the last work here, and ends with the next run, landing or change of a task on this computer. With all projects shown, such a project is named in the sentence and marked `remote mode` in its row. A project opened by its address is always in this mode. Its two parts say `Known only on the computer that runs it.`, and Live counts the builds that its backlog recorded.
 
 What waits for a person comes from the project's backlog. A finished or closed task never waits. An open task stands here once for each of these, when a person, or nobody yet, holds the role it waits on:
 
@@ -46,7 +46,7 @@ Point at a card to read which step comes next, and click it to open the run's pa
 
 The stations of a task's life in order: Idea, Refinement, Ready, Build, Waiting to land, Landing, To accept and Done. Each has its number of tasks and the tasks themselves; a pulsing dot marks a task an agent is working on. The station fills the more tasks stand there. `+4` says that four more stand there than an hour ago. Done counts what was accepted in the last day.
 
-The arrows between the stations are the ways tasks go. The bold number on each is how many tasks went it in the last hour, the other one how many in the last day. The arrow is wider the more went in the last day; its dots run closer together and faster the more went in the last hour, and there are none when nothing went. Arrows that point back show work that was sent back: a build that did not pass, or a landing that was given up. An arc passes the stations a task did not need.
+The arrows between the stations are the ways tasks go. The bold number on each is how many tasks went it in the last hour, the other one how many in the last day. The arrow is wider the more went in the last day; its dots run closer together and faster the more went in the last hour, and there are none when nothing went. Arrows that point back show work that was sent back: a build that did not pass, or a landing that was given up. An arc passes the stations a task did not need. When every project shown is in remote mode, the arrows into and out of Landing show a dash, as its landings are not known here.
 
 With one project shown, a station where work piles up says `piles up here`, and the reason stands under the stations. There also stand the tasks started and landed on a day of the last three, how long the work from READY to VERIFY takes at that pace, and landing as the bottleneck when it is one.
 
@@ -66,7 +66,7 @@ Many tasks at one station show where work piles up. Point at a task to read its 
 
 ### What it shows
 
-With all projects shown, one row for each local project: the tasks that wait for a person, the runs and the open landing, the paused runs, what was finished in the last 24 hours, and the tasks at each open stage with `piles up here` and its reason. The row also says what runs on the project's other systems with the age of that report, and how many failed runs are still open. A connected project that this panel does not list has a row with its report alone.
+With all projects shown, one row for each project: the tasks that wait for a person, the runs and the open landing, the paused runs, what was finished in the last 24 hours, and the tasks at each open stage with `piles up here` and its reason. The row also says what runs on the project's other systems with the age of that report, and how many failed runs are still open. A connected project that this panel does not list has a row with its report alone.
 
 ### The rule
 

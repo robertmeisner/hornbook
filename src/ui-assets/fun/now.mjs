@@ -25,7 +25,15 @@ export const UNREADABLE = 'its backlog cannot be read';
 // backlog was last read, and nothing of this computer. These words are used wherever hb ui says so.
 export const SWITCHED_OFF = 'Switched off in remote mode.';
 export const REMOTE = 'Runs and landings are switched off in remote mode: hb ui cannot watch another computer.';
-export const remoteLine = ({ fetched }, at) => `The backlog was read ${minutes(Math.max(0, Math.floor((new Date(at) - new Date(fetched)) / 60000)))} ago. ${REMOTE}`;
+// A project opened by its address (DH-3071) is always in this mode. Its pages show what the backlog recorded, so its
+// `remote` holds `recorded` too, `fetched` is null before the first reading, and `failed` says why the last one brought nothing.
+export const RECORDED = 'The runs shown are those the backlog recorded, on whichever computer. Work under way and landings are known only on the computer that runs them.';
+export const ONLY_THERE = 'Known only on the computer that runs it.';
+export const isAway = (mode) => Boolean(mode && !mode.unclear);
+export const remoteWords = (modes) => [modes.some((m) => m.recorded) && RECORDED, modes.some((m) => !m.recorded) && REMOTE].filter(Boolean).join(' ');
+export const remoteLine = (mode, at) => [
+  mode.fetched ? `The backlog was read ${minutes(Math.max(0, Math.floor((new Date(at) - new Date(mode.fetched)) / 60000)))} ago.` : 'The backlog has not been read yet.',
+  mode.failed && `The last reading failed: ${mode.failed}`, remoteWords([mode])].filter(Boolean).join(' ');
 const areRemote = (projects, say) => `${list(projects.map((p) => p.name))} ${projects.length === 1 ? 'is' : 'are'} ${say}`;
 export const allRemote = ({ projects }) => projects.length > 0 && projects.every((p) => p.remote);
 // What stands in `unknown` for a project of which this computer cannot tell whether another one works on it.

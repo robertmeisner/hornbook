@@ -31,6 +31,7 @@ import { DEEPSEEK, keyNeeds, onDeepseek } from './models.mjs';
 import { lockPath, manifestPath, statePath } from './names.mjs';
 import { releasePath } from './project.mjs';
 import { readRunJournal, runJournalRows } from './runs.mjs';
+import { ONLY_THERE } from './ui-assets/fun/now.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { badge, chip, dateText, escapeHtml as esc, howLink } from './ui-components.mjs';
 import { addressOf, firstSentence, headingIds, slug } from './ui-documents.mjs';
@@ -869,6 +870,7 @@ export const SETUP_VIEW = {
   route: ({ project, parts, setup, signal, ctx }) => {
     if (parts[2] !== 'setup' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);
+    if (project.remote) return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}<p class="empty">${ONLY_THERE} This project was opened by its address, so its setup is not on this computer.</p>`;
     return setupView(project, { ...SETUP_READERS, ...setup }, signal, ctx?.now ?? Date.now());
   },
 };

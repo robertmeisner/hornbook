@@ -94,7 +94,7 @@ Compare the solid line with the dashed one to see whether builds got slower or f
 
 ### What it shows
 
-A table with the first-pass build rate and the cost per task of the last 7 days for every local project, and below it the six-week trend of each. It is one line until you open it, and it is not there when the page was started with only one local project, even with remote backlogs. On a phone each project stands above its two numbers, each with its name beside it.
+A table with the first-pass build rate and the cost per task of the last 7 days for every local project, and below it the six-week trend of each. It is one line until you open it, and it is not there when the page was started with only one local project, even beside projects opened by their address. On a phone each project stands above its two numbers, each with its name beside it.
 
 ### The rule
 

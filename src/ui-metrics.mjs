@@ -28,6 +28,7 @@ import { MODEL_CLASSES } from './model-classes.mjs';
 import { ago, chip, details, escapeHtml as esc, howLink, label, panel, problems, table, tabs } from './ui-components.mjs';
 import { duration, money, percent, tokenText, tokens as tokenCount, unitsJoined } from './ui-numbers.mjs';
 import { SIDE_STYLE, sideBySide } from './ui-metrics-projects.mjs';
+import { recordedMetrics } from './ui-metrics-recorded.mjs';
 import { missedBuilds, runRecorded } from './ui-metrics-reasons.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { NOUN } from './ui-workflows.mjs';
@@ -846,7 +847,7 @@ function comparison(project, entry, now) {
 
 function periodPicker(key, when) {
   const links = PERIODS.map((d) => `<a href="${esc(addr(key, '', [['days', d]]))}"${when.days === d ? ' class="on" aria-current="true"' : ''}>Last ${d} days</a>`).join('');
-  return `<div class="picker">${label('Period')}${links}${when.days === 'custom' ? '<span class="on custom">Custom</span>' : ''}<span class="meta">vs the previous period</span></div>`;
+  return `<div class="picker">${label('Period')}${links}${when.days === 'custom' ? '<span class="on custom">Custom</span>' : ''}${when.recorded ? '' : '<span class="meta">vs the previous period</span>'}</div>`;
 }
 
 // DH-1747: `picker` is the Period picker, drawn after the tiles so they lead the first screen at every width. DH-2884: only
@@ -883,6 +884,12 @@ function allProjects(project, projects, query, when, read, signal, now) {
   if (query.get('projects') !== '1') return part('metrics-projects', false, `<p class="ov-line metrics-projects"><a href="${at([['projects', '1'], ...asked])}">All projects side by side</a>${how}</p>`);
   const sides = sideBySide(projects.filter((p) => !p.error), read, now, signal), unread = projects.filter((p) => p.error).map((p) => p.name);
   return part('metrics-projects', sides.includes('aria-busy'), `<section class="panel ov-quality metrics-projects"><div class="ov-line"><h2>All projects side by side</h2>${how}<a href="${at(asked)}">Close</a></div>${sides}${unread.length ? `<p class="meta">Cannot be read: ${esc(unread.join(', '))}.</p>` : ''}</section>`);
+}
+
+// DH-3071: a project opened by its address has no report, only the runs its backlog recorded.
+function recordedPage(project, query, now, line) {
+  const days = PERIODS.includes(query.get('days')) ? query.get('days') : '7';
+  return live(`<h1>Metrics</h1>${howLink(project.key, 'metrics', 'metrics')}<p>${esc(line)}</p>${periodPicker(project.key, { days, recorded: true })}${recordedMetrics(project, Number(days), now)}`);
 }
 
 function metricsPage(project, query, read, signal, now, projects) {
@@ -1095,7 +1102,8 @@ export const METRICS_VIEW = {
   route({ project, projects = [project], parts, query, ctx, metrics = readMetrics, signal }) {
     if (parts[2] !== 'metrics') return null;
     const now = ctx?.now ?? Date.now();
-    if (parts.length === 3) return drawn(project, () => metricsPage(project, query, metrics, signal, now, projects));
+    if (project.remote) return parts.length === 3 || (parts.length === 4 && Object.hasOwn(VIEWS, parts[3])) ? recordedPage(project, query, now, ctx.remote) : null;
+    if (parts.length === 3) return drawn(project, () => metricsPage(project, query, metrics, signal, now, projects.filter((p) => !p.remote)));
     if (parts.length === 4 && Object.hasOwn(VIEWS, parts[3])) return drawn(project, () => ladderView(project, parts[3], query, metrics, signal, now));
     return null;
   },

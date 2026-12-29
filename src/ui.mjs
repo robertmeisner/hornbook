@@ -1,4 +1,5 @@
-// Direct backlogs have a watcher, a List and Help. Only local projects enter checkout readers and tools.
+// A project opened by its address (DH-3071) is one of the list, read from hb's private store for it; no tool, console or
+// check of this computer is asked about it.
 // One read-only local page with a shared shell, project selection and stable project-local links (DH-1226). It reads
 // each named project's ledger through that project's verified task script, pinned to one ledger revision
 // (src/ui-project.mjs); every read is made once, in the background (the task list while the page starts, DH-1324,
@@ -25,10 +26,10 @@ import { allArgs } from './ui-tasks.mjs';
 import { ALL_RUNS, escapeHtml } from './ui-components.mjs';
 import { hostLoadReader } from './host-load.mjs';
 import { readMetrics } from './ui-metrics.mjs';
-import { REMOTE, remoteLine } from './ui-assets/fun/now.mjs';
+import { isAway, remoteLine, remoteWords } from './ui-assets/fun/now.mjs';
 import { addressOf } from './ui-assets/fun/world-draw.mjs';
 import { funAnswers } from './ui-fun-page.mjs';
-import { PATIENCE_MS, within } from './ui-fun-data.mjs';
+import { FIRST_MS } from './ui-fun-data.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
 import { AGAIN } from '../components/backlog/lib/ref-lock.mjs';
 import { assignKeys, fetchAside, fetchedAt, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
@@ -38,14 +39,13 @@ import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
 import { remoteModeReader } from './ui-remote-mode.mjs';
 import { runSources } from './ui-run-sources.mjs';
 import { runLogs, runStateReader, stepStatesReader } from './ui-run-state.mjs';
+import { DOCUMENTS_VIEW } from './ui-documents.mjs';
 import { newAddress } from './ui-old-addresses.mjs';
 import { historyReader } from './ui-backlog-history.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
+import { UNREAD } from './ui-remote-git.mjs';
 import { releaseBanner, shell } from './ui-shell.mjs';
-import { remoteHelp } from './ui-help.mjs';
-import { watchRemoteBacklog } from './ui-remote-watch.mjs';
-import { backlogs, remoteTasks } from './ui-remote-view.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { updateChecker } from './ui-update-check.mjs';
 import { readJournal } from './ui-workflows.mjs';
@@ -127,12 +127,12 @@ const send = (res, status, body, method, type = HEADERS['content-type'], more = 
 // The path ids a view answers besides its own: a task page belongs to Tasks, a decision page to Decisions.
 const PAGE_IDS = ['task', 'decision'];
 
-// DH-1430: the first named project's active release id, read again at most every 5 seconds; null when unreadable.
+// DH-1430: the first local project's active release id, read again at most every 5 seconds; null when unreadable.
 const RELEASE_REUSE_MS = 5000;
 function activeRelease(state) {
-  if (!state.projects.length) return null;
+  if (!state.local.length) return null;
   const now = state.now().getTime();
-  if (!(now - state.release.at < RELEASE_REUSE_MS)) state.release = { at: now, id: activeFacts(state.projects[0].dir).release };
+  if (!(now - state.release.at < RELEASE_REUSE_MS)) state.release = { at: now, id: activeFacts(state.local[0].dir).release };
   return state.release.id;
 }
 
@@ -199,25 +199,34 @@ const AT_ONCE = new Set(['tasks', 'task', 'metrics']);
 // DH-1578: every request but those of AT_ONCE waits for its project's start report; it is not in flight meanwhile, so the report's
 // move to a newer revision, which waits for no request in flight, does not wait for it. The warm reads do not wait.
 // DH-1641: with `state.startWaitMs` set it waits at most that long; returns whether the project was read.
+// DH-3071: a project opened by its address has nothing to show before its first reading, which can take long, so every
+// page of it waits, and only for a moment.
 async function started(state, project, parts) {
-  if (AT_ONCE.has(parts[2]) || !state.starting.has(project)) return true;
+  const waitMs = state.startWaitMs ?? (project.ledger || !project.remote ? undefined : FIRST_MS);
+  if ((AT_ONCE.has(parts[2]) && project.ledger) || !state.starting.has(project)) return !project.remote || Boolean(project.ledger);
   state.requests -= 1;
   if (!state.requests) for (const resolve of state.idlers.splice(0)) resolve();
   let timer;
   try {
     const reads = state.starting.get(project);
-    await (state.startWaitMs === undefined ? reads : Promise.race([reads, new Promise((resolve) => { timer = setTimeout(resolve, state.startWaitMs); })]));
+    await (waitMs === undefined ? reads : Promise.race([reads, new Promise((resolve) => { timer = setTimeout(resolve, waitMs); })]));
   } finally { clearTimeout(timer); state.requests += 1; }
-  return !state.starting.has(project);
+  return !state.starting.has(project) && (!project.remote || Boolean(project.ledger));
+}
+
+// What a page says until its project was read.
+function unread({ name, remote, ledger, error }) {
+  if (remote && !ledger && error) return `<meta http-equiv="refresh" content="30"><h1>This backlog cannot be read</h1><p>${escapeHtml(error)}</p><p class="muted">hb ui asks for ${escapeHtml(name)} again every minute while this page is open.</p>`;
+  return `<meta http-equiv="refresh" content="5"><h1>Reading your project</h1><p class="muted start-loading">hb ui is still reading ${escapeHtml(name)}. This page reloads itself and shows the page once it is read.</p>`;
 }
 
 // The first view whose route returns a body for the path: { view, body }, or null. `ctx.loading`: the project's start
 // report still runs (DH-1578).
 async function answer(state, project, parts, query) {
   const own = state.consoleOf?.(project), mode = await state.remoteMode(project);
-  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, loading: state.starting.has(project), remote: mode?.fetched ? remoteLine(mode, state.now()) : null };
+  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, loading: state.starting.has(project), remote: isAway(mode) ? remoteLine(mode, state.now()) : null };
   for (const view of state.views) {
-    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, mixedCommand: state.direct.length ? state.command : null, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
+    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
   }
   return null;
@@ -226,8 +235,8 @@ async function answer(state, project, parts, query) {
 // The runs in progress for the top bar and the menu (runningCount). Those of a project in remote mode are not counted
 // (DH-3077): `off` says why where every project is in it, else `away` names the ones that are.
 async function runsOf(state, projects) {
-  const modes = await Promise.all(projects.map(state.remoteMode)), here = projects.filter((_, i) => !modes[i]?.fetched), away = projects.filter((p) => !here.includes(p));
-  if (away.length && !here.length) return { off: away.length > 1 ? REMOTE : remoteLine(modes[0], state.now()) };
+  const modes = await Promise.all(projects.map(state.remoteMode)), here = projects.filter((_, i) => !isAway(modes[i])), away = projects.filter((p) => !here.includes(p));
+  if (away.length && !here.length) return { off: away.length > 1 ? remoteWords(modes) : remoteLine(modes[0], state.now()), recorded: modes.every((m) => m.recorded) };
   return { ...await runningCount(here, state.ownRuns), ...(away.length && { away: away.map((p) => p.name) }) };
 }
 
@@ -235,8 +244,7 @@ async function runsOf(state, projects) {
 // DH-1980: asking for the computer's load marks that a page asked; the frame shows the last reading and never waits.
 function frameOf(state, running, all = false, project = null) {
   const frame = { views: state.views, pagePort: state.pagePort, all, stop: { token: state.restartToken, command: state.command } };
-  if (project?.remote || !state.projects.length) return frame;
-  return { ...frame, running, landing: all || !project?.dir ? null : landingOf(project), notice: releaseNotice(state),
+  return { ...frame, running, landing: all || !project?.dir || project.remote ? null : landingOf(project), notice: releaseNotice(state),
     boot: state.boot, hostLoad: (!running?.off && state.hostLoad?.latest()) || null, backlog: state.oldBacklog(all ? state.projects : [project]), reported: Boolean(state.sources) };
 }
 
@@ -272,11 +280,11 @@ async function notFound(state, res, method, project, parts, what, counting = nul
 // whose route returns a body.
 // No request path is read from disk: a photo is answered from the files read at start (src/ui-photos.mjs).
 function handler(state) {
-  const { projects, byKey, choices, direct } = state;
-  const combined = !projects.length || process.env.HB_UI_SOURCES === undefined ? null : runSources(process.env.HB_UI_SOURCES);
+  const { projects, byKey, choices, local } = state;
+  const combined = !local.length || process.env.HB_UI_SOURCES === undefined ? null : runSources(process.env.HB_UI_SOURCES);
   // DH-2637: read at each look of Live, so a figure's age is its age on the page.
   state.sources = combined ? (() => combined.inProgress(state.now().getTime())) : undefined;
-  const live = projects.length ? funAnswers(state) : null;
+  const live = funAnswers(state);
   return async (req, res) => {
     state.requests += 1;
     // The catch names a missing page by the address and project read here.
@@ -306,36 +314,18 @@ function handler(state) {
       }
       parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
       const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
-      if (!parts.length) return redirect(choices.length > 1 ? '/live' : `/p/${encodeURIComponent(choices[0].key)}/${projects.length ? 'live' : 'tasks'}`);
-      // Resolve direct keys before old addresses, media, checkout views or tool dispatch.
-      const remote = parts[0] === 'p' && direct.find(p => p.key === parts[1]);
-      if (remote) {
-        remote.watch.look();
-        const home = `/p/${encodeURIComponent(remote.key)}/tasks`;
-        if (parts.length === 2) return redirect(home);
-        const help = parts[2] === 'help' && parts.length === 3;
-        const body = help ? remoteHelp(state.command) : remoteTasks(remote, parts, url.searchParams);
-        const missing = `<h1>Not found</h1><p><a href="${home}">Back to Tasks</a></p>`;
-        return send(res, body ? 200 : 404, shell(choices, remote, help ? 'help' : 'tasks', body ?? missing, frameOf(state, null, false, remote)), method);
-      }
+      if (!parts.length) return redirect(choices.length > 1 ? '/live' : `/p/${encodeURIComponent(choices[0].key)}/live`);
       const all = parts.length === 1 && parts[0] === 'live';
-      if (all) for (const p of direct) p.watch.look();
-      if (all && !projects.length) {
-        return send(res, 200, shell(choices, choices[0], 'live', '<h1>All projects</h1>' + backlogs(choices), { ...frameOf(state, null, true), name: 'Backlogs' }), method);
-      }
       if (combined && url.pathname === ALL_RUNS.href) {
         const now = state.now().getTime();
-        const titles = new Map(await Promise.all(projects.map(async (p) => [p, await taskTitles(p, state.read)])));
-        const body = combined(url.searchParams, now, projects, titles);
-        state.look(projects);
-        return send(res, 200, shell(choices, projects[0], 'workflows', body, frameOf(state, combined.count(now), true)), method);
+        const titles = new Map(await Promise.all(local.map(async (p) => [p, await taskTitles(p, state.read)])));
+        const body = combined(url.searchParams, now, local, titles);
+        state.look(local);
+        return send(res, 200, shell(choices, local[0], 'workflows', body, frameOf(state, combined.count(now), true)), method);
       }
       // DH-2888: the files of Live and what is going on now; any other name falls through to the missing page.
       // DH-2895: the headers around a 3D world name full addresses, so they need the one this page was asked under.
-      if ((url.pathname === '/fun' || url.pathname.startsWith('/hb-ui/fun/')) && direct.some(p => p.key === url.searchParams.get('project'))) {
-        return send(res, 404, '<!doctype html><p>Live is available only for local projects.</p>', method);
-      }
-      const origin = `http://${host}`, file = await live?.answer(url, origin);
+      const origin = `http://${host}`, file = await live.answer(url, origin);
       if (file) return send(res, 200, file.body, method, file.type, file.headers);
       // DH-2947: the first address of Live leads to the one it has now, with the project and the world it names.
       if (url.pathname === '/fun') {
@@ -343,10 +333,12 @@ function handler(state) {
         if (key !== null && !byKey.has(key)) return notFound(state, res, method, null, parts, `project ${key}`);
         return redirect(addressOf(key, url.searchParams.get('world')));
       }
-      const newer = projects.length && (parts[0] !== 'p' || byKey.has(parts[1])) ? newAddress(parts, url.searchParams, projects[0].key) : null;
+      const newer = (parts[0] !== 'p' || byKey.has(parts[1])) ? newAddress(parts, url.searchParams, projects[0].key) : null;
       if (newer) return redirect(newer);
       if (!all && (parts[0] !== 'p' || parts.length < 2)) return notFound(state, res, method, null, parts, 'this page');
       project = all ? projects[0] : byKey.get(parts[1]);
+      // No file of a run and no tool of this computer belongs to a project opened by its address.
+      if (project?.remote && ['media', 'open'].includes(parts[2])) return notFound(state, res, method, project, parts, 'this page');
       if (parts[2] === 'media') return await serveMedia(project, readJournal, parts, req, res, HEADERS);
       if (!project) return notFound(state, res, method, null, parts, `project ${parts[1]}`);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/live`);
@@ -376,22 +368,13 @@ function handler(state) {
       // DH-2947: Live waits for no start report, as it names what is not known yet and asks again by itself.
       if (parts.at(-1) === 'live' && (all || parts.length === 3)) {
         const running = runsOf(state, all ? projects : [project]);
-        const { body, headers, projects: readings } = await live.page(all ? null : project, origin);
-        let summary = '';
-        if (all && direct.length) {
-          const labels = new Map();
-          await Promise.all(readings.map(async ({ key, tasks }) => {
-            labels.set(key, await state.localStatus(byKey.get(key), tasks));
-          }));
-          summary = backlogs(choices, p => labels.get(p.key)) + '<h2>Live · Local projects only</h2>';
-        }
-        return send(res, 200, shell(choices, project, 'live', summary + body, frameOf(state, await running, all, project)), method, HEADERS['content-type'], headers);
+        const { body, headers } = await live.page(all ? null : project, origin);
+        return send(res, 200, shell(choices, project, 'live', body, frameOf(state, await running, all, project)), method, HEADERS['content-type'], headers);
       }
       // DH-1641: a page whose project is still being read answers at once with a page naming it that reloads itself.
       if (!await started(state, project, parts)) {
-        const body = `<meta http-equiv="refresh" content="5"><h1>Reading your project</h1><p class="muted start-loading">hb ui is still reading ${escapeHtml(project.name)}. This page reloads itself and shows the page once it is read.</p>`;
         const running = await runsOf(state, [project]).catch(() => null);
-        return send(res, 200, shell(choices, project, parts[2], body, frameOf(state, running, false, project)), method);
+        return send(res, 200, shell(choices, project, parts[2], unread(project), frameOf(state, running, false, project)), method);
       }
       // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console.
       const running = runsOf(state, [project]);
@@ -419,6 +402,9 @@ function handler(state) {
 // DH-2798: how long after the last page a project's backlog is still read, and from which age the top bar names it.
 const REST_MS = 5 * 60000;
 const OLD_MS = 2 * 60000;
+// DH-3071: from when a first reading that does not come is named.
+const LATE_MS = 60000;
+const LATE = 'Its repository has not sent the backlog within a minute. hb ui is still asking.';
 
 // Opens the page and serves it until SIGINT or SIGTERM (resolving 0) or a failure (throwing). `named` holds the
 // --project values. Only a launch without projects or remotes uses the current folder. `restart` holds the hb command's restart facts
@@ -427,7 +413,7 @@ const OLD_MS = 2 * 60000;
 // stops the page the same way and resolves 0, its kept consoles released (unref).
 export async function openUi(named = [], options = {}) {
   const {
-    port = 3090, cwd = process.cwd(), remotes = [], startWorker, health = readUiHealth,
+    port = 3090, cwd = process.cwd(), remotes = [], health = readUiHealth,
     consoleSpawn, consoleEnv, endImpl = endTree, boardSpawn, boardProbe, boardArchive, boardTmp, boardWaitMs,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
@@ -438,9 +424,8 @@ export async function openUi(named = [], options = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--remote <URL>]... [--port <n>] [--legacy-console]');
   // A bad or repeated view is refused before anything else starts.
   const views = buildViews(extraViews, PAGE_IDS);
-  const projects = !named.length && remotes.length ? [] : resolveProjects(named, cwd);
-  const choices = assignKeys(projects, remotes);
-  const direct = choices.slice(projects.length);
+  const local = !named.length && remotes.length ? [] : resolveProjects(named, cwd);
+  const projects = assignKeys(local, remotes), choices = projects;
   // Read each project before any server starts. One unreadable project is reported in its views; the launch fails
   // only when no project can be read and no remote was requested.
   let healthy = 0;
@@ -463,17 +448,17 @@ export async function openUi(named = [], options = {}) {
   for (const project of projects) {
     // DH-1578: the page pins the fetched tip and reads its task list at once (DH-1324), so Tasks answers before the
     // start report does; DH-2344: with the all-tasks list its default Links layout draws.
-    try { const at = pinProject(project), { ledger } = project; if (at !== null) unfetched.set(project, at); for (const args of [listArgs({ ledger }), allArgs({ ledger })]) read(project, args).catch(() => {}); healthy += 1; } catch (e) { project.error = e.message; }
+    try { const at = pinProject(project), { ledger } = project; if (at !== null) unfetched.set(project, at); if (ledger) for (const args of [listArgs({ ledger }), allArgs({ ledger })]) read(project, args).catch(() => {}); healthy += 1; } catch (e) { project.error = e.message; }
     for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now });
   }
-  if (!healthy && !direct.length) {
+  if (!healthy) {
     reads.abort();
     await endReaders(projects);
     throw new Error(projects.map((project) => `${project.dir}: its ledger cannot be read (${project.error})`).join('\n'));
   }
   const byKey = new Map(projects.map((project) => [project.key, project]));
   // DH-1430: the release this page started on and its own boot id; an open page reloads when the boot id changes.
-  const startRelease = projects.length ? activeFacts(projects[0].dir).release : null;
+  const startRelease = local.length ? activeFacts(local[0].dir).release : null;
   const release = { at: now().getTime(), id: startRelease };
   // DH-1600: the Updates on GitHub check, started only by its own timer below, with its own run-list reader bounded at 30 s.
   // DH-2343: both run-list readers stop their children with the page, and finish() waits for them to be collected.
@@ -482,18 +467,18 @@ export async function openUi(named = [], options = {}) {
   // Inspecting a row must not prime the full run page with an older state.
   const reader = reuseMs => runStateReader({ read: runRead, reuseMs, now: () => now().getTime() });
   const runLog = runLogs();
-  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, worlds: options.worlds, startRelease, release, projects, choices, direct, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), runLog, stepStates: stepStatesReader({ read: runRead, signal: reads.signal, now: () => now().getTime(), logs: runLog }), history: historyReader({ read: readAside, signal: reads.signal }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
+  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, worlds: options.worlds, startRelease, release, projects, local, choices, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), runLog, stepStates: stepStatesReader({ read: runRead, signal: reads.signal, now: () => now().getTime(), logs: runLog }), history: historyReader({ read: readAside, signal: reads.signal }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
   state.remoteMode = remoteModeReader(state);
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
-  state.hostLoad = projects.length && hostLoad ? hostLoadReader({ read: ({ signal }) => hostLoad({ dir: projects[0].dir, signal }), now: () => now().getTime(), signal: reads.signal }) : null;
+  state.hostLoad = local.length && hostLoad ? hostLoadReader({ read: ({ signal }) => hostLoad({ dir: local[0].dir, signal }), now: () => now().getTime(), signal: reads.signal }) : null;
   // DH-2182: `pump` reads a project's pump line (src/ui-pump.mjs's readPump, which hb ui passes) in the background, as
   // the load is read; a project's Live asks its reader for the last line, null before the first.
-  state.pumps = new Map(pump ? projects.map((p) => [p, hostLoadReader({ read: ({ signal }) => pump({ dir: p.dir, signal }), now: () => now().getTime(), signal: reads.signal })]) : []);
+  state.pumps = new Map(pump ? local.map((p) => [p, hostLoadReader({ read: ({ signal }) => pump({ dir: p.dir, signal }), now: () => now().getTime(), signal: reads.signal })]) : []);
   // Setup already has each startup release. Recheck only the requested project, sharing the first project's banner read.
-  const activations = new Map(projects.map(p => [p, { at: release.at, id: p.release }]));
+  const activations = new Map(local.map(p => [p, { at: release.at, id: p.release }]));
   state.setup.releaseChange = (project) => {
-    if (project === projects[0]) return releaseNotice(state) && { global: true };
+    if (project === local[0]) return releaseNotice(state) && { global: true };
     const cached = activations.get(project);
     const at = now().getTime();
     if (at - cached.at >= RELEASE_REUSE_MS) {
@@ -544,23 +529,13 @@ export async function openUi(named = [], options = {}) {
     for (const project of list) {
       const rested = !inView(project);
       watch.get(project).looked = now().getTime();
-      if (rested) state.refresh(project);
+      if (rested) (project.remote ? fetchLate : state.refresh)(project);
     }
-  };
-  state.localStatus = async (p, tasks) => {
-    if (p.error) return 'Unavailable';
-    if (state.starting.has(p)) return 'Reading…';
-    if (!tasks) return 'Unavailable';
-    // Live can show open tasks even when the full list behind the Tasks link fails.
-    const list = await within(read(p, allArgs(p)).catch(() => null), PATIENCE_MS);
-    if (list === undefined) return 'Reading…';
-    if (!Array.isArray(list?.tasks)) return 'Unavailable';
-    return unfetched.has(p) ? 'Last fetch' : watch.get(p).tip !== p.ledger ? 'Updating…' : 'Current';
   };
   // The oldest shown backlog a newer one is known for, or whose remote has not answered yet: { ms, revision }, or null.
   state.oldBacklog = (list) => list
-    .filter((p) => !p.error && (unfetched.get(p) || watch.get(p).tip !== p.ledger))
-    .map((p) => ({ ms: now().getTime() - (unfetched.get(p) || watch.get(p).newest), revision: p.ledger.slice(0, 12) }))
+    .filter((p) => p.ledger && !p.error && (unfetched.get(p) || p.reading?.failed || watch.get(p).tip !== p.ledger))
+    .map((p) => ({ ms: now().getTime() - (unfetched.get(p) || (p.reading?.failed && fetchedAt(p)) || watch.get(p).newest), revision: p.ledger.slice(0, 12) }))
     .filter(({ ms }) => ms > OLD_MS).sort((a, b) => b.ms - a.ms)[0] ?? null;
   state.refresh = (project) => {
     if (ended || state.starting.has(project)) return null;
@@ -587,19 +562,42 @@ export async function openUi(named = [], options = {}) {
     const reportOf = (p, args) => track(reportRead(p, args, { signal: reads.signal }));
     const warm = async (next) => { await warmViews(state, next); await Promise.all([read(next, listArgs(next)), read(next, allArgs(next))]); };
     const began = now().getTime();
-    const run = startReport(project, { read: reportOf, now: now().toISOString(), warm, idle: () => idle(state) })
+    if (project.remote) watch.get(project).asked = began;
+    const run = (project.ledger ? Promise.resolve() : firstReading(project)).then(() => startReport(project, { read: reportOf, now: now().toISOString(), warm, idle: () => idle(state) }))
       .then(() => { project.error = null; failedStart.delete(project); if (!ended) arrived(project, began); }, (e) => { project.error = e.message; failedStart.add(project); })
       .finally(() => state.starting.delete(project));
     state.starting.set(project, run);
     return run;
   };
-  for (const project of projects) if (!project.error) start(project);
   // DH-2982: asks the remote of a project shown from an earlier fetch, one fetch at a time; the ticker asks again while
   // somebody looks at the project, until one succeeded, here or in another hb command. The first failure is named once in
   // the terminal. The fetch has no terminal, so a remote that wants a sign-in is left to the command that line names.
   const fetching = new Map();
   const fetchFailed = new Set();
   const signIn = new Set();
+  // DH-3071: a project opened by its address is asked for again at every tick somebody looks at it: its backlog first,
+  // which every page but Documents needs, then its recorded runs and its documents. What fails is named on its pages
+  // (`reading`) and the last state stays.
+  const ask = (project, beside) => track(fetchNewest(project, { signal: reads.signal, beside }));
+  const firstReading = async (project) => {
+    project.reading.code = (await ask(project)).code;
+    pinProject(project);
+    DOCUMENTS_VIEW.load(project);
+  };
+  const readStore = async (project) => {
+    await state.starting.get(project);
+    if (!project.ledger || ended) return;
+    try { Object.assign(project.reading, { code: (await ask(project)).code, failed: null }); } catch (e) {
+      // Runs and documents that were never read since this start wait for the backlog, so they failed with it.
+      if (!ended) Object.assign(project.reading, { ...UNREAD, ...project.reading, failed: e.message });
+      return;
+    }
+    unfetched.delete(project);
+    await state.refresh(project);
+    if (ended) return;
+    Object.assign(project.reading, await ask(project, { code: project.reading.code }).catch((e) => ({ runs: e.message, documents: e.message })));
+    if (!ended) DOCUMENTS_VIEW.load(project);
+  };
   const newest = async (project) => {
     unfetched.delete(project);
     await state.starting.get(project);
@@ -607,8 +605,13 @@ export async function openUi(named = [], options = {}) {
   };
   const fetchElsewhere = (project) => { try { return fetchedAt(project) > unfetched.get(project); } catch { return false; } };
   const fetchLate = (project) => {
-    if (ended || !unfetched.has(project)) return null;
+    if (ended || !(project.remote || unfetched.has(project))) return null;
     if (fetching.has(project)) return fetching.get(project);
+    if (project.remote) {
+      const reading = readStore(project).finally(() => fetching.delete(project));
+      fetching.set(project, reading);
+      return reading;
+    }
     if (fetchElsewhere(project)) return newest(project);
     if (signIn.has(project)) return null;
     const run = track(fetchNewest(project, { signal: reads.signal })).then((got) => {
@@ -624,6 +627,7 @@ export async function openUi(named = [], options = {}) {
     fetching.set(project, run);
     return run;
   };
+  for (const project of projects) if (!project.error) start(project);
   let ticker = null;
   let updateTicker = null;
   const finish = async ({ keepConsoles = false } = {}) => {
@@ -633,7 +637,6 @@ export async function openUi(named = [], options = {}) {
     clearInterval(updateTicker);
     off();
     reads.abort();
-    const closing = Promise.allSettled(direct.map(p => p.watch?.stop()));
     // A pending report may settle only when its worker exits.
     await endReaders(projects);
     await Promise.allSettled([...inflight, state.ownRuns.settled(), updateRuns.settled(), state.stepStates.settled()]);
@@ -650,43 +653,41 @@ export async function openUi(named = [], options = {}) {
     const closes = channels.map((child) => closed(child));
     for (const child of channels) await endImpl(child);
     await Promise.all(closes);
-    const failed = (await closing).find(result => result.status === 'rejected');
-    if (failed) throw failed.reason;
   };
   try {
-    for (const [i, p] of direct.entries()) p.watch = watchRemoteBacklog(remotes[i], { startWorker, now: () => now().getTime() });
     page = http.createServer(handler(state));
     await bindPage(page, port);
     state.pagePort = page.address().port;
     state.command = restartCommand({ named, remotes, port: state.pagePort, legacyConsole });
     // The start reads run in the background; a request for a view whose read is still running waits for that read.
-    const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => Promise.all([warmViews(state, p), state.starting.get(p), fetchLate(p)])));
+    const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => Promise.all([p.ledger && warmViews(state, p), state.starting.get(p), fetchLate(p)])));
     ticker = setInterval(() => {
-      for (const p of direct) p.watch.tick();
       for (const project of projects) {
+        // A first reading that does not come is named, and goes on until its own limit.
+        if (project.remote && !project.ledger && state.starting.has(project) && now().getTime() - watch.get(project).asked >= LATE_MS) project.error ??= LATE;
         if (inView(project)) fetchLate(project);
         if (inView(project) && !refreshing.has(project)) state.refresh(project);
         else noteTip(project);
       }
     }, refreshMs);
     ticker.unref();
-    if (projects.length) {
-      updateTicker = setInterval(() => { updates.tick(projects).catch(() => {}); }, updateMs);
+    if (local.length) {
+      updateTicker = setInterval(() => { updates.tick(local).catch(() => {}); }, updateMs);
       updateTicker.unref();
     }
-    // One record per named project, written before the URL is announced so a session that reads the line right after
+    // One record per local project, written before the URL is announced so a session that reads the line right after
     // this start sees the page; a project whose state folder cannot be written stops the start.
-    for (const project of projects) {
+    for (const project of local) {
       const file = pageRecordPath(project.dir);
       writeJson(file, { pid: process.pid, port: state.pagePort, project: project.dir, host: os.hostname(), startedAt: new Date().toISOString() });
       pageRecords.push(file);
     }
-    if (projects.length) {
-      // The console follows the first named project's selected engine and home (DH-1152). One already running is found
+    if (local.length) {
+      // The console follows the first local project's selected engine and home (DH-1152). One already running is found
       // by a read-only probe and linked; none is started here: the sidebar link's open route starts it (DH-1335).
       // DH-1696: a project whose runs use an Archon home of their own has its own console on that home; one per home.
       const base = archonBase({ ...process.env, ARCHON_HOME: archonHome });
-      const pin = activeFacts(projects[0].dir).pin;
+      const pin = activeFacts(local[0].dir).pin;
       const consoleHome = legacyConsole ? base : engineHome(pin, { ...process.env, ARCHON_HOME: archonHome });
       const at = (port) => `http://127.0.0.1:${port}/`;
       if (consoleHome !== base) note(`hb: the legacy console for ${base} is opened with: hb ui --legacy-console`);
@@ -695,7 +696,7 @@ export async function openUi(named = [], options = {}) {
         const own = ownHome(project.dir, base);
         const home = own?.home ?? consoleHome;
         if (byHome.has(home)) return byHome.get(home);
-        const owner = own ? project.dir : projects[0].dir;
+        const owner = own ? project.dir : local[0].dir;
         const engine = own ? own.engine : legacyConsole ? LEGACY_ENGINE : pin;
         // A 0.14.0 console, however it was selected, is never read for live data; its health version is checked again per read.
         const entry = { url: null, legacy: own ? isLegacyEngine(own.engine) : legacyConsole || isLegacyEngine(pin) };
@@ -719,9 +720,9 @@ export async function openUi(named = [], options = {}) {
         return entry;
       };
       const consoleOf = new Map();
-      for (const project of projects) consoleOf.set(project, await consoleFor(project));
+      for (const project of local) consoleOf.set(project, await consoleFor(project));
       state.consoleOf = (project) => consoleOf.get(project);
-      state.open.console = { name: 'Archon console', open: (key) => consoleOf.get(byKey.get(key) ?? projects[0]).target.open() };
+      state.open.console = { name: 'Archon console', open: (key) => consoleOf.get(byKey.get(key) ?? local[0]).target.open() };
       // DH-1336: each project's Backlog.md board, on a scratch copy of its pinned ledger, starts from its sidebar link.
       state.open.board = boardTarget({ byKey, started, note, endImpl, spawnImpl: boardSpawn, probe: boardProbe, archive: boardArchive, tmp: boardTmp, waitMs: boardWaitMs });
     }
@@ -744,7 +745,7 @@ export async function openUi(named = [], options = {}) {
     try {
       restart.execve(restart.execPath, restartArgs(restart, { named, remotes, port: state.pagePort, legacyConsole }), process.env);
     } catch (e) {
-      note(`hb: ui: restart failed: ${direct.length ? 'could not relaunch the dashboard' : e.message}; run: ${state.command}`);
+      note(`hb: ui: restart failed: ${remotes.length ? 'could not relaunch the dashboard' : e.message}; run: ${state.command}`);
       return 1;
     }
     return 0;

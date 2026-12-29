@@ -42,10 +42,6 @@
 .over-world .app{position:fixed;inset:0;z-index:1;display:block;min-height:0;pointer-events:none}
 .over-world .content{display:flex;height:100%}
 .over-world .main{flex:1;display:flex;flex-direction:column;min-height:0;padding:0}
-.over-world [data-live=backlogs]{display:block;pointer-events:auto;overflow-y:auto;max-height:24dvh;flex:none;margin:var(--space-2) clamp(18px,3vw,40px) 0}
-.over-world [data-live=backlogs]>.panel{background:var(--panel);margin:0;padding:var(--space-2) var(--space-4)}
-.over-world .backlog-list li{padding-block:var(--space-1)}
-.over-world [data-live=backlogs]+h2{align-self:start;margin:var(--space-2) clamp(18px,3vw,40px) 0;padding:var(--space-1) var(--space-3);border-radius:var(--radius);background:var(--panel);font-size:var(--text-sm)}
 .over-world .fun-page{flex:1;gap:0;min-height:0}
 .over-world .fun-page>*{flex:none}
 .over-world :is(.fun-top>*,.fun-lost,.fun-head,.fun-card,.fun-tabs,.fun-part,.fun-time,.release-banner){pointer-events:auto}

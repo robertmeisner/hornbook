@@ -4,7 +4,7 @@
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { agoOf, clockOf, flow, nowOf, strip } from './flow.mjs';
 import { mediaIcons } from './media-icons.mjs';
-import { REMOTE, SWITCHED_OFF, allRemote, first, landingNow, minutes, newest, once, remoteLine, sentence, told, working, worthTelling } from './now.mjs';
+import { ONLY_THERE, SWITCHED_OFF, allRemote, first, landingNow, minutes, newest, once, remoteLine, remoteWords, sentence, told, working, worthTelling } from './now.mjs';
 import { beside, projects } from './projects.mjs';
 
 export { minutes };
@@ -76,7 +76,7 @@ export function attention(state, view) {
 
 // Why a part shows nothing: `none` is what it says where this computer is known to be the one that works. Beside a project
 // in remote mode it speaks of this computer alone.
-export const rest = (state, none, more = '') => (allRemote(state) ? SWITCHED_OFF : `${none}${state.projects.some((p) => p.remote) ? ' on this computer' : ''}.${more && ` ${more}`}`);
+export const rest = (state, none, more = '') => (allRemote(state) ? (state.projects.some((p) => p.remote.recorded) ? ONLY_THERE : SWITCHED_OFF) : `${none}${state.projects.some((p) => p.remote) ? ' on this computer' : ''}.${more && ` ${more}`}`);
 
 function agents(state, view) {
   const cards = state.projects.flatMap((project) => working(project).map((run) => thing('fun-agent', `run:${run.id}`, runPage(project.key, run.id), aboutRun(run, project),
@@ -138,7 +138,7 @@ export function known(state, view) {
 }
 export function headline(state, view) {
   // How old each backlog is stands on the page of its project, and an earlier time has no such age.
-  const away = !allRemote(state) ? '' : several(state) || past(view) ? REMOTE : remoteLine(state.projects[0].remote, state.at);
+  const away = !allRemote(state) ? '' : several(state) || past(view) ? remoteWords(state.projects.map((p) => p.remote)) : remoteLine(state.projects[0].remote, state.at);
   const then = past(view) ? `<span class="fun-then">${clockOf(view.at)}, ${agoOf(view.at, nowOf(view))}</span> ` : '';
   return `<h1 class="fun-now" id="fun-now-said" tabindex="-1">${then}${escape(sentence(state))}</h1>${away ? `<p class="fun-quiet" data-key="remote">${escape(away)}</p>` : ''}`;
 }

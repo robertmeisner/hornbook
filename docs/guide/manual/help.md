@@ -1,6 +1,6 @@
 # Help
 
-Help is a short guide to the dashboard. For local projects, it explains each view and what to do when something looks wrong. For a remote backlog, it explains the List, the status of the last read and automatic retries.
+Help is a short guide to the dashboard. It explains each view and what to do when something looks wrong. For a project opened by its address, one part says what is shown, what is not known here and how often hb reads again.
 
 - The page: `/p/<project>/help`, reached from the sidebar footer
 

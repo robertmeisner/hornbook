@@ -178,7 +178,8 @@ export function boardView(project, { read, now, allDone = false, selected = null
   // DH-2276: a VERIFY task outside the open lane's steps and without children waits for a landing;
   // its card says whether it can land. Conflicts are read once, only with such a task.
   const steps = new Set((lane?.steps ?? []).map((s) => s?.task));
-  const waits = (t) => t.stage === 'VERIFY' && !steps.has(t.id) && !t.children?.length;
+  // Of a project opened by its address no landing is known (DH-3071).
+  const waits = (t) => !project.remote && t.stage === 'VERIFY' && !steps.has(t.id) && !t.children?.length;
   const conflicts = tasks.some(waits) ? conflictsOf(project, now) : new Map();
   const readRecord = runRecordReader(project.dir);
   const refused = journal && tasks.some(waits) ? refusedMerges(journal, (v) => recordedRow(v, journal, readRecord).task) : new Map();

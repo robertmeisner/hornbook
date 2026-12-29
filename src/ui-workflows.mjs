@@ -25,6 +25,7 @@ import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, RUN_TABLE_STYLE, chipGroup, count
 import { roundResults } from './ui-round-results.mjs';
 import { archonLogFile } from './metrics-tools.mjs';
 import { nowNext } from './ui-run-now.mjs';
+import { ONLY_THERE } from './ui-assets/fun/now.mjs';
 import { ENDED, FAILED_STYLE, endedList } from './ui-workflows-failed.mjs';
 import { TRACK_SCRIPT, TRACK_STYLE, definitionsOf, drawnSteps, trackRow } from './ui-run-tracks.mjs';
 import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
@@ -472,6 +473,9 @@ export function activeRows(project, ctx, active, drawnById, journal) {
 }
 const settledRows = (rows, liveById) => rows.map((r) => (r.landing ? r : settledRow(r, liveById.get(r.run)?.status ?? null)));
 
+// DH-3071: why a project opened by its address shows no run `what`: its backlog holds none, or could not be read yet.
+export const noRun = ({ reading }, what) => reading.runs ?? (reading.runs === null ? `The backlog recorded no run ${what}.` : 'The runs the backlog recorded are still being read.');
+
 // The first 8 rows, the rest hidden in the same table behind a "Show N more" toggle that is open when it holds the opened
 // run (DH-1837, src/ui-run-row.mjs runList). DH-1472: one line per run. DH-1766: the shared run row's six cells, then
 // Tokens, Cost and the Steps button. DH-2917: `opened` is the row the person opened, or null; `under(r)` is the table row
@@ -479,7 +483,7 @@ const settledRows = (rows, liveById) => rows.map((r) => (r.landing ? r : settled
 const LIST_HEADERS = [...RUN_HEADERS, 'Tokens', 'Cost', 'Action'];
 const rowKey = r => (r.landing ? `landing:${r.landing}` : `run:${r.run}:${r.attempt ?? 0}${r.superseded ? ':live' : ''}`);
 function runsTable(project, journal, rows, opened, now, under) {
-  if (!rows.length) return '<p class="empty">No recorded runs and no active runs.</p>';
+  if (!rows.length) return `<p class="empty">${esc(project.remote ? noRun(project, 'yet') : 'No recorded runs and no active runs.')}</p>`;
   // `html` answers the cell's markup (DH-1836: the token form carries its exact count on hover).
   const cell = (v, r, why, html) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : html(v));
   // DH-2275: a landing's row is not selected beside the list: its Inspect opens its landing page.
@@ -584,6 +588,7 @@ function profileDefinition(project, workflow, release, profile, cache) {
 // DH-1423: the project's installed definition is canonical; the console's is drawn only when that file cannot be read,
 // and the missing file is named.
 function withDefinition(project, drawn, workflow) {
+  if (project.remote) return drawn;
   const found = readDefinition(project.dir, workflow);
   return found.definition ? { ...drawn, definition: found.definition, errors: drawn.errors.filter((e) => e.source !== 'Archon workflow definition') }
     : { ...drawn, errors: [...drawn.errors, { source: 'Workflow definition', reason: found.error }] };
@@ -745,6 +750,7 @@ function todayStrip(project, journal, readRecord, ctx) {
   const delivery = today.filter(v => v.workflow !== workflow);
   const count = today.length - delivery.length;
   const diagnostics = count ? `<a href="${listHref(project, { workflow })}">${number(count)} diagnostic self-test${count === 1 ? '' : 's'}</a>` : '';
+  if (!delivery.length && project.remote) return project.reading.runs === null ? '<p class="today-none muted">The backlog recorded no run today UTC.</p>' : '';
   if (!delivery.length) return `<p class="today-none muted">No delivery runs today UTC.${diagnostics ? ` ${diagnostics}` : ''}</p>`;
   const read = delivery.slice(0, limits(ctx).list).map((v) => recordedRow(v, journal, readRecord));
   const runs = (n) => `${number(n)} run${n === 1 ? '' : 's'}`;
@@ -787,6 +793,7 @@ function sharedTime(dir) {
 }
 
 export function catalogue(project, defs, figures) {
+  if (project.remote) return `<section class="catalogue"><h2>Available workflows</h2><p class="empty">${ONLY_THERE}</p></section>`;
   const timing = name => {
     const usual = esc(usualText(figures.get(name)));
     if (currentWorkflow(name) !== 'hornbook-integrate') return usual;
@@ -857,8 +864,9 @@ ${catalogue(project, defs, usualFigures(journal, runRecordReader(project.dir), d
 }
 
 async function workflowsView(project, ctx, query, titles, read) {
-  if (ctx?.remote && !ASKED.some((k) => query?.has(k))) return remoteView(project, ctx);
-  const first = ctx?.remote ? 1 : null, off = first ? `<p>${esc(ctx.remote)} The list below holds the runs of this computer.</p>` : '';
+  const away = ctx?.remote && !project.remote;
+  if (away && !ASKED.some((k) => query?.has(k))) return remoteView(project, ctx);
+  const first = away ? 1 : null, off = ctx?.remote ? `<p>${esc(ctx.remote)}${away ? ' The list below holds the runs of this computer.' : ''}</p>` : '';
   const ended = query?.get('ended');
   if (Object.hasOwn(ENDED, ended ?? '')) {
     const journal = readJournal(project.dir);
@@ -886,7 +894,7 @@ ${off}<div data-live="today">${todayStrip(project, journal, runRecordReader(proj
   const openLane = open && landingMatches(list.f, open) ? [open] : [];
   const rows = [...(list.f.page === 1 ? openLane : []), ...running, ...settledRows(recorded, liveById)];
   for (const r of rows) if (!r.landing) r.title = titles.get(r.task);
-  const sources = [problem ? `The open landing's state cannot be read: ${problem}` : null, journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null].filter(Boolean);
+  const sources = [problem ? `The open landing's state cannot be read: ${problem}` : null, journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing && !project.remote ? 'This project has no run journal yet.' : null, project.remote && rows.length ? project.reading.runs : null].filter(Boolean);
   const damage = journalNotes(project.dir, journal).map((n) => `<p class="unavailable">${esc(n.text)}${n.guide ? ` ${esc(n.guide.text)}: hb guide ${path.basename(n.guide.file, '.md')}#${n.guide.anchor}` : ''}</p>`).join('');
   const explicit = rows.find(r => !r.landing && rowKey(r) === query?.get('inspect'));
   let row = explicit ?? rows.find(r => r.active && !r.landing);
@@ -913,7 +921,7 @@ ${off}<div data-live="today">${todayStrip(project, journal, runRecordReader(proj
   const errors = (chosen?.errors ?? []).map(e => ` ${esc(e.source)} is unavailable: ${esc(e.reason)}.`).join('');
   const steps = !opened ? '' : summary?.graph.nodes.length && !summary.unread
     ? graphSection(project, chosen, summary, ctx, row.run)
-    : `<p class="unavailable">Step graph unavailable for run ${esc(row.run)}${because || (errors ? '' : ': no step was recorded')}.${errors} <a href="${runHref(project, row.run)}">Open the run's page</a></p>`;
+    : `<p class="unavailable">Step graph unavailable for run ${esc(row.run)}${because || (project.remote ? ': its steps are known only on the computer that ran it' : errors ? '' : ': no step was recorded')}.${errors} <a href="${runHref(project, row.run)}">Open the run's page</a></p>`;
   const definition = definitionsOf(project.dir), activeById = new Map(active.map((run) => [run.id, run]));
   const asked = new Set(shownActive.slice(0, limits(ctx).drawn).map((run) => run.id));
   const under = (r) => (r === opened ? openRow(r, steps)
@@ -1015,10 +1023,13 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, run, sources
   const stopped = Boolean(state) && !SETTLED_OK.has(state) && !going;
   const live = !first && !paused && going && start !== null;
   const elapsed = first ? first.durationMs : start !== null && end !== null && end >= start ? end - start : null;
-  const lead = [state ? null : 'Hornbook has recorded no verdict for this run', `started ${at(start)}`,
-    paused ? null : first || stopped ? `took ${elapsed === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(elapsed))}`
+  // An address project has only what the backlog recorded, so its page names a missing value in words (DH-3071).
+  const missing = project.remote ? [start === null && 'start', elapsed === null && 'time', first?.usd === null && 'cost'].filter(Boolean) : [];
+  const lead = [state ? null : 'Hornbook has recorded no verdict for this run', missing.includes('start') ? null : `started ${at(start)}`,
+    paused || missing.includes('time') ? null : first || stopped ? `took ${elapsed === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(elapsed))}`
       : live ? `running for ${ticking(start, duration(ctx.now - start))}` : null,
-    first ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null].filter(Boolean).join(', ');
+    first && !missing.includes('cost') ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null,
+    missing.length ? `${missing.join(', ').replace(/, (?=\w+$)/, ' and ')} not recorded` : null].filter(Boolean).join(', ');
   const task = row?.task ?? first?.task ?? null;
   const waiting = nodes.find((n) => n.state === 'waiting');
   const what = quota ? QUOTA_REASON : items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;
@@ -1102,8 +1113,8 @@ async function runView(project, ctx, id, q, query, titles) {
   const runState = runStateWord(first?.verdict, drawn.run?.status ?? found?.status ?? inProgress?.status, summary && !summary.unread ? summary.graph.nodes : []);
   // DH-2897: nothing is known of the steps of an ended run with no readable record that Archon does not list. The panel of a
   // refused record says why; without a record here, one line says so.
-  const unread = Boolean(first) && !inProgressState(runState) && !sources.record && !listed, elsewhere = unread && !first.record;
-  const page = { detail: runDetail(project, id, { row: verdictRow(journal, id) ?? (artifacts ? withHome(journal, id, { artifacts }) : undefined), readRecord, q, full: query?.get('log') === 'full',
+  const unread = Boolean(first) && !inProgressState(runState) && (project.remote || (!sources.record && !listed)), elsewhere = unread && (project.remote || !first.record);
+  const page = { detail: project.remote ? { reason: 'No artifacts here', html: '' } : runDetail(project, id, { row: verdictRow(journal, id) ?? (artifacts ? withHome(journal, id, { artifacts }) : undefined), readRecord, q, full: query?.get('log') === 'full',
     only: String(query?.get('logstep') ?? '').slice(0, 200), working: !first && inProgressState(runState), elsewhere, now: ctx.now }),
     step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `#card-${encodeURIComponent(s)}`,
     wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
@@ -1123,14 +1134,14 @@ async function runView(project, ctx, id, q, query, titles) {
   const verdict = { ...(first ? verdictRow(journal, id) : { cancelledBy: journal.cancels.get(id) }), verdict: runState };
   const why = ended ? runReason({ row: verdict, record: own?.record ?? null, dir: own?.dir ?? null, node: endNode(summary?.graph.nodes ?? []) ?? null }) : null;
   const newer = ended ? newerRun(project, { journal, readRecord, active }, id, task) : null;
-  const head = first && !inProgressState(runState) ? await settledFacts(project, { sources, workflow, git: ctx.changedFiles }) : [];
+  const head = first && !project.remote && !inProgressState(runState) ? await settledFacts(project, { sources, workflow, git: ctx.changedFiles }) : [];
   // A finishing run is still in motion, so its badge takes the running sign.
   const badge = runState === 'finishing' ? sign('running', 'Finishing') : runState ? sign(runState) : '';
   const header = `<h1>${esc(heading)}${badge ? ` ${badge}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
 ${elsewhere ? '<p class="run-elsewhere">The details of this run are not on this computer.</p>\n' : ''}${outcomeBlock(project, ctx, { id, first, found, inProgress, run: drawn.run, sources: own, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota, why, newer, title: titles.get(task), head, unread })}`;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(task ?? heading)}</p>
 ${now || awaitingVerdict ? `<div data-live="run-${summary.liveKey}"><div data-key="run-header" style="display:contents">${header}</div></div>` : header}
-<details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
+${project.remote ? '' : `<details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>`}
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
 ${notes(live)}${card}${graph}
 ${featured(project, journal, taskOfRun(journal.launches.get(id)), id)}

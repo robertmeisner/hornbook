@@ -4,6 +4,7 @@
 // read is dropped, so the next request tries again. DH-1324: the reads go to one long-lived worker per project
 // (src/ui-reader-worker.mjs), so the ledger model of the pinned revision is built once.
 import { fork as forkProcess, spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { STATE_DIRS, statePath } from './names.mjs';
 import { verify } from './project.mjs';
 
@@ -13,12 +14,17 @@ const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
 
 export function verifyScript(project) {
+  if (project.remote) return; // read by hb's own script, never by one of the project
   const drift = verify(project.dir).filter(inStateScripts);
   if (drift.length) throw new Error(`its task script differs from the active release: ${drift.join('; ')}`);
 }
 
-const call = (project, args) => [process.execPath, [statePath(project.dir, 'bin/task.mjs'), ...args, '--json'], {
-  cwd: project.dir, env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '' },
+// DH-3071: a project opened by its address brings no script that runs here: this hb's own reads its store, takes each
+// stage from the card, as the store holds no code (HB_RECORDED), and Git downloads nothing on its own there.
+const OWN_SCRIPT = fileURLToPath(new URL('../components/backlog/task.mjs', import.meta.url));
+const STORE = { HB_RECORDED: '1', GIT_NO_LAZY_FETCH: '1' };
+export const call = (project, args) => [process.execPath, [project.remote ? OWN_SCRIPT : statePath(project.dir, 'bin/task.mjs'), ...args, '--json'], {
+  cwd: project.dir, env: { ...process.env, HB_PROJECT: project.dir, HB_ACTOR: '', HB_SESSION: '', ...(project.remote && STORE) },
 }];
 const failed = (args, stdout, stderr, code) => new Error(lastLine(stderr || stdout) || `${args[0]} exited ${code}`);
 

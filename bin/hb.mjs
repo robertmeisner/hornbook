@@ -350,8 +350,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     a task's timeline: each stage stay's working, waiting and person-wait time, each run step's wall time, tokens,
     checks and tool-call time by kind; --since gives per-stage medians over tasks first DONE since then; read only
   guide [<page>[#<section>]]            print the hb-guide skill for the active release, or one page or section of the guide
-  ui [--project <dir>]... [--remote <URL>]... [--port <n>] [--legacy-console]  open one page for local projects and read-only remote backlogs
-    Repeat either option. Give the Git address that holds refs/heads/hb/backlog, including a separate private store.
+  ui [--project <dir>]... [--remote <URL>]... [--port <n>] [--legacy-console]  open one page for your projects, each by its folder or by its Git address
+    Repeat either option. Give the Git address that holds the project's hb/backlog branch, a separate private one included.
     Use existing Git access without embedding secrets. With neither option, use the current folder. See hb guide ui-remote.
   ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json]
     draw one page of a running hb ui at 1440 and 390 px in Light, Dark and Green, save a screenshot of each and list

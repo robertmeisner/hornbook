@@ -2,8 +2,8 @@
 // that fills with the tasks standing there; a way between two stations is a bed as wide as what went it in the last day,
 // with dots that run closer and faster the more went it in the last hour. The page is given `view`: the history, the
 // time shown (null is now), the way whose tasks are listed and whether the replay plays.
-import { STATIONS, landingNow, stations, working, worthTelling } from './now.mjs';
-import { escape, folded, landingPage, minutes, page, part, several, taskPage, thing, unbroken } from './draw.mjs';
+import { STATIONS, allRemote, landingNow, stations, working, worthTelling } from './now.mjs';
+import { escape, folded, landingPage, minutes, page, part, rest, several, taskPage, thing, unbroken } from './draw.mjs';
 import { DAY, HOUR, PLACES, amount, ways } from './past.mjs';
 
 const SHOWN = 8;
@@ -33,20 +33,24 @@ function bridges(all) {
   return rows.length;
 }
 
-// The count of a bridge stands between two stations, clear of the ends of other bridges.
+// The count of a bridge stands between two stations, clear of the ends of other bridges. A way that is `dark` tells the
+// moves that reached the record and says that the others are not known.
 function wayLink(way, chosen) {
-  const { key, from, to, a, b, hour, day, row } = way, back = b < a, span = Math.abs(b - a), level = [1, 3, 6, 12, 24].filter((n) => hour.length >= n).length;
-  const about = `The way ${back ? 'back ' : ''}from ${from} to ${to}. ${tasksIn(hour.length)} went it in the last hour and ${day.length || 'none'} in the last day. ${MEANS[key] ?? (back ? 'They were sent back.' : 'They passed the stations between.')} ${day.length ? 'Press to see which.' : ''}`.trim();
+  const { key, from, to, a, b, hour, day, row, dark } = way, back = b < a, span = Math.abs(b - a), level = [1, 3, 6, 12, 24].filter((n) => hour.length >= n).length;
+  const lately = dark ? `${day.length ? `${tasksIn(day.length)} on record in the last day. ` : ''}${dark}` : `${tasksIn(hour.length)} went it in the last hour and ${day.length || 'none'} in the last day.`;
+  const spoken = dark ? lately : `${hour.length} in the last hour, ${day.length} in the last day`;
+  const count = dark && !day.length ? '<b>–</b>' : `<b>${hour.length || (dark ? '–' : 0)}</b> · ${day.length}`;
+  const about = `The way ${back ? 'back ' : ''}from ${from} to ${to}. ${lately} ${dark && !day.length ? '' : MEANS[key] ?? (back ? 'They were sent back.' : 'They passed the stations between.')} ${day.length ? 'Press to see which.' : ''}`.trim();
   return thing(`fun-way${back ? ' back' : ''}${row === undefined ? '' : ' bridge'}${day.length ? '' : ' none'}${chosen ? ' chosen' : ''}`, `way:${key}`, '#part-way', about,
-    `<span class="fun-to">${back ? 'back to' : 'to'} ${escape(to)}</span><span class="fun-bed"><i></i></span><span class="fun-count"><b>${hour.length}</b> · ${day.length}</span>`,
-    ` data-way="${escape(key)}" data-level="${level}" aria-label="${escape(`${from} to ${to}: ${hour.length} in the last hour, ${day.length} in the last day`)}" style="--a:${Math.min(a, b)};--b:${Math.max(a, b)};--row:${row ?? 0};--at:${Math.round((100 * (Math.floor((span - 1) / 2) + 0.5)) / span)}%;--wide:${Math.min(14, 4 + Math.round(Math.sqrt(day.length) * 0.7))}px"${chosen ? ' aria-current="true"' : ''}`);
+    `<span class="fun-to">${back ? 'back to' : 'to'} ${escape(to)}</span><span class="fun-bed"><i></i></span><span class="fun-count">${count}</span>`,
+    ` data-way="${escape(key)}" data-level="${level}" aria-label="${escape(`${from} to ${to}: ${spoken}`)}" style="--a:${Math.min(a, b)};--b:${Math.max(a, b)};--row:${row ?? 0};--at:${Math.round((100 * (Math.floor((span - 1) / 2) + 0.5)) / span)}%;--wide:${Math.min(14, 4 + Math.round(Math.sqrt(day.length) * 0.7))}px"${chosen ? ' aria-current="true"' : ''}`);
 }
 
 function went(state, way) {
   const items = [...way.day].reverse(), now = Date.parse(state.at);
   const ul = (rows) => `<ul class="fun-events">${rows.map((m) => `<li data-key="${escape(`went:${m.project}:${m.task}:${m.at}`)}">${thing('fun-event', `went:${m.project}:${m.task}:${m.at}`, taskPage(m.project, m.task), `It went from ${way.from} to ${way.to} at ${clockOf(m.at)}. Its page shows it with everything before it.`,
     `<b>${unbroken(escape(m.task))}</b> ${escape(m.title ?? '')} <span class="fun-quiet">${agoOf(Date.parse(m.at), now)}</span>`)}</li>`).join('')}</ul>`;
-  return `<div class="fun-went" data-key="went"><h3>${escape(way.from)} to ${escape(way.to)}</h3>${items.length ? folded('went', items, SHOWN, ul) : '<p class="fun-rest">No task went this way in the last day.</p>'}</div>`;
+  return `<div class="fun-went" data-key="went"><h3>${escape(way.from)} to ${escape(way.to)}</h3>${items.length ? folded('went', items, SHOWN, ul) : ''}${items.length && !way.dark ? '' : `<p class="fun-rest">${way.dark || 'No task went this way in the last day.'}</p>`}</div>`;
 }
 
 // Why work piles up at a station and how fast the tasks of a project go, in the sentences src/ui-flow-words.mjs makes.
@@ -59,7 +63,9 @@ function pace({ tasks, facts }, pile) {
 export function flow(state, view) {
   const all = state.projects.map((project) => ({ project, at: stations(project), busy: new Set(working(project).map((r) => r.task)) })), known = all.filter(({ at }) => at[0].tasks);
   const one = several(state) ? null : state.projects[0];
-  const list = view.history ? ways(view.history, Date.parse(state.at)).map((w) => ({ ...w, a: PLACES.indexOf(w.from), b: PLACES.indexOf(w.to) })) : [];
+  // The landings of a project in remote mode are not known, so an empty way into or out of one is no zero (DH-3071).
+  const unseen = allRemote(state) ? rest(state) : null;
+  const list = view.history ? ways(view.history, Date.parse(state.at)).map((w) => ({ ...w, a: PLACES.indexOf(w.from), b: PLACES.indexOf(w.to), dark: [w.from, w.to].includes('Landing') && unseen })) : [];
   const far = list.filter((w) => Math.abs(w.a - w.b) > 1), above = bridges(far.filter((w) => w.b > w.a)), below = bridges(far.filter((w) => w.b < w.a));
   const pile = one?.facts?.pile, piles = (stages) => pile && stages.includes(pile.stage);
   const net = (place) => list.reduce((n, w) => n + (w.to === place ? w.hour.length : 0) - (w.from === place ? w.hour.length : 0), 0);

@@ -11,7 +11,7 @@ export const uiStartCommand = (project) => `hb ui --project ${path.resolve(proje
 
 export { uiStateText } from './dashboard-status.mjs';
 
-// Only named local projects have a page record. Direct remote backlogs have no state folder.
+// Only named local projects have a page record. One opened by its address has none.
 export const pageRecordPath = (project) => statePath(project, 'ui-page.json');
 
 // live: the recorded page process is alive and the recorded port gives any HTTP answer; dead: a record is present but its process is

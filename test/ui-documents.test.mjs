@@ -673,7 +673,7 @@ test('DH-1831: front matter is not shown', async (t) => {
   const found = (await page.get('/p/shop/docs?q=description%3A%20y')).body;
   assert.deepEqual(docLinks(found), ['docs/fm.md'], 'the source text still finds the document');
   assert.doesNotMatch(found, /<li class="docs-hit">[\s\S]*?<\/a><p>/, 'with no snippet from the front matter');
-  assert.deepEqual([...headingIds(loadDocuments(dir), 'docs/fm.md')], ['title'], 'other views link only to the headings the reader shows');
+  assert.deepEqual([...headingIds(loadDocuments({ dir }), 'docs/fm.md')], ['title'], 'other views link only to the headings the reader shows');
 });
 
 // DH-2880: each file's name puts it in the reverse of the wanted order, so the order by path never passes by chance.

@@ -32,14 +32,17 @@ const passes = (cwd, ...args) => {
 
 // One task per stage the start check tells apart. Each of them changes one document and nothing else.
 const STAGES = { 'DH-1': 'REVIEW', 'DH-2': 'VERIFY', 'DH-3': 'ACCEPTANCE', 'DH-4': 'DONE' };
+function claimed(p, id, { on, ...fields } = {}) {
+  task(p, ['new', `Explain ${id}`], { as: COORD });
+  refine(p, id, COORD, { path: `docs/${id.toLowerCase()}`, description: `Readers of the page learn what ${id} is.`, ...fields });
+  makeReady(p, id);
+  task(p, ['claim', id, ...(on ? ['--on', on] : [])], { as: 'codex:w1' });
+}
 const built = () => sharedSnapshot('tryout', () => {
   const p = makeProject();
   task(p.project, ['init', '--prefix', 'DH'], { as: COORD });
   for (const [id, stage] of Object.entries(STAGES)) {
-    task(p.project, ['new', `Explain ${id}`], { as: COORD });
-    refine(p.project, id, COORD, { path: `docs/${id.toLowerCase()}`, description: `Readers of the page learn what ${id} is.` });
-    makeReady(p.project, id);
-    task(p.project, ['claim', id], { as: 'codex:w1' });
+    claimed(p.project, id);
     advance(p.project, id, stage);
   }
   return p;
@@ -75,6 +78,51 @@ test('a task that changed only a document is loaded with its change, its base an
   const early = script(p, 'load', tmp(), 'DH-1');
   assert.equal(early.status, 1);
   assert.match(early.stderr, /DH-1 is at REVIEW/);
+});
+
+test('a task branch that took in other work before its review is loaded with its own change only', () => {
+  const p = built().project;
+  const loaded = (id) => {
+    const out = tmp();
+    passes(p, 'load', out, id);
+    return readJson(out, 'change.json');
+  };
+  const own = (id) => [`docs/${id.toLowerCase()}/${id}.txt`];
+  claimed(p, 'DH-5');
+  claimed(p, 'DH-6');
+  // Another task lands after both claims, and each branch merges it before its review, as hb task refresh does.
+  git(p, 'checkout', '-q', '-B', 'other', 'origin/main');
+  fs.writeFileSync(path.join(p, 'other.txt'), 'another task\n');
+  git(p, 'add', 'other.txt');
+  git(p, 'commit', '-qm', 'another task lands');
+  git(p, 'push', '-q', 'origin', 'HEAD:main');
+  const landed = git(p, 'rev-parse', 'HEAD');
+  for (const id of ['DH-5', 'DH-6']) {
+    advance(p, id, 'REVIEW');
+    git(p, 'merge', '-q', '--no-ff', '-m', 'refresh', landed);
+    git(p, 'push', '-q', 'origin', `HEAD:hb/task/${id}`);
+    advance(p, id, 'VERIFY');
+    const change = loaded(id);
+    assert.deepEqual([change.base, change.files], [landed, own(id)], `${id} at VERIFY`);
+  }
+  // DH-6 lands by a merge, so the integration branch holds its reviewed head: their merge base is that head itself.
+  const { head } = loaded('DH-6');
+  git(p, 'checkout', '-q', '-B', 'landing', 'origin/main');
+  git(p, 'merge', '-q', '--no-ff', '-m', 'integrate DH-6', head);
+  git(p, 'push', '-q', 'origin', 'HEAD:main');
+  const integrated = git(p, 'rev-parse', 'HEAD');
+  const notes = tmp();
+  put(notes, 'v.json', { integrated, integration: 'main', range: { base: landed, head: integrated }, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }] });
+  task(p, ['record', 'DH-6', 'verify', '--file', path.join(notes, 'v.json')], { as: COORD });
+  assert.equal(task(p, ['show', 'DH-6', '--json']).derived.stage, 'ACCEPTANCE');
+  const change = loaded('DH-6');
+  assert.deepEqual([change.base, change.head, change.files], [landed, head, own('DH-6')], 'DH-6 at ACCEPTANCE');
+  // A task started on DH-5's reviewed branch begins at that start commit: DH-5's change is not its own.
+  const first = loaded('DH-5').head;
+  claimed(p, 'DH-7', { on: 'DH-5', dependencies: '[DH-5]' });
+  advance(p, 'DH-7', 'VERIFY');
+  const early = loaded('DH-7');
+  assert.deepEqual([early.base, early.files], [first, own('DH-7')], 'DH-7 started on DH-5');
 });
 
 const VIEWS = [{ name: 'a newcomer', task: 'follow the page' }, { name: 'what must not get through', task: 'feed it wrong input' }, { name: 'readers of the output', task: 'read each line' }];

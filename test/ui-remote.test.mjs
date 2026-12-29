@@ -2,7 +2,9 @@
 // fetch, store and backlog script. When it is read again is in test/ui-remote-readings.test.mjs, its recorded runs in
 // test/ui-remote-runs.test.mjs.
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { clone, git, importCommits, task } from './backlog-helpers.mjs';
@@ -25,6 +27,9 @@ test('an address shows the menu, the tasks and the stages that a checkout shows,
   const evil = `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(flag)}, '');\n`;
   const local = install(clone(root, remote, 'local'));
   onMain(project, { '.harness/bin/task.mjs': evil, '.harness/active.json': '{"release":"theirs"}', 'docs/prices.md': '# Prices\n\nTea costs four.\n' });
+  const starts = t.mock.method(childProcess, 'spawn');
+  syncBuiltinESMExports();
+  t.after(() => { starts.mock.restore(); syncBuiltinESMExports(); });
   // This checkout reads the same store by its folder path, another spelling, so both stand in the list and can be compared.
   const page = await openPages(t, { projects: [local], remotes: [address] }), [key] = page.keys;
   await page.started();
@@ -59,11 +64,14 @@ test('an address shows the menu, the tasks and the stages that a checkout shows,
   assert.ok(!held.includes(code) && held.includes(git(project, 'rev-parse', 'main:README.md')));
   if (process.platform !== 'win32') assert.equal(fs.statSync(dir).mode & 0o777, 0o700, 'only the user can read the store');
 
-  // The address is on no page, in no printed line and in no file of the store.
+  // The address is on no page, in no printed line, in no file of the store and in no argument of a program the page starts.
   const pages = ['live', 'tasks', 'task/DH-1', 'workflows', 'docs', 'decisions', 'metrics', 'setup', 'improvements', 'help'];
   const words = await Promise.all([...pages.map((at) => `/p/${there}/${at}`), '/live', '/hb-ui/fun/now.json', '/hb-ui/fun/history.json'].map(async (at) => (await page.get(at)).html));
   const files = fs.readdirSync(dir, { recursive: true }).map((name) => path.join(dir, name)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, 'latin1'));
   for (const text of [...words, ...page.out.said, ...page.out.noted, ...files]) assert.ok(!text.includes(address) && !text.includes('remote.git'));
+  const given = starts.mock.calls.map((c) => c.arguments[1].join(' ')), fetching = given.filter((args) => args.includes('ui-fetch-child'));
+  assert.ok(fetching.length >= 2, 'the backlog, and what stands beside it');
+  assert.deepEqual(given.filter((args) => args.includes(address)), [], 'other users of the computer can read the arguments of a program');
 });
 
 test('what only the other computer knows is named on every page, also minutes after its newest recorded run', async (t) => {

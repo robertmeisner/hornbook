@@ -1,6 +1,7 @@
 // The backlog script on a store that holds the newest backlog revision without the code and without older revisions, as
 // hb ui makes one for a project opened by its address (HB_RECORDED, DH-3071). It must read what a checkout reads.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { recordFetch } from '../components/backlog/lib/cache.mjs';
@@ -36,4 +37,17 @@ test('a store without code and history lists every task with the stage and the f
   const words = (dir, more) => task(dir, ['history', '--task', 'DH-1', '--json'], { env: more }).history.map((e) => [e.type, e.at]);
   assert.ok(words(project).length > 5);
   assert.deepEqual(words(store, env), words(project), 'the history of a task in the order it was made');
+});
+
+test('a store without code refuses every write in one sentence, before anything is fetched or saved', () => {
+  const { project, remote } = setup(1), as = 'claude:coord', refused = 'task: this copy holds the backlog without the code, so it can only be read; make this change from a checkout of the project\n';
+  makeReady(project, 'DH-1');
+  const tip = () => git(remote, 'rev-parse', 'refs/heads/hb/backlog'), before = tip();
+  const refuses = (args) => assert.equal(task(project, args, { as, env, fail: true }), refused, args.join(' '));
+  refuses(['lesson', 'Weigh the tea first.', '--task', 'DH-1', '--dry-run']);
+  fs.renameSync(remote, `${remote}.away`); // a fetch would now say that the remote is missing
+  for (const args of [['lesson', 'Weigh the tea first.', '--task', 'DH-1'], ['claim', 'DH-1'], ['record', 'DH-1', 'verify', '--file', 'verify.json']]) refuses(args);
+  fs.renameSync(`${remote}.away`, remote);
+  assert.equal(tip(), before);
+  assert.deepEqual(rows(project, env).map((r) => r.stage), ['READY'], 'reads go on');
 });

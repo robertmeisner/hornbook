@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { task } from './backlog-helpers.mjs';
+import { git, task } from './backlog-helpers.mjs';
 import { said } from './ui-fun-fixture.mjs';
 import { until } from './ui-page-helpers.mjs';
 import { addressOf, onMain, openPages, shared } from './ui-remote-fixture.mjs';
-import { fetchBacklog, fetchBeside } from '../src/ui-remote-git.mjs';
+import { fetchBacklog, fetchBeside, storeOf } from '../src/ui-remote-git.mjs';
 
 const fetches = (project, beside) => (beside ? fetchBeside(project, beside.code) : fetchBacklog(project));
 // The page's fetch, counted: `held(project)` says which project's fetches wait until `release()` or the page's stop.
@@ -46,6 +46,31 @@ test('new work and a new commit on main show without a restart, and a reading th
 
   fs.renameSync(`${remote}.away`, remote);
   await page.sees(`/p/${key}/workflows`, (html) => { page.tick(); return !words.test(said(html)); }, 'the next good reading');
+});
+
+test('a store that an earlier start left without a work tree is read again', async (t) => {
+  const { root, remote } = shared(), address = addressOf(remote), dir = storeOf(address);
+  await fetchBacklog({ dir, address });
+  git(dir, 'config', 'core.bare', 'true'); // as Git for Windows made it from a folder written with backslashes
+  const page = await openPages(t, { remotes: [address, addressOf(path.join(root, 'gone.git'))] }), [key] = page.keys;
+  assert.match(await page.body(`/p/${key}/tasks?layout=list`), /DH-3 Order form/);
+});
+
+test('a start that finds an earlier backlog but no remote says that the runs could not be read, not that they are being read', async (t) => {
+  const { remote } = shared(), address = addressOf(remote);
+  await fetchBacklog({ dir: storeOf(address), address }); // and hb ui ended before it read the runs and the documents
+  fs.renameSync(remote, `${remote}.away`);
+  const page = await openPages(t, { remotes: [address] }), [key] = page.keys;
+  await page.started();
+  await page.sees(`/p/${key}/workflows`, (html) => /The last reading failed/.test(said(html)), 'the failed reading');
+  for (const at of ['workflows', 'metrics', 'task/DH-1']) {
+    const text = await page.body(`/p/${key}/${at}`);
+    assert.match(text, /The recorded runs could not be read\./, at);
+    assert.doesNotMatch(text, /still being read/, at);
+  }
+  const docs = await page.body(`/p/${key}/docs`);
+  assert.match(docs, /Git could not fetch the documents of the default branch\./);
+  assert.doesNotMatch(docs, /still being read/);
 });
 
 test('readings go on for five minutes after the last look, rest then, and a new look asks again at once', async (t) => {

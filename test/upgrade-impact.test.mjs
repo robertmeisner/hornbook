@@ -16,6 +16,7 @@ import { compareTasks, deriveFacts } from '../src/upgrade-findings.mjs';
 import { checkLedger, ledgerInputs } from '../src/upgrade.mjs';
 import { runRoute } from '../src/archon.mjs';
 import { snapshotDir } from '../src/resolve.mjs';
+import { RELEASE_LOCK } from '../src/names.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const shipped = path.join(root, 'components/backlog');
@@ -529,4 +530,10 @@ test('the offline selection honors disabled components and the exact cached Git 
   commitSetup(p);
   const installed = await previewUpgrade(p);
   assert.deepEqual([installed.status, installed.active?.id, installed.active?.sourceRevision], ['agreement', pinned.id, commit], installed.reason);
+  // The lock only names the source: one that cannot be read leaves that unknown and the comparison as it was.
+  for (const broken of ['', 'null', '{"components":{"other":null}}']) {
+    fs.writeFileSync(path.join(releasePath(p, pinned.id), RELEASE_LOCK), broken);
+    const unknown = await previewUpgrade(p);
+    assert.deepEqual([unknown.status, unknown.active?.sourceRevision], ['agreement', null], `${broken}: ${unknown.reason}`);
+  }
 });

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runSync } from '../components/backlog/task.mjs';
 import { setField } from '../components/backlog/lib/format.mjs';
 import { gitVersion } from '../src/git-version.mjs';
@@ -33,9 +33,10 @@ function freshProject() {
 // file in objects/ can vanish while snapshot() copies the repository (ENOENT from cpSync).
 const quiet = (dir) => { git(dir, 'config', 'maintenance.auto', 'false'); git(dir, 'config', 'receive.autoGc', 'false'); };
 
-export function clone(root, remote, name) {
+export function clone(root, remote, name, options = []) {
   const dir = path.join(root, name);
-  git(root, 'clone', '-q', remote, dir);
+  // git takes --depth only from a URL, never from a plain local path.
+  git(root, 'clone', '-q', ...options, options.length ? pathToFileURL(remote).href : remote, dir);
   git(dir, 'config', 'user.name', 'tester');
   git(dir, 'config', 'user.email', 'tester@example.com');
   git(dir, 'config', 'core.autocrlf', 'false');

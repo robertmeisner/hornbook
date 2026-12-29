@@ -312,7 +312,7 @@ test('direct --preflight names, for each task, whether the actor may record it a
   assert.match(ask([]).stderr, /usage: direct --preflight <id>\.\.\./);
 
   // The record of the same tasks agrees: what preflight calls open is what it refuses, and it takes the rest.
-  const q = project(14);
+  const q = project(15);
   const agree = (ids, gaps, ranges = {}) => {
     const asked = JSON.parse(runSync(['direct', '--preflight', ...ids, '--json', '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout).tasks;
     const recorded = direct(q, ['--from', q.from(ids.map((id) => ranges[id] ?? line(q, Number(id.slice(3)))))]);
@@ -345,6 +345,10 @@ test('direct --preflight names, for each task, whether the actor may record it a
   needs('DH-6', 'DH-7');
   needs('DH-8', 'DH-6');
   agree(['DH-6', 'DH-8'], { 'DH-6': /dependency DH-7 is in a cycle/, 'DH-8': /dependency DH-6 is in a cycle/ });
+  // A parent whose children are all closed delivered nothing, so whoever waits for it still waits.
+  needs('DH-8', '');
+  task(q.project, ['close', 'DH-8', '--kind', 'obsolete', '--reason', 'not needed'], { as: PO });
+  agree(['DH-6'], { 'DH-6': /dependency DH-7 is CLOSED/ });
   link(q.project, 'DH-11', 'DH-10');
   link(q.project, 'DH-12', 'DH-10');
   needs('DH-9', 'DH-10');
@@ -357,6 +361,11 @@ test('direct --preflight names, for each task, whether the actor may record it a
   q.review('DH-13', 14, PO, settles);
   assert.match(runSync(['direct', '--preflight', 'DH-13', '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout, /open: unadjudicated material findings \S+#B1/);
   q.review('DH-13', 14, 'claude:second', settles);
+  // It names the range it judged the findings for, since the record may be given another one.
+  const judged = runSync(['direct', '--preflight', 'DH-5', 'DH-13', '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout.split('\n').filter((l) => l.includes('findings judged'));
+  assert.deepEqual(judged.map((l) => l.includes(`${q.commits[12].slice(0, 12)}..${q.commits[14].slice(0, 12)}`)), [true], judged.join('\n'));
+  assert.deepEqual(JSON.parse(runSync(['direct', '--preflight', 'DH-7', 'DH-13', '--json', '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout).tasks.map((t) => t.judged),
+    [null, { base: q.commits[12], head: q.commits[14] }]);
   agree(['DH-13'], null, delivered);
   // A defect accepted under a claim that was given back unfinished, which no review has called repaired.
   makeReady(q.project, 'DH-14');
@@ -367,6 +376,12 @@ test('direct --preflight names, for each task, whether the actor may record it a
   task(q.project, ['release', 'DH-14', '--reason', 'reassigned'], { as: 'claude:coord' });
   q.review('DH-14', 14, 'claude:second');
   agree(['DH-14'], { 'DH-14': new RegExp(`accepted findings need independent repair evidence: ${kept}#B1`) });
+  // Once an independent review of the delivered range confirms the repair, the record is taken and nobody is told it waits.
+  q.review('DH-14', 15, 'claude:third', { base: q.commits[13], coverage: [{ receipt: kept, finding: 'B1', result: 'resolved' }] });
+  agree(['DH-14'], null, { 'DH-14': `DH-14 ${q.commits[13]} ${q.commits[15]} ${BUILDER}` });
+  const after = read(q, ['status', 'DH-14', '--json']);
+  assert.deepEqual([after.stage, after.open.owed, after.actionable.blockers.filter((b) => b.message.includes(kept))], ['ACCEPTANCE', [], []]);
+  assert.ok(!read(q, ['status', 'DH-14']).includes(`${kept}#B1`));
   // With no PO and no owner recorded, nobody is named and nobody can be asked.
   refine(q.project, 'DH-6', OWNER, { po: '', owner: '' });
   const nobody = runSync(['direct', '--preflight', 'DH-6', '--as', 'human:nobody'], { project: q.project, cwd: q.project, env: ENV }).stdout;

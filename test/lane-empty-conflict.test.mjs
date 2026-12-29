@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { git, task } from './backlog-helpers.mjs';
-import { laneDrop, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
+import { laneCheck, laneDrop, laneLand, lanePrep, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import { COORD, fixture, message } from './lane-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
@@ -70,14 +70,16 @@ test('a new lane that every task was left out of names its inspection, its drop 
   assert.match(refusals[0], /DH-99[^]*stays open.*hb lane drop/);
   assert.equal(refusals[1], refusals[0], 'the same words the second time, so the pump says them once');
   assert.match(laneStatus(p.project).next, /^hb lane prep <task>\.\.\. \(.*hb lane drop/);
+  for (const refused of [() => laneCheck(p.project), () => laneLand(p.project, { actor: COORD }), () => laneRefresh(p.project)]) assert.match(message(refused), /the lane holds no task.*hb lane drop/);
   assert.equal(laneDrop(p.project).ok, true);
 
   // A lane that carries a bootstrap suffix takes no other task, so none is offered.
   const single = lanePrep(p.project, ['DH-3'], { bootstrapSuffix: '[skip ci]' });
   assert.equal(single.createdEmpty, true);
   assert.match(single.lines.at(-1), /hb lane drop/);
-  assert.match(laneStatus(p.project).next, /^hb lane drop/);
-  for (const said of [single.lines.at(-1), laneStatus(p.project).next]) assert.doesNotMatch(said, /hb lane prep/);
+  // The lane is saved empty before its first task is merged, so a prep still at work reads the same: it is waited for.
+  assert.match(laneStatus(p.project).next, /^hb lane drop, once no hb lane prep is running/);
+  for (const said of [single.lines.at(-1), laneStatus(p.project).next]) assert.doesNotMatch(said, /hb lane prep </);
   assert.equal(laneDrop(p.project).ok, true);
 
   // A split whose kept task has left VERIFY since builds an empty lane, after which nothing lands.

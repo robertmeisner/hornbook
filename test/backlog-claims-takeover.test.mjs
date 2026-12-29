@@ -36,7 +36,7 @@ describe('backlog claims', () => {
   });
 
   test('release allows a takeover that continues on the same task branch and baseline', () => {
-    const { project } = fixtures.claimed();
+    const { root, remote, project } = fixtures.claimed();
     const baseline = task(project, ['status', 'DH-1', '--json']).batchBaseline;
     const { head, receipt, refs } = defects(project);
     assert.match(task(project, ['release', 'DH-1', '--reason', 'x'], { as: 'codex:w9', fail: true }), /may not release/);
@@ -67,6 +67,10 @@ describe('backlog claims', () => {
     commitOnTaskBranch(project, 'DH-1');
     assert.throws(() => approval(project, receipt, 'resolved', { as: 'codex:w1' }), /repair evidence must be independent of the implementer/);
     assert.deepEqual(owed(project), refs);
+    // A clone with cut-off history does not hold the reviewed commit, cannot tell where it went, and keeps the defect.
+    const cut = clone(root, remote, 'cut', ['--depth=1', '--no-single-branch']);
+    assert.throws(() => git(cut, 'cat-file', '-e', head));
+    assert.deepEqual([status(cut).stage, owed(cut)], ['REVIEW', refs]);
     approval(project, receipt, 'resolved');
     assert.deepEqual([status(project).stage, owed(project), target()], ['VERIFY', [], []]);
     // The latest independent word counts, so a recheck that still sees the defect opens it again.
@@ -135,22 +139,25 @@ describe('backlog claims', () => {
     claimAgain(old.project);
     approval(old.project);
     assert.equal(status(old.project).stage, 'VERIFY');
-    // The branch starts over without the reviewed commit, on an integration branch that stood still or moved.
-    for (const moved of [false, true]) {
+    // The branch starts over without the reviewed commit, on an integration branch that stood still or moved, or only once
+    // the next worker holds the claim, which then names no missing commit.
+    for (const when of ['before the claim', 'before the claim, main moved', 'after the claim']) {
       const { project: p } = fixtures.claimed();
       defects(p);
-      git(p, 'push', '-q', '--force', 'origin', 'origin/main:refs/heads/hb/task/DH-1');
-      if (moved) {
+      const startOver = () => git(p, 'push', '-q', '--force', 'origin', 'origin/main:refs/heads/hb/task/DH-1');
+      if (when !== 'after the claim') startOver();
+      if (when.endsWith('main moved')) {
         git(p, 'checkout', '-q', '-B', 'move-main', 'origin/main');
         git(p, 'commit', '-q', '--allow-empty', '-m', 'main moves on');
         git(p, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
       }
       release(p);
       claimAgain(p);
-      assert.deepEqual(owed(p), [], `moved: ${moved}`);
+      if (when === 'after the claim') startOver();
+      assert.deepEqual(owed(p), [], when);
       advance(p, 'DH-1', 'DONE');
       release(p);
-      assert.equal(status(p).stage, 'DONE', 'its finished work stays finished');
+      assert.equal(status(p).stage, 'DONE', `its finished work stays finished: ${when}`);
     }
   });
 

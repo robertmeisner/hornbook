@@ -1609,3 +1609,26 @@ test('DH-2959: what failed or was cancelled in the last 24 hours stands in one l
   assert.deepEqual(Object.keys(listed((await get(href)).body)), [ID(1)]);
   assert.match((await get('/p/shop/workflows')).body, /<a [^>]*href="\/p\/shop\/workflows\?ended=failed"/, 'the list has the choice');
 });
+
+test('DH-3077: the Workflows page of a project worked on from another computer starts with that line, and one link opens the runs of this computer', async (t) => {
+  const time = clock(), shop = folder('shop', time, { tasks: [taskRow('DH-90', 'Old work', 'CLOSED')] }), bare = folder('bare', time);
+  shop.elsewhere();
+  bare.elsewhere();
+  fs.rmSync(statePath(bare.dir, 'runs.jsonl'));
+  const { get } = await serve(t, time, [shop, bare], { fetchNewest: async () => { throw new Error('offline'); } });
+  const OFF = /^Workflows \? The backlog was read 1 d 0 h ago\. Runs and landings are switched off in remote mode/, content = (body) => said(/<main[\s\S]*<\/main>/.exec(body)[0]);
+  const links = (body) => [...body.matchAll(/<a href="([^"]*)">(\d+ runs? of this computer[^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
+  const { body } = await get('/p/shop/workflows');
+  assert.match(content(body), OFF);
+  assert.match(body, /<a [^>]*href="\/p\/shop\/workflows"[^>]*>(?:(?!<\/a>)[\s\S])*class="nav-cue off"/, 'the menu marks the entry');
+  assert.ok(!body.includes(ID(90)), 'no run of this computer by itself');
+  assert.equal(links(body).length, 1);
+  const [[href, words]] = links(body);
+  assert.match(words, /^1 run of this computer, the last on .*7 Dec/);
+  const { body: list } = await get(href);
+  assert.ok(list.includes(`/p/shop/workflows/run/${ID(90)}`), 'the link opens the list as it was');
+  assert.match(said(list), /The list below holds the runs of this computer\./);
+  const without = (await get('/p/bare/workflows')).body;
+  assert.match(content(without), OFF);
+  assert.deepEqual(links(without), [], 'without a run here there is no link');
+});

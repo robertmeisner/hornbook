@@ -186,7 +186,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // What changed and the reading list, with at most `cap` characters of changed text; nothing without a plan.
     const screen = (cap) => {
       if (plan?.change) {
-        const { lines: rest, read } = startScreen(plan.change, { required, pathOf, hbChanged: !!before && before.hb !== me, cap });
+        const { lines: rest, read } = startScreen(plan.change, { required, pathOf, hbChanged: !!before && before.hb !== me, newActor: !!before && before.actor !== opts.as, cap });
         return { read, lines: [before ? `what changed since ${before.release}, which this session knew${plan.change.noSnapshot ? " (the project's history holds no install record of it, so all of it counts as new)" : ''}:` : `this session has not run hb start in this project, so release ${active.release} is all new to it:`, ...rest] };
       }
       const list = plan ? [...new Set(['hb-guide', ...required])].map(pathOf).filter(Boolean) : [];

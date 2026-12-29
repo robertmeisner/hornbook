@@ -9,7 +9,7 @@ import test from 'node:test';
 import { changesText, hbId, releaseChanges, startChanges, startScreen, thisHb } from '../src/changes.mjs';
 import { markOriented } from '../src/session.mjs';
 import { activate, readActive } from '../src/project.mjs';
-import { hashFile, treeHash, walk } from '../src/util.mjs';
+import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
 import { fixtures, task } from './backlog-helpers.mjs';
 import { noHbPath } from './path-tools.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -43,7 +43,8 @@ const envOf = (tree, home = tmp('home')) => {
 const hbIn = (project, env) => (...args) => spawnSync(process.execPath, [HB, ...args, '--no-fetch', '--project', project], { encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
 const gitIn = (cwd) => (...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 
-const GUIDE = (release, body = 'Guide body.\n') => `- Release: ${release}\n- Lock fingerprint: ${HASH('a')}\n- Builder version: 0.8.0\n${body}`;
+// As the generated guide has it: the header, and a Components line whose hash moves with every release.
+const GUIDE = (release, body = 'Guide body.\n') => `- Release: ${release}\n- Lock fingerprint: ${HASH('a')}\n- Builder version: 0.8.0\n${body}\n### Components\n\n- \`delivery\`: plugin, version local-${sha256(release).slice(0, 12)}, enabled.\n`;
 const WORKFLOW = (release, prompt, extra = '') => `name: hornbook-task\nnodes:\n  - id: provenance # hb:gate\n    bash: |\n      node gate.mjs verify ${release} ${HASH(release.endsWith('1.0.0') ? 'b' : 'c')}\n  - id: implement\n    prompt: |\n      ${prompt}\n      More of the prompt.\n${extra}`;
 const HOOKS = (extra = {}) => JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs'] }] }], ...extra } });
 const PLUGIN = { '.claude/skills/hb-core/.claude-plugin/plugin.json': '{}', '.claude/skills/hb-delivery/.claude-plugin/plugin.json': '{}' };
@@ -112,7 +113,7 @@ test('a release that changed a skill and a policy rule: each changed file with i
   assert.match(rest, /\n--- \.claude\/skills\/hb-delivery\/skills\/hb-coordinator\/SKILL\.md\nDuty two, changed\.\n/);
   assert.equal(rest.includes('--- .agents/skills/hb-coordinator'), false);
   assert.equal(rest.split(`${READ}\n`)[0].includes('Duty one.'), false);
-  // Only the generated header of the guide moved, so none of its lines is printed.
+  // Only the generated header and a component's hash moved in the guide, so none of its lines is printed.
   assert.equal(rest.includes('Lock fingerprint'), false);
   assert.equal(rest.includes('--- .claude/skills/hb-guide'), false);
   // The list is the last thing, numbered, without a duplicate; the changed files first, and no file that did not change.
@@ -124,8 +125,8 @@ test('a release that changed a skill and a policy rule: each changed file with i
   assert.deepEqual(list.map((l) => l.split('.')[0]), ['1', '2', '3', '4']);
   // The command help is no file: a line above the list names it, and `hb help` too when the hb changed since the mark.
   const above = (text) => text.split(`\n${READ}\n`)[0].split('\n').at(-1);
-  assert.match(above(res.stdout), /^commands changed.*: hb task help$/);
-  assert.match(above(run('claude:coord', { hb: '0.0.1 (old)' }).stdout), /^commands changed.*: hb task help, hb help$/);
+  assert.match(above(res.stdout), /^commands may have changed.*: hb task help$/);
+  assert.match(above(run('claude:coord', { hb: '0.0.1 (old)' }).stdout), /^commands may have changed.*: hb task help, hb help$/);
   // The coordinator's skill is in the list, so its rules are not printed as a role card too.
   assert.doesNotMatch(res.stdout, /role card:|\n--- hb-coordinator \(/);
 });
@@ -205,6 +206,35 @@ test('a coordinator and an implementer see the workflow step, the usage line and
     assert.ok(list.includes('.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), actor);
     assert.equal(list.some((l) => l.includes('/hb-guide/')), false, actor);
   }
+});
+
+test('a session that acted under another name before also gets the unchanged skills of its new roles, once and not as a card', () => {
+  const both = { ...FIRST, ...skillBoth('hb-owner', 'Owner duty.\n') };
+  const moved = twoReleases(both, { ...both, '.claude/skills/hb-core/policy.md': SECOND['.claude/skills/hb-core/policy.md'] });
+  const start = (before) => {
+    const env = envOf(agentTree);
+    markOriented(AGENT, { project: moved, hb: hbId(thisHb()), release: R1, actor: before, env });
+    const res = hbIn(moved, env)('start', '--as', 'claude:coord');
+    assert.equal(res.status, 0, res.stderr);
+    return { out: res.stdout, list: listOf(res.stdout).map((l) => l.replace(/^\d+\. /, '')) };
+  };
+  const policy = '.claude/skills/hb-core/policy.md', same = start('claude:coord'), other = start('claude:else');
+  assert.deepEqual(same.list, [policy]);
+  assert.match(same.out, /\n--- hb-coordinator \(/, 'the same actor gets the rules as a card');
+  assert.deepEqual(other.list, [policy, '.claude/skills/hb-delivery/skills/hb-coordinator/SKILL.md']);
+  assert.doesNotMatch(other.out, /role card:|\n--- hb-coordinator \(/);
+});
+
+test('a skill the release took out, and a file it took out of a skill, has one line each, so the closing line is true', () => {
+  const coordinator = (rel) => Object.fromEntries(['.claude/skills/hb-delivery/skills', '.agents/skills'].map((dir) => [`${dir}/hb-coordinator/${rel}`, 'Old page.\n']));
+  const { '.claude/skills/hb-delivery/skills/hb-testing/SKILL.md': none, '.agents/skills/hb-testing/SKILL.md': nor, ...left } = FIRST;
+  const smaller = twoReleases({ ...FIRST, ...coordinator('old.md') }, left);
+  const env = envOf(agentTree);
+  marked(env, smaller, R1);
+  const res = hbIn(smaller, env)('start', '--as', 'claude:coord');
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(res.stdout.match(/^ {2}removed: .*$/gm), ['  removed: hb-testing', '  removed: hb-coordinator/old.md']);
+  assert.match(res.stdout, /\nno file has to be read in full now: what changed is printed above\n$/);
 });
 
 test('the changed block never exceeds the cap: printing stops at the first file that does not fit and the rest are listed by path', () => {

@@ -156,7 +156,7 @@ const TEXT_READERS = [
   [/^(?:AGENTS\.md|LICENSE|docs\/designs\/DH-2-backlog\.md|docs\/incidents\/2026-11-08-builds-stopped-finishing\.md)$/, 'guide-links'],
   [/^docs\/assets\/(?:hero\.png|logo\.png|prompts\.md|readme-architecture\.svg|readme-workflow\.svg|social-preview\.png)$/, 'guide-links'],
   // DH-1536: the README's pictures, which readme-graphics regenerates and readme-shape requires, with their DH-1652 narrow drawings.
-  [/^docs\/assets\/readme-(?:how-it-works|before-after|hb-ui)(?:-narrow)?\.svg$/, 'guide-links readme-quickstart readme-shape'],
+  [/^docs\/assets\/readme-(?:how-it-works|before-after)(?:-narrow)?\.svg$/, 'guide-links readme-quickstart readme-shape'],
   [/^docs\/assets\/readme-(?:architecture|workflow)\.svg$/, 'readme-quickstart'],
   ['scripts/readme-graphics.mjs', 'readme-quickstart'],
   [/^components\/delivery\/skills\/(?:hb-delivery\/(?:backlog|board|coordinator-playbook)\.md|hb-testing\/SKILL\.md)$/, 'guide-links'],
@@ -194,6 +194,7 @@ const TEXT_READERS = [
   [/^src\/ui-[^/]+\.mjs$/, 'ui-own-runs ui-run-header ui-shared-parts ui-theme ui-view-styles'],
   ['docs/guide/ui-tasks.md', 'ui-connections'],
   ['SECURITY.md', 'dh-1029-security-md'],
+  [/^site\/img\//, 'guide-links readme-shape'], // the README and the guide show the website's pictures of the app
   // DH-2656: site reads the publishing workflow and runs the page's own check, importing neither; it also compares the page with the README, above.
   [/^(?:site\/|docs\/site\/|\.github\/workflows\/pages\.yml$)/, 'site'],
   [/^src\/(?:ui-shell\.mjs|ui-assets\/trails-dark\.webp)$/, 'site'], // the page wears the Dark theme and its photo

@@ -1,18 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { guardWorkflowGitContext } from '../components/backlog/lib/remotes.mjs';
+import { configEnv } from '../components/backlog/lib/ledger.mjs';
 import { builderRoot } from './identity.mjs';
 import { prospectiveRealpath } from './names.mjs';
 import { git, run, storeDir } from './util.mjs';
 import { withConfigEntry } from './git-longpaths.mjs';
 
-// Git for Windows registers these drivers for the system, and git lfs install for a person, even where no project
-// selects them. Check the attribute sources before status or diff can use a driver. Keep Git's route and identity settings.
+const documentRule = 'attribute diff=astextplain';
+// The readers compare the pointer text of an LFS file, so a preview needs none of these commands. Git runs no empty one.
+const lfsOff = [['filter.lfs.clean', ''], ['filter.lfs.smudge', ''], ['filter.lfs.process', ''], ['filter.lfs.required', 'false']];
+
+// `setting` is the name the person reads in the reason, never a value.
+const decline = setting => { throw Object.assign(new Error(), { setting }); };
+// The middle of a key can be an address or a path, so only a plain name is shown.
+const keyName = key => key.replace(/\.(.*)\./s, (all, name) => /^[\w.-]+$/.test(name) ? all : '.*.');
+
+// Git for Windows registers the document converter for the system, even where no project selects it. Check the
+// attribute sources before status or diff can use it. Keep Git's route and identity settings.
 function checkAttributes(cwd, conversions) {
   const top = git(cwd, 'rev-parse', '--show-toplevel');
   if (!top.ok && /not a git repository/.test(top.stderr)) return;
-  if (!top.ok || process.env.GIT_ATTR_SOURCE || process.env.GIT_LITERAL_PATHSPECS) throw new Error();
+  if (!top.ok) throw new Error();
+  for (const name of ['GIT_ATTR_SOURCE', 'GIT_LITERAL_PATHSPECS']) if (process.env[name]) decline(name);
   const root = top.stdout.replace(/\r?\n$/, '');
   const read = (...args) => {
     const r = git(root, ...args);
@@ -20,7 +30,7 @@ function checkAttributes(cwd, conversions) {
     return r.stdout.replace(/\r?\n$/, '');
   };
   const check = text => {
-    if (/diff=astextplain|filter=lfs/i.test(text)) throw new Error();
+    if (/diff=astextplain/i.test(text)) decline(documentRule);
   };
   const file = (name, system = false) => {
     const target = path.resolve(root, name);
@@ -29,12 +39,18 @@ function checkAttributes(cwd, conversions) {
     if (!stat.isFile()) throw new Error();
     const text = fs.readFileSync(target, 'utf8');
     if (!system || !/diff=astextplain/i.test(text)) return check(text);
-    // Only isolate a system file made entirely of the Windows document rules. Other attributes
+    // Only isolate a system file made entirely of the Windows document rules and LFS lines. Other attributes
     // could affect the patch even when no document changed.
     for (const line of text.split('\n').map(s => s.trim())) {
-      if (!line || line.startsWith('#')) continue;
+      if (!line || line.startsWith('#') || /^\S+(?=.*\sfilter=lfs)(\s+((filter|diff|merge)=lfs|-text))+$/.test(line)) continue;
       const rule = /^(\*\.[a-z0-9]+)\s+diff=astextplain$/i.exec(line);
-      if (!rule) throw new Error();
+      if (!rule) {
+        const attributes = line.replace(/^("(\\.|[^"\\])*"|\S+)\s*/, '').split(/\s+/);
+        const other = attributes.find(a => !/^diff=astextplain$/i.test(a));
+        if (!other) decline(documentRule);
+        const name = /^[-!]?([\w.-]+)(=|$)/.exec(other)?.[1];
+        decline(name && 'attribute ' + name);
+      }
       conversions.add(':(glob,icase)**/' + rule[1].toLowerCase());
     }
   };
@@ -55,18 +71,21 @@ export function checkConversions(project, conversions, patches) {
   if (!patches?.size) return;
   const result = run('git', ['diff-tree', '--stdin', '-r', '--name-only', '--no-commit-id', '--no-renames',
     '--no-textconv', '--no-ext-diff', '--', ...conversions], { cwd: project, input: [...patches].join('\n') + '\n' });
-  if (result.stdout || result.stderr) throw new Error();
+  if (result.stderr) throw new Error();
+  if (result.stdout) decline(documentRule);
 }
 
 // The readers load asynchronously and start Git themselves. Keep the restrictions until both finish.
 export async function previewGit(project, action) {
-  guardWorkflowGitContext(process.env);
-  if (['GIT_EXTERNAL_DIFF', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_REPLACE_REF_BASE', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE'].some(k => process.env[k] !== undefined)) throw new Error();
-  if (/core\.fsmonitor|log\.showsignature/i.test(process.env.GIT_CONFIG_PARAMETERS ?? '')) throw new Error();
+  const variable = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_EXTERNAL_DIFF', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_REPLACE_REF_BASE', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE'].find(k => process.env[k] !== undefined);
+  const inherited = /core\.fsmonitor|log\.showsignature/i.exec(process.env.GIT_CONFIG_PARAMETERS ?? '')?.[0];
+  if (variable ?? inherited) decline(variable ?? inherited);
   let env = { LC_ALL: 'C', GIT_CONFIG_COUNT: process.env.GIT_CONFIG_COUNT ?? '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '',
     GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1', GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRACE2_PERF: '0' };
   for (const k of Object.keys(process.env)) if (/^GIT_TRACE/i.test(k)) env[k] = '0';
   for (const key of ['core.fsmonitor', 'log.showSignature', 'maintenance.auto', 'submodule.recurse']) env = withConfigEntry(env, key, 'false');
+  // These outrank every other place the commands can stand, an inherited git -c too.
+  env = configEnv({ ...env, GIT_CONFIG_PARAMETERS: process.env.GIT_CONFIG_PARAMETERS }, lfsOff);
   const saved = new Map(Object.keys(env).map(k => [k, process.env[k]]));
   Object.assign(process.env, env);
   try {
@@ -80,11 +99,11 @@ export async function previewGit(project, action) {
       let drivers = false;
       for (let i = 0; i < pairs.length - 1; i += 2) {
         const key = pairs[i + 1];
-        if (/^(system|global)$/.test(pairs[i]) && /^(diff\.astextplain\.textconv|filter\.lfs\.(clean|process|smudge))$/.test(key)) drivers = true;
-        else if (/^(diff\.(external|.+\.(command|textconv))|merge\..+\.driver|filter\..+\.(clean|process|smudge)|remote\..*\.promisor|extensions\.partialclone)$/is.test(key)) throw new Error();
+        if (/^(system|global)$/.test(pairs[i]) && key === 'diff.astextplain.textconv') drivers = true;
+        else if (!lfsOff.some(([off]) => off === key) && /^(diff\.(external|.+\.(command|textconv))|merge\..+\.driver|filter\..+\.(clean|process|smudge)|remote\..*\.promisor|extensions\.partialclone)$/is.test(key)) decline(keyName(key));
       }
       if (drivers) {
-        if (pairs.includes('attr.tree') || pairs.includes('merge.renormalize')) throw new Error();
+        for (const key of ['attr.tree', 'merge.renormalize']) if (pairs.includes(key)) decline(key);
         checkAttributes(cwd, conversions);
       }
     }

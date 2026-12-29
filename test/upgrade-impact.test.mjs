@@ -14,6 +14,7 @@ import { hostRelease } from '../src/host.mjs';
 import { formatImpact, previewUpgrade } from '../src/upgrade-impact.mjs';
 import { compareTasks, deriveFacts } from '../src/upgrade-findings.mjs';
 import { checkLedger, ledgerInputs } from '../src/upgrade.mjs';
+import { previewGit } from '../src/upgrade-preview-git.mjs';
 import { runRoute } from '../src/archon.mjs';
 import { snapshotDir } from '../src/resolve.mjs';
 import { RELEASE_LOCK } from '../src/names.mjs';
@@ -21,6 +22,7 @@ import { RELEASE_LOCK } from '../src/names.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const shipped = path.join(root, 'components/backlog');
 const marker = 'PRIVATE_MARK';
+const declined = 'unsafe or unavailable local Git configuration: ';
 const local = (kind, dir) => ({ kind, source: { type: 'local', path: dir } });
 function manifest(p, version, reader = shipped) {
   writeJson(path.join(p, 'harness.json'), {
@@ -241,24 +243,69 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   const documents = '# System document conversions\n*.doc diff=astextplain\n*.DOC diff=astextplain\n*.docx diff=astextplain\n';
   fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents);
   assert.deepEqual(withDrivers(), result);
+  // LFS changes nothing, wherever its line stands. The line also matches the .txt file of the compared patch,
+  // which the document rule for *.txt below shows.
+  const lfs = '* filter=lfs diff=lfs merge=lfs -text\n';
+  const attributes = path.join(p, '.gitattributes'), info = path.join(p, '.git/info/attributes');
+  fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents + lfs);
+  fs.writeFileSync(info, lfs);
+  assert.deepEqual(withDrivers(), result);
+  fs.unlinkSync(info);
+  fs.writeFileSync(attributes, lfs);
+  assert.deepEqual(withDrivers(0, personal), result);
+  git(p, 'add', '-f', '.gitattributes');
+  fs.unlinkSync(attributes);
+  assert.deepEqual(withDrivers(0, personal), result);
+  git(p, 'rm', '-q', '--cached', '.gitattributes');
+  // What git lfs install --local writes. Renormalizing matters only beside a registered document converter.
+  fs.writeFileSync(attributes, lfs);
+  for (const key of ['clean', 'smudge', 'process']) git(p, 'config', 'filter.lfs.' + key, helper);
+  git(p, 'config', 'filter.lfs.required', 'true');
+  git(p, 'config', 'merge.renormalize', 'true');
+  assert.deepEqual(withDrivers(0, {}), result);
+  assert.equal(withDrivers(1, personal).reason, declined + 'merge.renormalize');
+  assert.ok(!fs.existsSync(sentinel));
+  // No reader filters a file today; one that did would start no LFS command, not even one given with git -c.
+  const filtered = () => spawnSync('git', ['hash-object', 'harness.json'], { cwd: p, windowsHide: true }).status;
+  const inherited = `'filter.lfs.process=${helper}'`;
+  process.env.GIT_CONFIG_PARAMETERS = inherited;
+  try {
+    assert.equal(await previewGit(p, filtered), 0);
+    assert.ok(!fs.existsSync(sentinel));
+    assert.equal(process.env.GIT_CONFIG_PARAMETERS, inherited);
+    filtered();
+    assert.ok(fs.existsSync(sentinel), 'outside the preview the command runs');
+  } finally {
+    delete process.env.GIT_CONFIG_PARAMETERS;
+  }
+  fs.unlinkSync(sentinel);
+  fs.unlinkSync(attributes);
+  git(p, 'config', '--remove-section', 'filter.lfs');
+  git(p, 'config', '--unset', 'merge.renormalize');
   fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents + '*.txt diff=astextplain\n');
   const converted = withDrivers(1);
-  assert.match(converted.reason, /conversion/);
+  assert.equal(converted.reason, 'cannot rule out system conversion of a compared patch: attribute diff=astextplain');
   assert.equal(converted.changes, null);
   assert.equal(converted.ledger, ledger);
+  fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents + '"my notes" text=auto\n');
+  assert.equal(withDrivers(1).reason, declined + 'attribute text');
   fs.writeFileSync(windows.TEST_SYSTEM_ATTRIBUTES, documents);
   windows.GIT_ATTR_NOSYSTEM = '1';
   assert.deepEqual(withDrivers(), result);
   delete windows.GIT_ATTR_NOSYSTEM;
-  fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=astextplain\n');
-  assert.match(withDrivers(1).reason, /Git configuration/);
-  fs.writeFileSync(path.join(p, '.git/info/attributes'), '* filter=lfs\n');
-  for (const config of [windows, personal]) assert.match(withDrivers(1, config).reason, /Git configuration/);
+  fs.writeFileSync(info, '* diff=astextplain\n');
+  assert.equal(withDrivers(1).reason, declined + 'attribute diff=astextplain');
   git(p, 'config', 'diff.fixture.textconv', helper);
-  fs.writeFileSync(path.join(p, '.git/info/attributes'), '* diff=fixture\n');
-  assert.match(cli(p, ['--preview'], 1), /Git configuration/);
+  fs.writeFileSync(info, '* diff=fixture\n');
+  const named = cli(p, ['--preview'], 1);
+  assert.ok(named.includes('(' + declined + 'diff.fixture.textconv)'), named);
+  assert.doesNotMatch(named, /attempted/, 'the value of the setting stays private');
   assert.ok(!fs.existsSync(sentinel));
   git(p, 'config', '--unset', 'diff.fixture.textconv');
+  // Git can name a remote after its address.
+  git(p, 'config', 'remote.' + sentinel + '.promisor', 'true');
+  assert.equal((await previewUpgrade(p)).reason, declined + 'remote.*.promisor');
+  git(p, 'config', '--remove-section', 'remote.' + sentinel);
   fs.writeFileSync(path.join(p, '.git/shallow'), git(p, 'rev-parse', ledger + '~1') + '\n');
   const truncated = await previewUpgrade(p);
   assert.equal(truncated.status, 'unavailable');
@@ -273,11 +320,10 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   git(p, 'update-ref', '-d', 'refs/heads/hb/backlog');
   assert.equal(JSON.parse(cli(p, ['--preview', '--json'])).status, 'no backlog');
   assert.equal(withDrivers().status, 'no backlog');
-  const attributes = path.join(p, '.gitattributes');
   fs.writeFileSync(attributes, '* diff=astextplain\n');
   git(p, 'add', '-f', '.gitattributes');
   fs.unlinkSync(attributes);
-  assert.match(withDrivers(1).reason, /Git configuration/);
+  assert.equal(withDrivers(1).reason, declined + 'attribute diff=astextplain');
   assert.ok(!fs.existsSync(sentinel));
   const fresh = tmp();
   manifest(fresh, '1.0.0');
@@ -503,7 +549,8 @@ test('CLI refuses incompatible options and unsafe Git evidence without leaking p
   const object = git(p, 'rev-parse', 'origin/hb/backlog:hb.json');
   const file = path.join(p, '.git/objects', object.slice(0, 2), object.slice(2));
   fs.renameSync(file, file + '.absent');
-  assert.equal(JSON.parse(cli(p, args, 1)).status, 'unavailable');
+  assert.equal(JSON.parse(cli(p, args, 1)).reason, declined + 'remote.origin.promisor');
+  for (const name of ['GIT_DIR', 'GIT_EXTERNAL_DIFF']) assert.equal(JSON.parse(cli(p, args, 1, p, { [name]: helper })).reason, declined + name);
   assert.ok(!fs.existsSync(sentinel));
   git(p, 'config', '--unset', 'remote.origin.promisor');
   assert.equal((await previewUpgrade(p)).status, 'unavailable');

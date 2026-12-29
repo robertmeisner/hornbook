@@ -152,8 +152,22 @@ export function assertSetupSteps(s, alias, commit) {
   // hb apply stages nothing itself, so before the staging the step names the commands it lists.
   every(/is not committed yet.*run hb apply and the git add commands it lists, then git commit/i, 'git commit -m "Set up Hornbook"', 'git push',
     /^next: run hb apply and the git add commands it lists$/);
+  // A plain git add leaves out the release folder, which the state folder's own .gitignore hides: the commit alone would
+  // save half a setup, so the step still names the commands, and the report keeps both warnings about the files.
+  git(s.project, 'add', '.');
+  assert.match(said(['doctor']).lines.join('\n'), /run hb apply and the git add commands it lists, then git commit/);
+  const { warnings } = JSON.parse(hb(s, ['doctor', '--json']).stdout);
+  for (const missing of [/^the committed tree \(HEAD\) lacks /, /^Git holds active\.json but not the active release folder/]) assert.equal(warnings.filter((w) => missing.test(w)).length, 1, warnings.join('\n'));
+  assert.ok(hb(s, ['doctor']).stdout.trimEnd().split('\n').every((l) => l.length < 1000), 'the short screen lists no hundred paths');
   commit();
   every(/is committed but not pushed/i, `git push ${alias} main`, 'git commit', new RegExp(`^next: (for ${id}, )?run git push ${alias} main$`));
+  // A task with an integration branch of its own is cut from that one, which has the setup.
+  git(s.project, 'push', '-q', alias, 'main:release');
+  ok(hb(s, ['task', 'new', 'Second task', '--as', COORD]));
+  refine(s.project, 'SHOP-2', COORD, { integration: 'release', baseline: 'release' });
+  task(s.project, ['save', 'SHOP-2'], { as: COORD });
+  makeReady(s.project, 'SHOP-2');
+  for (const args of [['run', 'hornbook-task', '--task', 'SHOP-2', '--preflight', '--as', COORD], ['deliver', 'SHOP-2', '--as', COORD]]) assert.deepEqual(said(args).lines, [], `hb ${args[0]} of a task on another branch`);
   git(s.project, 'push', '-q', alias, 'main');
   for (const args of [...commands.slice(0, 2), [...commands[2], '--preflight']]) assert.deepEqual(said(args).lines, [], `hb ${args[0]} after the push`);
   stopped(['deliver', 'SHOP-99', '--as', COORD], /no task SHOP-99/, new RegExp(`^next: .*hb deliver SHOP-99 --as ${COORD}`));

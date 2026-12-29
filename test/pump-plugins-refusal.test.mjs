@@ -183,6 +183,23 @@ test('a sign-in refusal stops launches, names the sign-in command once and ends 
   assert.deepEqual(p.rows.filter((r) => 'launchResumed' in r).map((r) => r.launchResumed), ['sign-in']);
 });
 
+test('a probe that meets the other refusal ends the first stop, names the second one and still starts nothing', async () => {
+  const signIn = 'Sign in first: Claude Code is signed out; run claude auth login, then run this again. Nothing launched.';
+  const blocks = { 'sign-in': { error: signIn, launchBlocked: 'sign-in' }, 'workflow-plugins': probeRefused() };
+  for (const [was, now, named] of [['sign-in', 'workflow-plugins', /hb trust/], ['workflow-plugins', 'sign-in', /claude auth login/]]) {
+    const p = fake({ ready: ['DH-1'], refining: ['DH-5'], answer: () => blocks[was] });
+    await p.cycle({ builds: 1, grooms: 0 });
+    p.state.probe = () => blocks[now];
+    const next = await p.cycle({ builds: 1 });
+    assert.deepEqual(next.calls, ['probe hornbook-task DH-1 receipt-DH-1'], next.lines.join('\n'));
+    assert.equal(next.lines.filter((l) => l.startsWith(NEEDS) && named.test(l)).length, 1, next.lines.join('\n'));
+    assert.ok(!next.lines.some((l) => l.startsWith('launches resume')), next.lines.join('\n'));
+    // hb brief reads the last of these rows, so it names the refusal that stands now.
+    assert.deepEqual(p.rows.map((r) => r.launchBlocked ?? `ended ${r.launchResumed}`), [was, `ended ${was}`, now]);
+    assert.deepEqual((await p.cycle({ builds: 1 })).lines.filter((l) => l.startsWith(NEEDS)), []);
+  }
+});
+
 test('other refusals keep their line', async () => {
   const p = fake({ refining: ['DH-5'], answer: (workflow, task) => (task === 'DH-5' ? otherRefusal() : { run: `run-${task}` }) });
   const first = await p.cycle();

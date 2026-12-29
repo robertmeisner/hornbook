@@ -203,6 +203,10 @@ test('DH-3065: the stop for approval prints at most 25 lines and ends with what 
   assert.equal(all.status.id, 'DH-1');
   assert.deepEqual(Object.keys(answer), Object.keys(all).filter((k) => k !== 'status'));
   assert.deepEqual([answer.sections, answer.nextAction], [all.sections, all.nextAction]);
+  // Where the goal fit is required, a batch that built nothing ends with that command, not with the reason for it.
+  task(f.project, ['set', 'goalFit', 'required', '--channel', 'test'], { as: 'human:owner' });
+  const batch = deliverRefined(f, 'DH-2', '--batch');
+  assert.match(lastTwo(batch)[1], /^next: for DH-1, .*: hb task goal-fit DH-1 yes\|partly\|no "<reason>" --as claude:coord$/, batch.stderr);
 });
 
 test('DH-3065: every other stop ends with its outcome and its first command, or with who acts', () => {
@@ -213,6 +217,12 @@ test('DH-3065: every other stop ends with its outcome and its first command, or 
     ['hb: DH-1 can take the fast lane, if you confirm it', 'next: inspect each criterion, then confirm with hb task fast-lane DH-1 --reason "a, b; c. d" --as codex:worker']);
   assert.deepEqual(stop('hb run --check r1 --as codex:worker; hb run --check r2 --as codex:worker'), ['hb: blocked: why it stopped', 'next: run hb run --check r1 --as codex:worker']);
   assert.equal(stop('run git push origin main, then run hb deliver DH-1 --as codex:worker again')[1], 'next: run git push origin main');
+  // An explanation in brackets belongs to its command, whatever punctuation it holds.
+  const pushed = 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first)';
+  assert.equal(stop(`${pushed}, or hb lane drop --give-up <task> --as <coordinator>`)[1], `next: run ${pushed}`);
+  // At acceptance the answer of hb task next-step stands, also where it says to wait for a timed check.
+  assert.equal(said({ outcome: 'acceptance-required', nextAction: 'record your decision with: hb task accept DH-1' }, { mine: false, lines: ['DH-1 waits: the check after the landing is due; acceptance follows that check (hb task show DH-1)'] })[1],
+    'next: DH-1 waits: the check after the landing is due; acceptance follows that check (hb task show DH-1)');
   assert.equal(stop('Retry after the holder finishes.')[1], 'next: codex:worker acts: retry after the holder finishes.');
   assert.match(said({ outcome: 'admission-required', nextAction: 'Assess the current active runs, then continue with hb deliver DH-1 --as codex:worker --admission "<decision>". Use existing authority.' })[1], /^next: assess .*--admission "<decision>"$/);
   assert.match(said({ outcome: 'approval-required', version: 'a'.repeat(64), command: 'hb task ready DH-1', goalFitCommand: 'hb task goal-fit DH-1 yes "<reason>"' })[1], /^next: read the sections .*coordinator records the goal fit: hb task goal-fit DH-1 yes "<reason>"$/);

@@ -259,6 +259,13 @@ test('DH-3065: on a private route the missing commit, then the missing push, is 
   const applied = ok(hb(s, ['apply', '--as', COORD])).stdout;
   assertSetupSteps(s, REMOTE, () => commitSetup(s, applied, 'Set up Hornbook'));
   assert.deepEqual(publicPushes(s), []);
+  // A push to the public origin that is open again is work for the person, so the short screen says so from its first line.
+  const doctor = () => hb(s, ['doctor']).stdout.trimEnd().split('\n');
+  assert.ok(!doctor().some((l) => l.startsWith('origin: ')), 'nothing to do while that push is off');
+  git(s.project, 'config', '--unset-all', 'remote.origin.pushurl');
+  const open = doctor();
+  assert.ok(open.some((l) => /^origin: pushing to origin is not off in this clone.*run hb sync/.test(l)), open.join('\n'));
+  assert.match(open[0], /^hb doctor: .*a push to origin is still open/);
 });
 
 test('hb apply refuses an unmarked installed task script once a private route is set, even when the rebuild changes nothing', () => {

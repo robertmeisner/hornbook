@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, doctorNext, nextSteps, printDoctor } from '../src/doctor.mjs';
+import { git, setup } from './backlog-helpers.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeJson } from '../src/util.mjs';
 
@@ -200,6 +201,29 @@ test('DH-3065: hb doctor puts the verdict, every warning and every next step in 
   const fine = hbDoctor(world(), { ...ENV, ...aiPrograms(path.join(TEST_TMP, 'dh109-ai'), { login: 'claude=in,codex=in' }), PATH: `${path.join(TEST_TMP, 'dh109-ai', 'ai-bin')}${path.delimiter}${gitPath}` });
   assert.ok(fine.lines.length <= 25, `${fine.lines.length} lines\n${fine.lines.join('\n')}`);
   assert.match(fine.lines[0], /^hb doctor: /);
+});
+
+test('DH-3065: hb doctor never says that nothing needs repair while the backlog cannot be read', () => {
+  const { project } = setup(1);
+  const rel = release();
+  writeJson(path.join(project, '.harness/active.json'), { release: rel.id });
+  writeJson(path.join(project, `.harness/releases/${rel.id}/release.json`), rel);
+  const env = { ...ENV, ...aiPrograms(path.join(TEST_TMP, 'dh109-ai-backlog'), { login: 'claude=in,codex=in' }), PATH: `${path.join(TEST_TMP, 'dh109-ai-backlog', 'ai-bin')}${path.delimiter}${gitPath}` };
+  assert.doesNotMatch(hbDoctor(project, env).lines.join('\n'), /the backlog cannot be read|unavailable/);
+  // A card without front matter reaches the ledger, as an edit by hand or a bad merge would bring it there.
+  const card = git(project, 'ls-tree', '-rz', '--name-only', 'origin/hb/backlog').split('\0').find((f) => /dh-1 /i.test(f));
+  const editor = path.join(path.dirname(project), 'editor');
+  git(project, 'worktree', 'add', '-q', '--detach', editor, 'origin/hb/backlog');
+  fs.writeFileSync(path.join(editor, card), 'no front matter\n');
+  git(editor, 'commit', '-qam', 'break the card');
+  git(editor, 'push', '-q', 'origin', 'HEAD:hb/backlog');
+  git(project, 'fetch', '-q', 'origin');
+  const short = hbDoctor(project, env), all = hbDoctor(project, env, '--all');
+  const reason = /unavailable: (.+)$/.exec(all.lines.find((l) => /^backlog .*unavailable/.test(l)) ?? '')?.[1];
+  assert.ok(reason, all.lines.join('\n'));
+  assert.match(short.lines[0], /^hb doctor: .*the backlog cannot be read/);
+  assert.doesNotMatch(short.lines.join('\n'), /nothing needs repair/);
+  assert.ok(short.lines.some((l) => l.includes(reason)), short.lines.join('\n'));
 });
 
 test('AC 3: a missing provider CLI and a missing sign-in each yield one person item', () => {

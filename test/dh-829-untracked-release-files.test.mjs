@@ -79,8 +79,8 @@ test('the first upgrade stages every release file, and a plain commit leaves the
   assert.ok(!text.includes('Stage them with:'));
   assert.ok(!text.includes('New files Git does not track yet'));
   // HEAD holds no activation until the staged setup is committed: the doctor and a run launch both name that one step
-  // instead of the files (DH-3065); the next test holds the list for a commit that lacks some of them.
-  assert.deepEqual(headWarnings(), []);
+  // (DH-3065), and the report keeps the list of the files.
+  assert.equal(headWarnings().length, 1);
   const step = 'the Hornbook setup is not committed yet: run git commit -m "Set up Hornbook"';
   assert.equal(doctor(dir, { probe: doctorProbe(dir) }).release.setup.line, step);
   assert.equal(refusal().refusal, 'release-files-unsaved');

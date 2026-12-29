@@ -6,12 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { releaseContent } from './release-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, doctorNext, nextSteps, printDoctor } from '../src/doctor.mjs';
 import { shortDoctorLines } from '../src/doctor-short.mjs';
 import { git, setup } from './backlog-helpers.mjs';
 import { toolPath } from '../src/tools.mjs';
-import { writeJson } from '../src/util.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
 
 // Every case runs against a scratch project and an explicit environment: no provider, network, key or Archon call.
 const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
@@ -241,6 +242,8 @@ test('the first line of hb doctor names whatever is open, and a later line says 
     [{ versions: { order: 'older' } }, 'this hb is older than the release', 'next: update hb itself'],
     [{ versions: { order: 'newer', merge: 'git merge origin/main' } }, 'this checkout is behind a newer release', 'git merge origin/main'],
     [{ versions: { order: 'newer', integrationError: 'origin/main holds no readable release' } }, 'the integration branch cannot be read', 'next: origin/main holds no readable release'],
+    [{ damaged: true, project: TEST_TMP }, 'the active release is damaged', 'release r1 is damaged: some of its files are changed or missing'],
+    [{ versions: { order: 'same', base: { order: 'newer', line: 'Hornbook versions differ: update hb first' } } }, 'this hb is older than the base that supplies the workflows', 'next: Hornbook versions differ: update hb first'],
     [{ archonProjects: { unavailable: 'database is locked' } }, "Archon's project list cannot be read", 'archon projects unavailable: database is locked'],
     [{ spend: { unavailable: 'no home' } }, "today's spend cannot be read", 'spend unavailable: no home'],
     [{ components: [{ id: 'delivery', active: 'error: invalid manifest' }] }, '1 plugin with an error', 'plugin delivery error: invalid manifest'],
@@ -254,7 +257,23 @@ test('the first line of hb doctor names whatever is open, and a later line says 
   assert.deepEqual(wrong, []);
   // A healthy report, a release without Archon and a project before its first release: Archon has nothing to answer there.
   const unread = { archonProjects: { unavailable: 'x' }, spend: { unavailable: 'x' } };
-  for (const more of [{}, { release: { next: null } }, { ...unread, components: [] }, { ...unread, active: null, components: undefined }]) assert.match(said(more)[0], /; nothing needs repair$/);
+  for (const more of [{}, { damaged: false }, { versions: { order: 'same', base: { order: 'older', line: 'x' } } }, { release: { next: null } }, { ...unread, components: [] }, { ...unread, active: null, components: undefined }]) assert.match(said(more)[0], /; nothing needs repair$/);
+});
+
+test('hb doctor calls the active release damaged when one of its workflow files is changed or missing', () => {
+  const dir = world(), at = path.join(dir, '.harness/releases/fixture-1.0.0');
+  const file = path.join(at, 'archon/hornbook/hornbook-task/hornbook-task.yaml');
+  writeFile(file, 'name: hornbook-task\n');
+  writeJson(path.join(at, 'release.json'), release({ content: releaseContent(at) }));
+  const step = () => doctorNext(report(dir)).find((l) => l.startsWith('git checkout -- .harness/releases/fixture-1.0.0 '));
+  assert.equal(report(dir).damaged, false);
+  assert.equal(step(), undefined);
+  for (const damage of [() => fs.appendFileSync(file, '# more\n'), () => fs.rmSync(file)]) {
+    damage();
+    assert.equal(report(dir).damaged, true);
+    assert.ok(step());
+    assert.match(shortDoctorLines(report(dir))[0], /; the active release is damaged/);
+  }
 });
 
 test('AC 3: a missing provider CLI and a missing sign-in each yield one person item', () => {

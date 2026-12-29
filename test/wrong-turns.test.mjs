@@ -5,14 +5,16 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { clone, git, makeProject, setup, task, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, git, makeProject, refine, setup, task, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { shellArg } from '../components/backlog/lib/format.mjs';
 import { statePath, stateRel, workflowFile } from '../src/names.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
-const { root, remote, project } = setup(1);
+const { root, remote, project } = setup(2);
+refine(project, 'DH-2', 'claude:coord', { dependencies: '[DH-1]' });
+task(project, ['list']); // the first read fills the cache of the ledger, which is no write of a wrong turn
 const sub = path.join(project, 'docs', 'deep');
 fs.mkdirSync(sub, { recursive: true });
 // The settings, a workflow and the record of what the release installed, so hb trusts the task script and answers through it.
@@ -32,6 +34,10 @@ const contents = (dir = project) => fs.readdirSync(dir, { recursive: true, withF
 
 const hb = (args, cwd) => spawnSync(process.execPath, [HB, ...args], { cwd, encoding: 'utf8', env, windowsHide: true });
 const ROOT = new RegExp(`--project ["']?${fs.realpathSync(project).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}["']?`);
+// What stops a right command here: this small project has no release.
+const GATED = /^hb: run baseline has no active record/, GATED_DOCUMENT = /"outcome": "blocked",\s+"task": "DH-1",\s+"reason": "run baseline has no active record/;
+// The words typed, what the answer names, the folder, and what each command in the answer (a group of the pattern) says
+// when it is pasted back.
 const TURNS = [
   [['taks'], /\bhb task\b|did you mean task\?/],
   [['run'], /\bhb run hornbook-task --task <id>/],
@@ -59,11 +65,45 @@ const TURNS = [
   // `core` is two letters from `nope`: hb names no component to switch off or remove, only the ones there are.
   [['component', 'disable', 'nope'], /'nope'.*its components: core, mine; run hb component disable <id>$/],
   [['component', 'remove', 'nope'], /'nope'.*its components: core, mine; run hb component remove <id>$/],
+  // A mistyped dependency is recorded nowhere.
+  [['task', 'override', 'DH-2', '--dependency', 'dh-1', '--reason', 'r', '--as', 'claude:coord'], /run (hb task override DH-2 --dependency DH-1 --reason r --as claude:coord)$/, project, /^recorded dependency-override for DH-2$/],
+  [['task', 'override', 'DH-2', '--dependency=DH-9', '--reason', 'DH-9', '--as', 'claude:coord'], /DH-9 is no dependency of DH-2.*run (hb task override DH-2 --dependency=DH-1 --reason DH-9 --as claude:coord)$/, project, /^recorded dependency-override for DH-2$/],
+  [['task', 'override', 'DH-1', '--dependency', 'DH-2', '--reason', 'r', '--as', 'claude:coord'], /DH-2 is no dependency of DH-1.*DH-1 has none/],
+  [['task', 'claim', 'dh-2', '--on', 'dh-1', '--as', 'claude:coord'], /run (hb task claim DH-2 --on DH-1 --as claude:coord)$/, project, /DH-1 is at REFINING, and a task starts only on a reviewed one/],
+  [['task', 'claim', 'DH-2', '--on', 'DH-9', '--as', 'claude:coord'], /DH-9 is no dependency of DH-2.*run (hb task claim DH-2 --on DH-1 --as claude:coord)$/, project, /DH-1 is at REFINING, and a task starts only on a reviewed one/],
+  // The id as a plain word.
+  [['run', 'hornbook-groom', 'dh-1'], /run (hb run hornbook-groom DH-1)$/, project, GATED],
+  [['run', 'hornbook-groom', 'dh-1', 'shorten', 'it'], /run the same command with DH-1 in place of dh-1$/],
+  [['lane', 'prep', 'dh-1'], /run (hb lane prep DH-1)$/, project, GATED],
+  [['lane', 'split', 'DH-2', 'dh-1', '--json'], /run (hb lane split DH-2 DH-1 --json)$/, project, GATED],
+  // A mistyped word keeps every other word.
+  [['--project', '../..', 'task', '--as', 'claude:me', 'shwo', 'DH-1', '--json'], /run (hb task --as claude:me show DH-1 --json --project \.\.\/\.\.);/, sub, /"id": "DH-1"/],
+  [['task', 'shwo', 'DH-1', '--project', '../..', '--as', 'claude:me'], /run (hb task show DH-1 --as claude:me --project \.\.\/\.\.);/, sub, /^id: DH-1$/m],
+  [['--project', '../..', 'lane', 'prp', '--as', 'claude:me', 'dh-1'], /run (hb --project \.\.\/\.\. lane prep --as claude:me DH-1)$/, sub, GATED],
+  // Only the id is corrected, never the value of an option with the same text.
+  [['task', 'answer', 'dh-1', '--question', '1', '--decision', 'dh-1', '--as', 'claude:coord'], /run (hb task answer DH-1 --question 1 --decision dh-1 --as claude:coord)$/, project, /DH-1 has no question 1/],
+  [['run', 'hornbook-task', '--task=dh-1', '--branch', 'dh-1', '--as', 'claude:me'], /run (hb run hornbook-task --task=DH-1 --branch dh-1 --as claude:me)$/, project, GATED],
+  [['deliver', '--admission', 'dh-1', 'dh-1', '--as', 'claude:me'], /run (hb deliver --admission dh-1 DH-1 --as claude:me)$/, project, GATED_DOCUMENT],
+  // A digest confirms one weighing, and hb does not choose the task.
+  [['deliver', 'dh-1', 'DH-2', '--digest', 'abc'], /a digest confirms the weighing of one task.*DH-1 and DH-2.*run (hb deliver <id> --digest <digest> --as <host>:<name>)$/, project, GATED_DOCUMENT],
+  [['deliver', 'DH-1', 'DH-2', '--digest=abc', '--as', 'claude:me', '--json'], /run (hb deliver <id> --digest=<digest> --as claude:me --json)$/, project, GATED_DOCUMENT],
+  // A build of nothing costs money; one from a message alone starts as before.
+  [['run', 'hornbook-task'], /run (hb run hornbook-task --task <id> --as <host>:<name>).*run (hb run hornbook-task "<what to build>")$/, project, GATED],
+  [['run', 'hornbook-task', '--task', '', '--as', 'claude:me', '--branch', 'work'], /run (hb run hornbook-task --as claude:me --branch work --task <id>).*run (hb run hornbook-task --as claude:me --branch work "<what to build>")$/, project, GATED],
+  [['run', 'hornbook-task', 'fix the page'], GATED],
+  [['run', 'hornbook-task', '--message-file', 'none.txt'], /cannot read --message-file none\.txt/],
+  [['run', 'hornbook-task', '--preflight'], /no active harness in this project/],
+  // A workflow this hb ships and the release of the project does not have yet.
+  [['run', 'hornbook-tryout', '--task', 'DH-1', '--as', 'claude:me'], /no workflow 'hornbook-tryout' yet.*run (hb upgrade --bump patch --as claude:me),/, project, /local component not found/],
 ];
+// The words of a printed command, each <...> filled in.
+const FILL = { '<id>': 'DH-1', '<host>:<name>': 'claude:coord', '<digest>': 'a'.repeat(64), '<what to build>': 'a page' };
+const pasted = (command) => command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g).slice(1)
+  .map((word) => Object.entries(FILL).reduce((w, [blank, value]) => w.replace(blank, value), word.replace(/["']/g, '')));
 
 test('each wrong turn is answered in at most two lines with the right command, and the project stays as it was', () => {
   const wrong = [];
-  for (const [args, names, cwd = project] of TURNS) {
+  for (const [args, names, cwd = project, then] of TURNS) {
     const before = contents();
     const r = hb(args, cwd);
     const said = (r.stdout + r.stderr).trimEnd(), lines = said.split(/\r?\n/), where = `hb ${args.join(' ')}${cwd === sub ? ' in a subfolder' : ''}`;
@@ -72,6 +112,10 @@ test('each wrong turn is answered in at most two lines with the right command, a
     if (/undefined/.test(said)) wrong.push(`${where}: says undefined`);
     if (!names.test(said)) wrong.push(`${where}: does not name ${names}: ${lines.slice(0, 2).join(' / ').slice(0, 300)}`);
     if (contents().join('\n') !== before.join('\n')) wrong.push(`${where}: changed the project`);
+    for (const command of then ? names.exec(said)?.slice(1) ?? [] : []) {
+      const back = hb(pasted(command), cwd);
+      if (!then.test((back.stdout + back.stderr).trimEnd())) wrong.push(`${where}: ${command} pasted back says ${(back.stdout + back.stderr).slice(0, 300)}`);
+    }
   }
   assert.deepEqual(wrong, []);
 });
@@ -149,6 +193,12 @@ test('a command that needs no project works in a subfolder', () => {
     assert.doesNotMatch(r.stderr, /lies inside the project/, args.join(' '));
     if (args[0] !== 'ui') assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
   }
+  // The words of the task commands are read above the folder (DH-3085).
+  for (const args of [['task', '--help'], ['task', 'help'], ['task', 'override', '--help']]) {
+    const r = hb(args, sub);
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+    assert.match(r.stdout, /override <id> --dependency D/);
+  }
   // Each of these reaches its own check of what was typed; port 0 stops the page look before any browser starts.
   for (const [args, own] of [[['ui', 'inspect', '/', '--port', '0'], /usage: hb ui inspect/], [['ablate', 'report'], /ablate report needs --full/],
     [['bench-replay', 'report', '--work', 'none'], /bench-replay report: .* holds no cards folder/]]) assert.match(hb(args, sub).stderr, own);
@@ -159,7 +209,7 @@ test('in a subfolder hb names the top folder and repeats no word of the command'
   fs.mkdirSync(path.join(sub, 'web'));
   writeFile(path.join(sub, 'notes.json'), '{}\n');
   const top = fs.realpathSync(project), wrong = [];
-  for (const args of [['doctor'], ['init'], ['task', 'paths', 'DH-1', 'notes.json'], ['task', 'answer', 'DH-2', '--question', '1', '--decision', 'web'], ['task', 'new', 'dh-1'],
+  for (const args of [['doctor'], ['init'], ['task', 'paths', 'DH-1', 'notes.json'], ['task', 'answer', 'DH-2', '--question', '1', '--decision', 'web'], ['task', 'new', 'dh-1'], ['task', 'pause', 'DH-1', '--reason', '--help'],
     ['task', 'direct', 'DH-7', '--repo', '../../../sibling'], ['deliver', 'dh-1', 'dh-2'], ['component', 'add', 'own', 'skills', '--local', '../own']]) {
     const before = contents(), r = hb(args, sub), where = `hb ${args.join(' ')}`;
     const own = args[0] === 'init' ? '. For a project of its own in this folder, add --project . instead' : '';

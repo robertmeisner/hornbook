@@ -26,7 +26,7 @@ import { makeActor } from '../components/backlog/lib/state.mjs';
 import { quotaWays } from '../components/backlog/lib/continuation.mjs';
 import { clearNote, markNoteRead, noteLines, noteList, saveNote } from '../src/coordinator-note.mjs';
 import { CAP, OUTPUT_LIMIT, changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
-import { agentSession, coordinatorOf, cutOffFromChat, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
+import { agentSession, cutOffFromChat, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { deferredLaunch } from '../src/task-launch.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
@@ -164,9 +164,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   const toStderr = (line) => console.error(line);
   const unreadOk = opts['ignore-unreadable-runs'] === true;
 
-  // hb start --as <actor>: the role card (the essential rules of every role the actor holds, from the role skills the
-  // project has installed), what changed since this agent session last ran hb start here, and the mark that this session
-  // now knows this hb and release. Printing it puts the rules into the agent's context; the skills hold the depth.
+  // hb start --as <actor>: what changed since this agent session last ran hb start here with the files to read in full, the
+  // role card (the essential rules of each role the actor holds, from the role skills the project has installed) for the
+  // roles whose skill file is not among them, and the mark that this session now knows this hb and release.
   // write: stdout, or stderr under --json, where stdout holds the start screen's JSON; mark: what markStart recorded.
   // printed: how many characters stand above the card, for the limit on the whole output (OUTPUT_LIMIT, DH-2871).
   // guest: the screen above was the guest's (src/guest-start.mjs), who holds no role, so no role is asked for or shown.
@@ -178,26 +178,34 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const env = { ...process.env, HB_PROJECT: project };
       const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
       try { required = JSON.parse(start.stdout).required ?? required; } catch { /* the screen above names them */ }
-      lines.push('role card: the rules of your roles in this release (read them; the skills named hold the detail)');
     }
-    for (const skill of required.filter((s) => s !== 'hb-guide')) {
-      // The copies the project really has, on either surface; the state folder's releases/ is absent in worktrees and fresh clones.
-      const rel = [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`].find((r) => exists(path.join(project, r)));
+    // The copy of a skill the project really has, on either surface; the state folder's releases/ is absent in worktrees and fresh clones.
+    const pathOf = (skill) => (skill === 'hb-guide' ? ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'] : [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`]).find((r) => exists(path.join(project, r)));
+    const { session, me } = mark;
+    const before = plan?.before;
+    // What changed and the reading list, with at most `cap` characters of changed text; nothing without a plan.
+    const screen = (cap) => {
+      if (plan?.change) {
+        const { lines: rest, read } = startScreen(plan.change, { required, pathOf, hbChanged: !!before && before.hb !== me, cap });
+        return { read, lines: [before ? `what changed since ${before.release}, which this session knew${plan.change.noSnapshot ? " (the project's history holds no install record of it, so all of it counts as new)" : ''}:` : `this session has not run hb start in this project, so release ${active.release} is all new to it:`, ...rest] };
+      }
+      const list = plan ? [...new Set(['hb-guide', ...required])].map(pathOf).filter(Boolean) : [];
+      return { read: new Set(list), lines: plan ? [`what changed since ${before?.release ?? 'none'} cannot be listed (${plan.error}); run hb changes`, ...readingList(list)] : [] };
+    };
+    // Each rule once: a role whose skill file is listed or printed whole below gets no card. The cap moves a file only between the two.
+    const { read } = screen(0);
+    const roles = required.filter((s) => s !== 'hb-guide');
+    const below = roles.filter((s) => read.has(pathOf(s)));
+    const cards = roles.filter((s) => !below.includes(s));
+    if (below.length) lines.push(`the rules of ${below.join(', ')} stand in the skill files below, so they are not printed here`);
+    if (!guest && (cards.length || !below.length)) lines.push('role card: the rules of your roles in this release (read them; the skills named hold the detail)');
+    for (const skill of cards) {
+      const rel = pathOf(skill);
       if (!rel) { lines.push(`--- ${skill}: this project's release ${active.release} does not have it yet; the coordinator gets it with hb upgrade --bump patch`); continue; }
       const body = fs.readFileSync(path.join(project, rel), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').split('\n## Where the detail lives')[0];
       lines.push(`--- ${skill} (${rel})`, ...body.split('\n').filter((l) => l.trim() && !l.startsWith('# ')));
     }
-    const { session, me } = mark;
-    // The paths the reading list names: the copy of each required skill this project has, as the role card reads it.
-    const pathOf = (skill) => (skill === 'hb-guide' ? ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'] : [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`]).find((r) => exists(path.join(project, r)));
-    let screen = () => [];
     if (markable(session)) {
-      const before = plan?.before;
-      if (plan?.change) {
-        const coordinator = (coordinatorOf(project) ?? '').split(/,\s*/).includes(opts.as);
-        screen = (cap) => [before ? `what changed since ${before.release}, which this session knew${plan.change.noSnapshot ? " (the project's history holds no install record of it, so all of it counts as new)" : ''}:` : `this session has not run hb start in this project, so release ${active.release} is all new to it:`,
-          ...startScreen(plan.change, { required, pathOf, coordinator, hbChanged: !!before && before.hb !== me, cap })];
-      } else if (plan) screen = () => [`what changed since ${plan.before?.release ?? 'none'} cannot be listed (${plan.error}); run hb changes`, ...readingList([...new Set(['hb-guide', ...required])].map(pathOf).filter(Boolean))];
       lines.push(mark.error
         ? `hb cannot record that this agent session knows hb ${me} at ${active.release} (${mark.error}); commands that write print the notice instead of refusing`
         : `this agent session now knows hb ${me} at ${active.release}; after an hb update or a lost context, run hb start --as ${opts.as} again${session.pseudo ? ' (an agent reaching hb through a relay is kept per project: a lost context is not seen, so run it again yourself)' : session.chat ? ' (this computer has no process table, so hb knows this chat by its program\'s id: a lost context is not seen, so run it again yourself)' : ''}`);
@@ -205,7 +213,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // DH-2273: another live chat that already acts as this actor here, so the person chooses which goes on.
     const others = liveSessionLines(liveSessions({ project, actor: opts.as, own: session?.pid ? session : null }));
     // The changed text gets the room that everything else leaves, its reading list at its longest (nothing printed) included.
-    const text = (cap) => [...lines, ...screen(cap), ...others].join('\n');
+    const text = (cap) => [...lines, ...screen(cap).lines, ...others].join('\n');
     write(text(Math.min(CAP, OUTPUT_LIMIT - printed - text(0).length - 2)));
   }
 
@@ -1673,7 +1681,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       // A clone that never had the private remote: its guest's screen takes the place of the start screen and counts as shown.
       const guest = res.status === 1 ? guestOf(project, res.stderr) : null;
-      // An agent session that knew another release (or none) is told what changed, counted on the first line and listed after the role card.
+      // An agent session that knew another release (or none) is told what changed, counted on the first line and listed at the end.
       const plan = opts.as ? changesPlan() : null;
       const mark = opts.as && (res.status === 0 || guest) ? markStart() : null;
       const count = plan?.change ? countLine(plan.change) : null;

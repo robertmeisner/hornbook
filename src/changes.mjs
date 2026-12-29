@@ -227,38 +227,42 @@ export function startChanges(project, { since = null } = {}) {
 export const countLine = (c) => `${c.n} policy rules, skills, workflow files, hooks and task commands changed since ${c.since ?? 'none'}`;
 
 export const READ_NOW = 'read each of these in full now, before your next write';
+export const NOTHING_TO_READ = 'no file has to be read in full now: what changed is printed above';
 export const CAP = 15000;
 // hb start stays below this as a whole: Claude Code's shell tool shows an agent only the first 2 KB of a longer output.
 export const OUTPUT_LIMIT = 30000;
 
-// The screen after the role card: the changed text (within the cap, a file whole or not at all, in order), then the
-// reading list: what was not printed in full, for a coordinator the workflows and the guide skill, the required skills,
-// and the command entries. The guide's index and topic pages are there to look things up, so guideLine names them above
-// the list instead. `pathOf(skill)` is where the session finds a skill; `hbChanged`: the hb itself changed since the mark.
-export function startScreen(c, { required, pathOf, coordinator = false, hbChanged = false, cap = CAP }) {
+// The screen after the role rules: what changed, then the reading list. A new session gets no text printed, only the list:
+// the policy and the files of its required skills. After an update the changed text is printed within the cap (a file
+// whole or not at all, in order) and the list holds only the files that changed and were not printed whole, so nothing
+// unchanged is read again. The guide's index and topic pages are there to look things up and the command help is no file:
+// each has a line above the list. `pathOf(skill)` is where the session finds a skill; `hbChanged`: the hb itself changed
+// since the mark. Returns the lines and `read`: every path listed or printed whole, whose rules need no second print.
+export function startScreen(c, { required, pathOf, hbChanged = false, cap = CAP }) {
   const everything = !c.since || c.noSnapshot;
   const need = [...new Set(['hb-guide', ...required])];
   const units = everything ? c.units.filter((x) => x.kind === 'policy' || (x.kind === 'skill' && need.includes(x.skill))) : c.units;
-  const out = [];
-  let used = 0, stopped = false;
-  for (const x of units) {
+  const out = [], shown = new Set();
+  let used = 0;
+  for (const x of everything ? [] : units) {
     const body = [`--- ${x.path}`, ...(x.lines.length ? x.lines : ['  (only lines were removed)'])];
     const size = body.reduce((sum, l) => sum + l.length + 1, 0);
-    if (stopped || used + size > cap) { stopped = true; continue; }
+    if (used + size > cap) break;
     out.push(...body);
     used += size;
-    x.shown = true;
+    shown.add(x);
   }
-  const whole = new Set(units.filter((x) => x.shown && x.isNew && !x.summary).flatMap((x) => [x.path, ...(x.also ?? [])]));
+  const whole = (x) => shown.has(x) && x.isNew && !x.summary;
   const guide = units.filter((x) => x.skill === 'hb-guide' && !x.path.endsWith('/hb-guide/SKILL.md'));
-  const list = [];
-  const add = (p) => { if (p && !list.includes(p)) list.push(p); };
-  for (const x of units) if (x.kind !== 'task' && x.listable !== false && !whole.has(x.path) && !guide.includes(x)) add(x.path);
-  if (coordinator && !everything) { for (const x of units) if (x.kind === 'workflow' && x.listable) add(x.path); if (!whole.has(pathOf('hb-guide'))) add(pathOf('hb-guide')); }
-  for (const r of need) { const p = pathOf(r); if (p && !whole.has(p)) add(p); }
-  if (!everything) { if (units.some((x) => x.kind === 'task')) add('hb task help'); if (hbChanged) add('hb help'); }
+  const listed = units.filter((x) => x.kind !== 'task' && x.listable !== false && !whole(x) && !guide.includes(x));
+  const list = [...new Set([...listed.map((x) => x.path), ...(everything ? need.map(pathOf).filter(Boolean) : [])])];
   const other = everything ? [...new Set(c.addedSkills)].filter((s) => !need.includes(s)) : [];
-  return [...out, ...(other.length ? [`other skills this release has, by name only: ${other.join(', ')}`] : []), ...guideLine(everything ? guide : guide.filter((x) => !x.shown), everything), ...readingList(list)];
+  const help = everything ? [] : [...(units.some((x) => x.kind === 'task') ? ['hb task help'] : []), ...(hbChanged ? ['hb help'] : [])];
+  return {
+    lines: [...out, ...(other.length ? [`other skills this release has, by name only: ${other.join(', ')}`] : []), ...(help.length ? [`commands changed; run this for how to call them now: ${help.join(', ')}`] : []),
+      ...guideLine(guide.filter((x) => !shown.has(x)), everything), ...(list.length ? readingList(list) : [NOTHING_TO_READ])],
+    read: new Set([...list, ...units.filter((x) => whole(x) || listed.includes(x)).flatMap((x) => [x.path, ...(x.also ?? [])])]),
+  };
 }
 
 // The line above the list on the guide's index (guide.md) and topic pages (guide/): how many there are and the index for

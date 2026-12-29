@@ -1,6 +1,6 @@
 // What hb start puts into an agent's context after an update (DH-717): the count on the first line, the changed text
 // of the policy, workflows, task commands, hooks and skills under the 15,000-character cap, and the numbered list of
-// files to read in full, last. Each case runs the real hb in a project whose history holds two installed releases.
+// files to read in full, last; a first start lists the files and prints none of them (DH-3064). Each case runs the real hb in a project whose history holds two installed releases.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,7 +10,7 @@ import { changesText, hbId, releaseChanges, startChanges, startScreen, thisHb } 
 import { markOriented } from '../src/session.mjs';
 import { activate, readActive } from '../src/project.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
-import { fixtures } from './backlog-helpers.mjs';
+import { fixtures, task } from './backlog-helpers.mjs';
 import { noHbPath } from './path-tools.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -115,15 +115,19 @@ test('a release that changed a skill and a policy rule: each changed file with i
   // Only the generated header of the guide moved, so none of its lines is printed.
   assert.equal(rest.includes('Lock fingerprint'), false);
   assert.equal(rest.includes('--- .claude/skills/hb-guide'), false);
-  // The list is the last thing, numbered, without a duplicate; the changed files first, then the role's skills, then the commands.
+  // The list is the last thing, numbered, without a duplicate; the changed files first, and no file that did not change.
   assert.ok(res.stdout.trimEnd().endsWith(listOf(res.stdout).at(-1)));
   const list = listOf(res.stdout);
   assert.deepEqual(list.map((l) => l.replace(/^\d+\. /, '')), [
     '.claude/skills/hb-core/policy.md', '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml', '.claude/skills/hb-core/hooks/hooks.json',
-    '.claude/skills/hb-delivery/skills/hb-coordinator/SKILL.md', '.claude/skills/hb-guide/SKILL.md', 'hb task help']);
-  // An hb that changed since the mark adds `hb help`, last.
-  assert.equal(listOf(run('claude:coord', { hb: '0.0.1 (old)' }).stdout).at(-1), '7. hb help');
-  assert.deepEqual(list.map((l) => l.split('.')[0]), ['1', '2', '3', '4', '5', '6']);
+    '.claude/skills/hb-delivery/skills/hb-coordinator/SKILL.md']);
+  assert.deepEqual(list.map((l) => l.split('.')[0]), ['1', '2', '3', '4']);
+  // The command help is no file: a line above the list names it, and `hb help` too when the hb changed since the mark.
+  const above = (text) => text.split(`\n${READ}\n`)[0].split('\n').at(-1);
+  assert.match(above(res.stdout), /^commands changed.*: hb task help$/);
+  assert.match(above(run('claude:coord', { hb: '0.0.1 (old)' }).stdout), /^commands changed.*: hb task help, hb help$/);
+  // The coordinator's skill is in the list, so its rules are not printed as a role card too.
+  assert.doesNotMatch(res.stdout, /role card:|\n--- hb-coordinator \(/);
 });
 
 test('the first line names how many policy rules, skills, workflow files, hooks and task commands changed; under --json it is the first line on stderr', () => {
@@ -136,7 +140,7 @@ test('the first line names how many policy rules, skills, workflow files, hooks 
   JSON.parse(json.stdout);
   const lines = json.stderr.trimEnd().split('\n');
   assert.equal(lines[0], sentence);
-  assert.equal(lines.at(-1).replace(/^\d+\. /, ''), 'hb task help');
+  assert.equal(lines.at(-1).replace(/^\d+\. /, ''), '.claude/skills/hb-delivery/skills/hb-coordinator/SKILL.md');
   assert.equal(lines.includes(READ), true);
 });
 
@@ -149,26 +153,25 @@ test('a session that knows this release, or none found: today\'s screen, with no
   assert.match(run('claude:coord', { mark: R2 }).stdout, /this agent session now knows/);
 });
 
-test('with no mark every file is new: the count covers all, the block and the list hold the policy, the guide and the role skills', () => {
+test('with no mark every file is new: the count covers all, and the list holds the policy, the guide and the role skills, none of them printed', () => {
   const res = run('claude:coord', { mark: null });
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout.split('\n')[0], /; \d+ policy rules, skills, workflow files, hooks and task commands changed since none$/);
   const rest = afterKnows(res.stdout);
   assert.match(rest, /^this session has not run hb start in this project/);
-  assert.match(rest, /\n--- \.claude\/skills\/hb-core\/policy\.md\n# Policy\n/);
-  assert.match(rest, /\n--- \.claude\/skills\/hb-guide\/SKILL\.md\nGuide body\.\n/);
+  assert.doesNotMatch(res.stdout, /\n--- \.claude|# Policy|Guide body|Duty one|role card:/);
   // A skill nobody asked for is named, not printed; no workflow, hook or command text is printed or listed.
   assert.match(rest, /\nother skills this release has, by name only: hb-testing\n/);
   assert.doesNotMatch(rest, /hornbook-task\.yaml|hooks\.json|frobnicate|Testing rules/);
   const list = listOf(res.stdout);
-  assert.equal(new Set(list).size, list.length);
-  assert.deepEqual(list.map((l) => l.replace(/^\d+\. /, '')).filter((p) => p.startsWith('.claude/skills/hb-guide')), []);
+  assert.deepEqual(list, ['1. .claude/skills/hb-core/policy.md', '2. .claude/skills/hb-delivery/skills/hb-coordinator/SKILL.md', '3. .claude/skills/hb-guide/SKILL.md']);
 });
 
 test('a marked release the history holds no ledger of: everything counts as new, said so', () => {
   const res = run('claude:coord', { mark: 'fx-0.5.0' });
   assert.match(res.stdout.split('\n')[0], /changed since fx-0\.5\.0$/);
-  assert.match(res.stdout, /what changed since fx-0\.5\.0, which this session knew \(the project's history holds no install record of it, so all of it counts as new\):\n--- \.claude\/skills\/hb-core\/policy\.md\n# Policy/);
+  assert.match(res.stdout, /what changed since fx-0\.5\.0, which this session knew \(the project's history holds no install record of it, so all of it counts as new\):\n/);
+  assert.equal(listOf(res.stdout)[0], '1. .claude/skills/hb-core/policy.md');
   assert.doesNotMatch(afterKnows(res.stdout), /hornbook-task\.yaml\n|frobnicate/);
 });
 
@@ -187,7 +190,7 @@ test('an install ledger that does not record the active release: one line and th
   assert.doesNotMatch(rest, /\n--- /);
 });
 
-test('a coordinator and an implementer see the workflow step, the usage line and the hook; the coordinator reads the workflow file and the guide', () => {
+test('a coordinator and an implementer see the workflow step, the usage line and the hook, and read the workflow file; the unchanged guide is not read again', () => {
   for (const actor of ['claude:coord', 'codex:w1']) {
     const rest = afterKnows(run(actor).stdout);
     // After the policy and before any skill text, in the order policy, workflows, task commands, hooks, skills.
@@ -198,11 +201,10 @@ test('a coordinator and an implementer see the workflow step, the usage line and
     assert.doesNotMatch(rest, /step provenance/, 'a new release id alone is no change');
     assert.match(rest, /\n--- \.harness\/bin\/task\.mjs\n {2}frobnicate <id> {22}a new command that frobnicates the task\n/);
     assert.match(rest, /\n--- \.claude\/skills\/hb-core\/hooks\/hooks\.json\n {2}hook added: PreToolUse \[Read\]: node \$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/guard\.mjs\n/);
+    const list = listOf(rest).map((l) => l.replace(/^\d+\. /, ''));
+    assert.ok(list.includes('.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), actor);
+    assert.equal(list.some((l) => l.includes('/hb-guide/')), false, actor);
   }
-  const list = (actor) => listOf(run(actor).stdout).map((l) => l.replace(/^\d+\. /, ''));
-  assert.ok(list('claude:coord').includes('.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'));
-  assert.ok(list('claude:coord').includes('.claude/skills/hb-guide/SKILL.md'));
-  assert.ok(list('claude:coord').includes('hb task help'));
 });
 
 test('the changed block never exceeds the cap: printing stops at the first file that does not fit and the rest are listed by path', () => {
@@ -225,19 +227,22 @@ test('the changed block never exceeds the cap: printing stops at the first file 
   // The same through the function, with a cap of its own: a file is whole or not at all.
   const c = startChanges(capped, { since: R1 });
   const screen = startScreen(c, { required: ['hb-guide'], pathOf: () => undefined, cap: 60 });
-  assert.equal(screen.some((l) => l.startsWith('--- ')), false);
+  assert.equal(screen.lines.some((l) => l.startsWith('--- ')), false);
 });
 
-test('the whole output of a new chat stays below 30,000 characters: a policy that does not fit is listed, not printed', () => {
+test('the whole output after an update stays below 30,000 characters beside a long role card: a policy that does not fit is listed, not printed', () => {
   const lines = (word, n) => Array.from({ length: n }, (_, i) => `- ${word} ${i} ${'x'.repeat(85)}`);
   const policy = `# Policy\n\n${lines('Rule', 140).join('\n')}\n`; // about 14,000 characters: within the cap of the changed text
   const start = (n) => {
     const duties = lines('Duty', n);
-    const text = { ...skillBoth('hb-coordinator', `${duties.join('\n')}\n`), '.claude/skills/hb-core/policy.md': policy };
-    const res = hbIn(twoReleases({ ...FIRST, ...text }, { ...SECOND, ...text }), envOf(agentTree))('start', '--as', 'claude:coord');
+    // The skill did not change, so its rules are printed; the policy is a file the older release did not have.
+    const { '.claude/skills/hb-core/policy.md': none, ...first } = { ...FIRST, ...skillBoth('hb-coordinator', `${duties.join('\n')}\n`) };
+    const updated = twoReleases(first, { ...first, '.claude/skills/hb-core/policy.md': policy }), env = envOf(agentTree);
+    marked(env, updated, R1);
+    const res = hbIn(updated, env)('start', '--as', 'claude:coord');
     assert.equal(res.status, 0, res.stderr);
     assert.ok(res.stdout.includes(`\n${duties.join('\n')}\n`), 'the card is whole');
-    return { out: res.stdout, listed: listOf(res.stdout).some((l) => /^\d+\. \.claude\/skills\/hb-core\/policy\.md$/.test(l)) };
+    return { out: res.stdout, listed: /^\d+\. \.claude\/skills\/hb-core\/policy\.md$/m.test(res.stdout) };
   };
   const long = start(200);
   assert.ok(long.out.length < 30000, `${long.out.length} characters`);
@@ -246,6 +251,7 @@ test('the whole output of a new chat stays below 30,000 characters: a policy tha
   const short = start(20);
   assert.ok(short.out.includes('- Rule 139 '), 'with a short card the policy is printed');
   assert.equal(short.listed, false);
+  assert.match(short.out, /\nno file has to be read in full now: [^\n]+\n$/);
 });
 
 test('the guide\'s index and topic pages stay out of the list: one line above it says where they are, or which of them changed', () => {
@@ -268,12 +274,12 @@ test('the guide\'s index and topic pages stay out of the list: one line above it
   assert.ok(updated.list.includes('.claude/skills/hb-delivery/skills/hb-coordinator/SKILL.md'));
   assert.match(updated.above, /^guide pages that changed.* \.claude\/skills\/hb-guide\/: guide\/runs\.md$/);
   // A changed page that was printed is not named again.
-  const printed = startScreen(startChanges(split, { since: R1 }), { required: [], pathOf: () => undefined, cap: 100000 });
+  const printed = startScreen(startChanges(split, { since: R1 }), { required: [], pathOf: () => undefined, cap: 100000 }).lines;
   assert.ok(printed.includes('--- .claude/skills/hb-guide/guide/runs.md'));
   assert.equal(printed.some((l) => l.startsWith('guide pages')), false);
   // An older release has the whole guide in one file.
   const one = { since: null, addedSkills: [], units: [{ kind: 'skill', skill: 'hb-guide', path: '.agents/skills/hb-guide/guide.md', lines: ['Guide.'], isNew: true }] };
-  assert.deepEqual(startScreen(one, { required: [], pathOf: () => undefined, cap: 0 }), ['the guide is one file, not in the list below; open it when you need it: .agents/skills/hb-guide/guide.md', READ]);
+  assert.deepEqual(startScreen(one, { required: [], pathOf: () => undefined, cap: 0 }).lines[0], 'the guide is one file, not in the list below; open it when you need it: .agents/skills/hb-guide/guide.md');
 });
 
 test('hb changes and the text after an activation end with the instruction to run hb start and read each listed file', () => {
@@ -288,6 +294,43 @@ test('the hb-coordinator skill tells the coordinator to check each agent session
   const duty = fs.readFileSync(path.join(ROOT, 'components/delivery/skills/hb-coordinator/SKILL.md'), 'utf8').split('\n').find((l) => l.startsWith('- **After an update'));
   assert.ok(duty?.includes('`hb start`'), 'the duty line names hb start');
   assert.match(duty, / Reason: \S/);
+});
+
+// DH-3064: an agent reads each rule once. The texts hb ships, for the usual setup: an agent coordinates, decides as product
+// owner and may build, a person is the owner.
+const component = (rel) => fs.readFileSync(path.join(ROOT, 'components', rel), 'utf8');
+const SHIPPED = (release, extra = {}) => ({ ...PLUGIN, '.claude/skills/hb-core/policy.md': component('policy/policy.md'),
+  '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml': WORKFLOW(release, 'Implement the task.'),
+  ...Object.assign({}, ...['hb-coordinator', 'hb-po', 'hb-implementer'].map((name) => skillBoth(name, component(`delivery/skills/${name}/SKILL.md`)))), ...guideBoth(release), ...extra });
+const words = (text) => text.split(/\s+/).filter(Boolean).length;
+
+test('with the shipped texts a first start prints at most 600 words above its list, and an update that changed one skill lists that one file', () => {
+  const po = '.claude/skills/hb-delivery/skills/hb-po/SKILL.md';
+  const shipped = twoReleases(SHIPPED(R1), SHIPPED(R2, skillBoth('hb-po', `${component('delivery/skills/hb-po/SKILL.md').split('\n## Where the detail lives')[0]}\n- **A new duty.** Its rule.\n`)));
+  task(shipped, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents', '--channel', 'chat: the roles'], { as: 'human:robert' });
+  const start = (release) => {
+    const env = envOf(agentTree), hb = hbIn(shipped, env);
+    marked(env, shipped, release);
+    const write = hb('task', 'new', 'Too early', '--as', 'claude:coord');
+    assert.equal(write.status, 1, 'a command that writes refuses before the start');
+    assert.match(write.stderr, /has not read how the harness works/);
+    const res = hb('start', '--as', 'claude:coord');
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(hb('task', 'record', 'DH-1', 'grill', '--as', 'claude:coord').stderr, /has not read how the harness works/, 'after it, it does not');
+    const [above] = res.stdout.split(`${READ}\n`);
+    return { above, list: listOf(res.stdout).map((l) => l.replace(/^\d+\. /, '')) };
+  };
+  const first = start(null);
+  const update = start(R1);
+  assert.ok(words(first.above) <= 600, `${words(first.above)} words above the list:\n${first.above}`);
+  for (const rel of ['.claude/skills/hb-core/policy.md', '.claude/skills/hb-guide/SKILL.md', po, po.replace('hb-po', 'hb-coordinator'), po.replace('hb-po', 'hb-implementer')]) assert.ok(first.list.includes(rel), rel);
+  assert.deepEqual(update.list, [po]);
+  // The rules of the roles whose skill did not change are not in the list, so they are printed; the changed one is not printed twice.
+  assert.match(update.above, /\n- \*\*Answer for the project's goal\.\*\*/);
+  assert.match(update.above, /\n--- hb-implementer \(/);
+  assert.doesNotMatch(update.above.split('\nthis agent session now knows')[0], /A new duty/);
+  // Command help is no file: a line above the list names it.
+  assert.match(update.above, /hb task help/);
 });
 
 function navigationProject(oldBuilder = { version: '0.0.1', fingerprint: HASH('d') }) {

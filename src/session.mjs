@@ -460,10 +460,10 @@ export const REMINDED_BY = 'HB_REMINDED_BY';
 export function orientation({ project, release, hb, reads, as, activated = null, env = process.env, session = agentSession({ env }) }) {
   if (!release || !session || workflowStep(project, env)) return { state: 'exempt', lines: [] };
   const steps = (who) => [
-    `  1. hb start --as ${who}: your role card, what changed for agents and your next command; it marks this session as knowing this release`,
+    `  1. hb start --as ${who}: your next command, what changed for agents, the files to read in full and the rules of a role whose file is not among them; it marks this session as knowing this release`,
     '  2. hb changes: the policy rules and skills that changed for agents',
     '  3. hb guide (or the hb-guide skill): how the harness works now',
-    '  4. the skill of each role you hold, again (hb start names them)',
+    '  4. each file the list of hb start names, in full',
   ];
   const record = markable(session) ? readSession(session, project, env) : { projects: {} };
   const here = record.projects?.[projectKey(project)]?.[release];
@@ -482,5 +482,5 @@ export function orientation({ project, release, hb, reads, as, activated = null,
   const notice = [`hb: this agent session does not know this project's harness at ${release} with hb ${hb} (${why}); what you remember about hb may be out of date. Before you go on:`, ...steps(who)];
   if (reads) return { state: 'stale', lines: [...notice, '  until step 1, commands that write refuse'] };
   if (!recordable(env)) return { state: 'unrecordable', lines: [...notice, `  hb cannot record hb start in ${dirOf(env)}, so this write is not refused`] };
-  return { state: 'refused', refuse: true, lines: [`hb: this agent session has not read how the harness works at ${release} with hb ${hb} (${why}); nothing was written. Run hb start --as ${who} first; it shows your role card and what changed. Then:`, ...steps(who).slice(1)] };
+  return { state: 'refused', refuse: true, lines: [`hb: this agent session has not read how the harness works at ${release} with hb ${hb} (${why}); nothing was written. Run hb start --as ${who} first; it shows your next command, what changed and the files to read in full. Then:`, ...steps(who).slice(1)] };
 }

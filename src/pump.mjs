@@ -1140,12 +1140,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
           needOnce([n.id], `resume:${ended.id}:refused`, `run ${ended.id} of ${n.id} has every coordinator item answered, but its resume was refused: ${String(e.message).slice(0, 300)}; run it by hand with hb run --resume ${ended.id} --as ${actor}`);
           continue;
         }
-        // The try is given back (DH-3086). A pump with a profile signs its new starts in another way, so there this build
-        // waits alone, and each cycle asks again.
+        // The try is given back (DH-3086).
         if (out?.launchBlocked) {
           memo.tried.delete(`resume:${ended.id}`);
-          if (profile === undefined) blockLaunches({ reason: out.launchBlocked, what: 'build', workflow: 'hornbook-task', task: n.id, text: String(out.error ?? '') });
-          else needOnce([n.id], `resume:${ended.id}:sign-in`, `${String(out.error).slice(0, 1200)} This pump asks again each cycle and continues run ${ended.id} of ${n.id} by itself after the sign-in`);
+          blockLaunches({ reason: out.launchBlocked, what: 'build', workflow: 'hornbook-task', task: n.id, text: String(out.error ?? '') });
           continue;
         }
         if (out === FULL) memo.tried.delete(`resume:${ended.id}`);

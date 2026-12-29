@@ -656,7 +656,9 @@ test('DH-3065: hb run stops in one line that names the sign-in command when a pr
     };
     // The account folder does not exist: the program is asked all the same, and its answer decides.
     const gone = path.join(w.root, 'no-such-folder');
-    for (const env of [{}, { [provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: gone }]) {
+    // Archon removes the Foundry switch, so neither the launch nor its preflight shows it to the program (DH-3086).
+    const foundry = { CLAUDE_CODE_USE_FOUNDRY: '1' };
+    for (const env of [{}, { [provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: gone }, foundry]) {
       const out = start(login, [], env);
       assert.equal(out.status, 1, out.stdout + out.stderr);
       // Where hb cannot read a process table, on Windows and macOS, its reminder to run hb start stands beside the refusal.
@@ -669,7 +671,7 @@ test('DH-3065: hb run stops in one line that names the sign-in command when a pr
       assert.equal(fs.existsSync(path.join(w.project, '.harness/runs.jsonl')), false, 'no run recorded');
       assert.equal(fs.existsSync(gone), false);
     }
-    assert.match(start(login, ['--preflight']).stdout, /^unmet: Sign in first: /m);
+    for (const env of [{}, foundry]) assert.match(start(login, ['--preflight'], env).stdout, /^unmet: Sign in first: /m);
     // Only the program its steps use is asked.
     assert.doesNotMatch(fs.readFileSync(path.join(w.root, 'ai-asked'), 'utf8'), provider === 'claude' ? /^codex/m : /^claude/m);
     // Signed in, or an answer nobody can read: the launch reaches Archon.
@@ -776,7 +778,8 @@ test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-sign-in-'));
   let n = 0;
   const [claude, codex] = [{ provider: 'claude', model: 'm' }, { provider: 'codex', model: 'm' }];
-  // Every program says signed out; `files` lie under this case's own home, project and Archon home.
+  // Every program says signed out, but Claude Code given the Foundry switch says signed in, as the real one does;
+  // `files` lie under this case's own home, project and Archon home.
   const ask = (step, files = {}, env = {}) => {
     const dir = path.join(root, String(++n));
     const project = path.join(dir, 'project');
@@ -784,7 +787,7 @@ test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or
     for (const [file, text] of Object.entries(files)) writeFile(path.join(dir, file), text);
     const asked = [];
     const stop = signInStop([step], { project, env: { HOME: dir, USERPROFILE: dir, ARCHON_HOME: path.join(dir, 'engine'), ...env },
-      run: (cmd, args, opts) => { asked.push([cmd, opts.cwd]); return { status: 1, ok: false, stdout: '{"loggedIn":false}', stderr: 'Not logged in' }; } });
+      run: (cmd, args, opts) => { asked.push([cmd, opts.cwd]); if (opts.env.CLAUDE_CODE_USE_FOUNDRY) return { status: 0, ok: true, stdout: '{"loggedIn":true}', stderr: '' }; return { status: 1, ok: false, stdout: '{"loggedIn":false}', stderr: 'Not logged in' }; } });
     return { stop, asked, dir, project };
   };
   const goesOn = (...given) => assert.equal(ask(...given).stop, null, JSON.stringify(given));
@@ -812,6 +815,7 @@ test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or
   await t.test('plain Codex settings without a provider', () => stops(codex, { '.codex/config.toml': 'model = "m"\nnotify = ["a", "b"]\n[tools]\nweb_search = true\n[projects."/a b"]\ntrust_level = "trusted"\n' }));
   // Archon takes this switch out of its environment before a step starts, so there it is no way in.
   await t.test('CLAUDE_CODE_USE_FOUNDRY in the environment only', () => stops(claude, {}, { CLAUDE_CODE_USE_FOUNDRY: '1' }));
+  goesOn(claude, { 'engine/.env': 'CLAUDE_CODE_USE_FOUNDRY=1\n' }, { CLAUDE_CODE_USE_FOUNDRY: '1' });
   // Codex takes no provider from a profile nobody selects or from the project's config, and no key from OPENAI_API_KEY.
   stops(codex, { '.codex/config.toml': 'model = "m"\n[profiles.old]\nmodel_provider = "gateway"\n' });
   stops(codex, { '.codex/config.toml': 'profile = "work"\n[profiles.work]\nmodel = "m"\n[profiles.old]\nmodel_provider = "gateway"\n' });

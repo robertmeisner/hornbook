@@ -22,7 +22,7 @@ import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { checkoutMerge, integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { comparisonLine, localGit, releaseComparison, releaseTarget, routeOf } from './release-target.mjs';
 import { setupStep } from './setup-saved.mjs';
-import { askedBy } from './sign-in.mjs';
+import { askedBy, askedEnv } from './sign-in.mjs';
 import { appWorktrees } from './app-worktrees.mjs';
 import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
 import { keyWarning, warningLines } from './doctor-warnings.mjs';
@@ -157,14 +157,14 @@ function claimReleases(project, backlog, active, route = originRoute) {
 }
 
 // A null environment skips that program. Doctor and setup ask both by default. With `project` the question is a launch's
-// (askedBy in src/sign-in.mjs): the program the engine starts, in the project's folder.
+// (askedBy and askedEnv in src/sign-in.mjs): the program the engine starts, with a step's environment, in the project's folder.
 export function agentAuth(codexEnv = process.env, claudeEnv = codexEnv, project = null) {
   let loggedIn = false;
   // Only a program's own answer; the sign-in stop before a launch reads it (src/sign-in.mjs).
   const signedOut = [];
   if (claudeEnv) {
     const asked = project ? askedBy('claude', claudeEnv, project) : 'claude';
-    const claude = run(asked ?? 'claude', ['auth', 'status'], { allowFail: true, env: claudeEnv, ...(project && { cwd: project }) });
+    const claude = run(asked ?? 'claude', ['auth', 'status'], { allowFail: true, env: project ? askedEnv(claudeEnv) : claudeEnv, ...(project && { cwd: project }) });
     try { loggedIn = JSON.parse(claude.stdout).loggedIn; if (loggedIn === false && asked) signedOut.push('claude'); } catch {}
   }
   const codex = codexEnv && run('codex', ['login', 'status'], { allowFail: true, env: codexEnv, ...(project && { cwd: project }) });

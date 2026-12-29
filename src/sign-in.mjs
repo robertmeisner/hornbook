@@ -55,6 +55,10 @@ function codexElsewhere(file) {
   try { return codexProvider(fs.readFileSync(file, 'utf8')); } catch (e) { return e.code !== 'ENOENT'; }
 }
 
+// The environment a step's program gets. The pinned Archon removes CLAUDE_CODE_USE_FOUNDRY from its own environment, and
+// Claude Code asked with that switch would say it is signed in (DH-3086).
+export const askedEnv = (env) => ({ ...env, CLAUDE_CODE_USE_FOUNDRY: undefined });
+
 // Whether the launch is not to be asked about: the check is switched off, or the credential comes from a place the
 // program's own answer does not cover and a workflow step reads (DH-3072). Those are the environment, Archon's two .env
 // files, the `env` of the user's and the project's settings.json, and a model provider the user's Codex config may
@@ -63,15 +67,14 @@ function codexElsewhere(file) {
 export function signInElsewhere(provider, env, project) {
   if (env[SWITCH]?.trim().toLowerCase() === 'off') return true;
   const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir();
-  const sources = [env, ...[archonHome(env), path.join(project, '.archon')].map((dir) => from(path.join(dir, '.env'), parseEnv))];
+  const sources = [askedEnv(env), ...[archonHome(env), path.join(project, '.archon')].map((dir) => from(path.join(dir, '.env'), parseEnv))];
   if (provider === 'claude') {
     for (const dir of [env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), path.join(project, '.claude')]) sources.push(from(path.join(dir, 'settings.json'), JSON.parse)?.env);
   } else if (codexElsewhere(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'))) return true;
   // The last source that sets a name wins, also when it empties it: Archon lays its .env files over the environment, and
   // Claude Code the user's settings over that and the project's over both. A switch such as CLAUDE_CODE_USE_BEDROCK set
-  // to one of these words is off there. The pinned Archon removes CLAUDE_CODE_USE_FOUNDRY from its own environment, so it
-  // counts from the other places only (DH-3086).
-  const has = (name) => !/^(?:0|false|no|off)?$/i.test(String(sources.findLast((source) => source?.[name] !== undefined && !(source === env && name === 'CLAUDE_CODE_USE_FOUNDRY'))?.[name] ?? '').trim());
+  // to one of these words is off there.
+  const has = (name) => !/^(?:0|false|no|off)?$/i.test(String(sources.findLast((source) => source?.[name] !== undefined)?.[name] ?? '').trim());
   return PROGRAMS[provider].keys.some(has) || (provider === 'claude' && has('ANTHROPIC_BASE_URL') && has('ANTHROPIC_CUSTOM_HEADERS'));
 }
 
@@ -82,7 +85,7 @@ export const askedBy = (provider, env, project) => (provider === 'claude' ? clau
 export function signedIn(provider, env, project, run = runCommand) {
   const { status, read } = PROGRAMS[provider];
   const program = askedBy(provider, env, project);
-  const res = program && run(program, status, { allowFail: true, cwd: project, env, timeout: PROBE_TIMEOUT_MS });
+  const res = program && run(program, status, { allowFail: true, cwd: project, env: askedEnv(env), timeout: PROBE_TIMEOUT_MS });
   return !res || res.status === null || res.status === undefined || res.error ? null : read(res);
 }
 

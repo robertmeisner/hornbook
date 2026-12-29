@@ -68,14 +68,6 @@ async function buildReview() {
   return { ...f, receipt, head, claim, reader };
 }
 
-// Runs in a process of its own until hb's error output holds two waiting lines, and names what is missing at the deadline.
-const heard = `const [file] = process.argv.slice(1), end = Date.now() + 30000;
-  (function look() {
-    if (require('node:fs').readFileSync(file, 'utf8').split('still working').length > 2) return;
-    if (Date.now() < end) return setTimeout(look, 20);
-    console.error('no second waiting line while a Git call ran');
-    process.exit(1);
-  })()`;
 const waiting = /^hb: still working: ([A-Za-z ]+) \(\d+ s so far; \d+ s in this step\)$/;
 
 const stamp = dir => treeHash(dir, walk(dir, new Set()), file => {
@@ -108,8 +100,12 @@ function cli(p, args, expected = 0, project = p, config = {}) {
       opts = { ...opts, env: { ...env, GIT_TRACE2_EVENT: ${JSON.stringify(children)} } };
       if (late && args[0] === late) {
         late = null;
-        const wait = start.call(this, process.execPath, ['-e', ${JSON.stringify(heard)}, ${JSON.stringify(said)}], { encoding: 'utf8', windowsHide: true });
-        if (wait.status !== 0) { console.error(wait.stderr); process.exit(92); }
+        // Blocks hb as a slow Git call does, until its error output holds two waiting lines.
+        const end = Date.now() + 30000;
+        while (fs.readFileSync(${JSON.stringify(said)}, 'utf8').split('still working').length < 3) {
+          if (Date.now() > end) { console.error('no second waiting line while a Git call ran'); process.exit(92); }
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        }
       }
       const result = start.call(this, command, args, opts);
       // Git has no override for its compiled-in system attributes path.

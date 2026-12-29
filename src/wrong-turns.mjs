@@ -78,7 +78,7 @@ function subfolder(project, cmd, typed) {
   const root = projectAbove(project);
   if (!root) return null;
   return [`this folder lies inside the project ${root}; hb works from its top folder, and nothing was read or written`,
-    `next: hb ${fromTop(project, root, typed).map(shellArg).join(' ')} --project ${shellArg(root)}${cmd === 'init' ? '; for a project of its own in this folder, add --project . instead' : ''}`];
+    `next: hb ${fromTop(project, root, typed).map((word) => shellArg(idHere(root, word) ?? word)).join(' ')} --project ${shellArg(root)}${cmd === 'init' ? '; for a project of its own in this folder, add --project . instead' : ''}`];
 }
 
 function component(project, [sub, id, key, value]) {

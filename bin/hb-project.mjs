@@ -150,7 +150,7 @@ export async function forwardTask(taskAt) {
   }
   // HB_PROJECT pins the script to the project whose release was just verified.
   // HB_TYPED_PROJECT is the --project the person typed, or empty: a corrected command repeats it.
-  const env = { ...process.env, HB_PROJECT: projectDir, HB_TYPED_PROJECT: flag > 1 ? called[flag - 2] : '' };
+  const env = { ...process.env, HB_PROJECT: projectDir, HB_TYPED_PROJECT: flag > 1 ? called[flag - 1] : '' };
   // hb task direct refuses a task in a run that has not ended, which only Archon knows. The list goes to the verified
   // script in this process, as an option no environment variable can set.
   // Its --preflight judges no run, so it needs no Archon.

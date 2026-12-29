@@ -46,7 +46,7 @@ const TURNS = [
   // The answer repeats every typed option; a message, which can be long, stays the person's to repeat.
   [['run', 'hornbook-task', '--task', 'dh-1', '--as', 'claude:me', 'run', 'it'], /run the same command with --task DH-1$/],
   [['task', 'claim', 'dh-1', '--as', 'claude:me', '--json'], /run hb task claim DH-1 --as claude:me --json$/],
-  [['task', 'claim', 'dh-1', '--as', 'claude:me', '--project', project], /run hb task claim DH-1 --as claude:me --project \S+$/, sub],
+  [['task', 'claim', 'dh-1', '--as', 'claude:me', '--project', fs.realpathSync(project)], new RegExp(`run hb task claim DH-1 --as claude:me ${ROOT.source}$`), sub],
   [['deliver', 'DH-1', 'DH-2', '--as', 'claude:me'], /run hb deliver --batch DH-1 DH-2 --as claude:me$/],
   [['--as', 'claude:me', 'deliver', 'dh-1', 'DH-2'], /run hb --as claude:me deliver --batch DH-1 DH-2$/],
   [['deliver', 'dh-1', 'dh-2'], /run hb deliver --batch DH-1 DH-2 --as <host>:<name>$/],
@@ -168,6 +168,7 @@ test('a command that needs no project works in a subfolder, and a task file name
     [['task', 'paths', 'DH-1', 'notes.json'], 'hb task paths DH-1 docs/deep/notes.json'],
     [['task', 'paths', '--as', 'claude:me', 'DH-1', '--json', 'new.md', 'drafts/', '../a.md'], 'hb task paths --as claude:me DH-1 --json docs/deep/new.md docs/deep/drafts docs/a.md'],
     [['task', 'path-ownership', 'DH-1', 'notes.json', '--json'], 'hb task path-ownership DH-1 docs/deep/notes.json --json'],
+    [['task', 'show', 'dh-1'], 'hb task show DH-1'],
     [['task', 'new', 'notes.json'], 'hb task new notes.json'],
     [['task', 'improvement', '--title', 'notes.json', '--body', 'notes.json'], `hb task improvement --title notes.json --body ${file}`],
     [['component', 'add', 'own', 'skills', '--local', '../own'], 'hb component add own skills --local docs/own'],

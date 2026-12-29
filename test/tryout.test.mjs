@@ -168,8 +168,10 @@ test('the list holds only what the refuter confirmed, and counts every other fin
 
   // hb run --check says the same in plain words, and never reads the failed searcher as one that found nothing.
   const lines = tryoutLines({ workflow: 'hornbook-tryout', artifacts: out, gates: { 'final-gate': 'completed' } }).join('\n');
-  for (const said of [/2 faults held up.*2 findings left out/, /blocker.*No total/, /open the page.*read line 3/, /Expected: the total/, /Happened: an empty line/, /repairs\/2-1\.patch/, /base has it too/,
+  for (const said of [/2 faults held up.*2 findings left out/, /blocker.*No total/, /open the page.*read line 3/, /Expected: the total/, /Happened: an empty line/, /base has it too/,
     /Wrong colour.*refuted.*the colour is the one the task asks for/, /Slow page.*no answer/, /readers of the output.*did not finish/]) assert.match(lines, said);
+  // The path stands as this system writes it, with backslashes on Windows.
+  assert.ok(lines.includes(path.join(out, 'repairs', '2-1.patch')), lines);
   // A list the final gate refused is not shown as one that holds.
   assert.doesNotMatch(tryoutLines({ workflow: 'hornbook-tryout', artifacts: out, gates: { 'final-gate': 'failed' } }).join('\n'), /No total/);
   assert.equal(tryoutLines({ workflow: 'hornbook-recheck', artifacts: out, gates: {} }), null);

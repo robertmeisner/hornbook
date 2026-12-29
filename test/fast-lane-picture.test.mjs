@@ -49,7 +49,7 @@ test('a change with a page and a picture names the picture to open, is confirmed
   const probe = task(project, [...DIFF, '--json']);
   assert.deepEqual(probe.filesToOpen, ['docs/red dot.png']);
   assert.deepEqual([probe.source, probe.support], [{ files: 0, lines: 0 }, { files: 2, lines: 1 }]);
-  assert.match(task(project, DIFF), /Open each of these files too, because the diff does not show them: docs\/red dot\.png\./);
+  assert.match(task(project, DIFF), /Open each of these files too, because a diff does not show what they look or sound like: docs\/red dot\.png\./);
 
   attest(project, probe.digest);
   const confirmed = derived(project);
@@ -78,14 +78,16 @@ test('a change with a program beside its picture is refused and the refusal name
 
 const evidence = (stats) => fastLaneDiff('repo', 'a'.repeat(40), 'b'.repeat(40), fastLaneSettings({ fastLane: { enabled: true } }), (_repo, args) => (args.includes('--numstat') ? stats : 'patch'));
 
-test('only a file people can open passes without a readable diff, counted in the class of its path', () => {
+test('every file people can open is listed and counts as one file of its class without lines, whatever git counts for it', () => {
   for (const file of ['art/a.png', 'art/B.JPG', 'art/c.mp3', 'art/d.mp4', 'art/e.woff2', 'art/f.pdf']) {
     const result = evidence(`2\t1\tsrc/a.mjs\0-\t-\t${file}\0`);
     assert.deepEqual([result.filesToOpen, result.source, result.support], [[file], { files: 2, lines: 3 }, { files: 0, lines: 0 }], file);
   }
   for (const file of ['art/a.zip', 'art/png', 'art/a.png.exe']) assert.equal(evidence(`-\t-\t${file}\0`).reason, `binary or unreadable diff: ${file}`);
-  // A picture the diff does show needs no request, and a harness-managed path stays refused.
-  assert.deepEqual(evidence('3\t0\tart/a.svg\0').filesToOpen, []);
+  // Git counts lines for an SVG and for the text pointer of a picture in Git LFS; neither shows the picture.
+  const counted = evidence('1002\t0\tart/chart.svg\x003\t3\tdocs/lfs.png\x002\t1\tsrc/a.mjs\0');
+  assert.deepEqual([counted.filesToOpen, counted.source, counted.support], [['art/chart.svg', 'docs/lfs.png'], { files: 2, lines: 3 }, { files: 1, lines: 0 }]);
+  // A harness-managed path stays refused, and the limit on files still counts pictures.
   assert.match(evidence('-\t-\t.claude/a.png\0').reason, /harness-managed path \.claude\/a\.png/);
   assert.match(evidence(Array.from({ length: 4 }, (_, i) => `-\t-\tart/${i}.png\0`).join('')).reason, /source cap of 3 files/);
 });

@@ -938,7 +938,7 @@ hb run --check <run-id> --as claude:me
 
 ### Checks before it starts
 
-- The project's release has the workflow; otherwise hb names `hb upgrade`.
+- The project's release has the workflow; otherwise hb names `hb upgrade`, where an upgrade brings it.
 - `--task` is given (`hornbook-tryout needs --task`).
 - The task is at VERIFY or ACCEPTANCE. Before that `hb run` refuses with `<task> has no reviewed change yet`, and for a DONE or CLOSED task with `<task> is finished`; both say what to do.
 - The general ones: an active release, Archon installed, and a sign-in or key for the model steps.

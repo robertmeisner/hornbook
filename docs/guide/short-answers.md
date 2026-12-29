@@ -126,7 +126,7 @@ A command that cannot work as typed is answered in at most two lines with the ri
 | `hb run hornbook-task --task dh-1 --as claude:me <message>` | the same command with `--task DH-1`; the message is not repeated |
 | `hb run hornbook-groom dh-1` or `hb lane prep dh-1` | the same command with `DH-1` |
 | `hb run hornbook-task` with neither a task nor a message | the form with `--task <id>`, and the form with a message for a build without a task; nothing is started |
-| `hb run hornbook-tryout --task DH-1` in a project whose release does not have that workflow yet | `hb upgrade --bump patch`, then the same command again |
+| `hb run hornbook-tryout --task DH-1` in a project that takes every shipped workflow and whose release does not have that one yet | `hb upgrade --bump patch`, then the same command again |
 | `hb deliver DH-1 DH-2`, in either case | `hb deliver --batch DH-1 DH-2`, which builds both and lands them together |
 | `hb deliver DH-1 DH-2 --digest <digest>` | that a digest confirms the weighing of one task, and `hb deliver <id> --digest <digest>` |
 | `hb task shwo DH-1 --as claude:me --project shop`, or `hb lane prp DH-1` | `hb task show DH-1 --as claude:me --project shop`, or `hb lane prep DH-1` |

@@ -6,9 +6,11 @@ import path from 'node:path';
 import { shellArg } from '../components/backlog/lib/format.mjs';
 import { nearest, rightId } from '../components/backlog/lib/nearest.mjs';
 import { noHarnessProject } from '../components/backlog/lib/no-harness.mjs';
+import { SWITCHES } from '../components/backlog/lib/task-args.mjs';
 import { loadManifest, readProjectManifest } from './manifest.mjs';
 import { currentWorkflow, workflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
+import { localGit, routeOf } from './release-target.mjs';
 import { git, readJson } from './util.mjs';
 
 // These work in any folder, so a subfolder of a project is no wrong turn for them.
@@ -16,7 +18,12 @@ const ANYWHERE = ['version', 'projects', 'suggestions', 'help', 'trust', 'valida
 const ANYWHERE_FORMS = ['ui inspect', 'ablate report', 'bench-replay report'];
 const anywhere = (cmd, args, opts) => ANYWHERE.includes(cmd) || ANYWHERE_FORMS.includes(`${cmd} ${args[0]}`) || (cmd === 'guide' && args.length)
   || (cmd === 'ui' && opts.remote) || (cmd === 'doctor' && opts.pointer);
-const idHere = (project, id) => rightId(id, () => git(project, 'show', 'hb/backlog:config.yml').stdout);
+// The id as the project writes it, from the ref its workflow remote keeps here; nothing is fetched for it.
+const idHere = (project, id) => rightId(id, () => {
+  const { route } = routeOf(project);
+  return route && localGit(project)('show', `${route.ref('hb/backlog')}:config.yml`).stdout;
+});
+const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+(\.\d+)*$/;
 export const LANE_WORDS = ['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'];
 // A run is read or steered by its id: these forms name no workflow. The last line's options go with one of them, and
 // hb run says with which.
@@ -36,18 +43,42 @@ function projectAbove(dir) {
   return null;
 }
 
+// The options of hb task whose value is a file or folder it reads from the project's folder; some of them also take a text.
+const FILE_OPTIONS = ['proposal', 'artifacts', 'counts', 'strings', 'body', 'events', 'context', 'decision', 'consequences', 'authorization', 'manifest', 'batch', 'checks', 'from', 'image', 'repo'];
+
+// The typed words of hb task or hb component as they mean the same from the project's folder `root`: a path the command
+// records is written from there, a file it only reads in full, and every other word, a title included, stays as typed.
+function fromTop(folder, root, typed) {
+  const here = fs.realpathSync(folder), [cmd, sub] = typed;
+  const recorded = (file) => path.relative(root, path.resolve(here, file)).split(path.sep).join('/') || '.';
+  const read = (file) => { const full = path.resolve(folder, file); return fs.existsSync(full) ? full : file; };
+  let words = 0, option = null;
+  return typed.map((text) => {
+    const inline = /^--([a-z-]+)=(.*)$/s.exec(text);
+    if (!inline && !option && text.startsWith('--')) {
+      const name = text.slice(2);
+      if (name && !SWITCHES.has(name.replace(/-([a-z])/g, (_, c) => c.toUpperCase()))) option = name;
+      return text;
+    }
+    const [name, value] = inline ? inline.slice(1) : [option, text];
+    option = null;
+    if (!name) words++;
+    let said = value;
+    // hb task <command> <id> <path>...
+    if (cmd === 'task' && !name && words > 3 && ['paths', 'path-ownership'].includes(sub)) said = recorded(value);
+    else if (cmd === 'component' && name === 'local' && !path.isAbsolute(value)) said = recorded(value);
+    else if (cmd === 'task' && ['file', 'out'].includes(name)) said = path.resolve(folder, value);
+    else if (cmd === 'task' && (FILE_OPTIONS.includes(name) || (!name && words === 3 && sub === 'migrate'))) said = read(value);
+    return inline ? `--${name}=${said}` : said;
+  });
+}
+
 function subfolder(project, cmd, typed) {
   if (!fs.existsSync(project) || !noHarnessProject(project)) return null;
   const root = projectAbove(project);
   if (!root) return null;
-  // hb task reads the files its line names from the project's folder, so the line names each in full.
-  const word = (text, i) => {
-    const [, option, file] = /^(--[a-z-]+=)?(.*)$/s.exec(text), full = path.resolve(project, file);
-    const named = cmd === 'task' && file && (['--file', '--out'].includes(typed[i - 1]) || /^--(file|out)=/.test(text) || fs.statSync(full, { throwIfNoEntry: false })?.isFile());
-    return shellArg(named ? (option ?? '') + full : text);
-  };
   return [`this folder lies inside the project ${root}; hb works from its top folder, and nothing was read or written`,
-    `next: hb ${typed.map(word).join(' ')} --project ${shellArg(root)}${cmd === 'init' ? '; for a project of its own in this folder, add --project . instead' : ''}`];
+    `next: hb ${fromTop(project, root, typed).map(shellArg).join(' ')} --project ${shellArg(root)}${cmd === 'init' ? '; for a project of its own in this folder, add --project . instead' : ''}`];
 }
 
 function component(project, [sub, id, key, value]) {
@@ -73,15 +104,16 @@ function component(project, [sub, id, key, value]) {
   return [`this project has no component '${id}', and nothing was changed; its components: ${[...known].sort().join(', ') || 'none'}; run hb component ${sub} <id>`];
 }
 
-// The typed command with each task id as the project writes it; `skip` holds the words of a message, which can be long.
-const again = (typed, right, skip = []) => `hb ${typed.filter((word) => !skip.includes(word))
+// The typed command with each task id as the project writes it.
+const again = (typed, right) => `hb ${typed
   .map((word) => { const [, option, id] = /^(--task=)?(.*)$/s.exec(word); return shellArg((option ?? '') + (right[id] ?? id)); }).join(' ')}`;
 
 function runWorkflow(project, [workflow, ...rest], opts, typed) {
   if (NO_WORKFLOW.some((k) => opts[k] !== undefined)) return null;
   if (!workflow) return ['hb run needs a workflow; to build a task run hb run hornbook-task --task <id> --as <host>:<name>, and to read a run hb run --check <run-id>'];
   const id = idHere(project, opts.task);
-  if (id) return [`this project writes the task id ${id}; run ${again(typed, { [opts.task]: id }, rest)}${rest.length ? ' with the same message' : ''}`];
+  // A message can be long, so the answer then names only the option to correct.
+  if (id) return [`this project writes the task id ${id}; run ${rest.length ? `the same command with --task ${id}` : again(typed, { [opts.task]: id })}`];
   const folder = path.dirname(path.dirname(workflowFile(project, 'hornbook-task', 'installed')));
   if (currentWorkflow(workflow) !== workflow || !fs.existsSync(folder) || fs.existsSync(workflowFile(project, workflow, 'installed'))) return null;
   const near = nearest(workflow, fs.readdirSync(folder).filter((name) => !name.startsWith('.')));
@@ -92,6 +124,11 @@ function deliverIds(project, args, opts, typed) {
   const as = `--as ${opts.as ?? '<host>:<name>'}`;
   if (!args.length) return opts.batch ? null : [`hb deliver needs a task id; run hb deliver <id> ${as}, and hb task list shows the ids`];
   const right = Object.fromEntries(args.map((id) => [id, idHere(project, id)]).filter(([, id]) => id));
+  // Several ids with --digest or beside other words are no batch; the usage line answers those.
+  if (args.length > 1 && !opts.batch && opts.digest === undefined && args.every((id) => TASK_ID.test(id))) {
+    const batch = typed.flatMap((word) => (word === 'deliver' ? [word, '--batch'] : [word]));
+    return [`hb deliver takes one task; to build several and land them together run ${again(batch, right)}${opts.as ? '' : ` ${as}`}`];
+  }
   const [wrong] = Object.values(right);
   return wrong ? [`this project writes the task id ${wrong}; run ${again(typed, right)}${opts.as ? '' : ` ${as}`}`] : null;
 }

@@ -1,4 +1,4 @@
-import { STATUSES } from './format.mjs';
+import { shellArg, STATUSES } from './format.mjs';
 
 export function parseTaskArgs(argv, older) {
   const opts = parse(argv, {}, older);
@@ -8,7 +8,7 @@ export function parseTaskArgs(argv, older) {
   return opts._[0] === 'goals' ? parse(argv, { answer: [], addTo: [] }, older) : opts;
 }
 
-const SWITCHES = new Set(['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift', 'unlessHeld', 'yes', 'sameTree', 'prospective', 'preflight']);
+export const SWITCHES = new Set(['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift', 'unlessHeld', 'yes', 'sameTree', 'prospective', 'preflight']);
 
 // The options as they were typed, for checkTaskArgs; a symbol, so code that lists the keys of opts does not meet it.
 const TYPED = Symbol('typed');
@@ -113,11 +113,12 @@ export function checkTaskArgs(opts) {
 const FIRST_ID = new Set(['save', 'findings', 'fast-lane', 'fast-lane-diff', 'claim', 'heartbeat', 'pause', 'resume', 'accept', 'scope-change', 'delegate', 'override', 'show', 'status']);
 
 // Refuses a missing task id, and one in the wrong case with the command that works, before a task is read (DH-3065). A
-// batch names its tasks in its file. `right` gives the id as the project writes it (rightId in nearest.mjs), or null.
-export function checkTaskId([cmd, id], { batch } = {}, right = () => null) {
+// batch names its tasks in its file. `right` gives the id as the project writes it (rightId in nearest.mjs), or null;
+// `typed` are all words after hb task, so that the corrected command keeps every option (DH-3072).
+export function checkTaskId([cmd, id], { batch } = {}, right = () => null, typed = [cmd, id]) {
   if (id === undefined && batch === undefined && FIRST_ID.has(cmd)) throw new Error(`${cmd} needs a task id: hb task ${cmd} <id>; hb task list shows the ids`);
   const as = Object.hasOwn(READS, cmd) && READS[cmd][0] === 1 && right(id);
-  if (as) throw new Error(`this project writes the task id ${as}: hb task ${cmd} ${as}`);
+  if (as) throw new Error(`this project writes the task id ${as}; run hb task ${typed.map((word) => shellArg(word === id ? as : word)).join(' ')}`);
 }
 
 const LEDGER_WRITES = new Set([

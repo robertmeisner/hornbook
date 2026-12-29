@@ -1370,7 +1370,6 @@ function prepare(args, sync) {
   if (call.outside && noHarnessProject(call.project)) throw Object.assign(new Error(NO_HARNESS_LINE), { plain: true });
   // A word or an option the command does not read is refused before any path, remote or ledger is looked at (DH-2700).
   checkTaskArgs({ ...opts, _: [cmd, ...opts._] });
-  checkTaskId([cmd, ...opts._], opts, (id) => rightId(id, () => git(call.project, ['show', 'hb/backlog:config.yml'], { allowFail: true, raw: true }).out));
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
@@ -1388,6 +1387,10 @@ function prepare(args, sync) {
   guardWorkflowRemote(config.alias, `task ${cmd}`, cmd !== 'direct');
   call.route = resolveWorkflowRoute(call.project, config, git, call.env);
   if (config.alias !== 'origin') call.project = config.checkout;
+  // From the ref the project's workflow remote keeps here, which every copy that has read the backlog holds; no fetch.
+  // hb takes --project off the line before this script starts, and hands it on for the command to repeat (DH-3072).
+  checkTaskId([cmd, ...opts._], opts, (id) => rightId(id, () => git(call.project, ['show', `${call.route.ref(BRANCH)}:config.yml`], { allowFail: true, raw: true }).out),
+    call.env.HB_TYPED_PROJECT ? [...args, '--project', call.env.HB_TYPED_PROJECT] : args);
   manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);
   return () => commands[cmd](opts);

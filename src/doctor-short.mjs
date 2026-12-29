@@ -7,19 +7,48 @@ import { comparisonLine } from './release-target.mjs';
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-// What the report holds outside its warnings and is no healthy state.
-const unread = (r) => r.backlog?.state === 'unavailable';
+// What hb could not read, each with its clause for the first line and the line with the reason (DH-3072). Without an
+// installed Archon there is no project list or spend to read, so neither is an open item then.
+function unread(r) {
+  const archon = (r.components ?? []).some((c) => c.id === 'archon' && c.installed === true);
+  return [
+    r.backlog?.state === 'unavailable' && ['the backlog cannot be read', `backlog unavailable: ${r.backlog.reason}`],
+    r.remotes?.unavailable && ['the remotes cannot be read', `remotes unavailable: ${r.remotes.unavailable}`],
+    archon && r.archonProjects?.unavailable && ["Archon's project list cannot be read", `archon projects unavailable: ${r.archonProjects.unavailable}`],
+    archon && r.spend?.unavailable && ["today's spend cannot be read", `spend unavailable: ${r.spend.unavailable}`],
+  ].filter(Boolean);
+}
+const failedPlugins = (r) => (r.components ?? []).filter((c) => String(c.active).startsWith('error: '));
+const mismatches = (r) => (r.backlog?.state === 'ok' && r.backlog.mismatches) || [];
 const openPush = (r) => r.originPush && r.originPush.state !== 'off';
 // Until the setup is committed its step already names the commands that save the files, so the line keeps the finding.
 const shown = (r, line) => (r.release?.setup?.state === 'uncommitted' && line.includes('the committed tree (HEAD) lacks ') ? line.split('; save them: ')[0] : line);
 
-function verdict(r, mine) {
+// The active release in Git and against this hb.
+function releaseState({ release, versions }) {
+  return [
+    release?.setup && `the setup is not ${release.setup.state === 'unpushed' ? 'pushed' : 'saved'} yet`,
+    versions?.merge ? 'this checkout is behind a newer release'
+      : versions?.integrationError ? 'the integration branch cannot be read'
+        : versions?.order === 'older' ? 'this hb is older than the release'
+          : !release?.setup && release?.next && 'the active release is not confirmed on the integration branch',
+  ];
+}
+
+// Whatever a line below asks somebody to do counts here, so the first line never says otherwise.
+function verdict(r) {
+  const steps = r.nextSteps ?? [], mine = steps.filter((i) => i.actor === 'person').length;
+  const plugins = failedPlugins(r).length, branches = mismatches(r).length;
   const open = [
-    unread(r) && 'the backlog cannot be read',
+    ...unread(r).map(([clause]) => clause),
+    ...releaseState(r),
     openPush(r) && 'a push to origin is still open',
     r.warnings.length && count(r.warnings.length, 'warning'),
     r.drift.length && `${count(r.drift.length, 'installed file or setting', 'installed files or settings')} not as the release has it`,
-    mine.length && `${count(mine.length, 'step')} for a person`,
+    plugins && `${count(plugins, 'plugin')} with an error`,
+    branches && count(branches, 'branch mismatch', 'branch mismatches'),
+    mine && `${count(mine, 'step')} for a person`,
+    steps.length > mine && `${count(steps.length - mine, 'step')} for an agent`,
   ].filter(Boolean);
   const release = r.active ? `release ${r.active} is active` : 'no release is active yet';
   return `hb doctor: ${release}; ${open.length ? open.join(', ') : 'nothing needs repair'}`;
@@ -27,14 +56,13 @@ function verdict(r, mine) {
 
 export function shortDoctorLines(r) {
   const mine = (r.nextSteps ?? []).filter((i) => i.actor === 'person');
-  const mismatches = r.backlog?.state === 'ok' ? r.backlog.mismatches : [];
   return [
-    verdict(r, mine),
+    verdict(r),
     ...warningLines(r).map((line) => shown(r, line)),
-    ...(unread(r) ? [`backlog unavailable: ${r.backlog.reason}`] : []),
-    ...(r.remotes?.unavailable ? [`remotes unavailable: ${r.remotes.unavailable}`] : []),
+    ...unread(r).map(([, line]) => line),
     ...(openPush(r) ? [originPushLine(r.originPush)] : []),
-    ...mismatches.map((m) => `branch mismatch ${m.task} ${m.field}: ${m.actual}; configured ${m.configured}`),
+    ...failedPlugins(r).map((c) => `plugin ${c.id} ${c.active}`),
+    ...mismatches(r).map((m) => `branch mismatch ${m.task} ${m.field}: ${m.actual}; configured ${m.configured}`),
     ...r.drift.map((d) => `drift ${d}`),
     ...(r.manual ?? []),
     ...(r.nextStepsNote ? [r.nextStepsNote] : []),

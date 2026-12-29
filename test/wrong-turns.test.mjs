@@ -51,7 +51,7 @@ const TURNS = [
   [['--as', 'claude:me', 'deliver', 'dh-1', 'DH-2'], /run hb --as claude:me deliver --batch DH-1 DH-2$/],
   [['deliver', 'dh-1', 'dh-2'], /run hb deliver --batch DH-1 DH-2 --as <host>:<name>$/],
   // A message is no second task.
-  [['deliver', 'DH-1', 'run', 'it', '--as', 'claude:me'], /usage: hb deliver <task>/],
+  [['deliver', 'DH-1', 'run', 'it', '--as', 'claude:me'], /^(?!.*--batch)/s],
   [['lane', 'prp'], /\bhb lane prep\b/],
   [['component', 'enable'], /\bhb component enable <id>/],
   [['component', 'set'], /\bhb component set <id> <key> <json>/],

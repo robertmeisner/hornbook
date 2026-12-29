@@ -6,7 +6,8 @@ const flat = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 export const shortResult = ({ status, taskDetails, ...rest }) => rest;
 
 // A next action up to the end of its first command, so the condition before it stays and later steps go; the whole text
-// when it holds no command. A command ends at punctuation before a space, outside quotes and brackets.
+// when it holds no command. A command ends at punctuation before a space, outside quotes and brackets; the three dots of
+// a form (`<task>...`) belong to it.
 export function firstStep(text) {
   const all = flat(text);
   const at = /(?<![\w"'.-])(?:hb|git|claude|codex) (?=[a-z-])/.exec(all);
@@ -18,7 +19,7 @@ export function firstStep(text) {
     if (c === '"' || (c === "'" && all[end - 1] === ' ')) quote = c;
     else if (c === '(') open++;
     else if (c === ')') open--;
-    else if (open < 1 && /[;,.:]/.test(c) && (end + 1 === all.length || all[end + 1] === ' ')) break;
+    else if (open < 1 && (/[;,:]/.test(c) || (c === '.' && all[end - 1] !== '.')) && (end + 1 === all.length || all[end + 1] === ' ')) break;
   }
   return { text: `${at.index ? '' : 'run '}${all.slice(0, end)}`, command: all.slice(at.index, end) };
 }

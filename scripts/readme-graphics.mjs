@@ -165,55 +165,7 @@ const compare = [
   svg('before-after', y + 14, COMPARE_TITLE, body);
 }
 
-// DH-1536: a drawn schematic of the hb ui Tasks view: its sidebar, its top bar and the first columns of the board, with
-// generic card shapes and no task data.
-const uiStyle = (label) => `
-    .frame { fill: ${GLASS}; stroke: ${EDGE}; stroke-width: 1.5 }
-    .side { fill: ${INK} }
-    .side-on { fill: ${LILAC} }
-    .side-title, .side-label { fill: ${GLASS} }
-    .side-title { font-size: 14px; font-weight: 700 }
-    .on { fill: ${INK}; font-weight: 700 }
-    .bar, .column { fill: ${LILAC} }
-    .col-label { font-size: ${label}px; font-weight: 700; fill: ${INK} }
-    .card { fill: ${GLASS}; stroke: ${EDGE}; stroke-width: 1 }
-    .line { fill: ${LILAC} }`;
-const views = ['Live', 'Tasks', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements'];
-const columns = [['Needs you', 2], ['With agents', 1], ['READY', 3], ['IMPLEMENTING', 2], ['REVIEW', 1]];
-{
-  const X = 16, TOP = 50, SIDE_W = 120, BAR_H = 34, COL_GAP = 8, CARD_H = 44, FRAME_H = 290;
-  const AREA = X + SIDE_W + 12, COL_W = (740 - 2 * X - SIDE_W - 24 - COL_GAP * (columns.length - 1)) / columns.length;
-  const body = [
-    text(X, 34, ['hb ui, the Tasks view (a drawing, not a screenshot)'], ' class="heading"'),
-    `<rect class="frame" x="${X}" y="${TOP}" width="${740 - 2 * X}" height="${FRAME_H}" rx="8"/>`,
-    `<rect class="side" x="${X}" y="${TOP}" width="${SIDE_W}" height="${FRAME_H}" rx="8"/>`,
-    text(X + 14, TOP + 26, ['Hornbook'], ' class="side-title"'),
-  ];
-  views.forEach((view, i) => {
-    const y = TOP + 50 + i * 28;
-    if (view === 'Tasks') body.push(`<rect class="side-on" x="${X + 6}" y="${y - 16}" width="${SIDE_W - 12}" height="24" rx="5"/>`);
-    body.push(text(X + 14, y, [view], ` class="${view === 'Tasks' ? 'side-label on' : 'side-label'}"`));
-  });
-  body.push(`<rect class="bar" x="${X + SIDE_W}" y="${TOP}" width="${740 - 2 * X - SIDE_W}" height="${BAR_H}"/>`,
-    text(AREA, TOP + 22, ['project / Tasks'], ' class="tag"'),
-    ...['Board', 'List', 'Links'].map((name, i) => text(740 - X - 150 + i * 50, TOP + 22, [name], ' class="gate"')));
-  columns.forEach(([name, cards], i) => {
-    const x = AREA + i * (COL_W + COL_GAP), y = TOP + BAR_H + 12;
-    body.push(`<rect class="column" x="${x}" y="${y}" width="${COL_W}" height="${FRAME_H - BAR_H - 24}" rx="6"/>`,
-      text(x + 8, y + 20, [name], ' class="col-label"'));
-    for (let c = 0; c < cards; c++) {
-      const cy = y + 32 + c * (CARD_H + 8);
-      body.push(`<rect class="card" x="${x + 6}" y="${cy}" width="${COL_W - 12}" height="${CARD_H}" rx="5"/>`,
-        text(x + 14, cy + 17, ['Task card']), `<rect class="line" x="${x + 14}" y="${cy + 26}" width="${COL_W - 40}" height="6" rx="3"/>`);
-    }
-  });
-  body.push(text(X, TOP + FRAME_H + 24, ['More stage columns follow to the right: VERIFY, ACCEPTANCE and DONE.'], ' class="gate"'));
-  svg('hb-ui', TOP + FRAME_H + 40, 'A drawn schematic of the hb ui Tasks view: a sidebar of views with Tasks selected, a top bar with the '
-    + 'Board, List and Links switch, and the board, where each task is a card in a column for its stage after the Needs you and '
-    + 'With agents columns.', body, uiStyle(11));
-}
-
-// DH-1652: narrow drawings of the three README pictures for a phone column of about 341 px, where GitHub would shrink a
+// DH-1652: narrow drawings of the two README diagrams for a phone column of about 341 px, where GitHub would shrink a
 // 740 px drawing and its 12 px text to under half size. The README shows them through <picture> on a window up to 700 px.
 const NW = 340, NX = 14, NBOX = NW - 2 * NX, LEAD = 21;
 {
@@ -251,42 +203,4 @@ const NW = 340, NX = 14, NBOX = NW - 2 * NX, LEAD = 21;
     y += 10;
   }
   svg('before-after-narrow', y + NX - 16, COMPARE_TITLE, body, '', NW);
-}
-{
-  // The phone layout of the Tasks view (docs/guide/features.md): a menu button opens the sidebar, stage tabs pick the
-  // one stage column shown, here Needs you.
-  const TOP = 32 + LEAD + 18, BAR_H = 40, CARD_H = 44, PAD = 10;
-  const tabs = [...columns.map(([name]) => name), 'VERIFY', 'ACCEPTANCE', 'DONE'];
-  const body = [text(NX, 32, ['hb ui, the Tasks view', '(a drawing, not a screenshot)'], ' class="heading"', LEAD)];
-  const inner = [];
-  inner.push(`<rect class="bar" x="${NX}" y="${TOP}" width="${NBOX}" height="${BAR_H}" rx="8"/>`,
-    `<rect class="side" x="${NX + PAD}" y="${TOP + 8}" width="30" height="24" rx="5"/>`,
-    ...[0, 1, 2].map((k) => `<rect class="side-on" x="${NX + PAD + 8}" y="${TOP + 13 + 6 * k}" width="14" height="2"/>`),
-    text(NX + PAD + 42, TOP + 25, ['project / Tasks'], ' class="tag"'),
-    ...[['Board', 150], ['List', 96], ['Links', 58]].map(([name, end]) => text(NX + NBOX - end, TOP + 25, [name], ' class="gate"')));
-  let x = NX + PAD, y = TOP + BAR_H + 12;
-  tabs.forEach((name, i) => {
-    const w = 18 + 7.2 * name.length;
-    if (x + w > NX + NBOX - PAD) { x = NX + PAD; y += 30; }
-    inner.push(`<rect class="${i ? 'tab' : 'tab tab-on'}" x="${x}" y="${y}" width="${w}" height="24" rx="12"/>`,
-      text(x + w / 2, y + 16.5, [name], ` class="${i ? 'tab-label' : 'tab-label on'}"`));
-    x += w + 6;
-  });
-  y += 24 + 12;
-  const [name, cards] = columns[0];
-  const colH = 32 + cards * (CARD_H + 8) + 4;
-  inner.push(`<rect class="column" x="${NX + PAD}" y="${y}" width="${NBOX - 2 * PAD}" height="${colH}" rx="6"/>`,
-    text(NX + PAD + 10, y + 21, [name], ' class="col-label"'));
-  for (let c = 0; c < cards; c++) {
-    const cy = y + 32 + c * (CARD_H + 8), cx = NX + PAD + 8, cw = NBOX - 2 * PAD - 16;
-    inner.push(`<rect class="card" x="${cx}" y="${cy}" width="${cw}" height="${CARD_H}" rx="5"/>`,
-      text(cx + 10, cy + 18, ['Task card']), `<rect class="line" x="${cx + 10}" y="${cy + 27}" width="${cw - 60}" height="6" rx="3"/>`);
-  }
-  const frameH = y + colH + PAD - TOP;
-  body.push(`<rect class="frame" x="${NX}" y="${TOP}" width="${NBOX}" height="${frameH}" rx="8"/>`, ...inner);
-  svg('hb-ui-narrow', TOP + frameH + 16, 'A drawn schematic of the hb ui Tasks view on a phone: a menu button that opens the sidebar of views, '
-    + 'the Board, List and Links switch, a tab for each stage with Needs you selected, and the cards of that one stage.', body, `${uiStyle(12)}
-    .tab { fill: ${GLASS}; stroke: ${EDGE}; stroke-width: 1 }
-    .tab-on { fill: ${LILAC}; stroke: ${ACCENT} }
-    .tab-label { text-anchor: middle }`, NW);
 }

@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { PICTURES } from '../scripts/product-pictures.mjs';
+import { NAV_ORDER } from '../src/ui-components.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const real = fs.readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
@@ -96,4 +98,13 @@ test("the page's colours have the names and the values of the app's Dark theme, 
   for (const file of ['site/style.css', 'site/index.html', 'site/404.html']) assert.doesNotMatch(read(file), /prefers-color-scheme/, file);
   const photo = (file) => fs.readFileSync(new URL(`../${file}/trails-dark.webp`, import.meta.url));
   assert.ok(photo('site/img').equals(photo('src/ui-assets')), 'the photo behind the title is the app\'s');
+});
+
+test('every picture of the app shows a view the app still has, and the pages show only pictures the script takes', () => {
+  assert.deepEqual(PICTURES.filter(({ view }) => !NAV_ORDER.includes(view)), []);
+  for (const page of ['site/index.html', 'README.md']) {
+    const shown = [...fs.readFileSync(new URL(`../${page}`, import.meta.url), 'utf8').matchAll(/\bimg\/([\w-]+?)(?:-small)?-dark\.webp/g)].map(([, name]) => name);
+    assert.ok(shown.length > 0, `${page} shows the app`);
+    assert.deepEqual(shown.filter((name) => !PICTURES.some((picture) => picture.name === name)), [], page);
+  }
 });

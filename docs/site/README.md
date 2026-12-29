@@ -48,21 +48,30 @@ The first job may only read the repository. The second may only write to Pages. 
 | The start message or the commands in the README's Quickstart | "Start with one message", word for word |
 | What `hb init` or `hb apply` writes, downloads or prints | "What it changes" (number of files, the files in `.codex`, the entry in Codex's own settings), "Start with one message" (how to commit the files), the list "Know four things before you start" in the README's Quickstart and "What it needs" (Archon, RTK, the disk space and the time of the first setup) |
 | The platforms, Node.js or the coding tools it needs | "What it needs" and the small line under the first button |
-| A new test run on a Mac | "What it needs", the number of failed tests and its link |
-| Who approves, reviews or accepts after a normal setup | The first paragraph, "Your part", "The agents' part" and the limit about the merge |
+| On which systems the whole test suite must pass before a version is published | "What it needs" (Computer), the small line under the first button, and the platform line of the README |
+| Who approves, reviews or accepts after a normal setup | The first paragraph, "Your part", "The agents' part", and "Finished work arrives by itself" |
 | `hb component`, `hb upgrade`, `hb rollback`, `hb clean` or `hb uninstall` | "Add your own rules, skills and workflows", "What it needs" and "What it changes" (Taking it out) |
-| Whether `hb pump` or `hb monitor` goes on by itself, or which rules hb gives every chat | "What it changes" (Every chat, Taking it out), the limit about closing the chat, and the second point of the README's list |
-| What the agents of a workflow may do, or whether they ask before a command | The limit about the agents' rights, the sentences above the start message, and the second point of the README's list |
-| Spending limits, or how work on a subscription or on Codex counts | The limit about tokens and the third point of the README's list |
+| Whether `hb pump` or `hb monitor` goes on by itself, or which rules hb gives every chat | "What it changes" (Every chat, Taking it out), "Work goes on without you", and the second point of the README's list |
+| What the agents of a workflow may do, or whether they ask before a command | "No clicking “allow” all day", the sentences above the start message, and the second point of the README's list |
+| Spending limits, or how work on a subscription or on Codex counts | "You set the budget" and the third point of the README's list |
 | Whether `hb upgrade` needs Claude Code | "What it needs" (Agent) and the fourth point of the README's list |
-| How a second, private workflow remote is set up, or what goes there | The limit about hiding your tasks, step 2 and "Run the commands yourself" in "Start with one message", and the sentence before `apply` in the README's Quickstart |
+| How a second, private workflow remote is set up, or what goes there | "Your tasks stay in your Git", step 2 and "Run the commands yourself" in "Start with one message", and the sentence before `apply` in the README's Quickstart |
 | A heading of the guide that a link points to | The link. `check.py` does not open links to GitHub |
-| The look of `hb ui`, or the steps of `hornbook-task` | The pictures in `img/`, from demo projects only, in the Dark theme, each at most 250 kB |
+| The look of `hb ui`, or the steps of `hornbook-task` | The pictures in `img/`: run `node scripts/product-pictures.mjs`, as the next part says. The README shows the same files |
+| How a task is checked, what saves tokens, or the share of the cache | "A thorough process that saves tokens". Its row in `sources.md` says how the share was counted |
 | The colours of the Dark theme, `DARK` in `src/ui-shell.mjs` | The same names in `:root` of `style.css`, which `test/site.test.mjs` compares, then the values in `404.html` and `share.html`, and `share.jpg` |
 | The title or the first sentences of the page | The `og:` lines at the top of `index.html`, `share.html` and `share.jpg` |
 | The address of the repository or of the website | All links, the start message, the clone command, the `og:` lines, `404.html`, and `SITE` and `PUBLIC` in `check.py` |
 
 After each change, correct the line in `sources.md` and run `check.py`.
+
+## Take the pictures of the app anew
+
+```sh
+node scripts/product-pictures.mjs
+```
+
+One call takes every picture of the app for the website and the README, in the Dark theme, each at most 250 kB. It needs the headless browser that the drawn tests use. It starts hb ui over a made-up project, so nobody's name, folder or real work can get into a picture. A folder as argument puts them there instead, to compare first. Open each new picture before you commit it: the text must be readable, no word cut off, and no error message in sight. Then correct the text for people who cannot see it (`alt`) and the caption where the picture now shows something else. `test/site.test.mjs` fails when the script or a page names a view that hb ui no longer has.
 
 ## The look, in five lines
 

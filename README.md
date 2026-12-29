@@ -16,10 +16,17 @@ Hornbook lets a team hand work to AI coding agents and require independent revie
 
 ## Why a team uses it
 
-- **Work you can trust.** A reviewer that did not build the change checks it, and your project's own checks decide whether it lands. source: `components/workflows/hornbook-task/hornbook-task.yaml`, 2026-12-04
-- **You choose who decides.** By default the setup agent is the product owner (PO) and approves tasks as READY. A human owner accepts or rejects the integrated result. Either decision can be delegated. source: `components/backlog/lib/state.mjs`, 2026-12-04
-- **Everything stays in your own Git.** Every task, approval, review and acceptance is recorded on the `hb/backlog` branch of your repository. source: `components/backlog/lib/ledger.mjs`, 2026-12-04
-- **Used on itself.** By 2026-12-04, Hornbook had 1,003 of its own tasks accepted and closed as DONE. source: `hb task list --all`, 2026-12-04
+- **Work you can trust.** An agent that did not write the change reviews it, and your project's own tests and checks decide whether it goes in. [How a task moves from idea to done](docs/guide/features.md#how-work-moves)
+- **You choose who decides.** You accept finished work or send it back. The agent that coordinates the work approves the plans, unless you keep that for yourself too. [Who does what on a task](docs/guide/overview.md#the-people-on-a-task)
+- **Everything stays in your own Git.** Every task, approval, review and acceptance is recorded in your repository, so the next agent and the next person find it there. [Where the work is kept](docs/guide/overview.md#where-work-goes-branches-and-releases)
+- **Used on itself.** Hornbook is built with Hornbook: by 29 December 2026 it had finished 2,463 of its own tasks. [How the tasks were counted](docs/site/sources.md#how-the-2463-finished-tasks-were-counted)
+
+<picture>
+  <source media="(max-width: 700px)" srcset="site/img/live-small-dark.webp">
+  <img src="site/img/live-dark.webp" alt="The Live page of the Hornbook app. Its headline says that 3 agents are at work and 1 thing waits for a person. Below are the finished task that waits for an answer and the way of a task from idea to done, with the number of tasks at each place; on a wide window also a card for each agent at work">
+</picture>
+
+*Who works on what, and what waits for you. This is the real app, a page on your own computer; the project "postcard" is made up for the picture.*
 
 > [!NOTE]
 > **For AI agents:** read [AGENTS.md](AGENTS.md), the [operating reference](docs/readme-reference.md), the [guide](docs/guide.md) and the [hb-guide skill source](docs/agent-guide.md) before you act. Those documents carry the exact commands and rules; this page is written for people.
@@ -30,8 +37,6 @@ Hornbook lets a team hand work to AI coding agents and require independent revie
 <p align="center"><em>The full route a task takes, from grooming to the owner's acceptance. “Integrate” means preparing the candidate; it lands only after verification.</em></p>
 
 To keep both decisions with people, set the [PO and owner roles](docs/guide/tasks.md) to people before creating tasks and delegate neither decision. See the [task stages](docs/guide/features.md#how-work-moves) for the full route.
-
-In a full clone, run `git log main --reverse --grep=DH-2419 --format=%s` to follow how `hb doctor` flags new warnings, from the failing test through implementation and documentation to integration.
 
 ## Keeping open source safe
 
@@ -48,12 +53,21 @@ This example shows a team that reserves both decisions for people.
 
 ## See the work in hb ui
 
+The command `hb ui` opens the app in your browser. It only shows the work and changes nothing: what needs you, what agents are doing, every task by stage, runs, costs and decisions.
+
 <picture>
-  <source media="(max-width: 700px)" srcset="docs/assets/readme-hb-ui-narrow.svg">
-  <img src="docs/assets/readme-hb-ui.svg" alt="A drawn schematic of the hb ui Tasks view: a sidebar of views, a top bar with the Board, List and Links switch, and task cards in a column for each stage">
+  <source media="(max-width: 700px)" srcset="site/img/board-small-dark.webp">
+  <img src="site/img/board-dark.webp" alt="The task board of the Hornbook app: small buttons count the tasks at each stage, and a card for each task stands in the column of its stage. Two tasks are being built, one of them is in review">
 </picture>
 
-`hb ui` opens one read-only page for your projects: what needs you, what agents are doing, every task by stage, runs, costs and decisions.
+*The board: every task and its stage. This is the real app with a project made up for the picture.*
+
+<picture>
+  <source media="(max-width: 700px)" srcset="site/img/steps-small-dark.webp">
+  <img src="site/img/steps-dark.webp" alt="The steps of the workflow that builds a task, joined by arrows: the project's checks run, then a reviewer who did not write the change approves it or asks for changes; the review repeats up to three times">
+</picture>
+
+*The steps of a build: the checks come first, then another agent reviews the change, and what it finds is repaired and reviewed again. This is the real app with a project made up for the picture.*
 
 ## What you get
 
@@ -93,7 +107,7 @@ Know four things before you start, whether an agent sets hb up or you do it your
 To run hb yourself instead, you need:
 
 - Node.js 22 or newer and Git 2.38 or newer; on Windows, use Git Bash.
-- Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested. macOS (`darwin-arm64`) is supported but unverified: advisory in Mac-only checks and required in full CI ([failure list](docs/investigations/dh-2432-macos-failures.md)). See the [support matrix](docs/capabilities.md#supported-platforms).
+- One of the supported platforms: `win32-x64` (Windows), `linux-x64` (Linux) or `darwin-arm64` (a Mac with Apple silicon). The whole test suite passes on Windows, Linux and Macs with Apple silicon before a version is published. See the [support matrix](docs/capabilities.md#supported-platforms).
 - A coding tool such as Claude Code or Codex, installed, signed in and trusted for your project, or Pi with a provider API key.
 - An existing Git project with at least one commit and a check: a command that fails when the work is wrong, such as your tests. For a project of texts [a link check](docs/guide/checks.md#a-link-check-for-texts) is enough. Set hb up in its top folder, not in a subfolder.
 - Approval for model spend: model usage can cost money, so review the default limits before a paid run.

@@ -286,7 +286,7 @@ test('AC 5: a by-path hb apply --json lists no hb-cli step; plain hb apply and h
   const initProject = path.join(TEST_TMP, 'init-project');
   fs.mkdirSync(initProject, { recursive: true });
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', initProject], { windowsHide: true }).status, 0);
-  const init = spawnSync(nodeByPath(TEST_TMP), [CLI, 'init', '--project', initProject], { encoding: 'utf8', env, windowsHide: true });
+  const init = spawnSync(nodeByPath(TEST_TMP), [CLI, 'init', '--json', '--project', initProject], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(init.error, undefined);
   assert.equal(init.status, 0, init.stderr);
   const initialised = JSON.parse(init.stdout);

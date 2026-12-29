@@ -155,6 +155,51 @@ test('a refusal whose plugin list only timed out says the pump checks again', as
   assert.ok(!said[0].includes('hb trust') && !said[0].includes('commit and push'), said[0]);
 });
 
+// DH-3065: a signed-out program refuses every launch alike, so it uses the same stop, under a reason of its own.
+test('a sign-in refusal stops launches, names the sign-in command once and ends when its probe passes', async () => {
+  const signIn = 'Sign in first: Claude Code is signed out; run claude auth login, then run this again. Nothing launched.';
+  const start = () => pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: ${signIn}\n` });
+  assert.deepEqual(start(), { error: signIn, launchBlocked: 'sign-in' });
+  const probe = pump.pumpProbeResult({ ...REPORT_REFUSED, stdout: `preflight hornbook-task for DH-1\nunmet: ${signIn}\n` });
+  assert.deepEqual(probe, { error: signIn, launchBlocked: 'sign-in' });
+  const p = fake({ ready: ['DH-1', 'DH-2'], refining: ['DH-5'], answer: start });
+  p.state.probe = () => probe;
+  // One start: the pump sends the starts of one cycle together, so a second one may be under way before the first answers.
+  const first = await p.cycle({ builds: 1, grooms: 0 });
+  assert.equal(first.calls.filter((c) => c.startsWith('start ')).length, 1, first.calls.join('\n'));
+  assert.equal(first.calls.filter((c) => c.startsWith('claim ')).length, 1, first.calls.join('\n'));
+  const second = await p.cycle({ builds: 2 });
+  assert.deepEqual(second.calls.filter((c) => !c.startsWith('probe ')), [], second.lines.join('\n'));
+  const named = p.lines.filter((l) => l.includes('claude auth login'));
+  assert.equal(named.length, 1, p.lines.join('\n'));
+  assert.ok(named[0].startsWith(NEEDS), named[0]);
+  assert.ok(!p.lines.some((l) => /hb trust|workspace trust|plugin/.test(l)), p.lines.join('\n'));
+  assert.deepEqual(p.rows.map((r) => r.launchBlocked), ['sign-in']);
+  p.state.probe = probePassed;
+  p.state.answer = (workflow, task) => ({ run: `run-${task}` });
+  const third = await p.cycle({ builds: 2 });
+  assert.ok(third.calls.includes('start hornbook-task DH-1 receipt-DH-1'), third.calls.join('\n'));
+  assert.ok(third.lines.some((l) => l.startsWith('launches resume') && l.includes('sign-in')), third.lines.join('\n'));
+  assert.deepEqual(p.rows.filter((r) => 'launchResumed' in r).map((r) => r.launchResumed), ['sign-in']);
+});
+
+test('a probe that meets the other refusal ends the first stop, names the second one and still starts nothing', async () => {
+  const signIn = 'Sign in first: Claude Code is signed out; run claude auth login, then run this again. Nothing launched.';
+  const blocks = { 'sign-in': { error: signIn, launchBlocked: 'sign-in' }, 'workflow-plugins': probeRefused() };
+  for (const [was, now, named] of [['sign-in', 'workflow-plugins', /hb trust/], ['workflow-plugins', 'sign-in', /claude auth login/]]) {
+    const p = fake({ ready: ['DH-1'], refining: ['DH-5'], answer: () => blocks[was] });
+    await p.cycle({ builds: 1, grooms: 0 });
+    p.state.probe = () => blocks[now];
+    const next = await p.cycle({ builds: 1 });
+    assert.deepEqual(next.calls, ['probe hornbook-task DH-1 receipt-DH-1'], next.lines.join('\n'));
+    assert.equal(next.lines.filter((l) => l.startsWith(NEEDS) && named.test(l)).length, 1, next.lines.join('\n'));
+    assert.ok(!next.lines.some((l) => l.startsWith('launches resume')), next.lines.join('\n'));
+    // hb brief reads the last of these rows, so it names the refusal that stands now.
+    assert.deepEqual(p.rows.map((r) => r.launchBlocked ?? `ended ${r.launchResumed}`), [was, `ended ${was}`, now]);
+    assert.deepEqual((await p.cycle({ builds: 1 })).lines.filter((l) => l.startsWith(NEEDS)), []);
+  }
+});
+
 test('other refusals keep their line', async () => {
   const p = fake({ refining: ['DH-5'], answer: (workflow, task) => (task === 'DH-5' ? otherRefusal() : { run: `run-${task}` }) });
   const first = await p.cycle();

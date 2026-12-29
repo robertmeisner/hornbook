@@ -286,7 +286,7 @@ function remainder(project, reg) {
 function refuseRuns({ ids, unreadable }) {
   const why = [ids.length ? `run${ids.length === 1 ? '' : 's'} ${ids.join(', ')} ${ids.length === 1 ? 'is' : 'are'} running or paused` : null,
     unreadable ? `the runs in progress could not be read (${unreadable}), so it is not known whether a run works in this project` : null].filter(Boolean).join('; ');
-  return new Error(`hb uninstall --all --yes refused, nothing was removed: ${why}. ${ids.length ? 'Wait for each to end (hb run --wait <run-id> --as <you>) or cancel it (hb run --cancel <run-id>), then run this command again' : 'Run this command again; hb doctor shows whether Archon answers'}`);
+  return new Error(`hb uninstall --all --yes refused, nothing was removed: ${why}. ${ids.length ? 'Wait for each to end (hb run --wait <run-id> --as <you>) or cancel it (hb run --cancel <run-id>), then run this command again' : 'Run this command again; hb doctor --all shows whether Archon answers'}`);
 }
 
 // What origin shows now that differs from what the step expects (its hb/ branches and its stay reason), one line each.

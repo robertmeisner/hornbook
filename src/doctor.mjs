@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonBinFor, archonEnv, archonProjects, protectedAdmission, todaySpend } from './archon.mjs';
-import { claudeBinary, claudeConfigFiles, configuredClaudeBinary } from './node-env.mjs';
+import { claudeConfigFiles, claudeProgram } from './node-env.mjs';
 import { engineHome, providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
@@ -21,6 +21,8 @@ import { missingPointer, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { checkoutMerge, integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { comparisonLine, localGit, releaseComparison, releaseTarget, routeOf } from './release-target.mjs';
+import { setupStep } from './setup-saved.mjs';
+import { askedBy } from './sign-in.mjs';
 import { appWorktrees } from './app-worktrees.mjs';
 import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
 import { keyWarning, warningLines } from './doctor-warnings.mjs';
@@ -154,15 +156,21 @@ function claimReleases(project, backlog, active, route = originRoute) {
   return { state: 'ok', guidance: claimGuidance, claims };
 }
 
-// A null environment skips that program. Doctor and setup ask both by default.
-export function agentAuth(codexEnv = process.env, claudeEnv = codexEnv) {
+// A null environment skips that program. Doctor and setup ask both by default. With `project` the question is a launch's
+// (askedBy in src/sign-in.mjs): the program the engine starts, in the project's folder.
+export function agentAuth(codexEnv = process.env, claudeEnv = codexEnv, project = null) {
   let loggedIn = false;
+  // Only a program's own answer; the sign-in stop before a launch reads it (src/sign-in.mjs).
+  const signedOut = [];
   if (claudeEnv) {
-    const claude = run('claude', ['auth', 'status'], { allowFail: true, env: claudeEnv });
-    try { loggedIn = JSON.parse(claude.stdout).loggedIn; } catch {}
+    const asked = project ? askedBy('claude', claudeEnv, project) : 'claude';
+    const claude = run(asked ?? 'claude', ['auth', 'status'], { allowFail: true, env: claudeEnv, ...(project && { cwd: project }) });
+    try { loggedIn = JSON.parse(claude.stdout).loggedIn; if (loggedIn === false && asked) signedOut.push('claude'); } catch {}
   }
-  const codex = codexEnv && run('codex', ['login', 'status'], { allowFail: true, env: codexEnv });
-  return { claude: loggedIn, codex: Boolean(codex && codexSignedIn(codex)) };
+  const codex = codexEnv && run('codex', ['login', 'status'], { allowFail: true, env: codexEnv, ...(project && { cwd: project }) });
+  const codexIn = codex ? codexSignedIn(codex) : null;
+  if (codexIn === false) signedOut.push('codex');
+  return { claude: loggedIn, codex: Boolean(codexIn), signedOut };
 }
 
 // The plugins Claude Code lists here, or null when the list is unknown: the command failed, ran past `timeout` or printed no list.
@@ -356,7 +364,8 @@ export function workflowPluginWarnings(project, release, route, target = release
 }
 
 export function pushState(project, id, route, comparison = releaseComparison(project, id, route)) {
-  const { target, next } = comparison;
+  const { target } = comparison;
+  const next = comparison.setup?.line ?? comparison.next;
   const { name, release, fallback, unavailable } = target;
   if (!name) {
     if (!target.remote) return `${unavailable}. ${next}`;
@@ -632,7 +641,7 @@ function providerSteps({ providers, deepseek, keys = [], probe, env }) {
   const codexWhy = 'the project runs AI steps on Codex (hb init picks the model set from the tools signed in: a project that runs on Claude Code only gets "modelSet": "sonnet-only" in the manifest; to change the set later, edit "modelSet" there, then hb build --bump patch and hb apply)';
   if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', PROVIDER_CLI.codex.title, codexWhy, 'person', PROVIDER_CLI.codex.install, 'codex --version'));
   const folder = probe.claude?.() ?? {};
-  if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor no longer lists claude-login'));
+  if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor --all no longer lists claude-login'));
   else if (has('claude') && !deepseek && probe.onPath('claude') && !probe.auth().claude) items.push(folder.named
     ? nextStep('claude-login', `Claude Code is not signed in in ${folder.named}`, 'the project runs AI steps on Claude Code', 'person', claudeLoginCommand(folder.named), `claude auth status, run with CLAUDE_CONFIG_DIR=${shellFolder(folder.named)}, reports "loggedIn": true`)
     : nextStep('claude-login', 'Claude Code is not signed in', 'the project runs AI steps on Claude Code', 'person', 'claude auth login', 'claude auth status reports "loggedIn": true'));
@@ -640,9 +649,9 @@ function providerSteps({ providers, deepseek, keys = [], probe, env }) {
   // A key is judged in the environment a run gets, which the Claude config folder may have stripped of it.
   const gets = folder.env ? folder : { env };
   for (const { vendor, key } of keys) {
-    if (!(gets.env[key] ?? '').trim()) items.push(nextStep(`${vendor}-key`, `${key} is not set`, `the project maps AI steps to ${vendor}`, 'person', `set ${key} in the shell profile or the system environment, not in a file${removedNote(key, gets.removed)}`, `hb doctor reports no ${vendor}-key`));
+    if (!(gets.env[key] ?? '').trim()) items.push(nextStep(`${vendor}-key`, `${key} is not set`, `the project maps AI steps to ${vendor}`, 'person', `set ${key} in the shell profile or the system environment, not in a file${removedNote(key, gets.removed)}`, `hb doctor --all reports no ${vendor}-key`));
   }
-  if (deepseek && !(env.DEEPSEEK_API_KEY ?? '').trim()) items.push(nextStep('deepseek-key', 'DEEPSEEK_API_KEY is not set', 'every AI step is mapped to DeepSeek', 'person', 'set DEEPSEEK_API_KEY in the shell profile or the system environment, not in a file', 'hb doctor reports no deepseek-key'));
+  if (deepseek && !(env.DEEPSEEK_API_KEY ?? '').trim()) items.push(nextStep('deepseek-key', 'DEEPSEEK_API_KEY is not set', 'every AI step is mapped to DeepSeek', 'person', 'set DEEPSEEK_API_KEY in the shell profile or the system environment, not in a file', 'hb doctor --all reports no deepseek-key'));
   return items;
 }
 
@@ -656,7 +665,7 @@ function noteFor(providers, probe) {
 
 function jevStep(jev, probe) {
   return jev && !probe.jevLauncher()
-    ? nextStep('jev-launcher', 'the Jev launcher is not configured or its file is missing', 'Jev is on for this project; without a launcher every Jev decision falls back to the agent', 'person', 'set HB_JEV_LAUNCHER to the full path of the launcher file (jev.mjs), or install the shared launcher at %LOCALAPPDATA%\\Jev\\bin\\jev.mjs, the default where LOCALAPPDATA is set', 'the launcher file exists and hb doctor shows no jev-launcher')
+    ? nextStep('jev-launcher', 'the Jev launcher is not configured or its file is missing', 'Jev is on for this project; without a launcher every Jev decision falls back to the agent', 'person', 'set HB_JEV_LAUNCHER to the full path of the launcher file (jev.mjs), or install the shared launcher at %LOCALAPPDATA%\\Jev\\bin\\jev.mjs, the default where LOCALAPPDATA is set', 'the launcher file exists and hb doctor --all shows no jev-launcher')
     : null;
 }
 
@@ -700,7 +709,7 @@ function profileTrustSteps(status, release, probe, env) {
   return [...folders.values()].filter((f) => f.trust === 'open' && !f.own).map(({ dir, named, ids }) => nextStep(`claude-trust-${ids[0]}`,
     `Claude Code has not been trusted in this folder under ${dir} (profile ${ids.join(', ')})`, 'a run on this profile is refused while the hb-* plugins do not load there', 'person',
     // The default folder's trust is read only without the variable (claudeEnv), which this shell may have set.
-    named ? claudeTrustStep(named) : `with CLAUDE_CONFIG_DIR unset (env -u CLAUDE_CONFIG_DIR claude), ${claudeTrustStep(null)}`, `hb doctor no longer lists claude-trust-${ids[0]}`));
+    named ? claudeTrustStep(named) : `with CLAUDE_CONFIG_DIR unset (env -u CLAUDE_CONFIG_DIR claude), ${claudeTrustStep(null)}`, `hb doctor --all no longer lists claude-trust-${ids[0]}`));
 }
 
 // Rules 6-11: the pinned tools, Jev, and the Claude and Codex trust and RTK hooks. Only a release records these.
@@ -710,11 +719,11 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
   const unsupported = platformStep(release.tools ?? {}, probe);
   if (unsupported) items.push(unsupported);
   for (const [id, tool] of unsupported ? [] : tools) {
-    if (!probe.toolInstalled(id, tool)) items.push(nextStep(`tool-${id}`, `pinned tool ${id} is not installed`, `the release pins ${id} and its runs use it`, 'agent', 'hb tools', `${id} row says installed=true`));
+    if (!probe.toolInstalled(id, tool)) items.push(nextStep(`tool-${id}`, `pinned tool ${id} is not installed`, `the release pins ${id} and its runs use it`, 'agent', 'hb tools', `the ${id} row of hb doctor --all says installed=true`));
   }
   // An installed Archon whose engine home lacks a provider the release binds: a run refuses until hb tools registers it.
   const gap = !unsupported && probe.providerGap?.(release);
-  if (gap) items.push(nextStep('archon-providers', `the Archon home ${gap.home} holds no provider for ${gap.missing.join(', ')}`, 'the release runs on these providers, and a run refuses to start without them', 'agent', 'hb tools', 'hb doctor no longer lists archon-providers'));
+  if (gap) items.push(nextStep('archon-providers', `the Archon home ${gap.home} holds no provider for ${gap.missing.join(', ')}`, 'the release runs on these providers, and a run refuses to start without them', 'agent', 'hb tools', 'hb doctor --all no longer lists archon-providers'));
   const jevItem = jevStep(jev, probe);
   if (jevItem) items.push(jevItem);
   if (plugins.length && probe.onPath('claude')) {
@@ -733,7 +742,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
       // `rtk init` installs the hook; `rtk hook claude` is only the command the installed hook then runs.
       const init = `${probe.onPath('rtk') ? 'rtk' : pinned} init -g --auto-patch`;
       const step = claude.named ? `CLAUDE_CONFIG_DIR=${shellFolder(claude.named)} ${init}, then check that ${path.join(claude.named, 'settings.json')} holds the hook (if rtk wrote the default Claude settings instead, move the hook entry into that file)` : init;
-      items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row no longer says "claude: no hook" and names the installed rtk'));
+      items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row of hb doctor --all no longer says "claude: no hook" and names the installed rtk'));
     } else if (rtk.version && hook.version !== rtk.version) {
       // An unreadable version gets the same step, so the warning that names "the hook command doctor names" is true.
       items.push(nextStep('claude-rtk-version', `the Claude Code user hook runs rtk ${hook.version ?? 'of unknown version'}, not the pinned ${rtk.version}`, 'the release pins RTK, and Claude commands should run through that version', 'person', `in the user Claude settings (${claude.named ? path.join(claude.named, 'settings.json') : '.claude/settings.json in your home folder'}) change the RTK hook command to: ${pinned} hook claude (written inside a JSON string, each quote is \\")`, 'hb doctor no longer warns that the Claude hook runs another rtk'));
@@ -743,11 +752,11 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
     // hb sync never writes a file the project tracks, so there the step is the project's own edit, and the check
     // passes once the tracked file holds the entry.
     const tracked = probe.codexHookTracked?.() ?? null;
-    if (!tracked) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row says "codex: project hook"'));
-    else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
+    if (!tracked) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row of hb doctor --all says "codex: project hook"'));
+    else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor --all no longer lists codex-rtk-hook'));
   }
   if (codex && agents.includes('codex') && probe.onPath('codex') && probe.codexTrusted() === false) {
-    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', codexTrustStep, 'hb doctor no longer lists codex-trust'));
+    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', codexTrustStep, 'hb doctor --all no longer lists codex-trust'));
   }
   return items;
 }
@@ -763,10 +772,7 @@ function releaseProviders(archon = {}) {
 function claudeVersionStep(project, engine, env) {
   if (compareVersions(engine, '0.19.0') < 0) return null;
   const minimum = '2.1.334';
-  const files = claudeConfigFiles(project, engineHome(engine, env));
-  const binary = claudeBinary(env, files);
-  const target = binary === 'configured' ? configuredClaudeBinary(files)
-    : env.CLAUDE_BIN_PATH || fs.statSync(binary, { throwIfNoEntry: false })?.isFile() ? binary : 'claude';
+  const target = claudeProgram(env, claudeConfigFiles(project, engineHome(engine, env)));
   if (!target) return null;
   const result = run(target, ['--version'], { env: { ...env, DISABLE_AUTOUPDATER: '1' }, timeout: 5000, allowFail: true });
   const version = result.ok && result.stdout.match(/\d+\.\d+\.\d+/)?.[0];
@@ -875,7 +881,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const routed = routeOf(project);
   const route = routed.route ?? originRoute;
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
-  if (active.release) report.release = releaseComparison(project, active.release, routed.route ?? null);
+  if (active.release) report.release = { ...releaseComparison(project, active.release, routed.route ?? null), setup: setupStep(project, routed.route) };
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
@@ -1189,6 +1195,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   return report;
 }
 
+// Every row, for hb doctor --all; the short screen is src/doctor-short.mjs.
 export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
   if (r.release) console.log(comparisonLine(r.release));
@@ -1339,7 +1346,8 @@ export function doctorNext(r) {
   }
   if (r.versions?.merge) out.push(`confirm the checkout update with the coordinator before running ${r.versions.merge}, then hb changes and hb start --as <host>:<name>`);
   else if (r.versions?.integrationError) out.push(r.versions.integrationError);
-  else if (r.versions?.order === 'newer') out.push(r.release?.next ?? `the project's coordinator can plan hb upgrade --bump patch for ${r.release?.target.name ?? 'the verified integration branch'}, then hb changes and hb start --as <host>:<name>`);
+  // An upgrade waits until the first setup is saved, so the missing commit or push stays the one step (DH-3065).
+  else if (r.versions?.order === 'newer') out.push(...(r.release?.setup ? [] : [r.release?.next ?? `the project's coordinator can plan hb upgrade --bump patch for ${r.release?.target.name ?? 'the verified integration branch'}, then hb changes and hb start --as <host>:<name>`]));
   else if (r.versions?.order === 'older') out.push('update hb itself to the hb that built this release (any hb command here prints how), then hb doctor again');
   else if (r.versions?.differs) out.push('hb changes, then hb start --as <host>:<name>');
   // One command per kind of drift, each one that works for that kind (hb apply --force replaces edited or missing
@@ -1358,6 +1366,7 @@ export function doctorNext(r) {
       ? `node bin/hb.mjs upgrade --locked --bump patch (this checkout's own hb, from its root) prepares the version records again and builds and activates a new release in place of the interrupted ${target}`
       : `hb activate ${target} finishes the interrupted activation`);
   }
+  if (r.release?.setup) out.push(r.release.setup.line);
   // With a manifest and no active release hb start would only refuse: the release comes first (DH-2722).
   if (!out.length) out.push(!r.active && r.project && exists(manifestPath(r.project)) ? 'hb apply --as <host>:<name>' : 'hb start --as <host>:<name>');
   return [...new Set(out)];

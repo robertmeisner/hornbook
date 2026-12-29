@@ -146,7 +146,7 @@ The new provenance binds the activation baseline above, release content `629edff
 
 ## Codex provider and `systemPrompt` (DH-8, DH-93, DH-910, DH-1144)
 
-The method on each version read is a static reading of the Archon Codex provider: it reads a node's `systemPrompt` and prepends it, followed by a blank line, to the turn's input text. It is a reading of the provider, not a run: no Codex step was started to see the policy act, and no model's compliance was measured. The result is data per Archon version read, not a rule for every version; a version nobody has read stays `unmeasured` in `hb doctor`.
+The method on each version read is a static reading of the Archon Codex provider: it reads a node's `systemPrompt` and prepends it, followed by a blank line, to the turn's input text. It is a reading of the provider, not a run: no Codex step was started to see the policy act, and no model's compliance was measured. The result is data per Archon version read, not a rule for every version; a version nobody has read stays `unmeasured` in `hb doctor --all`.
 
 **Archon 0.13.2: `prepends`.** Recorded on DH-8 (groom run `93cf95d4`, 2026-11-04) and again on DH-93, from `~/.archon/plugins/archon-provider-codex.exe`, the one Archon 0.13.2 used. The same reading found that Archon runs no hooks for Codex steps and that loop nodes ignore `systemPrompt`.
 
@@ -168,7 +168,7 @@ What ties the file to 0.14.0: the date does not (the file is from 2026-11-16, la
 
 **Archon 0.20.2: `prepends`.** DH-2447 read the [Codex turn builder](https://github.com/coleam00/Archon/blob/ab9e3062a45bc5dc77533fbad55538b1cc0ed251/packages/providers/src/codex/provider.ts#L777) and [buildEffectivePrompt](https://github.com/coleam00/Archon/blob/ab9e3062a45bc5dc77533fbad55538b1cc0ed251/packages/providers/src/codex/turn-params.ts#L277-L286) on 2026-12-20. The provider puts nonblank system text before the user prompt on every turn, including resumed turns. This is a source reading without a model call.
 
-`hb doctor`'s `rules by context` block follows this table (`CODEX_SYSTEM_PROMPT_READ` in `src/rule-contexts.mjs`: 0.13.2 `prepends`, 0.14.0 `prepends`, 0.17.1 `prepends`, 0.17.2 `prepends`, 0.18.0 `prepends`, 0.19.0 `prepends`, 0.20.2 `prepends`): its Codex-step policy cell is `advisory` when the release pins a version whose result is `prepends` and every Codex AI node carries the policy (`partial` or `absent` when some or none does), and `unmeasured`, with a reason that names the versions read, on any other pinned version or none while a Codex AI node exists; with no Codex AI node it is `absent`. The RTK cell for a Codex step follows it. A later Archon version adds its row only after its provider is read the same way.
+`hb doctor --all`'s `rules by context` block follows this table (`CODEX_SYSTEM_PROMPT_READ` in `src/rule-contexts.mjs`: 0.13.2 `prepends`, 0.14.0 `prepends`, 0.17.1 `prepends`, 0.17.2 `prepends`, 0.18.0 `prepends`, 0.19.0 `prepends`, 0.20.2 `prepends`): its Codex-step policy cell is `advisory` when the release pins a version whose result is `prepends` and every Codex AI node carries the policy (`partial` or `absent` when some or none does), and `unmeasured`, with a reason that names the versions read, on any other pinned version or none while a Codex AI node exists; with no Codex AI node it is `absent`. The RTK cell for a Codex step follows it. A later Archon version adds its row only after its provider is read the same way.
 
 ## DH-948: offline Claude plugin-list locations
 

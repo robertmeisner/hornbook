@@ -42,7 +42,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
-import { taskSourceLines } from './release-target.mjs';
+import { releaseTarget, routeOf, taskSourceLines } from './release-target.mjs';
 import { readInProcess } from './task-reads.mjs';
 import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
@@ -71,6 +71,8 @@ import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundary
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { claudeAccount, codexAccount, holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
 import { quotaStop } from './quota-admission.mjs';
+import { setupStep } from './setup-saved.mjs';
+import { signInElsewhere, signInStop } from './sign-in.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
 import { refuseWhileConsoleLive } from './answer-console.mjs';
@@ -2648,6 +2650,10 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   // A hornbook-task run checks the task branch it is cut from and a --task groom its integration branch (DH-1127); any
   // other worktree run is cut from this checkout's commit.
   const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom' || kind === CONFLICT);
+  // A run cut from this checkout needs the commit only; one cut from the workflow remote needs the push too.
+  const setup = noWorktree ? null : ownBase ? unsavedSetup(project, task, route) : setupStep(project, route);
+  if (setup?.state === 'uncommitted') throw Object.assign(refused(setup.line, 'release-files-unsaved'), { oneLine: true, setupStep: true });
+  if (setup && ownBase) throw Object.assign(deferredLaunch(setup.line), { oneLine: true });
   if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
   if (kind === CONFLICT && !task) throw new Error(`${CONFLICT} needs --task`);
   let integration, sourceFacts, recovery, effortCard, economyTask, large = false;
@@ -3157,9 +3163,15 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const claudeKey = selection?.accounts.some((a) => a.provider === 'claude' && a.mode === 'api-key');
   const codexLogin = needsLogin('codex');
   const claudeLogin = !claudeKey && needsLogin('claude');
-  const authState = !refusal && (codexLogin || claudeLogin)
-    ? auth(codexLogin ? effective.env : null, claudeLogin ? effective.env : null) ?? {} : {};
+  // The launch's own question (signInStop): in the engine's home, and only of a program whose sign-in is not known already.
+  const launch = { ...effective.env, ARCHON_HOME: archonEnv(release).ARCHON_HOME };
+  const elsewhere = (provider) => !selection && !refusal && needsLogin(provider) && signInElsewhere(provider, launch, project);
+  const unasked = { claude: elsewhere('claude'), codex: elsewhere('codex') };
+  const ask = { claude: claudeLogin && !unasked.claude, codex: codexLogin && !unasked.codex };
+  const authState = !refusal && (ask.codex || ask.claude)
+    ? auth(ask.codex ? launch : null, ask.claude ? launch : null, project) ?? {} : {};
   if (claudeKey) authState.claude = true;
+  for (const provider of ['claude', 'codex']) if (unasked[provider]) authState[provider] = true;
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
   if (selection) lines.push(profileLine({ id: selection.id, variant: selection.variant, accounts: selection.accounts }));
   const needs = new Map();
@@ -3168,7 +3180,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     const need = stepNeed(step, authState, effective.env, effective.named, effective.removed);
     if (!need) { lines.push(`step ${step.node}: ${step.provider}/${step.model}; no key needed`); continue; }
     needs.set(need.id, need);
-    lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : need.missing ?? 'missing'}`);
+    lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${unasked[need.id] ? 'not asked about (hb guide short-answers#sign-in-first)' : need.present ? 'present' : need.missing ?? 'missing'}`);
   }
   if (codexLogin) {
     const state = refusal ? 'unknown' : codexState(project, effective.env);
@@ -3195,7 +3207,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const deepseek = selection ? selection.deepseek : steps.some(onDeepseek);
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);
-  for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is ${need.missing ?? 'missing'}; ${need.how}`);
+  const signIn = !refusal && signInStop(steps, { project, env: launch, profile: !!selection, folder: effective.named, signedOut: authState.signedOut ?? [] });
+  if (signIn) lines.push(`unmet: ${signIn.message}`);
+  for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude') && !(signIn && authState.signedOut.includes(need.id))) lines.push(`unmet: ${need.label} is ${need.missing ?? 'missing'}; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(shown), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
   // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));
@@ -3540,6 +3554,31 @@ export function buildQuotaStop(project, profile, env = process.env) {
   return quotaStop(release, null, installed, claudeEnv(claudeConfig(release.archon, env), env).env);
 }
 
+// The step a setup never pushed still needs before a run is cut from the workflow remote, or null (DH-3065). Another
+// checkout may have pushed it, so the branch is fetched before a push is asked for. A task with an integration branch of
+// its own is cut from that one, so a setup it holds is enough.
+export function unsavedSetup(project, task, route = routeOf(project).route) {
+  const step = setupStep(project, route);
+  if (!step) return null;
+  const own = task && taskScript(project, ['show', task, '--json']).meta?.integration;
+  if (own && committedState(project, route.ref(own), 'active.json').ok) return null;
+  if (step.state !== 'unpushed') return step;
+  fetchBranch(project, releaseTarget(project, route).branch ?? git(project, 'branch', '--show-current').stdout.trim(), route);
+  return setupStep(project, route);
+}
+
+// The sign-in stop of a workflow a delivery is about to start, read before it claims or launches anything (DH-3065). What
+// keeps the workflow or its folder from being read is the launch's own refusal.
+export function workflowSignInStop(project, workflow, profile) {
+  try {
+    const release = activeRelease(project), env = archonEnv(release);
+    const steps = workflowSteps(project, workflow, release);
+    if (resolveRunProfile(release, releasePath(project, release.id), { workflow, requested: profile, steps, env })) return null;
+    const config = claudeConfig(release.archon, env);
+    return signInStop(steps, { project, env: claudeEnv(config, env).env, folder: namedFolder(config) });
+  } catch { return null; }
+}
+
 function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, quotaSource, profile, overrideQuota } = {}) {
   const kind = currentWorkflow(workflow);
   const route = runRoute(project);
@@ -3604,9 +3643,11 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     let staleBin = null;
     try { staleBin = archonBinFor(release); } catch { /* preflight or the launch names the missing tool */ }
     const unbound = modelFree(project, workflow, selection ? selection.profile.models : release.archon?.models);
-    let launchReady = true;
-    try { launchEnv(release, selection ? { ...plain, ...piChildVars(selection, plain) } : plain, unbound); } catch { launchReady = false; }
-    if (staleBin && launchReady) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
+    let ready = null;
+    try { ready = launchEnv(release, selection ? { ...plain, ...piChildVars(selection, plain) } : plain, unbound); } catch { /* refused where the launch builds its environment */ }
+    const signIn = ready && signInStop(profileSteps, { project, env: ready.env, profile: !!selection, folder: namedFolder(ready.claude.config) });
+    if (signIn) throw Object.assign(new Error(signIn.message), { oneLine: true });
+    if (staleBin && ready) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
       const { text } = abandonAdvice(staleBin, project, s.id, plain, queryTimeout);
       console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; ${resumeFirst(s.id, s.workflow)}release it with: ${releaseCommand(staleBin, s.id, plain)}`, text));
     }

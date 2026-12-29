@@ -49,7 +49,7 @@ test('two blocked requests distinguish the requested task from the unknown holde
       const result = JSON.parse(r.stdout);
       assert.equal(result.outcome, 'blocked');
       assert.equal(result.task, id);
-      for (const line of [result.reason + result.nextAction, r.stderr.trim().split('\n').at(-1)]) {
+      for (const line of [result.reason + result.nextAction, r.stderr.trim().split('\n').slice(-2).join(' ')]) {
         assert.ok(line.includes(lock) && line.includes(id), line);
         assert.match(line, /unknown holder|holder is unknown/);
         assert.match(line, /checkouts.*hosts.*containers.*hb recover delivery-lock --as/);

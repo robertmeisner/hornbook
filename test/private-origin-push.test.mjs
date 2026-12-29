@@ -20,7 +20,7 @@ const pushurl = () => spawnSync('git', ['config', '--get-all', 'remote.origin.pu
 const setPushurl = (url) => git(s.project, 'config', '--replace-all', 'remote.origin.pushurl', url);
 const unset = () => { if (pushurl()) git(s.project, 'config', '--unset-all', 'remote.origin.pushurl'); };
 const notices = (r) => `${r.stdout}\n${r.stderr}`.match(NOTICE)?.length ?? 0;
-const originLine = () => hb(s, ['doctor']).stdout.split('\n').find((line) => line.startsWith('origin: '));
+const originLine = () => hb(s, ['doctor', '--all']).stdout.split('\n').find((line) => line.startsWith('origin: '));
 const manifest = () => path.join(s.project, 'hornbook.json');
 
 before(() => {

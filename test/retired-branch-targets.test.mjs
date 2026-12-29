@@ -83,7 +83,7 @@ const retired = () => snapshot('retired branch targets', () => {
   const frozen = originHead(project, LEGACY);
   task(project, ['set', 'legacyRetiredHead', frozen, '--min-release', RELEASE], { as: OWNER });
   fs.writeFileSync(path.join(project, RELEASE_FILE), 'release\n');
-  git(project, 'add', RELEASE_FILE);
+  git(project, 'add', '-f', RELEASE_FILE, '.harness/active.json');
   git(project, 'commit', '-qm', 'main moves on with a release file');
   git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
   refine(project, 'DH-1', COORD, { integration: LEGACY });

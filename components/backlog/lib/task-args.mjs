@@ -108,6 +108,18 @@ export function checkTaskArgs(opts) {
   if (words.length > most) refuse(`${name} takes ${['no word', 'one word', 'two words'][most]} after its name, so it does not read ${words.slice(most).join(' ')}${wayOn(name, most, words)}`);
 }
 
+// The commands that work on the one task named first; without a usage line of their own they would look for a task
+// `undefined`. The words of the others may be free text, a file or nothing.
+const FIRST_ID = new Set(['save', 'findings', 'fast-lane', 'fast-lane-diff', 'claim', 'heartbeat', 'pause', 'resume', 'accept', 'scope-change', 'delegate', 'override', 'show', 'status']);
+
+// Refuses a missing task id, and one in the wrong case with the command that works, before a task is read (DH-3065). A
+// batch names its tasks in its file. `right` gives the id as the project writes it (rightId in nearest.mjs), or null.
+export function checkTaskId([cmd, id], { batch } = {}, right = () => null) {
+  if (id === undefined && batch === undefined && FIRST_ID.has(cmd)) throw new Error(`${cmd} needs a task id: hb task ${cmd} <id>; hb task list shows the ids`);
+  const as = Object.hasOwn(READS, cmd) && READS[cmd][0] === 1 && right(id);
+  if (as) throw new Error(`this project writes the task id ${as}: hb task ${cmd} ${as}`);
+}
+
 const LEDGER_WRITES = new Set([
   'accept', 'accept-upgrade', 'adjudicate', 'answer', 'appoint-coordinator', 'backfill-acceptance', 'claim', 'close', 'confirm-recheck',
   'delegate', 'direct', 'edit', 'fast-lane', 'fixes', 'goal-fit', 'handover', 'heartbeat', 'improvement', 'intake', 'interpret',

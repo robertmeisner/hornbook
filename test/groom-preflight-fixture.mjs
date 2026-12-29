@@ -34,7 +34,9 @@ require('node:module').syncBuiltinESMExports();
 `);
   const log = path.join(root, 'git.jsonl');
   const env = { ...process.env, HB_HOME: path.join(root, 'home'), ARCHON_HOME: path.join(root, 'archon'),
-    HB_INTEGRATION_BRANCH: undefined, HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log };
+    HB_INTEGRATION_BRANCH: undefined, HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log,
+    // hb asks the program this names before the one on PATH, and the runner names Node (DH-3065).
+    CLAUDE_BIN_PATH: undefined };
   const state = () => [git(p, 'status', '--porcelain', '-b'), git(p, 'show-ref', '--head')];
   return ({ json = false, ok = true } = {}) => {
     fs.writeFileSync(log, '');

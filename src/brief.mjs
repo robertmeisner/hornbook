@@ -6,6 +6,7 @@ import path from 'node:path';
 import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, checksNotApplicable, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, goneNext, placeText, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, settledRunLine, startRunsListing, taskOf, todaySpend, workflowSteps } from './archon.mjs';
 import { waitOf } from '../components/backlog/lib/heavy-checks.mjs';
 import { comparisonLine, releaseComparison, routeOf } from './release-target.mjs';
+import { setupStep } from './setup-saved.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { noAnswer } from '../components/backlog/lib/ref-lock.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
@@ -142,7 +143,7 @@ function releaseOf(project, route = originRoute) {
   if (!id) throw new Error('no active harness in this project');
   let drift;
   try { drift = verify(project).length; } catch (e) { drift = { unavailable: firstLine(e.message) }; }
-  return { ...releaseComparison(project, id, route), drift, bases: part(() => basesOf(project, id)) };
+  return { ...releaseComparison(project, id, route), setup: setupStep(project, route), drift, bases: part(() => basesOf(project, id)) };
 }
 
 // The git bases the active release was built on, from the bases.json the build writes from the lock whenever it pins one:

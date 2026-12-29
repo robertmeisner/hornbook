@@ -18,6 +18,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, makeProject, makeReady, refine, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { aiPrograms } from './ai-programs.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -168,8 +169,8 @@ fs.accessSync = (dir, mode) => {
 };
 const original = cp.spawnSync;
 cp.spawnSync = function spawnSync(file, args, options) {
-  if ((file === 'claude' && args.join(' ') === 'auth status') ||
-      (file === 'codex' && args.join(' ') === 'login status')) {
+  if (!options?.env?.HB_TEST_LOGIN && ((file === 'claude' && args.join(' ') === 'auth status') ||
+      (file === 'codex' && args.join(' ') === 'login status'))) {
     if (options.env.HB_TEST_PROBES) {
       fs.appendFileSync(options.env.HB_TEST_PROBES, file + ' ' + args.join(' ') + '\\n');
       if (file === 'codex' && !options.env.CODEX_HOME) return { status: 0, stdout: '', stderr: 'Logged in using ChatGPT (private detail)' };
@@ -274,7 +275,7 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   const calls = stubShow(w, { roles, roleSources });
   const result = cli(w, ['demo', '--task', 'DH-1', '--as', 'human:test', '--no-worktree', '--preflight', '--json'], {
     HOME: w.home, USERPROFILE: w.home, CODEX_HOME: path.join(w.home, '.codex'), CLAUDE_CONFIG_DIR: path.join(w.home, '.claude'),
-    HB_TEST_SIGNED_IN: '1', DEEPSEEK_API_KEY: 'test-key',
+    HB_TEST_SIGNED_IN: '1', HB_SIGN_IN_CHECK: '', CLAUDE_BIN_PATH: '', DEEPSEEK_API_KEY: 'test-key',
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const taskReport = JSON.parse(result.stdout);
@@ -314,7 +315,7 @@ test('AC 9: an unmapped release takes each step provider from the file top level
   writeFile(shim, PROBE);
   const env = {
     // Keep hb's ordinary identity cache and project registry outside the provider and project snapshot.
-    HB_HOME: path.join(TEST_TMP, 'cli-store'), HOME: w.home, USERPROFILE: w.home, CODEX_HOME: undefined, CODEX_SQLITE_HOME: undefined,
+    HB_HOME: path.join(TEST_TMP, 'cli-store'), HOME: w.home, USERPROFILE: w.home, CODEX_HOME: undefined, CODEX_SQLITE_HOME: undefined, HB_SIGN_IN_CHECK: '',
     ARCHON_HOME: path.join(w.root, 'archon'), HB_TEST_PROBES: probes,
     NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require "${shim.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
     HB_ARCHON_MARKER: path.join(w.root, 'started'), HB_FETCH_LOG: path.join(w.root, 'fetch.log'),
@@ -596,18 +597,18 @@ test('preflight reports the subject restriction and integration admission', () =
 
 const taskWorkflows = ['hornbook-task', 'hornbook-integrate', 'hornbook-adjudicate', 'hornbook-recheck'];
 
-function launchWorld(workflows, layout = WORKFLOW_LAYOUT) {
+function launchWorld(workflows, layout = WORKFLOW_LAYOUT, { texts = {}, archon } = {}) {
   const w = makeProject();
   w.home = path.join(w.root, 'home');
   const dir = path.join(w.project, '.harness/releases', RELEASE);
-  const facts = writeWorkflows(dir, Object.fromEntries(workflows.map((name) => [name, ['done']])), {}, layout);
+  const facts = writeWorkflows(dir, Object.fromEntries(workflows.map((name) => [name, ['done']])), texts, layout);
   const exe = path.basename(process.execPath);
   const tools = { archon: { version: 'test', bin: { [plat]: exe } } };
   const lockFingerprint = writeLock(dir, tools);
   const content = releaseContent(dir);
   const builder = builderIdentity();
   installWorkflows(w.project, dir);
-  writeJson(path.join(dir, 'release.json'), { id: RELEASE, content, lockFingerprint, tools, skills: {}, ...facts });
+  writeJson(path.join(dir, 'release.json'), { id: RELEASE, content, lockFingerprint, tools, skills: {}, ...facts, ...(archon && { archon }) });
   writeJson(path.join(w.project, '.harness/active.json'), { release: RELEASE, content, lockFingerprint, builder });
   writeJson(path.join(w.project, '.harness/ledger.json'), { release: RELEASE, files: ledgerFiles(dir), preexisting: {}, reused: {} });
   git(w.project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', layout.installed);
@@ -637,8 +638,124 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   // start always starts hb; invoke answers a --preflight in this process and starts hb for a launch.
   w.start = (args, env = {}) => cli(w, args, launchEnv(env));
   w.invoke = (args, env = {}) => (args.includes('--preflight') ? here : cli)(w, args, launchEnv(env));
+  w.launchEnv = launchEnv;
   return w;
 }
+
+// DH-3065: a run whose AI program says it is signed out stops before anything starts; every other answer goes on.
+const aiFlow = (provider) => `name: demo\nnodes:\n  - id: plan\n    provider: ${provider}\n    model: test-model\n    effort: high\n    context: fresh\n    prompt: plan it\n  - id: done # hb:gate\n    bash: "true"\n`;
+test('DH-3065: hb run stops in one line that names the sign-in command when a program its steps use says signed out', () => {
+  for (const [provider, login, command] of [['claude', 'claude=out,codex=in', 'claude auth login'], ['codex', 'claude=in,codex=out', 'codex login']]) {
+    const w = launchWorld(['demo'], WORKFLOW_LAYOUT, { texts: { demo: aiFlow(provider) },
+      archon: { provider, models: { demo: { plan: { provider, model: 'test-model', effort: 'high' } } } } });
+    const start = (answer, args = [], env = {}) => {
+      const ai = aiPrograms(w.root, { login: answer, nodeOptions: w.launchEnv({}).NODE_OPTIONS });
+      return w.start(['demo', 'a note', '--no-worktree', ...args], { ...ai, ...env });
+    };
+    // The account folder does not exist: the program is asked all the same, and its answer decides.
+    const gone = path.join(w.root, 'no-such-folder');
+    for (const env of [{}, { [provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: gone }]) {
+      const out = start(login, [], env);
+      assert.equal(out.status, 1, out.stdout + out.stderr);
+      const said = out.stderr.trim().split(/\r?\n/);
+      assert.equal(said.length, 1, out.stderr);
+      assert.match(said[0], /^hb: Sign in first: .* signed out/);
+      assert.ok(said[0].includes(command), said[0]);
+      assert.equal(out.stdout, '');
+      assert.equal(fs.existsSync(w.marker), false, 'no Archon process started');
+      assert.equal(fs.existsSync(path.join(w.project, '.harness/runs.jsonl')), false, 'no run recorded');
+      assert.equal(fs.existsSync(gone), false);
+    }
+    assert.match(start(login, ['--preflight']).stdout, /^unmet: Sign in first: /m);
+    // Only the program its steps use is asked.
+    assert.doesNotMatch(fs.readFileSync(path.join(w.root, 'ai-asked'), 'utf8'), provider === 'claude' ? /^codex/m : /^claude/m);
+    // Signed in, or an answer nobody can read: the launch reaches Archon.
+    for (const answer of ['claude=in,codex=in', 'claude=odd,codex=odd']) {
+      const payload = path.join(w.root, `payload-${answer.length}`);
+      const out = start(answer, [], { HB_PAYLOAD: payload });
+      assert.ok(fs.existsSync(payload), out.stdout + out.stderr);
+    }
+    // A sign-in the program does not count: the preflight, which the pump asks, and the launch both go on.
+    if (provider === 'claude') writeFile(path.join(w.project, '.archon/.env'), 'ANTHROPIC_API_KEY=key\n');
+    else writeFile(path.join(w.root, 'own-codex/config.toml'), 'model_provider = "gateway"\n');
+    const env = { CODEX_HOME: path.join(w.root, 'own-codex') };
+    const report = start(login, ['--preflight'], env);
+    assert.equal(report.status, 0, report.stdout + report.stderr);
+    assert.match(report.stdout, /login not asked about \(hb guide short-answers#sign-in-first\)/, 'hb does not call a login present that it never asked about');
+    const payload = path.join(w.root, 'payload-own');
+    const out = start(login, [], { ...env, HB_PAYLOAD: payload });
+    assert.ok(fs.existsSync(payload), out.stdout + out.stderr);
+  }
+});
+
+test('DH-3065: a key, a provider profile, a missing program, a timeout and a workflow without that provider do not stop a run', async () => {
+  const { signInStop } = await import('../src/sign-in.mjs');
+  const out = { status: 1, ok: false, stdout: '{"loggedIn":false}', stderr: 'Not logged in' };
+  const ask = (res) => { const asked = []; return { asked, run: (cmd) => { asked.push(cmd); return res; } }; };
+  const [claude, codex] = [{ provider: 'claude', model: 'm' }, { provider: 'codex', model: 'm' }];
+  const stop = (steps, { env = {}, res = out, ...rest } = {}) => signInStop(steps, { project: TEST_TMP, env, run: ask(res).run, ...rest });
+  assert.equal(stop([claude]).command, 'claude auth login');
+  assert.equal(stop([codex]).command, 'codex login');
+  assert.match(stop([claude, codex]).message, /claude auth login.*codex login/);
+  assert.equal(stop([claude], { env: { ANTHROPIC_API_KEY: 'key' } }), null);
+  assert.equal(stop([codex], { env: { CODEX_API_KEY: 'key' } }), null);
+  assert.equal(stop([{ ...claude, key: 'SOME_KEY' }, { provider: 'claude', model: 'deepseek-flash' }]), null);
+  assert.equal(stop([claude], { profile: true }), null);
+  assert.equal(stop([claude], { res: { status: null, ok: false, stdout: '', stderr: '', error: Object.assign(new Error('no program'), { code: 'ENOENT' }) } }), null);
+  assert.equal(stop([claude], { res: { ...out, status: null, error: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) } }), null);
+  const pi = ask(out);
+  assert.equal(signInStop([{ provider: 'pi', model: 'openai/gpt-5' }], { project: TEST_TMP, env: {}, run: pi.run }), null);
+  assert.deepEqual(pi.asked, []);
+});
+
+// DH-3065: a program answers for its own account only, so a sign-in it does not count, from any place a run reads one, lets
+// the launch go on; and the program asked is the one the engine starts, in the project whose settings it reads.
+test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or project settings does not stop a run', async () => {
+  const { signInStop } = await import('../src/sign-in.mjs');
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-sign-in-'));
+  let n = 0;
+  const [claude, codex] = [{ provider: 'claude', model: 'm' }, { provider: 'codex', model: 'm' }];
+  // Every program says signed out; `files` lie under this case's own home, project and Archon home.
+  const ask = (step, files = {}, env = {}) => {
+    const dir = path.join(root, String(++n));
+    const project = path.join(dir, 'project');
+    fs.mkdirSync(project, { recursive: true });
+    for (const [file, text] of Object.entries(files)) writeFile(path.join(dir, file), text);
+    const asked = [];
+    const stop = signInStop([step], { project, env: { HOME: dir, USERPROFILE: dir, ARCHON_HOME: path.join(dir, 'engine'), ...env },
+      run: (cmd, args, opts) => { asked.push([cmd, opts.cwd]); return { status: 1, ok: false, stdout: '{"loggedIn":false}', stderr: 'Not logged in' }; } });
+    return { stop, asked, dir, project };
+  };
+  const goesOn = (...given) => assert.equal(ask(...given).stop, null, JSON.stringify(given));
+  const stops = (...given) => assert.match(ask(...given).stop?.message ?? 'no stop', /signed out/, JSON.stringify(given));
+  // Codex with a model provider of its own needs no OpenAI login.
+  goesOn(codex, { '.codex/config.toml': 'model = "m"\nmodel_provider = "gateway"\n' });
+  goesOn(codex, { 'elsewhere/config.toml': "model_provider='gateway'\n" }, { CODEX_HOME: path.join(root, String(n + 1), 'elsewhere') });
+  goesOn(codex, { '.codex/config.toml': 'profile = "work"\n[profiles.work]\n  model_provider = "gateway"\n' });
+  stops(codex, { '.codex/config.toml': 'model_provider = "openai"\n# model_provider = "gateway"\n[model_providers.gateway]\nname = "x"\n' });
+  // A key in one of Archon's own .env files reaches every step.
+  goesOn(claude, { 'engine/.env': 'ANTHROPIC_API_KEY=key\n' });
+  goesOn(claude, { 'project/.archon/.env': 'export CLAUDE_CODE_OAUTH_TOKEN="key"\n' });
+  goesOn(codex, { 'engine/.env': 'CODEX_API_KEY=key\n' });
+  stops(claude, { 'engine/.env': 'ANTHROPIC_API_KEY=\nCODEX_API_KEY=key\n' });
+  // A gateway's key in a header, in the environment or in the settings Claude Code reads.
+  goesOn(claude, {}, { ANTHROPIC_BASE_URL: 'http://gateway.example', ANTHROPIC_CUSTOM_HEADERS: 'x-key: key' });
+  stops(claude, {}, { ANTHROPIC_CUSTOM_HEADERS: 'x-team: shop' });
+  const settings = JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://gateway.example', ANTHROPIC_AUTH_TOKEN: 'key' } });
+  goesOn(claude, { 'project/.claude/settings.json': settings });
+  goesOn(claude, { 'project/.claude/settings.local.json': settings });
+  goesOn(claude, { '.claude/settings.json': JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://gateway.example', ANTHROPIC_CUSTOM_HEADERS: 'x-key: key' } }) });
+  stops(claude, { 'project/.claude/settings.json': '{ not json' });
+  // The program the engine starts is asked, in the project's folder.
+  const named = path.join(root, 'own', 'claude');
+  assert.deepEqual(ask(claude, {}, { CLAUDE_BIN_PATH: named }).asked.map(([cmd]) => cmd), [named]);
+  assert.deepEqual(ask(claude, { 'engine/.env': `CLAUDE_BIN_PATH=${named}\n` }).asked.map(([cmd]) => cmd), [named]);
+  const plain = ask(claude);
+  assert.deepEqual(plain.asked, [['claude', plain.project]]);
+  // The documented way past the check, for a sign-in hb does not know.
+  goesOn(claude, {}, { HB_SIGN_IN_CHECK: 'off' });
+  assert.match(plain.stop.message, /HB_SIGN_IN_CHECK=off/);
+});
 
 test('DH-1065: the CLI catches positional task IDs before launching or checking readiness', async (t) => {
   const w = launchWorld([...taskWorkflows, 'hornbook-groom', 'hornbook-selftest', 'demo']);

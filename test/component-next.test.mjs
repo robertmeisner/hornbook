@@ -21,7 +21,7 @@ function component(...args) {
   assert.ok(next.every((line) => line.startsWith('next: ')), stdout);
   assert.ok(fs.existsSync(path.join(root, 'docs/guide', `${page}.md`)), `a page of the guide: ${stdout}`);
   assert.ok(next.some((line) => line.endsWith('hb upgrade')), stdout);
-  return { first, page, check: next.find((line) => line.includes('hb doctor')), see: next.find((line) => / see /.test(line)), world: next.find((line) => line.includes('hb world check')), next };
+  return { first, page, check: next.find((line) => line.includes('hb doctor --all')), see: next.find((line) => / see /.test(line)), world: next.find((line) => line.includes('hb world check')), next };
 }
 
 // Where a person sees each kind and the page that tells more; a kind hb does not know takes the general lines.

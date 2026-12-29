@@ -239,7 +239,7 @@ test('AC2: the backlog reference follows the parser, the configured target and t
   ]) assert.ok(backlog.includes(text), `backlog.md explains ${text}`);
   for (const file of NEW_REFERENCES) assert.doesNotMatch(read(file), /\bDH-\d+\b/, `${file} carries no repository task ids`);
 
-  const help = runSync([], { project: repo, cwd: repo, env: { ...process.env, HB_FETCH_WINDOW: '0' } }).stdout;
+  const help = runSync(['help'], { project: repo, cwd: repo, env: { ...process.env, HB_FETCH_WINDOW: '0' } }).stdout;
   assert.match(help, /usage: task\.mjs <command>/);
   const supported = new Set(help.match(/[a-z][a-z-]*/g));
   const docs = [SKILL, BACKLOG, BOARD].map(read).join('\n');

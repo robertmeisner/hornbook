@@ -97,7 +97,7 @@ test('doctor CLI exits 0 and prints the missing hb lines as one optional info li
   const report = JSON.parse(json.stdout);
   assert.deepEqual(fileWarnings(report.warnings), []);
   assert.deepEqual(report.pointerMissing, [{ file: 'AGENTS.md', committed: false }]);
-  const text = spawnSync(process.execPath, [cli, 'doctor', '--project', dir], { encoding: 'utf8', windowsHide: true });
+  const text = spawnSync(process.execPath, [cli, 'doctor', '--all', '--project', dir], { encoding: 'utf8', windowsHide: true });
   assert.equal(text.status, 0, text.stderr);
   assert.match(text.stdout, /^info {2}optional: .*hb doctor --pointer/m);
   assert.doesNotMatch(text.stdout, /^(warn|next:) .*(no project instruction file|AGENTS\.md|CLAUDE\.md)/m);

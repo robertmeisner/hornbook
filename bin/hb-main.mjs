@@ -41,14 +41,13 @@ import { cut } from '../src/cut.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { buildReceipts } from '../src/run-receipts.mjs';
 import { report, formatReport } from '../src/runs.mjs';
-import { replayRuns, replayText } from '../src/replay.mjs';
-import { ablationItems, ablationListText, ablationPlanText, ablationReport, ablationText, writeVariants } from '../src/ablation.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { flowPerTask, formatFlowPerTask } from '../src/metrics-flow.mjs';
 import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
 import { hbOrigin, originLine } from '../src/cli-origin.mjs';
 import { comparisonLine, releaseComparison } from '../src/release-target.mjs';
+import { setupStep } from '../src/setup-saved.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
@@ -63,14 +62,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { readGuide, readGuidePage } from '../src/guide.mjs';
+import { LANE_WORDS } from '../src/wrong-turns.mjs';
+import { nearest } from '../components/backlog/lib/nearest.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
-import { formatOutdated, hornbookSource, outdatedReport } from '../src/outdated.mjs';
 import { listDeliverables, protectReference } from '../src/deliverables.mjs';
 import { storeGet, storePrune, storePut, storeVerify } from '../src/store.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
-import { intakeGithub } from '../src/intake.mjs';
 import { waitingLines, waitingReports } from '../src/retro-due.mjs';
 import { decisionText, retroDecide, retroFile, retroList, retroText } from '../src/retro-file.mjs';
 import { acceptanceLookup, acceptanceOutput } from '../src/acceptance-checks.mjs';
@@ -160,6 +159,21 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     show({ ...r, actionable: { blockers: r.problems.map((message) => ({ message, references })), next_action: r.nextAction, references } });
     if (!opts.json) console.error(`hb: blocked: ${r.reason}\nnext: ${r.nextAction}`);
     process.exitCode = 1;
+  }
+  // Every end of hb deliver (DH-3065): the one document on stdout, then the outcome and the next step on stderr.
+  async function showDelivery(result) {
+    const { deliverLines, shortResult } = await import('../src/deliver-answer.mjs');
+    const actor = opts.as ?? process.env.HB_ACTOR;
+    show(opts.json ? result : shortResult(result));
+    for (const l of result.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
+    if (result.outcome === 'blocked') {
+      process.exitCode = 1;
+      result.nextAction ??= `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`;
+    }
+    // At acceptance the start screen and this stop give one command: hb task next-step is asked for the same actor.
+    let step;
+    if (result.outcome === 'acceptance-required') try { step = taskScript(project, ['next-step', result.task, '--no-fetch', '--as', actor, '--json']).steps?.[0]; } catch { /* the document's own next action */ }
+    for (const line of deliverLines(result, { actor, step })) console.error(line);
   }
   const toStderr = (line) => console.error(line);
   const unreadOk = opts['ignore-unreadable-runs'] === true;
@@ -658,14 +672,16 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const result = report(project, { days: opts.days, end: opts.end, readReceipts: (first) => buildReceipts(project, first) });
       if (opts.json) show(result); else console.log(formatReport(result));
     },
-    replay: () => {
+    replay: async () => {
       if (args.length) throw new Error(`usage: ${HELP.replay}`);
       if (opts.limit !== undefined && !/^[1-9]\d*$/.test(opts.limit)) throw new Error(`--limit needs a positive whole number, not "${opts.limit}"`);
+      const { replayRuns, replayText } = await import('../src/replay.mjs');
       const result = replayRuns(project, { limit: Number(opts.limit ?? 20), release: opts.release });
       if (opts.json) show(result); else console.log(replayText(result));
       if (!result.ok) process.exitCode = 1;
     },
-    ablate: () => {
+    ablate: async () => {
+      const { ablationItems, ablationListText, ablationPlanText, ablationReport, ablationText, writeVariants } = await import('../src/ablation.mjs');
       if (args.length !== 1 || !['list', 'plan', 'report'].includes(args[0])) throw new Error(`usage: ${HELP.ablate}`);
       if (args[0] === 'list') {
         const items = ablationItems(project);
@@ -689,7 +705,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       try { const config = workflowConfig(project, routeGit); route = config.alias === 'origin' ? null : resolveWorkflowRoute(project, config, routeGit); }
       catch (e) { routeWarning = `warn: ${e.message}; fix the remote or workflowRemote before hb apply`; route = false; }
       const own = initNextSteps({ manifest: result.manifest, checks: result.checks, route, manifestFile: manifestName(project) });
-      show({ ...result, nextSteps: [...items, ...own], nextStepsNote: note });
+      if (opts.json) show({ ...result, nextSteps: [...items, ...own], nextStepsNote: note });
+      else console.log(`hb init: ${result.manifest === 'created' ? `wrote ${manifestName(project)}` : `${manifestName(project)} exists already and stays as it is`}`);
       if (routeWarning) toStderr(routeWarning);
       const printStep = (i) => toStderr(`next: ${i.step}`);
       if (route) {
@@ -709,8 +726,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (result.manifest === 'created') {
         toStderr(newProjectLimitsLine(project));
       }
-      printNextSteps(items, note, toStderr);
-      // After the JSON, so a clipped screen still shows them.
+      if (opts.json) printNextSteps(items, note, toStderr);
+      else {
+        if (note) toStderr(note);
+        for (const i of items) toStderr(`${i.actor === 'person' ? 'you' : 'next'}: ${i.step}`);
+      }
+      // Last, so a clipped screen still shows them.
       own.filter((i) => i.id !== 'init-route').forEach(printStep);
     },
     extract() {
@@ -832,7 +853,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       await checkForceTaken(project, r);
       const unsaved = noteWarnings(project, r, { json: opts.json });
       if (opts.json) show(r);
-      else printDoctor(r);
+      else if (opts.all) printDoctor(r);
+      else for (const line of (await import('../src/doctor-short.mjs')).shortDoctorLines(r)) console.log(line);
       if (unsaved) console.log(`warnings record not saved: ${unsaved}`);
       if (r.drift.length) process.exitCode = 1;
     },
@@ -866,6 +888,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.exitCode = probeExit(results);
     },
     async outdated() {
+      const { formatOutdated, hornbookSource, outdatedReport } = await import('../src/outdated.mjs');
       const result = await outdatedReport(project, { hornbook: hornbookSource() });
       if (opts.json) show(result);
       else console.log(formatOutdated(result));
@@ -1011,8 +1034,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     },
     // Every project this hb has run in, its active release and whether the hb it last used is this one.
     // Outside events: only the GitHub reader so far; it files through hb task intake and starts no run.
-    intake() {
+    async intake() {
       if (args[0] !== 'github' || args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.intake}`), { exitCode: 2 });
+      const { intakeGithub } = await import('../src/intake.mjs');
       const r = intakeGithub(project, { label: opts.label, actor: opts.as ?? process.env.HB_ACTOR });
       if (opts.json) return show(r);
       for (const f of r.filed) console.log(`filed ${f.task} from ${f.source}`);
@@ -1109,27 +1133,15 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       await onStderr(() => recoverRelease(project));
       const drift = verify(project).filter(inStateScripts);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-      if (opts.batch) {
-        const batch = await onStderr(() => deliverBatch(project, args, opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, overrideQuota: opts['override-quota'], profile: opts.profile }));
-        show(batch);
-        for (const l of batch.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
-        if (batch.outcome === 'blocked') {
-          process.exitCode = 1;
-          console.error(`hb: blocked: ${batch.reason}; next: ${batch.nextAction}`);
-        }
-        return;
-      }
-      const result = await onStderr(() => deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, overrideQuota: opts['override-quota'], profile: opts.profile }));
-      show(result);
-      if (result.outcome === 'blocked') {
-        process.exitCode = 1;
-        console.error(`hb: blocked: ${result.reason}; next: ${result.nextAction ?? `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`}`);
-      }
+      const actor = opts.as ?? process.env.HB_ACTOR;
+      const options = { admission: opts.admission, overrideQuota: opts['override-quota'], profile: opts.profile };
+      const result = await onStderr(() => (opts.batch ? deliverBatch(project, args, actor, options) : deliver(project, args[0], actor, { ...options, digest: opts.digest })));
+      await showDelivery(result);
     },
     // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
     async lane(host = null) {
       const [sub, ...tasks] = args;
-      if ((opts.detach && sub !== 'check') || !['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop') || (opts['bootstrap-merge-suffix'] !== undefined && sub !== 'prep') || (opts['by-pump'] !== undefined && sub !== 'prep') || (opts['before-yes'] !== undefined && !(sub === 'drop' || (sub === 'prep' && opts['by-pump'])))) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
+      if ((opts.detach && sub !== 'check') || !LANE_WORDS.includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop') || (opts['bootstrap-merge-suffix'] !== undefined && sub !== 'prep') || (opts['by-pump'] !== undefined && sub !== 'prep') || (opts['before-yes'] !== undefined && !(sub === 'drop' || (sub === 'prep' && opts['by-pump'])))) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
       // A recheck changes no lane state, so it needs no release recovery: it only starts hb run hornbook-recheck.
       if (!['status', 'recheck'].includes(sub)) {
         await (host ? host.recoverRelease : recoverRelease)(project);
@@ -1706,7 +1718,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       printed += `${res.stdout ?? ''}${res.stderr ?? ''}`.length;
       if (!opts.json && res.status === 0) {
         const active = readActive(project).release;
-        if (active) say(comparisonLine(releaseComparison(project, active)));
+        if (active) say(comparisonLine({ ...releaseComparison(project, active), setup: setupStep(project) }));
         for (const line of noteLines(project)) say(line);
         // DH-3017: the delivery reports whose proposals wait for a decision, as hb brief says them.
         let waiting;
@@ -1729,29 +1741,16 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     version: () => show({ builder: builderIdentity({ writeCache: false }), activeHarness: readActive(project).release }),
   };
 
-  // The command within edit distance 2 of a mistyped one (a transposition counts as one edit; a prefix of a command counts as one), or none.
-  function nearest(word, names) {
-    const dist = (a, b) => {
-      const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-      for (let j = 1; j <= b.length; j++) d[0][j] = j;
-      for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
-        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-      }
-      return b.startsWith(a) ? Math.min(1, d[a.length][b.length]) : d[a.length][b.length];
-    };
-    const [best] = names.map((n) => [n, dist(word, n)]).sort((x, y) => x[1] - y[1] || x[0].length - y[0].length);
-    return best && best[1] <= 2 && best[1] < word.length ? best[0] : null;
-  }
   const handler = opts.version ? printVersion : Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
   if (!handler) {
     const near = nearest(cmd, Object.keys(HELP));
     console.error(`hb: unknown command '${cmd}'${near ? `; did you mean ${near}?` : ''}; run: hb --help`);
     process.exitCode = 2;
   } else {
-    let freshRun = false;
+    let freshRun = false, delivering = false;
     try {
       validateOptions();
+      delivering = cmd === 'deliver' && (opts.batch || args.length === 1);
       const dispatchRun = handler === commands.run;
       let positionalHint;
       // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
@@ -1931,6 +1930,11 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (opts.json) show(err.recordedResult);
         else console.log(`run ${err.recordedResult.run}: ${err.recordedResult.status}, verdict ${err.recordedResult.verdict}`);
         console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
+      } else if (delivering) {
+        // A refusal before the delivery could return a result, such as a setup nobody committed or an unknown task, ends the same way.
+        const again = `run hb deliver ${args.join(' ')}${opts.batch ? ' --batch' : ''} --as ${opts.as ?? process.env.HB_ACTOR ?? '<host>:<name>'} again`;
+        await showDelivery({ outcome: 'blocked', ...(!opts.batch && { task: args[0] }), reason: err.message, nextAction: `${err.step ?? 'correct what the line above names'}, then ${again}` });
+        process.exitCode = err.exitCode ?? 1;
       } else {
         if (err.stageChanges && opts.json) show({ activated: false, stageChanges: err.stageChanges, fingerprint: err.fingerprint, replay: err.replay });
         if (err.acceptance && opts.json) show({ activated: false, acceptance: err.acceptance, reason: err.message });

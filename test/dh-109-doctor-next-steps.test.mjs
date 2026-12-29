@@ -1,3 +1,4 @@
+import { aiPrograms } from './ai-programs.mjs';
 import { noHbPath } from './path-tools.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -6,7 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { doctor, nextSteps, printDoctor } from '../src/doctor.mjs';
+import { doctor, doctorNext, nextSteps, printDoctor } from '../src/doctor.mjs';
+import { git, setup } from './backlog-helpers.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeJson } from '../src/util.mjs';
 
@@ -111,7 +113,7 @@ test('AC 1: next steps have exactly the documented keys, unique ids and non-empt
   assert.ok(out.includes('check: codex --version'));
   assert.ok(out.includes('tool-rtk — pinned tool rtk is not installed — the release pins rtk and its runs use it'));
   assert.ok(out.includes('agent: hb tools'));
-  assert.ok(out.includes('check: rtk row says installed=true'));
+  assert.ok(out.includes('check: the rtk row of hb doctor --all says installed=true'));
 
   const satisfiedReport = report(world());
   assert.deepEqual(satisfiedReport.nextSteps, []);
@@ -169,6 +171,59 @@ test('AC 2: the report and the text agree, and doctor --json carries both fields
   const json = JSON.parse(cli.stdout);
   assert.deepEqual(json.nextSteps, r.nextSteps);
   assert.equal(json.nextStepsNote, r.nextStepsNote);
+});
+
+const hbDoctor = (dir, env, ...args) => {
+  const r = spawnSync(process.execPath, [CLI, 'doctor', ...args, '--project', dir], { encoding: 'utf8', env, windowsHide: true });
+  assert.equal(r.error, undefined);
+  return { status: r.status, lines: r.stdout.trimEnd().split(/\r?\n/) };
+};
+
+test('DH-3065: hb doctor puts the verdict, every warning and every next step in a short screen, and hb doctor --all shows the rows', () => {
+  // A project with an open step for the person, one for an agent, warnings and drift.
+  const open = world(release({
+    components: { rtk: { kind: 'tool', enabled: true, version: '1.1.0' } },
+    tools: { rtk: { version: '1.1.0', bin: { [PLAT]: 'rtk' } } },
+  }));
+  writeJson(path.join(open, 'harness.json'), { name: 'fixture', version: '1.0.0', components: {} });
+  const all = hbDoctor(open, ENV, '--all'), short = hbDoctor(open, ENV);
+  assert.equal(short.status, all.status, 'the exit code stays');
+  assert.match(short.lines[0], /^hb doctor: /, 'the verdict comes first');
+  assert.ok(short.lines.length < all.lines.length, `${short.lines.length} lines beside ${all.lines.length}`);
+  const said = short.lines.join('\n');
+  const kept = all.lines.filter((l) => /^(warn |drift (?!none)|you: |next: )/.test(l)).map((l) => l.replace(/^warn +(\(new\) )?|^drift |^you: |^next: /, ''));
+  assert.ok(all.lines.some((l) => l.startsWith('warn ')) && all.lines.some((l) => l.startsWith('you: ')), all.lines.join('\n'));
+  for (const text of kept) assert.ok(said.includes(text), `the short screen leaves out: ${text}\n${said}`);
+  assert.match(said, /hb doctor --all/);
+  assert.doesNotMatch(said, /exercised=|check: /);
+
+  // Nothing open: both programs are there and signed in.
+  const fine = hbDoctor(world(), { ...ENV, ...aiPrograms(path.join(TEST_TMP, 'dh109-ai'), { login: 'claude=in,codex=in' }), PATH: `${path.join(TEST_TMP, 'dh109-ai', 'ai-bin')}${path.delimiter}${gitPath}` });
+  assert.ok(fine.lines.length <= 25, `${fine.lines.length} lines\n${fine.lines.join('\n')}`);
+  assert.match(fine.lines[0], /^hb doctor: /);
+});
+
+test('DH-3065: hb doctor never says that nothing needs repair while the backlog cannot be read', () => {
+  const { project } = setup(1);
+  const rel = release();
+  writeJson(path.join(project, '.harness/active.json'), { release: rel.id });
+  writeJson(path.join(project, `.harness/releases/${rel.id}/release.json`), rel);
+  const env = { ...ENV, ...aiPrograms(path.join(TEST_TMP, 'dh109-ai-backlog'), { login: 'claude=in,codex=in' }), PATH: `${path.join(TEST_TMP, 'dh109-ai-backlog', 'ai-bin')}${path.delimiter}${gitPath}` };
+  assert.doesNotMatch(hbDoctor(project, env).lines.join('\n'), /the backlog cannot be read|unavailable/);
+  // A card without front matter reaches the ledger, as an edit by hand or a bad merge would bring it there.
+  const card = git(project, 'ls-tree', '-rz', '--name-only', 'origin/hb/backlog').split('\0').find((f) => /dh-1 /i.test(f));
+  const editor = path.join(path.dirname(project), 'editor');
+  git(project, 'worktree', 'add', '-q', '--detach', editor, 'origin/hb/backlog');
+  fs.writeFileSync(path.join(editor, card), 'no front matter\n');
+  git(editor, 'commit', '-qam', 'break the card');
+  git(editor, 'push', '-q', 'origin', 'HEAD:hb/backlog');
+  git(project, 'fetch', '-q', 'origin');
+  const short = hbDoctor(project, env), all = hbDoctor(project, env, '--all');
+  const reason = /unavailable: (.+)$/.exec(all.lines.find((l) => /^backlog .*unavailable/.test(l)) ?? '')?.[1];
+  assert.ok(reason, all.lines.join('\n'));
+  assert.match(short.lines[0], /^hb doctor: .*the backlog cannot be read/);
+  assert.doesNotMatch(short.lines.join('\n'), /nothing needs repair/);
+  assert.ok(short.lines.some((l) => l.includes(reason)), short.lines.join('\n'));
 });
 
 test('AC 3: a missing provider CLI and a missing sign-in each yield one person item', () => {
@@ -256,7 +311,7 @@ test('AC 7: the Claude and Codex trust and RTK hook steps name their doctor outp
   assert.deepEqual(ids(codex), ['codex-trust']);
   assert.equal(codex.nextSteps[0].actor, 'person');
   assert.ok(codex.nextSteps[0].step.includes('/hooks'));
-  assert.ok(codex.nextSteps[0].check.includes('hb doctor no longer lists codex-trust'));
+  assert.ok(codex.nextSteps[0].check.includes('hb doctor --all no longer lists codex-trust'));
 
   const codexHook = report(world(codexRelease({ components: rtkComponents, tools: { rtk: rtkTool } })), probe());
   assert.deepEqual(ids(codexHook), ['codex-rtk-hook']);
@@ -304,12 +359,12 @@ test('AC 8: the note says what still works and what fails when no required provi
   assert.equal(report(dir, probe({ onPath: (cmd) => cmd === 'claude' })).nextStepsNote, null);
 });
 
-test('AC 9: hb init keeps JSON on stdout and prints only the pre-release list on stderr', () => {
+test('AC 9: hb init --json keeps JSON on stdout and prints only the pre-release list on stderr', () => {
   const dir = path.join(TEST_TMP, 'init-project');
   fs.mkdirSync(dir, { recursive: true });
   const git = spawnSync('git', ['init', '-q', '-b', 'main', dir], { encoding: 'utf8', windowsHide: true });
   assert.equal(git.status, 0);
-  const cli = spawnSync(process.execPath, [CLI, 'init', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
+  const cli = spawnSync(process.execPath, [CLI, 'init', '--json', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
   assert.equal(cli.error, undefined);
   assert.equal(cli.status, 0);
   const json = JSON.parse(cli.stdout);
@@ -349,4 +404,11 @@ test('AC 9: hb apply keeps JSON on stdout and prints the list on stderr', () => 
   assert.match(cli.stderr, /Next steps \(1\):/);
   assert.ok(cli.stderr.includes('claude-cli —'));
   assert.match(cli.stderr, /No provider CLI this release needs is installed/);
+});
+
+test('DH-3065: an unsaved setup is the one step hb doctor names, also while a newer hb is installed', () => {
+  const line = 'the Hornbook setup is committed but not pushed to origin/main yet: run git push origin main';
+  const versions = { order: 'newer', differs: true };
+  assert.deepEqual(doctorNext({ warnings: [], versions, release: { setup: { line } } }), [line]);
+  assert.match(doctorNext({ warnings: [], versions }).join('\n'), /^the project's coordinator can plan hb upgrade/);
 });

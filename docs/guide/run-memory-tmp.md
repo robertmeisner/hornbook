@@ -15,7 +15,7 @@ The run's worktree stays on disk. Only temporary files move.
 
 ## When a run keeps its usual temp folder
 
-A run keeps the temp folder it would have had in any of these cases. `hb doctor` prints one `memory tmp:` line that names the free space of `/dev/shm` when runs get the folder, or the reason when they do not.
+A run keeps the temp folder it would have had in any of these cases. `hb doctor --all` prints one `memory tmp:` line that names the free space of `/dev/shm` when runs get the folder, or the reason when they do not.
 
 - `run.memoryTmp` is `false` in `hornbook.json`.
 - The machine does not run Linux. On Windows and macOS you may point `TMPDIR` (`TMP` and `TEMP` on Windows) at a RAM disk or a Windows Dev Drive yourself before you start hb.

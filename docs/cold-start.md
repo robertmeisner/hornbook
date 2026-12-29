@@ -36,7 +36,7 @@ git push                                          # with a private workflow remo
 
 By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. A person changes any role with one command, as themselves; the agent never runs a command under a person's name, never invents a person's words and never picks its own name: the person's yes gives it the name the message proposes.
 
-Then the agent writes the goal the person gave it at the head of `docs/goals.md`, commits that file by name and pushes it, makes the first task (`hb task new`, `hb task goal-fit`) and runs `hb doctor` (exit 0, `drift none`, its `next:` lines done, its `you:` lines passed on). It stops before the first AI run: it says which tool and model run, with the person's rights and under which limits, and starts `hb deliver <id> --as <its name>`, which refines the task, only after a yes. On a no the task stays as it is. It ends with `hb brief --as <its name>`.
+Then the agent writes the goal the person gave it at the head of `docs/goals.md`, commits that file by name and pushes it, makes the first task (`hb task new`, `hb task goal-fit`) and runs `hb doctor` (exit 0, no `drift` line, its `next:` lines done, its `you:` lines passed on). It stops before the first AI run: it says which tool and model run, with the person's rights and under which limits, and starts `hb deliver <id> --as <its name>`, which refines the task, only after a yes. On a no the task stays as it is. It ends with `hb brief --as <its name>`.
 
 ## Situation 1: a new session with a READY task
 

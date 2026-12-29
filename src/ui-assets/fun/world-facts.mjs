@@ -127,7 +127,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
     if (move) return move.to === place ? iso(move.at) : null;
     return place !== 'Landing' && info?.since && info.stage === task.stage && Date.parse(info.since) <= t ? iso(info.since) : null;
   };
-  const tasks = stations(p).flatMap(({ name: place, tasks: here }) => here.map((task) => {
+  const tasks = stations(p).flatMap(({ name: place, tasks: here }) => (here ?? []).map((task) => {
     const run = runs.get(task.id), kind = run && !WORK[run.workflow] && run.step ? workOf(run).kind : null;
     const station = place !== 'Build' ? KEY.get(place) : (kind ? STANDS[kind] : task.stage === 'REVIEW' ? 'review' : 'build');
     return {
@@ -145,7 +145,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
     work: workOfHour(busy, went.length), sentence: sentence({ projects: [p] }), alarms: past ? [] : alarmsOf([p], landing), tasks, agents, landing,
     stations: STATIONS.map(({ key: k, name, about }) => {
       const here = tasks.filter((x) => x.station === k);
-      return { id: `station:${k}`, key: k, name, about, count: k === 'done' ? done : k === 'version' ? null : here.length, tasks: here.map((x) => x.key), agents: agents.filter((a) => a.station === k).map((a) => a.id), known: !(past && k === 'review') };
+      return { id: `station:${k}`, key: k, name, about, count: k === 'done' ? done : k === 'version' ? null : here.length, tasks: here.map((x) => x.key), agents: agents.filter((a) => a.station === k).map((a) => a.id), known: k === 'landing' ? !p.remote : !(past && k === 'review') };
     }),
     // hb has the computer's load only as a share and does not count the checks that wait for a place.
     done: { count: done, listed: done, today }, computer: null, testPlaces: null,
@@ -191,7 +191,7 @@ function allFacts({ now, history, finished, past }) {
     work: workOfHour(sum(parts.map((x) => x.busy)), went.length), sentence: sentence({ projects }), alarms: past ? [] : alarmsOf(projects, landing, inProject), tasks: all('tasks'), agents: all('agents'),
     landing: landing && more ? { ...landing, words: `${landing.words}; ${count(more, 'other landing')} ${more === 1 ? 'is' : 'are'} under way` } : landing,
     // The finished work holds that of every project already, so only what is open is counted together.
-    stations: one.stations.map((s, i) => { const same = states.map((x) => x.stations[i]), tasks = same.flatMap((x) => x.tasks); return { ...s, tasks, agents: same.flatMap((x) => x.agents), count: ['done', 'version'].includes(s.key) ? s.count : tasks.length }; }),
+    stations: one.stations.map((s, i) => { const same = states.map((x) => x.stations[i]), tasks = same.flatMap((x) => x.tasks); return { ...s, tasks, agents: same.flatMap((x) => x.agents), known: same.some((x) => x.known), count: ['done', 'version'].includes(s.key) ? s.count : tasks.length }; }),
     others: [],
   };
   return { state, flows: flowsOf(went), parts };

@@ -249,6 +249,7 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 .nav-cue{margin-left:auto;padding:calc(var(--space-1) / 2) var(--space-2);border-radius:var(--radius-pill);background:var(--badge-bg);color:var(--accent);font-size:var(--text-xs);font-weight:var(--weight-strong);line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}
 .nav-cue-dot{background:none}
 .nav-cue-dot>[aria-hidden]{display:inline-flex;align-items:center;gap:var(--space-1)}
+.nav-cue.off{color:var(--muted);font-weight:inherit}
 .nav-cue.amber{background:var(--warn-bg);color:var(--warn)}
 .side-heading{margin:0 0 6px;padding:0 10px;font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .nav-scope{margin:var(--space-2) 0 0;padding:0 10px;font-size:var(--text-xs);color:var(--muted);overflow-wrap:anywhere}
@@ -541,6 +542,7 @@ export function navCues(project, running, landing = null) {
     ...(ready > 0 && { tasks: cue(ready, `${ready} ${ready === 1 ? 'task waits' : 'tasks wait'} for your approval or acceptance`, ' amber') }),
     ...(decide > 0 && { decisions: cue(decide, `${decide} ${decide === 1 ? 'task waits' : 'tasks wait'} for your decision`, ' amber') }),
     // DH-2277: one Workflows dot while runs go or a landing is open; its number counts runs, its text joins both facts.
+    ...(running?.off && { workflows: cue('off', escape(running.off), ' off') }),
     ...(said.length && { workflows: dot(runs ? count : 0, said.join(' · ')) }),
   };
 }
@@ -585,15 +587,18 @@ const partly = (list) => `Not counted: ${list.map((u) => `${u.name}, whose Archo
 // DH-2877: `old` names the lists older than two minutes; the count is then the last known one, with the oldest list's age.
 const older = (list) => `Last known count. No newer run list from ${list.map((u) => `${u.name}, ${ageOf(u.ms)} old (${u.error})`).join('; ')}. The next page load asks again`;
 // DH-1604: `{ count, paused }` adds a paused counter when any run is paused; a bare number is a count with none paused.
+// DH-3077: `off` says why no run is counted, and `away` names the projects whose runs are not.
 // DH-1737: each counter links the part of Live (`live` is its address) that lists what it counts: agents at work, the
 // landing, and the paused runs with what waits for a person (DH-3004). `runs` is the list of the runs where a page has its own.
 function runningCounter(running, live, runs = `${live}#part-agents`) {
   const link = (html, to = runs) => `<a class="counter-link" href="${to}">${html}</a>`;
-  const { count, landings, old, paused = 0, unread: some, error, why } = typeof running === 'number' ? { count: running } : running ?? {};
+  const { count, landings, old, paused = 0, unread: some, error, why, off, away } = typeof running === 'number' ? { count: running } : running ?? {};
+  if (off) return link(`<span class="counter running unread" title="${escape(off)}">runs off</span>`);
   const landing = landings > 0 ? link(`<span class="counter running">${landingLabel(landings)}</span>`, `${live}#part-landing`) : '';
   if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(why ?? unread(error ?? 'no answer'))} runs</span>`) + landing;
   const beside = landing + (paused ? link(`<span class="counter paused">${paused} paused</span>`, `${live}#part-first`) : '');
-  const mark = Array.isArray(some) && some.length ? ` <span class="dash" title="${escape(partly(some))}">partial</span>` : '';
+  const left = [away?.length && `Not counted, in remote mode: ${away.join(', ')}`, some?.length && partly(some)].filter(Boolean);
+  const mark = left.length ? ` <span class="dash" title="${escape(left.join('. '))}">partial</span>` : '';
   if (old) return link(`<span class="counter running unread aged" title="${escape(older(old))}"><span>${figures(runLabel(count))}${mark}${figures(`, list ${ageOf(Math.max(...old.map((u) => u.ms)))} old`)}</span></span>`) + beside;
   return link(`<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}</span>`) + beside;
 }

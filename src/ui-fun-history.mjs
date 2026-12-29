@@ -71,13 +71,15 @@ export function historyReader(state) {
     const own = kept.get(project), unknown = [], begin = now() - KEPT, from = Math.max(begin, since || 0);
     const tryTo = (fn, or, sentence) => { try { return fn(); } catch { unknown.push(sentence); return or; } };
     if (state.starting.has(project)) await within(state.starting.get(project), FIRST_MS);
-    const runs = tryTo(() => own.runs(begin), [], 'its earlier runs are not known, as the record of its runs cannot be read');
-    const { events: landings, landing } = tryTo(own.landings, { events: [], landing: null }, 'its earlier landings are not known, as their records cannot be read');
+    // Nothing of this computer is told of a project that is worked on from another one (DH-3077).
+    const away = Boolean((await state.remoteMode(project))?.fetched);
+    const runs = away ? [] : tryTo(() => own.runs(begin), [], 'its earlier runs are not known, as the record of its runs cannot be read');
+    const { events: landings, landing } = away ? { events: [], landing: null } : tryTo(own.landings, { events: [], landing: null }, 'its earlier landings are not known, as their records cannot be read');
     const steps = tryTo(own.steps, [], 'the earlier steps of its tasks are not known');
     const list = project.error ? null : await within(state.read(project, allArgs(project)).then((r) => r.tasks, () => null), own.tasks ? PATIENCE_MS : FIRST_MS);
     if (list) own.tasks = list;
     if (!own.tasks) unknown.push('what its tasks are called and where they stand is not known yet');
-    const events = [...runs, ...landings, ...own.release().lately.map((v) => ({ kind: 'version', ...v })), ...steps.map((s) => ({ kind: 'step', ...s }))]
+    const events = [...runs, ...landings, ...(away ? [] : own.release().lately).map((v) => ({ kind: 'version', ...v })), ...steps.map((s) => ({ kind: 'step', ...s }))]
       .filter((e) => Date.parse(e.at) > from).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const named = new Set([...events.flatMap((e) => e.tasks ?? e.task ?? []), ...(landing?.tasks ?? [])]);
     return {

@@ -76,9 +76,9 @@ export function flow(state, view) {
   // A station's number leads to exactly its tasks: the board at that stage, or the part Projects of all projects.
   const board = ({ stages }) => (one ? page(one.key, `tasks?layout=board#stage-${stages[0] ?? 'VERIFY'}`) : '#part-projects');
   const rows = STATIONS.map((s, i) => {
-    const tasks = known.flatMap(({ project, at, busy }) => at[i].tasks.map((task) => ({ ...task, project, busy: busy.has(task.id) }))).sort((a, b) => b.busy - a.busy);
+    const told = known.filter(({ at }) => at[i].tasks), tasks = told.flatMap(({ project, at, busy }) => at[i].tasks.map((task) => ({ ...task, project, busy: busy.has(task.id) }))).sort((a, b) => b.busy - a.busy);
     const landing = s.name === 'Landing' && state.projects.find(landingNow);
-    return station(s.name, i, s, tasks, known.length ? tasks.length : null, landing ? landingPage(landing.key, landing.landing.id) : board(s));
+    return station(s.name, i, s, tasks, told.length ? tasks.length : null, landing ? landingPage(landing.key, landing.landing.id) : board(s));
   });
   const done = view.history ? list.filter((w) => w.to === 'Done').reduce((n, w) => n + w.day.length, 0) : null;
   rows.push(station('Done', STATIONS.length, { what: 'its result was accepted in the last day', next: '', stages: ['DONE'] }, [], done, board({ stages: ['DONE'] })));

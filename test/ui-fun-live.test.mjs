@@ -18,7 +18,8 @@ test('Live of a project that is worked on from another computer says so, how old
   const time = clock(), ready = [11, 12].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY'));
   const shop = project('shop', time, { tasks: [...TASKS(), ...ready], needsYou: [{ id: 'DH-2', outcome: 'Acceptance', waitsOn: 'human:robert' }] });
   shop.elsewhere();
-  const page = await serve(t, time, [shop], { pump: async () => 'Pump: running, up to 2 builds and 1 groom', hostLoad: async () => ({ cpu: 63, at: time.ms() }) });
+  // Nothing newer can be fetched, so the reading of yesterday stays the last one.
+  const page = await serve(t, time, [shop], { fetchNewest: async () => { throw new Error('offline'); }, pump: async () => 'Pump: running, up to 2 builds and 1 groom', hostLoad: async () => ({ cpu: 63, at: time.ms() }) });
   await page.get('/p/shop/live'); // The load and the pump are read in the background, so they are there at the second look.
   const { body } = await page.get('/p/shop/live'), words = said(body);
   assert.doesNotMatch(words, /No workflow is running|No agent is at work|Nothing is landing/);

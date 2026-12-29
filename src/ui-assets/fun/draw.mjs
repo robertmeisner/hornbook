@@ -4,9 +4,10 @@
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { agoOf, clockOf, flow, nowOf, strip } from './flow.mjs';
 import { mediaIcons } from './media-icons.mjs';
-import { first, landingNow, newest, once, sentence, told, working, worthTelling } from './now.mjs';
+import { REMOTE, SWITCHED_OFF, allRemote, first, landingNow, minutes, newest, once, remoteLine, sentence, told, working, worthTelling } from './now.mjs';
 import { beside, projects } from './projects.mjs';
 
+export { minutes };
 const SHOWN = { waits: 3, lately: 6 };
 export const escape = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // A task's number stays on one line.
@@ -14,13 +15,6 @@ export const unbroken = (html) => html.replace(/\b[A-Z][A-Z0-9]*-\d+/g, '<span c
 const words = (step) => String(step ?? '').replaceAll('-', ' ');
 export const several = (state) => state.projects.length > 1;
 const list = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
-// Every length of time on the page in one form.
-export function minutes(n) {
-  if (n === null || n === undefined) return null;
-  if (n < 1) return 'under 1 min';
-  if (n < 60) return `${n} min`;
-  return n < 1440 ? `${Math.floor(n / 60)} h ${n % 60} min` : `${Math.floor(n / 1440)} d ${Math.floor((n % 1440) / 60)} h`;
-}
 // The signs of the results a task or a run left (`['image']`), in words for a screen reader.
 export const pictures = (kinds) => (kinds?.length ? `<span class="fun-kinds">${mediaIcons(new Set(kinds))}</span>` : '');
 export const page = (key, rest) => `/p/${encodeURIComponent(key)}/${rest}`;
@@ -80,13 +74,17 @@ export function attention(state, view) {
     + (dark.length ? `<ul class="fun-dark">${dark.map((i) => `<li data-key="${escape(i.key)}">${i.page ? `<a href="${escape(page(i.project, i.page))}">${escape(i.text)}</a>` : escape(i.text)}</li>`).join('')}</ul>` : ''));
 }
 
+// Why a part shows nothing: `none` is what it says where this computer is known to be the one that works. Beside a project
+// in remote mode it speaks of this computer alone.
+export const rest = (state, none, more = '') => (allRemote(state) ? SWITCHED_OFF : `${none}${state.projects.some((p) => p.remote) ? ' on this computer' : ''}.${more && ` ${more}`}`);
+
 function agents(state, view) {
   const cards = state.projects.flatMap((project) => working(project).map((run) => thing('fun-agent', `run:${run.id}`, runPage(project.key, run.id), aboutRun(run, project),
     `${bot(run)}<span class="fun-words"><span class="fun-who"><b>${escape(run.kind)}${run.task ? ` of ${unbroken(escape(run.task))}` : ''}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
     + `${run.title ? `<span class="fun-title">${escape(run.title)}</span>` : ''}<span class="fun-step">${run.step ? escape(words(run.step)) : past(view) ? '' : 'step not known'}</span>`
     + `<span class="fun-quiet">${[minutes(run.minutes) && `${minutes(run.minutes)} in all`, run.model && escape([run.model, run.effort].filter(Boolean).join(' '))].filter(Boolean).join(' · ')}</span>`
     + `${run.over ? `<span class="fun-still">over usual by ${minutes(run.over)}</span>` : ''}${run.quietMinutes >= 10 ? `<span class="fun-still">no sign of life for ${minutes(run.quietMinutes)}</span>` : ''}</span>`)));
-  return part('agents', 'Agents at work', `${cards.length ? `<div class="fun-agents">${cards.join('')}</div>` : `<p class="fun-rest">${ASLEEP} No agent is at work. A new one shows here as soon as it starts.</p>`}${several(state) || past(view) ? '' : beside(state)}`);
+  return part('agents', 'Agents at work', `${cards.length ? `<div class="fun-agents">${cards.join('')}</div>` : `<p class="fun-rest">${ASLEEP} ${rest(state, 'No agent is at work', 'A new one shows here as soon as it starts.')}</p>`}${several(state) || past(view) ? '' : beside(state)}`);
 }
 
 function landings(state) {
@@ -101,7 +99,7 @@ function landings(state) {
       + `${l.doing ? `<span class="fun-step">${escape(l.doing)}</span>` : ''}${bar}`
       + `<span class="fun-quiet">${[files, minutes(l.minutes) && `${minutes(l.minutes)} so far`, l.left !== null && (l.left ? `about ${minutes(l.left)} left` : 'longer than the last one took')].filter(Boolean).join(' · ')}</span>`);
   });
-  return part('landing', 'Landing', cards.length ? cards.join('') : '<p class="fun-rest">Nothing is landing. Built and reviewed tasks land together.</p>');
+  return part('landing', 'Landing', cards.length ? cards.join('') : `<p class="fun-rest">${rest(state, 'Nothing is landing', 'Built and reviewed tasks land together.')}</p>`);
 }
 
 const NEXT = { run: 'Its page shows each step and how it ended.', landing: 'Its page shows what landed and how the checks went.', version: 'New runs start on this version.', accepted: 'The task is done.', step: 'The task’s page shows it with everything before it.' };
@@ -119,6 +117,7 @@ function lately(state, view) {
 }
 
 function machine(state) {
+  if (allRemote(state)) return '';
   const { cpu, places } = state.computer;
   const versions = state.projects.filter((p) => p.release).map((p) => thing('fun-version', `version:${p.key}`, page(p.key, 'setup'), `The version of hb that ${p.name} runs. The next one shows here as soon as it is active.`, `${several(state) ? `${escape(p.name)} ` : 'hb '}${escape(p.release)}`));
   const facts = [cpu === null ? '' : `Computer ${Math.round(cpu)}% busy`, places ? `${places.taken} of ${places.limit} test places taken` : '', several(state) ? '' : escape(state.projects[0].facts?.pump)].filter(Boolean);
@@ -138,8 +137,10 @@ export function known(state, view) {
   return { ...state, projects: state.projects.map((p) => ({ ...p, unknown: [...new Set([...p.unknown, ...(dark.get(p.key) ?? [])])] })) };
 }
 export function headline(state, view) {
+  // How old each backlog is stands on the page of its project, and an earlier time has no such age.
+  const away = !allRemote(state) ? '' : several(state) || past(view) ? REMOTE : remoteLine(state.projects[0].remote, state.at);
   const then = past(view) ? `<span class="fun-then">${clockOf(view.at)}, ${agoOf(view.at, nowOf(view))}</span> ` : '';
-  return `<h1 class="fun-now" id="fun-now-said" tabindex="-1">${then}${escape(sentence(state))}</h1>`;
+  return `<h1 class="fun-now" id="fun-now-said" tabindex="-1">${then}${escape(sentence(state))}</h1>${away ? `<p class="fun-quiet" data-key="remote">${escape(away)}</p>` : ''}`;
 }
 // `view` is what the page adds to the state (flow.mjs names it); without it the state of now is drawn alone.
 export function draw(state, view = {}) {

@@ -4,7 +4,7 @@
 // What cannot be read is null and named in `unknown`; no log text, path, error text or cost is answered.
 import { heavyCheckSettings, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { STATUSES } from '../components/backlog/lib/format.mjs';
-import { UNREADABLE } from './ui-assets/fun/now.mjs';
+import { ONLY_HERE, UNREADABLE } from './ui-assets/fun/now.mjs';
 import { listArgs, needsText } from './ui-backlog.mjs';
 import { repeatsBacklog } from './ui-components.mjs';
 import { landingReader } from './ui-fun-landing.mjs';
@@ -53,14 +53,16 @@ export function nowReader(state) {
     // DH-3004: the start report and the first task list share one limit, as this is the first page a person sees.
     const until = performance.now() + (state.startWaitMs ?? FIRST_MS), left = () => Math.max(0, until - performance.now());
     if (state.starting.has(project)) await within(state.starting.get(project), left());
-    const pending = state.starting.has(project);
-    const { release, lately: versions } = own.release();
-    const { runs, lately: ended } = await tryTo(() => own.runs(release ?? project.release, left()), { runs: null, lately: [] }, 'some of its runs cannot be read');
+    const pending = state.starting.has(project), mode = await state.remoteMode(project), away = Boolean(mode?.fetched);
+    if (mode?.unclear) unknown.push(ONLY_HERE);
+    // In remote mode nothing of this computer is read, as it would stand there as the state of the project (DH-3077).
+    const { release, lately: versions } = away ? { release: null, lately: [] } : own.release();
+    const { runs, lately: ended } = away ? { runs: [], lately: [] } : await tryTo(() => own.runs(release ?? project.release, left()), { runs: null, lately: [] }, 'some of its runs cannot be read');
     if (!runs) unknown.push('its runs are not known, as the run list cannot be read');
-    const { landing, lately: landed, unknown: dark } = await tryTo(own.landing, { landing: null, lately: [] }, 'its landing is not known');
+    const { landing, lately: landed, unknown: dark } = away ? { landing: null, lately: [] } : await tryTo(own.landing, { landing: null, lately: [] }, 'its landing is not known');
     if (dark) unknown.push(dark);
     const steps = await tryTo(own.steps, [], 'the steps of its tasks are not known');
-    const { facts } = own, attempts = await tryTo(() => facts.attempts(runs ?? []), null, 'its failed runs cannot be read');
+    const { facts } = own, attempts = away ? null : await tryTo(() => facts.attempts(runs ?? []), null, 'its failed runs cannot be read');
     // A failed attempt is settled once its task is done or closed, which only the list of all tasks says.
     const whole = Boolean(attempts?.some((a) => a.task));
     if (!project.error) {
@@ -76,7 +78,7 @@ export function nowReader(state) {
     const checks = new Map(waitingItems(project).filter((i) => i.check || i.until).map((i) => [i.id, cut(needsText(i))]));
     const waits = (project.needsYou ?? []).map((i) => ({ task: i.id, what: actionOf(i) ?? 'look at it', media: facts.media(i.id), ...(i.check && { says: checks.get(i.id) }) }));
     return {
-      key: project.key, name: project.name, release: release ?? project.release ?? null,
+      key: project.key, name: project.name, release: away ? null : release ?? project.release ?? null, remote: away ? mode : null,
       // The first checkout of the same backlog, which tells what stands in it.
       sameAs: (repeatsBacklog(project, state.projects) && state.projects.find((p) => !p.error && p.backlog === project.backlog)?.name) || null,
       waiting: project.error || pending ? null : waits.length, waits,
@@ -85,7 +87,7 @@ export function nowReader(state) {
       runs: runs?.map(({ begun, ...r }) => ({ ...r, title: titles.get(r.task) ?? null, over: facts.over({ ...r, begun }) })) ?? null, landing,
       facts: {
         done: project.error || pending ? null : (project.done ?? []).length, pile: facts.pile(ready), others: othersOf(project, sources),
-        open: attempts && (!whole || own.whole || !tasks) ? facts.open(attempts, own.list ?? []) : null, ...(alone && { flow: facts.flow(ready), pump: facts.pump() }),
+        open: attempts && (!whole || own.whole || !tasks) ? facts.open(attempts, own.list ?? []) : null, ...(alone && { flow: facts.flow(ready), pump: away ? null : facts.pump() }),
       },
       lately: [
         ...ended, ...landed, ...versions.map((v) => ({ kind: 'version', ...v })),
@@ -100,9 +102,10 @@ export function nowReader(state) {
   return async (projects, query) => {
     state.look(projects);
     const load = state.hostLoad?.latest(), sources = reports(), about = query?.get('about'), alone = (p) => (about ? p.key === about : projects.length === 1);
-    return { at: state.now().toISOString(), computer: { cpu: Number.isFinite(load?.cpu) ? load.cpu : null, places: placesNow() },
+    const told = await Promise.all(projects.map((p) => read(p, sources, alone(p)))), here = told.some((p) => !p.remote && (!about || p.key === about));
+    return { at: state.now().toISOString(), computer: { cpu: here && Number.isFinite(load?.cpu) ? load.cpu : null, places: here ? placesNow() : null },
       // The other systems whose reports are connected, or null; the projects reported there that have no row of their own.
       systems: sources === undefined ? null : { usable: sources !== null, unlisted: projects === state.projects && !about ? unlisted(projects, sources) : [] },
-      projects: await Promise.all(projects.map((p) => read(p, sources, alone(p)))) };
+      projects: told };
   };
 }

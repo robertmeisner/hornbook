@@ -5,6 +5,13 @@
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const list = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 const sum = (projects, of) => projects.reduce((n, p) => n + of(p), 0);
+// Every length of time on the page in one form.
+export function minutes(n) {
+  if (n === null || n === undefined) return null;
+  if (n < 1) return 'under 1 min';
+  if (n < 60) return `${n} min`;
+  return n < 1440 ? `${Math.floor(n / 60)} h ${n % 60} min` : `${Math.floor(n / 1440)} d ${Math.floor((n % 1440) / 60)} h`;
+}
 const about = (event) => `${event.name ?? 'Work'}${event.task ? ` of ${event.task}` : ''}`;
 
 // All projects with each backlog told once: a second checkout of the same one (`sameAs`) keeps its runs and its landing, and
@@ -13,6 +20,16 @@ export const once = (state) => (state.projects.length < 2 ? state : { ...state, 
 
 // What stands in `unknown` for a project whose backlog cannot be read; its Tasks page names the reason.
 export const UNREADABLE = 'its backlog cannot be read';
+
+// A project in remote mode (DH-3077) is worked on from another computer, so its state holds `remote`: { fetched }, when its
+// backlog was last read, and nothing of this computer. These words are used wherever hb ui says so.
+export const SWITCHED_OFF = 'Switched off in remote mode.';
+export const REMOTE = 'Runs and landings are switched off in remote mode: hb ui cannot watch another computer.';
+export const remoteLine = ({ fetched }, at) => `The backlog was read ${minutes(Math.max(0, Math.floor((new Date(at) - new Date(fetched)) / 60000)))} ago. ${REMOTE}`;
+const areRemote = (projects, say) => `${list(projects.map((p) => p.name))} ${projects.length === 1 ? 'is' : 'are'} ${say}`;
+export const allRemote = ({ projects }) => projects.length > 0 && projects.every((p) => p.remote);
+// What stands in `unknown` for a project of which this computer cannot tell whether another one works on it.
+export const ONLY_HERE = 'only the runs of this computer are known';
 
 export const working = (project) => (project.runs ?? []).filter((r) => !r.stopped);
 const stopped = (project) => (project.runs ?? []).filter((r) => r.stopped);
@@ -36,8 +53,10 @@ export function sentence({ projects }) {
     ended && `${count(ended, 'run')} ${ended === 1 ? 'has' : 'have'} failed`, still && `${count(still, 'agent')} ${still === 1 ? 'has' : 'have'} stopped`,
     waiting && `${count(waiting, 'thing')} ${waiting === 1 ? 'waits' : 'wait'} for a person`].filter(Boolean);
   const dark = projects.filter((p) => p.runs === null).map((p) => p.name);
-  const lead = work.length ? list(work) : `No workflow is running${dark.length ? ' that hb ui knows of' : ''}`;
-  return `${lead}${more.length ? `${more.length === 1 ? ', and ' : ', '}${list(more)}` : ''}${dark.length ? `; the runs of ${list(dark)} are not known` : ''}.`;
+  const away = projects.filter((p) => p.remote), all = allRemote({ projects }), partly = dark.length || projects.some((p) => p.unknown.includes(ONLY_HERE));
+  const lead = work.length ? list(work) : all ? `Remote mode: ${areRemote(away, 'worked on from another computer')}`
+    : `No workflow is running${partly ? ' that hb ui knows of' : away.length ? ' on this computer' : ''}`;
+  return `${lead}${more.length ? `${more.length === 1 ? ', and ' : ', '}${list(more)}` : ''}${dark.length ? `; the runs of ${list(dark)} are not known` : ''}${away.length && !all ? `; ${areRemote(away, 'in remote mode')}` : ''}.`;
 }
 
 // What must be seen before everything else, over all projects: failures, then stopped agents, then what waits for a
@@ -65,12 +84,12 @@ export const STATIONS = [
   { name: 'To accept', stages: ['ACCEPTANCE'], what: 'it is in the project', next: 'a person looks at the result and accepts it' },
 ];
 
-// Each station with its open tasks; `tasks` is null where the backlog is not known.
-export function stations({ tasks, landing }) {
+// Each station with its open tasks; `tasks` is null where the backlog is not known, and at Landing in remote mode.
+export function stations({ tasks, landing, remote }) {
   const landed = new Set(landing?.tasks), known = new Map((tasks ?? []).map((t) => [t.id, t]));
   return STATIONS.map(({ name, stages }) => ({
     name,
-    tasks: tasks && (name === 'Landing' ? [...landed].map((id) => known.get(id) ?? { id, title: null, stage: null, priority: null, holder: null })
+    tasks: tasks && (name === 'Landing' ? (remote ? null : [...landed].map((id) => known.get(id) ?? { id, title: null, stage: null, priority: null, holder: null }))
       : tasks.filter((t) => stages.includes(t.stage) && !landed.has(t.id))),
   }));
 }

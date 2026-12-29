@@ -15,7 +15,7 @@ import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { journalNotes } from './journal-damage.mjs';
 import { errorView, taskTitles } from './ui-backlog.mjs';
-import { bar, chip, dash, details, escapeHtml as esc, howLink, newTab, panel, sign, signOf, stableLink, table, taskLink as taskPart } from './ui-components.mjs';
+import { bar, chip, dash, dateText, details, escapeHtml as esc, howLink, newTab, panel, sign, signOf, stableLink, table, taskLink as taskPart } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { artifactHref, artifactView, DETAIL_STYLE, pictureLinks, runDetail, runSources, runStop } from './ui-run-detail.mjs';
@@ -700,13 +700,14 @@ function listQuery(query, workflows) {
 // DH-1733: a run recorded under a workflow's old name counts under its current name; its row keeps the old one.
 const matches = (f, row) => FILTERS.every((k) => !f[k] || (k === 'task' ? namesTask(f.task, row.task) : (k === 'workflow' ? currentWorkflow(row[k]) : row[k]) === f[k]));
 function listHref(project, f, page) {
-  const q = new URLSearchParams([...FILTERS.filter((k) => f[k]).map((k) => [k, f[k]]), ...(page ? [['page', String(page)]] : [])]).toString();
+  const q = new URLSearchParams([...FILTERS.filter((k) => f[k]).map((k) => [k, f[k]]), ...(page || f.first ? [['page', String(page || f.first)]] : [])]).toString();
   return esc(`/p/${encodeURIComponent(project.key)}/workflows${q ? `?${q}` : ''}`);
 }
 // DH-2275: closed landings (`landings`, newest first) join the verdict rows by their closing time before paging.
-function listPage(journal, readRecord, query, size, landings = [], open = null) {
+// DH-3077: `first` is the page every link of the list names, as in remote mode the bare address shows no list.
+function listPage(journal, readRecord, query, size, { landings = [], open = null, first = null } = {}) {
   const workflows = [...journalWorkflows(journal), ...(landings.length || open ? ['landing'] : [])].sort();
-  const f = listQuery(query, workflows);
+  const f = { ...listQuery(query, workflows), first };
   const byRecord = UNSUCCESSFUL.has(f.verdict);
   const runs = journal.verdicts.filter((v) => {
     const launch = journal.launches.get(v.run);
@@ -722,12 +723,12 @@ function listPage(journal, readRecord, query, size, landings = [], open = null) 
 // and a task box whose hidden inputs carry the chosen workflow and verdict. DH-2959: `ended` chooses the list of what did not
 // pass in the last 24 hours, a list of its own, so it goes with no other filter.
 function filterForm(project, { f, workflows, filtering }, ended = null) {
-  const base = listHref(project, {}, null);
+  const base = listHref(project, { first: f.first }, null), plain = listHref(project, {}, null);
   const group = (key, title, values, name) => chipGroup(title, values, ended ? '' : f[key], (v) => listHref(project, { ...f, [key]: v }, null), name);
   const hidden = ['workflow', 'verdict'].filter((k) => f[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(f[k])}" class="control">`).join('');
   return `<div class="run-filters"><form class="run-filter" method="get" action="${base}"><label>Task <input type="text" name="task" value="${esc(f.task ?? '')}" placeholder="task id" size="10" class="control"></label>${hidden}
 <button type="submit" class="control">Filter</button>${filtering ? ` <a href="${base}">Clear filters</a>` : ''}</form>
-${group('workflow', 'Workflow', workflows, workflowName)}${group('verdict', 'Status', VERDICTS, word)}${chipGroup('Last 24 hours', Object.keys(ENDED), ended ?? '', (v) => `${base}${v ? `?ended=${v}` : ''}`, (v) => ENDED[v].name, 'All runs')}</div>`;
+${group('workflow', 'Workflow', workflows, workflowName)}${group('verdict', 'Status', VERDICTS, word)}${chipGroup('Last 24 hours', Object.keys(ENDED), ended ?? '', (v) => (v ? `${plain}?ended=${v}` : base), (v) => ENDED[v].name, 'All runs')}</div>`;
 }
 
 // DH-1472: today (the UTC day of the page clock) over recorded delivery runs, whatever the filters: the runs settled and the
@@ -844,18 +845,31 @@ function reconcileRun(row, { run, events, summary }) {
   row.elapsedWhy = 'no valid start and end time recorded';
 }
 
+// DH-3077: what the list keeps of this computer is shown in remote mode only on request, by a link that says how much.
+const ASKED = ['page', ...FILTERS, 'ended', 'inspect'];
+async function remoteView(project, ctx) {
+  const journal = readJournal(project.dir), defs = readDefinitions(project.dir), { runs = [] } = await ctx.ownRuns?.(project) ?? {};
+  const all = [...journal.verdicts, ...closedLandings(project), ...runs.map((run) => ({ at: run.started_at }))], last = Math.max(...all.map((row) => stamp(row.at) ?? 0));
+  const link = all.length ? `<p><a href="${listHref(project, {}, 1)}">${number(all.length)} ${all.length === 1 ? 'run' : 'runs'} of this computer${last > 0 ? `, the last on ${esc(dateText(new Date(last).toISOString()))}` : ''}</a></p>` : '';
+  return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}
+<p>${esc(ctx.remote)}</p>${link}
+${catalogue(project, defs, usualFigures(journal, runRecordReader(project.dir), defs.map((d) => d.name), ctx))}`;
+}
+
 async function workflowsView(project, ctx, query, titles, read) {
+  if (ctx?.remote && !ASKED.some((k) => query?.has(k))) return remoteView(project, ctx);
+  const first = ctx?.remote ? 1 : null, off = first ? `<p>${esc(ctx.remote)} The list below holds the runs of this computer.</p>` : '';
   const ended = query?.get('ended');
   if (Object.hasOwn(ENDED, ended ?? '')) {
     const journal = readJournal(project.dir);
     return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'what-failed-or-was-cancelled')}
-<div data-live="today">${todayStrip(project, journal, runRecordReader(project.dir), ctx)}</div>${filterForm(project, listPage(journal, null, null, 0), ended)}<div data-live="runs">${await endedList(project, ctx, ended, read)}</div>`;
+${off}<div data-live="today">${todayStrip(project, journal, runRecordReader(project.dir), ctx)}</div>${filterForm(project, listPage(journal, null, null, 0, { first }), ended)}<div data-live="runs">${await endedList(project, ctx, ended, read)}</div>`;
   }
   let list;
   // DH-2275: the open landing heads the active runs; closed landings are recorded runs.
   const { record: open, problem } = openLanding(project, ctx?.now), landings = closedLandings(project);
   const visible = (run, journal) => matches(list.f, { task: runTask(run, journal), workflow: run.workflow_name, verdict: run.status });
-  const data = await readRuns(project, ctx, (j, readRecord) => (list = listPage(j, readRecord, query, limits(ctx).recent, landings, open)).shown,
+  const data = await readRuns(project, ctx, (j, readRecord) => (list = listPage(j, readRecord, query, limits(ctx).recent, { landings, open, first })).shown,
     (run, journal) => list.f.page === 1 && visible(run, journal));
   const { journal, readRecord, recorded, live, own, active, drawn, drawnById, liveById } = data;
   const defs = readDefinitions(project.dir);
@@ -906,13 +920,13 @@ async function workflowsView(project, ctx, query, titles, read) {
     : r.active && activeById.has(r.run) ? runStrip(project, ctx, activeById.get(r.run), { drawn: drawnById.get(r.run), chosen, definition, ask: asked.has(r.run) }) : '');
   const counts = [live.reader && shownActive.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${shownActive.length - drawn.length} show a dash, open them in Archon.` : null].filter(Boolean);
   const outOfRange = list.f.page > 1 && !list.shown.length;
-  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, journal, rows, opened, ctx.now, under);
+  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, { first }, null)}">Show all runs</a></p>` : runsTable(project, journal, rows, opened, ctx.now, under);
   // DH-1687: today's strip and the run list update themselves; the filter form between them stays as the person set it.
   const table = `<div data-live="today">${todayStrip(project, journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + landings.length + active.length + (open ? 1 : 0), list.f.page === 1 ? rows.length - recorded.length : matching.length + openLane.length)}${outOfRange ? '' : empty}</div>`;
   const archon = archonLink(ctx);
   const region = (key, body) => `<div data-live="${key}"><div data-key="${key}" style="display:contents">${body}</div></div>`;
   return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}
-${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${damage}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => !opened || d !== chosen).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
+${off}${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${damage}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => !opened || d !== chosen).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
 ${split(table, region('run-panel', facts))}
 ${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}<script id="ov-tips">${TRACK_SCRIPT}${FLOW_SCRIPT}</script>`;
 }

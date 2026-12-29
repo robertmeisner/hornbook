@@ -161,8 +161,9 @@ export const allDoneLink = (href, total) => `<li class="stage-more"><a class="st
 // default its stable address (DH-1441); loading: the page's start report still runs, so one loading line stands in place of
 // the Needs you and With agents columns (DH-1578); live: each task's run in progress (runsByTask), shown on its cards;
 // lane: the open landing (laneState), whose tasks join live's in the Running now column (DH-1982) and whose steps carry
-// no landing mark on their VERIFY cards (DH-2276); journal: the run journal (readJournal), for the merges hb refused.
-export function boardView(project, { read, now, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null, media, journal = null }) {
+// no landing mark on their VERIFY cards (DH-2276); journal: the run journal (readJournal), for the merges hb refused;
+// remote: in remote mode, the line that says so (DH-3077).
+export function boardView(project, { read, now, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null, media, journal = null, remote = null }) {
   const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id)) + mediaIcons(media?.get(id)?.kinds);
   // DH-2879: the whole title opens the task too; the keyboard stops once per card, at the id.
   const titleLink = (id, title) => `<a class="card-title" href="${esc(href ? href(id) : `/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(id)}`)}" tabindex="-1">${esc(title ?? '')}</a>`;
@@ -234,5 +235,5 @@ export function boardView(project, { read, now, allDone = false, selected = null
 ${ledgerToggle(project)}
 ${loading ? `<p class="muted board-loading">${LOADING_WAITING}</p>` : ''}
 <nav class="stage-tabs" aria-label="Stages" data-live="stages">${tabs.join('')}</nav>
-<div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board">${calm ? '<p class="muted stage-calm">Nothing needs you</p>' : ''}${idle ? '<p class="muted stage-calm">Nothing running now</p>' : ''}<div class="stage-board picked">${columns.join('')}</div></div></div>`;
+<div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board">${calm ? '<p class="muted stage-calm">Nothing needs you</p>' : ''}${idle ? `<p class="muted stage-calm">${remote ? esc(remote) : 'Nothing running now'}</p>` : ''}<div class="stage-board picked">${columns.join('')}</div></div></div>`;
 }

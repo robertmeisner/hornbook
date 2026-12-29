@@ -33,8 +33,20 @@ test('only task conflicts: prep, the hand-off and status say nothing lands and g
   assert.ok(next.includes('hb lane drop') && next.includes('hb run hornbook-conflict --task DH-2') && next.includes(record), next);
   assert.notEqual(next, 'hb lane prep <task>...');
 
+  // DH-3083: the commands that need a task on the lane name the same route, also on a lane with a bootstrap suffix, which
+  // hb lane refresh otherwise sends back to the prep that found the conflict.
+  const refusals = () => [() => laneCheck(p.project), () => laneLand(p.project, { actor: COORD }), () => laneRefresh(p.project)].map(message);
+  const named = (said, at) => { for (const part of ['hb lane drop', 'hb run hornbook-conflict --task DH-2', at]) assert.ok(said.includes(part), said); };
+  for (const said of refusals()) named(said, record);
+  // A prep that stops on an unknown task leaves the lane open, and says so with that route.
+  named(message(() => lanePrep(p.project, ['DH-99'])), record);
+
   assert.equal(laneDrop(p.project).ok, true);
   assert.equal(fs.existsSync(record), true);
+
+  const suffixed = lanePrep(p.project, ['DH-2'], { bootstrapSuffix: '[skip ci]' });
+  for (const said of refusals()) named(said, suffixed.conflicts[0].record);
+  assert.equal(laneDrop(p.project).ok, true);
 });
 
 test('a task survives: the conflict keeps the "after this lane lands" wording', () => {

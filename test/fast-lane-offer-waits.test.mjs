@@ -4,10 +4,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
+import { deliver } from '../src/deliver.mjs';
 import * as monitor from '../src/pump-monitor.mjs';
 import { render, report } from '../src/report.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
-import { importCommits, makeProject, snapshot, task, taskFile } from './backlog-helpers.mjs';
+import { importCommits, makeProject, run, snapshot, task, taskFile } from './backlog-helpers.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -90,4 +91,54 @@ test('event: the monitor sends one needs event for the offer and no duplicate on
   assert.equal(needs[0].task, 'DH-1');
   assert.equal(needs[0].state, 'fast-lane');
   assert.ok(needs[0].detail.includes(ACCEPT) && needs[0].detail.includes(FULL), needs[0].detail);
+});
+
+// DH-3083: the next step of a waiting task and hb deliver give one answer. DH-2 waits for DH-1, which is still REFINING.
+const waitingTask = (file = 'src/dh-2') => snapshot(`fast-lane offer of a waiting task: ${file}`, () => {
+  const p = makeProject();
+  task(p.project, ['init', '--prefix', 'DH'], { as: COORD });
+  const [name, text] = taskFile('DH-2');
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: Object.fromEntries([taskFile('DH-1'), [name, text.replace('dependencies: []', 'dependencies: [DH-1]').replace('src/dh-2', file)]]) }]);
+  return p;
+});
+const nextStepOf = (project, id) => {
+  const res = run(project, ['next-step', id], { as: COORD });
+  assert.equal(res.status, 0, res.stderr);
+  return res.stdout.split('\n').filter(Boolean).map((l) => l.replace(/^next: /, ''));
+};
+const deliverWaiting = (project) => deliver(project, 'DH-2', COORD, {
+  admission: 'the coordinator confirmed the instruction and the capacity', recordAdmission: () => {}, sayAdmission: () => {},
+  runs: () => ({ runs: [], total: 0 }), launch: () => assert.fail('nothing is launched'), resume: () => assert.fail('nothing is resumed'),
+});
+const REFINEMENT = `hb run hornbook-groom --task DH-2 --as ${COORD}`;
+// A printed command line, run exactly as printed.
+const runPrinted = (project, line) => {
+  assert.match(line, /^hb task [\w -]+--as claude:coord$/);
+  return task(project, line.split(' ').slice(2, -2), { as: COORD });
+};
+
+test('next step: an eligible task that waits on another one is offered the fast lane with the command hb deliver prints (DH-3083)', async () => {
+  const { project } = waitingTask();
+  laneOn(project);
+  const delivered = await deliverWaiting(project);
+  assert.equal(delivered.outcome, 'fast-lane-proposed', JSON.stringify(delivered));
+  const lines = nextStepOf(project, 'DH-2');
+  assert.ok(lines.includes(delivered.command), `${delivered.command} in:\n${lines.join('\n')}`);
+  assert.ok(!lines.includes(REFINEMENT), lines.join('\n'));
+  // Both commands work as printed; a declined offer is not made again, and an accepted one waits for the approval.
+  const full = lines.find((l) => l.includes('--full'));
+  assert.ok(delivered.nextAction.includes(full), full);
+  runPrinted(project, full);
+  assert.ok(nextStepOf(project, 'DH-2').includes(REFINEMENT), 'declined');
+  runPrinted(project, delivered.command);
+  assert.equal(task(project, ['status', 'DH-2', '--json']).fastLane.selected, true);
+});
+
+test('next step: a waiting task the fast lane does not take keeps the refinement command (DH-3083)', async () => {
+  const { project } = waitingTask('src/auth/session.mjs');
+  assert.ok(nextStepOf(project, 'DH-2').includes(REFINEMENT), 'the lane is off');
+  laneOn(project);
+  assert.equal(task(project, ['status', 'DH-2', '--json']).fastLaneProposal.eligible, false);
+  const lines = nextStepOf(project, 'DH-2');
+  assert.ok(lines.includes(REFINEMENT) && !lines.some((l) => l.includes('fast-lane')), lines.join('\n'));
 });

@@ -504,6 +504,37 @@ test('delivery of a REFINING task waiting for a declared dependency stops, namin
   assert.deepEqual([deps.calls, deps.resumed], [[], []]);
 });
 
+// DH-3083: a version that came from a refinement, or whose refinement failed, is refined again only by hand, so the answer
+// holds that whole command. A text that waits for something else is not sent to a paid refinement.
+const DRAFTED = { type: 'draft', run: 'groom-1', taskVersion: 'v', at: '2026-01-01T11:00:00.000Z' };
+for (const [label, { draft = null, reason, status = {} }, named] of [
+  ['the product owner declined it: the command that refines it again', { draft: DRAFTED, reason: 'the PO declined this version', status: { declined: '2026-01-01T12:00:00.000Z' } }, true],
+  ['sent back for another refinement after it was made: the same command', { draft: DRAFTED, reason: 'no grill receipt', status: { regrill: '2026-01-01T12:00:00.000Z' } }, true],
+  ['its first refinement failed: the same command', { reason: 'no grill receipt' }, true],
+  ['an open question, refined again on request before: the question and no refinement', { draft: DRAFTED, reason: '1 material question(s) open', status: { regrill: '2026-01-01T10:00:00.000Z' } }, false],
+]) {
+  test(`delivery of a refined text, ${label}`, async () => {
+    const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-refine-again-'));
+    fs.mkdirSync(path.join(project, '.git'));
+    fs.writeFileSync(path.join(project, 'task.json'), '{"version":"v"}');
+    const ended = { run: 'groom-1', workflow: 'hornbook-groom', verdict: draft ? 'passed' : 'failed', at: '2026-01-01T11:00:00.000Z', artifacts: project };
+    const deps = deliveryDeps({
+      stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: [reason, 'no PO approval for the current version'] }],
+      listing: () => [{ id: 'groom-1', workflow_name: 'hornbook-groom', status: draft ? 'completed' : 'failed', started_at: '2026-01-01T10:30:00.000Z', user_message: 'DH-1\nRun input: none' }],
+      launch: () => assert.fail('delivery starts no second refinement of a version'),
+      extra: { journal: () => [ended], readReceipt: () => draft },
+    });
+    const readTask = deps.task;
+    deps.task = (p, args) => (args[0] === 'history' ? { ledger: 'l', history: draft ? [{ task: 'DH-1', type: 'draft', receipt: 'receipts/DH-1/draft/1.json' }] : [] }
+      : args[0] === 'status' ? { ...readTask(p, args), ...status } : readTask(p, args));
+    const result = await deliver(project, 'DH-1', AT, deps);
+    assert.equal(result.outcome, 'blocked');
+    if (named) assert.equal(result.nextAction, `hb run hornbook-groom --task DH-1 --as ${AT}`);
+    else assert.ok(result.reason.includes(reason) && !JSON.stringify(result).includes('hornbook-groom'), JSON.stringify(result));
+    assert.deepEqual([deps.calls, deps.resumed], [[], []]);
+  });
+}
+
 test('delivery of a held REFINING task stops, naming the hold and its clear command, before any fast lane or groom (DH-1627)', async () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-groom-hold-'));
   fs.mkdirSync(path.join(project, '.git'));

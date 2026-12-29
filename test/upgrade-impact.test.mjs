@@ -68,10 +68,15 @@ async function buildReview() {
   return { ...f, receipt, head, claim, reader };
 }
 
-const stamp = dir => treeHash(dir, walk(dir, new Set()), file => fs.statSync(file).mtimeMs + ':' + sha256(fs.readFileSync(file)));
+const waiting = /^hb: still working: ([A-Za-z ]+) \(\d+ s so far; \d+ s in this step\)$/;
+
+const stamp = dir => treeHash(dir, walk(dir, new Set()), file => {
+  const stat = fs.lstatSync(file);
+  return stat.mtimeMs + ':' + (stat.isSymbolicLink() ? fs.readlinkSync(file) : sha256(fs.readFileSync(file)));
+});
 function cli(p, args, expected = 0, project = p, config = {}) {
   const home = tmp(), scratch = tmp(), trace = path.join(tmp(), 'trace.cjs');
-  const children = trace + '.events';
+  const children = trace + '.events', said = trace + '.stderr';
   fs.writeFileSync(trace, `
     const fs = require('node:fs'), cp = require('node:child_process');
     const refuse = () => { console.trace('UNSAFE_ATTEMPT'); process.exit(91); };
@@ -84,6 +89,7 @@ function cli(p, args, expected = 0, project = p, config = {}) {
       };
     }
     const start = cp.spawnSync;
+    let late = process.env.TEST_LATE_GIT;
     cp.exec = cp.execFile = cp.execSync = cp.execFileSync = cp.spawn = cp.fork = refuse;
     cp.spawnSync = function spawnSync(command, args, opts) {
       const env = opts.env || process.env;
@@ -92,6 +98,15 @@ function cli(p, args, expected = 0, project = p, config = {}) {
       if (env.TEST_SYSTEM_ATTRIBUTES && ['diff', 'diff-tree'].includes(args[0]) && env.GIT_ATTR_NOSYSTEM !== '1') refuse();
       if (opts.windowsHide !== true) refuse();
       opts = { ...opts, env: { ...env, GIT_TRACE2_EVENT: ${JSON.stringify(children)} } };
+      if (late && args[0] === late) {
+        late = null;
+        // Blocks hb as a slow Git call does, until its error output holds two waiting lines.
+        const end = Date.now() + 30000;
+        while (fs.readFileSync(${JSON.stringify(said)}, 'utf8').split('still working').length < 3) {
+          if (Date.now() > end) { console.error('no second waiting line while a Git call ran'); process.exit(92); }
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        }
+      }
       const result = start.call(this, command, args, opts);
       // Git has no override for its compiled-in system attributes path.
       if (env.TEST_SYSTEM_ATTRIBUTES && args.join(' ') === 'var GIT_ATTR_SYSTEM' && result.status === 0) {
@@ -101,12 +116,15 @@ function cli(p, args, expected = 0, project = p, config = {}) {
     };
     require('node:module').syncBuiltinESMExports();
   `);
-  const env = { ...process.env, ...config, HB_HOME: home, HOME: home, USERPROFILE: home, TMPDIR: scratch, TMP: scratch, TEMP: scratch,
+  const env = { ...process.env, HB_STILL_WORKING_MS: '86400000', ...config, HB_HOME: home, HOME: home, USERPROFILE: home, TMPDIR: scratch, TMP: scratch, TEMP: scratch,
     GIT_TRACE: path.join(home, 'trace'), GIT_TRACE2_EVENT: path.join(home, 'events'), NODE_DISABLE_COMPILE_CACHE: '1' };
   const snapshot = () => [stamp(p), stamp(home), fs.readdirSync(scratch)];
   const before = snapshot();
+  const errors = fs.openSync(said, 'w');
   const r = spawnSync(process.execPath, ['--import', pathToFileURL(trace).href, path.join(root, 'bin/hb.mjs'), 'upgrade', ...args, '--project', project],
-    { cwd: p, encoding: 'utf8', env, windowsHide: true });
+    { cwd: p, encoding: 'utf8', env, windowsHide: true, stdio: ['ignore', 'pipe', errors] });
+  fs.closeSync(errors);
+  r.stderr = fs.readFileSync(said, 'utf8');
   assert.deepEqual(snapshot(), before, r.stderr);
   if (fs.existsSync(children)) {
     const events = fs.readFileSync(children, 'utf8').trim().split('\n').map(line => JSON.parse(line));
@@ -115,6 +133,10 @@ function cli(p, args, expected = 0, project = p, config = {}) {
   assert.doesNotMatch(r.stdout + r.stderr, /PRIVATE_MARK|UNSAFE_ATTEMPT|https?:\/\//);
   assert.ok(!(r.stdout + r.stderr).includes(p));
   assert.equal(r.status, expected, r.stderr + r.stdout);
+  const lines = r.stderr.split('\n').filter(line => line.includes('still working'));
+  if (config.TEST_LATE_GIT) assert.ok(lines.some(line => waiting.exec(line)?.[1] === 'looking for Git attribute files'), r.stderr);
+  else assert.deepEqual(lines, []);
+  for (const line of lines) assert.match(line, waiting, 'fixed words and times only');
   return r.stdout;
 }
 
@@ -294,6 +316,62 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   windows.GIT_ATTR_NOSYSTEM = '1';
   assert.deepEqual(withDrivers(), result);
   delete windows.GIT_ATTR_NOSYSTEM;
+  // Only a folder of a tracked or compared file can hold a rule that counts, so no other one is opened.
+  const compared = git(p, 'ls-files', '*/DH-1.txt'), folder = path.posix.dirname(compared);
+  fs.writeFileSync(path.join(p, '.git/info/exclude'), 'downloads/\n.gitattributes\n.GitAttributes\n');
+  const rule = file => {
+    fs.mkdirSync(path.join(p, path.dirname(file)), { recursive: true });
+    fs.writeFileSync(path.join(p, file), '* diff=astextplain\n');
+    return () => fs.unlinkSync(path.join(p, file));
+  };
+  const nested = 'deep/er/notes.md';
+  rule(nested);
+  git(p, 'add', nested);
+  const beside = folder + '/.gitattributes';
+  for (const [name, prepare, counts] of [
+    ['an ignored folder without a tracked or compared file', () => rule('downloads/pkg/.gitattributes'), false],
+    ['ignored beside a tracked file', () => rule(beside), true],
+    ['ignored in a folder that only holds folders of tracked files', () => rule('deep/.gitattributes'), true],
+    ['another spelling', () => rule(folder + '/.GitAttributes'), true],
+    ['only in the index', () => { const remove = rule(beside); git(p, 'add', '-f', beside); remove(); return () => git(p, 'rm', '-q', '--cached', beside); }, true],
+    ['a tracked folder that is now a link', () => {
+      const elsewhere = tmp(), real = path.join(p, 'deep');
+      fs.writeFileSync(path.join(elsewhere, '.gitattributes'), '* diff=astextplain\n');
+      fs.renameSync(real, real + '-kept');
+      fs.symlinkSync(elsewhere, real, 'junction');
+      return () => { fs.unlinkSync(real); fs.renameSync(real + '-kept', real); };
+    }, false],
+    ['beside a compared file that was deleted since', () => { git(p, 'rm', '-q', compared); return rule(beside); }, true],
+    ['a compared file deleted since, its folder too', () => { fs.rmdirSync(path.join(p, folder)); return () => {}; }, false],
+    ['there, when the folder is a repository of its own now', () => {
+      const remove = rule(beside), inner = path.join(p, folder);
+      git(inner, 'init', '-q');
+      return () => { remove(); fs.rmSync(path.join(inner, '.git'), { recursive: true }); };
+    }, true],
+  ]) {
+    const undo = prepare();
+    if (counts) assert.equal(withDrivers(1).reason, declined + 'attribute diff=astextplain', name);
+    else assert.deepEqual(withDrivers(), result, name);
+    undo();
+  }
+  assert.ok(!fs.existsSync(sentinel), 'the converter never runs');
+  // A missing commit fails a whole list of ranges in Git. The others are still read, and it alone stops nothing.
+  const head = git(p, 'log', '-1', '--format=%H', '--', compared), absent = 'f'.repeat(40);
+  const saved = process.env.GIT_CONFIG_GLOBAL;
+  const remove = rule(beside);
+  process.env.GIT_CONFIG_GLOBAL = system;
+  try {
+    const before = ranges => previewGit(p, (conversions, beforeDiff) => beforeDiff(ranges));
+    await before([[absent, head]]);
+    await assert.rejects(before([[absent, head], [head + '~1', head].map(rev => git(p, 'rev-parse', rev)), [absent, absent]]), { setting: 'attribute diff=astextplain' });
+  } finally {
+    if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = saved;
+  }
+  remove();
+  git(p, 'reset', '-q', '--hard');
+  // One Git call that answers late: the lines come while it runs, and the answer is the same single JSON document.
+  assert.deepEqual(withDrivers(0, { ...windows, HB_STILL_WORKING_MS: '50', TEST_LATE_GIT: 'ls-files' }), result);
   fs.writeFileSync(info, '* diff=astextplain\n');
   assert.equal(withDrivers(1).reason, declined + 'attribute diff=astextplain');
   git(p, 'config', 'diff.fixture.textconv', helper);
@@ -410,6 +488,20 @@ test('only tasks finished on both sides can omit missing evidence', () => {
     const d = { id: 'DH-1', stage, claim: null, inputs: {}, gates: [], open, ...more };
     return deriveFacts({ deriveTask: () => d }, { tasks: new Map([['DH-1', {}]]), ask: {} }, root, false);
   };
+  // Every range is named before its diff, also those a reader diffs in a group after its first question about a patch.
+  const [base, main, tip, fork] = ['a', 'b', 'c', 'd'].map(c => c.repeat(40)), log = [];
+  let expected;
+  const ask = {
+    expect: list => { expected = list; }, mergeBase: () => fork,
+    patchId: (...range) => { expected(); log.push(['diff', range]); },
+  };
+  const grouping = { deriveTask: (m) => {
+    m.ask.expect(() => [{ reviewedHead: tip, range: { base, head: main } }, { range: { base, head: tip } }]);
+    m.ask.patchId(base, tip);
+    return { id: 'DH-1', stage: 'VERIFY', claim: null, inputs: {}, gates: [], open: { task: [], code: [], owed: [] } };
+  } };
+  deriveFacts(grouping, { tasks: new Map([['DH-1', {}]]), ask }, root, false, ranges => log.push(['before', ranges]));
+  assert.deepEqual(log, [['before', [[base, tip]]], ['before', [[base, main], [fork, tip], [base, tip]]], ['diff', [base, tip]]]);
   const reasons = (a, b) => compareTasks(root, derived(a), derived(b), patches).gaps.map(g => g.reason);
   assert.deepEqual(reasons('CLOSED', 'DONE'), []);
   assert.deepEqual(reasons('DONE', 'VERIFY'), ['incompatible reader evidence']);

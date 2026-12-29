@@ -17,7 +17,8 @@ const decline = setting => { throw Object.assign(new Error(), { setting }); };
 const keyName = key => key.replace(/\.(.*)\./s, (all, name) => /^[\w.-]+$/.test(name) ? all : '.*.');
 
 // Git for Windows registers the document converter for the system, even where no project selects it. Check the
-// attribute sources before status or diff can use it. Keep Git's route and identity settings.
+// attribute sources before status or diff can use it. Keep Git's route and identity settings. Returns the same check for
+// the folders of the files that differ in the given [base, head] ranges, for the caller to run before each diff.
 function checkAttributes(cwd, conversions) {
   const top = git(cwd, 'rev-parse', '--show-toplevel');
   if (!top.ok && /not a git repository/.test(top.stderr)) return;
@@ -57,13 +58,52 @@ function checkAttributes(cwd, conversions) {
   if (!/^(1|true|yes|on)$/i.test(process.env.GIT_ATTR_NOSYSTEM)) file(read('var', 'GIT_ATTR_SYSTEM'), true);
   file(read('var', 'GIT_ATTR_GLOBAL'));
   file(read('rev-parse', '--git-path', 'info/attributes'));
-  // Include ignored files and the index fallback for attributes absent from the working tree.
-  const entries = read('ls-files', '-z', '--stage', '--cached', '--others', '--', ':(icase,glob)**/.gitattributes');
-  for (const entry of entries.split('\0').filter(Boolean)) {
-    const match = /^\d+ ([0-9a-f]+) \d\t/.exec(entry);
-    if (match) check(read('cat-file', 'blob', match[1]));
-    file(entry.slice(match?.[0].length ?? 0));
+  // The index stands in for attribute files absent from the working tree.
+  for (const entry of read('ls-files', '-z', '--stage', '--', ':(icase,glob)**/.gitattributes').split('\0').filter(Boolean)) {
+    const [match, blob] = /^\d+ ([0-9a-f]+) \d\t/.exec(entry);
+    check(read('cat-file', 'blob', blob));
+    file(entry.slice(match.length));
   }
+  // On disk a rule counts only for files in its own folder and below, so only the folders of files Git names are opened,
+  // each after its parent. Like `git ls-files`, this follows no link, although a diff does read the rules behind a linked
+  // folder. Paths stay bytes (latin1).
+  const opened = new Map();
+  const open = folder => {
+    if (!opened.has(folder)) opened.set(folder, (!folder || open(parent(folder))) && search(folder));
+    return opened.get(folder);
+  };
+  const parent = name => name.slice(0, Math.max(0, name.lastIndexOf('/')));
+  const search = folder => {
+    const bytes = Buffer.from(folder, 'latin1'), name = bytes.toString(), unreadable = name.includes('\ufffd');
+    const dir = unreadable ? Buffer.concat([Buffer.from(root + '/'), bytes]) : path.join(root, name);
+    if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!/^\.gitattributes$/i.test(entry.name) || !(entry.isFile() || entry.isSymbolicLink())) continue;
+      if (unreadable) throw new Error();
+      file(path.join(name, entry.name));
+    }
+    return true;
+  };
+  const openAll = listed => { for (const name of listed.split('\0')) if (name) open(parent(name)); };
+  open('');
+  openAll(run('git', ['ls-files', '-z'], { cwd: root, encoding: 'latin1' }).stdout);
+  // One missing commit ends the whole list, so a list that fails is read in halves. A range that fails alone has no files
+  // here: no reader can compare it either.
+  const compared = lines => {
+    if (!lines.length) return;
+    const listed = run('git', ['diff-tree', '--stdin', '-r', '-z', '--name-only', '--no-commit-id', '--no-renames', '--no-textconv', '--no-ext-diff'],
+      { cwd: root, encoding: 'latin1', input: lines.join(''), allowFail: true });
+    if (listed.ok) return openAll(listed.stdout);
+    if (lines.length === 1) {
+      if (listed.error) throw listed.error;
+      return;
+    }
+    const half = lines.length >> 1;
+    compared(lines.slice(0, half));
+    compared(lines.slice(half));
+  };
+  const asked = new Set();
+  return ranges => compared(ranges.map(([base, head]) => `${head} ${base}\n`).filter(line => !asked.has(line) && asked.add(line)));
 }
 
 // Check both readers' patch ranges in one Git call, including deleted paths and unreferenced commits.
@@ -75,8 +115,10 @@ export function checkConversions(project, conversions, patches) {
   if (result.stdout) decline(documentRule);
 }
 
-// The readers load asynchronously and start Git themselves. Keep the restrictions until both finish.
-export async function previewGit(project, action) {
+// The readers load asynchronously and start Git themselves. Keep the restrictions until both finish. `action` also gets the
+// check of the folders a diff can read attributes from, or null where no document converter is registered.
+export async function previewGit(project, action, step = () => {}) {
+  step('checking the Git settings');
   const variable = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_EXTERNAL_DIFF', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_REPLACE_REF_BASE', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE'].find(k => process.env[k] !== undefined);
   const inherited = /core\.fsmonitor|log\.showsignature/i.exec(process.env.GIT_CONFIG_PARAMETERS ?? '')?.[0];
   if (variable ?? inherited) decline(variable ?? inherited);
@@ -90,6 +132,7 @@ export async function previewGit(project, action) {
   Object.assign(process.env, env);
   try {
     const conversions = new Set();
+    let beforeDiff = null;
     for (const cwd of new Set([project, builderRoot])) {
       const keys = git(cwd, 'config', '--show-scope', '--null', '--name-only', '--list');
       // Silently bypassing a conversion driver would judge a different patch. Older Git may also try
@@ -104,14 +147,16 @@ export async function previewGit(project, action) {
       }
       if (drivers) {
         for (const key of ['attr.tree', 'merge.renormalize']) if (pairs.includes(key)) decline(key);
-        checkAttributes(cwd, conversions);
+        step('looking for Git attribute files');
+        const check = checkAttributes(cwd, conversions);
+        if (cwd === project) beforeDiff = check ?? null;
       }
     }
     if (conversions.size) {
       saved.set('GIT_ATTR_NOSYSTEM', process.env.GIT_ATTR_NOSYSTEM);
       process.env.GIT_ATTR_NOSYSTEM = '1';
     }
-    return await action(conversions);
+    return await action(conversions, beforeDiff);
   } finally {
     for (const [k, value] of saved) {
       if (value === undefined) delete process.env[k];

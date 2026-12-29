@@ -4,6 +4,7 @@ import { checkWorkflow } from '../bin/hb-project.mjs';
 import { readLedger } from '../components/backlog/lib/ledger.mjs';
 import { builderIdentity } from './identity.mjs';
 import { assertStoreSeparate, manifestPath } from './names.mjs';
+import { withWaitingLine } from './progress.mjs';
 import { readActive } from './project.mjs';
 import { targetBranch } from './release-target.mjs';
 import { releaseGate } from './session.mjs';
@@ -22,12 +23,16 @@ function checkLedgerHistory(project, commit) {
   if (/^parent /m.test(headers)) throw new Error();
 }
 
-export async function previewUpgrade(project, opts = {}) {
+export const previewUpgrade = (project, opts = {}) => withWaitingLine(step => preview(project, opts, step));
+
+async function preview(project, opts, step) {
   const report = { status: 'unavailable', reason: null, route: null, ledger: null, refsDigest: null, integration: null,
     active: null, candidate: null, changes: null, gaps: [] };
-  let reason = 'unsafe or unavailable local Git configuration';
+  const unsafe = 'unsafe or unavailable local Git configuration';
+  let reason = unsafe;
   try {
-    await previewGit(project, async conversions => {
+    await previewGit(project, async (conversions, beforeDiff) => {
+      step('reading the project and its backlog');
       reason = 'project, actor or release check refused';
       assertStoreSeparate(project, userHome());
       guardActor(project, 'upgrade', process.argv.slice(2), true);
@@ -59,21 +64,35 @@ export async function previewUpgrade(project, opts = {}) {
       report.integration = refs.get(route.ref(branch)) ?? (route.key ? null : refs.get('refs/heads/' + branch) ?? null);
       if (!report.integration) throw new Error();
       await readerScratch(project, async scratch => {
+        step('checking the two backlog readers');
         const old = path.join(scratch, 'active'), next = path.join(scratch, 'candidate');
         reason = 'active release or committed activation unavailable';
         report.active = installedReader(project, active.release, report.integration, old, active);
         reason = opts.candidate ? 'candidate release or committed activation unavailable' : 'pinned backlog reader refused';
         report.candidate = opts.candidate ? installedReader(project, opts.candidate, report.integration, next) : prospectiveReader(project, builder, next);
         reason = route.key ? 'incompatible reader or unreadable evidence on private workflow route' : 'incompatible reader or unreadable backlog evidence';
+        step('comparing the tasks');
         const patches = conversions.size ? new Set() : null;
-        const comparison = await checkLedger(project, active, next, { preview: true, snapshot, activeDir: old, patches });
+        // A reader takes a diff that did not start for missing evidence, so the first refusal is kept and stops every later diff.
+        let stopped = null;
+        const guarded = beforeDiff && (ranges => {
+          try { if (!stopped) beforeDiff(ranges); } catch (error) { stopped = error; }
+          if (stopped) throw stopped;
+        });
+        const comparison = await checkLedger(project, active, next, { preview: true, snapshot, activeDir: old, patches, beforeDiff: guarded })
+          .catch(error => { if (!stopped) throw error; });
+        if (stopped) {
+          reason = unsafe;
+          throw stopped;
+        }
         reason = 'cannot rule out system conversion of a compared patch';
+        step('checking the compared files');
         checkConversions(project, conversions, patches);
         Object.assign(report, comparison);
         if (report.gaps.length) report.reason = report.gaps[0].reason;
         else report.status = report.changes.length ? 'changes' : 'agreement';
       });
-    });
+    }, step);
   } catch (error) {
     report.status = 'unavailable';
     const detail = error.setting ?? error.problem;

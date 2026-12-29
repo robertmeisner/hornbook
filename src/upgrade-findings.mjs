@@ -75,14 +75,16 @@ function cutOff(project, pairs) {
 }
 
 // Git can answer an ancestry question negatively when an object is missing or history is cut off. Check the commits
-// and the negative answers actually used by either reader together, independently of its verdict.
-export function deriveFacts(state, model, repo, trackPatches) {
+// and the negative answers actually used by either reader together, independently of its verdict. `beforeDiff` is called with
+// the [base, head] ranges a reader is about to diff, and its error keeps that diff from starting.
+export function deriveFacts(state, model, repo, trackPatches, beforeDiff) {
   const memo = new Map(), tasks = new Map();
   for (const id of model.tasks.keys()) {
     checked(id, typeof id === 'string' && /^[\w-]+-\d+$/.test(id));
     tasks.set(id, { commits: new Set(), denied: new Set(), patches: trackPatches ? new Set() : null });
   }
   let stack, current;
+  const { expect, mergeBase } = model.ask;
   for (const [key, ask] of Object.entries(model.ask)) {
     if (typeof ask !== 'function') continue;
     model.ask[key] = (...args) => {
@@ -94,10 +96,20 @@ export function deriveFacts(state, model, repo, trackPatches) {
         checked(args, isId(base) && isId(head));
         patches.add(head + ' ' + base);
       }
+      if (beforeDiff && (key === 'patchId' || key === 'contextPatchId')) beforeDiff([args]);
       const answer = ask(...args);
       for (const [from, other] of DENIED[key]?.(answer, args) ?? []) if (isId(from)) denied.add(from + ' ' + other);
       return answer;
     };
+  }
+  // A reader with much to ask diffs the deliveries it expects in groups, without a question for each.
+  if (beforeDiff && expect) {
+    model.ask.expect = list => expect(() => {
+      const deliveries = list();
+      beforeDiff(deliveries.flatMap(({ reviewedHead, range: { base, head } }) => [[base, head], isId(base) && isId(reviewedHead) ? [mergeBase(base, reviewedHead), reviewedHead] : []])
+        .filter(([from, to]) => isId(from) && isId(to)));
+      return deliveries;
+    });
   }
   for (const [id, task] of tasks) {
     current = task;

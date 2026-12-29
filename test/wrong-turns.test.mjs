@@ -5,18 +5,18 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { git, makeProject, setup, task } from './backlog-helpers.mjs';
+import { clone, git, makeProject, setup, task, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath, stateRel, workflowFile } from '../src/names.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
-const { project } = setup(1);
+const { root, remote, project } = setup(1);
 const sub = path.join(project, 'docs', 'deep');
 fs.mkdirSync(sub, { recursive: true });
 // The settings, a workflow and the record of what the release installed, so hb trusts the task script and answers through it.
-function install(dir) {
-  writeJson(path.join(dir, 'hornbook.json'), { name: 'shop', version: '1.0.0', agents: ['claude'], checks: { ok: 'node -e 0' }, components: Object.fromEntries(['core', 'mine'].map((id) => [id, { kind: 'skills', source: { type: 'local', path: './own' } }])) });
+function install(dir, more = {}) {
+  writeJson(path.join(dir, 'hornbook.json'), { ...more, name: 'shop', version: '1.0.0', agents: ['claude'], checks: { ok: 'node -e 0' }, components: Object.fromEntries(['core', 'mine'].map((id) => [id, { kind: 'skills', source: { type: 'local', path: './own' } }])) });
   writeFile(workflowFile(dir, 'hornbook-task', 'installed'), 'name: hornbook-task\n');
   const installed = [...walk(statePath(dir, 'bin')).map((f) => `${stateRel(dir, 'bin')}/${f}`), path.relative(dir, workflowFile(dir, 'hornbook-task', 'installed')).split(path.sep).join('/')];
   writeJson(statePath(dir, 'ledger.json'), { release: 'test', files: Object.fromEntries(installed.map((f) => [f, hashFile(path.join(dir, f))])), preexisting: {}, reused: {} });
@@ -25,9 +25,9 @@ install(project);
 const env = { ...process.env, HB_HOME: path.join(TEST_TMP, 'home') };
 
 // Every file of the project and its refs: an answer to a wrong turn writes none of them.
-const contents = () => fs.readdirSync(project, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.parentPath.includes(`${path.sep}.git`))
+const contents = (dir = project) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.parentPath.includes(`${path.sep}.git`))
   .map((e) => path.join(e.parentPath, e.name)).sort().map((f) => `${f} ${fs.readFileSync(f, 'base64')}`)
-  .concat(git(project, 'for-each-ref', '--format=%(refname) %(objectname)'));
+  .concat(git(dir, 'for-each-ref', '--format=%(refname) %(objectname)'));
 
 const hb = (args, cwd) => spawnSync(process.execPath, [HB, ...args], { cwd, encoding: 'utf8', env, windowsHide: true });
 const ROOT = new RegExp(`--project ["']?${fs.realpathSync(project).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}["']?`);
@@ -43,6 +43,15 @@ const TURNS = [
   [['task', 'shwo', 'DH-1'], /\bhb task show DH-1\b/],
   [['task', 'show'], /\bhb task show <id>/],
   [['task', 'show', 'dh-1'], /\bhb task show DH-1\b/],
+  // The answer repeats every typed option; a message, which can be long, stays the person's to repeat.
+  [['run', 'hornbook-task', '--task', 'dh-1', '--as', 'claude:me', 'run', 'it'], /run the same command with --task DH-1$/],
+  [['task', 'claim', 'dh-1', '--as', 'claude:me', '--json'], /run hb task claim DH-1 --as claude:me --json$/],
+  [['task', 'claim', 'dh-1', '--as', 'claude:me', '--project', project], /run hb task claim DH-1 --as claude:me --project \S+$/, sub],
+  [['deliver', 'DH-1', 'DH-2', '--as', 'claude:me'], /run hb deliver --batch DH-1 DH-2 --as claude:me$/],
+  [['--as', 'claude:me', 'deliver', 'dh-1', 'DH-2'], /run hb --as claude:me deliver --batch DH-1 DH-2$/],
+  [['deliver', 'dh-1', 'dh-2'], /run hb deliver --batch DH-1 DH-2 --as <host>:<name>$/],
+  // A message is no second task.
+  [['deliver', 'DH-1', 'run', 'it', '--as', 'claude:me'], /usage: hb deliver <task>/],
   [['lane', 'prp'], /\bhb lane prep\b/],
   [['component', 'enable'], /\bhb component enable <id>/],
   [['component', 'set'], /\bhb component set <id> <key> <json>/],
@@ -78,6 +87,38 @@ test('a project named with --project, and a folder of its own Git checkout, are 
     const r = hb(args, cwd);
     assert.match(r.stdout, /no harness yet/, r.stderr);
   }
+});
+
+// A clone holds the ledger only as a ref of its workflow remote, and hb reads no remote to correct an id.
+test('every copy of a project names the id as the project writes it, also with its backlog on a private remote', () => {
+  const PRIVATE = 'hb-private', as = 'claude:coord', copies = [];
+  const copy = clone(root, remote, 'copy');
+  install(copy);
+  copies.push(copy);
+  const own = makeProject(), privateRepo = path.join(own.root, 'private.git');
+  git(own.root, 'init', '-q', '--bare', '-b', 'main', privateRepo);
+  for (const key of ['maintenance.auto', 'receive.autoGc']) git(privateRepo, 'config', key, 'false');
+  git(own.project, 'remote', 'add', PRIVATE, privateRepo);
+  git(own.project, 'push', '-q', PRIVATE, 'main');
+  writeJsonFile(own.project, 'hornbook.json', { name: 'shop', version: '1.0.0', checks: 'none', workflowRemote: PRIVATE });
+  task(own.project, ['init', '--prefix', 'DH'], { as });
+  task(own.project, ['new', 'Task 1'], { as });
+  const other = clone(own.root, own.remote, 'other');
+  git(other, 'remote', 'add', PRIVATE, privateRepo);
+  install(other, { workflowRemote: PRIVATE });
+  const list = hb(['task', 'list'], other);
+  assert.equal(list.status, 0, list.stderr);
+  copies.push(other);
+  // The remotes move on, so a fetch would show in the refs.
+  task(own.project, ['new', 'Task 2'], { as });
+  task(project, ['new', 'Task 2'], { as });
+  const wrong = [];
+  for (const dir of copies) for (const args of [['deliver', 'dh-1'], ['task', 'show', 'dh-1']]) {
+    const before = contents(dir), r = hb(args, dir), where = `${path.basename(dir)}: hb ${args.join(' ')}`;
+    if (r.status !== 1 || !r.stderr.includes(`run hb ${args.join(' ').replace('dh-1', 'DH-1')}`)) wrong.push(`${where}: ${r.status} ${r.stderr.trim()}`);
+    if (contents(dir).join('\n') !== before.join('\n')) wrong.push(`${where}: changed the copy`);
+  }
+  assert.deepEqual(wrong, []);
 });
 
 // The project's own prefix says how an id is written: hb task init takes a lower-case and a mixed one too.
@@ -121,4 +162,19 @@ test('a command that needs no project works in a subfolder, and a task file name
     assert.ok(said.includes(file), said);
     assert.match(said, ROOT);
   }
+  // A path a command records is written from the top folder, whether the file is there yet or not; a title stays a title.
+  const wrong = [];
+  for (const [args, line] of [
+    [['task', 'paths', 'DH-1', 'notes.json'], 'hb task paths DH-1 docs/deep/notes.json'],
+    [['task', 'paths', '--as', 'claude:me', 'DH-1', '--json', 'new.md', 'drafts/', '../a.md'], 'hb task paths --as claude:me DH-1 --json docs/deep/new.md docs/deep/drafts docs/a.md'],
+    [['task', 'path-ownership', 'DH-1', 'notes.json', '--json'], 'hb task path-ownership DH-1 docs/deep/notes.json --json'],
+    [['task', 'new', 'notes.json'], 'hb task new notes.json'],
+    [['task', 'improvement', '--title', 'notes.json', '--body', 'notes.json'], `hb task improvement --title notes.json --body ${file}`],
+    [['component', 'add', 'own', 'skills', '--local', '../own'], 'hb component add own skills --local docs/own'],
+    [['component', 'add', 'own', 'skills', '--local=.'], 'hb component add own skills --local=docs/deep'],
+  ]) {
+    const said = hb(args, sub).stderr;
+    if (!said.includes(`next: ${line} --project `)) wrong.push(`hb ${args.join(' ')}: ${said.trim()}`);
+  }
+  assert.deepEqual(wrong, []);
 });

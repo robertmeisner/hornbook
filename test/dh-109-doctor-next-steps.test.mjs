@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, doctorNext, nextSteps, printDoctor } from '../src/doctor.mjs';
+import { shortDoctorLines } from '../src/doctor-short.mjs';
 import { git, setup } from './backlog-helpers.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeJson } from '../src/util.mjs';
@@ -195,7 +196,8 @@ test('DH-3065: hb doctor puts the verdict, every warning and every next step in 
   assert.ok(all.lines.some((l) => l.startsWith('warn ')) && all.lines.some((l) => l.startsWith('you: ')), all.lines.join('\n'));
   for (const text of kept) assert.ok(said.includes(text), `the short screen leaves out: ${text}\n${said}`);
   assert.match(said, /hb doctor --all/);
-  assert.doesNotMatch(said, /exercised=|check: /);
+  // Not anywhere in a line: without a saved record the warnings line itself holds "last check: ".
+  assert.doesNotMatch(said, /exercised=|^ *check: /m);
 
   // Nothing open: both programs are there and signed in.
   const fine = hbDoctor(world(), { ...ENV, ...aiPrograms(path.join(TEST_TMP, 'dh109-ai'), { login: 'claude=in,codex=in' }), PATH: `${path.join(TEST_TMP, 'dh109-ai', 'ai-bin')}${path.delimiter}${gitPath}` });
@@ -224,6 +226,35 @@ test('DH-3065: hb doctor never says that nothing needs repair while the backlog 
   assert.match(short.lines[0], /^hb doctor: .*the backlog cannot be read/);
   assert.doesNotMatch(short.lines.join('\n'), /nothing needs repair/);
   assert.ok(short.lines.some((l) => l.includes(reason)), short.lines.join('\n'));
+});
+
+test('the first line of hb doctor names whatever is open, and a later line says what to do or why', () => {
+  const said = (more) => shortDoctorLines({ active: 'r1', warnings: [], drift: [], components: [{ id: 'archon', installed: true }], ...more });
+  const next = 'ask the coordinator to compare the activation with origin/main before updating it';
+  const wrong = [];
+  for (const [more, first, line] of [
+    [{ nextSteps: [{ id: 'tool-archon', actor: 'agent', step: 'hb tools' }] }, '1 step for an agent', 'next: hb tools'],
+    [{ release: { setup: { state: 'uncommitted', line: 'commit it' }, next } }, 'the setup is not saved yet', 'next: commit it'],
+    [{ release: { setup: { state: 'unpushed', line: 'push it' }, next } }, 'the setup is not pushed yet', 'next: push it'],
+    // An upgrade that never reached the integration branch: the line below says so, and the verdict agrees with it.
+    [{ release: { id: 'r1', branch: 'main', committed: true, saved: 'r1', pushed: 'not pushed', target: { name: 'origin/main', release: 'r0', containsActivation: false }, next } }, 'the active release is not confirmed on the integration branch', next],
+    [{ versions: { order: 'older' } }, 'this hb is older than the release', 'next: update hb itself'],
+    [{ versions: { order: 'newer', merge: 'git merge origin/main' } }, 'this checkout is behind a newer release', 'git merge origin/main'],
+    [{ versions: { order: 'newer', integrationError: 'origin/main holds no readable release' } }, 'the integration branch cannot be read', 'next: origin/main holds no readable release'],
+    [{ archonProjects: { unavailable: 'database is locked' } }, "Archon's project list cannot be read", 'archon projects unavailable: database is locked'],
+    [{ spend: { unavailable: 'no home' } }, "today's spend cannot be read", 'spend unavailable: no home'],
+    [{ components: [{ id: 'delivery', active: 'error: invalid manifest' }] }, '1 plugin with an error', 'plugin delivery error: invalid manifest'],
+    [{ remotes: { unavailable: 'two addresses' } }, 'the remotes cannot be read', 'remotes unavailable: two addresses'],
+    [{ backlog: { state: 'ok', mismatches: [{ task: 'DH-1', field: 'integration', actual: 'dev', configured: 'main' }] } }, '1 branch mismatch', 'branch mismatch DH-1 integration: dev; configured main'],
+  ]) {
+    const [verdict, ...rest] = said(more);
+    if (!verdict.includes(first) || verdict.includes('nothing needs repair')) wrong.push(`${verdict} (expected: ${first})`);
+    if (!rest.some((l) => l.includes(line))) wrong.push(`no line says ${line}: ${rest.join(' / ')}`);
+  }
+  assert.deepEqual(wrong, []);
+  // A healthy report, a release without Archon and a project before its first release: Archon has nothing to answer there.
+  const unread = { archonProjects: { unavailable: 'x' }, spend: { unavailable: 'x' } };
+  for (const more of [{}, { release: { next: null } }, { ...unread, components: [] }, { ...unread, active: null, components: undefined }]) assert.match(said(more)[0], /; nothing needs repair$/);
 });
 
 test('AC 3: a missing provider CLI and a missing sign-in each yield one person item', () => {

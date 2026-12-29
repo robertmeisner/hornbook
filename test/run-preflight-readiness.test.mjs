@@ -733,6 +733,13 @@ test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or
   goesOn(codex, { 'elsewhere/config.toml': "model_provider='gateway'\n" }, { CODEX_HOME: path.join(root, String(n + 1), 'elsewhere') });
   goesOn(codex, { '.codex/config.toml': 'profile = "work"\n[profiles.work]\n  model_provider = "gateway"\n' });
   stops(codex, { '.codex/config.toml': 'model_provider = "openai"\n# model_provider = "gateway"\n[model_providers.gateway]\nname = "x"\n' });
+  goesOn(codex, { '.codex/config.toml': 'developer_instructions = """\n[rules]\n"""\nmodel_provider = "gateway"\n' });
+  // Codex takes no provider from a profile nobody selects or from the project's config, and no key from OPENAI_API_KEY.
+  stops(codex, { '.codex/config.toml': 'model = "m"\n[profiles.old]\nmodel_provider = "gateway"\n' });
+  stops(codex, { '.codex/config.toml': 'profile = "work"\n[profiles.work]\nmodel = "m"\n[profiles.old]\nmodel_provider = "gateway"\n' });
+  stops(codex, { 'project/.codex/config.toml': 'model_provider = "gateway"\n' });
+  stops(codex, { 'engine/.env': 'OPENAI_API_KEY=key\n' }, { OPENAI_API_KEY: 'key' });
+  goesOn(codex, {}, { CODEX_API_KEY: 'key' });
   // A key in one of Archon's own .env files reaches every step.
   goesOn(claude, { 'engine/.env': 'ANTHROPIC_API_KEY=key\n' });
   goesOn(claude, { 'project/.archon/.env': 'export CLAUDE_CODE_OAUTH_TOKEN="key"\n' });
@@ -743,7 +750,10 @@ test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or
   stops(claude, {}, { ANTHROPIC_CUSTOM_HEADERS: 'x-team: shop' });
   const settings = JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://gateway.example', ANTHROPIC_AUTH_TOKEN: 'key' } });
   goesOn(claude, { 'project/.claude/settings.json': settings });
-  goesOn(claude, { 'project/.claude/settings.local.json': settings });
+  // A step reads the user's and the project's settings only, and a switch set to 0 or false is off.
+  stops(claude, { 'project/.claude/settings.local.json': settings });
+  goesOn(claude, {}, { CLAUDE_CODE_USE_BEDROCK: '1' });
+  for (const off of ['0', 'false']) stops(claude, {}, { CLAUDE_CODE_USE_BEDROCK: off });
   goesOn(claude, { '.claude/settings.json': JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://gateway.example', ANTHROPIC_CUSTOM_HEADERS: 'x-key: key' } }) });
   stops(claude, { 'project/.claude/settings.json': '{ not json' });
   // The program the engine starts is asked, in the project's folder.

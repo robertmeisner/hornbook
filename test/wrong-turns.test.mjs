@@ -6,10 +6,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { clone, git, makeProject, refine, setup, task, writeJsonFile } from './backlog-helpers.mjs';
+import { releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { shellArg } from '../components/backlog/lib/format.mjs';
+import { builderIdentity } from '../src/build.mjs';
 import { statePath, stateRel, workflowFile } from '../src/names.mjs';
+import { install as activate, releasePath } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
+import { wrongTurn } from '../src/wrong-turns.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const { root, remote, project } = setup(2);
@@ -26,6 +30,19 @@ function install(dir, more = {}) {
   writeJson(statePath(dir, 'ledger.json'), { release: 'test', files: Object.fromEntries(installed.map((f) => [f, hashFile(path.join(dir, f))])), preexisting: {}, reused: {} });
 }
 install(project);
+// A project on a sound release from before the tryout workflow, whose settings take every shipped workflow.
+const older = makeProject().project;
+const WORKFLOWS = { kind: 'workflows', source: { type: 'local', path: './own' } };
+const settings = (workflows) => writeJson(path.join(older, 'hornbook.json'), { name: 'older', version: '1.0.0', agents: [], checks: 'none', components: workflows ? { workflows } : {} });
+settings(WORKFLOWS);
+const built = path.join(TEST_TMP, 'older-1.0.0');
+fs.mkdirSync(built);
+const facts = writeWorkflows(built, { 'hornbook-task': ['done'] });
+writeJson(path.join(built, 'release.json'), { id: 'older-1.0.0', agents: [], skills: {}, plugins: [], tools: {}, lockFingerprint: writeLock(built, {}), ...facts, builder: builderIdentity(), content: releaseContent(built), archon: {} });
+activate(older, built);
+git(older, 'add', '-A');
+git(older, 'commit', '-qm', 'Set up Hornbook');
+git(older, 'push', '-q', 'origin', 'main');
 const env = { ...process.env, HB_HOME: path.join(TEST_TMP, 'home') };
 
 // Every file of the project and its refs: an answer to a wrong turn writes none of them.
@@ -96,7 +113,11 @@ const TURNS = [
   [['run', 'hornbook-task', '--message-file', 'none.txt'], /cannot read --message-file none\.txt/],
   [['run', 'hornbook-task', '--preflight'], /no active harness in this project/],
   // A workflow this hb ships and the release of the project does not have yet.
-  [['run', 'hornbook-tryout', '--task', 'DH-1', '--as', 'claude:me'], /no workflow 'hornbook-tryout' yet.*run (hb upgrade --bump patch --as claude:me),/, project, /local component not found/],
+  [['run', 'hornbook-tryout', '--task', 'DH-1', '--as', 'claude:me'], /no workflow 'hornbook-tryout' yet.*run (hb upgrade --bump patch --as claude:me),/, older, /local component not found/],
+  // Settings without the workflows component get none from an upgrade; hb run answers for itself, as it does for a renamed
+  // workflow, which hb run names anew.
+  [['run', 'hornbook-tryout', '--task', 'DH-1', '--as', 'claude:me'], GATED],
+  [['run', 'harness-task'], GATED],
 ];
 // The words of a printed command, each <...> filled in.
 const FILL = { '<id>': 'DH-1', '<host>:<name>': 'claude:coord', '<digest>': 'a'.repeat(64), '<what to build>': 'a page' };
@@ -106,7 +127,7 @@ const pasted = (command) => command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g).slice
 test('each wrong turn is answered in at most two lines with the right command, and the project stays as it was', () => {
   const wrong = [];
   // A record shows in the remote before it shows here.
-  const state = () => [...contents(), git(remote, 'for-each-ref')].join('\n');
+  const state = () => [...contents(), ...contents(older), git(remote, 'for-each-ref')].join('\n');
   for (const [args, names, cwd = project, then] of TURNS) {
     const before = state();
     const r = hb(args, cwd);
@@ -122,6 +143,28 @@ test('each wrong turn is answered in at most two lines with the right command, a
       // What the right command recorded is fetched here, not by the next wrong turn.
       git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/hb/fetched/origin/hb/backlog');
     }
+  }
+  assert.deepEqual(wrong, []);
+});
+
+// Each other cause of the missing workflow has an answer of its own, which hb upgrade would hide (DH-3085).
+test('hb names an upgrade for a missing workflow only on a sound release without it', () => {
+  const says = (workflow) => (wrongTurn({ project: older, cmd: 'run', args: [workflow], opts: { task: 'DH-1' }, typed: ['run', workflow, '--task', 'DH-1'], tokens: [] }) ?? []).join(' ');
+  const upgrade = /run hb upgrade/, wrong = [];
+  const release = releasePath(older, 'older-1.0.0'), installed = workflowFile(older, 'hornbook-task', 'installed');
+  for (const [why, file, change, workflow = 'hornbook-tryout'] of [
+    ['settings without the workflows component', path.join(older, 'hornbook.json'), () => settings()],
+    ['settings with the component switched off', path.join(older, 'hornbook.json'), () => settings({ ...WORKFLOWS, enabled: false })],
+    ['settings that choose their workflows', path.join(older, 'hornbook.json'), () => settings({ ...WORKFLOWS, include: ['hornbook-task'] })],
+    ['a changed file of the release', workflowFile(release, 'hornbook-task'), (f) => fs.appendFileSync(f, '# edited\n')],
+    ['a release record that is no JSON', path.join(release, 'release.json'), (f) => fs.writeFileSync(f, 'not JSON\n')],
+    ['a workflow only the installed copy lacks', installed, (f) => fs.rmSync(f), 'hornbook-task'],
+  ]) {
+    const kept = fs.readFileSync(file);
+    assert.match(says('hornbook-tryout'), upgrade, `before: ${why}`);
+    change(file);
+    if (upgrade.test(says(workflow))) wrong.push(why);
+    fs.writeFileSync(file, kept);
   }
   assert.deepEqual(wrong, []);
 });

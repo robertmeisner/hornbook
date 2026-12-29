@@ -18,7 +18,7 @@ const LIMIT_MS = 60_000;
 const ENDED = ['completed', 'failed', 'cancelled'];
 const FINISHED = ['DONE', 'CLOSED'];
 // The workflows whose result is a proposal: only the ledger says whether it was applied or confirmed.
-const PROPOSES = ['hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck'];
+const PROPOSES = ['hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', 'hornbook-tryout'];
 
 // Each run's settling verdict line, and the run whose checkout an adopting run took over. A resume opens the run again.
 function readJournal(rows) {

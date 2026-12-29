@@ -35,6 +35,7 @@ const WORK = {
   'hornbook-recheck': { workflow: 'recheck', kind: 'review', doing: 'getting a second look' },
   'hornbook-adjudicate': { workflow: 'recheck', kind: 'review', doing: 'a disputed finding being settled' },
   'hornbook-judge': { workflow: 'recheck', kind: 'review', doing: 'being judged' },
+  'hornbook-tryout': { workflow: 'recheck', kind: 'review', doing: 'being tried out by its users' },
   'hornbook-selftest': { workflow: 'selftest', kind: 'check', doing: 'testing hb itself' },
   'hornbook-maintain': { workflow: 'selftest', kind: 'check', doing: 'looking after the project' },
   'hornbook-retro': { workflow: 'selftest', kind: 'check', doing: 'looking back at the work' },

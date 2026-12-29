@@ -82,6 +82,7 @@ test('shipped profiles: codex uses the subscription for GPT-6.3-Astra at medium 
     'hornbook-recheck': { review: 'medium' },
     'hornbook-groom': { draft: 'low', 'grill-structure': 'medium', 'grill-risk': 'medium', synthesize: 'low' },
     'hornbook-judge': { judge: 'medium' },
+    'hornbook-tryout': { choose: 'medium', 'search-1': 'medium', 'search-2': 'medium', 'search-3': 'medium', refute: 'medium' },
     'hornbook-adjudicate': { propose: 'medium' },
     'hornbook-conflict': { resolve: 'low', repair: 'low' },
     'hornbook-maintain': { report: 'low' },
@@ -104,6 +105,7 @@ test('shipped profiles: codex-builds refines tasks, builds, reviews code and res
     'hornbook-groom.grill-risk': 'high', 'hornbook-groom.synthesize': 'high',
     'hornbook-task.implement': 'low', 'hornbook-task.implement-continue': 'low', 'hornbook-task.fix': 'low',
     'hornbook-task.review': 'high', 'hornbook-recheck.review': 'high',
+    'hornbook-tryout.choose': 'high', 'hornbook-tryout.search-1': 'high', 'hornbook-tryout.search-2': 'high', 'hornbook-tryout.search-3': 'high', 'hornbook-tryout.refute': 'high',
   };
   const steps = Object.entries(profile.models).flatMap(([wf, nodes]) => Object.entries(nodes).map(([node, pick]) => [`${wf}.${node}`, pick]));
   const claude = ['hornbook-adjudicate.propose', 'hornbook-conflict.repair', 'hornbook-judge.judge', 'hornbook-maintain.report', 'hornbook-retro.report'];

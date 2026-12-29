@@ -9,7 +9,7 @@ const SAFE_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const SAFE_TOOL = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const MANAGED_WORKFLOWS = new Set([
-  'hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', 'hornbook-integrate',
+  'hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', 'hornbook-integrate', 'hornbook-tryout',
 ]);
 const HOOK_ATTACHMENT_TYPES = new Set([
   'hook_success', 'hook_blocking_error', 'hook_non_blocking_error', 'hook_error',
